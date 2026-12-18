@@ -10,7 +10,7 @@ doc (snapshots in `../docs/`).
 | Service | What it does | Port (host) |
 |---|---|---|
 | postgres | Messages, scores, rollups, findings, pseudonyms (encrypted), settings | 127.0.0.1:5433 |
-| importer | Watches `data/inbox` for Telegram exports; optional nightly pull (off) | none |
+| importer | Watches `data/inbox` for Telegram exports (JSON, HTML or a zip of either); optional nightly pull (off) | none |
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metrics push (GPU) | none |
 | api | Settings, tracking, exclusions, approvals, outbound log, anonymiser preview | 127.0.0.1:8080 |
 | mcp | MCP server for Claude: list_people, person_profile, self_profile, get_metrics, open_loops | 127.0.0.1:8081 |
@@ -115,11 +115,20 @@ not covered by the recorded git commit.
 1. In Telegram Desktop: Settings, Advanced, Export Telegram data. Tick personal chats, private
    groups and "Account information", untick media (photos, videos, files) to keep it small,
    choose **Machine-readable JSON**, and set the date range to all time.
-2. Upload `result.json` on the Import card of the settings page, or copy it to `data/inbox/`.
-   The importer picks it up within a minute. Importing the same file again does nothing; a newer
-   export only adds new and edited messages.
-3. On the People page, tick the 10 to 20 people you want tracked (you are always tracked as Self).
-   Add nicknames people use for each other; the anonymiser uses them.
+2. Upload `result.json`, or the export's `.zip`, on the Import card of the status page, or copy
+   the file, the zip or the export folder to `data/inbox/`. The importer picks it up within a
+   minute. From a zip it takes only the chat data (`result.json` or the `messages*.html` pages),
+   never the media, and at most `import.max_extract_bytes` of it (2 GiB). Importing the same
+   export again does nothing; a newer export only adds new and edited messages.
+
+   HTML exports (Export chat history, format HTML) work too, with less detail: they have the
+   real message ids but no ids for chats or people, only names. So an HTML import doesn't merge
+   with a JSON export or the API pull of the same chat, and edits aren't recorded. In a one-to-one
+   chat the app works out which name is yours; for group chats, put your display name in
+   `me.names` on the settings page.
+3. On the People page, press Track for the 10 to 20 people you want tracked (you are always tracked as Self).
+   Open a name to read their profile once the worker has summarised your conversations, and add the
+   nicknames people use for each other there; the anonymiser uses them.
 4. On the Chats page, confirm or exclude groups close to the size limit (default 50 members;
    bigger groups, channels and bots are skipped).
 5. The worker builds sessions, sentiment and stats, then queues local summaries, open loops,
@@ -163,19 +172,28 @@ The MCP endpoint is `http://<server>:8081/mcp` (streamable HTTP) with the header
 behind your reverse proxy. Everything it returns uses pseudonyms, and each call is logged on the
 Outbound page. For Claude Code: `claude mcp add --transport http tealeaves http://<server>:8081/mcp --header "Authorization: Bearer <token>"`.
 
-## Optional: nightly pull from Telegram
+## Optional: pull straight from Telegram
 
-Off by default. It logs in as you, so only turn it on when you want it:
-1. Get an API id and hash at my.telegram.org and save them as `secrets/telegram_api_id` and
-   `secrets/telegram_api_hash`.
-2. `docker compose run --rm importer python -m tealeaves telegram-login` and type the code
-   Telegram sends you. The login is stored encrypted in `secrets/telegram.session.enc`.
-3. Set `import.platforms.telegram.api_pull: true` in `config/config.yaml` and restart the importer.
-   It pulls new messages at 03:00 and rechecks the last 7 days for edits.
+Instead of exporting by hand, tealeaves can read your chats through Telegram's own API, logged in as
+you. Off until you log in:
+1. Create an app at my.telegram.org (any name, platform "Other") and save its api_id and api_hash as
+   `secrets/telegram_api_id` and `secrets/telegram_api_hash`, then restart the api and importer.
+2. Open the **Telegram** page, enter your phone number, then the code Telegram sends to your app, then
+   your two-step verification password if you have one (it goes straight to Telegram, never stored).
+   The login is stored in the database, encrypted with `secrets/session.key`, and shows in Telegram
+   under Settings › Devices. "Log out" ends it there too. (`python -m tealeaves telegram-login` does
+   the same from a terminal.)
+3. "Refresh the chat list", then choose what to pull: **all chats**; **only** the chats ticked under
+   Pull (new chats are ignored until you tick them); or **all except** the chats ticked under Skip (new
+   chats are pulled). Channels, bots, Saved Messages and groups over the size limit are always
+   skipped. Both tick lists are kept when you switch modes.
+4. "Pull now" starts a pull within a minute; tick "Pull every night" for the 03:00 run. Each pull
+   fetches messages newer than the last one stored and rechecks the last 7 days for edits. Messages
+   are only read, never sent or marked as read.
 
 ## Forgetting someone
 
-People page, Forget: blanks their message text, deletes their scores, findings, pseudonyms and
+A person's profile page (People, then their name), Forget: blanks their message text, deletes their scores, findings, pseudonyms and
 metrics, and excludes them from future imports. It cannot be undone.
 
 ## Tested before handover, and what was not
@@ -200,8 +218,8 @@ Not tested here, only on your server:
   so summary quality, labels and the LLM sweep's recall are unknown until you run them.
 - The full `docker compose up` stack, the LiteLLM container image and the NVIDIA runtime.
 - The radar and calendar panels (the plugin could not be installed here; their queries ran).
-- The nightly Telegram pull and `telegram-login` (no Telegram account was used).
-- A real Telegram Desktop export; the importer follows the documented format.
+- The Telegram API pull and login against real Telegram (no Telegram account was used; the web
+  login was tested end to end with a stand-in for Telegram).
 
 ## Development
 

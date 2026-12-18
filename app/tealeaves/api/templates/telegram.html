@@ -1,0 +1,72 @@
+{% extends "base.html" %}{% block title %}Telegram{% endblock %}{% block body %}
+{% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+
+{% if not creds %}
+<div class="card"><b>Telegram API access isn't set up.</b>
+<p>Create an app at <a href="https://my.telegram.org/apps" rel="noreferrer">my.telegram.org</a> (any name; platform "Other"),
+then save its <i>api_id</i> and <i>api_hash</i> as the secrets <code>telegram_api_id</code> and <code>telegram_api_hash</code>,
+next to <code>session.key</code>, and restart the app. Until then you can still import exports on the Status page.</p></div>
+{% else %}
+
+<div class="card">
+{% if step == 'logged_in' %}
+  <b>Logged in</b> as {{account.display_name or 'your account'}}{% if account.username %} (@{{account.username}}){% endif %}
+  on {{account.phone_hint}}, since {{account.logged_in_at.strftime('%-d %B %Y')}}.
+  <form class="inline" action="/telegram/logout" method="post" onsubmit="return confirm('Log out of Telegram here? The nightly pull stops until you log in again.')">
+    <button class="danger">Log out</button></form>
+  <p class="muted">This login can read your whole account. It is stored encrypted with session.key and also shows in
+  Telegram under Settings › Devices, where you can end it from your phone.</p>
+{% elif step == 'code' %}
+  <form action="/telegram/login/code" method="post"><b>Enter the code</b> Telegram just sent to your Telegram app (or by SMS).<br>
+  <input name="code" inputmode="numeric" autocomplete="one-time-code" required autofocus> <button class="primary">Continue</button></form>
+  <form class="inline" action="/telegram/login/cancel" method="post"><button class="link">Start again</button></form>
+{% elif step == 'password' %}
+  <form action="/telegram/login/password" method="post"><b>Two-step verification</b>: enter your Telegram password.
+  It goes straight to Telegram and isn't stored.<br>
+  <input type="password" name="password" autocomplete="current-password" required autofocus> <button class="primary">Log in</button></form>
+  <form class="inline" action="/telegram/login/cancel" method="post"><button class="link">Start again</button></form>
+{% else %}
+  <form action="/telegram/login/phone" method="post"><b>Log in to Telegram</b> to pull chats straight from your account,
+  instead of exporting them by hand.<br>
+  <input name="phone" type="tel" placeholder="+65 9123 4567" autocomplete="tel" required> <button class="primary">Send code</button></form>
+  <p class="muted">Telegram sends a login code to your Telegram app, and you may get a "new login" alert. Messages are
+  only read, never sent or marked as read.</p>
+{% endif %}
+</div>
+
+{% if step == 'logged_in' %}
+<div class="card">
+  <form class="inline" action="/telegram/pull" method="post"><button class="primary" {{'disabled' if pull_waiting}}>Pull now</button></form>
+  {% if pull_waiting %}<span class="muted">Queued: the importer starts it within a minute.</span>{% endif %}
+  <form class="inline" action="/telegram/dialogs/refresh" method="post"><button>Refresh the chat list</button></form>
+  {% if pulls %}<table><tr><th>#</th><th>Started</th><th>Status</th><th>New messages</th></tr>
+  {% for p in pulls %}<tr><td>{{p[0]}}</td><td>{{p[1].strftime('%Y-%m-%d %H:%M')}}</td>
+  <td class="{{'bad' if p[3]=='failed'}}">{{p[3]}}{% if p[5] %}<br><span class="muted">{{p[5][:200]}}</span>{% endif %}</td><td>{{p[4]}}</td></tr>{% endfor %}</table>{% endif %}
+</div>
+
+<form action="/telegram/selection" method="post">
+<div class="card"><b>Which chats to pull</b><br>
+{% for value, label, help in [('all', 'All chats', 'every chat, including ones you start later'),
+                              ('only', 'Only the chats ticked under Pull', 'new chats are ignored until you tick them'),
+                              ('all_except', 'All except the chats ticked under Skip', 'new chats are pulled')] %}
+<label><input type="radio" name="mode" value="{{value}}" {{'checked' if mode == value}}> {{label}}</label> <span class="muted">({{help}})</span><br>
+{% endfor %}
+<label><input type="checkbox" name="nightly" {{'checked' if nightly}}> Pull every night</label> <span class="muted">(schedule {{schedule}})</span>
+<p class="muted">Channels, bots, Saved Messages and groups over {{group_limit}} members are always skipped (Settings › filters).</p>
+<button>Save</button></div>
+
+{% if dialogs %}
+<input type="search" placeholder="Filter chats" oninput="for (const r of document.querySelectorAll('tr[data-t]')) r.hidden = !r.dataset.t.includes(this.value.toLowerCase())">
+<table><tr><th>Pull</th><th>Skip</th><th>Chat</th><th>Kind</th><th>Members</th><th>Last message</th><th>Stored</th></tr>
+{% for d in dialogs %}{% set filtered = d[1] in ('channel', 'bot', 'saved') or (d[1] == 'group' and d[3] and d[3] > group_limit) %}
+<tr data-t="{{(d[2] or '')|lower}}"><td><input type="hidden" name="shown" value="{{d[0]}}">
+<input type="checkbox" name="include" value="{{d[0]}}" {{'checked' if d[5]}} {{'disabled' if filtered}}></td>
+<td><input type="checkbox" name="exclude" value="{{d[0]}}" {{'checked' if d[6]}} {{'disabled' if filtered}}></td>
+<td class="name">{{d[2] or '(no name)'}}{% if d[7] %} <span class="n">new</span>{% endif %}{% if filtered %} <span class="muted">(always skipped)</span>{% endif %}</td>
+<td>{{d[1]}}</td><td>{{d[3] or ''}}</td><td>{{d[4].strftime('%Y-%m-%d') if d[4]}}</td><td>{{d[8] or ''}}</td></tr>
+{% endfor %}</table><button>Save</button>
+{% else %}<p class="muted">No chats listed yet: use "Refresh the chat list".</p>{% endif %}
+</form>
+{% endif %}
+{% endif %}
+{% endblock %}

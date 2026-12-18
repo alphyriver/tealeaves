@@ -1,8 +1,12 @@
 """Optional nightly Telegram pull through the official API (Telethon). Off by default.
 
 It needs a logged-in session for your own account, which is the most sensitive secret in the project.
-You create it yourself, once, with `python -m tealeaves telegram-login` (see README). The session is
-stored as a Telethon StringSession encrypted with secrets/session.key.
+You create it yourself, on the Telegram page of the web UI or with `python -m tealeaves telegram-login`.
+The session is stored in the database as a Telethon StringSession encrypted with secrets/session.key
+(telegram_account.py); a telegram.session.enc file from older versions is still read if there is none.
+
+Which chats are fetched follows import.platforms.telegram.selection (all, only or all_except) and the
+ticks on the Telegram page; every chat seen is recorded in telegram_dialogs so the page can list it.
 
 Each run: list dialogs, skip channels, bots and groups above the size limit before fetching anything,
 then fetch messages newer than the last stored id per chat (less a 7-day recheck window, so edits are
@@ -13,6 +17,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from datetime import datetime, timezone
 from pathlib import Path
 
 from cryptography.fernet import Fernet
@@ -32,7 +37,11 @@ def _fernet() -> Fernet:
     return Fernet(key.encode())
 
 
-def load_session() -> str:
+def load_session(conn=None) -> str:
+    if conn is not None:
+        from ..telegram_account import logged_in_session
+        if (session := logged_in_session(conn)):
+            return session
     data = (cfg.secrets_dir() / SESSION_FILE).read_bytes()
     return _fernet().decrypt(data).decode()
 
@@ -44,19 +53,30 @@ def save_session(string_session: str, target_dir: Path) -> Path:
     return p
 
 
-async def interactive_login(out_dir: Path) -> None:
-    """Run by you, in a terminal on the server. Never run by any automated job."""
+async def interactive_login(out_dir: Path | None = None) -> None:
+    """Run by you, in a terminal on the server. Never run by any automated job. The web UI's Telegram
+    page does the same without a terminal."""
     from telethon import TelegramClient
     from telethon.sessions import StringSession
+
+    from .. import db
+    from ..telegram_account import DbStore, encrypt, mask_phone
 
     api_id = int(cfg.read_secret("telegram_api_id"))
     api_hash = cfg.read_secret("telegram_api_hash")
     async with TelegramClient(StringSession(), api_id, api_hash) as client:
         await client.start()  # prompts for phone, code and 2FA password in your terminal
         me = await client.get_me()
-        path = save_session(client.session.save(), out_dir)
-        print(f"Logged in as user id {me.id}. Encrypted session written to {path}.")
-        print(f"Set me.telegram_user_id: {me.id} in config.yaml.")
+        session = client.session.save()
+        if out_dir is not None:
+            path = save_session(session, out_dir)
+            print(f"Encrypted session written to {path}.")
+        with db.tx() as conn:
+            DbStore(conn).save(session_enc=encrypt(session), user_id=me.id,
+                               display_name=" ".join(x for x in (me.first_name, me.last_name) if x) or None,
+                               username=me.username, phone_hint=mask_phone(me.phone or ""),
+                               logged_in_at=datetime.now(timezone.utc))
+        print(f"Logged in as user id {me.id}; the encrypted session is stored in the database.")
 
 
 def _kind(entity) -> str:
@@ -126,22 +146,31 @@ async def pull(conn, c: cfg.Config) -> dict:
     total = ImportStats()
     limit = int(c.get("filters.group_size_limit") or 50)
     try:
-        async with TelegramClient(StringSession(load_session()), api_id, api_hash,
+        from ..telegram_account import record_dialog, selection, wanted
+
+        mode = c.get("import.platforms.telegram.selection") or "all"
+        include, exclude = selection(conn)
+        async with TelegramClient(StringSession(load_session(conn)), api_id, api_hash,
                                   flood_sleep_threshold=0) as client:
             me = await client.get_me()
             me_id = f"user{me.id}"
             async for dialog in client.iter_dialogs():
                 ent = dialog.entity
                 kind = _kind(ent)
+                pid = _peer_id(ent)
+                want = wanted(mode, pid, include, exclude)
                 count = getattr(ent, "participants_count", None)
-                if kind == "group" and count is None:
+                if kind == "group" and count is None and want:  # an API call: only for chats being pulled
                     try:
                         count = (await client.get_participants(ent, limit=0)).total
                     except Exception:  # some groups hide their member list
                         count = None
-                pid = _peer_id(ent)
                 title = getattr(ent, "title", None) or " ".join(
                     x for x in [getattr(ent, "first_name", None), getattr(ent, "last_name", None)] if x)
+                record_dialog(conn, pid, kind, title or None, count, getattr(dialog, "date", None))
+                conn.commit()
+                if not want:
+                    continue
                 base = ParsedChat(platform_chat_id=pid, kind=kind, title=title,
                                   member_count=count, member_count_source="api",
                                   counterpart_platform_id=f"user{ent.id}" if kind == "direct" else None,

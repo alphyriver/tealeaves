@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import shutil
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -26,10 +27,12 @@ from ..metrics import push
 from ..privacy import outbound
 from ..privacy.anonymiser import TOKEN_RE, Anonymiser
 from . import guard
+from .. import telegram_account as tg
 
 log = logging.getLogger(__name__)
 HERE = Path(__file__).parent
 app = FastAPI(title="tealeaves", docs_url=None, redoc_url=None)
+app.add_middleware(guard.SameOriginPosts)
 app.add_middleware(guard.ProxyGuard, **guard.from_env())
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
@@ -47,8 +50,13 @@ templates.env.filters["pretty"] = lambda v: json.dumps(v, ensure_ascii=False, in
 
 def render(request: Request, name: str, **ctx):
     with db.tx() as conn:
-        pending = conn.execute("SELECT count(*) FROM outbound_pending WHERE status = 'pending'").fetchone()[0]
-    return templates.TemplateResponse(request, name, {"pending_approvals": pending, **ctx})
+        pending, tracked, chats, events = conn.execute(
+            """SELECT (SELECT count(*) FROM outbound_pending WHERE status = 'pending'),
+                      (SELECT count(*) FROM persons WHERE tracked),
+                      (SELECT count(*) FROM chats WHERE NOT excluded AND skipped_reason IS NULL),
+                      (SELECT count(*) FROM annotations)""").fetchone()
+    nav = {"tracked": tracked, "chats": chats, "events": events}
+    return templates.TemplateResponse(request, name, {"pending_approvals": pending, "nav": nav, **ctx})
 
 
 @app.on_event("startup")
@@ -91,18 +99,137 @@ def retry_job(job_id: int):
 
 @app.post("/import")
 async def upload(file: UploadFile):
+    """Save an uploaded export (result.json, or a .zip of a JSON or HTML export) into the inbox."""
     with db.tx() as conn:
         c = cfg.Config.load(conn)
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
     inbox.mkdir(parents=True, exist_ok=True)
     name = re.sub(r"[^\w.-]", "_", file.filename or "result.json")
-    if not name.endswith(".json"):
-        name += ".json"
+    suffix = Path(name).suffix.lower()
+    if suffix not in (".json", ".zip"):
+        return RedirectResponse("/?upload_error=type", status_code=303)
     tmp = inbox / f".upload-{datetime.now():%Y%m%d%H%M%S}.part"
     with open(tmp, "wb") as f:
-        shutil.copyfileobj(file.file, f)
+        shutil.copyfileobj(file.file, f, 1 << 20)
+    if suffix == ".zip" and not zipfile.is_zipfile(tmp):
+        tmp.unlink()
+        return RedirectResponse("/?upload_error=zip", status_code=303)
     tmp.rename(inbox / f"{datetime.now():%Y%m%d-%H%M%S}-{name}")
     return RedirectResponse("/?uploaded=1", status_code=303)
+
+
+# ---------------------------------------------------------------- telegram
+
+def _telegram_redirect(msg: str | None = None, error: str | None = None) -> RedirectResponse:
+    from urllib.parse import urlencode
+    q = {k: v for k, v in (("msg", msg), ("error", error)) if v}
+    return RedirectResponse("/telegram" + (f"?{urlencode(q)}" if q else ""), status_code=303)
+
+
+@app.get("/telegram", response_class=HTMLResponse)
+def telegram_page(request: Request, msg: str | None = None, error: str | None = None):
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        store = tg.DbStore(conn)
+        account = store.load()
+        step = tg.state(store)
+        dialogs = conn.execute(
+            """SELECT d.platform_chat_id, d.kind, d.title, d.member_count, d.last_message_at, d.include, d.exclude,
+                      d.first_seen_at > now() - interval '7 days' AS new,
+                      (SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+                        WHERE ch.platform = 'telegram' AND ch.platform_chat_id = d.platform_chat_id) AS stored
+               FROM telegram_dialogs d ORDER BY d.last_message_at DESC NULLS LAST""").fetchall()
+        pulls = conn.execute(
+            """SELECT id, started_at, finished_at, status, messages_new, error FROM imports
+               WHERE source = 'api' ORDER BY id DESC LIMIT 5""").fetchall()
+        requested = cfg.get_state(conn, "telegram_pull_requested_at")
+        started = cfg.get_state(conn, "telegram_pull_started_for")
+    return render(request, "telegram.html", step=step, account=account, dialogs=dialogs, pulls=pulls,
+                  creds=tg.api_credentials() is not None, mode=c.get("import.platforms.telegram.selection") or "all",
+                  nightly=bool(c.get("import.platforms.telegram.api_pull")), schedule=c.get("import.schedule"),
+                  group_limit=c.get("filters.group_size_limit"), pull_waiting=bool(requested and requested != started),
+                  msg=msg, error=error)
+
+
+async def _telegram_call(fn, *args) -> tuple[object, str | None]:
+    """Run one Telegram action in a transaction that commits even when the action fails, so state it
+    saved on the way (an expired code clears the pending login) is kept."""
+    with db.tx() as conn:
+        try:
+            return await fn(conn, *args), None
+        except tg.LoginError as e:
+            return None, str(e)
+        except Exception as e:  # anything unexpected from Telegram: say what, not the request's details
+            log.exception("Telegram action failed")
+            return None, f"Telegram returned an error: {type(e).__name__}"
+
+
+async def _telegram_step(fn, *args, done: str | None = None):
+    step, error = await _telegram_call(lambda conn, *a: fn(tg.DbStore(conn), tg.telethon_client, *a), *args)
+    return _telegram_redirect(msg=done if step == "logged_in" else None, error=error)
+
+
+@app.post("/telegram/login/phone")
+async def telegram_phone(phone: str = Form(...)):
+    return await _telegram_step(tg.start_login, phone)
+
+
+@app.post("/telegram/login/code")
+async def telegram_code(code: str = Form(...)):
+    return await _telegram_step(tg.submit_code, code, done="Logged in. Refresh the chat list to choose what to pull.")
+
+
+@app.post("/telegram/login/password")
+async def telegram_password(password: str = Form(...)):
+    return await _telegram_step(tg.submit_password, password,
+                                done="Logged in. Refresh the chat list to choose what to pull.")
+
+
+@app.post("/telegram/login/cancel")
+def telegram_cancel():
+    with db.tx() as conn:
+        tg.cancel(tg.DbStore(conn))
+    return _telegram_redirect()
+
+
+@app.post("/telegram/logout")
+async def telegram_logout():
+    _, error = await _telegram_call(lambda conn: tg.logout(tg.DbStore(conn), tg.telethon_client))
+    return _telegram_redirect(msg=None if error else "Logged out. The session is gone from Telegram's device list too.",
+                              error=error)
+
+
+@app.post("/telegram/dialogs/refresh")
+async def telegram_refresh():
+    n, error = await _telegram_call(lambda conn: tg.refresh_dialogs(conn, tg.telethon_client))
+    return _telegram_redirect(msg=None if error else f"Found {n} chats.", error=error)
+
+
+@app.post("/telegram/selection")
+async def telegram_selection(request: Request):
+    form = await request.form()
+    mode = str(form.get("mode") or "all")
+    if mode not in tg.SELECTION_MODES:
+        return _telegram_redirect(error="unknown selection mode")
+    include = {str(x) for x in form.getlist("include")}
+    exclude = {str(x) for x in form.getlist("exclude")}
+    shown = {str(x) for x in form.getlist("shown")}
+    with db.tx() as conn:
+        cfg.set_ui_setting(conn, "import.platforms.telegram.selection", mode)
+        cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", form.get("nightly") == "on")
+        for pid in shown:  # both lists are kept, whichever mode is on
+            conn.execute("UPDATE telegram_dialogs SET include = %s, exclude = %s WHERE platform_chat_id = %s",
+                         (pid in include, pid in exclude, pid))
+    return _telegram_redirect(msg="Saved.")
+
+
+@app.post("/telegram/pull")
+def telegram_pull():
+    with db.tx() as conn:
+        if not tg.DbStore(conn).load().get("session_enc"):
+            return _telegram_redirect(error="log in to Telegram first")
+        cfg.set_state(conn, "telegram_pull_requested_at", datetime.now().isoformat(timespec="seconds"))
+    return _telegram_redirect(msg="Pull queued: the importer starts it within a minute.")
 
 
 # ---------------------------------------------------------------- people
@@ -126,6 +253,93 @@ def people(request: Request, q: str = "", show: str = "direct"):
     return render(request, "people.html", people=rows, q=q, show=show)
 
 
+TRAIT_NAMES = {
+    "openness": "Open to new ideas", "conscientiousness": "Conscientious", "extraversion": "Outgoing",
+    "agreeableness": "Agreeable", "emotional_stability": "Even-keeled",
+    "directness": "Direct", "warmth": "Warm", "formality": "Formal", "verbosity": "Wordy",
+    "humour_frequency": "Jokes often", "question_asking": "Asks questions",
+    "responsiveness": "Responsive", "politeness": "Polite", "self_disclosure": "Shares about themselves",
+}
+
+
+def _traits(labels: dict) -> list[dict]:
+    """Flatten the label payload into named 1-5 ratings, in reading order."""
+    out = []
+    groups = [labels.get("big_five") or {}, labels.get("communication_style") or {},
+              {k: labels[k] for k in ("responsiveness", "politeness", "self_disclosure") if isinstance(labels.get(k), dict)}]
+    for group in groups:
+        for key, r in group.items():
+            if isinstance(r, dict) and isinstance(r.get("score"), (int, float)):
+                out.append({"name": TRAIT_NAMES.get(key, key.replace("_", " ").capitalize()),
+                            "score": max(1, min(5, round(r["score"]))), "confidence": r.get("confidence"),
+                            "quote": r.get("quote")})
+    return out
+
+
+def _ago(then: datetime | None, now: datetime) -> str:
+    if then is None:
+        return ""
+    days = (now - then).days
+    if days < 1:
+        return "today"
+    if days == 1:
+        return "yesterday"
+    if days < 45:
+        return f"{days} days ago"
+    if days < 548:
+        return f"{round(days / 30.4)} months ago"
+    return f"{round(days / 365.25)} years ago"
+
+
+@app.get("/people/{pid}", response_class=HTMLResponse)
+def person(request: Request, pid: int):
+    with db.tx() as conn:
+        me = db.me_person_id(conn)
+        row = conn.execute("SELECT id, display_name, tracked, excluded, nicknames FROM persons WHERE id = %s",
+                           (pid,)).fetchone()
+        if row is None or pid == me:
+            return RedirectResponse("/people?error=No+such+person.", status_code=303)
+        stats = conn.execute(
+            """SELECT count(m.id), count(m.id) FILTER (WHERE m.sender_person_id = %s),
+                      min(m.sent_at), max(m.sent_at)
+               FROM chats ch JOIN messages m ON m.chat_id = ch.id
+               WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct'""", (pid, pid)).fetchone()
+        sess = conn.execute(
+            """SELECT count(*), count(*) FILTER (WHERE s.initiator_is_me)
+               FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+               WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct'""", (pid,)).fetchone()
+        topics = [p for (p,) in conn.execute(
+            """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
+               ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
+        loops = conn.execute(
+            """SELECT f.payload, s.started_at FROM findings f LEFT JOIN sessions s ON s.id = f.session_id
+               WHERE f.kind = 'open_loop' AND f.person_id = %s AND f.superseded_by IS NULL
+                 AND coalesce(f.payload->>'status', 'open') = 'open'
+               ORDER BY s.started_at DESC NULLS LAST LIMIT 20""", (pid,)).fetchall()
+        label = conn.execute(
+            """SELECT payload, confidence, created_at FROM findings
+               WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
+               ORDER BY created_at DESC LIMIT 1""", (pid,)).fetchone()
+        recent = conn.execute(
+            """SELECT s.started_at, s.message_count, f.payload FROM findings f
+               JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
+               WHERE f.kind = 'summary' AND f.superseded_by IS NULL
+                 AND ch.counterpart_person_id = %s AND ch.kind = 'direct'
+               ORDER BY s.started_at DESC LIMIT 8""", (pid,)).fetchall()
+    now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
+    total, theirs, first, last = stats
+    profile = {
+        "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
+        "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
+        "sessions": sess[0], "i_started": sess[1],
+        "topics": topics, "loops": loops, "recent": recent,
+        "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
+        "label_made": label[2] if label else None,
+        "traits": _traits(label[0]) if label else [],
+    }
+    return render(request, "person.html", p=profile)
+
+
 @app.post("/people/{pid}/toggle", response_class=HTMLResponse)
 def toggle_person(request: Request, pid: int, field: str = Form(...)):
     if field not in ("tracked", "excluded"):
@@ -147,17 +361,17 @@ def set_nicknames(pid: int, nicknames: str = Form("")):
     names = [n.strip() for n in nicknames.split(",") if n.strip()]
     with db.tx() as conn:
         conn.execute("UPDATE persons SET nicknames = %s WHERE id = %s", (names, pid))
-    return RedirectResponse("/people", status_code=303)
+    return RedirectResponse(f"/people/{pid}?msg=Nicknames+saved.", status_code=303)
 
 
 @app.post("/people/{pid}/forget")
 def forget(pid: int, confirm: str = Form("")):
     if confirm != "forget":
-        return RedirectResponse("/people?error=type+forget+to+confirm", status_code=303)
+        return RedirectResponse(f"/people/{pid}?error=Type+forget+in+the+box+to+confirm.", status_code=303)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         if pid == db.me_person_id(conn):
-            return RedirectResponse("/people?error=cannot+forget+yourself", status_code=303)
+            return RedirectResponse(f"/people/{pid}?error=You+can%27t+forget+yourself.", status_code=303)
         conn.execute("DELETE FROM message_scores WHERE message_id IN (SELECT id FROM messages WHERE sender_person_id = %s)", (pid,))
         conn.execute("UPDATE messages SET body = NULL, word_count = 0 WHERE sender_person_id = %s", (pid,))
         conn.execute("DELETE FROM findings WHERE person_id = %s", (pid,))
@@ -172,7 +386,7 @@ def forget(pid: int, confirm: str = Form("")):
         push.forget_person(c, pid)
     except Exception as e:
         log.warning("could not delete VictoriaMetrics series: %s", e)
-    return RedirectResponse("/people", status_code=303)
+    return RedirectResponse("/people?msg=Forgotten.+Their+messages+are+blanked+and+their+findings+deleted.", status_code=303)
 
 
 # ---------------------------------------------------------------- chats
@@ -239,7 +453,9 @@ async def save_settings(request: Request):
                 continue
             else:
                 raw = str(form.get(key)).strip()
-                if isinstance(current, int) and not isinstance(current, bool):
+                if isinstance(current, list):
+                    val = [x.strip() for x in raw.split(",") if x.strip()]
+                elif isinstance(current, int) and not isinstance(current, bool):
                     val = int(raw)
                 elif isinstance(current, float):
                     val = float(raw)
@@ -251,6 +467,12 @@ async def save_settings(request: Request):
                     continue
                 if key == "analysis.claude.require_preview" and val not in ("always", "per_job_type", "never"):
                     continue
+                if key == "import.platforms.telegram.selection" and val not in tg.SELECTION_MODES:
+                    continue
+                if key == "me.telegram_user_id":
+                    if not str(val).isdigit() and val not in ("", None):
+                        continue
+                    val = int(val) if val else None
             if val != current:
                 cfg.set_ui_setting(conn, key, val)
         jobs.enqueue(conn, "rollups", {}, priority=30)

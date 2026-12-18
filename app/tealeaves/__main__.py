@@ -7,7 +7,7 @@
   api                       run the settings and approvals web page
   mcp                       run the MCP server
   push-metrics              push rollups and pipeline metrics to VictoriaMetrics now
-  telegram-login            log in for the optional nightly pull (interactive; you type the code)
+  telegram-login            log in for the Telegram API pull from a terminal (the web UI's Telegram page does the same)
   anonymiser-eval [FILE]    measure how much the anonymiser catches on a labelled test set
   model-bakeoff             run the session summary prompt with two local models side by side
   synth --out PATH          write a synthetic Telegram export for testing
@@ -60,11 +60,9 @@ def cmd_push_metrics(a):
 
 
 def cmd_telegram_login(a):
-    from . import config as cfg
     from .importers import telegram_api
 
-    out = Path(a.out or cfg.secrets_dir())
-    asyncio.run(telegram_api.interactive_login(out))
+    asyncio.run(telegram_api.interactive_login(Path(a.out) if a.out else None))
 
 
 def _recall(anon, rows) -> tuple[float, list[dict]]:
@@ -173,7 +171,7 @@ def main(argv=None):
                                                                 fromlist=["main"]).main())
     sub.add_parser("push-metrics").set_defaults(fn=cmd_push_metrics)
     s = sub.add_parser("telegram-login")
-    s.add_argument("--out", help="folder to write telegram.session.enc to (default: the secrets folder)")
+    s.add_argument("--out", help="also write telegram.session.enc to this folder (the database copy is the one used)")
     s.set_defaults(fn=cmd_telegram_login)
     s = sub.add_parser("anonymiser-eval")
     s.add_argument("file", nargs="?")

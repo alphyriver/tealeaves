@@ -1,5 +1,5 @@
-{% extends "base.html" %}{% block body %}
-<p>Life events show as markers on the Grafana timelines, so you can see what was going on when a chart moves.</p>
+{% extends "base.html" %}{% block title %}Life events{% endblock %}{% block body %}
+<p class="lede">Life events show as markers on the Grafana timelines, so you can see what was going on when a chart moves.</p>
 <form method="post" action="/annotations" class="card"><input type="date" name="at" required>
 <input name="text" placeholder="e.g. Started a new job" size="40" required>
 <select name="person_id"><option value="">(everyone)</option>{% for p in people %}<option value="{{p[0]}}">{{p[1]}}</option>{% endfor %}</select><button>Add</button></form>

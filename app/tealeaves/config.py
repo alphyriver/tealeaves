@@ -13,15 +13,19 @@ from typing import Any
 import yaml
 
 DEFAULTS: dict[str, Any] = {
-    "me": {"display_name": "Me", "telegram_user_id": None},
+    "me": {"display_name": "Me", "telegram_user_id": None, "names": []},
     "timezone": "Asia/Singapore",
     "import": {
         "schedule": "0 3 * * *",
         "inbox_dir": "/data/inbox",
         "inbox_poll_seconds": 60,
+        "max_extract_bytes": 2 * 1024 ** 3,
         "edit_recheck_days": 7,
         "platforms": {
-            "telegram": {"enabled": True, "route": "desktop_json", "api_pull": False},
+            "telegram": {"enabled": True, "route": "desktop_json", "api_pull": False,
+                         # which chats the API pull fetches: all, only (ticked ones) or all_except (unticked ones);
+                         # chats new since you chose are pulled in "all" and "all_except", ignored in "only"
+                         "selection": "all"},
             "whatsapp": {"enabled": False},
             "instagram": {"enabled": False},
         },
@@ -87,6 +91,10 @@ DEFAULTS: dict[str, Any] = {
 
 # Keys the web UI may change (stored in the settings table with source='ui').
 UI_KEYS = {
+    "me.names",
+    "me.telegram_user_id",
+    "import.platforms.telegram.api_pull",
+    "import.platforms.telegram.selection",
     "filters.group_size_limit",
     "filters.include_channels",
     "filters.include_bots",

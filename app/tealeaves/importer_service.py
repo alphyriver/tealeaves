@@ -1,4 +1,5 @@
-"""Importer service: watches the inbox folder for Telegram Desktop exports and, only if you turned it on,
+"""Importer service: watches the inbox folder for Telegram Desktop exports (result.json, an export folder
+in JSON or HTML format, or a .zip of either) and, only if you turned it on,
 runs the nightly Telegram API pull on its schedule.
 
 An export dropped in the inbox is imported, then moved to inbox/done/ (or inbox/failed/ with a .error file).
@@ -17,38 +18,90 @@ from croniter import croniter
 
 from . import config as cfg
 from . import db
-from .importers import telegram_desktop
+from .importers import export_archive, telegram_desktop, telegram_html
 
 log = logging.getLogger(__name__)
 
 
+def _find_export(folder: Path) -> tuple[str, Path] | None:
+    """("json", result.json) or ("html", folder) for an export folder, else None."""
+    jsons = sorted(folder.rglob("result.json"), key=lambda p: len(p.parts))
+    if jsons:
+        return "json", jsons[0]
+    if telegram_html.chat_dirs(folder):
+        return "html", folder
+    return None
+
+
+def _size(path: Path) -> int:
+    if path.is_file():
+        return path.stat().st_size
+    return sum(p.stat().st_size for p in path.rglob("*") if p.is_file())
+
+
+def import_path(path: Path, c: cfg.Config, work: Path) -> dict:
+    """Import one inbox entry: a JSON file, a zip, or an export folder (JSON or HTML)."""
+    if path.suffix.lower() == ".zip":
+        dest = work / path.stem
+        shutil.rmtree(dest, ignore_errors=True)
+        try:
+            _kind, root = export_archive.extract_export(path, dest, int(c.get("import.max_extract_bytes") or 2 * 1024 ** 3))
+            found = _find_export(root)
+            if found is None:  # extract_export only returns folders that hold an export
+                raise export_archive.ExportArchiveError("nothing to import after extracting the zip")
+            return _import_found(found, c)
+        finally:
+            shutil.rmtree(dest, ignore_errors=True)
+    if path.is_dir():
+        found = _find_export(path)
+        if found is None:
+            raise ValueError(f"{path.name} holds no result.json or messages.html")
+        return _import_found(found, c)
+    return _import_found(("json", path), c)
+
+
+def _import_found(found: tuple[str, Path], c: cfg.Config) -> dict:
+    kind, target = found
+    with db.tx() as conn:
+        if kind == "html":
+            return telegram_html.import_dir(conn, target, c)
+        return telegram_desktop.import_file(conn, target, c)
+
+
+def _candidates(inbox: Path) -> list[Path]:
+    out = []
+    for p in sorted(inbox.iterdir()):
+        if p.name.startswith(".") or p.name in ("done", "failed") or p.name.endswith(".part"):
+            continue
+        if p.is_file() and p.suffix.lower() in (".json", ".zip"):
+            out.append(p)
+        elif p.is_dir() and _find_export(p) is not None:
+            out.append(p)
+    return out
+
+
 def scan_inbox(c: cfg.Config) -> list[dict]:
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
-    (inbox / "done").mkdir(parents=True, exist_ok=True)
-    (inbox / "failed").mkdir(parents=True, exist_ok=True)
+    for sub in ("done", "failed", ".extract"):
+        (inbox / sub).mkdir(parents=True, exist_ok=True)
     results = []
-    candidates = sorted(list(inbox.glob("*.json")) + list(inbox.glob("*/result.json")))
-    for path in candidates:
-        if path.parent.name in ("done", "failed"):
-            continue
-        # Wait until the file has stopped growing (still being copied in).
-        size = path.stat().st_size
+    for path in _candidates(inbox):
+        # Wait until it has stopped growing (still being copied in).
+        size = _size(path)
         time.sleep(2)
-        if path.stat().st_size != size:
+        if _size(path) != size:
             continue
         log.info("importing %s", path)
         stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
-        src = path if path.parent == inbox else path.parent
         try:
-            with db.tx() as conn:
-                res = telegram_desktop.import_file(conn, path, c)
+            res = import_path(path, c, inbox / ".extract")
             results.append(res)
             log.info("import result: %s", res)
-            shutil.move(str(src), str(inbox / "done" / f"{stamp}-{src.name}"))
+            shutil.move(str(path), str(inbox / "done" / f"{stamp}-{path.name}"))
         except Exception as e:
             log.exception("import of %s failed", path)
-            dest = inbox / "failed" / f"{stamp}-{src.name}"
-            shutil.move(str(src), str(dest))
+            dest = inbox / "failed" / f"{stamp}-{path.name}"
+            shutil.move(str(path), str(dest))
             Path(str(dest) + ".error").write_text(repr(e))
     return results
 
@@ -58,6 +111,16 @@ def run_api_pull(c: cfg.Config) -> dict:
 
     with db.tx() as conn:
         return asyncio.run(telegram_api.pull(conn, c))
+
+
+def pull_requested() -> str | None:
+    """A "Pull now" from the Telegram page, not yet started. Marks it started before returning it."""
+    with db.tx() as conn:
+        requested = cfg.get_state(conn, "telegram_pull_requested_at")
+        if not requested or requested == cfg.get_state(conn, "telegram_pull_started_for"):
+            return None
+        cfg.set_state(conn, "telegram_pull_started_for", requested)
+        return requested
 
 
 def main() -> None:
@@ -78,6 +141,11 @@ def main() -> None:
             scan_inbox(c)
         except Exception:
             log.exception("inbox scan failed")
+        if (requested := pull_requested()) is not None:
+            try:
+                log.info("Telegram API pull asked for in the web UI (%s): %s", requested, run_api_pull(c))
+            except Exception:
+                log.exception("Telegram API pull failed")
         if datetime.now(tz) >= next_pull:
             if c.get("import.platforms.telegram.api_pull"):
                 try:

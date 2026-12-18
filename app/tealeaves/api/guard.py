@@ -78,3 +78,39 @@ class ProxyGuard:
                     "headers": [(b"content-type", b"text/plain; charset=utf-8"),
                                 (b"content-length", str(len(body)).encode())]})
         await send({"type": "http.response.body", "body": body})
+
+
+UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
+
+
+def same_origin(headers: dict[bytes, bytes]) -> bool:
+    """A form post must come from a page of this site. Browsers send Origin (or at least Referer) on
+    every cross-site post; a request with neither is a script or curl, not another site's page."""
+    from urllib.parse import urlsplit
+
+    host = (headers.get(b"x-forwarded-host") or headers.get(b"host") or b"").decode("latin-1").split(",")[0].strip()
+    for name in (b"origin", b"referer"):
+        value = headers.get(name, b"").decode("latin-1").strip()
+        if value:
+            return value != "null" and urlsplit(value).netloc.lower() == host.lower()
+    return True
+
+
+class SameOriginPosts:
+    """ASGI middleware: refuses form posts made by another site's page (cross-site request forgery).
+    The Telegram page can log your account in and out, so this matters more than it did."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("method") not in UNSAFE_METHODS or \
+                same_origin(dict(scope.get("headers") or [])):
+            await self.app(scope, receive, send)
+            return
+        log.warning("refused %s %s: posted from another site", scope.get("method"), scope.get("path"))
+        body = b"Forbidden: this form was sent from another site.\n"
+        await send({"type": "http.response.start", "status": 403,
+                    "headers": [(b"content-type", b"text/plain; charset=utf-8"),
+                                (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})

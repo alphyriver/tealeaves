@@ -1,13 +1,19 @@
-{% extends "base.html" %}{% block body %}
-{% if request.query_params.get('error') %}<p class="bad">{{request.query_params.get('error')}}</p>{% endif %}
-<form method="get"><input name="q" value="{{q}}" placeholder="Search names">
-<select name="show"><option value="direct" {{'selected' if show=='direct'}}>People with a direct chat</option><option value="all" {{'selected' if show=='all'}}>Everyone seen in any chat</option></select>
+{% extends "base.html" %}{% block title %}People{% endblock %}{% block body %}
+{% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
+{% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+<p class="lede">Track someone to read their profile: what you talk about, what's left open, and how they come across. Excluded people are never analysed and never sent anywhere.</p>
+<form method="get" class="filter">
+<input name="q" value="{{q}}" placeholder="Search names" aria-label="Search names">
+<select name="show" aria-label="Who to list"><option value="direct" {{'selected' if show=='direct'}}>People you've chatted with one to one</option><option value="all" {{'selected' if show=='all'}}>Everyone seen in any chat</option></select>
 <button>Filter</button></form>
-<p class="muted">Tracked people get per-person dashboards, labels and summaries. Excluded people are never analysed and never sent anywhere. Nicknames help the anonymiser catch how you refer to them.</p>
-<table><tr><th>Name</th><th>Direct messages</th><th>Last</th><th></th><th>Nicknames</th><th>Forget</th></tr>
-{% for p in people %}<tr><td>{{p[1]}}</td><td>{{p[5]}}</td><td>{{p[6].strftime('%Y-%m-%d') if p[6]}}</td>
-<td>{% with pid=p[0], tracked=p[2], excluded=p[3] %}{% include "_person_flags.html" %}{% endwith %}</td>
-<td><form class="inline" method="post" action="/people/{{p[0]}}/nicknames"><input name="nicknames" value="{{(p[4] or [])|join(', ')}}" size="18"><button>Save</button></form></td>
-<td><form class="inline" method="post" action="/people/{{p[0]}}/forget" onsubmit="return confirm('Blank this person\'s messages and delete everything derived from them? This cannot be undone.')">
-<input name="confirm" placeholder="type forget" size="9"><button>Forget</button></form></td></tr>{% endfor %}</table>
+{% if people %}
+<ol class="register">
+{% for p in people %}<li>
+<a class="who" href="/people/{{p[0]}}">{{p[1]}}</a>
+<span class="about">{% if p[5] %}{{ '{:,}'.format(p[5]) }} message{{ 's' if p[5] != 1 }} one to one{% if p[6] %}, the last on {{ p[6].strftime('%-d %B %Y') }}{% endif %}{% else %}Seen only in group chats{% endif %}{% if p[4] %}. Also called {{ p[4]|join(', ') }}{% endif %}.</span>
+<span class="controls">{% with pid=p[0], tracked=p[2], excluded=p[3] %}{% include "_person_flags.html" %}{% endwith %}</span>
+</li>{% endfor %}
+</ol>
+{% elif q %}<p>Nobody matches "{{q}}". Try part of a name, or list everyone seen in any chat.</p>
+{% else %}<p>No one here yet. Import a chat export on the <a href="/">Status</a> page, or pull from <a href="/telegram">Telegram</a>.</p>{% endif %}
 {% endblock %}
