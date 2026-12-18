@@ -50,8 +50,13 @@ templates.env.filters["pretty"] = lambda v: json.dumps(v, ensure_ascii=False, in
 
 def render(request: Request, name: str, **ctx):
     with db.tx() as conn:
-        pending = conn.execute("SELECT count(*) FROM outbound_pending WHERE status = 'pending'").fetchone()[0]
-    return templates.TemplateResponse(request, name, {"pending_approvals": pending, **ctx})
+        pending, tracked, chats, events = conn.execute(
+            """SELECT (SELECT count(*) FROM outbound_pending WHERE status = 'pending'),
+                      (SELECT count(*) FROM persons WHERE tracked),
+                      (SELECT count(*) FROM chats WHERE NOT excluded AND skipped_reason IS NULL),
+                      (SELECT count(*) FROM annotations)""").fetchone()
+    nav = {"tracked": tracked, "chats": chats, "events": events}
+    return templates.TemplateResponse(request, name, {"pending_approvals": pending, "nav": nav, **ctx})
 
 
 @app.on_event("startup")
@@ -248,6 +253,93 @@ def people(request: Request, q: str = "", show: str = "direct"):
     return render(request, "people.html", people=rows, q=q, show=show)
 
 
+TRAIT_NAMES = {
+    "openness": "Open to new ideas", "conscientiousness": "Conscientious", "extraversion": "Outgoing",
+    "agreeableness": "Agreeable", "emotional_stability": "Even-keeled",
+    "directness": "Direct", "warmth": "Warm", "formality": "Formal", "verbosity": "Wordy",
+    "humour_frequency": "Jokes often", "question_asking": "Asks questions",
+    "responsiveness": "Responsive", "politeness": "Polite", "self_disclosure": "Shares about themselves",
+}
+
+
+def _traits(labels: dict) -> list[dict]:
+    """Flatten the label payload into named 1-5 ratings, in reading order."""
+    out = []
+    groups = [labels.get("big_five") or {}, labels.get("communication_style") or {},
+              {k: labels[k] for k in ("responsiveness", "politeness", "self_disclosure") if isinstance(labels.get(k), dict)}]
+    for group in groups:
+        for key, r in group.items():
+            if isinstance(r, dict) and isinstance(r.get("score"), (int, float)):
+                out.append({"name": TRAIT_NAMES.get(key, key.replace("_", " ").capitalize()),
+                            "score": max(1, min(5, round(r["score"]))), "confidence": r.get("confidence"),
+                            "quote": r.get("quote")})
+    return out
+
+
+def _ago(then: datetime | None, now: datetime) -> str:
+    if then is None:
+        return ""
+    days = (now - then).days
+    if days < 1:
+        return "today"
+    if days == 1:
+        return "yesterday"
+    if days < 45:
+        return f"{days} days ago"
+    if days < 548:
+        return f"{round(days / 30.4)} months ago"
+    return f"{round(days / 365.25)} years ago"
+
+
+@app.get("/people/{pid}", response_class=HTMLResponse)
+def person(request: Request, pid: int):
+    with db.tx() as conn:
+        me = db.me_person_id(conn)
+        row = conn.execute("SELECT id, display_name, tracked, excluded, nicknames FROM persons WHERE id = %s",
+                           (pid,)).fetchone()
+        if row is None or pid == me:
+            return RedirectResponse("/people?error=No+such+person.", status_code=303)
+        stats = conn.execute(
+            """SELECT count(m.id), count(m.id) FILTER (WHERE m.sender_person_id = %s),
+                      min(m.sent_at), max(m.sent_at)
+               FROM chats ch JOIN messages m ON m.chat_id = ch.id
+               WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct'""", (pid, pid)).fetchone()
+        sess = conn.execute(
+            """SELECT count(*), count(*) FILTER (WHERE s.initiator_is_me)
+               FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+               WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct'""", (pid,)).fetchone()
+        topics = [p for (p,) in conn.execute(
+            """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
+               ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
+        loops = conn.execute(
+            """SELECT f.payload, s.started_at FROM findings f LEFT JOIN sessions s ON s.id = f.session_id
+               WHERE f.kind = 'open_loop' AND f.person_id = %s AND f.superseded_by IS NULL
+                 AND coalesce(f.payload->>'status', 'open') = 'open'
+               ORDER BY s.started_at DESC NULLS LAST LIMIT 20""", (pid,)).fetchall()
+        label = conn.execute(
+            """SELECT payload, confidence, created_at FROM findings
+               WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
+               ORDER BY created_at DESC LIMIT 1""", (pid,)).fetchone()
+        recent = conn.execute(
+            """SELECT s.started_at, s.message_count, f.payload FROM findings f
+               JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
+               WHERE f.kind = 'summary' AND f.superseded_by IS NULL
+                 AND ch.counterpart_person_id = %s AND ch.kind = 'direct'
+               ORDER BY s.started_at DESC LIMIT 8""", (pid,)).fetchall()
+    now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
+    total, theirs, first, last = stats
+    profile = {
+        "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
+        "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
+        "sessions": sess[0], "i_started": sess[1],
+        "topics": topics, "loops": loops, "recent": recent,
+        "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
+        "label_made": label[2] if label else None,
+        "traits": _traits(label[0]) if label else [],
+    }
+    return render(request, "person.html", p=profile)
+
+
 @app.post("/people/{pid}/toggle", response_class=HTMLResponse)
 def toggle_person(request: Request, pid: int, field: str = Form(...)):
     if field not in ("tracked", "excluded"):
@@ -269,17 +361,17 @@ def set_nicknames(pid: int, nicknames: str = Form("")):
     names = [n.strip() for n in nicknames.split(",") if n.strip()]
     with db.tx() as conn:
         conn.execute("UPDATE persons SET nicknames = %s WHERE id = %s", (names, pid))
-    return RedirectResponse("/people", status_code=303)
+    return RedirectResponse(f"/people/{pid}?msg=Nicknames+saved.", status_code=303)
 
 
 @app.post("/people/{pid}/forget")
 def forget(pid: int, confirm: str = Form("")):
     if confirm != "forget":
-        return RedirectResponse("/people?error=type+forget+to+confirm", status_code=303)
+        return RedirectResponse(f"/people/{pid}?error=Type+forget+in+the+box+to+confirm.", status_code=303)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         if pid == db.me_person_id(conn):
-            return RedirectResponse("/people?error=cannot+forget+yourself", status_code=303)
+            return RedirectResponse(f"/people/{pid}?error=You+can%27t+forget+yourself.", status_code=303)
         conn.execute("DELETE FROM message_scores WHERE message_id IN (SELECT id FROM messages WHERE sender_person_id = %s)", (pid,))
         conn.execute("UPDATE messages SET body = NULL, word_count = 0 WHERE sender_person_id = %s", (pid,))
         conn.execute("DELETE FROM findings WHERE person_id = %s", (pid,))
@@ -294,7 +386,7 @@ def forget(pid: int, confirm: str = Form("")):
         push.forget_person(c, pid)
     except Exception as e:
         log.warning("could not delete VictoriaMetrics series: %s", e)
-    return RedirectResponse("/people", status_code=303)
+    return RedirectResponse("/people?msg=Forgotten.+Their+messages+are+blanked+and+their+findings+deleted.", status_code=303)
 
 
 # ---------------------------------------------------------------- chats

@@ -1,5 +1,5 @@
-{% extends "base.html" %}{% block body %}
-<p>Group size limit: <b>{{limit}}</b> (change it in Settings). Groups near the limit whose size was only estimated from who spoke are flagged for you to confirm.</p>
+{% extends "base.html" %}{% block title %}Chats{% endblock %}{% block body %}
+<p class="lede">Group size limit: <b>{{limit}}</b> (change it in Settings). Groups near the limit whose size was only estimated from who spoke are flagged for you to confirm.</p>
 <table><tr><th>Chat</th><th>Kind</th><th>Members</th><th>Messages</th><th>Status</th><th></th></tr>
 {% for c in chats %}<tr><td>{{c[3] or '(untitled)'}}</td><td>{{c[2]}}</td>
 <td>{{c[4] if c[4] is not none else '?'}} <span class="muted">{{c[5] or ''}}</span>
