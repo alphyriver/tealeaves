@@ -150,7 +150,14 @@ def secrets_dir() -> Path:
 
 
 def read_secret(name: str, required: bool = True) -> str | None:
+    """The secret in SECRETS_DIR/<name>. A name with dots (pseudonym.key) is also found with underscores
+    (pseudonym_key), for secret stores that only allow letters, digits and underscores in file names.
+    The name as given wins when both exist."""
     p = secrets_dir() / name
+    if not p.exists() and "." in name:
+        alt = secrets_dir() / name.replace(".", "_")
+        if alt.exists():
+            p = alt
     if not p.exists():
         if required:
             raise RuntimeError(f"secret file missing: {p}")

@@ -34,7 +34,9 @@ should list the card.
    sudo mkdir -p data/inbox && sudo chown -R 10001:10001 data
    ```
    Back up `secrets/pseudonym.key` and `secrets/session.key` somewhere safe. Without them the
-   pseudonym table (and the optional Telegram login) cannot be read.
+   pseudonym table (and the optional Telegram login) cannot be read. If your secrets come from a
+   store that only allows letters, digits and underscores in file names, name them
+   `pseudonym_key` and `session_key`; the app finds either spelling.
 3. Make your config:
    ```bash
    cp config/config.example.yaml config/config.yaml
