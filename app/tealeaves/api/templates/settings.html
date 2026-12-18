@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block body %}
+{% extends "base.html" %}{% block title %}Settings{% endblock %}{% block body %}
 {% if saved %}<p class="ok">Saved. Stats are being rebuilt.</p>{% endif %}
 <form method="post"><table><tr><th>Setting</th><th>Value</th><th>Set in</th></tr>
 {% for k in keys %}{% set v = values[k] %}<tr><td><code>{{k}}</code></td><td>

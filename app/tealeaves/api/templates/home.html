@@ -1,18 +1,18 @@
-{% extends "base.html" %}{% block body %}
+{% extends "base.html" %}{% block title %}Status{% endblock %}{% block body %}
 {% if request.query_params.get('uploaded') %}<p class="ok">Export saved to the inbox. The importer picks it up within a minute.</p>{% endif %}
 {% set ue = request.query_params.get('upload_error') %}{% if ue %}<p class="bad">{{ 'That file is not a readable zip.' if ue == 'zip' else 'Upload result.json or a .zip of a Telegram Desktop export.' }}</p>{% endif %}
-<p>{{counts[0]}} messages · {{counts[1]}} chats analysed · {{counts[2]}} chats skipped · {{counts[3]}} people tracked · {{counts[4]}} sessions · {{counts[5]}} findings</p>
+<p class="lede">{% if counts[0] %}{{ "{:,}".format(counts[0]) }} messages in {{counts[1]}} chats you analyse, with {{counts[2]}} more skipped. You track {{counts[3]}} {{ "person" if counts[3] == 1 else "people" }}; {{ "{:,}".format(counts[4]) }} conversations and {{ "{:,}".format(counts[5]) }} findings so far.{% else %}Nothing imported yet. Upload a Telegram Desktop export below, or log in on the Telegram page to pull chats directly.{% endif %}</p>
 <div class="card"><form action="/import" method="post" enctype="multipart/form-data">
 <b>Import a Telegram Desktop export</b>: result.json, or the export's .zip (JSON or HTML format)<br>
-<input type="file" name="file" accept=".json,.zip" required> <button>Upload</button></form>
+<input type="file" name="file" accept=".json,.zip" required> <button class="primary">Upload</button></form>
 <p class="muted">Only the chat data is taken out of a zip; photos and files are left in it. JSON exports work best:
 HTML ones have no ids for people, so set your own display name under Settings (me.names) if you import group chats.
 Large exports are easier to copy straight into the inbox folder on the server.</p></div>
-<h3>Imports</h3><table><tr><th>#</th><th>Started</th><th>File</th><th>Status</th><th>New</th><th>Edited</th><th>Seen</th><th>Chats skipped</th></tr>
+<h2>Imports</h2><table><tr><th>#</th><th>Started</th><th>File</th><th>Status</th><th>New</th><th>Edited</th><th>Seen</th><th>Chats skipped</th></tr>
 {% for i in imports %}<tr><td>{{i[0]}}</td><td>{{i[4].strftime('%Y-%m-%d %H:%M') if i[4]}}</td><td>{{i[3] or i[2]}}</td>
 <td class="{{'bad' if i[10]=='failed' else ''}}">{{i[10]}}{% if i[11] %}<br><span class="muted">{{i[11]}}</span>{% endif %}</td>
 <td>{{i[6]}}</td><td>{{i[7]}}</td><td>{{i[8]}}</td><td>{{i[9]}}</td></tr>{% else %}<tr><td colspan=8 class="muted">No imports yet.</td></tr>{% endfor %}</table>
-<h3>Job queue</h3><table><tr><th>Queue</th><th>Status</th><th>Count</th></tr>
+<h2>Job queue</h2><table><tr><th>Queue</th><th>Status</th><th>Count</th></tr>
 {% for q in queues %}<tr><td>{{q[0]}}</td><td>{{q[1]}}</td><td>{{q[2]}}</td></tr>{% endfor %}</table>
 {% if failed %}<h3>Failed jobs</h3><table><tr><th>#</th><th>Type</th><th>Scope</th><th>Tries</th><th>Error</th><th></th></tr>
 {% for f in failed %}<tr><td>{{f[0]}}</td><td>{{f[1]}}</td><td><code>{{f[2]|tojson}}</code></td><td>{{f[3]}}</td><td class="muted">{{(f[4] or '')[:300]}}</td>

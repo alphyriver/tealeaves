@@ -126,8 +126,9 @@ not covered by the recorded git commit.
    with a JSON export or the API pull of the same chat, and edits aren't recorded. In a one-to-one
    chat the app works out which name is yours; for group chats, put your display name in
    `me.names` on the settings page.
-3. On the People page, tick the 10 to 20 people you want tracked (you are always tracked as Self).
-   Add nicknames people use for each other; the anonymiser uses them.
+3. On the People page, press Track for the 10 to 20 people you want tracked (you are always tracked as Self).
+   Open a name to read their profile once the worker has summarised your conversations, and add the
+   nicknames people use for each other there; the anonymiser uses them.
 4. On the Chats page, confirm or exclude groups close to the size limit (default 50 members;
    bigger groups, channels and bots are skipped).
 5. The worker builds sessions, sentiment and stats, then queues local summaries, open loops,
@@ -192,7 +193,7 @@ you. Off until you log in:
 
 ## Forgetting someone
 
-People page, Forget: blanks their message text, deletes their scores, findings, pseudonyms and
+A person's profile page (People, then their name), Forget: blanks their message text, deletes their scores, findings, pseudonyms and
 metrics, and excludes them from future imports. It cannot be undone.
 
 ## Tested before handover, and what was not
