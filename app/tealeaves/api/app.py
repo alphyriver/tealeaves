@@ -27,10 +27,12 @@ from ..metrics import push
 from ..privacy import outbound
 from ..privacy.anonymiser import TOKEN_RE, Anonymiser
 from . import guard
+from .. import telegram_account as tg
 
 log = logging.getLogger(__name__)
 HERE = Path(__file__).parent
 app = FastAPI(title="tealeaves", docs_url=None, redoc_url=None)
+app.add_middleware(guard.SameOriginPosts)
 app.add_middleware(guard.ProxyGuard, **guard.from_env())
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
@@ -109,6 +111,120 @@ async def upload(file: UploadFile):
         return RedirectResponse("/?upload_error=zip", status_code=303)
     tmp.rename(inbox / f"{datetime.now():%Y%m%d-%H%M%S}-{name}")
     return RedirectResponse("/?uploaded=1", status_code=303)
+
+
+# ---------------------------------------------------------------- telegram
+
+def _telegram_redirect(msg: str | None = None, error: str | None = None) -> RedirectResponse:
+    from urllib.parse import urlencode
+    q = {k: v for k, v in (("msg", msg), ("error", error)) if v}
+    return RedirectResponse("/telegram" + (f"?{urlencode(q)}" if q else ""), status_code=303)
+
+
+@app.get("/telegram", response_class=HTMLResponse)
+def telegram_page(request: Request, msg: str | None = None, error: str | None = None):
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        store = tg.DbStore(conn)
+        account = store.load()
+        step = tg.state(store)
+        dialogs = conn.execute(
+            """SELECT d.platform_chat_id, d.kind, d.title, d.member_count, d.last_message_at, d.include, d.exclude,
+                      d.first_seen_at > now() - interval '7 days' AS new,
+                      (SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+                        WHERE ch.platform = 'telegram' AND ch.platform_chat_id = d.platform_chat_id) AS stored
+               FROM telegram_dialogs d ORDER BY d.last_message_at DESC NULLS LAST""").fetchall()
+        pulls = conn.execute(
+            """SELECT id, started_at, finished_at, status, messages_new, error FROM imports
+               WHERE source = 'api' ORDER BY id DESC LIMIT 5""").fetchall()
+        requested = cfg.get_state(conn, "telegram_pull_requested_at")
+        started = cfg.get_state(conn, "telegram_pull_started_for")
+    return render(request, "telegram.html", step=step, account=account, dialogs=dialogs, pulls=pulls,
+                  creds=tg.api_credentials() is not None, mode=c.get("import.platforms.telegram.selection") or "all",
+                  nightly=bool(c.get("import.platforms.telegram.api_pull")), schedule=c.get("import.schedule"),
+                  group_limit=c.get("filters.group_size_limit"), pull_waiting=bool(requested and requested != started),
+                  msg=msg, error=error)
+
+
+async def _telegram_call(fn, *args) -> tuple[object, str | None]:
+    """Run one Telegram action in a transaction that commits even when the action fails, so state it
+    saved on the way (an expired code clears the pending login) is kept."""
+    with db.tx() as conn:
+        try:
+            return await fn(conn, *args), None
+        except tg.LoginError as e:
+            return None, str(e)
+        except Exception as e:  # anything unexpected from Telegram: say what, not the request's details
+            log.exception("Telegram action failed")
+            return None, f"Telegram returned an error: {type(e).__name__}"
+
+
+async def _telegram_step(fn, *args, done: str | None = None):
+    step, error = await _telegram_call(lambda conn, *a: fn(tg.DbStore(conn), tg.telethon_client, *a), *args)
+    return _telegram_redirect(msg=done if step == "logged_in" else None, error=error)
+
+
+@app.post("/telegram/login/phone")
+async def telegram_phone(phone: str = Form(...)):
+    return await _telegram_step(tg.start_login, phone)
+
+
+@app.post("/telegram/login/code")
+async def telegram_code(code: str = Form(...)):
+    return await _telegram_step(tg.submit_code, code, done="Logged in. Refresh the chat list to choose what to pull.")
+
+
+@app.post("/telegram/login/password")
+async def telegram_password(password: str = Form(...)):
+    return await _telegram_step(tg.submit_password, password,
+                                done="Logged in. Refresh the chat list to choose what to pull.")
+
+
+@app.post("/telegram/login/cancel")
+def telegram_cancel():
+    with db.tx() as conn:
+        tg.cancel(tg.DbStore(conn))
+    return _telegram_redirect()
+
+
+@app.post("/telegram/logout")
+async def telegram_logout():
+    _, error = await _telegram_call(lambda conn: tg.logout(tg.DbStore(conn), tg.telethon_client))
+    return _telegram_redirect(msg=None if error else "Logged out. The session is gone from Telegram's device list too.",
+                              error=error)
+
+
+@app.post("/telegram/dialogs/refresh")
+async def telegram_refresh():
+    n, error = await _telegram_call(lambda conn: tg.refresh_dialogs(conn, tg.telethon_client))
+    return _telegram_redirect(msg=None if error else f"Found {n} chats.", error=error)
+
+
+@app.post("/telegram/selection")
+async def telegram_selection(request: Request):
+    form = await request.form()
+    mode = str(form.get("mode") or "all")
+    if mode not in tg.SELECTION_MODES:
+        return _telegram_redirect(error="unknown selection mode")
+    include = {str(x) for x in form.getlist("include")}
+    exclude = {str(x) for x in form.getlist("exclude")}
+    shown = {str(x) for x in form.getlist("shown")}
+    with db.tx() as conn:
+        cfg.set_ui_setting(conn, "import.platforms.telegram.selection", mode)
+        cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", form.get("nightly") == "on")
+        for pid in shown:  # both lists are kept, whichever mode is on
+            conn.execute("UPDATE telegram_dialogs SET include = %s, exclude = %s WHERE platform_chat_id = %s",
+                         (pid in include, pid in exclude, pid))
+    return _telegram_redirect(msg="Saved.")
+
+
+@app.post("/telegram/pull")
+def telegram_pull():
+    with db.tx() as conn:
+        if not tg.DbStore(conn).load().get("session_enc"):
+            return _telegram_redirect(error="log in to Telegram first")
+        cfg.set_state(conn, "telegram_pull_requested_at", datetime.now().isoformat(timespec="seconds"))
+    return _telegram_redirect(msg="Pull queued: the importer starts it within a minute.")
 
 
 # ---------------------------------------------------------------- people
@@ -259,6 +375,12 @@ async def save_settings(request: Request):
                     continue
                 if key == "analysis.claude.require_preview" and val not in ("always", "per_job_type", "never"):
                     continue
+                if key == "import.platforms.telegram.selection" and val not in tg.SELECTION_MODES:
+                    continue
+                if key == "me.telegram_user_id":
+                    if not str(val).isdigit() and val not in ("", None):
+                        continue
+                    val = int(val) if val else None
             if val != current:
                 cfg.set_ui_setting(conn, key, val)
         jobs.enqueue(conn, "rollups", {}, priority=30)

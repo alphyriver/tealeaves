@@ -11,7 +11,8 @@ import:
   schedule: "0 3 * * *"         # when the optional nightly pull runs
   platforms:
     telegram:
-      api_pull: false           # true only after `telegram-login`; stores an encrypted login on the server
+      api_pull: false           # the nightly pull; log in on the Telegram page first
+      selection: all            # all, only (chats ticked under Pull) or all_except (unticked under Skip)
 
 filters:
   group_size_limit: 50

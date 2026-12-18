@@ -113,6 +113,16 @@ def run_api_pull(c: cfg.Config) -> dict:
         return asyncio.run(telegram_api.pull(conn, c))
 
 
+def pull_requested() -> str | None:
+    """A "Pull now" from the Telegram page, not yet started. Marks it started before returning it."""
+    with db.tx() as conn:
+        requested = cfg.get_state(conn, "telegram_pull_requested_at")
+        if not requested or requested == cfg.get_state(conn, "telegram_pull_started_for"):
+            return None
+        cfg.set_state(conn, "telegram_pull_started_for", requested)
+        return requested
+
+
 def main() -> None:
     db.wait_for_db()
     db.migrate()
@@ -131,6 +141,11 @@ def main() -> None:
             scan_inbox(c)
         except Exception:
             log.exception("inbox scan failed")
+        if (requested := pull_requested()) is not None:
+            try:
+                log.info("Telegram API pull asked for in the web UI (%s): %s", requested, run_api_pull(c))
+            except Exception:
+                log.exception("Telegram API pull failed")
         if datetime.now(tz) >= next_pull:
             if c.get("import.platforms.telegram.api_pull"):
                 try:
