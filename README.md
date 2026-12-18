@@ -16,7 +16,7 @@ Details: [stock-take](docs/stock-take.md).
 
 ## Quick start
 
-On a server with Docker and the NVIDIA container toolkit:
+On a server with Docker and the NVIDIA container toolkit, with its `nvidia` runtime registered (`sudo nvidia-ctk runtime configure --runtime=docker`):
 
 ```bash
 cd app
