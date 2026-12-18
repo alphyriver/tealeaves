@@ -9,8 +9,8 @@ pytest.importorskip("psycopg")
 
 import httpx  # noqa: E402
 
-from chatanalysis import runs  # noqa: E402
-from chatanalysis.config import DEFAULTS, Config, _deep_merge  # noqa: E402
+from tealeaves import runs  # noqa: E402
+from tealeaves.config import DEFAULTS, Config, _deep_merge  # noqa: E402
 
 
 def conf(llm: dict) -> Config:
@@ -151,7 +151,7 @@ def test_litellm_down_records_nothing(monkeypatch, secrets):
 
 
 def test_secret_with_a_dot_is_also_found_with_underscores(secrets):
-    from chatanalysis.config import read_secret
+    from tealeaves.config import read_secret
 
     (secrets / "pseudonym_key").write_text("underscored\n")
     assert read_secret("pseudonym.key") == "underscored"

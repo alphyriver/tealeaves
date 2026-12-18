@@ -1,0 +1,576 @@
+{
+ "uid": "tealeaves-person",
+ "title": "tealeaves: Person",
+ "description": "One person: volume, balance, reply times, mood, style and what is still open.",
+ "tags": [
+  "tealeaves"
+ ],
+ "editable": true,
+ "schemaVersion": 39,
+ "time": {
+  "from": "now-2y",
+  "to": "now"
+ },
+ "timezone": "browser",
+ "templating": {
+  "list": [
+   {
+    "name": "person",
+    "label": "Person",
+    "type": "query",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "tealeaves-pg"
+    },
+    "query": "SELECT display_name AS __text, 'p' || lpad(id::text, 3, '0') AS __value FROM persons WHERE tracked AND NOT excluded ORDER BY display_name",
+    "definition": "tracked people",
+    "refresh": 1,
+    "includeAll": false,
+    "multi": false
+   }
+  ]
+ },
+ "annotations": {
+  "list": [
+   {
+    "name": "Life events",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "tealeaves-pg"
+    },
+    "enable": true,
+    "iconColor": "#f6c85f",
+    "target": {
+     "rawQuery": true,
+     "format": "table",
+     "refId": "Anno",
+     "editorMode": "code",
+     "rawSql": "SELECT at AS time, text, kind AS tags FROM annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
+    }
+   },
+   {
+    "name": "Imports",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "tealeaves-pg"
+    },
+    "enable": false,
+    "iconColor": "#8ab8ff",
+    "target": {
+     "rawQuery": true,
+     "format": "table",
+     "refId": "Imp",
+     "editorMode": "code",
+     "rawSql": "SELECT at AS time, text FROM annotations WHERE kind = 'import' AND $__timeFilter(at)"
+    }
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 11,
+   "type": "timeseries",
+   "title": "Messages per day",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_messages_total{scope=\"person\",person=\"$person\",period=\"day\"}",
+     "refId": "A",
+     "legendFormat": "{{direction}}",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 7
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 12,
+   "type": "timeseries",
+   "title": "Who starts conversations (share started by you)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_initiation_ratio{scope=\"person\",person=\"$person\",period=\"week\"}",
+     "refId": "A",
+     "legendFormat": "you",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 7,
+    "w": 8,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     },
+     "unit": "percentunit",
+     "min": 0,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 13,
+   "type": "timeseries",
+   "title": "Share of words written by you",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_word_share{scope=\"person\",person=\"$person\",period=\"week\"}",
+     "refId": "A",
+     "legendFormat": "you",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 8,
+    "y": 7,
+    "w": 8,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     },
+     "unit": "percentunit",
+     "min": 0,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 14,
+   "type": "timeseries",
+   "title": "Reply time (weekly median)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_reply_latency_median_seconds{scope=\"person\",person=\"$person\",period=\"week\"}",
+     "refId": "A",
+     "legendFormat": "{{direction}}",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 16,
+    "y": 7,
+    "w": 8,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     },
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "description": "sent = how fast you reply to them; received = how fast they reply to you"
+  },
+  {
+   "id": 15,
+   "type": "timeseries",
+   "title": "Mood (weekly mean, -1 to 1)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_sentiment_mean{scope=\"person\",person=\"$person\",period=\"week\"}",
+     "refId": "A",
+     "legendFormat": "{{direction}}",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 15,
+    "w": 12,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     },
+     "min": -1,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 16,
+   "type": "timeseries",
+   "title": "Style matching (how alike your function words are, 0 to 1)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_style_matching{scope=\"person\",person=\"$person\",period=\"week\"}",
+     "refId": "A",
+     "legendFormat": "match",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 12,
+    "y": 15,
+    "w": 12,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     },
+     "min": 0,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 17,
+   "type": "volkovlabs-echarts-panel",
+   "title": "Calendar of messages",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT m.sent_at::date AS day, count(*) AS messages FROM messages m JOIN chats ch ON ch.id = m.chat_id\nWHERE ch.counterpart_person_id = substring('$person' from 2)::bigint GROUP BY 1 ORDER BY 1"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 23,
+    "w": 24,
+    "h": 14
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "getOption": "const s = context.panel.data.series[0];\nif (!s) { return {}; }\nconst d = s.fields.find((x) => x.name === 'day').values;\nconst n = s.fields.find((x) => x.name === 'messages').values;\nconst data = d.map((v, i) => [new Date(v).toISOString().slice(0, 10), n[i]]);\nconst years = [...new Set(data.map((x) => x[0].slice(0, 4)))].slice(-3);\nconst max = Math.max(1, ...n);\nreturn { tooltip: { formatter: (p) => p.value[0] + ': ' + p.value[1] + ' messages' },\n  visualMap: { min: 0, max: max, show: false, inRange: { color: ['#1f2d3d', '#3fa7d6', '#f6c85f'] } },\n  calendar: years.map((y, i) => ({ range: y, top: 25 + i * 150, left: 40, right: 10, cellSize: ['auto', 15],\n    yearLabel: { show: true }, itemStyle: { borderWidth: 1, borderColor: '#0000' } })),\n  series: years.map((y, i) => ({ type: 'heatmap', coordinateSystem: 'calendar', calendarIndex: i,\n    data: data.filter((x) => x[0].startsWith(y)) })) };",
+    "renderer": "canvas",
+    "editorMode": "code",
+    "editor": {
+     "format": "auto"
+    }
+   }
+  },
+  {
+   "id": 18,
+   "type": "volkovlabs-echarts-panel",
+   "title": "How they write (Big Five style ratings, 1 to 5)",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT '$person' AS who, t.key AS trait, (t.value->>'score')::float AS score\nFROM findings f, jsonb_each(f.payload->'big_five') t\nWHERE f.kind = 'label' AND f.superseded_by IS NULL AND f.person_id = substring('$person' from 2)::bigint AND jsonb_typeof(t.value) = 'object'\nORDER BY f.created_at DESC"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 37,
+    "w": 10,
+    "h": 12
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "getOption": "const s = context.panel.data.series[0];\nif (!s) { return {}; }\nconst f = (n) => s.fields.find((x) => x.name === n).values;\nconst who = f('who'), trait = f('trait'), score = f('score');\nconst traits = [...new Set(trait)];\nconst people = [...new Set(who)];\nconst data = people.map((p) => ({ name: p, value: traits.map((t) => {\n  for (let i = 0; i < who.length; i++) { if (who[i] === p && trait[i] === t) { return score[i]; } }\n  return null; }) }));\nreturn { legend: { bottom: 0 }, tooltip: {},\n  radar: { indicator: traits.map((t) => ({ name: t.replaceAll('_', ' '), min: 1, max: 5 })), radius: '62%' },\n  series: [{ type: 'radar', data: data, areaStyle: { opacity: 0.12 } }] };",
+    "renderer": "canvas",
+    "editorMode": "code",
+    "editor": {
+     "format": "auto"
+    }
+   },
+   "description": "Ratings of how this person writes to you, each with evidence. Not a personality test."
+  },
+  {
+   "id": 19,
+   "type": "table",
+   "title": "Ratings with evidence",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT t.key AS rating, round((t.value->>'score')::numeric, 1) AS score,\n       round((t.value->>'confidence')::numeric, 2) AS confidence, t.value->>'quote' AS example\nFROM findings f, LATERAL (\n  SELECT key, value FROM jsonb_each(f.payload->'big_five')\n  UNION ALL SELECT key, value FROM jsonb_each(coalesce(f.payload->'communication_style', '{}'::jsonb))\n  UNION ALL SELECT k, f.payload->k FROM unnest(ARRAY['responsiveness','politeness','self_disclosure']) k\n) t\nWHERE f.kind = 'label' AND f.superseded_by IS NULL AND f.person_id = substring('$person' from 2)::bigint AND jsonb_typeof(t.value) = 'object'\nORDER BY 1"
+    }
+   ],
+   "gridPos": {
+    "x": 10,
+    "y": 37,
+    "w": 14,
+    "h": 12
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   }
+  },
+  {
+   "id": 20,
+   "type": "table",
+   "title": "Open loops",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT f.payload->>'text' AS item, f.payload->>'owner' AS owed_by, f.payload->>'status' AS status,\n       f.window_end::date AS from_chat_on\nFROM findings f WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.person_id = substring('$person' from 2)::bigint\nORDER BY f.window_end DESC NULLS LAST"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 49,
+    "w": 12,
+    "h": 10
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   }
+  },
+  {
+   "id": 21,
+   "type": "table",
+   "title": "Topics",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT f.payload->>'name' AS topic, (f.payload->>'count')::int AS sessions, f.payload->>'last_seen' AS last_seen\nFROM findings f WHERE f.kind = 'topic' AND f.superseded_by IS NULL AND f.person_id = substring('$person' from 2)::bigint\nORDER BY 2 DESC"
+    }
+   ],
+   "gridPos": {
+    "x": 12,
+    "y": 49,
+    "w": 12,
+    "h": 10
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   }
+  }
+ ],
+ "links": [
+  {
+   "title": "tealeaves",
+   "type": "dashboards",
+   "tags": [
+    "tealeaves"
+   ],
+   "asDropdown": true
+  }
+ ]
+}

@@ -1,0 +1,211 @@
+{
+ "uid": "tealeaves-topics",
+ "title": "tealeaves: Topics and memory",
+ "description": "What you talk about, what is still open, and what each conversation was about.",
+ "tags": [
+  "tealeaves"
+ ],
+ "editable": true,
+ "schemaVersion": 39,
+ "time": {
+  "from": "now-90d",
+  "to": "now"
+ },
+ "timezone": "browser",
+ "templating": {
+  "list": []
+ },
+ "annotations": {
+  "list": [
+   {
+    "name": "Life events",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "tealeaves-pg"
+    },
+    "enable": true,
+    "iconColor": "#f6c85f",
+    "target": {
+     "rawQuery": true,
+     "format": "table",
+     "refId": "Anno",
+     "editorMode": "code",
+     "rawSql": "SELECT at AS time, text, kind AS tags FROM annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
+    }
+   },
+   {
+    "name": "Imports",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "tealeaves-pg"
+    },
+    "enable": false,
+    "iconColor": "#8ab8ff",
+    "target": {
+     "rawQuery": true,
+     "format": "table",
+     "refId": "Imp",
+     "editorMode": "code",
+     "rawSql": "SELECT at AS time, text FROM annotations WHERE kind = 'import' AND $__timeFilter(at)"
+    }
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 36,
+   "type": "table",
+   "title": "Topics by person",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT p.display_name AS person, f.payload->>'name' AS topic, (f.payload->>'count')::int AS sessions\nFROM findings f JOIN persons p ON p.id = f.person_id\nWHERE f.kind = 'topic' AND f.superseded_by IS NULL ORDER BY 3 DESC LIMIT 200"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 12,
+    "h": 12
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   }
+  },
+  {
+   "id": 37,
+   "type": "table",
+   "title": "Open loops, everyone",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT p.display_name AS person, f.payload->>'text' AS item,\n       CASE f.payload->>'owner' WHEN 'me' THEN 'you' ELSE 'them' END AS owed_by,\n       coalesce(f.payload->>'status', 'open') AS status, f.window_end::date AS from_chat_on\nFROM findings f JOIN persons p ON p.id = f.person_id\nWHERE f.kind = 'open_loop' AND f.superseded_by IS NULL ORDER BY f.window_end DESC NULLS LAST"
+    }
+   ],
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 12,
+    "h": 12
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   }
+  },
+  {
+   "id": 38,
+   "type": "table",
+   "title": "Recent conversation summaries",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT f.window_start::date AS day, p.display_name AS person, f.payload->>'summary' AS summary,\n       f.payload->>'mood' AS mood\nFROM findings f LEFT JOIN persons p ON p.id = f.person_id\nWHERE f.kind = 'summary' AND f.superseded_by IS NULL AND $__timeFilter(f.window_start)\nORDER BY f.window_start DESC LIMIT 100"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 24,
+    "h": 14
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   },
+   "description": "Summaries are written by the local model from your messages and stay on this server."
+  },
+  {
+   "id": 39,
+   "type": "table",
+   "title": "Life events",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT at::date AS day, text FROM annotations WHERE kind = 'life_event' ORDER BY at DESC"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 26,
+    "w": 24,
+    "h": 6
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   }
+  }
+ ],
+ "links": [
+  {
+   "title": "tealeaves",
+   "type": "dashboards",
+   "tags": [
+    "tealeaves"
+   ],
+   "asDropdown": true
+  }
+ ]
+}

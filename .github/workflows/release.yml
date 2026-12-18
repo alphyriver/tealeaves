@@ -2,7 +2,7 @@
 #
 # On every push to main, after the CI checks pass, release-please reads the conventional commit messages
 # merged since the last release and keeps one release pull request open ("chore(main): release X.Y.Z").
-# That pull request bumps the version in app/pyproject.toml, app/chatanalysis/__init__.py and
+# That pull request bumps the version in app/pyproject.toml, app/tealeaves/__init__.py and
 # app/docker-compose.yml and adds the release notes to CHANGELOG.md. Nothing is released until you merge it.
 #
 # Merging the release pull request runs this workflow again. release-please then tags the commit vX.Y.Z and

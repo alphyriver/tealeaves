@@ -1,8 +1,8 @@
-# Chat analysis: Telegram proof of concept
+# tealeaves: Telegram proof of concept
 
 A self-hosted service that imports your Telegram history, works out per-person and whole-history
 statistics, runs summaries and labels on a local model, and shows it all in Grafana. Claude can
-query it through MCP, and only ever sees pseudonymised text. Design: the "Chat analysis app" design
+query it through MCP, and only ever sees pseudonymised text. Design: the "tealeaves app" design
 doc (snapshots in `../docs/`).
 
 ## What runs where
@@ -27,7 +27,7 @@ the worker and Ollama get the GPU through `runtime: nvidia` (the compose file sa
 `docker run --rm --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi`
 should list the card.
 
-1. Copy this `app` folder to the server, for example `/opt/chat-analysis`, and `cd` into it.
+1. Copy this `app` folder to the server, for example `/opt/tealeaves`, and `cd` into it.
 2. Make the secrets and data folders:
    ```bash
    sudo bash tools/make_secrets.sh
@@ -59,13 +59,13 @@ should list the card.
    - Install the Business Charts plugin: `grafana cli plugins install volkovlabs-echarts-panel`
      (or `GF_INSTALL_PLUGINS=volkovlabs-echarts-panel` on the container). It draws the radar and
      calendar panels; everything else is built in.
-   - Copy `grafana/provisioning/datasources/chat.yaml` and `grafana/provisioning/dashboards/chat.yaml`
+   - Copy `grafana/provisioning/datasources/tealeaves.yaml` and `grafana/provisioning/dashboards/tealeaves.yaml`
      into Grafana's provisioning folders, and `grafana/dashboards/*.json` into the folder the second
-     file names (`/var/lib/grafana/dashboards/chat`).
-   - Give Grafana these environment variables: `CHAT_VM_URL` (your VictoriaMetrics URL) and
-     `CHAT_PG_HOST` (`127.0.0.1:5433` if Grafana runs on the host; if Grafana runs in another
+     file names (`/var/lib/grafana/dashboards/tealeaves`).
+   - Give Grafana these environment variables: `TEALEAVES_VM_URL` (your VictoriaMetrics URL) and
+     `TEALEAVES_PG_HOST` (`127.0.0.1:5433` if Grafana runs on the host; if Grafana runs in another
      container, publish Postgres on the server's LAN IP in `docker-compose.yml` and use that).
-   - Mount `secrets/grafana_db_password` at `/run/secrets/chat/grafana_db_password`, or replace
+   - Mount `secrets/grafana_db_password` at `/run/secrets/tealeaves/grafana_db_password`, or replace
      the `$__file{...}` line with the password. Grafana logs in as `grafana_ro`, which cannot read
      message text, pseudonyms or anything waiting for approval.
 7. Open the settings page at `http://<server>:8080` (only on the server itself by default; set
@@ -129,7 +129,7 @@ not covered by the recorded git commit.
 ## Check the anonymiser before you trust it
 
 ```bash
-docker compose exec worker python -m chatanalysis anonymiser-eval
+docker compose exec worker python -m tealeaves anonymiser-eval
 ```
 It runs the built-in test set (20 lines, 26 identifying strings) with the local LLM sweep on and
 prints the share caught; the result also shows on the Pipeline dashboard. Write your own test file
@@ -140,7 +140,7 @@ would look like after pseudonymising.
 ## Choose the local model (decision 4)
 
 ```bash
-docker compose exec worker python -m chatanalysis model-bakeoff -n 20
+docker compose exec worker python -m tealeaves model-bakeoff -n 20
 ```
 Writes `data/bakeoff.md` with Qwen2.5 14B and Qwen3 14B summaries of the same 20 sessions side by
 side. The file holds real chat text, so read it on the server and delete it afterwards. Change the
@@ -159,16 +159,16 @@ back to names on the server.
 
 The MCP endpoint is `http://<server>:8081/mcp` (streamable HTTP) with the header
 `Authorization: Bearer <contents of secrets/mcp_token>`. To reach it from elsewhere, set
-`MCP_BIND` and `MCP_ALLOWED_HOSTS` (for example `chat-mcp.example.home:443`) in `.env` and put it
+`MCP_BIND` and `MCP_ALLOWED_HOSTS` (for example `tealeaves-mcp.example.home:443`) in `.env` and put it
 behind your reverse proxy. Everything it returns uses pseudonyms, and each call is logged on the
-Outbound page. For Claude Code: `claude mcp add --transport http chat http://<server>:8081/mcp --header "Authorization: Bearer <token>"`.
+Outbound page. For Claude Code: `claude mcp add --transport http tealeaves http://<server>:8081/mcp --header "Authorization: Bearer <token>"`.
 
 ## Optional: nightly pull from Telegram
 
 Off by default. It logs in as you, so only turn it on when you want it:
 1. Get an API id and hash at my.telegram.org and save them as `secrets/telegram_api_id` and
    `secrets/telegram_api_hash`.
-2. `docker compose run --rm importer python -m chatanalysis telegram-login` and type the code
+2. `docker compose run --rm importer python -m tealeaves telegram-login` and type the code
    Telegram sends you. The login is stored encrypted in `secrets/telegram.session.enc`.
 3. Set `import.platforms.telegram.api_pull: true` in `config/config.yaml` and restart the importer.
    It pulls new messages at 03:00 and rechecks the last 7 days for edits.
@@ -180,7 +180,7 @@ metrics, and excludes them from future imports. It cannot be undone.
 
 ## Tested before handover, and what was not
 
-Tested in a sandbox without a GPU, on a synthetic export (`python -m chatanalysis synth`:
+Tested in a sandbox without a GPU, on a synthetic export (`python -m tealeaves synth`:
 12 people, 18 chats, 14,149 messages over 2 years, with fake phone numbers, NRICs and addresses):
 
 - Import, file and message de-duplication, edits from a later export, group-size filter and
@@ -208,7 +208,7 @@ Not tested here, only on your server:
 ```bash
 python -m venv .venv && . .venv/bin/activate && pip install -e ".[test]"
 python tools/build_dashboards.py         # regenerate grafana/dashboards/*.json
-python -m chatanalysis synth --out /tmp/synth.json
+python -m tealeaves synth --out /tmp/synth.json
 python -m pytest tests                   # unit tests (no database needed)
 ```
 `tests/fake_ollama.py` is a stand-in for Ollama used by the end-to-end test (start the stack

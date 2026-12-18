@@ -1,4 +1,4 @@
-"""Unit tests for the web UI's proxy guard (chatanalysis/api/guard.py). Pure ASGI: no server or database.
+"""Unit tests for the web UI's proxy guard (tealeaves/api/guard.py). Pure ASGI: no server or database.
 
 Run from app/:  python -m pytest tests
 """
@@ -6,7 +6,7 @@ import asyncio
 
 import pytest
 
-from chatanalysis.api import guard
+from tealeaves.api import guard
 
 
 async def _inner(scope, receive, send):

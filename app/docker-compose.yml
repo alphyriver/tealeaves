@@ -1,24 +1,24 @@
-# Chat analysis, Telegram proof of concept.
+# tealeaves, Telegram proof of concept.
 #   docker compose --profile ollama up -d     core stack with the bundled Ollama (uses your existing VictoriaMetrics and Grafana)
 #   docker compose up -d                      core stack with a model server of your own (see litellm/config.openai-compatible.yaml)
 #   add --profile obs                         to also start a VictoriaMetrics and Grafana of its own
 # Secrets live in ./secrets (see tools/make_secrets.sh). Nothing listens outside the LAN unless you publish it.
 # Released images: TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves TEALEAVES_TAG=X.Y.Z docker compose pull, then
-# up -d --no-build (docs/releasing.md). Left unset, the images are built here as chatanalysis(-gpu):<version>.
+# up -d --no-build (docs/releasing.md). Left unset, the images are built here as tealeaves(-gpu):<version>.
 # The default tag follows each release: the release pull request updates the lines marked x-release-please-version.
 
 x-app: &app
   build: { context: ., target: base, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-  image: ${TEALEAVES_IMAGE:-chatanalysis}:${TEALEAVES_TAG:-0.1.1}  # x-release-please-version
+  image: ${TEALEAVES_IMAGE:-tealeaves}:${TEALEAVES_TAG:-0.1.1}  # x-release-please-version
   restart: unless-stopped
   group_add: ["10001"]
   environment: &appenv
-    CHAT_CONFIG: /config/config.yaml
-    SECRETS_DIR: /run/secrets/chat
+    TEALEAVES_CONFIG: /config/config.yaml
+    SECRETS_DIR: /run/secrets/tealeaves
     POSTGRES_HOST: postgres
   volumes:
     - ./config:/config:ro
-    - ./secrets:/run/secrets/chat:ro
+    - ./secrets:/run/secrets/tealeaves:ro
     - ./data:/data
   depends_on:
     postgres: { condition: service_healthy }
@@ -29,27 +29,27 @@ services:
     restart: unless-stopped
     group_add: ["10001"]
     environment:
-      POSTGRES_DB: chat
-      POSTGRES_USER: chat
-      POSTGRES_PASSWORD_FILE: /run/secrets/chat/postgres_password
+      POSTGRES_DB: tealeaves
+      POSTGRES_USER: tealeaves
+      POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password
     volumes:
       - pgdata:/var/lib/postgresql/data
-      - ./secrets:/run/secrets/chat:ro
+      - ./secrets:/run/secrets/tealeaves:ro
     ports: ["127.0.0.1:5433:5432"]   # for Grafana on the host; change to your LAN IP if Grafana runs elsewhere
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U chat -d chat"]
+      test: ["CMD-SHELL", "pg_isready -U tealeaves -d tealeaves"]
       interval: 5s
       retries: 30
 
   importer:
     <<: *app
-    command: ["python", "-m", "chatanalysis", "importer"]
+    command: ["python", "-m", "tealeaves", "importer"]
 
   worker:
     <<: *app
     build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-    image: ${TEALEAVES_IMAGE:-chatanalysis}-gpu:${TEALEAVES_TAG:-0.1.1}  # x-release-please-version
-    command: ["python", "-m", "chatanalysis", "worker"]
+    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.1.1}  # x-release-please-version
+    command: ["python", "-m", "tealeaves", "worker"]
     # GPU through the NVIDIA runtime, not deploy.resources.reservations.devices (see ollama below for why).
     runtime: nvidia
     environment:
@@ -58,23 +58,23 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     volumes:
       - ./config:/config:ro
-      - ./secrets:/run/secrets/chat:ro
+      - ./secrets:/run/secrets/tealeaves:ro
       - ./data:/data
       - models:/models
 
   api:
     <<: *app
-    command: ["python", "-m", "chatanalysis", "api"]
+    command: ["python", "-m", "tealeaves", "api"]
     environment:
       <<: *appenv
-      # Behind a sign-in proxy on a LAN: refuse requests that skip it (chatanalysis/api/guard.py).
+      # Behind a sign-in proxy on a LAN: refuse requests that skip it (tealeaves/api/guard.py).
       API_TRUSTED_PROXIES: ${API_TRUSTED_PROXIES:-}
       API_AUTH_HEADER: ${API_AUTH_HEADER:-}
     ports: ["${API_BIND:-127.0.0.1}:8080:8080"]   # settings and approvals page: put it behind your OIDC proxy
 
   mcp:
     <<: *app
-    command: ["python", "-m", "chatanalysis", "mcp"]
+    command: ["python", "-m", "tealeaves", "mcp"]
     environment:
       <<: *appenv
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:8081,127.0.0.1:8081}
@@ -106,13 +106,13 @@ services:
     group_add: ["10001"]
     volumes:
       - ${LITELLM_CONFIG:-./litellm/config.yaml}:/app/proxy.yaml:ro
-      - ./secrets:/run/secrets/chat:ro
+      - ./secrets:/run/secrets/tealeaves:ro
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
-        export LITELLM_MASTER_KEY="$$(cat /run/secrets/chat/litellm_master_key)";
-        [ -s /run/secrets/chat/anthropic_api_key ] && export ANTHROPIC_API_KEY="$$(cat /run/secrets/chat/anthropic_api_key)";
-        export MODEL_SERVER_API_KEY="$$(cat /run/secrets/chat/model_server_api_key 2>/dev/null)";
+        export LITELLM_MASTER_KEY="$$(cat /run/secrets/tealeaves/litellm_master_key)";
+        [ -s /run/secrets/tealeaves/anthropic_api_key ] && export ANTHROPIC_API_KEY="$$(cat /run/secrets/tealeaves/anthropic_api_key)";
+        export MODEL_SERVER_API_KEY="$$(cat /run/secrets/tealeaves/model_server_api_key 2>/dev/null)";
         [ -n "$$MODEL_SERVER_API_KEY" ] || export MODEL_SERVER_API_KEY=no-key;
         exec litellm --config /app/proxy.yaml --port 4000
     depends_on:
@@ -133,13 +133,13 @@ services:
     group_add: ["10001"]
     environment:
       GF_INSTALL_PLUGINS: volkovlabs-echarts-panel
-      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/chat/grafana_admin_password
-      CHAT_PG_HOST: postgres:5432
-      CHAT_VM_URL: http://victoriametrics:8428
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/tealeaves/grafana_admin_password
+      TEALEAVES_PG_HOST: postgres:5432
+      TEALEAVES_VM_URL: http://victoriametrics:8428
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
-      - ./grafana/dashboards:/var/lib/grafana/dashboards/chat:ro
-      - ./secrets:/run/secrets/chat:ro
+      - ./grafana/dashboards:/var/lib/grafana/dashboards/tealeaves:ro
+      - ./secrets:/run/secrets/tealeaves:ro
       - grafana:/var/lib/grafana
     ports: ["127.0.0.1:3000:3000"]
 
