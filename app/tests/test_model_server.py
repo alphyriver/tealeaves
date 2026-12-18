@@ -148,3 +148,15 @@ def test_litellm_routes_keep_alias_model_and_base_only(monkeypatch, secrets):
 def test_litellm_down_records_nothing(monkeypatch, secrets):
     make_calls(monkeypatch)
     assert runs.litellm_routes(Config(DEFAULTS)) is None
+
+
+def test_secret_with_a_dot_is_also_found_with_underscores(secrets):
+    from chatanalysis.config import read_secret
+
+    (secrets / "pseudonym_key").write_text("underscored\n")
+    assert read_secret("pseudonym.key") == "underscored"
+    (secrets / "pseudonym.key").write_text("dotted")
+    assert read_secret("pseudonym.key") == "dotted"           # the name as given wins
+    with pytest.raises(RuntimeError, match="session.key"):
+        read_secret("session.key")                             # neither exists: the error names the original
+    assert read_secret("session.key", required=False) is None

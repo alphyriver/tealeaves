@@ -1,0 +1,80 @@
+"""Refuse requests that did not come through the proxy that signs people in.
+
+The web UI has no login of its own; a reverse proxy with forward auth (Authentik, oauth2-proxy, ...) does
+that. On a flat LAN anyone can skip the proxy and open the container's address directly, so set:
+
+  API_TRUSTED_PROXIES  comma-separated addresses or networks the proxy connects from (10.20.0.1,10.0.0.0/24).
+                       A request from anywhere else gets 403.
+  API_AUTH_HEADER      a header the proxy sets once someone has signed in (X-Authentik-Username). A request
+                       without it, or with it empty, gets 403.
+
+Both unset: no check, as before (the compose file binds the UI to 127.0.0.1 by default). Requests from the
+container itself (loopback, such as a health check) are always let through.
+"""
+from __future__ import annotations
+
+import ipaddress
+import logging
+import os
+
+log = logging.getLogger(__name__)
+
+Network = ipaddress.IPv4Network | ipaddress.IPv6Network
+
+
+def parse_networks(text: str | None) -> list[Network]:
+    nets = []
+    for part in (text or "").split(","):
+        part = part.strip()
+        if part:
+            nets.append(ipaddress.ip_network(part, strict=False))  # a bad entry fails at start, not silently
+    return nets
+
+
+def from_env() -> dict:
+    return {"trusted": parse_networks(os.environ.get("API_TRUSTED_PROXIES")),
+            "header": (os.environ.get("API_AUTH_HEADER") or "").strip() or None}
+
+
+class ProxyGuard:
+    """ASGI middleware; see the module docstring."""
+
+    def __init__(self, app, trusted: list[Network] | None = None, header: str | None = None):
+        self.app = app
+        self.trusted = trusted or []
+        self.header = header.lower().encode("latin-1") if header else None
+        if self.trusted or self.header:
+            log.info("web UI only through the proxy: from %s, with header %s",
+                     ", ".join(map(str, self.trusted)) or "anywhere", header or "(none)")
+
+    def allowed(self, scope) -> bool:
+        client = scope.get("client")
+        try:
+            ip = ipaddress.ip_address(client[0]) if client else None
+        except ValueError:
+            ip = None
+        if ip is not None and ip.is_loopback:
+            return True
+        if self.trusted and (ip is None or not any(ip in net for net in self.trusted)):
+            return False
+        if self.header:
+            value = dict(scope.get("headers") or []).get(self.header, b"").strip()
+            if not value:
+                return False
+        return True
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] not in ("http", "websocket") or self.allowed(scope):
+            await self.app(scope, receive, send)
+            return
+        client = scope.get("client")
+        log.warning("refused %s %s from %s: not through the signing-in proxy",
+                    scope.get("method", "WS"), scope.get("path"), client[0] if client else "unknown")
+        if scope["type"] == "websocket":
+            await send({"type": "websocket.close", "code": 1008})
+            return
+        body = b"Forbidden: open this page through the sign-in proxy.\n"
+        await send({"type": "http.response.start", "status": 403,
+                    "headers": [(b"content-type", b"text/plain; charset=utf-8"),
+                                (b"content-length", str(len(body)).encode())]})
+        await send({"type": "http.response.body", "body": body})
