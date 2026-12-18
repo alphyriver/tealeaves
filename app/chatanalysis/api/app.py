@@ -1,7 +1,8 @@
 """Small web UI (FastAPI + HTMX): import status, people to track or exclude, skipped chats, settings,
 Claude payload approvals, the outbound log and life-event annotations.
 
-It has no login of its own: put it behind your reverse proxy with OIDC, and bind it to the LAN only.
+It has no login of its own: put it behind your reverse proxy with OIDC, and bind it to the LAN only. With
+API_TRUSTED_PROXIES and API_AUTH_HEADER set, requests that skip the proxy are refused (see guard.py).
 """
 from __future__ import annotations
 
@@ -24,10 +25,12 @@ from .. import db, jobs
 from ..metrics import push
 from ..privacy import outbound
 from ..privacy.anonymiser import TOKEN_RE, Anonymiser
+from . import guard
 
 log = logging.getLogger(__name__)
 HERE = Path(__file__).parent
 app = FastAPI(title="Chat analysis", docs_url=None, redoc_url=None)
+app.add_middleware(guard.ProxyGuard, **guard.from_env())
 app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
 

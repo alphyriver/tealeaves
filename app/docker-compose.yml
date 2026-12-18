@@ -9,7 +9,7 @@
 
 x-app: &app
   build: { context: ., target: base, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-  image: ${TEALEAVES_IMAGE:-chatanalysis}:${TEALEAVES_TAG:-0.1.0}  # x-release-please-version
+  image: ${TEALEAVES_IMAGE:-chatanalysis}:${TEALEAVES_TAG:-0.1.1}  # x-release-please-version
   restart: unless-stopped
   group_add: ["10001"]
   environment: &appenv
@@ -48,7 +48,7 @@ services:
   worker:
     <<: *app
     build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-    image: ${TEALEAVES_IMAGE:-chatanalysis}-gpu:${TEALEAVES_TAG:-0.1.0}  # x-release-please-version
+    image: ${TEALEAVES_IMAGE:-chatanalysis}-gpu:${TEALEAVES_TAG:-0.1.1}  # x-release-please-version
     command: ["python", "-m", "chatanalysis", "worker"]
     # GPU through the NVIDIA runtime, not deploy.resources.reservations.devices (see ollama below for why).
     runtime: nvidia
@@ -65,6 +65,11 @@ services:
   api:
     <<: *app
     command: ["python", "-m", "chatanalysis", "api"]
+    environment:
+      <<: *appenv
+      # Behind a sign-in proxy on a LAN: refuse requests that skip it (chatanalysis/api/guard.py).
+      API_TRUSTED_PROXIES: ${API_TRUSTED_PROXIES:-}
+      API_AUTH_HEADER: ${API_AUTH_HEADER:-}
     ports: ["${API_BIND:-127.0.0.1}:8080:8080"]   # settings and approvals page: put it behind your OIDC proxy
 
   mcp:

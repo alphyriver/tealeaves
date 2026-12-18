@@ -34,7 +34,9 @@ should list the card.
    sudo mkdir -p data/inbox && sudo chown -R 10001:10001 data
    ```
    Back up `secrets/pseudonym.key` and `secrets/session.key` somewhere safe. Without them the
-   pseudonym table (and the optional Telegram login) cannot be read.
+   pseudonym table (and the optional Telegram login) cannot be read. If your secrets come from a
+   store that only allows letters, digits and underscores in file names, name them
+   `pseudonym_key` and `session_key`; the app finds either spelling.
 3. Make your config:
    ```bash
    cp config/config.example.yaml config/config.yaml
@@ -68,6 +70,14 @@ should list the card.
      message text, pseudonyms or anything waiting for approval.
 7. Open the settings page at `http://<server>:8080` (only on the server itself by default; set
    `API_BIND=0.0.0.0` in a `.env` file and put it behind your OIDC proxy to reach it from elsewhere).
+   The page has no login of its own, and on a LAN anyone could skip the proxy and open the server's
+   address directly. Stop that in `.env` with the address the proxy connects from, and the header it
+   sets once someone has signed in:
+   ```bash
+   API_TRUSTED_PROXIES=192.168.1.1          # comma-separated addresses or networks
+   API_AUTH_HEADER=X-Authentik-Username     # or X-Forwarded-User, Remote-User, ...
+   ```
+   Anything else then gets 403. Health checks from inside the container still work.
 
 ## Your own model server
 
