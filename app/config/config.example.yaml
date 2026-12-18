@@ -2,10 +2,12 @@
 me:
   display_name: "Alph"
   telegram_user_id: null        # only needed for single-chat exports; full exports carry it
+  names: []                     # your display name(s), for group chats in HTML exports (no user ids there)
 timezone: Asia/Singapore
 
 import:
-  inbox_dir: /data/inbox        # drop result.json here (./data/inbox on the server)
+  inbox_dir: /data/inbox        # drop result.json, an export folder or its .zip here (./data/inbox on the server)
+  max_extract_bytes: 2147483648 # most chat data taken out of one export zip (media is never extracted)
   schedule: "0 3 * * *"         # when the optional nightly pull runs
   platforms:
     telegram:

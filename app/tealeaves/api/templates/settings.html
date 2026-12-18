@@ -5,6 +5,7 @@
 {% if v is sameas true or v is sameas false %}<input type="checkbox" name="{{k}}" {{'checked' if v}}>
 {% elif k.startswith('analysis.routes.') %}<select name="{{k}}"><option {{'selected' if v=='local'}}>local</option><option {{'selected' if v=='claude'}}>claude</option></select>
 {% elif k == 'analysis.claude.require_preview' %}<select name="{{k}}">{% for o in ['always','per_job_type','never'] %}<option {{'selected' if v==o}}>{{o}}</option>{% endfor %}</select>
+{% elif v is iterable and v is not string %}<input name="{{k}}" value="{{ v|join(', ') }}" placeholder="comma-separated">
 {% else %}<input name="{{k}}" value="{{'' if v is none else v}}">{% endif %}</td><td class="muted">{{sources.get(k, 'default')}}</td></tr>{% endfor %}</table>
 <p><button>Save settings</button></p></form>
 <h3>Claude</h3><p>Tokens sent to Claude this month: {{used}}.</p>

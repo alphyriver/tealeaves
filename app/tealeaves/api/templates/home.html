@@ -1,10 +1,13 @@
 {% extends "base.html" %}{% block body %}
 {% if request.query_params.get('uploaded') %}<p class="ok">Export saved to the inbox. The importer picks it up within a minute.</p>{% endif %}
+{% set ue = request.query_params.get('upload_error') %}{% if ue %}<p class="bad">{{ 'That file is not a readable zip.' if ue == 'zip' else 'Upload result.json or a .zip of a Telegram Desktop export.' }}</p>{% endif %}
 <p>{{counts[0]}} messages · {{counts[1]}} chats analysed · {{counts[2]}} chats skipped · {{counts[3]}} people tracked · {{counts[4]}} sessions · {{counts[5]}} findings</p>
 <div class="card"><form action="/import" method="post" enctype="multipart/form-data">
-<b>Import a Telegram Desktop export</b> (result.json, machine-readable JSON format)<br>
-<input type="file" name="file" accept=".json" required> <button>Upload</button></form>
-<p class="muted">Large exports are easier to copy straight into the inbox folder on the server.</p></div>
+<b>Import a Telegram Desktop export</b>: result.json, or the export's .zip (JSON or HTML format)<br>
+<input type="file" name="file" accept=".json,.zip" required> <button>Upload</button></form>
+<p class="muted">Only the chat data is taken out of a zip; photos and files are left in it. JSON exports work best:
+HTML ones have no ids for people, so set your own display name under Settings (me.names) if you import group chats.
+Large exports are easier to copy straight into the inbox folder on the server.</p></div>
 <h3>Imports</h3><table><tr><th>#</th><th>Started</th><th>File</th><th>Status</th><th>New</th><th>Edited</th><th>Seen</th><th>Chats skipped</th></tr>
 {% for i in imports %}<tr><td>{{i[0]}}</td><td>{{i[4].strftime('%Y-%m-%d %H:%M') if i[4]}}</td><td>{{i[3] or i[2]}}</td>
 <td class="{{'bad' if i[10]=='failed' else ''}}">{{i[10]}}{% if i[11] %}<br><span class="muted">{{i[11]}}</span>{% endif %}</td>

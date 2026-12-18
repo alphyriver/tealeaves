@@ -11,6 +11,7 @@ import logging
 import os
 import re
 import shutil
+import zipfile
 from datetime import datetime
 from pathlib import Path
 
@@ -91,16 +92,21 @@ def retry_job(job_id: int):
 
 @app.post("/import")
 async def upload(file: UploadFile):
+    """Save an uploaded export (result.json, or a .zip of a JSON or HTML export) into the inbox."""
     with db.tx() as conn:
         c = cfg.Config.load(conn)
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
     inbox.mkdir(parents=True, exist_ok=True)
     name = re.sub(r"[^\w.-]", "_", file.filename or "result.json")
-    if not name.endswith(".json"):
-        name += ".json"
+    suffix = Path(name).suffix.lower()
+    if suffix not in (".json", ".zip"):
+        return RedirectResponse("/?upload_error=type", status_code=303)
     tmp = inbox / f".upload-{datetime.now():%Y%m%d%H%M%S}.part"
     with open(tmp, "wb") as f:
-        shutil.copyfileobj(file.file, f)
+        shutil.copyfileobj(file.file, f, 1 << 20)
+    if suffix == ".zip" and not zipfile.is_zipfile(tmp):
+        tmp.unlink()
+        return RedirectResponse("/?upload_error=zip", status_code=303)
     tmp.rename(inbox / f"{datetime.now():%Y%m%d-%H%M%S}-{name}")
     return RedirectResponse("/?uploaded=1", status_code=303)
 
@@ -239,7 +245,9 @@ async def save_settings(request: Request):
                 continue
             else:
                 raw = str(form.get(key)).strip()
-                if isinstance(current, int) and not isinstance(current, bool):
+                if isinstance(current, list):
+                    val = [x.strip() for x in raw.split(",") if x.strip()]
+                elif isinstance(current, int) and not isinstance(current, bool):
                     val = int(raw)
                 elif isinstance(current, float):
                     val = float(raw)

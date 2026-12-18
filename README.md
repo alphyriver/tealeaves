@@ -34,7 +34,7 @@ Already run a model server (llama.cpp, vLLM, anything OpenAI-compatible)? Leave 
 
 Rather pull a released image than build? See [running a release](docs/releasing.md#running-a-release-on-the-server).
 
-Then export your Telegram history from Telegram Desktop as machine-readable JSON, drop `result.json` into `app/data/inbox/`, and open `http://127.0.0.1:8080` to pick who to track. Full steps, Grafana setup and the MCP connection are in [app/README.md](app/README.md).
+Then export your Telegram history from Telegram Desktop as machine-readable JSON, drop `result.json` (or the export's zip) into `app/data/inbox/`, and open `http://127.0.0.1:8080` to pick who to track. Full steps, Grafana setup and the MCP connection are in [app/README.md](app/README.md).
 
 ## Privacy
 

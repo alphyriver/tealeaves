@@ -10,7 +10,7 @@ doc (snapshots in `../docs/`).
 | Service | What it does | Port (host) |
 |---|---|---|
 | postgres | Messages, scores, rollups, findings, pseudonyms (encrypted), settings | 127.0.0.1:5433 |
-| importer | Watches `data/inbox` for Telegram exports; optional nightly pull (off) | none |
+| importer | Watches `data/inbox` for Telegram exports (JSON, HTML or a zip of either); optional nightly pull (off) | none |
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metrics push (GPU) | none |
 | api | Settings, tracking, exclusions, approvals, outbound log, anonymiser preview | 127.0.0.1:8080 |
 | mcp | MCP server for Claude: list_people, person_profile, self_profile, get_metrics, open_loops | 127.0.0.1:8081 |
@@ -115,9 +115,17 @@ not covered by the recorded git commit.
 1. In Telegram Desktop: Settings, Advanced, Export Telegram data. Tick personal chats, private
    groups and "Account information", untick media (photos, videos, files) to keep it small,
    choose **Machine-readable JSON**, and set the date range to all time.
-2. Upload `result.json` on the Import card of the settings page, or copy it to `data/inbox/`.
-   The importer picks it up within a minute. Importing the same file again does nothing; a newer
-   export only adds new and edited messages.
+2. Upload `result.json`, or the export's `.zip`, on the Import card of the status page, or copy
+   the file, the zip or the export folder to `data/inbox/`. The importer picks it up within a
+   minute. From a zip it takes only the chat data (`result.json` or the `messages*.html` pages),
+   never the media, and at most `import.max_extract_bytes` of it (2 GiB). Importing the same
+   export again does nothing; a newer export only adds new and edited messages.
+
+   HTML exports (Export chat history, format HTML) work too, with less detail: they have the
+   real message ids but no ids for chats or people, only names. So an HTML import doesn't merge
+   with a JSON export or the API pull of the same chat, and edits aren't recorded. In a one-to-one
+   chat the app works out which name is yours; for group chats, put your display name in
+   `me.names` on the settings page.
 3. On the People page, tick the 10 to 20 people you want tracked (you are always tracked as Self).
    Add nicknames people use for each other; the anonymiser uses them.
 4. On the Chats page, confirm or exclude groups close to the size limit (default 50 members;
