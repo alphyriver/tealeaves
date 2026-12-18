@@ -1,0 +1,494 @@
+{
+ "uid": "tealeaves-overview",
+ "title": "tealeaves: Overview",
+ "description": "Volume, mood and who you talk to, across every analysed chat.",
+ "tags": [
+  "tealeaves"
+ ],
+ "editable": true,
+ "schemaVersion": 39,
+ "time": {
+  "from": "now-2y",
+  "to": "now"
+ },
+ "timezone": "browser",
+ "templating": {
+  "list": []
+ },
+ "annotations": {
+  "list": [
+   {
+    "name": "Life events",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "tealeaves-pg"
+    },
+    "enable": true,
+    "iconColor": "#f6c85f",
+    "target": {
+     "rawQuery": true,
+     "format": "table",
+     "refId": "Anno",
+     "editorMode": "code",
+     "rawSql": "SELECT at AS time, text, kind AS tags FROM annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
+    }
+   },
+   {
+    "name": "Imports",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "tealeaves-pg"
+    },
+    "enable": false,
+    "iconColor": "#8ab8ff",
+    "target": {
+     "rawQuery": true,
+     "format": "table",
+     "refId": "Imp",
+     "editorMode": "code",
+     "rawSql": "SELECT at AS time, text FROM annotations WHERE kind = 'import' AND $__timeFilter(at)"
+    }
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 1,
+   "type": "stat",
+   "title": "Messages",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT count(*) FROM messages"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "none",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 2,
+   "type": "stat",
+   "title": "Chats analysed",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT count(*) FROM chats WHERE skipped_reason IS NULL"
+    }
+   ],
+   "gridPos": {
+    "x": 4,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "none",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 3,
+   "type": "stat",
+   "title": "Chats skipped",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT count(*) FROM chats WHERE skipped_reason IS NOT NULL"
+    }
+   ],
+   "gridPos": {
+    "x": 8,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "none",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 4,
+   "type": "stat",
+   "title": "People tracked",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT count(*) FROM persons WHERE tracked"
+    }
+   ],
+   "gridPos": {
+    "x": 12,
+    "y": 0,
+    "w": 4,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "none",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 5,
+   "type": "stat",
+   "title": "Last import",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT max(finished_at) FROM imports WHERE status = 'done'"
+    }
+   ],
+   "gridPos": {
+    "x": 16,
+    "y": 0,
+    "w": 8,
+    "h": 4
+   },
+   "fieldConfig": {
+    "defaults": {
+     "unit": "dateTimeFromNow"
+    },
+    "overrides": []
+   },
+   "options": {
+    "reduceOptions": {
+     "calcs": [
+      "lastNotNull"
+     ]
+    },
+    "colorMode": "none",
+    "graphMode": "none"
+   }
+  },
+  {
+   "id": 6,
+   "type": "timeseries",
+   "title": "Messages per day, all chats",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_messages_total{scope=\"all\",person=\"all\",period=\"day\"}",
+     "refId": "A",
+     "legendFormat": "{{direction}}",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 4,
+    "w": 24,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 7,
+   "type": "timeseries",
+   "title": "People you talked to, per week",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_active_contacts{scope=\"all\",person=\"all\",period=\"week\"}",
+     "refId": "A",
+     "legendFormat": "contacts",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 12,
+    "w": 12,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 8,
+   "type": "timeseries",
+   "title": "Mood across all chats (weekly mean, -1 to 1)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_sentiment_mean{scope=\"all\",person=\"all\",period=\"week\"}",
+     "refId": "A",
+     "legendFormat": "{{direction}}",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 12,
+    "y": 12,
+    "w": 12,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     },
+     "min": -1,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 9,
+   "type": "table",
+   "title": "Most talked to, last 90 days",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT p.display_name AS person,\n       sum(r.value) FILTER (WHERE r.metric = 'messages.sent') AS sent,\n       sum(r.value) FILTER (WHERE r.metric = 'messages.received') AS received,\n       max(r.period_start) FILTER (WHERE r.metric LIKE 'messages.%') AS last_active\nFROM metric_rollups r JOIN persons p ON p.id = r.person_id\nWHERE r.scope = 'person' AND r.period = 'day' AND r.period_start >= current_date - 90 AND NOT p.excluded\nGROUP BY p.display_name ORDER BY coalesce(sum(r.value) FILTER (WHERE r.metric LIKE 'messages.%'), 0) DESC\nLIMIT 20"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 20,
+    "w": 12,
+    "h": 10
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   }
+  },
+  {
+   "id": 10,
+   "type": "table",
+   "title": "Gone quiet: tracked people with no messages for 30+ days",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT p.display_name AS person, max(m.sent_at)::date AS last_message,\n       current_date - max(m.sent_at)::date AS days_quiet\nFROM persons p JOIN chats ch ON ch.counterpart_person_id = p.id JOIN messages m ON m.chat_id = ch.id\nWHERE p.tracked AND NOT p.excluded GROUP BY p.display_name\nHAVING max(m.sent_at) < now() - interval '30 days' ORDER BY days_quiet"
+    }
+   ],
+   "gridPos": {
+    "x": 12,
+    "y": 20,
+    "w": 12,
+    "h": 10
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   }
+  }
+ ],
+ "links": [
+  {
+   "title": "tealeaves",
+   "type": "dashboards",
+   "tags": [
+    "tealeaves"
+   ],
+   "asDropdown": true
+  }
+ ]
+}

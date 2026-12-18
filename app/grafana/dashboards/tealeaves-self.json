@@ -1,0 +1,393 @@
+{
+ "uid": "tealeaves-self",
+ "title": "tealeaves: Self",
+ "description": "Your own side of every conversation.",
+ "tags": [
+  "tealeaves"
+ ],
+ "editable": true,
+ "schemaVersion": 39,
+ "time": {
+  "from": "now-2y",
+  "to": "now"
+ },
+ "timezone": "browser",
+ "templating": {
+  "list": []
+ },
+ "annotations": {
+  "list": [
+   {
+    "name": "Life events",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "tealeaves-pg"
+    },
+    "enable": true,
+    "iconColor": "#f6c85f",
+    "target": {
+     "rawQuery": true,
+     "format": "table",
+     "refId": "Anno",
+     "editorMode": "code",
+     "rawSql": "SELECT at AS time, text, kind AS tags FROM annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
+    }
+   },
+   {
+    "name": "Imports",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "tealeaves-pg"
+    },
+    "enable": false,
+    "iconColor": "#8ab8ff",
+    "target": {
+     "rawQuery": true,
+     "format": "table",
+     "refId": "Imp",
+     "editorMode": "code",
+     "rawSql": "SELECT at AS time, text FROM annotations WHERE kind = 'import' AND $__timeFilter(at)"
+    }
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 28,
+   "type": "text",
+   "title": "About this page",
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 2
+   },
+   "options": {
+    "mode": "markdown",
+    "content": "How **you** write, across everyone you talk to, and how that changes with each person. Ratings describe your writing in these chats, not who you are."
+   }
+  },
+  {
+   "id": 29,
+   "type": "timeseries",
+   "title": "Your mood when writing (weekly mean)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_sentiment_mean{scope=\"self\",person=\"self\",period=\"week\"}",
+     "refId": "A",
+     "legendFormat": "you",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 2,
+    "w": 12,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     },
+     "min": -1,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 30,
+   "type": "timeseries",
+   "title": "How fast you reply (weekly median)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_reply_latency_median_seconds{scope=\"self\",person=\"self\",period=\"week\"}",
+     "refId": "A",
+     "legendFormat": "you",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 12,
+    "y": 2,
+    "w": 12,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     },
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 31,
+   "type": "timeseries",
+   "title": "People you talked to",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_active_contacts{scope=\"all\",person=\"all\",period=\"month\"}",
+     "refId": "A",
+     "legendFormat": "per month",
+     "interval": "30d"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 10,
+    "w": 12,
+    "h": 8
+   },
+   "interval": "30d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 32,
+   "type": "timeseries",
+   "title": "Emoji per message",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_emoji_rate{scope=\"self\",person=\"self\",period=\"week\"}",
+     "refId": "A",
+     "legendFormat": "you",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 12,
+    "y": 10,
+    "w": 12,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 33,
+   "type": "volkovlabs-echarts-panel",
+   "title": "Your style ratings (1 to 5)",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT 'you' AS who, t.key AS trait, (t.value->>'score')::float AS score\nFROM findings f, jsonb_each(f.payload->'big_five') t\nWHERE f.kind = 'self_profile' AND f.superseded_by IS NULL AND jsonb_typeof(t.value) = 'object'"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 18,
+    "w": 10,
+    "h": 12
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "getOption": "const s = context.panel.data.series[0];\nif (!s) { return {}; }\nconst f = (n) => s.fields.find((x) => x.name === n).values;\nconst who = f('who'), trait = f('trait'), score = f('score');\nconst traits = [...new Set(trait)];\nconst people = [...new Set(who)];\nconst data = people.map((p) => ({ name: p, value: traits.map((t) => {\n  for (let i = 0; i < who.length; i++) { if (who[i] === p && trait[i] === t) { return score[i]; } }\n  return null; }) }));\nreturn { legend: { bottom: 0 }, tooltip: {},\n  radar: { indicator: traits.map((t) => ({ name: t.replaceAll('_', ' '), min: 1, max: 5 })), radius: '62%' },\n  series: [{ type: 'radar', data: data, areaStyle: { opacity: 0.12 } }] };",
+    "renderer": "canvas",
+    "editorMode": "code",
+    "editor": {
+     "format": "auto"
+    }
+   }
+  },
+  {
+   "id": 34,
+   "type": "table",
+   "title": "How you write to each person, compared with your average",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT p.display_name AS person,\n       round(max(r.value) FILTER (WHERE r.metric = 'messages_sent')::numeric) AS messages_you_sent,\n       round(max(r.value) FILTER (WHERE r.metric = 'msg_length_diff')::numeric, 1) AS words_per_msg_vs_avg,\n       round(max(r.value) FILTER (WHERE r.metric = 'emoji_rate_diff')::numeric, 2) AS emoji_vs_avg,\n       round(max(r.value) FILTER (WHERE r.metric = 'formality_diff')::numeric, 2) AS formality_vs_avg,\n       round(max(r.value) FILTER (WHERE r.metric = 'style_matching_diff')::numeric, 2) AS style_match_vs_avg\nFROM metric_rollups r JOIN persons p ON p.id = r.person_id\nWHERE r.scope = 'self_by_person' AND r.period = 'all' AND p.tracked\nGROUP BY p.display_name ORDER BY 2 DESC NULLS LAST"
+    }
+   ],
+   "gridPos": {
+    "x": 10,
+    "y": 18,
+    "w": 14,
+    "h": 12
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   },
+   "description": "Positive numbers mean you do more of it with this person than you do on average."
+  },
+  {
+   "id": 35,
+   "type": "table",
+   "title": "What you owe people",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "tealeaves-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "tealeaves-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT p.display_name AS person, f.payload->>'text' AS item, f.window_end::date AS from_chat_on\nFROM findings f JOIN persons p ON p.id = f.person_id\nWHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.payload->>'owner' = 'me'\n  AND coalesce(f.payload->>'status', 'open') = 'open'\nORDER BY f.window_end DESC NULLS LAST"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 30,
+    "w": 24,
+    "h": 9
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "showHeader": true,
+    "cellHeight": "sm"
+   }
+  }
+ ],
+ "links": [
+  {
+   "title": "tealeaves",
+   "type": "dashboards",
+   "tags": [
+    "tealeaves"
+   ],
+   "asDropdown": true
+  }
+ ]
+}

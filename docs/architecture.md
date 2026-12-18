@@ -43,7 +43,7 @@ Ports bind to `127.0.0.1` by default. Setup is in `app/README.md`.
 - Nothing leaves the server without passing the anonymising layer.
 - People are compared with their own past, never ranked against each other, and every label shows its evidence and confidence.
 
-## Code layout (`app/chatanalysis/`)
+## Code layout (`app/tealeaves/`)
 
 | Folder | What's in it |
 |---|---|

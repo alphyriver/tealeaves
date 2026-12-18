@@ -4,7 +4,7 @@ Run from app/:  python -m pytest tests
 """
 import pytest
 
-from chatanalysis.analysis.text import Tokenizer
+from tealeaves.analysis.text import Tokenizer
 
 
 def test_multi_character_chinese_words_are_one_token():
@@ -25,7 +25,7 @@ def test_empty_vocab_splits_chinese_into_characters():
 
 def test_style_features_count_chinese_function_words():
     pytest.importorskip("psycopg")
-    from chatanalysis.analysis import stats
+    from tealeaves.analysis import stats
 
     f = stats.features("但是我们没有一些因为所以很多")
     assert f["fw"]["conj"] == 3      # 但是, 因为, 所以
@@ -38,7 +38,7 @@ def test_style_features_count_chinese_function_words():
 
 def test_config_hash_is_stable_and_order_independent():
     pytest.importorskip("psycopg")
-    from chatanalysis import runs
+    from tealeaves import runs
 
     a = {"analysis": {"session_gap_hours": 3, "label_min_words": 2000}, "timezone": "Asia/Singapore"}
     b = {"timezone": "Asia/Singapore", "analysis": {"label_min_words": 2000, "session_gap_hours": 3}}
@@ -49,7 +49,7 @@ def test_config_hash_is_stable_and_order_independent():
 
 def test_code_version_prefers_build_variable(monkeypatch):
     pytest.importorskip("psycopg")
-    from chatanalysis import runs
+    from tealeaves import runs
 
     monkeypatch.setenv("TEALEAVES_COMMIT", "abc123")
     assert runs.code_version() == "abc123"

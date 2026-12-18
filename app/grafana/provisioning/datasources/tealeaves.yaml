@@ -1,0 +1,18 @@
+# Datasources for the tealeaves dashboards. TEALEAVES_VM_URL and TEALEAVES_PG_HOST come from Grafana's environment.
+apiVersion: 1
+datasources:
+  - name: tealeaves VictoriaMetrics
+    uid: tealeaves-vm
+    type: prometheus
+    access: proxy
+    url: ${TEALEAVES_VM_URL}
+    jsonData: { timeInterval: 1d }
+  - name: tealeaves Postgres (read-only)
+    uid: tealeaves-pg
+    type: grafana-postgresql-datasource
+    access: proxy
+    url: ${TEALEAVES_PG_HOST}
+    user: grafana_ro
+    jsonData: { database: tealeaves, sslmode: disable, postgresVersion: 1600, timescaledb: false }
+    secureJsonData:
+      password: $__file{/run/secrets/tealeaves/grafana_db_password}

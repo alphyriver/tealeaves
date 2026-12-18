@@ -1,0 +1,229 @@
+"""Configuration: config.yaml seeds the settings table; values changed in the web UI win.
+
+Secrets are files in SECRETS_DIR (default /run/secrets/tealeaves), never in config.yaml.
+"""
+from __future__ import annotations
+
+import copy
+import json
+import os
+from pathlib import Path
+from typing import Any
+
+import yaml
+
+DEFAULTS: dict[str, Any] = {
+    "me": {"display_name": "Me", "telegram_user_id": None},
+    "timezone": "Asia/Singapore",
+    "import": {
+        "schedule": "0 3 * * *",
+        "inbox_dir": "/data/inbox",
+        "inbox_poll_seconds": 60,
+        "edit_recheck_days": 7,
+        "platforms": {
+            "telegram": {"enabled": True, "route": "desktop_json", "api_pull": False},
+            "whatsapp": {"enabled": False},
+            "instagram": {"enabled": False},
+        },
+    },
+    "filters": {
+        "group_size_limit": 50,
+        "include_channels": False,
+        "include_bots": False,
+        "include_saved_messages": False,
+        "exclude": {"people": [], "chats": []},
+        "history_from": None,
+    },
+    "analysis": {
+        "session_gap_hours": 3,
+        "tracked_only_llm": True,
+        "label_window_days": 180,
+        "label_min_words": 2000,
+        "open_loops_window_days": 90,
+        "max_session_messages": 200,
+        "rollup_history_runs": 20,   # rollups runs kept in metric_rollups_history (pinned runs always kept); 0 = off
+        "embeddings": True,
+        "classifier": {
+            "backend": "transformers",  # transformers or lexicon (no-GPU fallback, for tests)
+            "sentiment_model": "cardiffnlp/twitter-xlm-roberta-base-sentiment",
+            "emotion_model": None,
+            "batch_size": 64,
+            "device": "auto",
+        },
+        "routes": {
+            "session_summary": "local",
+            "open_loops": "local",
+            "topics": "local",
+            "person_labels": "local",
+            "self_profile": "local",
+            "ask": "local",
+        },
+        "models": {
+            "local": "local-reader",
+            "claude": "claude-reader",
+            "embed": "local-embed",
+        },
+        "claude": {"require_preview": "per_job_type", "monthly_token_budget": 2_000_000},
+    },
+    "anonymiser": {
+        "places_level": "town",
+        "dates": "relative",
+        "llm_sweep": True,
+        "llm_sweep_mcp": False,
+        "presidio": True,
+    },
+    # model_server: where the local models run, read on each LLM run to record which weights were used.
+    # kind: ollama (the bundled one), openai (any OpenAI-compatible server) or none. ollama_url is the
+    # older name for the Ollama URL, used when model_server.url is not set.
+    "llm": {"base_url": "http://litellm:4000/v1", "model_server": {"kind": "ollama", "url": None},
+            "ollama_url": "http://ollama:11434", "timeout_seconds": 600},
+    "metrics": {
+        "victoriametrics_url": "http://victoriametrics:8428",
+        "push_after_import": True,
+        "min_messages_for_series": 20,
+    },
+    "mcp": {"enabled": True, "text_tools": False, "rate_limit_per_minute": 60},
+}
+
+# Keys the web UI may change (stored in the settings table with source='ui').
+UI_KEYS = {
+    "filters.group_size_limit",
+    "filters.include_channels",
+    "filters.include_bots",
+    "filters.history_from",
+    "analysis.session_gap_hours",
+    "analysis.label_window_days",
+    "analysis.claude.require_preview",
+    "analysis.claude.monthly_token_budget",
+    "anonymiser.llm_sweep",
+    "anonymiser.llm_sweep_mcp",
+    "mcp.text_tools",
+} | {f"analysis.routes.{k}" for k in DEFAULTS["analysis"]["routes"]}
+
+JOB_TYPES_WITH_ROUTE = tuple(DEFAULTS["analysis"]["routes"].keys())
+
+
+def _deep_merge(base: dict, override: dict) -> dict:
+    out = copy.deepcopy(base)
+    for k, v in (override or {}).items():
+        if isinstance(v, dict) and isinstance(out.get(k), dict):
+            out[k] = _deep_merge(out[k], v)
+        else:
+            out[k] = v
+    return out
+
+
+def flatten(d: dict, prefix: str = "") -> dict[str, Any]:
+    out: dict[str, Any] = {}
+    for k, v in d.items():
+        key = f"{prefix}{k}"
+        if isinstance(v, dict) and v and not key.endswith("exclude"):
+            out.update(flatten(v, key + "."))
+        else:
+            out[key] = v
+    return out
+
+
+def set_path(d: dict, dotted: str, value: Any) -> None:
+    parts = dotted.split(".")
+    cur = d
+    for p in parts[:-1]:
+        cur = cur.setdefault(p, {})
+    cur[parts[-1]] = value
+
+
+def get_path(d: dict, dotted: str, default: Any = None) -> Any:
+    cur: Any = d
+    for p in dotted.split("."):
+        if not isinstance(cur, dict) or p not in cur:
+            return default
+        cur = cur[p]
+    return cur
+
+
+def config_path() -> Path:
+    return Path(os.environ.get("TEALEAVES_CONFIG", "/config/config.yaml"))
+
+
+def secrets_dir() -> Path:
+    return Path(os.environ.get("SECRETS_DIR", "/run/secrets/tealeaves"))
+
+
+def read_secret(name: str, required: bool = True) -> str | None:
+    """The secret in SECRETS_DIR/<name>. A name with dots (pseudonym.key) is also found with underscores
+    (pseudonym_key), for secret stores that only allow letters, digits and underscores in file names.
+    The name as given wins when both exist."""
+    p = secrets_dir() / name
+    if not p.exists() and "." in name:
+        alt = secrets_dir() / name.replace(".", "_")
+        if alt.exists():
+            p = alt
+    if not p.exists():
+        if required:
+            raise RuntimeError(f"secret file missing: {p}")
+        return None
+    return p.read_text().strip()
+
+
+def load_yaml() -> dict:
+    p = config_path()
+    data = yaml.safe_load(p.read_text()) if p.exists() else {}
+    return _deep_merge(DEFAULTS, data or {})
+
+
+class Config:
+    """Effective config: defaults <- config.yaml <- settings rows with source='ui'."""
+
+    def __init__(self, data: dict):
+        self.data = data
+
+    def get(self, dotted: str, default: Any = None) -> Any:
+        return get_path(self.data, dotted, default)
+
+    def __getitem__(self, dotted: str) -> Any:
+        return self.get(dotted)
+
+    @classmethod
+    def load(cls, conn=None) -> "Config":
+        data = load_yaml()
+        if conn is not None:
+            rows = conn.execute("SELECT key, value FROM settings WHERE source = 'ui'").fetchall()
+            for key, value in rows:
+                set_path(data, key, value)
+        return cls(data)
+
+
+def sync_yaml_to_settings(conn) -> None:
+    """Mirror config.yaml into the settings table. Rows the web UI changed are left alone."""
+    flat = flatten(load_yaml())
+    for key, value in flat.items():
+        conn.execute(
+            """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'yaml')
+               ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+               WHERE settings.source = 'yaml'""",
+            (key, json.dumps(value)),
+        )
+
+
+def set_ui_setting(conn, key: str, value: Any) -> None:
+    if key not in UI_KEYS:
+        raise ValueError(f"setting {key} cannot be changed from the web UI")
+    conn.execute(
+        """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'ui')
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, source = 'ui', updated_at = now()""",
+        (key, json.dumps(value)),
+    )
+
+
+def get_state(conn, key: str, default: Any = None) -> Any:
+    """Internal runtime state kept in settings under the state. prefix."""
+    row = conn.execute("SELECT value FROM settings WHERE key = %s", (f"state.{key}",)).fetchone()
+    return row[0] if row else default
+
+
+def set_state(conn, key: str, value: Any) -> None:
+    conn.execute(
+        """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'state')
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()""",
+        (f"state.{key}", json.dumps(value)),
+    )

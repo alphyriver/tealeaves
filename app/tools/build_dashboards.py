@@ -1,6 +1,6 @@
 """Writes the six Grafana dashboards to grafana/dashboards/*.json. Run it after changing a panel here:
     python3 tools/build_dashboards.py
-Datasource uids: chat-vm (VictoriaMetrics, Prometheus type) and chat-pg (Postgres, read-only role).
+Datasource uids: tealeaves-vm (VictoriaMetrics, Prometheus type) and tealeaves-pg (Postgres, read-only role).
 Radar and calendar panels use the Business Charts plugin (volkovlabs-echarts-panel).
 """
 from __future__ import annotations
@@ -9,8 +9,8 @@ import json
 from pathlib import Path
 
 OUT = Path(__file__).resolve().parent.parent / "grafana" / "dashboards"
-VM = {"type": "prometheus", "uid": "chat-vm"}
-PG = {"type": "grafana-postgresql-datasource", "uid": "chat-pg"}
+VM = {"type": "prometheus", "uid": "tealeaves-vm"}
+PG = {"type": "grafana-postgresql-datasource", "uid": "tealeaves-pg"}
 PID = "substring('$person' from 2)::bigint"   # p017 -> 17
 
 _id = 0
@@ -123,10 +123,10 @@ ANNOTATIONS = {"list": [
 
 
 def dashboard(uid, title, panels, variables=(), time_from="now-2y", desc=""):
-    return {"uid": uid, "title": title, "description": desc, "tags": ["chat-analysis"], "editable": True,
+    return {"uid": uid, "title": title, "description": desc, "tags": ["tealeaves"], "editable": True,
             "schemaVersion": 39, "time": {"from": time_from, "to": "now"}, "timezone": "browser",
             "templating": {"list": list(variables)}, "annotations": ANNOTATIONS, "panels": panels,
-            "links": [{"title": "Chat analysis", "type": "dashboards", "tags": ["chat-analysis"], "asDropdown": True}]}
+            "links": [{"title": "tealeaves", "type": "dashboards", "tags": ["tealeaves"], "asDropdown": True}]}
 
 
 def overview():
@@ -137,11 +137,11 @@ def overview():
         stat("Chats skipped", "SELECT count(*) FROM chats WHERE skipped_reason IS NOT NULL", 8, 0),
         stat("People tracked", "SELECT count(*) FROM persons WHERE tracked", 12, 0),
         stat("Last import", "SELECT max(finished_at) FROM imports WHERE status = 'done'", 16, 0, w=8, unit="dateTimeFromNow"),
-        prom("Messages per day, all chats", [f'chat_messages_total{{{sel},period="day"}}'], 0, 4, w=24,
+        prom("Messages per day, all chats", [f'tealeaves_messages_total{{{sel},period="day"}}'], 0, 4, w=24,
              legend="{{direction}}"),
-        prom("People you talked to, per week", [f'chat_active_contacts{{{sel},period="week"}}'], 0, 12,
+        prom("People you talked to, per week", [f'tealeaves_active_contacts{{{sel},period="week"}}'], 0, 12,
              legend="contacts"),
-        prom("Mood across all chats (weekly mean, -1 to 1)", [f'chat_sentiment_mean{{{sel},period="week"}}'], 12, 12,
+        prom("Mood across all chats (weekly mean, -1 to 1)", [f'tealeaves_sentiment_mean{{{sel},period="week"}}'], 12, 12,
              legend="{{direction}}", minv=-1, maxv=1),
         sql("Most talked to, last 90 days", """
 SELECT p.display_name AS person,
@@ -159,25 +159,25 @@ FROM persons p JOIN chats ch ON ch.counterpart_person_id = p.id JOIN messages m 
 WHERE p.tracked AND NOT p.excluded GROUP BY p.display_name
 HAVING max(m.sent_at) < now() - interval '30 days' ORDER BY days_quiet""", 12, 20, w=12, h=10),
     ]
-    return dashboard("chat-overview", "Chat analysis: Overview", p,
+    return dashboard("tealeaves-overview", "tealeaves: Overview", p,
                      desc="Volume, mood and who you talk to, across every analysed chat.")
 
 
 def person():
     s = 'scope="person",person="$person"'
     p = [
-        prom("Messages per day", [f'chat_messages_total{{{s},period="day"}}'], 0, 0, w=24, h=7),
-        prom("Who starts conversations (share started by you)", [f'chat_initiation_ratio{{{s},period="week"}}'],
+        prom("Messages per day", [f'tealeaves_messages_total{{{s},period="day"}}'], 0, 0, w=24, h=7),
+        prom("Who starts conversations (share started by you)", [f'tealeaves_initiation_ratio{{{s},period="week"}}'],
              0, 7, w=8, legend="you", minv=0, maxv=1, unit="percentunit"),
-        prom("Share of words written by you", [f'chat_word_share{{{s},period="week"}}'], 8, 7, w=8, legend="you",
+        prom("Share of words written by you", [f'tealeaves_word_share{{{s},period="week"}}'], 8, 7, w=8, legend="you",
              minv=0, maxv=1, unit="percentunit"),
-        prom("Reply time (weekly median)", [f'chat_reply_latency_median_seconds{{{s},period="week"}}'], 16, 7, w=8,
+        prom("Reply time (weekly median)", [f'tealeaves_reply_latency_median_seconds{{{s},period="week"}}'], 16, 7, w=8,
              unit="s", legend="{{direction}}",
              desc="sent = how fast you reply to them; received = how fast they reply to you"),
-        prom("Mood (weekly mean, -1 to 1)", [f'chat_sentiment_mean{{{s},period="week"}}'], 0, 15, w=12,
+        prom("Mood (weekly mean, -1 to 1)", [f'tealeaves_sentiment_mean{{{s},period="week"}}'], 0, 15, w=12,
              minv=-1, maxv=1),
         prom("Style matching (how alike your function words are, 0 to 1)",
-             [f'chat_style_matching{{{s},period="week"}}'], 12, 15, w=12, legend="match", minv=0, maxv=1),
+             [f'tealeaves_style_matching{{{s},period="week"}}'], 12, 15, w=12, legend="match", minv=0, maxv=1),
         echarts("Calendar of messages", f"""
 SELECT m.sent_at::date AS day, count(*) AS messages FROM messages m JOIN chats ch ON ch.id = m.chat_id
 WHERE ch.counterpart_person_id = {PID} GROUP BY 1 ORDER BY 1""", CALENDAR_JS, 0, 23, w=24, h=14),
@@ -207,22 +207,22 @@ SELECT f.payload->>'name' AS topic, (f.payload->>'count')::int AS sessions, f.pa
 FROM findings f WHERE f.kind = 'topic' AND f.superseded_by IS NULL AND f.person_id = {PID}
 ORDER BY 2 DESC""", 12, 49, w=12, h=10),
     ]
-    return dashboard("chat-person", "Chat analysis: Person", p, [PERSON_VAR],
+    return dashboard("tealeaves-person", "tealeaves: Person", p, [PERSON_VAR],
                      desc="One person: volume, balance, reply times, mood, style and what is still open.")
 
 
 def compare():
     s = 'scope="person",person=~"$people"'
     p = [
-        prom("Messages per week", [f'sum by (person) (chat_messages_total{{{s},period="day"}})'], 0, 0, w=24,
+        prom("Messages per week", [f'sum by (person) (tealeaves_messages_total{{{s},period="day"}})'], 0, 0, w=24,
              interval="7d", legend="{{person}}"),
-        prom("Mood (weekly mean)", [f'avg by (person) (chat_sentiment_mean{{{s},period="week"}})'], 0, 8,
+        prom("Mood (weekly mean)", [f'avg by (person) (tealeaves_sentiment_mean{{{s},period="week"}})'], 0, 8,
              legend="{{person}}", minv=-1, maxv=1),
-        prom("Their reply time to you", [f'chat_reply_latency_median_seconds{{{s},period="week",direction="received"}}'],
+        prom("Their reply time to you", [f'tealeaves_reply_latency_median_seconds{{{s},period="week",direction="received"}}'],
              12, 8, unit="s", legend="{{person}}"),
-        prom("Share of conversations you start", [f'chat_initiation_ratio{{{s},period="week"}}'], 0, 16,
+        prom("Share of conversations you start", [f'tealeaves_initiation_ratio{{{s},period="week"}}'], 0, 16,
              legend="{{person}}", unit="percentunit", minv=0, maxv=1),
-        prom("Style matching", [f'chat_style_matching{{{s},period="week"}}'], 12, 16, legend="{{person}}",
+        prom("Style matching", [f'tealeaves_style_matching{{{s},period="week"}}'], 12, 16, legend="{{person}}",
              minv=0, maxv=1),
         echarts("Big Five style ratings side by side", f"""
 SELECT p.display_name AS who, t.key AS trait, (t.value->>'score')::float AS score
@@ -231,7 +231,7 @@ WHERE f.kind = 'label' AND f.superseded_by IS NULL AND jsonb_typeof(t.value) = '
   AND 'p' || lpad(p.id::text, 3, '0') IN ($people)""", RADAR_JS, 0, 24, w=24, h=13),
     ]
     people = dict(PEOPLE_VAR)
-    return dashboard("chat-compare", "Chat analysis: Compare people", p, [people],
+    return dashboard("tealeaves-compare", "tealeaves: Compare people", p, [people],
                      desc="Pick a few people and compare them on the same charts. Legend labels are pNNN ids.")
 
 
@@ -240,13 +240,13 @@ def self_dash():
     p = [
         text("About this page", "How **you** write, across everyone you talk to, and how that changes with each "
              "person. Ratings describe your writing in these chats, not who you are.", 0, 0, h=2),
-        prom("Your mood when writing (weekly mean)", [f'chat_sentiment_mean{{{s},period="week"}}'], 0, 2,
+        prom("Your mood when writing (weekly mean)", [f'tealeaves_sentiment_mean{{{s},period="week"}}'], 0, 2,
              legend="you", minv=-1, maxv=1),
-        prom("How fast you reply (weekly median)", [f'chat_reply_latency_median_seconds{{{s},period="week"}}'],
+        prom("How fast you reply (weekly median)", [f'tealeaves_reply_latency_median_seconds{{{s},period="week"}}'],
              12, 2, unit="s", legend="you"),
-        prom("People you talked to", [f'chat_active_contacts{{scope="all",person="all",period="month"}}'], 0, 10,
+        prom("People you talked to", [f'tealeaves_active_contacts{{scope="all",person="all",period="month"}}'], 0, 10,
              interval="30d", legend="per month"),
-        prom("Emoji per message", [f'chat_emoji_rate{{{s},period="week"}}'], 12, 10, legend="you"),
+        prom("Emoji per message", [f'tealeaves_emoji_rate{{{s},period="week"}}'], 12, 10, legend="you"),
         echarts("Your style ratings (1 to 5)", """
 SELECT 'you' AS who, t.key AS trait, (t.value->>'score')::float AS score
 FROM findings f, jsonb_each(f.payload->'big_five') t
@@ -270,7 +270,7 @@ WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.payload->>'owner' =
   AND coalesce(f.payload->>'status', 'open') = 'open'
 ORDER BY f.window_end DESC NULLS LAST""", 0, 30, w=24, h=9),
     ]
-    return dashboard("chat-self", "Chat analysis: Self", p, desc="Your own side of every conversation.")
+    return dashboard("tealeaves-self", "tealeaves: Self", p, desc="Your own side of every conversation.")
 
 
 def topics():
@@ -295,7 +295,7 @@ ORDER BY f.window_start DESC LIMIT 100""", 0, 12, w=24, h=14,
         sql("Life events", "SELECT at::date AS day, text FROM annotations WHERE kind = 'life_event' ORDER BY at DESC",
             0, 26, w=24, h=6),
     ]
-    return dashboard("chat-topics", "Chat analysis: Topics and memory", p, time_from="now-90d",
+    return dashboard("tealeaves-topics", "tealeaves: Topics and memory", p, time_from="now-90d",
                      desc="What you talk about, what is still open, and what each conversation was about.")
 
 
@@ -307,15 +307,15 @@ def pipeline():
         stat("Jobs waiting", "SELECT count(*) FROM jobs WHERE status IN ('pending', 'running')", 6, 0, w=6),
         stat("Jobs failed", "SELECT count(*) FROM jobs WHERE status = 'failed'", 12, 0, w=6),
         stat("Waiting for your approval", "SELECT count(*) FROM jobs WHERE status = 'awaiting_approval'", 18, 0, w=6),
-        prom("New messages per import", ['last_over_time(chat_import_messages_new{job="chat_pipeline"}[1h])'], 0, 4,
+        prom("New messages per import", ['last_over_time(tealeaves_import_messages_new{job="tealeaves_pipeline"}[1h])'], 0, 4,
              legend="{{platform}}", interval="1h", kind="timeseries"),
-        prom("Jobs pending by queue", ['last_over_time(chat_jobs_pending{job="chat_pipeline"}[1d])'], 12, 4,
+        prom("Jobs pending by queue", ['last_over_time(tealeaves_jobs_pending{job="tealeaves_pipeline"}[1d])'], 12, 4,
              legend="{{queue}}", interval="1h"),
-        prom("LLM tokens per day by route", ['last_over_time(chat_llm_tokens_total{job="chat_pipeline"}[1d])'], 0, 12,
+        prom("LLM tokens per day by route", ['last_over_time(tealeaves_llm_tokens_total{job="tealeaves_pipeline"}[1d])'], 0, 12,
              legend="{{route}}", interval="1h"),
-        prom("Payloads sent out per day", ['last_over_time(chat_outbound_payloads_total{job="chat_pipeline"}[1d])'],
+        prom("Payloads sent out per day", ['last_over_time(tealeaves_outbound_payloads_total{job="tealeaves_pipeline"}[1d])'],
              12, 12, legend="{{destination}}", interval="1h"),
-        prom("Anonymiser recall on the test set", ['last_over_time(chat_anonymiser_recall{job="chat_pipeline"}[30d])'],
+        prom("Anonymiser recall on the test set", ['last_over_time(tealeaves_anonymiser_recall{job="tealeaves_pipeline"}[30d])'],
              0, 20, w=8, legend="recall", unit="percentunit", minv=0, maxv=1, kind="stat", interval="1h"),
         sql("Imports", """
 SELECT id, started_at, file_name, status, messages_new, messages_updated, chats_skipped, error
@@ -324,7 +324,7 @@ FROM imports ORDER BY id DESC LIMIT 20""", 8, 20, w=16, h=8),
 SELECT id, type, attempts, left(last_error, 200) AS error, finished_at FROM jobs
 WHERE status = 'failed' ORDER BY id DESC LIMIT 50""", 0, 28, w=24, h=8),
     ]
-    return dashboard("chat-pipeline", "Chat analysis: Pipeline", p, time_from="now-30d",
+    return dashboard("tealeaves-pipeline", "tealeaves: Pipeline", p, time_from="now-30d",
                      desc="Is the import and analysis pipeline healthy, and what has left the server.")
 
 

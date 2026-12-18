@@ -1,4 +1,4 @@
-# Chat analysis app docs: changelog
+# tealeaves docs: changelog
 
 Live docs (working copies):
 - Draft architecture: https://claude.ai/artifact/Ep3ByMw92BoajnckD32pyG
@@ -47,3 +47,8 @@ Snapshots in this folder are named YYYY-MM-DD_<doc>.md. A new snapshot and a lin
 
 ### Release pull requests
 - 17:55 First release, v0.1.0, published with its two images. Releases now come from release-please (proposed in a pull request): it keeps a release pull request open that bumps the version and writes the notes from conventional pull request titles, and merging it tags, builds the images and publishes the release. Release notes now live in the top-level `CHANGELOG.md`, starting with v0.1.0. `app/tools/release.py` keeps only its version check. Setup and commit message types: `docs/releasing.md`.
+
+## 2026-12-19
+
+### Renamed to tealeaves
+- 00:40 The app is now called tealeaves everywhere, not just in its image names (proposed in a pull request). The Python package and CLI are `tealeaves` (`python -m tealeaves api`), the MCP server reports itself as `tealeaves`, and the web UI, Grafana folder, dashboards (`tealeaves-overview` and the rest), datasource uids (`tealeaves-vm`, `tealeaves-pg`) and metric names (`tealeaves_messages_total` and the rest) follow. The Postgres database and role are `tealeaves`, the config path variable is `TEALEAVES_CONFIG`, Grafana's are `TEALEAVES_VM_URL` and `TEALEAVES_PG_HOST`, and the default secrets folder is `/run/secrets/tealeaves`. Chat, message and person tables keep their names. Existing installs need the database renamed (or recreated) and their compose environment updated; the dated design docs keep the old name.

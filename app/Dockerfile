@@ -10,7 +10,7 @@ ENV TEALEAVES_COMMIT=${TEALEAVES_COMMIT} \
 RUN useradd -m -u 10001 app && mkdir -p /data/inbox /models && chown -R app /data /models
 WORKDIR /app
 COPY pyproject.toml ./
-COPY chatanalysis ./chatanalysis
+COPY tealeaves ./tealeaves
 COPY tests/anonymiser_testset.jsonl ./tests/
 RUN pip install ".[nlp,telegram]" \
  && python -m spacy download en_core_web_sm \

@@ -1,5 +1,5 @@
 [project]
-name = "chatanalysis"
+name = "tealeaves"
 version = "0.1.1"
 description = "Self-hosted analysis of your own chat history (Telegram proof of concept)"
 requires-python = ">=3.11"
@@ -24,16 +24,16 @@ telegram = ["telethon>=1.36,<2"]
 test = ["pytest>=8"]
 
 [project.scripts]
-chatanalysis = "chatanalysis.__main__:main"
+tealeaves = "tealeaves.__main__:main"
 
 [build-system]
 requires = ["setuptools>=69"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools.packages.find]
-include = ["chatanalysis*"]
+include = ["tealeaves*"]
 
 [tool.setuptools.package-data]
-"chatanalysis.migrations" = ["*.sql"]
-"chatanalysis.prompts" = ["*.md"]
-"chatanalysis.api" = ["templates/*.html", "static/*"]
+"tealeaves.migrations" = ["*.sql"]
+"tealeaves.prompts" = ["*.md"]
+"tealeaves.api" = ["templates/*.html", "static/*"]

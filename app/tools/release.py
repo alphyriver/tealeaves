@@ -3,7 +3,7 @@
 
 The version lives in three places, plus release-please's manifest:
   app/pyproject.toml              [project] version
-  app/chatanalysis/__init__.py    __version__
+  app/tealeaves/__init__.py    __version__
   app/docker-compose.yml          the default image tag, ${TEALEAVES_TAG:-X.Y.Z}
   .release-please-manifest.json   the last released version
 
@@ -24,7 +24,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 PYPROJECT = ROOT / "app" / "pyproject.toml"
-INIT = ROOT / "app" / "chatanalysis" / "__init__.py"
+INIT = ROOT / "app" / "tealeaves" / "__init__.py"
 COMPOSE = ROOT / "app" / "docker-compose.yml"
 MANIFEST = ROOT / ".release-please-manifest.json"   # release-please's record of the last release
 
@@ -46,7 +46,7 @@ def versions() -> dict[str, list[str]]:
     a, b = _project_section(py)
     return {
         "app/pyproject.toml": [m.group(2) for m in PYPROJECT_RE.finditer(py[a:b])],
-        "app/chatanalysis/__init__.py": [m.group(2) for m in INIT_RE.finditer(INIT.read_text())],
+        "app/tealeaves/__init__.py": [m.group(2) for m in INIT_RE.finditer(INIT.read_text())],
         "app/docker-compose.yml": [m.group(2) for m in COMPOSE_RE.finditer(COMPOSE.read_text())],
         ".release-please-manifest.json": [json.loads(MANIFEST.read_text()).get(".", "")] if MANIFEST.exists() else [],
     }
