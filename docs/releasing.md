@@ -11,40 +11,36 @@ Each image has the commit it was built from baked in as `TEALEAVES_COMMIT`, so e
 
 ## How it works
 
-The version lives in three places that must agree: `app/pyproject.toml`, `app/chatanalysis/__init__.py`, and the default image tag in `app/docker-compose.yml`. `app/tools/release.py` checks and bumps all three together.
+Releases are made by [release-please](https://github.com/googleapis/release-please) from the commit messages on main, which follow [Conventional Commits](https://www.conventionalcommits.org/).
 
-1. You open a pull request that bumps the version.
-2. CI runs on it: unit tests, the version check, `docker compose config`, and a build of the base image.
-3. You merge it. The **Release** workflow sees that the version in `app/pyproject.toml` changed and:
-   - runs the same CI checks on the merged commit,
-   - builds both images from scratch and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
-   - creates the tag `vX.Y.Z` on that commit and a GitHub release whose notes list the image digests and the merged pull requests.
+1. You merge pull requests as usual. CI runs on each: unit tests, the version check, `docker compose config`, and a build of the base image.
+2. After each merge, the **Release** workflow runs the CI checks on main and then release-please, which keeps one **release pull request** open, titled `chore(main): release X.Y.Z`. It picks the next version from the commit types since the last release, bumps the version in `app/pyproject.toml`, `app/chatanalysis/__init__.py` and `app/docker-compose.yml`, and adds the release notes to [CHANGELOG.md](../CHANGELOG.md). Each later merge updates it.
+3. When you want to release, merge the release pull request. The workflow then:
+   - tags the commit `vX.Y.Z` and creates a draft GitHub release with those notes,
+   - builds both images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
+   - adds the image digests to the notes and publishes the release.
 
-Nothing is published when the version is already tagged or didn't change, so a re-run is safe. Nothing is ever tagged or released before the images are pushed.
+Nothing is released until you merge the release pull request, so you choose when. The release stays a draft until the images are pushed. If a run fails partway, re-run its failed jobs from the Actions tab; release-please won't make the release twice.
 
-## Cutting a release
+The version check (`python3 app/tools/release.py check`) runs in CI and fails if the three files and `.release-please-manifest.json` disagree. Don't bump versions by hand.
 
-From an up-to-date main:
+## Commit messages
 
-```bash
-git switch -c release/next
-python3 app/tools/release.py bump minor        # or patch, major, or an exact version like 0.3.0
-git commit -am "Release v$(python3 app/tools/release.py check)"
-git push -u origin release/next
-```
+release-please reads the messages of the commits on main. Squash merging uses the pull request's title as the message, so a conventional **pull request title** is what counts:
 
-Open the pull request, let CI pass, and merge. The bump also adds a `### Release vX.Y.Z` entry to [CHANGELOG.md](CHANGELOG.md) under today's date; edit it in the pull request if you want to say more about what the release changes.
+| Title starts with | Release notes section | Next version, while below 1.0 |
+|---|---|---|
+| `feat:` | New features | minor (0.1.0 → 0.2.0) |
+| `fix:`, `perf:` | Fixes, Performance | patch (0.1.0 → 0.1.1) |
+| `research:` | Research | patch |
+| `docs:` | Docs | patch |
+| `deps:`, `revert:` | Dependencies, Reverts | patch |
+| `ci:`, `chore:`, `build:`, `test:`, `refactor:`, `style:` | left out | no release on their own |
+| `feat!:` or a `BREAKING CHANGE:` footer | Breaking changes | minor while below 1.0, major after |
 
-Which part to bump, while tealeaves is below 1.0:
+Use **feat** for new features, new metrics, a database migration, or anything that changes results or needs a config change on the server, and **fix** or **docs** for changes that leave results and setup as they were. A scope is optional (`feat(import): ...`). A metric definition change also bumps its own version (for example `STATS_VERSION`), which run records keep separately.
 
-- **minor** for new features, new metrics, a database migration, or anything that changes results or needs a config change on the server;
-- **patch** for fixes and docs that leave results and setup as they were.
-
-A metric definition change also bumps its own version (for example `STATS_VERSION`), which run records keep separately.
-
-### The first release
-
-Version 0.1.0 has never been released. To publish it as it is, open **Actions > Release > Run workflow** on main. Running the workflow by hand works the same way later, to finish a release whose run failed partway.
+To release a specific version, put `Release-As: 0.3.0` in the body of a commit on main. To reword the notes, edit them in the release pull request's description just before you merge it, and in `CHANGELOG.md` on its branch to match. The GitHub release takes its notes from the description, and release-please rewrites both whenever another merge updates the pull request.
 
 ## Running a release on the server
 
@@ -66,19 +62,18 @@ docker compose --profile ollama up -d --no-build
 
 ## One-time setup on GitHub
 
-None of this needs a secret: the workflows use the token GitHub gives each run, with only the permissions each job asks for.
-
+- **Let Actions open the release pull request (required).** Settings > Actions > General > Workflow permissions: tick **Allow GitHub Actions to create and approve pull requests**. Without it, release-please can't open its pull request.
+- **Squash merging with the pull request title (recommended).** Settings > General > Pull Requests: allow squash merging, set its default message to **Pull request title**, and turn off merge commits, so each merge leaves one conventional commit on main.
 - **Actions minutes.** Private repositories get a monthly allowance. A release builds the CUDA image, which takes a while, so expect a release to use a few tens of minutes. Pull request CI skips the CUDA image.
 - **Protect release tags (recommended).** Settings > Rules > Rulesets > New tag ruleset, target `v*`, with **Restrict updates** and **Restrict deletions**. Leave **Restrict creations** off, because the Release workflow creates the tags.
-- **Immutable releases (recommended, if your plan offers it).** Settings > General > Releases > Enable release immutability. Tags then can't be moved or reused once released.
-- **Require CI before merging (optional).** A branch ruleset on main that requires the "Tests and version check" check.
-- **Labels for release notes (optional).** Release notes group pull requests by label (`.github/release.yml`): `breaking`, `enhancement`, `bug`, `documentation` or `research`. Unlabelled ones go under "Other changes", and `skip-changelog` leaves one out.
+- **Immutable releases (recommended, if your plan offers it).** Settings > General > Releases > Enable release immutability. Tags then can't be moved or reused once released. The notes stay editable.
+- **Require CI before merging (optional).** A branch ruleset on main that requires the "Tests and version check" check. GitHub doesn't run CI on pull requests opened with a workflow's own token, so the release pull request would never get that check. If you require it, add a fine-grained personal access token as the secret `RELEASE_PLEASE_TOKEN`, limited to this repository with Contents and Pull requests read and write; the workflow uses it in place of its own token when it's there. Without the secret nothing else is needed, because the Release workflow runs the checks on main before release-please.
 
-Dependabot opens a weekly pull request when any of the pinned GitHub Actions has a new release.
+Dependabot opens a weekly pull request when any of the pinned GitHub Actions has a new release. Its titles start with `ci:`, so they don't start a release on their own.
 
 ## Choices, and what's left out
 
-- **The version bump is a reviewed pull request**, not a tag pushed from a laptop, so every release goes through CI and leaves a record of what was released and why.
+- **The version bump is a reviewed pull request** written by release-please, not a tag pushed from a laptop, so every release goes through CI and leaves a record of what was released and why. The release notes come from the commit messages, so they are only as good as the pull request titles.
 - **Actions are pinned to full commit SHAs**, with the version in a comment for Dependabot, and every job starts with no permissions and asks only for what it needs. Checkouts don't keep the token.
 - **Release builds use no cache**, so a release is built from fresh base images and packages rather than from layers a pull request could have written.
 - **No signed attestations from GitHub.** `actions/attest-build-provenance` needs GitHub Enterprise Cloud for private repositories; the images carry BuildKit's own SBOM and provenance instead.

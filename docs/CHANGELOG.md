@@ -41,3 +41,6 @@ Snapshots in this folder are named YYYY-MM-DD_<doc>.md. A new snapshot and a lin
 
 ### Automated releases
 - 17:30 Added an automated release process (proposed in a pull request). Merging a version bump made with `app/tools/release.py bump` runs the tests, builds and pushes `ghcr.io/alphyriver/tealeaves` and `tealeaves-gpu` with the commit baked in, then tags `vX.Y.Z` and creates a GitHub release with the image digests and the merged pull requests. CI now runs the unit tests, a version check, `docker compose config` and a base image build on every pull request. The compose file can run released images through `TEALEAVES_IMAGE` and `TEALEAVES_TAG`. How to cut and run a release: `docs/releasing.md`.
+
+### Release pull requests
+- 17:55 First release, v0.1.0, published with its two images. Releases now come from release-please (proposed in a pull request): it keeps a release pull request open that bumps the version and writes the notes from conventional pull request titles, and merging it tags, builds the images and publishes the release. Release notes now live in the top-level `CHANGELOG.md`, starting with v0.1.0. `app/tools/release.py` keeps only its version check. Setup and commit message types: `docs/releasing.md`.

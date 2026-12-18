@@ -5,10 +5,11 @@
 # Secrets live in ./secrets (see tools/make_secrets.sh). Nothing listens outside the LAN unless you publish it.
 # Released images: TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves TEALEAVES_TAG=X.Y.Z docker compose pull, then
 # up -d --no-build (docs/releasing.md). Left unset, the images are built here as chatanalysis(-gpu):<version>.
+# The default tag follows each release: the release pull request updates the lines marked x-release-please-version.
 
 x-app: &app
   build: { context: ., target: base, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-  image: ${TEALEAVES_IMAGE:-chatanalysis}:${TEALEAVES_TAG:-0.1.0}
+  image: ${TEALEAVES_IMAGE:-chatanalysis}:${TEALEAVES_TAG:-0.1.0}  # x-release-please-version
   restart: unless-stopped
   group_add: ["10001"]
   environment: &appenv
@@ -47,7 +48,7 @@ services:
   worker:
     <<: *app
     build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-    image: ${TEALEAVES_IMAGE:-chatanalysis}-gpu:${TEALEAVES_TAG:-0.1.0}
+    image: ${TEALEAVES_IMAGE:-chatanalysis}-gpu:${TEALEAVES_TAG:-0.1.0}  # x-release-please-version
     command: ["python", "-m", "chatanalysis", "worker"]
     # GPU through the NVIDIA runtime, not deploy.resources.reservations.devices (see ollama below for why).
     runtime: nvidia
