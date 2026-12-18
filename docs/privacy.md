@@ -30,6 +30,7 @@ People become stable tokens (`Person_017`), you are always `Self`, organisations
 | Postgres and the import inbox on an encrypted disk | Yours to set up on the server |
 | Pseudonym real values encrypted with their own key | Built |
 | Secrets as files with tight permissions, mounted read-only | Built (`tools/make_secrets.sh`) |
+| Web UI only reachable through the sign-in proxy (`API_TRUSTED_PROXIES`, `API_AUTH_HEADER`) | Built; off until you set them |
 | Telegram login session encrypted | Built (only if you turn on the API pull) |
 | Nightly `pg_dump` backups encrypted with age | Planned in the design, not built yet |
 

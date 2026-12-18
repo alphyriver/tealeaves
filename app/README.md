@@ -70,6 +70,14 @@ should list the card.
      message text, pseudonyms or anything waiting for approval.
 7. Open the settings page at `http://<server>:8080` (only on the server itself by default; set
    `API_BIND=0.0.0.0` in a `.env` file and put it behind your OIDC proxy to reach it from elsewhere).
+   The page has no login of its own, and on a LAN anyone could skip the proxy and open the server's
+   address directly. Stop that in `.env` with the address the proxy connects from, and the header it
+   sets once someone has signed in:
+   ```bash
+   API_TRUSTED_PROXIES=192.168.1.1          # comma-separated addresses or networks
+   API_AUTH_HEADER=X-Authentik-Username     # or X-Forwarded-User, Remote-User, ...
+   ```
+   Anything else then gets 403. Health checks from inside the container still work.
 
 ## Your own model server
 
