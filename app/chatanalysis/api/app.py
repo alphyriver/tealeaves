@@ -159,6 +159,7 @@ def forget(pid: int, confirm: str = Form("")):
         conn.execute("UPDATE messages SET body = NULL, word_count = 0 WHERE sender_person_id = %s", (pid,))
         conn.execute("DELETE FROM findings WHERE person_id = %s", (pid,))
         conn.execute("DELETE FROM metric_rollups WHERE person_id = %s", (pid,))
+        conn.execute("DELETE FROM metric_rollups_history WHERE person_id = %s", (pid,))
         conn.execute("DELETE FROM pseudonyms WHERE person_id = %s", (pid,))
         conn.execute("DELETE FROM handles WHERE person_id = %s", (pid,))
         conn.execute("""UPDATE persons SET display_name = 'Forgotten person', nicknames = '{}', notes = NULL,

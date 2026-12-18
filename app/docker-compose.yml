@@ -4,7 +4,7 @@
 # Secrets live in ./secrets (see tools/make_secrets.sh). Nothing listens outside the LAN unless you publish it.
 
 x-app: &app
-  build: { context: ., target: base }
+  build: { context: ., target: base, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
   image: chatanalysis:0.1.0
   restart: unless-stopped
   group_add: ["10001"]
@@ -43,7 +43,7 @@ services:
 
   worker:
     <<: *app
-    build: { context: ., target: gpu }
+    build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
     image: chatanalysis-gpu:0.1.0
     command: ["python", "-m", "chatanalysis", "worker"]
     volumes:

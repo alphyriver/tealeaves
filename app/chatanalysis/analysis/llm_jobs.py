@@ -59,8 +59,8 @@ def fill(template: str, **kw) -> str:
 
 
 class Ctx:
-    def __init__(self, conn, c: cfg.Config, llm, job_id: int):
-        self.conn, self.c, self.llm, self.job_id = conn, c, llm, job_id
+    def __init__(self, conn, c: cfg.Config, llm, job_id: int, run_id: int | None = None):
+        self.conn, self.c, self.llm, self.job_id, self.run_id = conn, c, llm, job_id, run_id
         self.tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
         self.me = db.me_person_id(conn)
         self.me_name = conn.execute("SELECT display_name FROM persons WHERE id = %s", (self.me,)).fetchone()[0]
@@ -134,11 +134,11 @@ def _store(ctx: Ctx, *, kind: str, job_key: str, supersede_prefix: str, rows: li
     for r in rows:
         ids.append(conn.execute(
             """INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, window_start, window_end,
-                                     route, model, prompt_version, input_ref, payload, confidence)
-               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
+                                     route, model, prompt_version, input_ref, payload, confidence, run_id)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
             (kind, job_key, r.get("person_id"), r.get("chat_id"), r.get("session_id"), r.get("window_start"),
              r.get("window_end"), r["route"], r["model"], r["prompt_version"], Jsonb(r.get("input_ref")),
-             Jsonb(r["payload"]), r.get("confidence")),
+             Jsonb(r["payload"]), r.get("confidence"), ctx.run_id),
         ).fetchone()[0])
     if ids:
         conn.execute(
