@@ -55,7 +55,8 @@ More in [privacy and anonymisation](docs/privacy.md).
 | [Privacy and anonymisation](docs/privacy.md) | What can leave the server and how |
 | [Stock-take](docs/stock-take.md) | What's built, what's missing, what's untested |
 | [Releasing](docs/releasing.md) | How versions, images and GitHub releases are made, and how to run a released image |
-| [Changelog](docs/CHANGELOG.md) | Dated history of the design docs |
+| [Release notes](CHANGELOG.md) | What each release changed |
+| [Design changelog](docs/CHANGELOG.md) | Dated history of the design docs |
 
 Dated snapshots of the design doc and draft architecture are in `docs/` too.
 

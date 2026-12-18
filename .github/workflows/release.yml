@@ -1,20 +1,22 @@
-# Publishes a release when a version bump reaches main.
+# Releases with release-please (https://github.com/googleapis/release-please).
 #
-#   1. Open a pull request that runs `python3 app/tools/release.py bump patch|minor|major` (docs/releasing.md).
-#   2. Merge it. This workflow sees the new version in app/pyproject.toml, runs the CI checks, builds and
-#      pushes both images to GitHub's container registry, then tags the commit vX.Y.Z and creates a GitHub
-#      release with generated notes and the image digests.
+# On every push to main, after the CI checks pass, release-please reads the conventional commit messages
+# merged since the last release and keeps one release pull request open ("chore(main): release X.Y.Z").
+# That pull request bumps the version in app/pyproject.toml, app/chatanalysis/__init__.py and
+# app/docker-compose.yml and adds the release notes to CHANGELOG.md. Nothing is released until you merge it.
 #
-# Nothing is published if the version is already tagged, so re-running is safe. Run it by hand from the
-# Actions tab (on main) to publish the current version, for example the first release, or to finish a
-# release whose run failed partway.
+# Merging the release pull request runs this workflow again. release-please then tags the commit vX.Y.Z and
+# creates a draft GitHub release with those notes; this workflow builds and pushes both images from that
+# commit and publishes the release with the image digests added. If a run fails after the draft exists,
+# re-run its failed jobs from the Actions tab.
+#
+# Setup and how to write commit messages: docs/releasing.md.
 name: Release
 
 on:
   push:
     branches: [main]
-    paths: [app/pyproject.toml]
-  workflow_dispatch:
+  workflow_dispatch:   # run release-please again by hand, for example after changing its config
 
 permissions: {}
 
@@ -23,76 +25,52 @@ concurrency:
   cancel-in-progress: false
 
 jobs:
-  prepare:
-    name: Decide what to release
-    runs-on: ubuntu-24.04
-    timeout-minutes: 5
-    permissions:
-      contents: read
-    outputs:
-      version: ${{ steps.version.outputs.version }}
-      publish: ${{ steps.version.outputs.publish }}
-    steps:
-      - name: Only release from main
-        if: ${{ github.ref != 'refs/heads/main' }}
-        run: |
-          echo "::error::Releases are only made from main, not ${GITHUB_REF}."
-          exit 1
-
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-          fetch-depth: 0   # to read the version before this push
-
-      - name: Read the version and look for its tag
-        id: version
-        env:
-          GH_TOKEN: ${{ github.token }}
-          EVENT: ${{ github.event_name }}
-          BEFORE: ${{ github.event.before }}
-        run: |
-          version="$(python3 app/tools/release.py check)"
-          echo "version=${version}" >> "$GITHUB_OUTPUT"
-          if [ "$EVENT" = "push" ]; then
-            # Any change to pyproject.toml starts this workflow; only a change of version releases.
-            before="$(git show "${BEFORE}:app/pyproject.toml" 2>/dev/null | sed -n 's/^version *= *"\(.*\)"/\1/p' | head -n 1 || true)"
-            if [ "$before" = "$version" ]; then
-              echo "::notice::The version is still ${version}, so there is nothing to release."
-              echo "publish=false" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
-          fi
-          if out="$(gh api "repos/${GITHUB_REPOSITORY}/git/ref/tags/v${version}" 2>&1)"; then
-            echo "::notice::v${version} is already tagged, so there is nothing to release."
-            echo "publish=false" >> "$GITHUB_OUTPUT"
-          elif grep -q "HTTP 404" <<<"$out"; then
-            echo "Releasing v${version} from ${GITHUB_SHA}."
-            echo "publish=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "::error::Could not check for tag v${version}: ${out}"
-            exit 1
-          fi
-
   checks:
     name: CI
-    needs: prepare
-    if: ${{ needs.prepare.outputs.publish == 'true' }}
+    if: ${{ github.ref == 'refs/heads/main' }}
     permissions:
       contents: read
     uses: ./.github/workflows/ci.yml
     with:
       build-image: false
 
+  release-please:
+    name: Update the release pull request or create the release
+    needs: checks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: write        # release commits, tags and draft releases
+      pull-requests: write   # open and update the release pull request
+      issues: write          # create its labels
+    outputs:
+      release_created: ${{ steps.rp.outputs.release_created }}
+      version: ${{ steps.rp.outputs.version }}
+      tag_name: ${{ steps.rp.outputs.tag_name }}
+      sha: ${{ steps.rp.outputs.sha }}
+      id: ${{ steps.rp.outputs.id }}
+    steps:
+      - id: rp
+        uses: googleapis/release-please-action@551209b7dd10cb61b2fbcdce28aa097d1e689759 # v5.0.3
+        with:
+          # Optional RELEASE_PLEASE_TOKEN: pull requests opened with the default token don't start CI
+          # (docs/releasing.md). Settings come from release-please-config.json and the manifest.
+          token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
+          config-file: release-please-config.json
+          manifest-file: .release-please-manifest.json
+
   images:
     name: Build and push images
-    needs: [prepare, checks]
+    needs: release-please
+    if: ${{ needs.release-please.outputs.release_created == 'true' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
       contents: read
       packages: write   # push to ghcr.io/<owner>/tealeaves and tealeaves-gpu
     env:
-      VERSION: ${{ needs.prepare.outputs.version }}
+      VERSION: ${{ needs.release-please.outputs.version }}
+      RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
     outputs:
       base-digest: ${{ steps.base.outputs.digest }}
       gpu-digest: ${{ steps.gpu.outputs.digest }}
@@ -107,6 +85,7 @@ jobs:
 
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: ${{ env.RELEASE_SHA }}   # the commit release-please tagged
           persist-credentials: false
 
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -134,7 +113,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}},value=v${{ env.VERSION }}
             type=semver,pattern={{major}}.{{minor}},value=v${{ env.VERSION }}
-            type=sha,format=long
+            type=raw,value=sha-${{ env.RELEASE_SHA }}
             type=raw,value=latest
           labels: |
             org.opencontainers.image.title=tealeaves
@@ -150,7 +129,7 @@ jobs:
           tags: |
             type=semver,pattern={{version}},value=v${{ env.VERSION }}
             type=semver,pattern={{major}}.{{minor}},value=v${{ env.VERSION }}
-            type=sha,format=long
+            type=raw,value=sha-${{ env.RELEASE_SHA }}
             type=raw,value=latest
           labels: |
             org.opencontainers.image.title=tealeaves-gpu
@@ -168,7 +147,7 @@ jobs:
           platforms: linux/amd64
           pull: true
           push: true
-          build-args: TEALEAVES_COMMIT=${{ github.sha }}
+          build-args: TEALEAVES_COMMIT=${{ env.RELEASE_SHA }}
           tags: ${{ steps.base-meta.outputs.tags }}
           labels: ${{ steps.base-meta.outputs.labels }}
           annotations: ${{ steps.base-meta.outputs.annotations }}
@@ -184,7 +163,7 @@ jobs:
           target: gpu
           platforms: linux/amd64
           push: true
-          build-args: TEALEAVES_COMMIT=${{ github.sha }}
+          build-args: TEALEAVES_COMMIT=${{ env.RELEASE_SHA }}
           tags: ${{ steps.gpu-meta.outputs.tags }}
           labels: ${{ steps.gpu-meta.outputs.labels }}
           annotations: ${{ steps.gpu-meta.outputs.annotations }}
@@ -204,23 +183,31 @@ jobs:
             echo "- \`${GPU}:${VERSION}\` (\`${GPU_DIGEST}\`)"
           } >> "$GITHUB_STEP_SUMMARY"
 
-  release:
-    name: Tag and create the GitHub release
-    needs: [prepare, images]
+  publish:
+    name: Add the images and publish the release
+    needs: [release-please, images]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     permissions:
-      contents: write   # create the tag and the release
+      contents: write   # edit and publish the draft release
     env:
-      VERSION: ${{ needs.prepare.outputs.version }}
+      VERSION: ${{ needs.release-please.outputs.version }}
+      TAG: ${{ needs.release-please.outputs.tag_name }}
+      RELEASE_ID: ${{ needs.release-please.outputs.id }}
+      RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
       BASE_DIGEST: ${{ needs.images.outputs.base-digest }}
       GPU_DIGEST: ${{ needs.images.outputs.gpu-digest }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - name: Write the image section of the notes
+      - name: Add the image digests to the notes and publish
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
-          cat > notes.md <<NOTES
+          gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq .body > notes.md
+          if grep -q '^## Images$' notes.md; then
+            echo "The notes already list the images."
+          else
+            cat >> notes.md <<NOTES
+
           ## Images
 
           | Image | Digest |
@@ -228,19 +215,10 @@ jobs:
           | \`${image}:${VERSION}\` | \`${BASE_DIGEST}\` |
           | \`${image}-gpu:${VERSION}\` | \`${GPU_DIGEST}\` |
 
-          Built from ${GITHUB_SHA}, which every analysis run records. To run this release, see
-          [docs/releasing.md](https://github.com/${GITHUB_REPOSITORY}/blob/v${VERSION}/docs/releasing.md#running-a-release-on-the-server).
-          Dated notes on what changed are in [docs/CHANGELOG.md](https://github.com/${GITHUB_REPOSITORY}/blob/v${VERSION}/docs/CHANGELOG.md).
-
+          Both are linux/amd64, built from ${RELEASE_SHA} with that commit baked in, and carry provenance and an
+          SBOM. To run them, see [running a release](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/releasing.md#running-a-release-on-the-server).
           NOTES
-
-      - name: Create the tag and the release
-        # The tag is created on the exact commit the images were built from. Notes generated from the merged
-        # pull requests (grouped by .github/release.yml) follow the image section.
-        run: |
-          gh release create "v${VERSION}" \
-            --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" \
-            --title "v${VERSION}" \
-            --notes-file notes.md \
-            --generate-notes
+          fi
+          gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \
+            -F body=@notes.md -F draft=false -f make_latest=true \
+            --jq '"Published " + .html_url'

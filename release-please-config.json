@@ -1,0 +1,32 @@
+{
+  "$schema": "https://raw.githubusercontent.com/googleapis/release-please/main/schemas/config.json",
+  "release-type": "simple",
+  "include-component-in-tag": false,
+  "bump-minor-pre-major": true,
+  "draft": true,
+  "force-tag-creation": true,
+  "changelog-sections": [
+    {"type": "feat", "section": "New features"},
+    {"type": "fix", "section": "Fixes"},
+    {"type": "perf", "section": "Performance"},
+    {"type": "research", "section": "Research"},
+    {"type": "docs", "section": "Docs"},
+    {"type": "revert", "section": "Reverts"},
+    {"type": "deps", "section": "Dependencies"},
+    {"type": "chore", "section": "Chores", "hidden": true},
+    {"type": "ci", "section": "CI", "hidden": true},
+    {"type": "build", "section": "Build", "hidden": true},
+    {"type": "test", "section": "Tests", "hidden": true},
+    {"type": "refactor", "section": "Refactoring", "hidden": true},
+    {"type": "style", "section": "Style", "hidden": true}
+  ],
+  "packages": {
+    ".": {
+      "extra-files": [
+        {"type": "toml", "path": "app/pyproject.toml", "jsonpath": "$.project.version"},
+        {"type": "generic", "path": "app/chatanalysis/__init__.py"},
+        {"type": "generic", "path": "app/docker-compose.yml"}
+      ]
+    }
+  }
+}
