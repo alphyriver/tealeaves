@@ -1,0 +1,9 @@
+{% extends "base.html" %}{% block body %}
+<p>Group size limit: <b>{{limit}}</b> (change it in Settings). Groups near the limit whose size was only estimated from who spoke are flagged for you to confirm.</p>
+<table><tr><th>Chat</th><th>Kind</th><th>Members</th><th>Messages</th><th>Status</th><th></th></tr>
+{% for c in chats %}<tr><td>{{c[3] or '(untitled)'}}</td><td>{{c[2]}}</td>
+<td>{{c[4] if c[4] is not none else '?'}} <span class="muted">{{c[5] or ''}}</span>
+{% if c[6] %}<form method="post" action="/chats/{{c[0]}}/confirm-size"><input name="members" type="number" min="1" size="5" placeholder="real size" required><button>Confirm size</button></form>{% endif %}</td>
+<td>{{c[9]}}</td><td>{% if c[8] %}<span class="muted">skipped: {{c[8]}}</span>{% else %}<span class="ok">analysed</span>{% endif %}</td>
+<td>{% if c[2] in ('direct','group','supergroup') %}<form class="inline" method="post" action="/chats/{{c[0]}}/exclude"><button>{{'Include again' if c[7] else 'Exclude'}}</button></form>{% endif %}</td></tr>{% endfor %}</table>
+{% endblock %}

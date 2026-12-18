@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% block body %}
+<p>These payloads are waiting before they go to Claude. Highlighted words are pseudonyms that replaced real names, places and numbers. Nothing else leaves the server.</p>
+{% for r in rows %}<div class="card"><b>{{r[2]}}</b> to {{r[3]}} <span class="muted">job {{r[1]}} · {{r[6].strftime('%Y-%m-%d %H:%M')}} · {{(r[5] or [])|length}} replacements</span>
+<pre>{{ (r[4].get('body', r[4])|pretty)|highlight }}</pre>
+<form method="post" action="/approvals/{{r[0]}}">
+<button name="action" value="approve">Send this one</button>
+<button name="action" value="approve_type">Send, and stop asking for {{r[2]}}</button>
+<button name="action" value="reject">Don't send</button></form></div>
+{% else %}<p class="muted">Nothing is waiting.</p>{% endfor %}
+{% endblock %}

@@ -1,0 +1,448 @@
+"""The anonymising layer. Every byte that leaves the server goes through pseudonymise().
+
+Passes, in order:
+1. Known names: every person's display name (and its parts), Telegram usernames and saved nicknames.
+2. Pattern and NER pass: Singapore recognisers (phone numbers, NRIC/FIN, postal codes, block and unit
+   numbers), emails, URLs, then Presidio with spaCy for names, places and organisations when installed.
+3. Local LLM sweep: the local reader model lists anything still identifying; its finds are saved so
+   pass 1 catches them next time.
+
+People become stable tokens (Person_017), the account owner is always Self, organisations become Org_004,
+places outside a short allow-list of Singapore towns and countries become Place_003, and numbers, emails,
+URLs and ID numbers become typed placeholders such as [PHONE]. Real values are stored encrypted with a key
+that lives in the secrets folder, never in Postgres.
+"""
+from __future__ import annotations
+
+import hashlib
+import hmac
+import json
+import logging
+import re
+from dataclasses import dataclass, field
+from functools import lru_cache
+
+from cryptography.fernet import Fernet
+
+from .. import config as cfg
+
+log = logging.getLogger(__name__)
+
+SELF_TOKEN = "Self"
+TOKEN_RE = re.compile(r"\b(?:Person|Place|Org|Handle|Name)_\d{3,}\b|\bSelf\b|\[[A-Z_]+\]")
+
+SG_TOWNS = {
+    "ang mo kio", "bedok", "bishan", "boon lay", "bukit batok", "bukit merah", "bukit panjang", "bukit timah",
+    "changi", "choa chu kang", "clementi", "geylang", "hougang", "jurong", "jurong east", "jurong west",
+    "kallang", "lim chu kang", "mandai", "marine parade", "novena", "orchard", "pasir ris", "paya lebar",
+    "pioneer", "punggol", "queenstown", "sembawang", "sengkang", "serangoon", "tampines", "tanglin",
+    "toa payoh", "woodlands", "yishun", "outram", "downtown", "sentosa", "tengah", "bukit gombak",
+    "macpherson", "marina bay", "chinatown", "little india", "holland village", "east coast", "loyang",
+    "singapore", "sg",
+}
+COUNTRIES = {
+    "malaysia", "indonesia", "thailand", "vietnam", "philippines", "japan", "korea", "south korea", "china",
+    "taiwan", "hong kong", "india", "australia", "new zealand", "usa", "us", "america", "united states",
+    "uk", "united kingdom", "england", "france", "germany", "italy", "spain", "canada", "cambodia", "myanmar",
+    "laos", "brunei", "kuala lumpur", "kl", "tokyo", "osaka", "bangkok", "bali", "seoul", "taipei", "europe",
+}
+COMMON_WORDS = {
+    "may", "june", "jun", "april", "will", "mark", "rose", "jade", "hope", "joy", "faith", "grace", "ray",
+    "sky", "sun", "kim", "ben", "dan", "the", "and", "can", "lee", "tan", "lim", "ong", "ng", "goh", "teo",
+    "chan", "wong", "ho", "chua", "koh", "low", "yeo", "sim", "toh", "boon", "ah",
+}  # surnames and everyday words are only matched as part of a full name, never alone
+
+PATTERNS: list[tuple[str, re.Pattern]] = [
+    ("EMAIL", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")),
+    ("URL", re.compile(r"\bhttps?://\S+|\bwww\.\S+|\b[\w-]+\.(?:com|sg|net|org|io|me|co)(?:/\S*)?\b", re.I)),
+    ("ID", re.compile(r"\b[STFGM]\d{7}[A-Z]\b", re.I)),                 # NRIC and FIN shapes
+    ("PHONE", re.compile(r"(?:\+?65[\s-]?)?\b[3689]\d{3}[\s-]?\d{4}\b")),  # SG mobiles and landlines
+    ("PHONE", re.compile(r"\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}\b")),
+    ("ADDRESS", re.compile(r"\b\d{1,4}[a-z]?\s+(?:[A-Z][a-z]+\s+){1,4}(?:Avenue|Ave|Street|St|Road|Rd|Drive|Dr|"
+                           r"Crescent|Cres|Lane|Ln|Way|Walk|Close|Link|Central|Rise|Place|Pl|Terrace|Ter|Grove|View)"
+                           r"\b\.?(?:\s+\d{1,3}[a-z]?\b)?")),  # "456 Ang Mo Kio Ave 3"
+    ("ADDRESS", re.compile(r"\b(?:blk|block)\s*\d{1,4}[a-z]?\b(?:[^\n,.]{0,30}#\d{1,3}-\d{1,5}[a-z]?)?", re.I)),
+    ("ADDRESS", re.compile(r"#\d{1,3}-\d{1,5}[a-z]?\b", re.I)),
+    ("POSTCODE", re.compile(r"\b(?:singapore\s*|s\(?)?\b\d{6}\b\)?", re.I)),
+    ("CODE", re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{8,}\b")),  # booking refs, OTP-like codes
+    ("DATE", re.compile(r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b")),
+]
+
+
+@dataclass
+class Replacement:
+    kind: str
+    token: str
+    source: str
+
+    def as_dict(self) -> dict:
+        return {"kind": self.kind, "token": self.token, "source": self.source}
+
+
+@dataclass
+class CleanPayload:
+    """A payload that has been through pseudonymise(). Only this type may be sent to Claude or MCP."""
+    payload: object
+    replacements: list[dict]
+    purpose: str
+    _minted: bool = field(default=False, repr=False)
+
+    def json(self) -> str:
+        return json.dumps(self.payload, ensure_ascii=False, sort_keys=True, default=str)
+
+    def hash(self) -> str:
+        return hashlib.sha256(self.json().encode()).hexdigest()
+
+
+class Keyring:
+    def __init__(self, key: str):
+        self.fernet = Fernet(key.encode())
+        self.hmac_key = hashlib.sha256(b"pseudonym-hash|" + key.encode()).digest()
+
+    @classmethod
+    def load(cls) -> "Keyring":
+        return cls(cfg.read_secret("pseudonym.key"))
+
+    def h(self, value: str) -> str:
+        return hmac.new(self.hmac_key, value.strip().lower().encode(), hashlib.sha256).hexdigest()
+
+    def enc(self, value: str) -> bytes:
+        return self.fernet.encrypt(value.encode())
+
+    def dec(self, blob: bytes) -> str:
+        return self.fernet.decrypt(bytes(blob)).decode()
+
+
+class Anonymiser:
+    def __init__(self, conn, c: cfg.Config, keyring: Keyring | None = None, llm=None):
+        self.conn = conn
+        self.c = c
+        self.keys = keyring or Keyring.load()
+        self.llm = llm
+        self._names: list[tuple[re.Pattern, str, str]] | None = None
+        self._presidio = None
+        self._presidio_tried = False
+
+    # ---------- tokens ----------
+    def _next_token(self, prefix: str) -> str:
+        n = self.conn.execute(
+            "SELECT count(*) FROM pseudonyms WHERE token LIKE %s", (prefix + "\\_%",)
+        ).fetchone()[0]
+        while True:
+            n += 1
+            tok = f"{prefix}_{n:03d}"
+            if not self.conn.execute("SELECT 1 FROM pseudonyms WHERE token = %s", (tok,)).fetchone():
+                return tok
+
+    def token_for(self, kind: str, real: str, source: str, person_id: int | None = None) -> str:
+        h = self.keys.h(real)
+        row = self.conn.execute(
+            "SELECT token FROM pseudonyms WHERE kind = %s AND real_value_hash = %s", (kind, h)
+        ).fetchone()
+        if row:
+            return row[0]
+        prefix = {"person": "Person", "place": "Place", "org": "Org", "handle": "Handle"}.get(kind, "Name")
+        tok = self._next_token(prefix)
+        self.conn.execute(
+            """INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, person_id, source)
+               VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT (kind, real_value_hash) DO NOTHING""",
+            (kind, self.keys.enc(real), h, tok, person_id, source),
+        )
+        return tok
+
+    def person_token(self, person_id: int) -> str:
+        from ..db import me_person_id
+
+        if person_id == me_person_id(self.conn):
+            return SELF_TOKEN
+        row = self.conn.execute(
+            "SELECT token FROM pseudonyms WHERE kind = 'person' AND person_id = %s AND source = 'known' ORDER BY id LIMIT 1",
+            (person_id,),
+        ).fetchone()
+        if row:
+            return row[0]
+        return self.token_for("person", f"person-id:{person_id}", "known", person_id)
+
+    def person_for_token(self, token: str) -> int | None:
+        from ..db import me_person_id
+
+        if token == SELF_TOKEN:
+            return me_person_id(self.conn)
+        row = self.conn.execute(
+            "SELECT person_id FROM pseudonyms WHERE token = %s AND kind = 'person'", (token,)
+        ).fetchone()
+        return row[0] if row else None
+
+    # ---------- pass 1: known names ----------
+    def _known_names(self) -> list[tuple[re.Pattern, str, str]]:
+        if self._names is not None:
+            return self._names
+        from ..db import me_person_id
+
+        me = me_person_id(self.conn)
+        entries: list[tuple[str, str]] = []  # (surface form, token)
+        exact: set[str] = set()  # surnames that are also everyday words: matched only when capitalised
+        rows = self.conn.execute("SELECT id, display_name, nicknames FROM persons").fetchall()
+        handles = self.conn.execute(
+            "SELECT person_id, username FROM handles WHERE username IS NOT NULL").fetchall()
+        for pid, name, nicks in rows:
+            tok = SELF_TOKEN if pid == me else self.person_token(pid)
+            forms = {name.strip()} if name else set()
+            parts = [p for p in re.split(r"\s+", name or "") if p]
+            if len(parts) > 1:
+                for p in parts:
+                    if len(p) >= 3 and p.lower() not in COMMON_WORDS:
+                        forms.add(p)
+                    elif p.lower() in COMMON_WORDS and p[:1].isupper():
+                        # "Tan" alone could be anyone called Tan, so it gets a generic token, not this person's
+                        exact.add(p)
+                # runs of two or more name parts ("Mei Ling" from "Mei Ling Tan"), so they become one token
+                for n in range(2, len(parts)):
+                    for i in range(len(parts) - n + 1):
+                        forms.add(" ".join(parts[i:i + n]))
+            forms |= {n for n in (nicks or []) if n}
+            for f in forms:
+                if f and not f.lower().startswith("unknown "):
+                    entries.append((f, tok))
+        for pid, username in handles:
+            tok = SELF_TOKEN if pid == me else self.person_token(pid)
+            entries.append(("@" + username.lstrip("@"), tok))
+            entries.append((username.lstrip("@"), tok))
+        # Saved finds from earlier Presidio and LLM sweeps.
+        for kind, enc, tok in self.conn.execute(
+                "SELECT kind, real_value_enc, token FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep')"):
+            try:
+                entries.append((self.keys.dec(enc), tok))
+            except Exception:
+                continue
+        known = {e[0].lower() for e in entries}
+        entries += [(w, "[NAME]") for w in exact if w.lower() not in known]
+        entries.sort(key=lambda e: -len(e[0]))
+        out = []
+        for surface, tok in entries:
+            if CJK := re.search(r"[\u3400-\u9fff]", surface):
+                _ = CJK
+                pat = re.compile(re.escape(surface))
+            elif tok == "[NAME]":
+                pat = re.compile(r"(?<![\w@])" + re.escape(surface) + r"(?!\w)")  # case-sensitive
+            else:
+                pat = re.compile(r"(?<![\w@])" + re.escape(surface) + r"(?!\w)", re.IGNORECASE)
+            out.append((pat, tok, "known"))
+        self._names = out
+        return out
+
+    # ---------- pass 2: Presidio ----------
+    def _presidio_engine(self):
+        if self._presidio_tried:
+            return self._presidio
+        self._presidio_tried = True
+        if not self.c.get("anonymiser.presidio", True):
+            return None
+        try:
+            from presidio_analyzer import AnalyzerEngine
+            from presidio_analyzer.nlp_engine import NlpEngineProvider
+
+            logging.getLogger("presidio-analyzer").setLevel(logging.ERROR)
+
+            models = [{"lang_code": "en", "model_name": "en_core_web_sm"}]
+            try:
+                import zh_core_web_sm  # noqa: F401
+                models.append({"lang_code": "zh", "model_name": "zh_core_web_sm"})
+            except ImportError:
+                pass
+            provider = NlpEngineProvider(nlp_configuration={
+                "nlp_engine_name": "spacy",
+                "models": models,
+                "ner_model_configuration": {
+                    "model_to_presidio_entity_mapping": {
+                        "PERSON": "PERSON", "PER": "PERSON", "GPE": "LOCATION", "LOC": "LOCATION",
+                        "FAC": "LOCATION", "ORG": "ORGANIZATION",
+                    },
+                    "labels_to_ignore": ["CARDINAL", "ORDINAL", "QUANTITY", "MONEY", "PERCENT", "TIME", "DATE",
+                                         "NORP", "LANGUAGE", "EVENT", "PRODUCT", "WORK_OF_ART", "LAW"],
+                },
+            })
+            engine = AnalyzerEngine(nlp_engine=provider.create_engine(),
+                                    supported_languages=[m["lang_code"] for m in models])
+            self._presidio = engine
+        except Exception as e:  # not installed in this image or model missing
+            log.warning("Presidio not available (%s); using known names and patterns only", e)
+            self._presidio = None
+        return self._presidio
+
+    # ---------- core ----------
+    def _spans(self, text: str) -> list[tuple[int, int, str, str, str]]:
+        """(start, end, kind, replacement, source) for every detection, overlaps not yet resolved."""
+        spans = []
+        protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
+
+        def free(s, e):
+            return not any(s < pe and e > ps for ps, pe in protected)
+
+        for pat, tok, src in self._known_names():
+            for m in pat.finditer(text):
+                if free(m.start(), m.end()):
+                    spans.append((m.start(), m.end(), "person", tok, src))
+        for kind, pat in PATTERNS:
+            if kind == "DATE" and self.c.get("anonymiser.dates") != "relative":
+                continue
+            for m in pat.finditer(text):
+                if free(m.start(), m.end()):
+                    spans.append((m.start(), m.end(), kind.lower(), f"[{kind}]", "regex"))
+        engine = self._presidio_engine()
+        if engine is not None and text.strip():
+            lang = "zh" if re.search(r"[\u3400-\u9fff]", text) and "zh" in engine.supported_languages else "en"
+            try:
+                results = engine.analyze(text=text, language=lang,
+                                         entities=["PERSON", "LOCATION", "ORGANIZATION", "EMAIL_ADDRESS",
+                                                   "PHONE_NUMBER", "URL"])
+            except Exception as e:
+                log.warning("presidio failed: %s", e)
+                results = []
+            for r in results:
+                s, e = r.start, r.end
+                surface = text[s:e]
+                if not free(s, e) or r.score < 0.5:
+                    continue
+                if r.entity_type == "PERSON":
+                    if TOKEN_RE.fullmatch(surface) or surface.lower() in COMMON_WORDS:
+                        continue
+                    spans.append((s, e, "person", self.token_for("person", surface, "presidio"), "presidio"))
+                elif r.entity_type == "LOCATION":
+                    if surface.lower() in SG_TOWNS or surface.lower() in COUNTRIES:
+                        continue
+                    spans.append((s, e, "place", self.token_for("place", surface, "presidio"), "presidio"))
+                elif r.entity_type == "ORGANIZATION":
+                    spans.append((s, e, "org", self.token_for("org", surface, "presidio"), "presidio"))
+                elif r.entity_type == "EMAIL_ADDRESS":
+                    spans.append((s, e, "email", "[EMAIL]", "presidio"))
+                elif r.entity_type == "PHONE_NUMBER":
+                    spans.append((s, e, "phone", "[PHONE]", "presidio"))
+                elif r.entity_type == "URL":
+                    spans.append((s, e, "url", "[URL]", "presidio"))
+        return spans
+
+    @staticmethod
+    def _apply(text: str, spans) -> tuple[str, list[Replacement]]:
+        # Earlier passes win; then longer spans; overlapping later spans are dropped.
+        order = {"known": 0, "regex": 1, "presidio": 2, "llm_sweep": 3}
+        spans = sorted(spans, key=lambda s: (order.get(s[4], 9), -(s[1] - s[0]), s[0]))
+        chosen = []
+        for s in spans:
+            if all(s[1] <= c[0] or s[0] >= c[1] for c in chosen):
+                chosen.append(s)
+        chosen.sort(key=lambda s: s[0])
+        out, pos, reps = [], 0, []
+        for s, e, kind, rep, src in chosen:
+            out.append(text[pos:s])
+            out.append(rep)
+            reps.append(Replacement(kind, rep, src))
+            pos = e
+        out.append(text[pos:])
+        return "".join(out), reps
+
+    def clean_text(self, text: str, sweep: bool) -> tuple[str, list[Replacement]]:
+        cleaned, reps = self._apply(text, self._spans(text))
+        if sweep and self.llm is not None and cleaned.strip():
+            extra = self._llm_sweep(cleaned)
+            if extra:
+                cleaned, more = self._apply(cleaned, extra)
+                reps += more
+        return cleaned, reps
+
+    def _llm_sweep(self, text: str) -> list[tuple]:
+        finds = _sweep_cached(self.llm, text)
+        spans = []
+        protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
+        for item in finds:
+            surface = (item.get("text") or "").strip()
+            kind = item.get("kind", "other")
+            if len(surface) < 2 or TOKEN_RE.fullmatch(surface) or surface.lower() in SG_TOWNS | COUNTRIES:
+                continue
+            kind = kind if kind in ("person", "place", "org", "handle") else "other"
+            tok = self.token_for(kind, surface, "llm_sweep")
+            for m in re.finditer(re.escape(surface), text):
+                if not any(m.start() < pe and m.end() > ps for ps, pe in protected):
+                    spans.append((m.start(), m.end(), kind, tok, "llm_sweep"))
+        self._names = None  # include the new finds in pass 1 next time
+        return spans
+
+    def pseudonymise(self, payload, purpose: str, sweep: bool | None = None) -> CleanPayload:
+        if sweep is None:
+            sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
+                                    else "anonymiser.llm_sweep"))
+        reps: list[Replacement] = []
+
+        def walk(v):
+            if isinstance(v, str):
+                t, r = self.clean_text(v, sweep)
+                reps.extend(r)
+                return t
+            if isinstance(v, dict):
+                return {k: walk(x) for k, x in v.items()}
+            if isinstance(v, (list, tuple)):
+                return [walk(x) for x in v]
+            return v
+
+        cleaned = walk(payload)
+        return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, _minted=True)
+
+    # ---------- local display ----------
+    def detokenise(self, text: str) -> str:
+        """Swap tokens back to real names, for showing a Claude answer to you locally."""
+        from ..db import me_person_id
+
+        me = me_person_id(self.conn)
+        me_name = self.conn.execute("SELECT display_name FROM persons WHERE id = %s", (me,)).fetchone()
+
+        def sub(m):
+            tok = m.group(0)
+            if tok == SELF_TOKEN:
+                return me_name[0] if me_name else tok
+            row = self.conn.execute(
+                """SELECT ps.real_value_enc, ps.person_id, p.display_name FROM pseudonyms ps
+                   LEFT JOIN persons p ON p.id = ps.person_id WHERE ps.token = %s""", (tok,)).fetchone()
+            if not row:
+                return tok
+            if row[2]:
+                return row[2]
+            try:
+                return self.keys.dec(row[0])
+            except Exception:
+                return tok
+
+        return TOKEN_RE.sub(sub, text)
+
+
+SWEEP_PROMPT = """You check text that has already been partly anonymised for a privacy filter.
+Tokens like Person_012, Place_003, Org_002, Self and [PHONE] are already safe: ignore them.
+List anything still left that could identify a real person or place: names or nicknames (including Singlish
+and Chinese names in romanised or character form), workplaces, schools, street names, buildings,
+distinctive events. Return JSON: {"items": [{"text": "<exact substring>", "kind": "person|place|org|other"}]}.
+Return {"items": []} if nothing is left. Do not explain."""
+
+
+@lru_cache(maxsize=4096)
+def _sweep_cached_inner(llm_id: int, text: str) -> str:
+    llm = _LLM_REGISTRY[llm_id]
+    try:
+        res = llm.complete_json("anonymiser_sweep", [
+            {"role": "system", "content": SWEEP_PROMPT},
+            {"role": "user", "content": text[:6000]},
+        ], schema={"type": "object", "properties": {"items": {"type": "array"}}, "required": ["items"]},
+            route="local")
+        return json.dumps(res.get("items", []))
+    except Exception as e:
+        log.warning("LLM sweep failed, continuing with passes 1 and 2: %s", e)
+        return "[]"
+
+
+_LLM_REGISTRY: dict[int, object] = {}
+
+
+def _sweep_cached(llm, text: str) -> list[dict]:
+    _LLM_REGISTRY[id(llm)] = llm
+    try:
+        return [x for x in json.loads(_sweep_cached_inner(id(llm), text)) if isinstance(x, dict)]
+    except Exception:
+        return []

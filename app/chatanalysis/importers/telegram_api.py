@@ -1,0 +1,200 @@
+"""Optional nightly Telegram pull through the official API (Telethon). Off by default.
+
+It needs a logged-in session for your own account, which is the most sensitive secret in the project.
+You create it yourself, once, with `python -m chatanalysis telegram-login` (see README). The session is
+stored as a Telethon StringSession encrypted with secrets/session.key.
+
+Each run: list dialogs, skip channels, bots and groups above the size limit before fetching anything,
+then fetch messages newer than the last stored id per chat (less a 7-day recheck window, so edits are
+picked up), oldest first, 100 at a time,
+sleeping through FloodWait. Each page is written in its own transaction.
+"""
+from __future__ import annotations
+
+import asyncio
+import logging
+from pathlib import Path
+
+from cryptography.fernet import Fernet
+
+from .. import config as cfg
+from .common import (ImportStats, ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import,
+                     write_chats)
+from .telegram_desktop import KIND_MAP  # noqa: F401
+
+log = logging.getLogger(__name__)
+
+SESSION_FILE = "telegram.session.enc"
+
+
+def _fernet() -> Fernet:
+    key = cfg.read_secret("session.key")
+    return Fernet(key.encode())
+
+
+def load_session() -> str:
+    data = (cfg.secrets_dir() / SESSION_FILE).read_bytes()
+    return _fernet().decrypt(data).decode()
+
+
+def save_session(string_session: str, target_dir: Path) -> Path:
+    p = target_dir / SESSION_FILE
+    p.write_bytes(_fernet().encrypt(string_session.encode()))
+    p.chmod(0o600)
+    return p
+
+
+async def interactive_login(out_dir: Path) -> None:
+    """Run by you, in a terminal on the server. Never run by any automated job."""
+    from telethon import TelegramClient
+    from telethon.sessions import StringSession
+
+    api_id = int(cfg.read_secret("telegram_api_id"))
+    api_hash = cfg.read_secret("telegram_api_hash")
+    async with TelegramClient(StringSession(), api_id, api_hash) as client:
+        await client.start()  # prompts for phone, code and 2FA password in your terminal
+        me = await client.get_me()
+        path = save_session(client.session.save(), out_dir)
+        print(f"Logged in as user id {me.id}. Encrypted session written to {path}.")
+        print(f"Set me.telegram_user_id: {me.id} in config.yaml.")
+
+
+def _kind(entity) -> str:
+    from telethon.tl.types import Channel, Chat, User
+
+    if isinstance(entity, User):
+        if entity.is_self:
+            return "saved"
+        return "bot" if entity.bot else "direct"
+    if isinstance(entity, Chat):
+        return "group"
+    if isinstance(entity, Channel):
+        return "group" if entity.megagroup else "channel"
+    return "group"
+
+
+def _peer_id(entity) -> str:
+    # Desktop exports use the bare id for every chat type, so the API route does the same,
+    # which makes an export and an API pull of the same chat dedupe against each other.
+    return str(entity.id)
+
+
+def _msg(m) -> ParsedMessage:
+    from telethon.tl.types import MessageService
+
+    sender = f"user{m.sender_id}" if m.sender_id and m.sender_id > 0 else (str(m.sender_id) if m.sender_id else None)
+    media = None
+    if isinstance(m, MessageService):
+        media = "service"
+    elif m.media is not None:
+        if m.voice:
+            media = "voice_message"
+        elif m.sticker:
+            media = "sticker"
+        elif m.photo:
+            media = "photo"
+        elif m.video:
+            media = "video_file"
+        else:
+            media = "file"
+    sender_name = None
+    if getattr(m, "sender", None) is not None:
+        s = m.sender
+        sender_name = " ".join(x for x in [getattr(s, "first_name", None), getattr(s, "last_name", None)] if x) or getattr(s, "title", None)
+    return ParsedMessage(
+        platform_message_id=str(m.id),
+        sent_at=m.date,
+        sender_platform_id=sender,
+        sender_name=sender_name,
+        body=(m.message or None) if media != "service" else type(m.action).__name__,
+        edited_at=m.edit_date,
+        reply_to=str(m.reply_to.reply_to_msg_id) if getattr(m, "reply_to", None) and m.reply_to.reply_to_msg_id else None,
+        forwarded=m.fwd_from is not None,
+        media_type=media,
+    )
+
+
+async def pull(conn, c: cfg.Config) -> dict:
+    from telethon import TelegramClient
+    from telethon.errors import FloodWaitError
+    from telethon.sessions import StringSession
+
+    api_id = int(cfg.read_secret("telegram_api_id"))
+    api_hash = cfg.read_secret("telegram_api_hash")
+    iid = start_import(conn, "telegram", "api", None, None)
+    conn.commit()
+    total = ImportStats()
+    limit = int(c.get("filters.group_size_limit") or 50)
+    try:
+        async with TelegramClient(StringSession(load_session()), api_id, api_hash,
+                                  flood_sleep_threshold=0) as client:
+            me = await client.get_me()
+            me_id = f"user{me.id}"
+            async for dialog in client.iter_dialogs():
+                ent = dialog.entity
+                kind = _kind(ent)
+                count = getattr(ent, "participants_count", None)
+                if kind == "group" and count is None:
+                    try:
+                        count = (await client.get_participants(ent, limit=0)).total
+                    except Exception:  # some groups hide their member list
+                        count = None
+                pid = _peer_id(ent)
+                title = getattr(ent, "title", None) or " ".join(
+                    x for x in [getattr(ent, "first_name", None), getattr(ent, "last_name", None)] if x)
+                base = ParsedChat(platform_chat_id=pid, kind=kind, title=title,
+                                  member_count=count, member_count_source="api",
+                                  counterpart_platform_id=f"user{ent.id}" if kind == "direct" else None,
+                                  counterpart_name=title)
+                # Record skipped chats without fetching any messages.
+                if (kind in ("channel", "bot", "saved")) or (kind == "group" and count is not None and count > limit):
+                    s = write_chats(conn, "telegram", "api", [base], me_id, iid, c)
+                    total.chats_skipped += s.chats_skipped
+                    continue
+                # Start from the newest message older than the recheck window, so edits made in the
+                # last few days are fetched again and update the stored copy.
+                row = conn.execute(
+                    """SELECT max(platform_message_id::bigint) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+                       WHERE ch.platform = 'telegram' AND ch.platform_chat_id = %s
+                         AND m.sent_at < now() - make_interval(days => %s)""",
+                    (pid, int(c.get("import.edit_recheck_days") or 7))).fetchone()
+                min_id = int(row[0] or 0)
+                page: list[ParsedMessage] = []
+                while True:
+                    try:
+                        async for m in client.iter_messages(ent, min_id=min_id, reverse=True, limit=None,
+                                                            wait_time=1):
+                            page.append(_msg(m))
+                            if len(page) >= 100:
+                                _write_page(conn, base, page, me_id, iid, c, total)
+                                min_id = int(page[-1].platform_message_id)
+                                page = []
+                        break
+                    except FloodWaitError as e:
+                        log.warning("FloodWait %ss on %s; sleeping", e.seconds, title)
+                        if page:
+                            _write_page(conn, base, page, me_id, iid, c, total)
+                            min_id = int(page[-1].platform_message_id)
+                            page = []
+                        await asyncio.sleep(e.seconds + 15)
+                if page:
+                    _write_page(conn, base, page, me_id, iid, c, total)
+        finish_import(conn, iid, total, "done")
+        queue_post_import(conn, iid, total)
+        conn.commit()
+        return {"import_id": iid, "status": "done", "messages_new": total.messages_new}
+    except Exception as e:
+        conn.rollback()
+        finish_import(conn, iid, total, "failed", repr(e)[:2000])
+        queue_post_import(conn, iid, total)
+        conn.commit()
+        raise
+
+
+def _write_page(conn, base: ParsedChat, page, me_id, iid, c, total: ImportStats) -> None:
+    pc = ParsedChat(**{**base.__dict__, "messages": page})
+    s = write_chats(conn, "telegram", "api", [pc], me_id, iid, c)
+    total.messages_new += s.messages_new
+    total.messages_seen += s.messages_seen
+    total.messages_updated += s.messages_updated
+    total.changed_chat_ids |= s.changed_chat_ids

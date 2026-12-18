@@ -1,0 +1,252 @@
+"""Shared import path: every source turns into ParsedChat/ParsedMessage and goes through write_chats().
+
+Applies the group-size rule and the exclude list before any message is stored, dedupes on
+(chat_id, platform_message_id), updates edited messages and marks them for re-scoring, and queues
+the analysis jobs for the chats that changed.
+"""
+from __future__ import annotations
+
+import hashlib
+import logging
+import re
+from dataclasses import dataclass, field
+from datetime import datetime
+
+from .. import config as cfg
+from .. import db, jobs
+
+log = logging.getLogger(__name__)
+
+WORD_RE = re.compile(r"\w+", re.UNICODE)
+CJK_RE = re.compile(r"[\u3400-\u9fff\uf900-\ufaff]")
+
+
+def word_count(text: str | None) -> int:
+    if not text:
+        return 0
+    # Chinese has no spaces: count each CJK character as a word, plus space-separated words.
+    cjk = len(CJK_RE.findall(text))
+    return cjk + len(WORD_RE.findall(CJK_RE.sub(" ", text)))
+
+
+@dataclass
+class ParsedMessage:
+    platform_message_id: str
+    sent_at: datetime
+    sender_platform_id: str | None      # e.g. user12345
+    sender_name: str | None
+    body: str | None
+    edited_at: datetime | None = None
+    reply_to: str | None = None
+    forwarded: bool = False
+    media_type: str | None = None       # None, voice_message, photo, sticker, service, ...
+
+
+@dataclass
+class ParsedChat:
+    platform_chat_id: str
+    kind: str                           # direct, group, channel, bot, saved
+    title: str | None
+    member_count: int | None            # None if unknown
+    member_count_source: str            # api or distinct_senders
+    counterpart_platform_id: str | None = None
+    counterpart_name: str | None = None
+    messages: list[ParsedMessage] = field(default_factory=list)
+
+
+@dataclass
+class ImportStats:
+    messages_new: int = 0
+    messages_seen: int = 0
+    messages_updated: int = 0
+    chats_skipped: int = 0
+    changed_chat_ids: set = field(default_factory=set)
+
+
+def phone_hash(phone: str, salt: str) -> str:
+    digits = re.sub(r"\D", "", phone)
+    return hashlib.sha256((salt + digits).encode()).hexdigest()
+
+
+class PersonResolver:
+    def __init__(self, conn, platform: str, me_platform_id: str | None, me_person_id: int):
+        self.conn = conn
+        self.platform = platform
+        self.me_platform_id = me_platform_id
+        self.me_person_id = me_person_id
+        self.cache: dict[str, int] = {}
+        if me_platform_id:
+            self._link(me_platform_id, me_person_id, None)
+
+    def _link(self, platform_user_id: str, person_id: int, username: str | None) -> None:
+        self.conn.execute(
+            """INSERT INTO handles (person_id, platform, platform_user_id, username) VALUES (%s, %s, %s, %s)
+               ON CONFLICT (platform, platform_user_id) DO NOTHING""",
+            (person_id, self.platform, platform_user_id, username),
+        )
+        self.cache[platform_user_id] = person_id
+
+    def resolve(self, platform_user_id: str | None, name: str | None) -> int | None:
+        if not platform_user_id:
+            return None
+        if platform_user_id in self.cache:
+            return self.cache[platform_user_id]
+        if platform_user_id == self.me_platform_id:
+            return self.me_person_id
+        row = self.conn.execute(
+            "SELECT person_id FROM handles WHERE platform = %s AND platform_user_id = %s",
+            (self.platform, platform_user_id),
+        ).fetchone()
+        if row:
+            self.cache[platform_user_id] = row[0]
+            return row[0]
+        display = (name or "").strip() or f"Unknown {platform_user_id}"
+        pid = self.conn.execute(
+            "INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (display,)
+        ).fetchone()[0]
+        self._link(platform_user_id, pid, None)
+        return pid
+
+
+def _skip_reason(pc: ParsedChat, c: cfg.Config, excluded_ids: set[str]) -> str | None:
+    if pc.platform_chat_id in excluded_ids:
+        return "excluded"
+    if pc.kind == "channel" and not c.get("filters.include_channels"):
+        return "channel"
+    if pc.kind == "bot" and not c.get("filters.include_bots"):
+        return "bot"
+    if pc.kind == "saved" and not c.get("filters.include_saved_messages"):
+        return "saved_messages"
+    limit = int(c.get("filters.group_size_limit") or 50)
+    if pc.kind == "group" and pc.member_count is not None and pc.member_count > limit:
+        return f"group_size>{limit}"
+    return None
+
+
+def upsert_chat(conn, platform: str, pc: ParsedChat, c: cfg.Config, excluded_ids: set[str],
+                counterpart_id: int | None) -> tuple[int, str | None]:
+    reason = _skip_reason(pc, c, excluded_ids)
+    limit = int(c.get("filters.group_size_limit") or 50)
+    confirm = (pc.kind == "group" and pc.member_count_source == "distinct_senders"
+               and pc.member_count is not None and limit * 0.8 <= pc.member_count <= limit)
+    row = conn.execute(
+        """INSERT INTO chats (platform, platform_chat_id, kind, title, member_count, member_count_at,
+                              member_count_source, size_confirm_needed, excluded, skipped_reason,
+                              counterpart_person_id)
+           VALUES (%s, %s, %s, %s, %s, now(), %s, %s, %s, %s, %s)
+           ON CONFLICT (platform, platform_chat_id) DO UPDATE SET
+               title = EXCLUDED.title,
+               member_count = CASE WHEN EXCLUDED.member_count_source = 'api' OR chats.member_count_source <> 'api'
+                                   THEN GREATEST(EXCLUDED.member_count, CASE WHEN chats.member_count_source = EXCLUDED.member_count_source THEN chats.member_count ELSE 0 END)
+                                   ELSE chats.member_count END,
+               member_count_at = now(),
+               member_count_source = CASE WHEN chats.member_count_source = 'api' THEN 'api' ELSE EXCLUDED.member_count_source END,
+               size_confirm_needed = EXCLUDED.size_confirm_needed,
+               excluded = chats.excluded OR EXCLUDED.excluded,
+               skipped_reason = CASE WHEN chats.excluded THEN 'excluded' ELSE EXCLUDED.skipped_reason END,
+               counterpart_person_id = COALESCE(chats.counterpart_person_id, EXCLUDED.counterpart_person_id)
+           RETURNING id, skipped_reason""",
+        (platform, pc.platform_chat_id, pc.kind, pc.title, pc.member_count, pc.member_count_source,
+         confirm, reason == "excluded", reason, counterpart_id),
+    ).fetchone()
+    return row[0], row[1]
+
+
+def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_platform_id: str | None,
+                import_id: int, c: cfg.Config) -> ImportStats:
+    stats = ImportStats()
+    me_pid = db.ensure_me(conn, c)
+    resolver = PersonResolver(conn, platform, me_platform_id, me_pid)
+    excluded_chat_ids = {str(x) for x in (c.get("filters.exclude.chats") or [])}
+    history_from = c.get("filters.history_from")
+
+    for pc in chats:
+        counterpart = None
+        if pc.kind == "direct" and pc.counterpart_platform_id:
+            counterpart = resolver.resolve(pc.counterpart_platform_id, pc.counterpart_name or pc.title)
+        chat_id, reason = upsert_chat(conn, platform, pc, c, excluded_chat_ids, counterpart)
+        if reason:
+            stats.chats_skipped += 1
+            log.info("skipping chat %s (%s): %s", pc.title, pc.kind, reason)
+            continue
+
+        members: dict[int, list[datetime]] = {}
+        for m in pc.messages:
+            if history_from and m.sent_at.date().isoformat() < str(history_from):
+                continue
+            sender = resolver.resolve(m.sender_platform_id, m.sender_name)
+            is_me = sender is not None and sender == me_pid
+            stats.messages_seen += 1
+            row = conn.execute(
+                """INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, edited_at,
+                                         body, word_count, reply_to_message_id, forwarded, media_type, import_id)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (chat_id, platform_message_id) DO UPDATE SET
+                       body = EXCLUDED.body, edited_at = EXCLUDED.edited_at, word_count = EXCLUDED.word_count,
+                       needs_rescore = true
+                   WHERE EXCLUDED.edited_at IS NOT NULL
+                     AND (messages.edited_at IS NULL OR EXCLUDED.edited_at > messages.edited_at)
+                   RETURNING (xmax = 0) AS inserted""",
+                (chat_id, m.platform_message_id, sender, is_me, m.sent_at, m.edited_at, m.body,
+                 word_count(m.body) if m.media_type != "service" else 0, m.reply_to, m.forwarded,
+                 m.media_type, import_id),
+            ).fetchone()
+            if row is not None:
+                if row[0]:
+                    stats.messages_new += 1
+                else:
+                    stats.messages_updated += 1
+                    _mark_recompute(conn, chat_id, m.platform_message_id)
+                stats.changed_chat_ids.add(chat_id)
+            if sender is not None and m.media_type != "service":
+                span = members.setdefault(sender, [m.sent_at, m.sent_at])
+                span[0] = min(span[0], m.sent_at)
+                span[1] = max(span[1], m.sent_at)
+
+        for pid, (first, last) in members.items():
+            conn.execute(
+                """INSERT INTO chat_members (chat_id, person_id, first_seen, last_seen) VALUES (%s, %s, %s, %s)
+                   ON CONFLICT (chat_id, person_id) DO UPDATE SET
+                     first_seen = LEAST(chat_members.first_seen, EXCLUDED.first_seen),
+                     last_seen = GREATEST(chat_members.last_seen, EXCLUDED.last_seen)""",
+                (chat_id, pid, first, last),
+            )
+        conn.commit()
+    return stats
+
+
+def _mark_recompute(conn, chat_id: int, platform_message_id: str) -> None:
+    """An edited message loses its scores. The session it sits in gets a new content hash when sessions are
+    rebuilt, which makes its summary rerun and the older finding superseded."""
+    conn.execute(
+        """DELETE FROM message_scores WHERE message_id =
+             (SELECT id FROM messages WHERE chat_id = %s AND platform_message_id = %s)""",
+        (chat_id, platform_message_id),
+    )
+
+
+def queue_post_import(conn, import_id: int, stats: ImportStats) -> None:
+    if not stats.changed_chat_ids:
+        return
+    jobs.enqueue(conn, "post_import", {"import_id": import_id, "chat_ids": sorted(stats.changed_chat_ids)},
+                 priority=10)
+
+
+def start_import(conn, platform: str, source: str, file_name: str | None, file_hash: str | None) -> int:
+    return conn.execute(
+        "INSERT INTO imports (platform, source, file_name, file_hash) VALUES (%s, %s, %s, %s) RETURNING id",
+        (platform, source, file_name, file_hash),
+    ).fetchone()[0]
+
+
+def finish_import(conn, import_id: int, stats: ImportStats | None, status: str, error: str | None = None) -> None:
+    s = stats or ImportStats()
+    conn.execute(
+        """UPDATE imports SET finished_at = now(), messages_new = %s, messages_seen = %s, messages_updated = %s,
+                  chats_skipped = %s, status = %s, error = %s WHERE id = %s""",
+        (s.messages_new, s.messages_seen, s.messages_updated, s.chats_skipped, status, error, import_id),
+    )
+    conn.execute(
+        "INSERT INTO annotations (at, kind, text) VALUES (now(), 'import', %s)",
+        (f"{status}: {s.messages_new} new, {s.messages_updated} edited",),
+    )

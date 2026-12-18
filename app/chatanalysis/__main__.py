@@ -1,0 +1,199 @@
+"""Command line: python -m chatanalysis <command>.
+
+  migrate                   create or upgrade the database
+  import-file PATH          import one Telegram Desktop export now (the importer service does this from the inbox)
+  importer                  run the importer service (inbox watcher, optional nightly pull)
+  worker [--once]           run the job worker (--once drains the queues and exits)
+  api                       run the settings and approvals web page
+  mcp                       run the MCP server
+  push-metrics              push rollups and pipeline metrics to VictoriaMetrics now
+  telegram-login            log in for the optional nightly pull (interactive; you type the code)
+  anonymiser-eval [FILE]    measure how much the anonymiser catches on a labelled test set
+  model-bakeoff             run the session summary prompt with two local models side by side
+  synth --out PATH          write a synthetic Telegram export for testing
+"""
+from __future__ import annotations
+
+import argparse
+import asyncio
+import json
+import logging
+import sys
+import time
+from pathlib import Path
+
+
+def _setup_logging():
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+
+def cmd_migrate(a):
+    from . import db
+
+    db.wait_for_db()
+    db.migrate()
+    print("database is up to date")
+
+
+def cmd_import_file(a):
+    from . import config as cfg
+    from . import db
+    from .importers import telegram_desktop
+
+    db.wait_for_db()
+    db.migrate()
+    with db.connect() as conn:
+        c = cfg.Config.load(conn)
+        db.ensure_me(conn, c)
+        print(json.dumps(telegram_desktop.import_file(conn, Path(a.path), c), default=str))
+
+
+def cmd_push_metrics(a):
+    from . import config as cfg
+    from . import db
+    from .metrics import push
+
+    with db.connect() as conn:
+        c = cfg.Config.load(conn)
+        print(json.dumps(push.push(conn, c), default=str))
+        conn.commit()
+
+
+def cmd_telegram_login(a):
+    from . import config as cfg
+    from .importers import telegram_api
+
+    out = Path(a.out or cfg.secrets_dir())
+    asyncio.run(telegram_api.interactive_login(out))
+
+
+def _recall(anon, rows) -> tuple[float, list[dict]]:
+    total, caught, misses = 0, 0, []
+    for r in rows:
+        out = anon.pseudonymise(r["text"], purpose="eval", sweep=None).payload
+        for s in r["must_remove"]:
+            total += 1
+            if s in out:
+                misses.append({"text": r["text"], "left": s, "output": out})
+            else:
+                caught += 1
+    return (caught / total if total else 1.0), misses
+
+
+def cmd_anonymiser_eval(a):
+    """Recall = share of the labelled identifying strings that no longer appear after anonymising."""
+    from . import config as cfg
+    from . import db
+    from .llm import LLM
+    from .privacy.anonymiser import Anonymiser
+
+    path = Path(a.file or Path(__file__).resolve().parent.parent / "tests" / "anonymiser_testset.jsonl")
+    rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
+    with db.connect() as conn:
+        c = cfg.Config.load(conn)
+        if a.no_sweep:
+            c.data.setdefault("anonymiser", {})["llm_sweep"] = False
+        llm = None if a.no_sweep else LLM(c, conn)
+        anon = Anonymiser(conn, c, llm=llm)
+        recall, misses = _recall(anon, rows)
+        conn.rollback()  # the test set's pseudonyms are not kept
+        with db.tx() as c2:
+            cfg.set_state(c2, "anonymiser_recall", {"recall": recall, "at": time.time(), "file": path.name,
+                                                    "sweep": not a.no_sweep})
+    print(f"recall {recall:.1%} on {sum(len(r['must_remove']) for r in rows)} identifying strings")
+    for m in misses:
+        print(f"  missed {m['left']!r} in {m['text']!r} -> {m['output']!r}")
+    sys.exit(0 if recall >= a.min else 1)
+
+
+def cmd_model_bakeoff(a):
+    """Decision 4: run the same session summaries through two local models and write both outputs side by side."""
+    from . import config as cfg
+    from . import db
+    from .analysis import llm_jobs
+    from .analysis.sessions import session_messages
+    from .llm import LLM, _strip_fences
+
+    with db.connect() as conn:
+        c = cfg.Config.load(conn)
+        llm = LLM(c, None)
+        ctx = llm_jobs.Ctx(conn, c, llm, job_id=0)
+        version, template = llm_jobs.load_prompt("session_summary")
+        sids = conn.execute(
+            """SELECT s.id, s.started_at FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+               WHERE ch.kind = 'direct' AND ch.skipped_reason IS NULL AND s.message_count >= 6
+               ORDER BY random() LIMIT %s""", (a.n,)).fetchall()
+        out = [f"# Model bake-off: {a.model_a} vs {a.model_b}\n", f"Prompt {version}, {len(sids)} sessions.\n"]
+        timing = {a.model_a: 0.0, a.model_b: 0.0}
+        fails = {a.model_a: 0, a.model_b: 0}
+        for sid, started in sids:
+            rows = session_messages(conn, sid, 200)
+            user = llm_jobs.transcript(ctx, rows, started)
+            out.append(f"\n## Session {sid}\n\n<details><summary>Transcript</summary>\n\n```\n{user}\n```\n</details>\n")
+            for model in (a.model_a, a.model_b):
+                t0 = time.time()
+                try:
+                    text, _ = llm.chat(model, [{"role": "system", "content": llm_jobs.fill(template, owner=ctx.me_name)},
+                                               {"role": "user", "content": user}])
+                    body = json.dumps(json.loads(_strip_fences(text)), ensure_ascii=False, indent=2)
+                except Exception as e:
+                    fails[model] += 1
+                    body = f"FAILED: {e}"
+                timing[model] += time.time() - t0
+                out.append(f"\n### {model}\n\n```json\n{body}\n```\n")
+        out.insert(2, "| Model | Seconds total | Failed or invalid JSON |\n|---|---|---|\n" + "".join(
+            f"| {m} | {timing[m]:.0f} | {fails[m]} |\n" for m in timing))
+        conn.rollback()
+    Path(a.out).write_text("".join(out), encoding="utf-8")
+    print(f"wrote {a.out}. This file holds real chat text: keep it on the server and delete it when done.")
+
+
+def cmd_synth(a):
+    from . import synth
+
+    print(json.dumps(synth.write(Path(a.out), later=a.later, seed=a.seed)))
+
+
+def main(argv=None):
+    _setup_logging()
+    p = argparse.ArgumentParser(prog="chatanalysis", description=__doc__,
+                                formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = p.add_subparsers(dest="cmd", required=True)
+    sub.add_parser("migrate").set_defaults(fn=cmd_migrate)
+    s = sub.add_parser("import-file")
+    s.add_argument("path")
+    s.set_defaults(fn=cmd_import_file)
+    sub.add_parser("importer").set_defaults(fn=lambda a: __import__("chatanalysis.importer_service",
+                                                                     fromlist=["main"]).main())
+    s = sub.add_parser("worker")
+    s.add_argument("--once", action="store_true")
+    s.set_defaults(fn=lambda a: __import__("chatanalysis.worker", fromlist=["main"]).main(once=a.once))
+    sub.add_parser("api").set_defaults(fn=lambda a: __import__("chatanalysis.api.app", fromlist=["main"]).main())
+    sub.add_parser("mcp").set_defaults(fn=lambda a: __import__("chatanalysis.mcp_server.server",
+                                                                fromlist=["main"]).main())
+    sub.add_parser("push-metrics").set_defaults(fn=cmd_push_metrics)
+    s = sub.add_parser("telegram-login")
+    s.add_argument("--out", help="folder to write telegram.session.enc to (default: the secrets folder)")
+    s.set_defaults(fn=cmd_telegram_login)
+    s = sub.add_parser("anonymiser-eval")
+    s.add_argument("file", nargs="?")
+    s.add_argument("--no-sweep", action="store_true", help="test passes 1 and 2 only, without the local LLM")
+    s.add_argument("--min", type=float, default=0.0, help="exit 1 if recall is below this (0 to 1)")
+    s.set_defaults(fn=cmd_anonymiser_eval)
+    s = sub.add_parser("model-bakeoff")
+    s.add_argument("--model-a", default="local-reader")
+    s.add_argument("--model-b", default="local-reader-alt")
+    s.add_argument("-n", type=int, default=20)
+    s.add_argument("--out", default="/data/bakeoff.md")
+    s.set_defaults(fn=cmd_model_bakeoff)
+    s = sub.add_parser("synth")
+    s.add_argument("--out", required=True)
+    s.add_argument("--later", action="store_true")
+    s.add_argument("--seed", type=int, default=7)
+    s.set_defaults(fn=cmd_synth)
+    a = p.parse_args(argv)
+    a.fn(a)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,20 @@
+{"text": "Mei Ling said she'll call you later", "must_remove": ["Mei Ling"]}
+{"text": "eh Darren you coming to Tampines MRT later?", "must_remove": ["Darren"]}
+{"text": "my number is 9123 4567, whatsapp me", "must_remove": ["9123 4567"]}
+{"text": "call +65 6123 4567 for the clinic", "must_remove": ["6123 4567"]}
+{"text": "IC is S1234567D can help me fill", "must_remove": ["S1234567D"]}
+{"text": "FIN G7654321K expires next year", "must_remove": ["G7654321K"]}
+{"text": "Blk 123 Tampines Street 11 #05-67 Singapore 520123", "must_remove": ["123 Tampines Street 11", "#05-67", "520123"]}
+{"text": "send to mel.tan.test@example.com pls", "must_remove": ["mel.tan.test@example.com"]}
+{"text": "Priya and Wei Jie both can't make it", "must_remove": ["Priya", "Wei Jie"]}
+{"text": "Siew Hua 说她明天到", "must_remove": ["Siew Hua"]}
+{"text": "Marcus from the infra team approved it", "must_remove": ["Marcus"]}
+{"text": "Kenneth Goh bo jio again sia", "must_remove": ["Kenneth Goh"]}
+{"text": "the link is https://example.com/invite/abc123", "must_remove": ["https://example.com/invite/abc123"]}
+{"text": "OTP is 482913 don't share", "must_remove": ["482913"]}
+{"text": "Aisyah's birthday is 14/03/1996", "must_remove": ["Aisyah", "14/03/1996"]}
+{"text": "Ravi Kumar moved to 456 Ang Mo Kio Ave 3", "must_remove": ["Ravi Kumar", "456 Ang Mo Kio Ave 3"]}
+{"text": "Hannah texted me at 2am lol", "must_remove": ["Hannah"]}
+{"text": "Benjamin Sim is the new manager", "must_remove": ["Benjamin Sim"]}
+{"text": "Jia Hui and I went to Japan", "must_remove": ["Jia Hui"]}
+{"text": "Mel can you check with Daz?", "must_remove": ["Mel", "Daz"], "note": "nicknames: only caught if set as nicknames or by the LLM sweep"}

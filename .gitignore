@@ -1,0 +1,16 @@
+# Never commit secrets, local config, chat data or exports
+secrets/
+**/secrets/
+data/
+**/data/
+config/config.yaml
+**/config/config.yaml
+.env
+**/.env
+result.json
+*.session
+*.session.enc
+bakeoff.md
+__pycache__/
+*.pyc
+.venv/

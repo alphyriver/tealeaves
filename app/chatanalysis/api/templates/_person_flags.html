@@ -1,0 +1,4 @@
+<span id="flags-{{pid}}">
+<button hx-post="/people/{{pid}}/toggle" hx-vals='{"field":"tracked"}' hx-target="#flags-{{pid}}" hx-swap="outerHTML">{{ 'Tracked ✓' if tracked else 'Track' }}</button>
+<button hx-post="/people/{{pid}}/toggle" hx-vals='{"field":"excluded"}' hx-target="#flags-{{pid}}" hx-swap="outerHTML">{{ 'Excluded ✓' if excluded else 'Exclude' }}</button>
+</span>

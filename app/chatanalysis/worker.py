@@ -1,0 +1,170 @@
+"""Worker: one loop per queue (cpu and gpu), each running one job at a time.
+
+Pipeline after an import:
+post_import (cpu) -> sessions rebuilt for changed chats -> classify (gpu) -> rollups (cpu) -> metrics_push (cpu)
+                                                        -> session_summary per tracked direct chat (gpu)
+                                                           -> open_loops, topics, person_labels per person (gpu)
+                                                           -> self_profile (gpu) -> rollups -> metrics_push
+"""
+from __future__ import annotations
+
+import logging
+import threading
+import time
+import traceback
+
+from . import config as cfg
+from . import db, jobs
+from .analysis import classifier, llm_jobs, sessions, stats
+from .llm import LLM
+from .metrics import push
+from .privacy import outbound
+
+log = logging.getLogger(__name__)
+
+
+def h_post_import(conn, c, job_id, scope):
+    gap = float(c.get("analysis.session_gap_hours") or 3)
+    out = []
+    for chat_id in scope.get("chat_ids", []):
+        out.append(sessions.build_sessions(conn, chat_id, gap))
+        conn.commit()
+    jobs.enqueue(conn, "classify", {}, priority=20)
+    jobs.enqueue(conn, "rollups", {}, priority=30)
+    _queue_llm(conn, c, scope.get("chat_ids", []))
+    return {"chats": len(out), "sessions_created": sum(o["created"] for o in out),
+            "sessions_changed": sum(o["changed"] for o in out)}
+
+
+def _queue_llm(conn, c, chat_ids):
+    """Session summaries for tracked direct chats, ordered by recent message volume (most first)."""
+    tracked_only = c.get("analysis.tracked_only_llm", True)
+    rows = conn.execute(
+        """SELECT ch.id, (SELECT count(*) FROM messages m WHERE m.chat_id = ch.id
+                           AND m.sent_at > now() - interval '90 days') AS recent
+           FROM chats ch JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE ch.id = ANY(%s) AND ch.kind = 'direct' AND ch.skipped_reason IS NULL AND NOT ch.excluded
+             AND NOT p.excluded AND (p.tracked OR NOT %s)
+           ORDER BY recent DESC""",
+        (list(chat_ids), tracked_only),
+    ).fetchall()
+    for rank, (chat_id, _recent) in enumerate(rows):
+        jobs.enqueue(conn, "session_summary", {"chat_id": chat_id}, priority=40 + min(rank, 50))
+    if c.get("analysis.embeddings", True):
+        jobs.enqueue(conn, "embed_sessions", {}, priority=95)
+
+
+def h_classify(conn, c, job_id, scope):
+    total = 0
+    while True:
+        n = classifier.classify_pending(conn, c)
+        conn.commit()
+        total += n
+        if n == 0:
+            break
+    jobs.enqueue(conn, "rollups", {}, priority=30)
+    return {"scored": total}
+
+
+def h_rollups(conn, c, job_id, scope):
+    me = db.ensure_me(conn, c)
+    res = stats.rebuild_rollups(conn, c, me)
+    if c.get("metrics.push_after_import", True):
+        jobs.enqueue(conn, "metrics_push", {}, priority=35)
+    return res
+
+
+def h_metrics_push(conn, c, job_id, scope):
+    try:
+        return push.push(conn, c)
+    except Exception as e:  # VictoriaMetrics down should not fail the pipeline
+        log.warning("metrics push failed: %s", e)
+        raise
+
+
+def h_track_changed(conn, c, job_id, scope):
+    """You marked someone tracked in the web UI: queue their summaries."""
+    rows = conn.execute("SELECT id FROM chats WHERE counterpart_person_id = %s", (scope["person_id"],)).fetchall()
+    _queue_llm(conn, c, [r[0] for r in rows])
+    return {"chats": len(rows)}
+
+
+CPU_HANDLERS = {"post_import": h_post_import, "rollups": h_rollups, "metrics_push": h_metrics_push,
+                "track_changed": h_track_changed}
+GPU_HANDLERS = {"classify": h_classify}
+
+
+def run_job(conn, c, llm, job_id, job_type, scope):
+    if job_type in CPU_HANDLERS:
+        return CPU_HANDLERS[job_type](conn, c, job_id, scope)
+    if job_type in GPU_HANDLERS:
+        return GPU_HANDLERS[job_type](conn, c, job_id, scope)
+    if job_type in llm_jobs.HANDLERS:
+        ctx = llm_jobs.Ctx(conn, c, llm, job_id)
+        return llm_jobs.HANDLERS[job_type](ctx, scope)
+    raise ValueError(f"unknown job type {job_type}")
+
+
+def loop(queue: str, stop: threading.Event, once: bool = False) -> int:
+    """Run jobs from one queue. With once=True, return when the queue is empty (for tests and backfills)."""
+    ran = 0
+    conn = db.connect()
+    while not stop.is_set():
+        c = cfg.Config.load(conn)
+        conn.commit()
+        row = jobs.claim(conn, queue)
+        if not row:
+            if once:
+                break
+            time.sleep(3)
+            continue
+        job_id, job_type, scope, attempts = row
+        t0 = time.time()
+        llm = LLM(c, conn)
+        try:
+            res = run_job(conn, c, llm, job_id, job_type, scope)
+            jobs.finish(conn, job_id, "done")
+            conn.commit()
+            log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
+        except outbound.HeldForApproval as e:
+            conn.commit()  # keep the pending preview row
+            jobs.finish(conn, job_id, "awaiting_approval", str(e))
+            conn.commit()
+            log.info("[%s] %s held: %s", queue, job_type, e)
+        except outbound.OverBudget as e:
+            conn.rollback()
+            jobs.finish(conn, job_id, "waiting_budget", str(e))
+            conn.commit()
+        except Exception as e:
+            conn.rollback()
+            jobs.fail(conn, job_id, attempts, f"{e}\n{traceback.format_exc()[-1500:]}")
+            conn.commit()
+            log.error("[%s] %s %s failed (attempt %s): %s", queue, job_type, scope, attempts, e)
+        finally:
+            llm.http.close()
+        ran += 1
+    conn.close()
+    return ran
+
+
+def main(once: bool = False) -> None:
+    db.wait_for_db()
+    db.migrate()
+    with db.tx() as conn:
+        jobs.recover_stale(conn)
+    stop = threading.Event()
+    if once:
+        # Drain both queues in turn until nothing is left (used by tests and one-off backfills).
+        while True:
+            n = loop("cpu", stop, once=True) + loop("gpu", stop, once=True)
+            if n == 0:
+                break
+        return
+    threads = [threading.Thread(target=loop, args=(q, stop), daemon=True, name=f"worker-{q}") for q in ("cpu", "gpu")]
+    for t in threads:
+        t.start()
+    try:
+        while any(t.is_alive() for t in threads):
+            time.sleep(5)
+    except KeyboardInterrupt:
+        stop.set()

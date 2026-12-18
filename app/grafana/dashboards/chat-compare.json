@@ -1,0 +1,374 @@
+{
+ "uid": "chat-compare",
+ "title": "Chat analysis: Compare people",
+ "description": "Pick a few people and compare them on the same charts. Legend labels are pNNN ids.",
+ "tags": [
+  "chat-analysis"
+ ],
+ "editable": true,
+ "schemaVersion": 39,
+ "time": {
+  "from": "now-2y",
+  "to": "now"
+ },
+ "timezone": "browser",
+ "templating": {
+  "list": [
+   {
+    "name": "people",
+    "label": "People",
+    "type": "query",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "chat-pg"
+    },
+    "query": "SELECT display_name AS __text, 'p' || lpad(id::text, 3, '0') AS __value FROM persons WHERE tracked AND NOT excluded ORDER BY display_name",
+    "definition": "tracked people",
+    "refresh": 1,
+    "includeAll": false,
+    "multi": true
+   }
+  ]
+ },
+ "annotations": {
+  "list": [
+   {
+    "name": "Life events",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "chat-pg"
+    },
+    "enable": true,
+    "iconColor": "#f6c85f",
+    "target": {
+     "rawQuery": true,
+     "format": "table",
+     "refId": "Anno",
+     "editorMode": "code",
+     "rawSql": "SELECT at AS time, text, kind AS tags FROM annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
+    }
+   },
+   {
+    "name": "Imports",
+    "datasource": {
+     "type": "grafana-postgresql-datasource",
+     "uid": "chat-pg"
+    },
+    "enable": false,
+    "iconColor": "#8ab8ff",
+    "target": {
+     "rawQuery": true,
+     "format": "table",
+     "refId": "Imp",
+     "editorMode": "code",
+     "rawSql": "SELECT at AS time, text FROM annotations WHERE kind = 'import' AND $__timeFilter(at)"
+    }
+   }
+  ]
+ },
+ "panels": [
+  {
+   "id": 22,
+   "type": "timeseries",
+   "title": "Messages per week",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chat-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chat-vm"
+     },
+     "expr": "sum by (person) (chat_messages_total{scope=\"person\",person=~\"$people\",period=\"day\"})",
+     "refId": "A",
+     "legendFormat": "{{person}}",
+     "interval": "7d"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 0,
+    "w": 24,
+    "h": 8
+   },
+   "interval": "7d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 23,
+   "type": "timeseries",
+   "title": "Mood (weekly mean)",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chat-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chat-vm"
+     },
+     "expr": "avg by (person) (chat_sentiment_mean{scope=\"person\",person=~\"$people\",period=\"week\"})",
+     "refId": "A",
+     "legendFormat": "{{person}}",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     },
+     "min": -1,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 24,
+   "type": "timeseries",
+   "title": "Their reply time to you",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chat-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chat-vm"
+     },
+     "expr": "chat_reply_latency_median_seconds{scope=\"person\",person=~\"$people\",period=\"week\",direction=\"received\"}",
+     "refId": "A",
+     "legendFormat": "{{person}}",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 12,
+    "y": 8,
+    "w": 12,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     },
+     "unit": "s"
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 25,
+   "type": "timeseries",
+   "title": "Share of conversations you start",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chat-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chat-vm"
+     },
+     "expr": "chat_initiation_ratio{scope=\"person\",person=~\"$people\",period=\"week\"}",
+     "refId": "A",
+     "legendFormat": "{{person}}",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 16,
+    "w": 12,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     },
+     "unit": "percentunit",
+     "min": 0,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 26,
+   "type": "timeseries",
+   "title": "Style matching",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "chat-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "chat-vm"
+     },
+     "expr": "chat_style_matching{scope=\"person\",person=~\"$people\",period=\"week\"}",
+     "refId": "A",
+     "legendFormat": "{{person}}",
+     "interval": "1d"
+    }
+   ],
+   "gridPos": {
+    "x": 12,
+    "y": 16,
+    "w": 12,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "never"
+     },
+     "min": 0,
+     "max": 1
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   }
+  },
+  {
+   "id": 27,
+   "type": "volkovlabs-echarts-panel",
+   "title": "Big Five style ratings side by side",
+   "datasource": {
+    "type": "grafana-postgresql-datasource",
+    "uid": "chat-pg"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "grafana-postgresql-datasource",
+      "uid": "chat-pg"
+     },
+     "refId": "A",
+     "rawQuery": true,
+     "editorMode": "code",
+     "format": "table",
+     "rawSql": "SELECT p.display_name AS who, t.key AS trait, (t.value->>'score')::float AS score\nFROM findings f JOIN persons p ON p.id = f.person_id, jsonb_each(f.payload->'big_five') t\nWHERE f.kind = 'label' AND f.superseded_by IS NULL AND jsonb_typeof(t.value) = 'object'\n  AND 'p' || lpad(p.id::text, 3, '0') IN ($people)"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 24,
+    "w": 24,
+    "h": 13
+   },
+   "fieldConfig": {
+    "defaults": {},
+    "overrides": []
+   },
+   "options": {
+    "getOption": "const s = context.panel.data.series[0];\nif (!s) { return {}; }\nconst f = (n) => s.fields.find((x) => x.name === n).values;\nconst who = f('who'), trait = f('trait'), score = f('score');\nconst traits = [...new Set(trait)];\nconst people = [...new Set(who)];\nconst data = people.map((p) => ({ name: p, value: traits.map((t) => {\n  for (let i = 0; i < who.length; i++) { if (who[i] === p && trait[i] === t) { return score[i]; } }\n  return null; }) }));\nreturn { legend: { bottom: 0 }, tooltip: {},\n  radar: { indicator: traits.map((t) => ({ name: t.replaceAll('_', ' '), min: 1, max: 5 })), radius: '62%' },\n  series: [{ type: 'radar', data: data, areaStyle: { opacity: 0.12 } }] };",
+    "renderer": "canvas",
+    "editorMode": "code",
+    "editor": {
+     "format": "auto"
+    }
+   }
+  }
+ ],
+ "links": [
+  {
+   "title": "Chat analysis",
+   "type": "dashboards",
+   "tags": [
+    "chat-analysis"
+   ],
+   "asDropdown": true
+  }
+ ]
+}

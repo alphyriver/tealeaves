@@ -1,0 +1,165 @@
+# Chat analysis: Telegram proof of concept
+
+A self-hosted service that imports your Telegram history, works out per-person and whole-history
+statistics, runs summaries and labels on a local model, and shows it all in Grafana. Claude can
+query it through MCP, and only ever sees pseudonymised text. Design: the "Chat analysis app" design
+doc (snapshots in `../docs/`).
+
+## What runs where
+
+| Service | What it does | Port (host) |
+|---|---|---|
+| postgres | Messages, scores, rollups, findings, pseudonyms (encrypted), settings | 127.0.0.1:5433 |
+| importer | Watches `data/inbox` for Telegram exports; optional nightly pull (off) | none |
+| worker | Sessions, sentiment, stats, rollups, local LLM jobs, metrics push (GPU) | none |
+| api | Settings, tracking, exclusions, approvals, outbound log, anonymiser preview | 127.0.0.1:8080 |
+| mcp | MCP server for Claude: list_people, person_profile, self_profile, get_metrics, open_loops | 127.0.0.1:8081 |
+| ollama | Local models on a local GPU | internal |
+| litellm | One endpoint for local models and, only if you opt in, Claude | internal |
+| victoriametrics, grafana | Only with `--profile obs`; skip if you use your own | 8428, 3000 |
+
+## Setup on the home server
+
+Needs Docker with the NVIDIA container toolkit (`docker run --rm --gpus all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi` should list the card).
+
+1. Copy this `app` folder to the server, for example `/opt/chat-analysis`, and `cd` into it.
+2. Make the secrets and data folders:
+   ```bash
+   sudo bash tools/make_secrets.sh
+   sudo mkdir -p data/inbox && sudo chown -R 10001:10001 data
+   ```
+   Back up `secrets/pseudonym.key` and `secrets/session.key` somewhere safe. Without them the
+   pseudonym table (and the optional Telegram login) cannot be read.
+3. Make your config:
+   ```bash
+   cp config/config.example.yaml config/config.yaml
+   ```
+   Set `metrics.victoriametrics_url` to your existing VictoriaMetrics (for example
+   `http://192.168.1.10:8428`), or leave it as is and start the `obs` profile in step 4.
+4. Build and start:
+   ```bash
+   docker compose build            # first build downloads PyTorch for CUDA 12.8, about 3 GB
+   docker compose up -d            # add --profile obs for a VictoriaMetrics and Grafana of its own
+   docker compose exec ollama ollama pull qwen2.5:14b
+   docker compose exec ollama ollama pull qwen3:14b
+   docker compose exec ollama ollama pull bge-m3
+   ```
+5. Your own VictoriaMetrics: the dashboards go back years, so it needs a long retention, for
+   example `-retentionPeriod=100y`. Metrics older than the retention are dropped on import.
+6. Your own Grafana:
+   - Install the Business Charts plugin: `grafana cli plugins install volkovlabs-echarts-panel`
+     (or `GF_INSTALL_PLUGINS=volkovlabs-echarts-panel` on the container). It draws the radar and
+     calendar panels; everything else is built in.
+   - Copy `grafana/provisioning/datasources/chat.yaml` and `grafana/provisioning/dashboards/chat.yaml`
+     into Grafana's provisioning folders, and `grafana/dashboards/*.json` into the folder the second
+     file names (`/var/lib/grafana/dashboards/chat`).
+   - Give Grafana these environment variables: `CHAT_VM_URL` (your VictoriaMetrics URL) and
+     `CHAT_PG_HOST` (`127.0.0.1:5433` if Grafana runs on the host; if Grafana runs in another
+     container, publish Postgres on the server's LAN IP in `docker-compose.yml` and use that).
+   - Mount `secrets/grafana_db_password` at `/run/secrets/chat/grafana_db_password`, or replace
+     the `$__file{...}` line with the password. Grafana logs in as `grafana_ro`, which cannot read
+     message text, pseudonyms or anything waiting for approval.
+7. Open the settings page at `http://<server>:8080` (only on the server itself by default; set
+   `API_BIND=0.0.0.0` in a `.env` file and put it behind your OIDC proxy to reach it from elsewhere).
+
+## Import your history
+
+1. In Telegram Desktop: Settings, Advanced, Export Telegram data. Tick personal chats, private
+   groups and "Account information", untick media (photos, videos, files) to keep it small,
+   choose **Machine-readable JSON**, and set the date range to all time.
+2. Upload `result.json` on the Import card of the settings page, or copy it to `data/inbox/`.
+   The importer picks it up within a minute. Importing the same file again does nothing; a newer
+   export only adds new and edited messages.
+3. On the People page, tick the 10 to 20 people you want tracked (you are always tracked as Self).
+   Add nicknames people use for each other; the anonymiser uses them.
+4. On the Chats page, confirm or exclude groups close to the size limit (default 50 members;
+   bigger groups, channels and bots are skipped).
+5. The worker builds sessions, sentiment and stats, then queues local summaries, open loops,
+   topics, labels and your Self profile. Progress shows on the home page and the Pipeline dashboard.
+   Labels need about 2,000 words from a person before they are made.
+
+## Check the anonymiser before you trust it
+
+```bash
+docker compose exec worker python -m chatanalysis anonymiser-eval
+```
+It runs the built-in test set (20 lines, 26 identifying strings) with the local LLM sweep on and
+prints the share caught; the result also shows on the Pipeline dashboard. Write your own test file
+in the same format (`tests/anonymiser_testset.jsonl`) with real-looking lines from your chats to
+get an honest number; keep that file on the server. The Preview page shows exactly what a line
+would look like after pseudonymising.
+
+## Choose the local model (decision 4)
+
+```bash
+docker compose exec worker python -m chatanalysis model-bakeoff -n 20
+```
+Writes `data/bakeoff.md` with Qwen2.5 14B and Qwen3 14B summaries of the same 20 sessions side by
+side. The file holds real chat text, so read it on the server and delete it afterwards. Change the
+`local-reader` line in `litellm/config.yaml` to the winner and `docker compose restart litellm`.
+
+## Sending work to Claude (off by default)
+
+Every job runs locally until you change its route on the Settings page. To use Claude for a job:
+put an Anthropic API key in `secrets/anthropic_api_key`, `docker compose restart litellm`, then set
+the route. With the default "per job type" preview, the first payload of each job type waits on the
+Approvals page; approving the type lets the rest of that type through until you revoke it. Every
+payload that leaves is listed on the Outbound page. Results come back with the pseudonyms swapped
+back to names on the server.
+
+## Connect Claude through MCP
+
+The MCP endpoint is `http://<server>:8081/mcp` (streamable HTTP) with the header
+`Authorization: Bearer <contents of secrets/mcp_token>`. To reach it from elsewhere, set
+`MCP_BIND` and `MCP_ALLOWED_HOSTS` (for example `chat-mcp.example.home:443`) in `.env` and put it
+behind your reverse proxy. Everything it returns uses pseudonyms, and each call is logged on the
+Outbound page. For Claude Code: `claude mcp add --transport http chat http://<server>:8081/mcp --header "Authorization: Bearer <token>"`.
+
+## Optional: nightly pull from Telegram
+
+Off by default. It logs in as you, so only turn it on when you want it:
+1. Get an API id and hash at my.telegram.org and save them as `secrets/telegram_api_id` and
+   `secrets/telegram_api_hash`.
+2. `docker compose run --rm importer python -m chatanalysis telegram-login` and type the code
+   Telegram sends you. The login is stored encrypted in `secrets/telegram.session.enc`.
+3. Set `import.platforms.telegram.api_pull: true` in `config/config.yaml` and restart the importer.
+   It pulls new messages at 03:00 and rechecks the last 7 days for edits.
+
+## Forgetting someone
+
+People page, Forget: blanks their message text, deletes their scores, findings, pseudonyms and
+metrics, and excludes them from future imports. It cannot be undone.
+
+## Tested before handover, and what was not
+
+Tested in a sandbox without a GPU, on a synthetic export (`python -m chatanalysis synth`:
+12 people, 18 chats, 14,149 messages over 2 years, with fake phone numbers, NRICs and addresses):
+
+- Import, file and message de-duplication, edits from a later export, group-size filter and
+  the size confirmation, skipping channels, bots and saved messages.
+- Sessions, lexicon sentiment, all stats and rollups, metrics push to VictoriaMetrics.
+- Local LLM jobs through LiteLLM (summaries, open loops, topics, labels, Self profile,
+  embeddings) against a stand-in for Ollama that returns fixed JSON.
+- The Claude path against a stand-in model: jobs held for approval with nothing sent,
+  approve-type releasing the rest, and no real names, phones, NRICs or addresses in what arrived.
+- Anonymiser test set: 100% caught after adding nicknames (88% before), with and without Presidio.
+- MCP: token required, five tools, pseudonymised answers, calls logged.
+- All 49 Grafana panel queries run without errors and return data where data exists.
+- `docker compose config`, and the base image build and run (importer, api, Presidio, spaCy).
+
+Not tested here, only on your server:
+- The GPU image (PyTorch cu128), the XLM-T sentiment model, and Ollama with real models,
+  so summary quality, labels and the LLM sweep's recall are unknown until you run them.
+- The full `docker compose up` stack, the LiteLLM container image and the NVIDIA runtime.
+- The radar and calendar panels (the plugin could not be installed here; their queries ran).
+- The nightly Telegram pull and `telegram-login` (no Telegram account was used).
+- A real Telegram Desktop export; the importer follows the documented format.
+
+## Development
+
+```bash
+python -m venv .venv && . .venv/bin/activate && pip install -e ".[test]"
+python tools/build_dashboards.py         # regenerate grafana/dashboards/*.json
+python -m chatanalysis synth --out /tmp/synth.json
+```
+`tests/fake_ollama.py` is a stand-in for Ollama used by the end-to-end test.

@@ -1,0 +1,28 @@
+# Chat analysis app docs: changelog
+
+Live docs (working copies):
+- Draft architecture: https://claude.ai/artifact/Ep3ByMw92BoajnckD32pyG
+- Design doc: https://claude.ai/artifact/HDt5CsVKganpsYFEq3nk2t
+
+Snapshots in this folder are named YYYY-MM-DD_<doc>.md. A new snapshot and a line here are added whenever either doc changes materially. Times are Singapore time.
+
+## 2026-12-18
+
+### Draft architecture
+- 13:50 First draft: goals, open-source references, architecture diagram, connectors per platform, data model, metrics, local LLM work, RAG, MCP, n8n, research tracks (game videos, modalities, relationship tagging, psychology papers), gaps and open questions.
+- 14:06 Switched to exports only (no live sync, retrospective analysis). Added the optional, experimental ego social graph. Made anonymising core, with a new "Analysis routes and anonymising" section: local LLM or Claude, pseudonyms, preview, exclude list, outbound log. Public dataset moved to far later.
+- 14:12 Added "Automated exports": WhatsApp nightly local backup via Syncthing plus wa-crypt-tools, Telegram nightly API pull or Desktop export, Instagram manual download. Noted that a password-protected WhatsApp backup cannot be decrypted offline; options table with the 64-digit key recommended.
+- 14:15 Phasing: Telegram proof of concept first, WhatsApp backup route and Instagram import in v1, voice and calls in phase 2.
+- Snapshot: 2026-12-18_draft-architecture.md (revision 52). The draft is frozen; further work goes into the design doc.
+
+### Design doc
+- 14:16 to 14:21 First version, build-ready for the Telegram proof of concept: overview and POC scope, components and containers with diagram, Postgres schema (18 tables), Telegram import and dedupe, anonymising layer, LLM routing through LiteLLM, metrics catalogue (VictoriaMetrics vs Postgres), MCP tools, Grafana dashboards, YAML config, security and privacy, phases after the POC with acceptance checks, nine open decisions.
+- 14:18 Added the Self profile (asked for while the first version was being written) for the account owner: same metrics as contacts plus style shift by person, reply speed by person, self-disclosure, open loops owed, change over time. Owner shown by name locally and as "Self" in anything sent to Claude. self_profile job, MCP tool and Grafana dashboard added to the POC.
+- 14:29 Grafana section rewritten: seven dashboards (Overview, Person, Compare people, Self, Topics and memory, Social graph later, Pipeline), about 60 panels, each with visual type and data source. Added life-event annotations (one small table) and two community plugins (Business Charts, calendar heatmap). POC criteria and acceptance checks updated to six dashboards.
+- Snapshot: 2026-12-18_design-doc.md (revision 18).
+
+- 14:33 Decisions recorded: all nine settled (Desktop export first, eventually everyone on Telegram with the POC starting at 10 to 20 people plus Self, group limit 50, test two ~14B models, whole history, approve each Claude job type once, small web UI, extra rating frameworks, WhatsApp key switch after the POC). "Open decisions" replaced by a "Decisions" section with a plan for scaling to all Telegram contacts. New "Ratings and labels" section: Big Five, communication style, LIWC-style dimensions, responsiveness, politeness, self-disclosure, Schwartz values, humour styles and conflict handling, each tagged with research support; MBTI, dark-triad, attachment style and anything diagnostic left out.
+- Snapshot: 2026-12-18_design-doc_v2.md (revision 19).
+
+### Telegram POC build
+- 15:40 Proof of concept built in ../app/ and tested on synthetic data. The live design doc was not changed; differences from revision 19 are recorded in 2026-12-18_poc-build-notes.md: Desktop export as the main route with the API pull off by default, three schema additions (outbound_pending, llm_usage, settings.source), one ECharts plugin for radar and calendar, the topics stream graph left out, anonymiser handling of name parts, common-word surnames, places and street addresses, approve-type releasing waiting payloads, and how metrics are pushed to VictoriaMetrics.

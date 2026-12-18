@@ -1,0 +1,17 @@
+{% extends "base.html" %}{% block body %}
+{% if request.query_params.get('uploaded') %}<p class="ok">Export saved to the inbox. The importer picks it up within a minute.</p>{% endif %}
+<p>{{counts[0]}} messages · {{counts[1]}} chats analysed · {{counts[2]}} chats skipped · {{counts[3]}} people tracked · {{counts[4]}} sessions · {{counts[5]}} findings</p>
+<div class="card"><form action="/import" method="post" enctype="multipart/form-data">
+<b>Import a Telegram Desktop export</b> (result.json, machine-readable JSON format)<br>
+<input type="file" name="file" accept=".json" required> <button>Upload</button></form>
+<p class="muted">Large exports are easier to copy straight into the inbox folder on the server.</p></div>
+<h3>Imports</h3><table><tr><th>#</th><th>Started</th><th>File</th><th>Status</th><th>New</th><th>Edited</th><th>Seen</th><th>Chats skipped</th></tr>
+{% for i in imports %}<tr><td>{{i[0]}}</td><td>{{i[4].strftime('%Y-%m-%d %H:%M') if i[4]}}</td><td>{{i[3] or i[2]}}</td>
+<td class="{{'bad' if i[10]=='failed' else ''}}">{{i[10]}}{% if i[11] %}<br><span class="muted">{{i[11]}}</span>{% endif %}</td>
+<td>{{i[6]}}</td><td>{{i[7]}}</td><td>{{i[8]}}</td><td>{{i[9]}}</td></tr>{% else %}<tr><td colspan=8 class="muted">No imports yet.</td></tr>{% endfor %}</table>
+<h3>Job queue</h3><table><tr><th>Queue</th><th>Status</th><th>Count</th></tr>
+{% for q in queues %}<tr><td>{{q[0]}}</td><td>{{q[1]}}</td><td>{{q[2]}}</td></tr>{% endfor %}</table>
+{% if failed %}<h3>Failed jobs</h3><table><tr><th>#</th><th>Type</th><th>Scope</th><th>Tries</th><th>Error</th><th></th></tr>
+{% for f in failed %}<tr><td>{{f[0]}}</td><td>{{f[1]}}</td><td><code>{{f[2]|tojson}}</code></td><td>{{f[3]}}</td><td class="muted">{{(f[4] or '')[:300]}}</td>
+<td><form class="inline" method="post" action="/jobs/{{f[0]}}/retry"><button>Retry</button></form></td></tr>{% endfor %}</table>{% endif %}
+{% endblock %}

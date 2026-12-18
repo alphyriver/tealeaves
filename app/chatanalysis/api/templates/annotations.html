@@ -1,0 +1,8 @@
+{% extends "base.html" %}{% block body %}
+<p>Life events show as markers on the Grafana timelines, so you can see what was going on when a chart moves.</p>
+<form method="post" action="/annotations" class="card"><input type="date" name="at" required>
+<input name="text" placeholder="e.g. Started a new job" size="40" required>
+<select name="person_id"><option value="">(everyone)</option>{% for p in people %}<option value="{{p[0]}}">{{p[1]}}</option>{% endfor %}</select><button>Add</button></form>
+<table>{% for r in rows %}<tr><td>{{r[1].strftime('%Y-%m-%d')}}</td><td>{{r[3]}}</td><td>{{r[4] or ''}}</td>
+<td><form class="inline" method="post" action="/annotations/{{r[0]}}/delete"><button>Delete</button></form></td></tr>{% endfor %}</table>
+{% endblock %}

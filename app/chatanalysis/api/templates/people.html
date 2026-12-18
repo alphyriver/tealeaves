@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% block body %}
+{% if request.query_params.get('error') %}<p class="bad">{{request.query_params.get('error')}}</p>{% endif %}
+<form method="get"><input name="q" value="{{q}}" placeholder="Search names">
+<select name="show"><option value="direct" {{'selected' if show=='direct'}}>People with a direct chat</option><option value="all" {{'selected' if show=='all'}}>Everyone seen in any chat</option></select>
+<button>Filter</button></form>
+<p class="muted">Tracked people get per-person dashboards, labels and summaries. Excluded people are never analysed and never sent anywhere. Nicknames help the anonymiser catch how you refer to them.</p>
+<table><tr><th>Name</th><th>Direct messages</th><th>Last</th><th></th><th>Nicknames</th><th>Forget</th></tr>
+{% for p in people %}<tr><td>{{p[1]}}</td><td>{{p[5]}}</td><td>{{p[6].strftime('%Y-%m-%d') if p[6]}}</td>
+<td>{% with pid=p[0], tracked=p[2], excluded=p[3] %}{% include "_person_flags.html" %}{% endwith %}</td>
+<td><form class="inline" method="post" action="/people/{{p[0]}}/nicknames"><input name="nicknames" value="{{(p[4] or [])|join(', ')}}" size="18"><button>Save</button></form></td>
+<td><form class="inline" method="post" action="/people/{{p[0]}}/forget" onsubmit="return confirm('Blank this person\'s messages and delete everything derived from them? This cannot be undone.')">
+<input name="confirm" placeholder="type forget" size="9"><button>Forget</button></form></td></tr>{% endfor %}</table>
+{% endblock %}

@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% block body %}
+{% if saved %}<p class="ok">Saved. Stats are being rebuilt.</p>{% endif %}
+<form method="post"><table><tr><th>Setting</th><th>Value</th><th>Set in</th></tr>
+{% for k in keys %}{% set v = values[k] %}<tr><td><code>{{k}}</code></td><td>
+{% if v is sameas true or v is sameas false %}<input type="checkbox" name="{{k}}" {{'checked' if v}}>
+{% elif k.startswith('analysis.routes.') %}<select name="{{k}}"><option {{'selected' if v=='local'}}>local</option><option {{'selected' if v=='claude'}}>claude</option></select>
+{% elif k == 'analysis.claude.require_preview' %}<select name="{{k}}">{% for o in ['always','per_job_type','never'] %}<option {{'selected' if v==o}}>{{o}}</option>{% endfor %}</select>
+{% else %}<input name="{{k}}" value="{{'' if v is none else v}}">{% endif %}</td><td class="muted">{{sources.get(k, 'default')}}</td></tr>{% endfor %}</table>
+<p><button>Save settings</button></p></form>
+<h3>Claude</h3><p>Tokens sent to Claude this month: {{used}}.</p>
+<p>Job types you approved once (payloads of these types go without a preview while require_preview is per_job_type):</p>
+<ul>{% for t in approved %}<li>{{t}} <form class="inline" method="post" action="/settings/revoke/{{t}}"><button>Revoke</button></form></li>{% else %}<li class="muted">None.</li>{% endfor %}</ul>
+<p class="muted">Every route defaults to local. A job only goes to Claude when you set its route to claude here, and even then only the pseudonymised text goes.</p>
+{% endblock %}
