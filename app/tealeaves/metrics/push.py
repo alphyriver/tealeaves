@@ -158,9 +158,15 @@ def _refresh(http, url: str) -> None:
             pass
 
 
+def forget_selector(person_id: int) -> str:
+    """Series to delete when a person is forgotten: only tealeaves' own, so a VictoriaMetrics shared with
+    other exporters never loses series that happen to carry a person label."""
+    return f'{{job=~"tealeaves_.*",person="p{person_id:03d}"}}'
+
+
 def forget_person(c, person_id: int) -> None:
     url = (c.get("metrics.victoriametrics_url") or "").rstrip("/")
     if url:
         with httpx.Client(timeout=60) as http:
-            http.post(f"{url}/api/v1/admin/tsdb/delete_series", params={"match[]": f'{{person="p{person_id:03d}"}}'})
+            http.post(f"{url}/api/v1/admin/tsdb/delete_series", params={"match[]": forget_selector(person_id)})
             _refresh(http, url)
