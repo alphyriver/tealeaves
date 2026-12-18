@@ -23,7 +23,7 @@ cd app
 sudo bash tools/make_secrets.sh
 sudo mkdir -p data/inbox && sudo chown -R 10001:10001 data
 cp config/config.example.yaml config/config.yaml
-docker compose build
+TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build   # each analysis run records this commit
 docker compose up -d                 # add --profile obs for a bundled VictoriaMetrics and Grafana
 docker compose exec ollama ollama pull qwen2.5:14b
 docker compose exec ollama ollama pull qwen3:14b
@@ -57,7 +57,7 @@ Dated snapshots of the design doc and draft architecture are in `docs/` too.
 ## Roadmap
 
 1. **Run the POC on real data** and pass the eight acceptance checks in the design doc.
-2. **Make the results checkable**: analysis-run records, ground truth (questionnaires, closeness ratings, hand labels, daily mood) and evaluations of the local model against that ground truth.
-3. **Fix the weak metrics**: turn-level style matching, Chinese function words, a trained formality model, validated politeness and values measures.
+2. **Make the results checkable**: analysis-run records (done), ground truth (questionnaires, closeness ratings, hand labels, daily mood) and evaluations of the local model against that ground truth.
+3. **Fix the weak metrics**: turn-level style matching, Chinese function words (done), a trained formality model, validated politeness and values measures.
 4. **v1**: WhatsApp (encrypted backup with the 64-digit key) and Instagram imports, cross-platform identity, RAG search over sessions, n8n webhook.
 5. **Phase 2**: voice notes and calls, then the research tracks (closeness and relationship tagging, the social graph, game videos).

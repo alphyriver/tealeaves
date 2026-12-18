@@ -53,8 +53,9 @@ Ports bind to `127.0.0.1` by default. Setup is in `app/README.md`.
 | `privacy/` | Anonymiser and the outbound gate (approvals, logging, budget) |
 | `metrics/` | Push to VictoriaMetrics |
 | `api/`, `mcp_server/` | Web UI and MCP server |
-| `migrations/` | Postgres schema and the read-only Grafana role |
+| `runs.py` | Analysis-run records: code version, settings hash, models, prompt and metric versions |
+| `migrations/` | Postgres schema, the read-only Grafana role and the run-record tables |
 
 ## Planned additions for research use
 
-Planned: an `analysis_runs` table that every rollup and finding points to, ground-truth tables for questionnaires, closeness ratings, hand labels and mood check-ins, and read-only notebook access.
+Built: an `analysis_runs` table that every rollup and finding points to, and `metric_rollups_history` for earlier rollups (`runs.py`, migration 003). Still planned: ground-truth tables for questionnaires, closeness ratings, hand labels and mood check-ins, and read-only notebook access.

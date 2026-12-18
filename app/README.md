@@ -38,7 +38,8 @@ Needs Docker with the NVIDIA container toolkit (`docker run --rm --gpus all nvid
    `http://192.168.1.10:8428`), or leave it as is and start the `obs` profile in step 4.
 4. Build and start:
    ```bash
-   docker compose build            # first build downloads PyTorch for CUDA 12.8, about 3 GB
+   TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build   # records the commit on every analysis run;
+                                                                 # first build downloads PyTorch for CUDA 12.8, about 3 GB
    docker compose up -d            # add --profile obs for a VictoriaMetrics and Grafana of its own
    docker compose exec ollama ollama pull qwen2.5:14b
    docker compose exec ollama ollama pull qwen3:14b
@@ -161,5 +162,6 @@ Not tested here, only on your server:
 python -m venv .venv && . .venv/bin/activate && pip install -e ".[test]"
 python tools/build_dashboards.py         # regenerate grafana/dashboards/*.json
 python -m chatanalysis synth --out /tmp/synth.json
+python -m pytest tests                   # unit tests (no database needed)
 ```
 `tests/fake_ollama.py` is a stand-in for Ollama used by the end-to-end test.

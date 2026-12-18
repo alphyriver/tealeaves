@@ -17,7 +17,7 @@ Status key: **Done** (built and tested here), **Untested** (built, not yet run w
 | Sessions | Done | Fixed 3-hour gap; no sensitivity check yet |
 | Sentiment (XLM-T on GPU) | Untested | Only the word-list fallback ran here. XLM-T is not trained on Chinese or Singlish |
 | Emotion | Missing | Model setting exists, off by default |
-| SQL stats and rollups | Done | Chinese two-character function words never match (see metrics reference) |
+| SQL stats and rollups | Done | Chinese multi-character function words fixed (stats version 2); each rebuild is recorded as an analysis run |
 | VictoriaMetrics push | Done | |
 | Local LLM jobs: summaries, open loops, topics, labels, Self profile, embeddings | Untested | Ran against a stand-in that returns fixed JSON, so output quality is unknown |
 | Model bake-off (decision 4) | Untested | Command exists; needs your real sessions |
@@ -29,7 +29,7 @@ Status key: **Done** (built and tested here), **Untested** (built, not yet run w
 | Grafana: six POC dashboards | Partial | 49 panel queries run; radar and calendar panels need the plugin, untested; topics stream graph left out |
 | Full `docker compose up` with NVIDIA runtime | Untested | |
 | Encrypted nightly backups (pg_dump with age) | Missing | In the design's security section, not built |
-| Automated test suite | Missing | `tests/` has the anonymiser test set and an Ollama stand-in, but no pytest tests or CI |
+| Automated test suite | Partial | `tests/test_text_and_runs.py` covers Chinese tokenising and run-record helpers; no database tests or CI yet |
 
 None of the eight POC acceptance checks in the design doc has been run yet.
 
@@ -46,19 +46,19 @@ None of the eight POC acceptance checks in the design doc has been run yet.
 
 ## What a research use needs that the design did not cover
 
-The design treats the metrics as outputs to look at. To learn anything about yourself from them, they need to be checked. None of this exists yet:
+The design treats the metrics as outputs to look at. To learn anything about yourself from them, they need to be checked. Only the run records exist so far:
 
 | Gap | Why it matters |
 |---|---|
 | **Ground truth you supply** (questionnaires, closeness ratings, hand labels, mood check-ins) | Without it there is no way to tell whether a rating is right |
-| **Analysis-run records** (code commit, config, model names and digests, prompt versions, date range) | Findings record their model and prompt version, but rollups are rebuilt in place and metrics carry no version, so a number from last month cannot be reproduced |
+| ~~Analysis-run records~~ (built) | `analysis_runs` records the commit, settings, models, Ollama digests and prompt and metric versions for every rollups rebuild and LLM job; rollups and findings carry the run id, and the last 20 rollups runs (plus pinned runs) are kept in `metric_rollups_history`. Untested against a live database with the full stack |
 | **Evaluation reports** (agreement of the classifier and LLM with your labels) | Turns "moderate support in the literature" into "this is how well it works on my chats" |
 | **Notebook access** | A read-only way to pull rollups and findings into Python for analysis |
 
 
 ## Metric issues found while writing the metrics reference
 
-1. **Style matching misses Chinese function words.** The tokenizer splits Chinese into single characters, so 我们, 但是, 因为, 所以, 没有, 一些 and 很多 never match. Small fix in `analysis/stats.py`.
+1. ~~**Style matching misses Chinese function words.**~~ Fixed: Chinese runs are now split by longest match against the word lists (`analysis/text.py`), so 我们, 但是, 因为, 所以, 没有, 一些 and 很多 count, and 很多 counts as a quantity word, not the adverb 很. Other Chinese words still count one character each.
 2. **Style matching is computed per session over all turns**, which research shows inflates scores; a turn-by-turn version (rLSM) fits chat better.
 3. **Formality uses small marker-word lists**, the kind of measure that correlates weakly with human judgement.
 4. **Four metrics have no research basis as signals**: initiation ratio, word share, left-unanswered rate and emoji rate. They are fine as descriptions.

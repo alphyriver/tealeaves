@@ -41,6 +41,7 @@ DEFAULTS: dict[str, Any] = {
         "label_min_words": 2000,
         "open_loops_window_days": 90,
         "max_session_messages": 200,
+        "rollup_history_runs": 20,   # rollups runs kept in metric_rollups_history (pinned runs always kept); 0 = off
         "embeddings": True,
         "classifier": {
             "backend": "transformers",  # transformers or lexicon (no-GPU fallback, for tests)
@@ -71,7 +72,7 @@ DEFAULTS: dict[str, Any] = {
         "llm_sweep_mcp": False,
         "presidio": True,
     },
-    "llm": {"base_url": "http://litellm:4000/v1", "timeout_seconds": 600},
+    "llm": {"base_url": "http://litellm:4000/v1", "ollama_url": "http://ollama:11434", "timeout_seconds": 600},
     "metrics": {
         "victoriametrics_url": "http://victoriametrics:8428",
         "push_after_import": True,

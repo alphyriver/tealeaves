@@ -8,6 +8,8 @@ Scopes:
 
 Metric names carry the direction as a suffix: messages.sent, messages.received.
 The rollups are rebuilt in full on each run, which takes seconds to a few minutes for years of history.
+Each row carries the run_id of the analysis_runs row that wrote it; the rows a rebuild replaces are copied
+to metric_rollups_history first (see chatanalysis.runs).
 """
 from __future__ import annotations
 
@@ -20,12 +22,12 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from . import classifier
+from .text import Tokenizer
 
 log = logging.getLogger(__name__)
 
 EMOJI_RE = re.compile(
     "[\U0001F300-\U0001FAFF\U00002600-\U000027BF\U0001F1E6-\U0001F1FF\U00002B00-\U00002BFF]", re.UNICODE)
-WORD_RE = re.compile(r"[a-z']+|[\u3400-\u9fff]", re.UNICODE)
 QUESTION_RE = re.compile(r"[?？]|\b(ah\?|meh|issit|izit)\b|吗|呢|吧\?", re.IGNORECASE)
 
 # LIWC-style function word categories used for style matching (Ireland and Pennebaker's nine).
@@ -52,11 +54,17 @@ INFORMAL = {"lol", "haha", "hahaha", "lah", "leh", "lor", "sia", "liao", "meh", 
 FORMAL = {"please", "kindly", "regards", "thank", "would", "could", "appreciate", "sincerely", "dear",
           "apologies", "regarding", "therefore", "however", "furthermore", "您", "请"}
 
+# Bump when a metric's definition changes, so runs before and after can be told apart (analysis_runs.versions).
+# 2: Chinese multi-character function words (我们, 但是, 没有...) are matched as one word.
+STATS_VERSION = "2"
+
+TOKENIZER = Tokenizer([w for vocab in FUNCTION_WORDS.values() for w in vocab] + sorted(INFORMAL | FORMAL))
+
 
 def features(body: str | None) -> dict:
     text = body or ""
     lower = text.lower()
-    words = WORD_RE.findall(lower)
+    words = TOKENIZER.tokens(lower)
     fw = defaultdict(int)
     for w in words:
         for cat, vocab in FUNCTION_WORDS.items():
@@ -108,7 +116,7 @@ class Acc:
         self.lists[key].append(v)
 
 
-def rebuild_rollups(conn, c, me_pid: int) -> dict:
+def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
     tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
     model = classifier.active_model(conn)
     chats = conn.execute(
@@ -342,14 +350,38 @@ def rebuild_rollups(conn, c, me_pid: int) -> dict:
 
     out_rows += _disclosure_rollups(conn, me_pid, tz)
 
+    archived = _archive_rollups(conn, c) if run_id is not None else 0
     conn.execute("DELETE FROM metric_rollups WHERE scope IN ('person', 'all', 'self', 'self_by_person')")
     with conn.cursor() as cur:
         cur.executemany(
-            """INSERT INTO metric_rollups (scope, person_id, period, period_start, metric, value)
-               VALUES (%s, %s, %s, %s, %s, %s)""",
-            out_rows,
+            """INSERT INTO metric_rollups (scope, person_id, period, period_start, metric, value, run_id)
+               VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+            [r + (run_id,) for r in out_rows],
         )
-    return {"rows": len(out_rows), "chats": len(chats)}
+    return {"rows": len(out_rows), "chats": len(chats), "archived": archived, "stats_version": STATS_VERSION}
+
+
+def _archive_rollups(conn, c) -> int:
+    """Copy the rollups about to be replaced into metric_rollups_history, then keep only the last
+    analysis.rollup_history_runs rollups runs there, plus pinned runs. 0 turns history off."""
+    keep = int(c.get("analysis.rollup_history_runs") or 0)
+    if keep <= 0:
+        return 0
+    n = conn.execute(
+        """INSERT INTO metric_rollups_history (run_id, person_id, chat_id, scope, period, period_start, metric,
+                                               value, created_at)
+           SELECT run_id, person_id, chat_id, scope, period, period_start, metric, value, created_at
+           FROM metric_rollups WHERE run_id IS NOT NULL"""
+    ).rowcount
+    conn.execute(
+        """DELETE FROM metric_rollups_history h
+           WHERE h.run_id NOT IN (
+                   SELECT id FROM analysis_runs WHERE kind = 'rollups' AND status = 'done'
+                   ORDER BY id DESC LIMIT %s)
+             AND h.run_id NOT IN (SELECT id FROM analysis_runs WHERE pinned)""",
+        (keep,),
+    )
+    return n
 
 
 def _disclosure_rollups(conn, me_pid: int, tz: ZoneInfo) -> list[tuple]:

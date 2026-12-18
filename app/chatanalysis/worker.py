@@ -14,7 +14,7 @@ import time
 import traceback
 
 from . import config as cfg
-from . import db, jobs
+from . import db, jobs, runs
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM
 from .metrics import push
@@ -66,9 +66,9 @@ def h_classify(conn, c, job_id, scope):
     return {"scored": total}
 
 
-def h_rollups(conn, c, job_id, scope):
+def h_rollups(conn, c, job_id, scope, run_id=None):
     me = db.ensure_me(conn, c)
-    res = stats.rebuild_rollups(conn, c, me)
+    res = stats.rebuild_rollups(conn, c, me, run_id=run_id)
     if c.get("metrics.push_after_import", True):
         jobs.enqueue(conn, "metrics_push", {}, priority=35)
     return res
@@ -94,13 +94,46 @@ CPU_HANDLERS = {"post_import": h_post_import, "rollups": h_rollups, "metrics_pus
 GPU_HANDLERS = {"classify": h_classify}
 
 
-def run_job(conn, c, llm, job_id, job_type, scope):
+# Jobs whose output is analysis results get a run record (chatanalysis.runs).
+RECORDED_JOBS = {"rollups"} | set(llm_jobs.HANDLERS)
+
+
+def start_run(conn, c, job_id, job_type) -> int | None:
+    if job_type not in RECORDED_JOBS:
+        return None
+    if job_type == "rollups":
+        model = classifier.active_model(conn)
+        return runs.start(conn, "rollups", c, job_id,
+                          models={"sentiment": f"{model[0]}@{model[1]}" if model else None},
+                          versions={"stats": stats.STATS_VERSION})
+    return runs.start(conn, job_type, c, job_id, models={"ollama": runs.ollama_models(c)})
+
+
+def finish_run(conn, run_id, status, result=None) -> None:
+    """Mark the run done, failed or held; for LLM runs, record the models and prompts its findings used.
+    On the failure paths a problem here is logged, never raised, so the job itself is still marked."""
+    if run_id is None:
+        return
+    try:
+        kind = conn.execute("SELECT kind FROM analysis_runs WHERE id = %s", (run_id,)).fetchone()[0]
+        models, versions = runs.finding_provenance(conn, run_id) if kind != "rollups" else ({}, {})
+        runs.finish(conn, run_id, status, result=result, models=models, versions=versions)
+    except Exception as e:
+        if status == "done":
+            raise
+        conn.rollback()
+        log.warning("could not record run %s as %s: %s", run_id, status, e)
+
+
+def run_job(conn, c, llm, job_id, job_type, scope, run_id=None):
+    if job_type == "rollups":
+        return h_rollups(conn, c, job_id, scope, run_id=run_id)
     if job_type in CPU_HANDLERS:
         return CPU_HANDLERS[job_type](conn, c, job_id, scope)
     if job_type in GPU_HANDLERS:
         return GPU_HANDLERS[job_type](conn, c, job_id, scope)
     if job_type in llm_jobs.HANDLERS:
-        ctx = llm_jobs.Ctx(conn, c, llm, job_id)
+        ctx = llm_jobs.Ctx(conn, c, llm, job_id, run_id=run_id)
         return llm_jobs.HANDLERS[job_type](ctx, scope)
     raise ValueError(f"unknown job type {job_type}")
 
@@ -121,22 +154,28 @@ def loop(queue: str, stop: threading.Event, once: bool = False) -> int:
         job_id, job_type, scope, attempts = row
         t0 = time.time()
         llm = LLM(c, conn)
+        run_id = None
         try:
-            res = run_job(conn, c, llm, job_id, job_type, scope)
+            run_id = start_run(conn, c, job_id, job_type)
+            res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
+            finish_run(conn, run_id, "done", res)
             jobs.finish(conn, job_id, "done")
             conn.commit()
             log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
         except outbound.HeldForApproval as e:
             conn.commit()  # keep the pending preview row
+            finish_run(conn, run_id, "held", {"reason": str(e)})
             jobs.finish(conn, job_id, "awaiting_approval", str(e))
             conn.commit()
             log.info("[%s] %s held: %s", queue, job_type, e)
         except outbound.OverBudget as e:
             conn.rollback()
+            finish_run(conn, run_id, "held", {"reason": str(e)})
             jobs.finish(conn, job_id, "waiting_budget", str(e))
             conn.commit()
         except Exception as e:
             conn.rollback()
+            finish_run(conn, run_id, "failed", {"error": str(e)[:500]})
             jobs.fail(conn, job_id, attempts, f"{e}\n{traceback.format_exc()[-1500:]}")
             conn.commit()
             log.error("[%s] %s %s failed (attempt %s): %s", queue, job_type, scope, attempts, e)
