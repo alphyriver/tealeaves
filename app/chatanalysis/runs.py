@@ -19,6 +19,7 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from . import __version__
+from . import config as cfg
 
 # Settings that change what the analysis produces. Connection details, secrets and UI-only keys stay out.
 RUN_CONFIG_KEYS = ("timezone", "filters", "analysis", "anonymiser")
@@ -78,19 +79,95 @@ def finish(conn, run_id: int, status: str, result: Any = None, models: dict | No
     )
 
 
-def ollama_models(c) -> dict[str, str] | None:
-    """Names and digests of the models Ollama has pulled, so a run records exactly which weights were there.
-    Which alias (local-reader, ...) maps to which model is in litellm/config.yaml, covered by code_version."""
-    url = (c.get("llm.ollama_url") or "").rstrip("/")
-    if not url:
+MODEL_SERVER_KINDS = ("ollama", "openai", "none")
+
+# What an OpenAI-style /v1/models entry can say about the weights behind a model id. A single-model
+# llama-server gives `meta` (parameter count, size, quantisation type); in router mode it gives
+# `context_length` and the preset as ini text under status.preset, of which only the keys below are kept
+# (a preset can hold anything, keys included). Other servers may give none of this, and then the id is
+# all a run can record.
+OPENAI_MODEL_FIELDS = ("meta", "context_length")
+PRESET_KEYS = ("model", "hf-repo", "hf-file", "ctx-size", "cache-type-k", "cache-type-v", "reasoning-budget",
+               "chat-template", "chat-template-file")
+
+
+def _openai_model(entry: dict) -> dict[str, Any]:
+    out = {f: entry[f] for f in OPENAI_MODEL_FIELDS if f in entry}
+    status = entry.get("status")
+    preset = status.get("preset") if isinstance(status, dict) else None
+    if isinstance(preset, str):
+        kept = {}
+        for line in preset.splitlines():
+            key, sep, value = line.partition("=")
+            if sep and key.strip() in PRESET_KEYS:
+                kept[key.strip()] = value.strip()
+        if kept:
+            out["preset"] = kept
+    return out
+
+
+def model_server(c) -> tuple[str, str]:
+    """(kind, url) of the server that runs the local models. llm.ollama_url is the older name for the
+    Ollama URL and still works when llm.model_server.url is not set."""
+    kind = c.get("llm.model_server.kind") or "ollama"
+    if kind not in MODEL_SERVER_KINDS:
+        raise ValueError(f"llm.model_server.kind must be one of {', '.join(MODEL_SERVER_KINDS)}, not {kind!r}")
+    url = c.get("llm.model_server.url") or (c.get("llm.ollama_url") if kind == "ollama" else None) or ""
+    return kind, url.rstrip("/")
+
+
+def model_server_models(c) -> dict[str, Any] | None:
+    """What the model server has, so a run records exactly which weights were there.
+
+    ollama: every pulled model with its digest (/api/tags). openai: every model id from /v1/models on any
+    OpenAI-compatible server (llama.cpp, vLLM, ...), with the fields that identify its weights when the
+    server gives them. The key, if the server needs one, is the model_server_api_key secret.
+    None when the kind is none, no URL is set, or the server can't be reached: the run still goes ahead.
+    """
+    kind, url = model_server(c)
+    if kind == "none" or not url:
         return None
     try:
         import httpx
 
-        tags = httpx.get(f"{url}/api/tags", timeout=3).json().get("models", [])
-        return {m["name"]: (m.get("digest") or "")[:12] for m in tags if m.get("name")}
-    except Exception:  # Ollama down or unreachable: the run still goes ahead
+        if kind == "ollama":
+            tags = httpx.get(f"{url}/api/tags", timeout=3).json().get("models", [])
+            models: dict[str, Any] = {m["name"]: (m.get("digest") or "")[:12] for m in tags if m.get("name")}
+        else:
+            key = cfg.read_secret("model_server_api_key", required=False)
+            r = httpx.get(f"{url if url.endswith('/v1') else url + '/v1'}/models", timeout=3,
+                          headers={"Authorization": f"Bearer {key}"} if key else {})
+            r.raise_for_status()
+            models = {m["id"]: _openai_model(m) for m in r.json().get("data", []) if m.get("id")}
+    except Exception:
         return None
+    return {"kind": kind, "models": models}
+
+
+def litellm_routes(c) -> list[dict[str, Any]] | None:
+    """Which model each alias (local-reader, ...) goes to, read from LiteLLM. litellm/config.yaml is covered
+    by code_version, but a config of your own (LITELLM_CONFIG) is not, so the run records the routes.
+    Only the alias, model and server address are kept; keys are never read back. None if LiteLLM is down."""
+    base = (os.environ.get("LLM_BASE_URL") or c.get("llm.base_url") or "").rstrip("/")
+    if not base:
+        return None
+    root = base[: -len("/v1")] if base.endswith("/v1") else base
+    key = cfg.read_secret("litellm_master_key", required=False) or "sk-local"
+    try:
+        import httpx
+
+        r = httpx.get(f"{root}/model/info", headers={"Authorization": f"Bearer {key}"}, timeout=3)
+        r.raise_for_status()
+        routes = []
+        for d in r.json().get("data", []):
+            params = d.get("litellm_params") or {}
+            route = {"alias": d.get("model_name"), "model": params.get("model")}
+            if params.get("api_base"):
+                route["api_base"] = params["api_base"]
+            routes.append(route)
+    except Exception:
+        return None
+    return sorted(routes, key=lambda x: (str(x["alias"]), str(x["model"])))
 
 
 def _plain(obj: Any) -> Any:

@@ -14,7 +14,7 @@ doc (snapshots in `../docs/`).
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metrics push (GPU) | none |
 | api | Settings, tracking, exclusions, approvals, outbound log, anonymiser preview | 127.0.0.1:8080 |
 | mcp | MCP server for Claude: list_people, person_profile, self_profile, get_metrics, open_loops | 127.0.0.1:8081 |
-| ollama | Local models on a local GPU | internal |
+| ollama | Local models on a local GPU. Only with `--profile ollama`; skip if you run your own model server | internal |
 | litellm | One endpoint for local models and, only if you opt in, Claude | internal |
 | victoriametrics, grafana | Only with `--profile obs`; skip if you use your own | 8428, 3000 |
 
@@ -40,11 +40,12 @@ Needs Docker with the NVIDIA container toolkit (`docker run --rm --gpus all nvid
    ```bash
    TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build   # records the commit on every analysis run;
                                                                  # first build downloads PyTorch for CUDA 12.8, about 3 GB
-   docker compose up -d            # add --profile obs for a VictoriaMetrics and Grafana of its own
+   docker compose --profile ollama up -d   # add --profile obs for a VictoriaMetrics and Grafana of its own
    docker compose exec ollama ollama pull qwen2.5:14b
    docker compose exec ollama ollama pull qwen3:14b
    docker compose exec ollama ollama pull bge-m3
    ```
+   With your own model server instead, start without `--profile ollama` and skip the pulls (next section).
 5. Your own VictoriaMetrics: the dashboards go back years, so it needs a long retention, for
    example `-retentionPeriod=100y`. Metrics older than the retention are dropped on import.
 6. Your own Grafana:
@@ -62,6 +63,37 @@ Needs Docker with the NVIDIA container toolkit (`docker run --rm --gpus all nvid
      message text, pseudonyms or anything waiting for approval.
 7. Open the settings page at `http://<server>:8080` (only on the server itself by default; set
    `API_BIND=0.0.0.0` in a `.env` file and put it behind your OIDC proxy to reach it from elsewhere).
+
+## Your own model server
+
+The bundled Ollama is optional. If you already run llama.cpp's `llama-server`, vLLM or any other
+server with an OpenAI-compatible API, the app can use it: the worker only ever talks to LiteLLM,
+and LiteLLM can route to any such server.
+
+1. Copy `litellm/config.openai-compatible.yaml` (or edit it in place): set `api_base` to your
+   server, ending in `/v1`, and each `model` to an id your server lists at `/v1/models`. Keep the
+   aliases (`local-reader`, `local-reader-alt`, `local-embed`).
+   - Reader models need at least 16384 tokens of context, set on your server.
+   - The embedding model must give 1024-dimension vectors (bge-m3 does) and be served with
+     embeddings on (`--embeddings` for llama-server).
+2. If your server needs a key, put it in `secrets/model_server_api_key`.
+3. In `.env`, next to `docker-compose.yml`: `LITELLM_CONFIG=./litellm/config.openai-compatible.yaml`.
+4. In `config/config.yaml`, so each LLM run records which models the server had:
+   ```yaml
+   llm:
+     model_server:
+       kind: openai
+       url: http://192.168.1.20:8080   # with or without /v1
+   ```
+   What gets recorded depends on what the server lists. llama-server in router mode gives each
+   preset's settings, and runs keep the ones that pick the weights and shape the output (`hf-repo`,
+   `hf-file` or `model`, `ctx-size`, KV cache types, `reasoning-budget`, chat template), never the
+   rest of the preset. A single-model llama-server gives size, parameter count and quantisation.
+   Other servers may give only the model id.
+5. `docker compose up -d`, without `--profile ollama`.
+
+Every LLM run also records LiteLLM's alias-to-model routes, since a LiteLLM config of your own is
+not covered by the recorded git commit.
 
 ## Import your history
 
@@ -164,4 +196,5 @@ python tools/build_dashboards.py         # regenerate grafana/dashboards/*.json
 python -m chatanalysis synth --out /tmp/synth.json
 python -m pytest tests                   # unit tests (no database needed)
 ```
-`tests/fake_ollama.py` is a stand-in for Ollama used by the end-to-end test.
+`tests/fake_ollama.py` is a stand-in for Ollama used by the end-to-end test (start the stack
+with `--profile ollama`, or point LiteLLM at the stand-in).

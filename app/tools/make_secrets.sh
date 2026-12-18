@@ -15,6 +15,7 @@ mk mcp_token "$(rand)"
 mk pseudonym.key "$(fernet)"
 mk session.key "$(fernet)"
 [ -e secrets/anthropic_api_key ] || : > secrets/anthropic_api_key   # leave empty until you choose to use Claude
+[ -e secrets/model_server_api_key ] || : > secrets/model_server_api_key   # only if your own model server needs a key
 echo
 echo "Back up secrets/pseudonym.key somewhere safe: without it the pseudonym table cannot be read."
 if [ "$(id -u)" = 0 ]; then

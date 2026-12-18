@@ -72,7 +72,11 @@ DEFAULTS: dict[str, Any] = {
         "llm_sweep_mcp": False,
         "presidio": True,
     },
-    "llm": {"base_url": "http://litellm:4000/v1", "ollama_url": "http://ollama:11434", "timeout_seconds": 600},
+    # model_server: where the local models run, read on each LLM run to record which weights were used.
+    # kind: ollama (the bundled one), openai (any OpenAI-compatible server) or none. ollama_url is the
+    # older name for the Ollama URL, used when model_server.url is not set.
+    "llm": {"base_url": "http://litellm:4000/v1", "model_server": {"kind": "ollama", "url": None},
+            "ollama_url": "http://ollama:11434", "timeout_seconds": 600},
     "metrics": {
         "victoriametrics_url": "http://victoriametrics:8428",
         "push_after_import": True,
