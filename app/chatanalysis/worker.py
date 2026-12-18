@@ -106,7 +106,8 @@ def start_run(conn, c, job_id, job_type) -> int | None:
         return runs.start(conn, "rollups", c, job_id,
                           models={"sentiment": f"{model[0]}@{model[1]}" if model else None},
                           versions={"stats": stats.STATS_VERSION})
-    return runs.start(conn, job_type, c, job_id, models={"ollama": runs.ollama_models(c)})
+    return runs.start(conn, job_type, c, job_id,
+                      models={"model_server": runs.model_server_models(c), "litellm": runs.litellm_routes(c)})
 
 
 def finish_run(conn, run_id, status, result=None) -> None:

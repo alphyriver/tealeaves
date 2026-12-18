@@ -13,7 +13,7 @@ A short map of how tealeaves fits together. The full design, with every table, m
                                    │  rollups, findings, pseudonyms
                                    ▼
                      worker (GPU) ── sessions, sentiment, stats, rollups
-                          │          local LLM jobs via LiteLLM → Ollama
+                          │          local LLM jobs via LiteLLM → Ollama or your own model server
                           ├────────► VictoriaMetrics ──► Grafana dashboards
                           │
          api (web UI) ◄───┤   settings, tracking, approvals, outbound log, preview
@@ -28,7 +28,7 @@ A short map of how tealeaves fits together. The full design, with every table, m
 | postgres | The one store: messages, sessions, scores, rollups, findings, pseudonyms (encrypted), settings |
 | importer | Watches `data/inbox` for exports; optional nightly Telegram pull |
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metric push. Needs the GPU |
-| ollama | Local models (two ~14B candidates plus `bge-m3` embeddings) |
+| ollama | Local models (two ~14B candidates plus `bge-m3` embeddings). Optional (`--profile ollama`): any OpenAI-compatible model server can take its place |
 | litellm | One endpoint for local models and, only if you opt in, Claude |
 | api | FastAPI and HTMX settings page |
 | mcp | Read-only MCP server with five tools |

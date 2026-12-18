@@ -24,11 +24,13 @@ sudo bash tools/make_secrets.sh
 sudo mkdir -p data/inbox && sudo chown -R 10001:10001 data
 cp config/config.example.yaml config/config.yaml
 TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build   # each analysis run records this commit
-docker compose up -d                 # add --profile obs for a bundled VictoriaMetrics and Grafana
+docker compose --profile ollama up -d   # add --profile obs for a bundled VictoriaMetrics and Grafana
 docker compose exec ollama ollama pull qwen2.5:14b
 docker compose exec ollama ollama pull qwen3:14b
 docker compose exec ollama ollama pull bge-m3
 ```
+
+Already run a model server (llama.cpp, vLLM, anything OpenAI-compatible)? Leave out `--profile ollama` and the pulls, and point LiteLLM at yours: see [app/README.md](app/README.md#your-own-model-server).
 
 Then export your Telegram history from Telegram Desktop as machine-readable JSON, drop `result.json` into `app/data/inbox/`, and open `http://127.0.0.1:8080` to pick who to track. Full steps, Grafana setup and the MCP connection are in [app/README.md](app/README.md).
 

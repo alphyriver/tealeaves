@@ -1,0 +1,150 @@
+"""Unit tests for recording which model server and models an LLM run used. No server or database needed:
+httpx.get is replaced with a stand-in that answers like Ollama, llama-server or LiteLLM would.
+
+Run from app/:  python -m pytest tests
+"""
+import pytest
+
+pytest.importorskip("psycopg")
+
+import httpx  # noqa: E402
+
+from chatanalysis import runs  # noqa: E402
+from chatanalysis.config import DEFAULTS, Config, _deep_merge  # noqa: E402
+
+
+def conf(llm: dict) -> Config:
+    return Config(_deep_merge(DEFAULTS, {"llm": llm}))
+
+
+class FakeResponse:
+    def __init__(self, body, status=200):
+        self.body, self.status_code = body, status
+
+    def json(self):
+        return self.body
+
+    def raise_for_status(self):
+        if self.status_code >= 400:
+            raise httpx.HTTPStatusError("error", request=None, response=None)
+
+
+class Seen(list):
+    """Every GET made, as (url, headers); answers come from .routes (url -> body)."""
+
+
+@pytest.fixture
+def secrets(tmp_path, monkeypatch):
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    return tmp_path
+
+
+def make_calls(monkeypatch) -> Seen:
+    seen = Seen()
+    seen.routes = {}
+
+    def fake_get(url, headers=None, timeout=None):
+        seen.append((url, headers or {}))
+        if url not in seen.routes:
+            raise httpx.ConnectError("unreachable")
+        return FakeResponse(seen.routes[url])
+
+    monkeypatch.setattr(httpx, "get", fake_get)
+    return seen
+
+
+ROUTER_PRESET = """[local-reader]
+hf-repo = bartowski/Qwen2.5-14B-Instruct-GGUF
+hf-file = Qwen2.5-14B-Instruct-Q4_K_M.gguf
+ctx-size = 16384
+api-key = should-never-be-recorded
+n-gpu-layers = 99
+"""
+
+
+def test_default_is_the_bundled_ollama_with_digests(monkeypatch, secrets):
+    seen = make_calls(monkeypatch)
+    seen.routes["http://ollama:11434/api/tags"] = {"models": [{"name": "qwen2.5:14b", "digest": "7cdf5a0187d5abcdef"}]}
+    out = runs.model_server_models(Config(DEFAULTS))
+    assert out == {"kind": "ollama", "models": {"qwen2.5:14b": "7cdf5a0187d5"}}
+
+
+def test_older_ollama_url_setting_still_works(monkeypatch, secrets):
+    seen = make_calls(monkeypatch)
+    seen.routes["http://gpu-box:11434/api/tags"] = {"models": []}
+    out = runs.model_server_models(conf({"ollama_url": "http://gpu-box:11434/"}))
+    assert out == {"kind": "ollama", "models": {}}
+
+
+def test_openai_server_keeps_identifying_fields_and_only_safe_preset_keys(monkeypatch, secrets):
+    seen = make_calls(monkeypatch)
+    seen.routes["http://llama:8080/v1/models"] = {"data": [
+        {"id": "local-reader", "object": "model", "owned_by": "llamacpp", "created": 1766000000,
+         "context_length": 32768, "status": {"value": "unloaded", "args": ["--api-key", "x"], "preset": ROUTER_PRESET}},
+        {"id": "local-embed", "meta": {"n_params": 567754752, "size": 635000000, "ftype": "Q8_0"}},
+        {"object": "model"},  # no id: skipped
+    ]}
+    out = runs.model_server_models(conf({"model_server": {"kind": "openai", "url": "http://llama:8080"}}))
+    assert out == {"kind": "openai", "models": {
+        "local-reader": {"context_length": 32768, "preset": {
+            "hf-repo": "bartowski/Qwen2.5-14B-Instruct-GGUF", "hf-file": "Qwen2.5-14B-Instruct-Q4_K_M.gguf",
+            "ctx-size": "16384"}},
+        "local-embed": {"meta": {"n_params": 567754752, "size": 635000000, "ftype": "Q8_0"}},
+    }}
+    assert "should-never-be-recorded" not in repr(out)
+
+
+def test_openai_url_with_v1_is_not_doubled_and_key_is_sent(monkeypatch, secrets):
+    (secrets / "model_server_api_key").write_text("s3cret\n")
+    seen = make_calls(monkeypatch)
+    seen.routes["http://llama:8080/v1/models"] = {"data": []}
+    runs.model_server_models(conf({"model_server": {"kind": "openai", "url": "http://llama:8080/v1/"}}))
+    assert seen == [("http://llama:8080/v1/models", {"Authorization": "Bearer s3cret"})]
+
+
+def test_openai_without_a_key_sends_no_authorization(monkeypatch, secrets):
+    seen = make_calls(monkeypatch)
+    seen.routes["http://llama:8080/v1/models"] = {"data": []}
+    runs.model_server_models(conf({"model_server": {"kind": "openai", "url": "http://llama:8080"}}))
+    assert seen[0][1] == {}
+
+
+def test_openai_kind_does_not_fall_back_to_the_ollama_url(monkeypatch, secrets):
+    seen = make_calls(monkeypatch)
+    assert runs.model_server_models(conf({"model_server": {"kind": "openai"}})) is None
+    assert seen == []
+
+
+def test_none_kind_and_unreachable_server_record_nothing(monkeypatch, secrets):
+    seen = make_calls(monkeypatch)
+    assert runs.model_server_models(conf({"model_server": {"kind": "none", "url": "http://x"}})) is None
+    assert seen == []
+    assert runs.model_server_models(conf({"model_server": {"kind": "openai", "url": "http://down:1"}})) is None
+
+
+def test_unknown_kind_is_an_error(secrets):
+    c = conf({"model_server": {"kind": "vllm"}})
+    with pytest.raises(ValueError, match="llm.model_server.kind"):
+        runs.model_server(c)
+
+
+def test_litellm_routes_keep_alias_model_and_base_only(monkeypatch, secrets):
+    (secrets / "litellm_master_key").write_text("sk-master")
+    seen = make_calls(monkeypatch)
+    seen.routes["http://litellm:4000/model/info"] = {"data": [
+        {"model_name": "local-reader", "litellm_params": {"model": "openai/local-reader",
+                                                          "api_base": "http://llama:8080/v1", "api_key": "sk-leak"}},
+        {"model_name": "claude-reader", "litellm_params": {"model": "anthropic/claude-sonnet-5-5"}},
+    ]}
+    out = runs.litellm_routes(Config(DEFAULTS))
+    assert out == [
+        {"alias": "claude-reader", "model": "anthropic/claude-sonnet-5-5"},
+        {"alias": "local-reader", "model": "openai/local-reader", "api_base": "http://llama:8080/v1"},
+    ]
+    assert seen[0][1] == {"Authorization": "Bearer sk-master"}
+    assert "sk-leak" not in repr(out)
+
+
+def test_litellm_down_records_nothing(monkeypatch, secrets):
+    make_calls(monkeypatch)
+    assert runs.litellm_routes(Config(DEFAULTS)) is None

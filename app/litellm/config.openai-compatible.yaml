@@ -1,0 +1,46 @@
+# LiteLLM config for a model server you already run instead of the bundled Ollama: llama.cpp's
+# llama-server, vLLM, or anything else with an OpenAI-compatible API. To use it:
+#   1. Set api_base below to your server, ending in /v1, and each model to an id your server lists at
+#      /v1/models (for llama-server in router mode, the preset names in its models.ini).
+#   2. If the server needs a key, put it in secrets/model_server_api_key; LiteLLM reads it as
+#      MODEL_SERVER_API_KEY. Without one it sends the placeholder "no-key", which a server without
+#      authentication ignores.
+#   3. In .env: LITELLM_CONFIG=./litellm/config.openai-compatible.yaml
+#   4. In config/config.yaml: llm.model_server.kind: openai and url: the same server (without /v1), so each
+#      run records which models it had.
+#   5. docker compose up -d without --profile ollama.
+#
+# The aliases (local-reader, local-reader-alt, local-embed, claude-reader) are what the app asks for; keep
+# them. Context length is set on your server, not here: give the reader models at least 16384 tokens, and
+# serve the embedding model with embeddings turned on (llama-server: --embeddings, or embeddings = true in
+# its preset). Sessions are stored as 1024-dimension vectors, so the embedding model must be bge-m3 or
+# another 1024-dimension model.
+model_list:
+  - model_name: local-reader
+    litellm_params:
+      model: openai/qwen2.5-14b-instruct
+      api_base: http://192.168.1.20:8080/v1
+      api_key: os.environ/MODEL_SERVER_API_KEY
+  - model_name: local-reader-alt          # for the model bake-off (decision 4)
+    litellm_params:
+      model: openai/qwen3-14b
+      api_base: http://192.168.1.20:8080/v1
+      api_key: os.environ/MODEL_SERVER_API_KEY
+  - model_name: local-embed
+    litellm_params:
+      model: openai/bge-m3
+      api_base: http://192.168.1.20:8080/v1
+      api_key: os.environ/MODEL_SERVER_API_KEY
+  - model_name: claude-reader
+    litellm_params:
+      model: anthropic/claude-sonnet-5-5
+      api_key: os.environ/ANTHROPIC_API_KEY
+      max_tokens: 4096
+
+litellm_settings:
+  drop_params: true
+  request_timeout: 600
+  telemetry: false
+
+general_settings:
+  master_key: os.environ/LITELLM_MASTER_KEY

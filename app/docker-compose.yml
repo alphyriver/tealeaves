@@ -1,6 +1,7 @@
 # Chat analysis, Telegram proof of concept.
-#   docker compose up -d                      core stack (uses your existing VictoriaMetrics and Grafana)
-#   docker compose --profile obs up -d        also starts a VictoriaMetrics and Grafana of its own
+#   docker compose --profile ollama up -d     core stack with the bundled Ollama (uses your existing VictoriaMetrics and Grafana)
+#   docker compose up -d                      core stack with a model server of your own (see litellm/config.openai-compatible.yaml)
+#   add --profile obs                         to also start a VictoriaMetrics and Grafana of its own
 # Secrets live in ./secrets (see tools/make_secrets.sh). Nothing listens outside the LAN unless you publish it.
 
 x-app: &app
@@ -69,7 +70,10 @@ services:
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:8081,127.0.0.1:8081}
     ports: ["${MCP_BIND:-127.0.0.1}:8081:8081"]
 
+  # The bundled model server. Starts only with --profile ollama; to use a model server you already run,
+  # leave the profile off and point LiteLLM at it (LITELLM_CONFIG, see litellm/config.openai-compatible.yaml).
   ollama:
+    profiles: [ollama]
     image: ollama/ollama:latest
     restart: unless-stopped
     volumes: [ollama:/root/.ollama]
@@ -87,15 +91,18 @@ services:
     restart: unless-stopped
     group_add: ["10001"]
     volumes:
-      - ./litellm/config.yaml:/app/proxy.yaml:ro
+      - ${LITELLM_CONFIG:-./litellm/config.yaml}:/app/proxy.yaml:ro
       - ./secrets:/run/secrets/chat:ro
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
         export LITELLM_MASTER_KEY="$$(cat /run/secrets/chat/litellm_master_key)";
         [ -s /run/secrets/chat/anthropic_api_key ] && export ANTHROPIC_API_KEY="$$(cat /run/secrets/chat/anthropic_api_key)";
+        export MODEL_SERVER_API_KEY="$$(cat /run/secrets/chat/model_server_api_key 2>/dev/null)";
+        [ -n "$$MODEL_SERVER_API_KEY" ] || export MODEL_SERVER_API_KEY=no-key;
         exec litellm --config /app/proxy.yaml --port 4000
-    depends_on: [ollama]
+    depends_on:
+      ollama: { condition: service_started, required: false }   # absent when you bring your own model server
 
   victoriametrics:
     profiles: [obs]
