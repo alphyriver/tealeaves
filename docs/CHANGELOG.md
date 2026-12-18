@@ -38,3 +38,6 @@ Snapshots in this folder are named YYYY-MM-DD_<doc>.md. A new snapshot and a lin
 
 ### GPU through the NVIDIA runtime
 - 17:30 The worker and Ollama get the GPU through `runtime: nvidia` instead of `deploy.resources.reservations.devices`. With the old way, on a host with the systemd cgroup driver, a `systemctl daemon-reload` revokes the GPU from running containers ("Failed to initialize NVML: Unknown Error") while they keep running. Setup now checks that the `nvidia` runtime is registered with Docker.
+
+### Automated releases
+- 17:30 Added an automated release process (proposed in a pull request). Merging a version bump made with `app/tools/release.py bump` runs the tests, builds and pushes `ghcr.io/alphyriver/tealeaves` and `tealeaves-gpu` with the commit baked in, then tags `vX.Y.Z` and creates a GitHub release with the image digests and the merged pull requests. CI now runs the unit tests, a version check, `docker compose config` and a base image build on every pull request. The compose file can run released images through `TEALEAVES_IMAGE` and `TEALEAVES_TAG`. How to cut and run a release: `docs/releasing.md`.
