@@ -26,3 +26,6 @@ Snapshots in this folder are named YYYY-MM-DD_<doc>.md. A new snapshot and a lin
 
 ### Telegram POC build
 - 15:40 Proof of concept built in ../app/ and tested on synthetic data. The live design doc was not changed; differences from revision 19 are recorded in 2026-12-18_poc-build-notes.md: Desktop export as the main route with the API pull off by default, three schema additions (outbound_pending, llm_usage, settings.source), one ECharts plugin for radar and calendar, the topics stream graph left out, anonymiser handling of name parts, common-word surnames, places and street addresses, approve-type releasing waiting payloads, and how metrics are pushed to VictoriaMetrics.
+
+### Research docs and stock-take
+- 16:21 Added living docs to the repo's `docs/` (architecture.md, metrics-reference.md, privacy.md, stock-take.md) and rewrote the top-level README. The metrics reference ties every metric and rating to its research, with evidence strength and what could check or replace it. Found while writing: Chinese two-character function words never match in style matching, formality uses weak marker lists, four metrics have no research basis as signals, conflict handling has no text-based validation. Dated copies: 2026-12-18_architecture.md, 2026-12-18_metrics-reference.md, 2026-12-18_2026-12-18_privacy.md, 2026-12-18_stock-take.md.

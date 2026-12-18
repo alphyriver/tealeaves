@@ -1,6 +1,63 @@
 # tealeaves
 
-Self-hosted analysis of my own chat history (the chat analysis app). Private.
+A self-hosted tool for studying my own chat history: who I talk to, how, and how that changes over time. It imports Telegram exports, computes conversation metrics, runs summaries and ratings on a local model, and shows the results in Grafana. Claude can query it through MCP and only ever sees pseudonymised data.
 
-- `app/`: the Telegram proof of concept (Docker Compose stack). Setup steps and test status are in [app/README.md](app/README.md).
-- `docs/`: dated snapshots of the draft architecture and design doc, the POC build notes, and [the changelog](docs/CHANGELOG.md).
+The aim is to measure things that published research supports, check them against ground truth, and keep every result reproducible.
+
+## Status
+
+**Telegram proof of concept: built.**
+
+- Works end to end on a synthetic export (14,149 messages): import, sessions, stats, rollups, metric push, local LLM jobs against a stand-in model, anonymiser, Claude approvals, MCP and dashboards.
+- Not yet run on the home server's GPU, with real models, or on a real Telegram export, so summary and rating quality are unknown.
+- Nothing has been checked against ground truth yet.
+
+Details: [stock-take](docs/stock-take.md).
+
+## Quick start
+
+On a server with Docker and the NVIDIA container toolkit:
+
+```bash
+cd app
+sudo bash tools/make_secrets.sh
+sudo mkdir -p data/inbox && sudo chown -R 10001:10001 data
+cp config/config.example.yaml config/config.yaml
+docker compose build
+docker compose up -d                 # add --profile obs for a bundled VictoriaMetrics and Grafana
+docker compose exec ollama ollama pull qwen2.5:14b
+docker compose exec ollama ollama pull qwen3:14b
+docker compose exec ollama ollama pull bge-m3
+```
+
+Then export your Telegram history from Telegram Desktop as machine-readable JSON, drop `result.json` into `app/data/inbox/`, and open `http://127.0.0.1:8080` to pick who to track. Full steps, Grafana setup and the MCP connection are in [app/README.md](app/README.md).
+
+## Privacy
+
+- Message text never leaves the server.
+- Anything sent to Claude is pseudonymised (names, Singapore phone and ID numbers, addresses, places, organisations), held for approval the first time, and logged.
+- Grafana's database role can't read message text.
+- Anyone can be forgotten completely.
+- Ratings never touch health, sexuality, religion or politics, and nothing is diagnostic.
+
+More in [privacy and anonymisation](docs/privacy.md).
+
+## Docs
+
+| Doc | What it covers |
+|---|---|
+| [Architecture](docs/architecture.md) | How the containers and data fit together |
+| [Metrics reference](docs/metrics-reference.md) | Every metric and rating, the research behind it, and how far to trust it |
+| [Privacy and anonymisation](docs/privacy.md) | What can leave the server and how |
+| [Stock-take](docs/stock-take.md) | What's built, what's missing, what's untested |
+| [Changelog](docs/CHANGELOG.md) | Dated history of the design docs |
+
+Dated snapshots of the design doc and draft architecture are in `docs/` too.
+
+## Roadmap
+
+1. **Run the POC on real data** and pass the eight acceptance checks in the design doc.
+2. **Make the results checkable**: analysis-run records, ground truth (questionnaires, closeness ratings, hand labels, daily mood) and evaluations of the local model against that ground truth.
+3. **Fix the weak metrics**: turn-level style matching, Chinese function words, a trained formality model, validated politeness and values measures.
+4. **v1**: WhatsApp (encrypted backup with the 64-digit key) and Instagram imports, cross-platform identity, RAG search over sessions, n8n webhook.
+5. **Phase 2**: voice notes and calls, then the research tracks (closeness and relationship tagging, the social graph, game videos).

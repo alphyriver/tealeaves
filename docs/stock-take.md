@@ -1,0 +1,65 @@
+# Stock-take: what is built and what is missing
+
+As of 2026-12-18, against the design doc (revision 19, `2026-12-18_design-doc_v2.md`) and the POC build notes.
+
+**In one line:** the Telegram proof of concept is fully built and has run end to end on synthetic data, but it has never seen a real export, a GPU or a real model, and nothing it produces has been checked against ground truth yet.
+
+Status key: **Done** (built and tested here), **Untested** (built, not yet run where it matters), **Partial**, **Missing**.
+
+## Proof of concept components
+
+| Component | Status | Notes |
+|---|---|---|
+| Telegram Desktop JSON import | Untested | Works on a synthetic export of 14,149 messages; follows the documented format, never run on a real one |
+| Telegram nightly API pull | Untested | Built, off by default, needs `telegram-login` |
+| De-duplication and edits from later exports | Done | |
+| Group-size filter, channels, bots | Done | Default limit 50 |
+| Sessions | Done | Fixed 3-hour gap; no sensitivity check yet |
+| Sentiment (XLM-T on GPU) | Untested | Only the word-list fallback ran here. XLM-T is not trained on Chinese or Singlish |
+| Emotion | Missing | Model setting exists, off by default |
+| SQL stats and rollups | Done | Chinese two-character function words never match (see metrics reference) |
+| VictoriaMetrics push | Done | |
+| Local LLM jobs: summaries, open loops, topics, labels, Self profile, embeddings | Untested | Ran against a stand-in that returns fixed JSON, so output quality is unknown |
+| Model bake-off (decision 4) | Untested | Command exists; needs your real sessions |
+| Anonymiser (names, SG patterns, Presidio, LLM sweep) | Partial | 100% on a 20-line synthetic test set; real recall unknown until you write your own test lines |
+| Claude route, approvals, outbound log | Done | Tested with a stand-in model |
+| MCP: list_people, person_profile, self_profile, get_metrics, open_loops | Done | Token, pseudonymised answers, call log |
+| Web UI (settings, people, chats, approvals, outbound, preview, annotations) | Done | |
+| Forget a person | Done | |
+| Grafana: six POC dashboards | Partial | 49 panel queries run; radar and calendar panels need the plugin, untested; topics stream graph left out |
+| Full `docker compose up` with NVIDIA runtime | Untested | |
+| Encrypted nightly backups (pg_dump with age) | Missing | In the design's security section, not built |
+| Automated test suite | Missing | `tests/` has the anonymiser test set and an Ollama stand-in, but no pytest tests or CI |
+
+None of the eight POC acceptance checks in the design doc has been run yet.
+
+## After the POC (as planned, not started)
+
+| Item | Status |
+|---|---|
+| WhatsApp backup route, Instagram import, cross-platform identity | Missing (v1) |
+| MCP search (RAG), get_slice, run_analysis | Missing; session embeddings already exist |
+| n8n webhook | Missing (v1) |
+| Voice notes and calls | Missing (phase 2) |
+| Social graph | Missing; `edges` table is a placeholder |
+| Relationship tagging, Clocktower videos | Missing (research tracks) |
+
+## What a research use needs that the design did not cover
+
+The design treats the metrics as outputs to look at. To learn anything about yourself from them, they need to be checked. None of this exists yet:
+
+| Gap | Why it matters |
+|---|---|
+| **Ground truth you supply** (questionnaires, closeness ratings, hand labels, mood check-ins) | Without it there is no way to tell whether a rating is right |
+| **Analysis-run records** (code commit, config, model names and digests, prompt versions, date range) | Findings record their model and prompt version, but rollups are rebuilt in place and metrics carry no version, so a number from last month cannot be reproduced |
+| **Evaluation reports** (agreement of the classifier and LLM with your labels) | Turns "moderate support in the literature" into "this is how well it works on my chats" |
+| **Notebook access** | A read-only way to pull rollups and findings into Python for analysis |
+
+
+## Metric issues found while writing the metrics reference
+
+1. **Style matching misses Chinese function words.** The tokenizer splits Chinese into single characters, so 我们, 但是, 因为, 所以, 没有, 一些 and 很多 never match. Small fix in `analysis/stats.py`.
+2. **Style matching is computed per session over all turns**, which research shows inflates scores; a turn-by-turn version (rLSM) fits chat better.
+3. **Formality uses small marker-word lists**, the kind of measure that correlates weakly with human judgement.
+4. **Four metrics have no research basis as signals**: initiation ratio, word share, left-unanswered rate and emoji rate. They are fine as descriptions.
+5. **Conflict handling has no validated way to read it from text**, and humour styles are weak even as a questionnaire.
