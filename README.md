@@ -32,6 +32,8 @@ docker compose exec ollama ollama pull bge-m3
 
 Already run a model server (llama.cpp, vLLM, anything OpenAI-compatible)? Leave out `--profile ollama` and the pulls, and point LiteLLM at yours: see [app/README.md](app/README.md#your-own-model-server).
 
+Rather pull a released image than build? See [running a release](docs/releasing.md#running-a-release-on-the-server).
+
 Then export your Telegram history from Telegram Desktop as machine-readable JSON, drop `result.json` into `app/data/inbox/`, and open `http://127.0.0.1:8080` to pick who to track. Full steps, Grafana setup and the MCP connection are in [app/README.md](app/README.md).
 
 ## Privacy
@@ -52,6 +54,7 @@ More in [privacy and anonymisation](docs/privacy.md).
 | [Metrics reference](docs/metrics-reference.md) | Every metric and rating, the research behind it, and how far to trust it |
 | [Privacy and anonymisation](docs/privacy.md) | What can leave the server and how |
 | [Stock-take](docs/stock-take.md) | What's built, what's missing, what's untested |
+| [Releasing](docs/releasing.md) | How versions, images and GitHub releases are made, and how to run a released image |
 | [Changelog](docs/CHANGELOG.md) | Dated history of the design docs |
 
 Dated snapshots of the design doc and draft architecture are in `docs/` too.

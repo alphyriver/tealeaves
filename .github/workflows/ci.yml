@@ -1,0 +1,77 @@
+# Checks every pull request and every push to main. The release workflow runs the same checks
+# (through workflow_call) before it publishes anything.
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_call:
+    inputs:
+      build-image:
+        description: Also build the base image (the release workflow builds its own)
+        type: boolean
+        default: true
+
+permissions: {}
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  test:
+    name: Tests and version check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"   # the Dockerfile's Python
+
+      - name: Version is the same everywhere
+        run: python3 tools/release.py check
+
+      - name: Install the package with its test extras
+        run: python -m pip install ".[test]"
+
+      - name: Run the unit tests
+        run: python -m pytest tests -ra
+
+      - name: Compose file is valid
+        # Interpolation only; nothing is pulled or started.
+        run: docker compose config --quiet
+
+  image:
+    name: Base image builds
+    if: ${{ toJSON(inputs.build-image) != 'false' }}   # inputs is empty on pull_request and push
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The GPU target (PyTorch with CUDA) is only built at release time: it is large and slow.
+      - name: Build the base image (not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app
+          target: base
+          push: false
+          build-args: TEALEAVES_COMMIT=${{ github.sha }}
+          cache-from: type=gha,scope=ci-base
+          cache-to: ${{ github.event_name == 'push' && 'type=gha,mode=max,scope=ci-base' || '' }}
