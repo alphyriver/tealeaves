@@ -2,6 +2,26 @@
 
 Release notes for each version, newest first. The release pull request adds each entry from the conventional commit messages merged since the last release (see [docs/releasing.md](docs/releasing.md)). Dated notes on the design docs are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
+## [0.2.0](https://github.com/alphyriver/tealeaves/compare/v0.1.1...v0.2.0) (2026-12-18)
+
+
+### ⚠ BREAKING CHANGES
+
+* existing installs must rename (or recreate) the database and role chat -> tealeaves and update their compose environment.
+
+### New features
+
+* editorial redesign of the web UI, with a profile page per person ([78a6b87](https://github.com/alphyriver/tealeaves/commit/78a6b872629ab9ab3454ab805ed2478d0057d15a))
+* editorial redesign of the web UI, with a profile page per person ([96a0f96](https://github.com/alphyriver/tealeaves/commit/96a0f965f00162c11a9324194ed071614681c4ff))
+* import Telegram Desktop exports as a zip, and read HTML exports ([069f0ac](https://github.com/alphyriver/tealeaves/commit/069f0ac1ef2c7d82ef94c4e0f4ecac59a31342ba))
+* log in to Telegram and choose chats to pull from the web UI ([ee5584a](https://github.com/alphyriver/tealeaves/commit/ee5584ad40f1fa4162a5a8cde89a63cbefe890c5))
+* zip and HTML import, Telegram login and chat picker, editorial UI ([643965d](https://github.com/alphyriver/tealeaves/commit/643965d3637516834095e39bf15a56a3d8f4612b))
+
+
+### Refactoring
+
+* rename chatanalysis to tealeaves ([940e23f](https://github.com/alphyriver/tealeaves/commit/940e23f6657db2a7a0d81361a44c70b17b126ca1))
+
 ## 0.1.1 (2026-12-18)
 
 ### Fixes
