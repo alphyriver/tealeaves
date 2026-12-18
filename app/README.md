@@ -20,7 +20,12 @@ doc (snapshots in `../docs/`).
 
 ## Setup on the home server
 
-Needs Docker with the NVIDIA container toolkit (`docker run --rm --gpus all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi` should list the card).
+Needs Docker with the NVIDIA container toolkit, and its `nvidia` runtime registered with Docker:
+the worker and Ollama get the GPU through `runtime: nvidia` (the compose file says why). If
+`docker info | grep -i runtimes` doesn't list `nvidia`, run
+`sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`. Then
+`docker run --rm --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi`
+should list the card.
 
 1. Copy this `app` folder to the server, for example `/opt/chat-analysis`, and `cd` into it.
 2. Make the secrets and data folders:

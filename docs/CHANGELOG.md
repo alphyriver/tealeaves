@@ -35,3 +35,6 @@ Snapshots in this folder are named YYYY-MM-DD_<doc>.md. A new snapshot and a lin
 
 ### Bring your own model server
 - 17:20 The bundled Ollama is now optional (`--profile ollama`). Any OpenAI-compatible model server (llama.cpp's llama-server, vLLM) can take its place: `litellm/config.openai-compatible.yaml`, chosen with `LITELLM_CONFIG`, with its key in `secrets/model_server_api_key`. New setting `llm.model_server` (`kind`: ollama, openai or none, and `url`); `llm.ollama_url` still works as the older name. LLM run records now store the model server's model list under `model_server` (Ollama digests, or for llama.cpp the model ids with their preset's model source and settings) instead of `ollama`, plus LiteLLM's alias-to-model routes under `litellm`, since a LiteLLM config of your own is outside the recorded commit. Unit tests in `tests/test_model_server.py`.
+
+### GPU through the NVIDIA runtime
+- 17:30 The worker and Ollama get the GPU through `runtime: nvidia` instead of `deploy.resources.reservations.devices`. With the old way, on a host with the systemd cgroup driver, a `systemctl daemon-reload` revokes the GPU from running containers ("Failed to initialize NVML: Unknown Error") while they keep running. Setup now checks that the `nvidia` runtime is registered with Docker.
