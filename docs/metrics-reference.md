@@ -1,0 +1,111 @@
+# Metrics reference
+
+What every number and rating in tealeaves means, the research it rests on, how much to trust it, and what could replace or check it. Written 2026-12-18 against the POC code in `app/`.
+
+**How to read the "Evidence" column**
+
+- **Exact**: a count or ratio of what is in the data. True by definition; whether it *means* anything is a separate question.
+- **Strong**: replicated, with validated instruments or large samples.
+- **Moderate**: real effects in a few studies, or a validated method used outside the setting it was tested in.
+- **Weak**: small effects, small samples, or validity disputed.
+- **None**: no study links this measure to the thing it is meant to show. Keep it as a description, not an interpretation.
+
+Two rules follow from the research below and are already in the design: compare a person with their own past rather than with other people, and show every rating with its evidence and confidence.
+
+## Activity and rhythm
+
+| Metric | How tealeaves computes it | Research basis | Evidence | Reuse or check with |
+|---|---|---|---|---|
+| Messages, words, active days, sessions per day | Counts from `messages` and `sessions` (`analysis/stats.py`) | Frequency and recency are among the strongest tie-strength cues (Gilbert and Karahalios 2009) | Exact as counts; moderate as a closeness proxy | Your own closeness ratings (IOS) |
+| Session | New session after a gap of 3 hours (`analysis.session_gap_hours`) | None. The 3-hour gap is a convenience choice | None | Run the stats at 1, 3 and 6 hours and keep only conclusions that survive all three |
+| Session length median | Median messages per session | None directly | Exact | |
+| Hour-of-day and weekday profile | Computed on query | Descriptive | Exact | |
+| Gap since last contact | Days since last message | Recency is a tie-strength cue (Gilbert and Karahalios 2009) | Exact; moderate as a closeness proxy | IOS ratings |
+| Share of your messaging per person (planned) | Not built | Dunbar 2020: personal networks form layers of about 5, 15, 50 and 150; the closest 5 get about 40% of social effort and the closest 15 about 60% | Moderate (many datasets; layer sizes vary by person) | Map each person's share to a layer and compare with your own closeness ratings |
+
+## Balance and responsiveness
+
+| Metric | How tealeaves computes it | Research basis | Evidence | Reuse or check with |
+|---|---|---|---|---|
+| Initiation ratio | Share of sessions you started, per person | None found for texting. Reciprocity matters in relationship theory, but no study validates this ratio as a measure of it | None | Keep descriptive. Check whether it tracks your closeness ratings before reading anything into it |
+| Reply latency median | Median time to the first reply after the other side's turn, within a session | Templeton et al. 2022: fast turn gaps signal connection in *spoken* talk. Avrahami and Hudson 2006: whether someone replies to an IM within minutes is predicted mostly by what they are doing on their computer, not by who wrote | Weak for texting: latency mostly reflects availability | Compare against your calendar or a work/non-work flag before reading it as interest |
+| Word share | Your words divided by both sides' words | None | None | Descriptive only |
+| Question ratio | Share of messages with a question mark or a Singlish/Chinese question particle | Huang et al. 2017: asking more questions raises liking | Moderate | |
+| Follow-up question rate | Local LLM counts questions that build on the other side's last message, per session (`prompts/session_summary.md`) | Huang et al. 2017: follow-up questions drive the liking effect, more than other question types | Moderate to strong for the construct; the LLM tagger is unvalidated | Hand-label 50 sessions and measure agreement |
+| Left-unanswered rate | Share of sessions whose last turn got no reply | None | None | Descriptive only |
+
+## Tone
+
+| Metric | How tealeaves computes it | Research basis | Evidence | Reuse or check with |
+|---|---|---|---|---|
+| Sentiment mean and negative share | XLM-T sentiment model (`cardiffnlp/twitter-xlm-roberta-base-sentiment`), -1 to 1 per message | Barbieri et al. 2022: trained on about 200M tweets in 30+ languages, fine-tuned for sentiment in 8 languages (Arabic, English, French, German, Hindi, Italian, Portuguese, Spanish). Not Chinese, and nothing tested on Singlish | Moderate as "tone of the text" in English; unknown for Chinese and Singlish. Weak as a measure of how anyone *felt*: within-person links between text and self-reported mood are small (Carlier et al. 2022: r of 0.05 to 0.10 for typed text; Fisher et al. 2025: per-person R² about 0.10) | Hand-label 200 of your messages; compare weekly sentiment with a daily mood check-in |
+| Emotion mix | Off by default (`emotion_model: null`) | Common English models are trained on Reddit comments (GoEmotions, Demszky et al. 2020) | Unknown for your languages | Turn on only after the hand-label check |
+| Emoji rate | Emoji per 100 words | None as a psychological signal | Exact | Descriptive only |
+| Style matching (LSM) | Ireland and Pennebaker's formula over nine function-word categories, per session, both sides need at least 5 words | Ireland and Pennebaker 2010; Ireland et al. 2011: matching predicted mutual interest after speed dates and couples still together three months later. Müller-Frommeyer et al. 2019 (rLSM): computing it over whole conversations inflates scores; turn-by-turn matching suits chat better | Moderate (small samples, but replicated and simple) | **Two fixes needed**: (1) the word lists are a small hand-made set, not the LIWC dictionaries, and Chinese is split into single characters, so two-character words (我们, 但是, 因为, 所以, 没有, 一些, 很多) never match; (2) add turn-level rLSM beside the session score |
+| Formality | Ratio of formal to informal marker words | Pavlick and Tetreault 2016: simple word-based formality scores correlate only 0.16 to 0.35 with human ratings; their trained model reaches 0.48 to 0.75 | Weak as built | Replace with a trained formality model, or label as "marker-word ratio" |
+
+## Ratings from the local LLM
+
+All of these come from `prompts/person_labels.md` and `prompts/self_profile.md`: the local model reads session summaries and a sample of messages and returns a 1 to 5 score with evidence and a confidence. None of the model's numbers has been checked against anything yet.
+
+| Rating | Research basis | Evidence | Reuse or check with |
+|---|---|---|---|
+| Big Five | Park et al. 2015: a model trained on 66,732 Facebook users agreed with self-reports and was stable over 6 months. Settanni et al. 2018 meta-analysis: pooled r = 0.34 between social-media traces and self-reported traits, higher when several kinds of trace are combined. Peters and Matz 2024: GPT-3.5 and GPT-4 with no training, from 200 posts each, averaged r = 0.29 with self-reports, underrated conscientiousness and agreeableness, overrated neuroticism, and were less accurate for men | Moderate across many people; any one person's score is rough | Self: IPIP-NEO-120 (Johnson 2014, public domain). Contacts: you rate each tracked person on the 10-item TIPI (Gosling et al. 2003) and correlate across 10 to 20 people |
+| Communication style (directness, warmth, formality, verbosity, humour frequency, question-asking) | These are visible in the text, but no study validates an LLM scoring them on a 1 to 5 scale | Moderate in principle; unvalidated as built | Hand-rate 20 people and compare. Verbosity and question-asking can be computed directly instead |
+| Responsiveness | Laurenceau et al. 1998: in two diary studies (5,449 interactions), disclosure built intimacy partly through *perceived partner responsiveness*. Huang et al. 2017 on follow-ups | Strong for the construct; LLM scoring unvalidated | Your own rating of how understood you feel by each person |
+| Politeness | Danescu-Niculescu-Mizil et al. 2013: politeness strategies (gratitude, hedging, apologising, direct questions) can be detected reliably in requests | Moderate to strong in English | Reuse ConvoKit's politeness-strategy extractor instead of the LLM for English text |
+| Self-disclosure | Collins and Miller 1994 meta-analysis: disclosure and liking feed each other. Laurenceau et al. 1998: emotional disclosure predicts intimacy more than factual | Moderate to strong for the construct; frequency is easier to judge than depth | Hand-label disclosure in 50 sessions |
+| Personal values (Schwartz) | Boyd et al. 2015. Ponizovskiy et al. 2020: the Personal Values Dictionary correlated with self-reported values for 7 of 10 values, at about 0.1 to 0.4 | Weak to moderate | Score with the published Personal Values Dictionary rather than the LLM, and compare with your own values questionnaire |
+| Humour styles | Martin et al. 2003 (Humor Styles Questionnaire). Ruch and Heintz 2017: the questionnaire's construct validity is limited and it adds nothing to well-being once non-humour content is controlled | Weak, even as a self-report | Keep experimental, or drop |
+| Conflict handling | Five-style models (Thomas-Kilmann, Rahim's ROCI-II) are self-report questionnaires; none is validated for reading from chat text | None for text | Drop, or show only the disagreement count |
+
+**Left out on purpose** (from the design doc): MBTI, dark-triad traits, attachment style and anything diagnostic.
+
+## Content and memory
+
+Session summaries, topics, open loops and interests are utilities, not psychological measures. Judge them by spot checks: read 20 summaries against the sessions and note the errors.
+
+## Planned: closeness and tie strength
+
+| Measure | Research basis | Evidence | Ground truth |
+|---|---|---|---|
+| Tie strength | Gilbert and Karahalios 2009: 2,184 Facebook ties from 35 people sorted into strong and weak with 87.2% accuracy; recency, tie age, words exchanged and intimate words mattered most | Moderate (one platform, small sample) but a good feature list | IOS scale per person |
+| Hours to friendship | Hall 2019: about 40 to 60 hours for a casual friend, 80 to 100 to become a friend, over 200 for a close friend; relaxed time counts, work time much less | Moderate (two studies, self-reported hours) | Needs calls and in-person time, so phase 2 |
+| Closeness (ground truth) | Inclusion of Other in the Self scale (Aron et al. 1992). Gächter et al. 2015: correlates 0.41 to 0.82 with longer closeness measures and about 0.85 with a composite | Strong for a one-item measure | This *is* the instrument |
+
+## Language dimensions (LIWC-style, planned)
+
+Tausczik and Pennebaker 2010 review what word categories reveal: pronoun use tracks attention and status, emotion words track tone. These are probabilistic clues that miss sarcasm and context. The LIWC dictionaries are licensed, not open. Empath (Fast et al. 2016) is open source and its categories correlate at 0.906 with similar LIWC categories. Neither has been tested on Singlish.
+
+## Sources
+
+- Aron, A., Aron, E. N., & Smollan, D. (1992). Inclusion of Other in the Self Scale and the structure of interpersonal closeness. *Journal of Personality and Social Psychology, 63*(4), 596–612.
+- Avrahami, D., & Hudson, S. E. (2006). Responsiveness in instant messaging: predictive models supporting inter-personal communication. *CHI 2006*. [PDF](https://www.interruptions.net/literature/Avrahami-CHI06-p731-avrahami.pdf)
+- Barbieri, F., Espinosa Anke, L., & Camacho-Collados, J. (2022). XLM-T: Multilingual language models in Twitter for sentiment analysis and beyond. *LREC 2022*, 258–266. [Code](https://github.com/cardiffnlp/xlm-t)
+- Boyd, R. L., et al. (2015). Values in words: Using language to evaluate and understand personal values. *ICWSM 2015*.
+- Carlier, C., et al. (2022). In search of state and trait emotion markers in mobile-sensed language: Field study. *JMIR Mental Health, 9*(2), e31724. [Article](https://pmc.ncbi.nlm.nih.gov/articles/PMC8881775)
+- Collins, N. L., & Miller, L. C. (1994). Self-disclosure and liking: A meta-analytic review. *Psychological Bulletin, 116*(3), 457–475. [Abstract](https://pubmed.ncbi.nlm.nih.gov/7809308/)
+- Danescu-Niculescu-Mizil, C., et al. (2013). A computational approach to politeness with application to social factors. *ACL 2013*. [Project page](https://www.cs.cornell.edu/~cristian/Politeness.html)
+- Demszky, D., et al. (2020). GoEmotions: A dataset of fine-grained emotions. *ACL 2020*.
+- Dunbar, R. I. M. (2020). Structure and function in human and primate social networks. *Proceedings of the Royal Society A, 476*, 20200446. [Article](https://pmc.ncbi.nlm.nih.gov/articles/PMC7482201)
+- Fast, E., Chen, B., & Bernstein, M. (2016). Empath: Understanding topic signals in large-scale text. *CHI 2016*. [arXiv](https://arxiv.org/abs/1602.06979v1)
+- Fisher, H., et al. (2025). Using natural language processing to track negative emotions in the daily lives of adolescents. Preprint. [Article](https://pmc.ncbi.nlm.nih.gov/articles/PMC12047991)
+- Gächter, S., Starmer, C., & Tufano, F. (2015). Measuring the closeness of relationships: A comprehensive evaluation of the "Inclusion of the Other in the Self" scale. *PLoS ONE, 10*(6), e0129478. [Article](https://pmc.ncbi.nlm.nih.gov/articles/PMC4466912/)
+- Gilbert, E., & Karahalios, K. (2009). Predicting tie strength with social media. *CHI 2009*. [PDF](https://collablab.northwestern.edu/CollabolabDistro/nucmc/GilbertKarahalios-PredictingTieStrength-CHI09.pdf)
+- Gosling, S. D., Rentfrow, P. J., & Swann, W. B. (2003). A very brief measure of the Big-Five personality domains. *Journal of Research in Personality, 37*(6), 504–528.
+- Hall, J. A. (2019). How many hours does it take to make a friend? *Journal of Social and Personal Relationships, 36*(4), 1278–1296. [Article](https://journals.sagepub.com/doi/10.1177/0265407518761225)
+- Huang, K., Yeomans, M., Brooks, A. W., Minson, J., & Gino, F. (2017). It doesn't hurt to ask: Question-asking increases liking. *Journal of Personality and Social Psychology, 113*(3), 430–452. [PDF](https://gwern.net/doc/psychology/novelty/2017-huang.pdf)
+- Ireland, M. E., & Pennebaker, J. W. (2010). Language style matching in writing: Synchrony in essays, correspondence, and poetry. *Journal of Personality and Social Psychology, 99*(3), 549–571.
+- Ireland, M. E., et al. (2011). Language style matching predicts relationship initiation and stability. *Psychological Science, 22*(1), 39–44. [PDF](https://sites.socsci.uci.edu/~lpearl/courses/readings/IrelandEtAl2011_RelationshipPrediction.pdf)
+- Johnson, J. A. (2014). Measuring thirty facets of the five factor model with a 120-item public domain inventory: Development of the IPIP-NEO-120. *Journal of Research in Personality, 51*, 78–89.
+- Laurenceau, J.-P., Feldman Barrett, L., & Pietromonaco, P. R. (1998). Intimacy as an interpersonal process. *Journal of Personality and Social Psychology, 74*(5), 1238–1251. [PDF](https://www.affective-science.org/pubs/1998/LaurenFBPl1998.pdf)
+- Martin, R. A., Puhlik-Doris, P., Larsen, G., Gray, J., & Weir, K. (2003). Individual differences in uses of humor: Development of the Humor Styles Questionnaire. *Journal of Research in Personality, 37*(1), 48–75.
+- Müller-Frommeyer, L. C., Frommeyer, N. A. M., & Kauffeld, S. (2019). Introducing rLSM: An integrated metric assessing temporal reciprocity in language style matching. *Behavior Research Methods, 51*, 1343–1359. [Article](https://link.springer.com/article/10.3758/s13428-018-1078-8)
+- Park, G., et al. (2015). Automatic personality assessment through social media language. *Journal of Personality and Social Psychology, 108*(6), 934–952.
+- Pavlick, E., & Tetreault, J. (2016). An empirical analysis of formality in online communication. *TACL, 4*, 61–74. [Article](https://aclanthology.org/Q16-1005/)
+- Peters, H., & Matz, S. C. (2024). Large language models can infer psychological dispositions of social media users. *PNAS Nexus, 3*(6), pgae231. [Article](https://pmc.ncbi.nlm.nih.gov/articles/PMC11211928/)
+- Ponizovskiy, V., et al. (2020). Development and validation of the Personal Values Dictionary. *European Journal of Personality, 34*(5), 885–902. [Record](https://eprints.lancs.ac.uk/id/eprint/145313)
+- Ruch, W., & Heintz, S. (2017). Experimentally manipulating items informs on the (limited) construct and criterion validity of the Humor Styles Questionnaire. *Frontiers in Psychology, 8*, 616. [Article](https://pmc.ncbi.nlm.nih.gov/articles/PMC5397520/)
+- Tausczik, Y. R., & Pennebaker, J. W. (2010). The psychological meaning of words: LIWC and computerized text analysis methods. *Journal of Language and Social Psychology, 29*(1), 24–54.
+- Settanni, M., Azucar, D., & Marengo, D. (2018). Predicting individual characteristics from digital traces on social media: A meta-analysis. *Cyberpsychology, Behavior, and Social Networking, 21*(4), 217–228. [Preprint](https://iris.unito.it/bitstream/2318/1774663/4/preprint%20Settanni%20et%20al%20meta%20analysis.pdf)
+- Templeton, E. M., et al. (2022). Fast response times signal social connection in conversation. *PNAS, 119*(4). [Article](https://pmc.ncbi.nlm.nih.gov/articles/PMC8794835)

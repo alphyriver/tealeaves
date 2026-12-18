@@ -1,0 +1,60 @@
+# Architecture overview
+
+A short map of how tealeaves fits together. The full design, with every table, metric and dashboard, is the design doc (snapshot `2026-12-18_design-doc_v2.md`); where the code differs, see `2026-12-18_poc-build-notes.md`.
+
+## Flow
+
+```
+ Telegram Desktop export ─┐
+ (nightly API pull, off) ─┤
+                          ▼
+                     importer ──► Postgres (pgvector)
+                                   │  messages, sessions, scores,
+                                   │  rollups, findings, pseudonyms
+                                   ▼
+                     worker (GPU) ── sessions, sentiment, stats, rollups
+                          │          local LLM jobs via LiteLLM → Ollama
+                          ├────────► VictoriaMetrics ──► Grafana dashboards
+                          │
+         api (web UI) ◄───┤   settings, tracking, approvals, outbound log, preview
+         mcp server  ◄────┘   pseudonymised answers for Claude
+                               (Claude as an analysis route only if you opt in)
+```
+
+## Containers
+
+| Service | Role |
+|---|---|
+| postgres | The one store: messages, sessions, scores, rollups, findings, pseudonyms (encrypted), settings |
+| importer | Watches `data/inbox` for exports; optional nightly Telegram pull |
+| worker | Sessions, sentiment, stats, rollups, local LLM jobs, metric push. Needs the GPU |
+| ollama | Local models (two ~14B candidates plus `bge-m3` embeddings) |
+| litellm | One endpoint for local models and, only if you opt in, Claude |
+| api | FastAPI and HTMX settings page |
+| mcp | Read-only MCP server with five tools |
+| victoriametrics, grafana | Optional (`--profile obs`) if you don't already run them |
+
+Ports bind to `127.0.0.1` by default. Setup is in `app/README.md`.
+
+## Design rules
+
+- One importer, one store. Every source writes through the importer; every output reads from Postgres.
+- Analysis never edits messages. Every finding records its model and prompt version.
+- Nothing leaves the server without passing the anonymising layer.
+- People are compared with their own past, never ranked against each other, and every label shows its evidence and confidence.
+
+## Code layout (`app/chatanalysis/`)
+
+| Folder | What's in it |
+|---|---|
+| `importers/` | Telegram Desktop JSON and API importers, shared de-duplication |
+| `analysis/` | Sessions, sentiment classifier, SQL stats and rollups, local LLM jobs |
+| `prompts/` | Versioned prompts for summaries, open loops, topics, labels and the Self profile |
+| `privacy/` | Anonymiser and the outbound gate (approvals, logging, budget) |
+| `metrics/` | Push to VictoriaMetrics |
+| `api/`, `mcp_server/` | Web UI and MCP server |
+| `migrations/` | Postgres schema and the read-only Grafana role |
+
+## Planned additions for research use
+
+Planned: an `analysis_runs` table that every rollup and finding points to, ground-truth tables for questionnaires, closeness ratings, hand labels and mood check-ins, and read-only notebook access.
