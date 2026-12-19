@@ -34,11 +34,64 @@ evidence and confidence, not measurements; compare a person with their own past 
 
 server = MCPServer("tealeaves", instructions=INSTRUCTIONS)
 
-SUMMARY_METRICS = ["messages.sent", "messages.received", "words.sent", "words.received", "sessions",
-                   "initiation_ratio", "word_share", "reply_latency_median.sent", "reply_latency_median.received",
-                   "sentiment_mean.sent", "sentiment_mean.received", "style_matching", "question_ratio.sent",
-                   "question_ratio.received", "emoji_rate.sent", "emoji_rate.received"]
-SUM_METRICS = {"messages.sent", "messages.received", "words.sent", "words.received", "sessions"}
+# Weekly counts that add up across weeks; every ratio in a summary is rebuilt from these.
+SUM_METRICS = ("messages.sent", "messages.received", "words.sent", "words.received", "sessions",
+               "sessions_started_by_me", "questions.sent", "questions.received", "emoji.sent", "emoji.received",
+               "formal.sent", "formal.received", "informal.sent", "informal.received", "scored.sent",
+               "scored.received", "turns.sent", "turns.received")
+# Weekly values that can't be added: medians and means, combined with a weight from SUM_METRICS.
+WEIGHTED = {"reply_latency_median.sent": "turns.sent", "reply_latency_median.received": "turns.received",
+            "sentiment_mean.sent": "scored.sent", "sentiment_mean.received": "scored.received",
+            "style_matching": "sessions"}
+SHOWN_SUMS = ("messages.sent", "messages.received", "words.sent", "words.received", "sessions")
+MAX_WINDOW_DAYS = 3650
+
+
+def _since(window_days: int) -> date:
+    return date.today() - timedelta(days=max(1, min(int(window_days), MAX_WINDOW_DAYS)))
+
+
+def _weighted_median(pairs: list[tuple[float, float]]) -> float:
+    """Median of weekly medians, each week counting as often as it had replies, so one slow week with a
+    single reply can't pull the result away from the weeks that hold most of the conversation."""
+    pairs = sorted(pairs)
+    half = sum(w for _v, w in pairs) / 2
+    run = 0.0
+    for v, w in pairs:
+        run += w
+        if run >= half:
+            return v
+    return pairs[-1][0]
+
+
+def _combine(rows) -> dict:
+    """Weekly (metric, value) rows grouped by week -> one summary for the whole window."""
+    sums: dict[str, float] = {}
+    weekly: dict[object, dict[str, float]] = {}
+    for metric, start, value in rows:
+        weekly.setdefault(start, {})[metric] = value
+        if metric in SUM_METRICS:
+            sums[metric] = sums.get(metric, 0.0) + value
+    g = lambda m: sums.get(m, 0.0)  # noqa: E731
+    out = {m: round(g(m), 3) for m in SHOWN_SUMS if m in sums}
+    if g("sessions"):
+        out["initiation_ratio"] = round(g("sessions_started_by_me") / g("sessions"), 3)
+    if g("words.sent") + g("words.received"):
+        out["word_share"] = round(g("words.sent") / (g("words.sent") + g("words.received")), 3)
+    for d in ("sent", "received"):
+        if g(f"messages.{d}") and f"questions.{d}" in sums:
+            out[f"question_ratio.{d}"] = round(g(f"questions.{d}") / g(f"messages.{d}"), 3)
+        if g(f"words.{d}") and f"emoji.{d}" in sums:
+            out[f"emoji_rate.{d}"] = round(100.0 * g(f"emoji.{d}") / g(f"words.{d}"), 3)
+    for metric, weight in WEIGHTED.items():
+        pairs = [(w[metric], w.get(weight) or 1.0) for w in weekly.values() if metric in w]
+        if not pairs:
+            continue
+        if "median" in metric:
+            out[metric] = round(_weighted_median(pairs), 3)
+        else:
+            out[metric] = round(sum(v * w for v, w in pairs) / sum(w for _v, w in pairs), 3)
+    return out
 
 
 def _respond(tool: str, payload) -> dict:
@@ -72,16 +125,61 @@ def _summary(conn, scope: str, pid: int | None, since: date) -> dict:
         """SELECT metric, period_start, value FROM metric_rollups
            WHERE scope = %s AND coalesce(person_id, 0) = coalesce(%s, 0) AND period = 'week' AND period_start >= %s
              AND metric = ANY(%s)""",
-        (scope, pid, since, SUMMARY_METRICS)).fetchall()
-    sums: dict[str, float] = {}
-    vals: dict[str, list[float]] = {}
-    for metric, _start, value in rows:
-        if metric in SUM_METRICS:
-            sums[metric] = sums.get(metric, 0) + value
-        else:
-            vals.setdefault(metric, []).append(value)
-    out = {k: round(v, 3) for k, v in sums.items()}
-    out.update({k: round(sum(v) / len(v), 3) for k, v in vals.items() if v})
+        (scope, pid, since, list(SUM_METRICS) + list(WEIGHTED))).fetchall()
+    return _combine(rows)
+
+
+def _style_shift(conn, anon, since: date, wanted: set[int] | None) -> dict:
+    """How Self writes with each tracked contact over the window, against Self's average with everyone."""
+    rows = conn.execute(
+        """SELECT r.person_id, r.metric, sum(r.value), p.tracked AND NOT p.excluded
+           FROM metric_rollups r JOIN persons p ON p.id = r.person_id
+           WHERE r.scope = 'person' AND r.period = 'week' AND r.period_start >= %s
+             AND r.metric = ANY(%s) AND p.forgotten_at IS NULL
+           GROUP BY r.person_id, r.metric, p.tracked, p.excluded""",
+        (since, ["messages.sent", "words.sent", "emoji.sent", "formal.sent", "informal.sent"])).fetchall()
+    per: dict[int, dict[str, float]] = {}
+    shown: set[int] = set()
+    for pid, metric, value, show in rows:
+        per.setdefault(pid, {})[metric] = value
+        if show:
+            shown.add(pid)
+    lsm = conn.execute(
+        """SELECT person_id, sum(value * coalesce(w.weight, 1)) / sum(coalesce(w.weight, 1)) FROM (
+             SELECT r.person_id, r.period_start, r.value,
+                    (SELECT s.value FROM metric_rollups s WHERE s.scope = 'person' AND s.period = 'week'
+                       AND s.person_id = r.person_id AND s.period_start = r.period_start
+                       AND s.metric = 'sessions') AS weight
+             FROM metric_rollups r WHERE r.scope = 'person' AND r.period = 'week' AND r.period_start >= %s
+               AND r.metric = 'style_matching') w GROUP BY person_id""", (since,)).fetchall()
+    lsm_by = {pid: v for pid, v in lsm}
+    tot = {m: sum(p.get(m, 0.0) for p in per.values()) for m in ("messages.sent", "words.sent", "emoji.sent",
+                                                                    "formal.sent", "informal.sent")}
+    if not tot["messages.sent"]:
+        return {}
+    avg_len = tot["words.sent"] / tot["messages.sent"]
+    avg_emoji = 100.0 * tot["emoji.sent"] / max(tot["words.sent"], 1)
+    fi = tot["formal.sent"] + tot["informal.sent"]
+    avg_formal = tot["formal.sent"] / fi if fi else None
+    avg_lsm = sum(lsm_by.values()) / len(lsm_by) if lsm_by else None
+    out = {}
+    for pid in sorted(shown):
+        p = per[pid]
+        msgs = p.get("messages.sent", 0.0)
+        if msgs < 5 or (wanted is not None and pid not in wanted):
+            continue
+        ln = p.get("words.sent", 0.0) / msgs
+        em = 100.0 * p.get("emoji.sent", 0.0) / max(p.get("words.sent", 0.0), 1)
+        row = {"messages_sent": int(msgs), "msg_length": round(ln, 3), "msg_length_diff": round(ln - avg_len, 3),
+               "emoji_rate": round(em, 3), "emoji_rate_diff": round(em - avg_emoji, 3)}
+        pfi = p.get("formal.sent", 0.0) + p.get("informal.sent", 0.0)
+        if pfi and avg_formal is not None:
+            row["formality"] = round(p["formal.sent"] / pfi, 3)
+            row["formality_diff"] = round(p["formal.sent"] / pfi - avg_formal, 3)
+        if pid in lsm_by and avg_lsm is not None:
+            row["style_matching"] = round(lsm_by[pid], 3)
+            row["style_matching_diff"] = round(lsm_by[pid] - avg_lsm, 3)
+        out[anon.person_token(pid)] = row
     return out
 
 
@@ -133,27 +231,47 @@ def _tokenise_ids(conn, c, items: list[dict]) -> list[dict]:
     return items
 
 
-@server.tool(description="List people in the chat archive as stable tokens, with platform, message counts and "
-                         "days since last contact. tracked_only (default true) limits it to people you analyse.")
-def list_people(tracked_only: bool = True) -> dict:
+@server.tool(description="List people in the chat archive as stable tokens, busiest first: messages in your "
+                         "one-to-one chat (both directions, the same count as the People page), messages they sent "
+                         "in groups, platforms and days since last contact. tracked_only (default true) limits it to "
+                         "people you analyse; false adds everyone, people you only share groups with included. "
+                         "limit: at most this many (default 100).")
+def list_people(tracked_only: bool = True, limit: int = 100) -> dict:
+    limit = max(1, min(int(limit), 1000))
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         me = db.me_person_id(conn)
         rows = conn.execute(
-            """SELECT p.id, array_agg(DISTINCT h.platform), count(m.id),
-                      max(m.sent_at) AS last, p.tracked
-               FROM persons p JOIN chats ch ON ch.counterpart_person_id = p.id AND ch.kind = 'direct'
-                    AND NOT ch.excluded AND ch.skipped_reason IS NULL
-               LEFT JOIN handles h ON h.person_id = p.id
-               LEFT JOIN messages m ON m.chat_id = ch.id
-               WHERE NOT p.excluded AND p.id <> %s AND (p.tracked OR NOT %s)
-               GROUP BY p.id ORDER BY count(m.id) DESC""", (me, tracked_only)).fetchall()
+            """WITH direct AS (
+                 SELECT ch.counterpart_person_id AS pid, count(m.id) AS n, max(m.sent_at) AS last
+                 FROM chats ch JOIN messages m ON m.chat_id = ch.id
+                 WHERE ch.kind = 'direct' AND NOT ch.excluded AND ch.skipped_reason IS NULL AND ch.deleted_at IS NULL
+                 GROUP BY 1),
+               grp AS (
+                 SELECT m.sender_person_id AS pid, count(m.id) AS n, max(m.sent_at) AS last
+                 FROM messages m JOIN chats ch ON ch.id = m.chat_id
+                 WHERE ch.kind = 'group' AND NOT ch.excluded AND ch.skipped_reason IS NULL AND ch.deleted_at IS NULL
+                 GROUP BY 1),
+               plats AS (SELECT person_id AS pid, array_agg(DISTINCT platform ORDER BY platform) AS p
+                         FROM handles GROUP BY 1)
+               SELECT p.id, coalesce(pl.p, '{}'), coalesce(d.n, 0), coalesce(g.n, 0), greatest(d.last, g.last),
+                      p.tracked, d.pid IS NOT NULL, count(*) OVER ()
+               FROM persons p
+               LEFT JOIN direct d ON d.pid = p.id
+               LEFT JOIN grp g ON g.pid = p.id
+               LEFT JOIN plats pl ON pl.pid = p.id
+               WHERE NOT p.excluded AND p.forgotten_at IS NULL AND p.id <> coalesce(%s, 0)
+                 AND (p.tracked OR NOT %s) AND (d.pid IS NOT NULL OR g.pid IS NOT NULL)
+               ORDER BY coalesce(d.n, 0) DESC, coalesce(g.n, 0) DESC, p.id
+               LIMIT %s""", (me, tracked_only, limit)).fetchall()
         now = datetime.now(timezone.utc)
         anon = Anonymiser(conn, c)
-        people = [{"person": anon.person_token(pid), "platforms": plats, "messages": n,
-                   "last_contact_days_ago": (now - last).days if last else None, "tracked": tracked}
-                  for pid, plats, n, last, tracked in rows]
-    return _respond("list_people", {"people": people, "self": "Self"})
+        people = [{"person": anon.person_token(pid), "platforms": plats, "messages": n, "group_messages_sent": g,
+                   "has_direct_chat": direct, "last_contact_days_ago": (now - last).days if last else None,
+                   "tracked": tracked}
+                  for pid, plats, n, g, last, tracked, direct, _total in rows]
+        total = rows[0][7] if rows else 0
+    return _respond("list_people", {"people": people, "total": total, "self": "Self"})
 
 
 @server.tool(description="Profile of one person (token from list_people) over the last window_days: metric "
@@ -165,7 +283,7 @@ def person_profile(person: str, window_days: int = 180) -> dict:
         me = db.me_person_id(conn)
         if pid is None or pid == me:
             return _respond("person_profile", {"error": "unknown person token"})
-        since = date.today() - timedelta(days=window_days)
+        since = _since(window_days)
         last = conn.execute(
             """SELECT max(m.sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
                WHERE ch.counterpart_person_id = %s""", (pid,)).fetchone()[0]
@@ -174,7 +292,9 @@ def person_profile(person: str, window_days: int = 180) -> dict:
             "last_contact_days_ago": (datetime.now(timezone.utc) - last).days if last else None,
             "metrics": _summary(conn, "person", pid, since),
             "metric_notes": "sent = Self, received = this person; reply latency in seconds; sentiment -1 to 1; "
-                            "initiation_ratio = share of sessions Self started; word_share = Self's share of words.",
+                            "initiation_ratio = share of sessions Self started; word_share = Self's share of words. "
+                            "Ratios are worked out from the window's totals; reply latency is the median of weekly "
+                            "medians, each week weighted by its replies.",
             "labels": _labels(conn, "label", pid),
             "topics": _topics(conn, pid),
             "open_loops": _tokenise_ids(conn, c, _loops(conn, pid, "any", "open", me)),
@@ -182,30 +302,27 @@ def person_profile(person: str, window_days: int = 180) -> dict:
     return _respond("person_profile", payload)
 
 
-@server.tool(description="Profile of Self (the archive owner): metrics, labels with evidence, how Self's style "
-                         "shifts by contact, and open loops Self owes. compare_with: optional person tokens.")
+@server.tool(description="Profile of Self (the archive owner) over the last window_days: metrics, labels with "
+                         "evidence, how Self's style shifts by contact in that window, and open loops Self owes. "
+                         "compare_with: optional person tokens.")
 def self_profile(window_days: int = 180, compare_with: list[str] | None = None) -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         me = db.me_person_id(conn)
         anon = Anonymiser(conn, c)
-        since = date.today() - timedelta(days=window_days)
+        since = _since(window_days)
         wanted = None
         if compare_with:
             wanted = {p for p in (_resolve(conn, c, t) for t in compare_with) if p}
-        shift = {}
-        for pid, metric, value in conn.execute(
-                """SELECT r.person_id, r.metric, r.value FROM metric_rollups r JOIN persons p ON p.id = r.person_id
-                   WHERE r.scope = 'self_by_person' AND r.period = 'all' AND p.tracked AND NOT p.excluded""").fetchall():
-            if wanted is not None and pid not in wanted:
-                continue
-            shift.setdefault(anon.person_token(pid), {})[metric] = round(value, 3)
+        shift = _style_shift(conn, anon, since, wanted)
         payload = {
             "person": "Self", "window_days": window_days,
             "metrics_all_chats_sent_side": {k: v for k, v in _summary(conn, "all", None, since).items() if "sent" in k or k in ("sessions",)},
             "labels": _labels(conn, "self_profile", me),
             "style_shift_by_contact": shift,
-            "style_notes": "Each *_diff is Self's value with that contact minus Self's own average.",
+            "style_notes": "Over the same window_days. Each *_diff is Self's value with that contact minus Self's "
+                           "average with everyone in the window. Contacts with fewer than 5 messages from Self in "
+                           "the window are left out.",
             "owes": _tokenise_ids(conn, c, _loops(conn, None, "me", "open", me)),
         }
     return _respond("self_profile", payload)
@@ -229,7 +346,7 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
                 return _respond("get_metrics", {"error": "unknown person token"})
         if period not in ("day", "week", "month", "quarter"):
             period = "week"
-        since = date.today() - timedelta(days=window_days)
+        since = _since(window_days)
         # "messages" means both directions: messages.sent and messages.received
         wanted = [x for m in list(metrics)[:20] for x in ((m,) if "." in m else (m, f"{m}.sent", f"{m}.received"))]
         rows = conn.execute(
