@@ -33,7 +33,7 @@ from .. import db, jobs, mood
 from ..metrics import push
 from ..privacy import outbound
 from ..privacy.anonymiser import TOKEN_RE, Anonymiser
-from . import figures, guard
+from . import figures, guard, settings_page
 from .. import telegram_account as tg
 
 log = logging.getLogger(__name__)
@@ -1086,56 +1086,85 @@ def confirm_size(chat_id: int, members: int = Form(...)):
 
 # ---------------------------------------------------------------- settings
 
-@app.get("/settings", response_class=HTMLResponse)
-def settings_page(request: Request, saved: int = 0):
+def _settings(request: Request, section: str, index: bool):
+    sec = settings_page.BY_ID[section]
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         sources = dict(conn.execute("SELECT key, source FROM settings").fetchall())
-        approved = outbound.approved_types(conn)
+        approved = len(outbound.approved_types(conn))
         used = outbound.month_tokens(conn)
-    keys = sorted(cfg.UI_KEYS)
-    values = {k: c.get(k) for k in keys}
-    return render(request, "settings.html", keys=keys, values=values, sources=sources, saved=saved,
-                  approved=approved, job_types=cfg.JOB_TYPES_WITH_ROUTE, used=used)
+    values = {f.key: settings_page.current(c, f) for r in sec.rows for f in r.fields}
+    return render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index,
+                  values=values, sp=settings_page, approved=approved, used=used,
+                  summaries={s.id: settings_page.summary(s, c, approved) for s in settings_page.SECTIONS},
+                  changed=settings_page.changed_here(c, cfg.load_yaml(), sources, sec),
+                  claude_on=cfg.claude_enabled(c), nightly=bool(c.get("import.platforms.telegram.api_pull")),
+                  new_chats={"all": "pull it", "all_except": "pull it", "only": "leave it out"}.get(
+                      c.get("import.platforms.telegram.selection") or "ask", "ask me first"),
+                  server=settings_page.server_rows(c) if section == "server" else [],
+                  tz=c.get("timezone") or "Asia/Singapore")
 
 
-@app.post("/settings")
-async def save_settings(request: Request):
+@app.get("/settings", response_class=HTMLResponse)
+def settings_index(request: Request):
+    """The list of sections; on a computer the first section opens beside it."""
+    return _settings(request, settings_page.SECTIONS[0].id, index=True)
+
+
+@app.get("/settings/{section}", response_class=HTMLResponse)
+def settings_section(request: Request, section: str):
+    if section not in settings_page.BY_ID:
+        return RedirectResponse("/settings", status_code=303)
+    return _settings(request, section, index=False)
+
+
+REBUILDS_FIGURES = {"importing", "analysis", "server"}
+
+
+@app.post("/settings/{section}")
+async def save_settings(request: Request, section: str):
+    """Save one section. Nothing is stored unless every value in it is valid."""
+    sec = settings_page.BY_ID.get(section)
+    if sec is None:
+        return RedirectResponse("/settings", status_code=303)
     form = await request.form()
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        for key in cfg.UI_KEYS:
-            current = c.get(key)
-            if isinstance(current, bool):
-                val = form.get(key) == "on"
-            elif key not in form:
-                continue
-            else:
-                raw = str(form.get(key)).strip()
-                if isinstance(current, list):
-                    val = [x.strip() for x in raw.split(",") if x.strip()]
-                elif isinstance(current, int) and not isinstance(current, bool):
-                    val = int(raw)
-                elif isinstance(current, float):
-                    val = float(raw)
-                elif raw in ("", "null", "None") and key == "filters.history_from":
-                    val = None
-                else:
-                    val = raw
-                if key.startswith("analysis.routes.") and val not in ("local", "claude"):
-                    continue
-                if key == "analysis.claude.require_preview" and val not in ("always", "per_job_type", "never"):
-                    continue
-                if key == "import.platforms.telegram.selection" and val not in tg.SELECTION_MODES:
-                    continue
-                if key == "me.telegram_user_id":
-                    if not str(val).isdigit() and val not in ("", None):
+        changes = {}
+        try:
+            for row in sec.rows:
+                for f in row.fields:
+                    now = settings_page.current(c, f)
+                    if f.kind != "bool" and f.key not in form:  # a control the page left out or disabled
                         continue
-                    val = int(val) if val else None
-            if val != current:
-                cfg.set_ui_setting(conn, key, val)
-        jobs.enqueue(conn, "rollups", {}, priority=30)
-    return RedirectResponse("/settings?saved=1", status_code=303)
+                    val = settings_page.parse(f, form.get(f.key), now)
+                    if val != now:
+                        changes[f.key] = val
+        except settings_page.Invalid as e:
+            return RedirectResponse(f"/settings/{section}?error={quote_plus(str(e))}", status_code=303)
+        for key, val in changes.items():
+            cfg.set_ui_setting(conn, key, val)
+        rebuild = bool(changes) and section in REBUILDS_FIGURES
+        if rebuild:
+            jobs.enqueue(conn, "rollups", {}, priority=30)
+    msg = ("Saved." + (" The figures are being rebuilt." if rebuild else "")) if changes else "Nothing changed."
+    return RedirectResponse(f"/settings/{section}?msg={quote_plus(msg)}", status_code=303)
+
+
+@app.post("/settings/{section}/reset/{key}")
+def reset_setting(section: str, key: str):
+    """Go back to the config.yaml value: drop the value the page stored."""
+    sec = settings_page.BY_ID.get(section)
+    f = settings_page.FIELDS.get(key)
+    if sec is None or f is None or all(f is not g for r in sec.rows for g in r.fields):
+        return RedirectResponse("/settings", status_code=303)
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'ui'", (key,))
+        cfg.sync_yaml_to_settings(conn)
+        if section in REBUILDS_FIGURES:
+            jobs.enqueue(conn, "rollups", {}, priority=30)
+    return RedirectResponse(f"/settings/{section}?msg={quote_plus(f.label + ' uses the config.yaml value again.')}",
+                            status_code=303)
 
 
 @app.post("/settings/revoke/{job_type}")

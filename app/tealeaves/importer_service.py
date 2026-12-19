@@ -174,6 +174,10 @@ def main() -> None:
     while True:
         with db.tx() as conn:
             c = cfg.Config.load(conn)
+        if (c.get("import.schedule") or "0 3 * * *") != schedule:  # changed on the settings page
+            schedule = c.get("import.schedule") or "0 3 * * *"
+            next_pull = croniter(schedule, datetime.now(tz)).get_next(datetime)
+            log.info("pull schedule is now %s (next %s)", schedule, next_pull)
         try:
             scan_inbox(c)
         except Exception:

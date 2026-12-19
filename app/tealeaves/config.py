@@ -22,13 +22,11 @@ DEFAULTS: dict[str, Any] = {
         "max_extract_bytes": 2 * 1024 ** 3,
         "edit_recheck_days": 7,
         "platforms": {
-            "telegram": {"enabled": True, "route": "desktop_json", "api_pull": False,
+            "telegram": {"api_pull": False,
                          # which chats the API pull fetches (telegram_account.SELECTION_MODES): each chat is
                          # switched on or off on the Telegram page; a new chat is pulled under all_except,
                          # left out under only, and left out but asked about under ask (the default)
                          "selection": "ask"},
-            "whatsapp": {"enabled": False},
-            "instagram": {"enabled": False},
         },
     },
     "filters": {
@@ -36,7 +34,7 @@ DEFAULTS: dict[str, Any] = {
         "include_channels": False,
         "include_bots": False,
         "include_saved_messages": False,
-        "exclude": {"people": [], "chats": []},
+        "exclude": {"chats": []},
         "history_from": None,
     },
     "analysis": {
@@ -68,10 +66,11 @@ DEFAULTS: dict[str, Any] = {
             "claude": "claude-reader",
             "embed": "local-embed",
         },
-        "claude": {"require_preview": "per_job_type", "monthly_token_budget": 2_000_000},
+        # enabled: whether any job may use the Claude API. None (unset) means "yes if any route is claude",
+        # so a config.yaml written before this key keeps working; the settings page stores true or false.
+        "claude": {"enabled": None, "require_preview": "per_job_type", "monthly_token_budget": 2_000_000},
     },
     "anonymiser": {
-        "places_level": "town",
         "dates": "relative",
         "llm_sweep": True,
         "llm_sweep_mcp": False,
@@ -87,29 +86,56 @@ DEFAULTS: dict[str, Any] = {
         "push_after_import": True,
         "min_messages_for_series": 20,
     },
-    "mcp": {"enabled": True, "text_tools": False, "rate_limit_per_minute": 60},
+    "mcp": {"enabled": True, "rate_limit_per_minute": 60},
 }
 
-# Keys the web UI may change (stored in the settings table with source='ui').
+# Keys the web UI may change (stored in the settings table with source='ui'). The settings page
+# (api/settings_page.py) says what each one does.
 UI_KEYS = {
     "me.names",
     "me.telegram_user_id",
     "import.platforms.telegram.api_pull",
     "import.platforms.telegram.selection",
+    "import.schedule",
+    "import.edit_recheck_days",
     "filters.group_size_limit",
     "filters.include_channels",
     "filters.include_bots",
+    "filters.include_saved_messages",
     "filters.history_from",
+    "analysis.tracked_only_llm",
     "analysis.session_gap_hours",
     "analysis.label_window_days",
+    "analysis.label_min_words",
+    "analysis.open_loops_window_days",
+    "analysis.max_session_messages",
+    "analysis.rollup_history_runs",
+    "analysis.claude.enabled",
     "analysis.claude.require_preview",
     "analysis.claude.monthly_token_budget",
     "anonymiser.llm_sweep",
     "anonymiser.llm_sweep_mcp",
-    "mcp.text_tools",
+    "anonymiser.presidio",
+    "anonymiser.dates",
+    "llm.timeout_seconds",
+    "metrics.min_messages_for_series",
 } | {f"analysis.routes.{k}" for k in DEFAULTS["analysis"]["routes"]}
 
 JOB_TYPES_WITH_ROUTE = tuple(DEFAULTS["analysis"]["routes"].keys())
+
+
+def claude_enabled(c: "Config") -> bool:
+    """Whether any job may use the Claude API. Unset means yes only if some job is routed to Claude."""
+    on = c.get("analysis.claude.enabled")
+    if on is None:
+        return any(c.get(f"analysis.routes.{j}") == "claude" for j in JOB_TYPES_WITH_ROUTE)
+    return bool(on)
+
+
+def route(c: "Config", job_type: str) -> str:
+    """Where a job runs: claude only when its route says so and sending to Claude is on."""
+    wanted = c.get(f"analysis.routes.{job_type}") or "local"
+    return "claude" if wanted == "claude" and claude_enabled(c) else "local"
 
 
 def _deep_merge(base: dict, override: dict) -> dict:

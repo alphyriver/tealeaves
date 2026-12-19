@@ -1,0 +1,163 @@
+"""The settings page: six sections in plain words, saved one section at a time, against a real Postgres.
+
+Needs DATABASE_URL (see conftest.py); skipped without it, except the helpers at the top.
+"""
+import os
+import re
+
+import pytest
+
+needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+
+def _client():
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    return TestClient(app)
+
+
+def _text(html: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", html)).strip()
+
+
+def _ui(conn):
+    return dict(conn.execute("SELECT key, value FROM settings WHERE source = 'ui'").fetchall())
+
+
+def test_a_daily_cron_reads_as_a_time():
+    from tealeaves.api.settings_page import daily_time
+    assert daily_time("0 3 * * *") == "03:00" and daily_time("30 23 * * *") == "23:30"
+    assert daily_time("0 3 * * 1") is None and daily_time("*/5 * * * *") is None and daily_time(None) is None
+
+
+def test_sending_to_claude_gates_every_route():
+    from tealeaves import config as cfg
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {}))
+    assert not cfg.claude_enabled(c) and cfg.route(c, "topics") == "local"
+    # A config.yaml from before the switch: a route set to claude still sends.
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"routes": {"topics": "claude"}}}))
+    assert cfg.claude_enabled(c) and cfg.route(c, "topics") == "claude" and cfg.route(c, "open_loops") == "local"
+    # Switched off on the page: the route is kept but nothing goes to Claude.
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"routes": {"topics": "claude"},
+                                                               "claude": {"enabled": False}}}))
+    assert not cfg.claude_enabled(c) and cfg.route(c, "topics") == "local"
+
+
+def test_numbers_take_their_unit_and_commas():
+    from tealeaves.api.settings_page import FIELDS, Invalid, parse
+    f = FIELDS["analysis.label_min_words"]
+    assert parse(f, "2,000 words", 2000) == 2000 and parse(f, " 150 ", 2000) == 150
+    for bad in ["", "many", "-3", "1.5"]:
+        with pytest.raises(Invalid, match="Fewest words for a rating: enter a whole number"):
+            parse(f, bad, 2000)
+
+
+@needs_db
+def test_six_sections_and_the_first_opens_on_a_computer(conn):
+    client = _client()
+    page = client.get("/settings").text
+    nav = page.split('aria-label="Settings sections"')[1].split("</nav>")[0]
+    assert re.findall(r'<span class="name">([^<]+)</span>', nav) == [
+        "You", "Importing", "Schedule", "Analysis", "Privacy and sharing", "Server and models"]
+    assert "Nothing sent to Claude" in nav and "Pulls at 03:00" in nav  # the lines shown on a phone
+    assert 'class="settings wide index"' in page and "Your names" in page
+    page = _text(client.get("/settings/privacy").text)
+    for words in ["Sending to Claude", "Default: no, everything stays on this server", "Asking before a send",
+                  "Changed less often", "Where each job runs", "Checks before sending", "All settings"]:
+        assert words in page
+    assert client.get("/settings/nope", follow_redirects=False).headers["location"] == "/settings"
+
+
+@needs_db
+def test_saving_a_section_touches_only_its_settings(conn):
+    from tealeaves import config as cfg
+    cfg.set_ui_setting(conn, "anonymiser.presidio", True)
+    conn.commit()
+    client = _client()
+    res = client.post("/settings/importing", data={
+        "filters.group_size_limit": "100 members", "filters.include_channels": "on",
+        "filters.history_from": "2021-01-01", "import.edit_recheck_days": "0"}, follow_redirects=False)
+    assert "Saved." in _text(client.get(res.headers["location"]).text)
+    ui = _ui(conn)
+    assert ui["filters.group_size_limit"] == 100 and ui["filters.include_channels"] is True
+    assert ui["filters.history_from"] == "2021-01-01" and ui["import.edit_recheck_days"] == 0
+    assert "filters.include_bots" not in ui  # unticked and already off: nothing to store
+    assert ui["anonymiser.presidio"] is True  # another section's checkbox is left alone
+    assert "edits not rechecked" in client.get("/settings").text
+
+    res = client.post("/settings/importing", data={"filters.group_size_limit": "lots",
+                                                   "filters.include_bots": "on"}, follow_redirects=False)
+    assert "Largest+group+to+analyse%3A+enter+a+whole+number" in res.headers["location"]
+    assert "filters.include_bots" not in _ui(conn)  # nothing stored when any value is wrong
+
+
+@needs_db
+def test_sending_to_claude_no_keeps_routes_but_sends_nothing(conn):
+    from tealeaves import config as cfg
+    client = _client()
+    page = client.get("/settings/privacy").text
+    assert re.search(r'<select name="analysis.routes.topics"[^>]*disabled', page)
+    client.post("/settings/privacy", data={"analysis.claude.enabled": "True",
+                                           "analysis.claude.require_preview": "per_job_type"})
+    page = client.get("/settings/privacy").text
+    assert not re.search(r'<select name="analysis.routes.topics"[^>]*disabled', page)
+    client.post("/settings/privacy", data={"analysis.claude.enabled": "True", "analysis.routes.topics": "claude",
+                                           "analysis.claude.require_preview": "per_job_type"})
+    assert cfg.route(cfg.Config.load(conn), "topics") == "claude"
+    assert "Claude for topics" in client.get("/settings").text
+    client.post("/settings/privacy", data={"analysis.claude.enabled": "False",
+                                           "analysis.claude.require_preview": "per_job_type"})
+    c = cfg.Config.load(conn)
+    assert c.get("analysis.routes.topics") == "claude" and cfg.route(c, "topics") == "local"
+
+
+@needs_db
+def test_never_is_only_kept_from_config_yaml(conn):
+    from tealeaves import config as cfg
+    client = _client()
+    page = client.get("/settings/privacy").text
+    assert 'value="never"' not in page
+    res = client.post("/settings/privacy", data={"analysis.claude.enabled": "False",
+                                                 "analysis.claude.require_preview": "never"}, follow_redirects=False)
+    assert "pick+one+of+the+choices" in res.headers["location"]
+    cfg.set_ui_setting(conn, "analysis.claude.require_preview", "never")
+    conn.commit()
+    page = client.get("/settings/privacy").text
+    assert re.search(r'<option value="never" selected>Send without asking \(set in config.yaml\)</option>', page)
+
+
+@needs_db
+def test_changed_here_says_what_config_yaml_says_and_can_go_back(conn):
+    client = _client()
+    client.post("/settings/importing", data={"filters.group_size_limit": "120"})
+    page = _text(client.get("/settings/importing").text)
+    assert "Changed here. config.yaml says 50 members. Use the config.yaml value" in page
+    res = client.post("/settings/importing/reset/filters.group_size_limit", follow_redirects=False)
+    assert "uses+the+config.yaml+value+again" in res.headers["location"]
+    assert "filters.group_size_limit" not in _ui(conn)
+    assert "Changed here" not in client.get("/settings/importing").text
+    assert client.post("/settings/importing/reset/anonymiser.presidio",
+                       follow_redirects=False).headers["location"] == "/settings"
+
+
+@needs_db
+def test_the_daily_pull_is_a_time(conn):
+    from tealeaves import config as cfg
+    client = _client()
+    client.post("/settings/schedule", data={"import.schedule": "04:30"})
+    assert _ui(conn)["import.schedule"] == "30 4 * * *"
+    assert 'value="04:30"' in client.get("/settings/schedule").text
+    res = client.post("/settings/schedule", data={"import.schedule": "25:00"}, follow_redirects=False)
+    assert "enter+a+time" in res.headers["location"]
+    cfg.set_ui_setting(conn, "import.schedule", "0 3 * * 1")
+    conn.commit()
+    assert "on the schedule 0 3 * * 1" in _text(client.get("/settings/schedule").text)
+    client.post("/settings/schedule", data={"import.schedule": ""})
+    assert _ui(conn)["import.schedule"] == "0 3 * * 1"  # left alone when no time is picked
+
+
+@needs_db
+def test_server_settings_are_listed_with_their_keys(conn):
+    page = _text(_client().get("/settings/server").text)
+    assert "Set on the server" in page and "Time zone for every figure Asia/Singapore timezone" in page
+    assert "Model timeout" in page and "llm.timeout_seconds" in page

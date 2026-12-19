@@ -74,7 +74,7 @@ class Ctx:
         return self._anon
 
     def route(self, job_type: str) -> str:
-        return self.c.get(f"analysis.routes.{job_type}") or "local"
+        return cfg.route(self.c, job_type)
 
     def model_for(self, route: str) -> str:
         return self.llm.claude_alias if route == "claude" else self.llm.local_alias

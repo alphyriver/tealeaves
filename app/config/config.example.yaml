@@ -17,8 +17,7 @@ import:
 filters:
   group_size_limit: 50
   exclude:
-    people: []                  # display names or Telegram ids (user123456) never to analyse
-    chats: []                   # chat titles or ids
+    chats: []                   # chat ids never to import (exclude people on their page instead)
   history_from: null            # e.g. 2020-01-01 to analyse a slice; null = whole history
 
 analysis:
@@ -32,12 +31,12 @@ analysis:
     person_labels: local
     self_profile: local
   claude:
-    require_preview: per_job_type   # always | per_job_type | never
+    enabled: false                  # whether any job may use the Claude API; routes set to claude wait for this
+    require_preview: per_job_type   # always (ask about each) | per_job_type (approve a kind for 30 days) | never (send without asking; not offered on the settings page)
     monthly_token_budget: 2000000
 
 anonymiser:
-  places_level: town
-  dates: relative
+  dates: relative                   # relative ("3 days ago") or exact
   llm_sweep: true
 
 llm:

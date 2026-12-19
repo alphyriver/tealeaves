@@ -155,6 +155,9 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
     done = 0
     total = ImportStats()
     limit = int(c.get("filters.group_size_limit") or 50)
+    # 0 = never look for edits: start after the newest stored message
+    recheck = c.get("import.edit_recheck_days")
+    recheck_days = 7 if recheck is None else max(0, int(recheck))
     page: list[ParsedMessage] = []
     base: ParsedChat | None = None
     restore = _cancel_on_sigterm()
@@ -219,7 +222,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                     """SELECT max(platform_message_id::bigint) FROM messages m JOIN chats ch ON ch.id = m.chat_id
                        WHERE ch.platform = 'telegram' AND ch.platform_chat_id = %s
                          AND m.sent_at < now() - make_interval(days => %s)""",
-                    (pid, int(c.get("import.edit_recheck_days") or 7))).fetchone()
+                    (pid, recheck_days)).fetchone()
                 min_id = int(row[0] or 0)
                 page = []
                 while True:
