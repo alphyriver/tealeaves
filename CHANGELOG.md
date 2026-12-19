@@ -2,6 +2,18 @@
 
 Release notes for each version, newest first. The release pull request adds each entry from the conventional commit messages merged since the last release (see [docs/releasing.md](docs/releasing.md)). Dated notes on the design docs are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
+## [0.3.0](https://github.com/alphyriver/tealeaves/compare/v0.2.0...v0.3.0) (2026-12-19)
+
+
+### New features
+
+* delete a chat from the Chats page ([#17](https://github.com/alphyriver/tealeaves/issues/17)) ([b51f8ef](https://github.com/alphyriver/tealeaves/commit/b51f8ef0180544be0f85d18bcc8af374850508b6))
+
+
+### Fixes
+
+* forget deletes only tealeaves' own metric series ([#15](https://github.com/alphyriver/tealeaves/issues/15)) ([77b177f](https://github.com/alphyriver/tealeaves/commit/77b177ff4b6a47ae68669f434b554b79ddc580c7))
+
 ## [0.2.0](https://github.com/alphyriver/tealeaves/compare/v0.1.1...v0.2.0) (2026-12-18)
 
 
