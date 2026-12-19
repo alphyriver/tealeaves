@@ -183,6 +183,26 @@ def _style_shift(conn, anon, since: date, wanted: set[int] | None) -> dict:
     return out
 
 
+def _evidence_ids(v, out: set[int]) -> None:
+    if isinstance(v, dict):
+        for k, x in v.items():
+            if k == "evidence" and isinstance(x, list):
+                out.update(i for i in x if isinstance(i, int))
+            else:
+                _evidence_ids(x, out)
+    elif isinstance(v, list):
+        for x in v:
+            _evidence_ids(x, out)
+
+
+def _drop_empty(v):
+    if isinstance(v, dict):
+        return {k: _drop_empty(x) for k, x in v.items() if x not in ({}, [], None, "")}
+    if isinstance(v, list):
+        return [_drop_empty(x) for x in v]
+    return v
+
+
 def _labels(conn, kind: str, pid: int) -> dict | None:
     row = conn.execute(
         """SELECT payload, confidence, route, model, prompt_version, created_at FROM findings
@@ -191,9 +211,23 @@ def _labels(conn, kind: str, pid: int) -> dict | None:
     if not row:
         return None
     payload, conf, route, model, version, created = row
-    return {"ratings": payload, "overall_confidence": conf, "made_by": route, "prompt_version": version,
-            "days_since_made": (datetime.now(timezone.utc) - created).days,
-            "note": "Evidence lists session references; ratings describe how this person writes, with confidence 0-1."}
+    ids: set[int] = set()
+    _evidence_ids(payload, ids)
+    now = datetime.now(timezone.utc)
+    sessions = {}
+    for sid, started, summary in conn.execute(
+            """SELECT s.id, s.started_at, f.payload->>'summary' FROM sessions s
+               LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+               WHERE s.id = ANY(%s) ORDER BY s.started_at""", (sorted(ids),)).fetchall():
+        sessions[str(sid)] = {"days_ago": (now - started).days,
+                              "summary": (summary or "not summarised yet")[:400]}
+    return {"ratings": _drop_empty(payload), "overall_confidence": conf, "made_by": route,
+            "prompt_version": version, "days_since_made": (now - created).days,
+            "evidence_sessions": sessions,
+            "note": "Each evidence number is a session; evidence_sessions says when it was and what it was about. "
+                    "Ratings describe how this person writes, with confidence 0-1. Confidence is capped by how "
+                    "many sessions back a rating (one: 0.5, two: 0.7), and a quote is shown only if it was "
+                    "found word for word in their messages."}
 
 
 def _topics(conn, pid: int, n: int = 10) -> list[dict]:

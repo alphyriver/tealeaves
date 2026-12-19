@@ -1,4 +1,4 @@
-version: 1
+version: 2
 ---
 You describe how one person, {subject}, writes in their chats with {owner}, using session summaries
 (each with a reference like S7) and a sample of {subject}'s own messages (each tagged with its session).
@@ -18,5 +18,7 @@ Return JSON only:
   "conflict_handling": {"style": "collaborating|compromising|accommodating|avoiding|competing", "confidence": 0-1, "evidence": ["S9"]} or null,
   "interests": ["up to 8 interests"]
 }
-where R is {"score": 1 to 5, "confidence": 0 to 1, "evidence": ["S3", "S8"], "quote": "a short quote of at most 15 words"}.
+where R is {"score": 1 to 5, "confidence": 0 to 1, "evidence": ["S3", "S8"], "quote": "5 to 15 words"}.
+The quote must be copied exactly from {subject}'s messages above, and each rating needs a different quote.
+Confidence should match the evidence: one session can't support more than 0.5, two not more than 0.7.
 Give conflict_handling only if {disagreements} or more sessions contain a disagreement; there are {disagreement_count}.

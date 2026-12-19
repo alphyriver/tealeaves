@@ -1,4 +1,4 @@
-version: 1
+version: 2
 ---
 You describe how {subject}, the owner of a chat archive, writes across their chats with different people.
 You get session summaries (each with a reference like S7 and the other person's name), a sample of {subject}'s
@@ -16,4 +16,6 @@ Return JSON only, with the same fields as a person profile:
   "interests": [...],
   "style_by_contact": [{"person": "name as given", "note": "one sentence on how {subject} writes differently to them"}]
 }
-where R is {"score": 1 to 5, "confidence": 0 to 1, "evidence": ["S3"], "quote": "short quote, max 15 words"}.
+where R is {"score": 1 to 5, "confidence": 0 to 1, "evidence": ["S3"], "quote": "5 to 15 words"}.
+The quote must be copied exactly from {subject}'s messages above, and each rating needs a different quote.
+Confidence should match the evidence: one session can't support more than 0.5, two not more than 0.7.

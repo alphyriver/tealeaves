@@ -10,6 +10,7 @@ from __future__ import annotations
 import json
 import logging
 import random
+import re
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 from zoneinfo import ZoneInfo
@@ -326,20 +327,50 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
 
 # ---------------------------------------------------------------- labels
 
-def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool) -> tuple[dict, float]:
-    """Drop every rating without valid evidence; map S-refs to session ids."""
+# Confidence a rating can keep, by how many sessions back it. A model's own confidence is often far higher
+# than two or three words of evidence can carry (issue #33).
+CONF_CAP_BY_EVIDENCE = {1: 0.5, 2: 0.7}
+CONF_CAP_MAX = 0.9
+CONF_CAP_BAD_QUOTE = 0.4
+MIN_QUOTE_WORDS = 4
+
+
+def _norm(text: str) -> str:
+    return re.sub(r"\s+", " ", re.sub(r"[^\w\s]", " ", text.lower())).strip()
+
+
+def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool,
+                  sample: str = "") -> tuple[dict, float]:
+    """Drop every rating without valid evidence; map S-refs to session ids; cap confidence by evidence.
+
+    A quote is kept only when it has at least MIN_QUOTE_WORDS words, really appears in the messages the model
+    was given, and no other rating already used it. A rating whose quote fails keeps its score but its
+    confidence drops to CONF_CAP_BAD_QUOTE."""
     confs = []
+    seen_quotes: set[str] = set()
+    haystack = _norm(sample)
 
     def fix_r(r):
         if not isinstance(r, dict):
             return None
-        ev = [ref_map[e] for e in r.get("evidence", []) if e in ref_map]
+        ev = list(dict.fromkeys(ref_map[e] for e in r.get("evidence", []) if e in ref_map))
         if not ev or not isinstance(r.get("score"), (int, float)):
             return None
         score = max(1.0, min(5.0, float(r["score"])))
         conf = max(0.0, min(1.0, float(r.get("confidence", 0.5))))
+        conf = min(conf, CONF_CAP_BY_EVIDENCE.get(len(ev), CONF_CAP_MAX))
+        quote = str(r.get("quote", ""))[:200].strip()
+        q = _norm(quote)
+        ok = len(q.split()) >= MIN_QUOTE_WORDS and q not in seen_quotes and (not haystack or q in haystack)
+        if ok:
+            seen_quotes.add(q)
+        else:
+            quote, conf = "", min(conf, CONF_CAP_BAD_QUOTE)
         confs.append(conf)
-        return {"score": score, "confidence": conf, "evidence": ev, "quote": str(r.get("quote", ""))[:200]}
+        out = {"score": score, "confidence": round(conf, 2), "evidence": ev}
+        if quote:
+            out["quote"] = quote
+        return out
 
     out: dict = {}
     for group in ("big_five", "communication_style"):
@@ -356,7 +387,8 @@ def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool
             if ev:
                 vals.append({"value": v.get("value"), "confidence": min(float(v.get("confidence", 0.3)), 0.5),
                              "evidence": ev, "support": "weak"})
-    out["values"] = vals[:3]
+    if vals:
+        out["values"] = vals[:3]
     hs = res.get("humour_styles")
     if isinstance(hs, dict):
         ev = [ref_map[e] for e in hs.get("evidence", []) if e in ref_map]
@@ -370,7 +402,9 @@ def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool
         if ev:
             out["conflict_handling"] = {"style": ch.get("style"), "confidence": ch.get("confidence"),
                                         "evidence": ev, "support": "weak"}
-    out["interests"] = [str(x) for x in (res.get("interests") or [])][:8]
+    interests = [str(x) for x in (res.get("interests") or [])][:8]
+    if interests:
+        out["interests"] = interests
     if "style_by_contact" in res:
         out["style_by_contact"] = res["style_by_contact"]
     return out, (sum(confs) / len(confs) if confs else 0.0)
@@ -409,11 +443,11 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     disagreements = sum(1 for _r, _s, p in lines if p.get("disagreement"))
     other = _name(ctx, pid)
     body = "Session summaries:\n" + "\n".join(f"{ref}: {p.get('summary', '')}" for ref, _s, p in lines)
-    body += f"\n\nMessages written by {other}:\n" + _sample_messages(
-        ctx, "m.sender_person_id = %s", (pid,), ref_by_session)
+    sample = _sample_messages(ctx, "m.sender_person_id = %s", (pid,), ref_by_session)
+    body += f"\n\nMessages written by {other}:\n" + sample
     res, route, model = ctx.run("person_labels", fill(template, owner=ctx.me_name, subject=other, disagreements=5,
                                                       disagreement_count=disagreements), body, [pid])
-    labels, conf = _clean_labels(res, ref_map, disagreements >= 5)
+    labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
     _store(ctx, kind="label", job_key=_job_key("person_labels", f"person:{pid}", f"{days}d", model, version),
            supersede_prefix=f"person_labels|person:{pid}|",
@@ -445,7 +479,8 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
     disagreements = sum(1 for r in sessions if r[2].get("disagreement"))
     body = "Session summaries:\n" + "\n".join(f"S{i} (with {r[3]}): {r[2].get('summary', '')}"
                                                for i, r in enumerate(sessions, 1))
-    body += f"\n\nMessages written by {ctx.me_name}:\n" + _sample_messages(ctx, "m.is_me", (), ref_by_session, 200)
+    sample = _sample_messages(ctx, "m.is_me", (), ref_by_session, 200)
+    body += f"\n\nMessages written by {ctx.me_name}:\n" + sample
     style = ctx.conn.execute(
         """SELECT p.display_name, r.metric, round(r.value::numeric, 2) FROM metric_rollups r
            JOIN persons p ON p.id = r.person_id
@@ -458,7 +493,7 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
         "SELECT DISTINCT counterpart_person_id FROM chats WHERE counterpart_person_id IS NOT NULL").fetchall()]
     res, route, model = ctx.run("self_profile", fill(template, subject=ctx.me_name), body, [])
     _ = person_ids
-    labels, conf = _clean_labels(res, ref_map, disagreements >= 5)
+    labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
     _store(ctx, kind="self_profile", job_key=_job_key("self_profile", "self", f"{days}d", model, version),
            supersede_prefix="self_profile|self|",
