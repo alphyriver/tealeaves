@@ -2,6 +2,15 @@
 
 Release notes for each version, newest first. The release pull request adds each entry from the conventional commit messages merged since the last release (see [docs/releasing.md](docs/releasing.md)). Dated notes on the design docs are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
+## [0.3.1](https://github.com/alphyriver/tealeaves/compare/v0.3.0...v0.3.1) (2026-12-19)
+
+
+### Fixes
+
+* count only the people you track ([#21](https://github.com/alphyriver/tealeaves/issues/21)) ([06879e1](https://github.com/alphyriver/tealeaves/commit/06879e19c467cceb965c3fa159adda004565a800))
+* finish imports the importer was stopped in the middle of ([#18](https://github.com/alphyriver/tealeaves/issues/18)) ([0145ece](https://github.com/alphyriver/tealeaves/commit/0145ece4f67f2a69316ef3f626f4613922e1e3a5))
+* forget and delete leave nothing identifying and keep it out of imports ([#20](https://github.com/alphyriver/tealeaves/issues/20)) ([7669375](https://github.com/alphyriver/tealeaves/commit/766937507a7d00b9b476b72a6756ca5c987a5429))
+
 ## [0.3.0](https://github.com/alphyriver/tealeaves/compare/v0.2.0...v0.3.0) (2026-12-19)
 
 
