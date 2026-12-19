@@ -232,6 +232,31 @@ def queue_post_import(conn, import_id: int, stats: ImportStats) -> None:
                  priority=10)
 
 
+def recover_interrupted(conn) -> list[dict]:
+    """Close imports a stopped importer left running, and queue their post-import work.
+
+    An import queues post_import (sessions, scores, rollups, summaries) only when it ends, and an import
+    that raises still does. A container restart, an OOM kill or a reboot ends it without either, so the
+    messages it stored are never analysed: the next pull re-reads only the recent past. All imports run
+    in the importer, one at a time, so when it starts any import still marked running was interrupted.
+    """
+    out = []
+    for (iid,) in conn.execute("SELECT id FROM imports WHERE status = 'running' ORDER BY id").fetchall():
+        chat_ids = sorted(r[0] for r in conn.execute(
+            "SELECT DISTINCT chat_id FROM messages WHERE import_id = %s", (iid,)))
+        stored = conn.execute("SELECT count(*) FROM messages WHERE import_id = %s", (iid,)).fetchone()[0]
+        conn.execute(
+            """UPDATE imports SET status = 'failed', finished_at = now(), messages_new = %s,
+                      error = 'interrupted: the importer stopped before this import finished'
+               WHERE id = %s""", (stored, iid))
+        conn.execute("INSERT INTO annotations (at, kind, text) VALUES (now(), 'import', %s)",
+                     (f"interrupted: {stored} new messages kept",))
+        if chat_ids:
+            jobs.enqueue(conn, "post_import", {"import_id": iid, "chat_ids": chat_ids}, priority=10)
+        out.append({"import_id": iid, "messages": stored, "chats": len(chat_ids)})
+    return out
+
+
 def start_import(conn, platform: str, source: str, file_name: str | None, file_hash: str | None) -> int:
     return conn.execute(
         "INSERT INTO imports (platform, source, file_name, file_hash) VALUES (%s, %s, %s, %s) RETURNING id",

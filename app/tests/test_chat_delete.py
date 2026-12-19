@@ -5,7 +5,7 @@ Seeds the case the feature is for: the same contact imported twice, once from an
 user id). Deleting the uploaded copy must take its duplicate person with it, leave the pulled copy alone
 and, with keep_out, keep the chat out of later imports.
 
-Needs DATABASE_URL pointing at an empty pgvector database (CI starts one); skipped without it.
+Needs DATABASE_URL (see conftest.py); skipped without it.
 """
 import os
 from datetime import datetime, timedelta, timezone
@@ -15,19 +15,6 @@ import pytest
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
 T0 = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
-
-
-@pytest.fixture()
-def conn():
-    from tealeaves import db
-    db.migrate()
-    with db.connect() as c:
-        tables = [r[0] for r in c.execute(
-            "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'")]
-        c.execute("TRUNCATE " + ", ".join(tables) + " RESTART IDENTITY CASCADE")
-        c.commit()
-        yield c
-        c.rollback()
 
 
 def _chat(chat_id, title, sender_id, counterpart_id, n=4):

@@ -19,6 +19,7 @@ from croniter import croniter
 from . import config as cfg
 from . import db
 from .importers import export_archive, telegram_desktop, telegram_html
+from .importers.common import recover_interrupted
 
 log = logging.getLogger(__name__)
 
@@ -126,6 +127,10 @@ def pull_requested() -> str | None:
 def main() -> None:
     db.wait_for_db()
     db.migrate()
+    with db.tx() as conn:
+        for r in recover_interrupted(conn):
+            log.warning("import %(import_id)s was interrupted; kept %(messages)s messages in %(chats)s chats "
+                        "and queued their analysis", r)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
     tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
