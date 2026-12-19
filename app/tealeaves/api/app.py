@@ -29,7 +29,7 @@ from .. import config as cfg
 from .. import chats as chat_store
 from .. import people_merge
 from ..privacy import forget as forget_store
-from .. import db, jobs, mood
+from .. import db, jobs, mood, rebuild
 from ..metrics import push
 from ..privacy import outbound
 from ..privacy.anonymiser import TOKEN_RE, Anonymiser
@@ -1142,13 +1142,61 @@ async def save_settings(request: Request, section: str):
                         changes[f.key] = val
         except settings_page.Invalid as e:
             return RedirectResponse(f"/settings/{section}?error={quote_plus(str(e))}", status_code=303)
+        rewrites = [k for k in settings_page.CONFIRM if k in changes]
+        if rewrites and form.get("confirmed") != "1":
+            return _settings_confirm(request, conn, c, sec, form, changes, rewrites)
         for key, val in changes.items():
             cfg.set_ui_setting(conn, key, val)
-        rebuild = bool(changes) and section in REBUILDS_FIGURES
-        if rebuild:
+        rebuild_figures = bool(changes) and section in REBUILDS_FIGURES
+        if rebuild_figures:
             jobs.enqueue(conn, "rollups", {}, priority=30)
-    msg = ("Saved." + (" The figures are being rebuilt." if rebuild else "")) if changes else "Nothing changed."
+        after = cfg.Config.load(conn)
+        notes = []
+        if "analysis.session_gap_hours" in changes:
+            n = rebuild.regroup_all(conn)
+            notes.append(f"{n:,} chats are being grouped into conversations again.")
+        if "analysis.own_model_reads" in changes:
+            n = rebuild.resummarise_all(conn, after)
+            notes.append(f"Summaries in {n:,} chats are being written again.")
+    msg = ("Saved." + (" The figures are being rebuilt." if rebuild_figures else "")
+           + "".join(" " + x for x in notes)) if changes else "Nothing changed."
     return RedirectResponse(f"/settings/{section}?msg={quote_plus(msg)}", status_code=303)
+
+
+def _settings_confirm(request, conn, c, sec, form, changes, rewrites):
+    """Before a change that rewrites summaries: what it does and how long it takes, with the form kept."""
+    secs = rebuild.seconds_per_summary(conn)
+    hours = rebuild.parse_hours(c.get("analysis.llm_hours"))
+    items = []
+    for key in rewrites:
+        f = settings_page.FIELDS[key]
+        if key == "analysis.session_gap_hours":
+            now = conn.execute("SELECT count(*) FROM sessions").fetchone()[0]
+            total, summarised = rebuild.conversations_with_gap(conn, c, float(changes[key]))
+            items.append({"title": f"Conversation gap: {settings_page.words(f, settings_page.current(c, f))} "
+                                   f"to {settings_page.words(f, changes[key])}",
+                          "lines": [f"Conversations now: {now:,}. With the new gap: {total:,}, of which "
+                                    f"{summarised:,} are in chats that get summaries.",
+                                    f"Every conversation that changes gets a new summary: up to {summarised:,}, "
+                                    f"{rebuild.how_long(summarised * secs)} on your own model."],
+                          "seconds": summarised * secs})
+        else:
+            n = rebuild.summaries_now(conn, c)
+            items.append({"title": f"What your own model reads: {settings_page.words(f, changes[key]).lower()}",
+                          "lines": [f"Every summary is written again: {n:,} conversations, "
+                                    f"{rebuild.how_long(n * secs)} on your own model.",
+                                    "Until each one is rewritten, its old summary stays."],
+                          "seconds": n * secs})
+    total = sum(i["seconds"] for i in items)
+    window = None
+    if hours:
+        span = (datetime.combine(date.today(), hours[1]) - datetime.combine(date.today(), hours[0])).seconds
+        nights = max(1, -(-int(total) // max(span, 1)))
+        window = (f"Summaries run only {hours[0]:%H:%M} to {hours[1]:%H:%M}, so this takes about {nights} "
+                  f"night{'s' if nights != 1 else ''}.")
+    fields = [(k, v) for k, v in form.multi_items() if k != "confirmed"]
+    return render(request, "settings_confirm.html", sec=sec, items=items, fields=fields, window=window,
+                  each=round(secs), measured=secs != rebuild.FALLBACK_SECONDS)
 
 
 @app.post("/settings/{section}/reset/{key}")

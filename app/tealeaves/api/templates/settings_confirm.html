@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}Rewrite the summaries?{% endblock %}{% block body %}
+<p class="lede">This change writes summaries again on your own model. Nothing is saved until you confirm.</p>
+{% for i in items %}
+<h2>{{ i.title }}</h2>
+{% for line in i.lines %}<p>{{ line }}</p>{% endfor %}
+{% endfor %}
+{% if window %}<p>{{ window }}</p>{% endif %}
+<p class="key">{% if measured %}Times are estimated from your recent summaries, about {{ each }} seconds each.{% else %}There are too few recent summaries to time, so this assumes about {{ each }} seconds each.{% endif %} The figures and
+everything else keep working while it runs; Status shows the work left.</p>
+<form method="post" action="/settings/{{ sec.id }}">
+{% for k, v in fields %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+<input type="hidden" name="confirmed" value="1">
+<p class="controls"><button class="primary">Save and rewrite the summaries</button>
+<a href="/settings/{{ sec.id }}">Cancel and keep the current settings</a></p>
+</form>
+{% endblock %}

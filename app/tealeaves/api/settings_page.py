@@ -92,12 +92,18 @@ SECTIONS = [
             [Field("import.edit_recheck_days", "choice", "Look for edits",
                    choices=((7, "7 days"), (30, "30 days"), (0, "Never")))]),
     ]),
-    Section("schedule", "Schedule", "When the Telegram pull runs.", [
+    Section("schedule", "Schedule", "When the pull and the worker run.", [
         Row("pull_time", "Daily pull",
-            "When the Telegram pull runs each day, in the time zone below. It runs only while nightly pulls are "
+            "When the Telegram pull runs each day, in this server's time zone. It runs only while nightly pulls are "
             "on for your Telegram account.",
             "Default: 03:00",
             [Field("import.schedule", "time", "Daily pull time")]),
+        Row("llm_hours", "Summaries",
+            "The worker writes summaries, ratings, open loops and topics whenever there's work, or only "
+            "overnight so the GPU stays free in the day. Imports and mood scoring run at any time.",
+            "Default: whenever there's work",
+            [Field("analysis.llm_hours", "choice", "When summaries run",
+                   choices=((None, "Whenever there's work"), ("01:00-07:00", "Only 01:00 to 07:00")))]),
     ]),
     Section("analysis", "Analysis", "What the worker writes and how far back it looks.", [
         Row("who", "Who gets summaries",
@@ -115,8 +121,8 @@ SECTIONS = [
             "Default: 3 hours",
             [Field("analysis.session_gap_hours", "int", "Conversation gap", "hours", low=1, high=72)],
             less=True, keys="analysis.session_gap_hours",
-            note="A new gap applies to messages imported from then on. Conversations already built keep the "
-                 "gap they were built with."),
+            note="Changing it groups every chat into conversations again, and the ones that change get new "
+                 "summaries. Before anything changes, the next step says how long that takes."),
         Row("windows", "How far back the model looks",
             "Ratings read this many days of conversations and need at least this many words; open loops look "
             "back their own window.",
@@ -152,6 +158,14 @@ SECTIONS = [
             [Field("analysis.claude.require_preview", "choice", "Asking before a send",
                    choices=(("per_job_type", "Let me approve a kind for 30 days"),
                             ("always", "Ask about every request")))]),
+        Row("own_reads", "What your own model reads",
+            "Anything that leaves this server, connected apps included, always uses stand-ins such as "
+            "Person_001. Your own model reads real names unless you switch it to stand-ins too.",
+            "Default: real names",
+            [Field("analysis.own_model_reads", "choice", "What your own model reads",
+                   choices=(("names", "Real names"), ("stand_ins", "Stand-ins")))],
+            note="Switching writes every summary again. Before anything changes, the next step says how long "
+                 "that takes."),
         Row("routes", "Where each job runs",
             "Your own model or Claude, job by job. Claude is used only while Sending to Claude is Yes.",
             "Default: your own model for every job",
@@ -195,6 +209,7 @@ SECTIONS = [
 ]
 
 BY_ID = {s.id: s for s in SECTIONS}
+CONFIRM = ("analysis.session_gap_hours", "analysis.own_model_reads")  # changes that rewrite summaries
 FIELDS = {f.key: f for s in SECTIONS for r in s.rows for f in r.fields}
 
 
@@ -305,16 +320,20 @@ def summary(section: Section, c: cfg.Config, approved: int) -> str:
                 + ("edits not rechecked" if days == 0 else f"edits rechecked for {days if days is not None else 7} days"))
     if section.id == "schedule":
         t = daily_time(c.get("import.schedule"))
-        return f"Pulls at {t}" if t else f"Pulls on the schedule {c.get('import.schedule')}"
+        hours = c.get("analysis.llm_hours")
+        return (f"Pulls at {t}" if t else f"Pulls on the schedule {c.get('import.schedule')}") + \
+            ("; summaries only " + hours.replace("-", " to ") if hours else "; summaries whenever there's work")
     if section.id == "analysis":
         who = "tracked people" if c.get("analysis.tracked_only_llm", True) else "everyone"
         return f"Summaries for {who}; life events off until the check"
     if section.id == "privacy":
+        reads = "; your own model reads " + ("stand-ins" if c.get("analysis.own_model_reads") == "stand_ins"
+                                             else "real names")
         if not cfg.claude_enabled(c):
-            return "Nothing sent to Claude"
+            return "Nothing sent to Claude" + reads
         jobs = [w for j, w in ROUTE_ROWS if cfg.route(c, j) == "claude"]
         return ("Claude for " + ", ".join(w.lower() for w in jobs) if jobs else "Claude on, but no job set to it") + \
-            f"; {approved} kind{'s' if approved != 1 else ''} approved"
+            f"; {approved} kind{'s' if approved != 1 else ''} approved" + reads
     if section.id == "server":
         return f"{c.get('timezone')} time; {c.get('analysis.models.local')} through {c.get('llm.base_url')}"
     return ""

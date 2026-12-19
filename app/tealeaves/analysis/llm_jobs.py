@@ -25,6 +25,8 @@ from .sessions import session_messages
 
 log = logging.getLogger(__name__)
 
+STAND_INS_MARK = "+stand-ins"  # appended to the local model's name on findings written from stand-ins
+
 R_SCHEMA = {"type": "object", "properties": {"score": {"type": "number"}, "confidence": {"type": "number"},
                                              "evidence": {"type": "array", "items": {"type": "string"}}},
             "required": ["score"]}
@@ -76,8 +78,16 @@ class Ctx:
     def route(self, job_type: str) -> str:
         return cfg.route(self.c, job_type)
 
+    @property
+    def stand_ins(self) -> bool:
+        """Your own model reads stand-ins too (analysis.own_model_reads)."""
+        return self.c.get("analysis.own_model_reads") == "stand_ins"
+
     def model_for(self, route: str) -> str:
-        return self.llm.claude_alias if route == "claude" else self.llm.local_alias
+        """The model a finding records. Local runs on stand-ins are marked, so switching reruns every summary."""
+        if route == "claude":
+            return self.llm.claude_alias
+        return self.llm.local_alias + (STAND_INS_MARK if self.stand_ins else "")
 
     def run(self, job_type: str, system: str, user: str, person_ids: list[int]) -> tuple[dict, str, str]:
         """Run one LLM call on the configured route. Returns (result, route, model)."""
@@ -91,9 +101,16 @@ class Ctx:
                                           person_ids)
             res = _map_strings(res, self.anon.detokenise)
             return res, route, self.llm.claude_alias
+        if self.stand_ins:
+            # Same replacements as for Claude, but nothing leaves, so there is no preview, log or extra check.
+            clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
+                                           sweep=False)
+            system, user = clean.payload["system"], clean.payload["user"]
         res = self.llm.complete_json(job_type, [{"role": "system", "content": system},
                                                 {"role": "user", "content": user}], schema, route="local")
-        return res, route, self.llm.local_alias
+        if self.stand_ins:
+            res = _map_strings(res, self.anon.detokenise)
+        return res, route, self.model_for(route)
 
 
 def _map_strings(v, fn):

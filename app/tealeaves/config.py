@@ -45,6 +45,8 @@ DEFAULTS: dict[str, Any] = {
         "open_loops_window_days": 90,
         "max_session_messages": 200,
         "rollup_history_runs": 20,   # rollups runs kept in metric_rollups_history (pinned runs always kept); 0 = off
+        "llm_hours": None,           # e.g. "01:00-07:00": model jobs wait outside these hours; None = any time
+        "own_model_reads": "names",  # names or stand_ins: what your own model reads (anything sent out: stand-ins)
         "embeddings": True,
         "classifier": {
             "backend": "transformers",  # transformers or lexicon (no-GPU fallback, for tests)
@@ -110,6 +112,8 @@ UI_KEYS = {
     "analysis.open_loops_window_days",
     "analysis.max_session_messages",
     "analysis.rollup_history_runs",
+    "analysis.llm_hours",
+    "analysis.own_model_reads",
     "analysis.claude.enabled",
     "analysis.claude.require_preview",
     "analysis.claude.monthly_token_budget",

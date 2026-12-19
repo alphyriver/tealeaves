@@ -14,7 +14,7 @@ import time
 import traceback
 
 from . import config as cfg
-from . import db, jobs, runs
+from . import db, jobs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM
 from .metrics import push
@@ -146,7 +146,8 @@ def loop(queue: str, stop: threading.Event, once: bool = False) -> int:
     while not stop.is_set():
         c = cfg.Config.load(conn)
         conn.commit()
-        row = jobs.claim(conn, queue)
+        leave = () if rebuild.in_llm_hours(c) else tuple(jobs.MODEL_TYPES)
+        row = jobs.claim(conn, queue, leave)
         if not row:
             if once:
                 break

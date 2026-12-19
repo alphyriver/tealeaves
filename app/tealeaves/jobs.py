@@ -42,14 +42,20 @@ def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
     return row[0] if row else None
 
 
-def claim(conn, queue: str):
+# Jobs that run a language model. Outside analysis.llm_hours they wait; classification still runs.
+MODEL_TYPES = GPU_TYPES - {"classify"}
+
+
+def claim(conn, queue: str, leave: tuple[str, ...] = ()):
+    """The next pending job on a queue, marked running. Job types in leave stay pending."""
     row = conn.execute(
         """UPDATE jobs SET status = 'running', attempts = attempts + 1, started_at = now()
            WHERE id = (
                SELECT id FROM jobs WHERE queue = %s AND status = 'pending' AND run_after <= now()
+                 AND NOT (type = ANY(%s))
                ORDER BY priority, id FOR UPDATE SKIP LOCKED LIMIT 1)
            RETURNING id, type, scope, attempts""",
-        (queue,),
+        (queue, list(leave)),
     ).fetchone()
     conn.commit()
     return row
