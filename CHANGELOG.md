@@ -2,6 +2,13 @@
 
 Release notes for each version, newest first. The release pull request adds each entry from the conventional commit messages merged since the last release (see [docs/releasing.md](docs/releasing.md)). Dated notes on the design docs are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
+## [0.4.1](https://github.com/alphyriver/tealeaves/compare/v0.4.0...v0.4.1) (2026-12-19)
+
+
+### Fixes
+
+* serve each release's stylesheet fresh and match the canvas layout ([#24](https://github.com/alphyriver/tealeaves/issues/24)) ([f59497e](https://github.com/alphyriver/tealeaves/commit/f59497e7bee45ad0b5aa1d42a5f4b46e22ed4cc3))
+
 ## [0.4.0](https://github.com/alphyriver/tealeaves/compare/v0.3.1...v0.4.0) (2026-12-19)
 
 

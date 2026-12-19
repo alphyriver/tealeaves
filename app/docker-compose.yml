@@ -9,7 +9,7 @@
 
 x-app: &app
   build: { context: ., target: base, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-  image: ${TEALEAVES_IMAGE:-tealeaves}:${TEALEAVES_TAG:-0.4.0}  # x-release-please-version
+  image: ${TEALEAVES_IMAGE:-tealeaves}:${TEALEAVES_TAG:-0.4.1}  # x-release-please-version
   restart: unless-stopped
   group_add: ["10001"]
   environment: &appenv
@@ -48,7 +48,7 @@ services:
   worker:
     <<: *app
     build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.4.0}  # x-release-please-version
+    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.4.1}  # x-release-please-version
     command: ["python", "-m", "tealeaves", "worker"]
     # GPU through the NVIDIA runtime, not deploy.resources.reservations.devices (see ollama below for why).
     runtime: nvidia
