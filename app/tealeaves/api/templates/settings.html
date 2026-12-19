@@ -10,7 +10,6 @@
 {% else %}<input name="{{k}}" value="{{'' if v is none else v}}">{% endif %}</td><td class="muted">{{sources.get(k, 'default')}}</td></tr>{% endfor %}</table>
 <p><button>Save settings</button></p></form>
 <h3>Claude</h3><p>Tokens sent to Claude this month: {{used}}.</p>
-<p>Job types you approved once (payloads of these types go without a preview while require_preview is per_job_type):</p>
-<ul>{% for t in approved %}<li>{{t}} <form class="inline" method="post" action="/settings/revoke/{{t}}"><button>Revoke</button></form></li>{% else %}<li class="muted">None.</li>{% endfor %}</ul>
+<p>Kinds of request approved as a whole go without a preview for 30 days, then ask again. <a href="/privacy#approved">See or stop approvals in force</a> ({{ approved|length }}).</p>
 <p class="muted">Every route defaults to local. A job only goes to Claude when you set its route to claude here, and even then only the pseudonymised text goes.</p>
 {% endblock %}

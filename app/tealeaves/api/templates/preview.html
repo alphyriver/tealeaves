@@ -1,6 +1,0 @@
-{% extends "base.html" %}{% block title %}Anonymiser preview{% endblock %}{% block body %}
-<p class="lede">Paste any text to see exactly what the anonymiser would send. Nothing is sent anywhere. Names it finds get a pseudonym, kept encrypted on this server like any other.</p>
-<form method="get"><textarea name="text" rows="6" style="width:100%">{{text}}</textarea><button>Anonymise</button></form>
-{% if result is not none %}<h2>Would be sent</h2><pre>{{ result|highlight }}</pre>
-<table><tr><th>Kind</th><th>Token</th><th>How found</th></tr>{% for r in reps %}<tr><td>{{r.kind}}</td><td>{{r.token}}</td><td>{{r.source}}</td></tr>{% endfor %}</table>{% endif %}
-{% endblock %}

@@ -1,0 +1,83 @@
+{% extends "base.html" %}{% block title %}Privacy{% endblock %}{% block body %}
+{% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
+{% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+<p class="lede">Everything is read on this server by your own model, which sees real names. Nothing leaves it unless
+you approve it, and anything that does leave, calls from connected apps included, goes out with names, numbers and
+places replaced. This page shows what's waiting, what has left, and what it looks like.</p>
+
+<h2 id="waiting">Waiting for your OK</h2>
+{% if waiting %}
+<p class="key">{{ waiting|length }} request{{ 's' if waiting|length != 1 }}. Approving sends exactly what the preview shows, once.</p>
+<ol class="register asks">
+{% for w in waiting %}<li>
+<span class="who">{{ w.title }}</span>
+<span class="about">Asked {{ w.asked.strftime('%-d %b %H:%M') }}. Would send {{ w.what }}, about {{ "{:,}".format(w.words) }} words, to the Claude API. Names, numbers and places replaced: {{ w.replacements }}.</span>
+<details class="peek"><summary>Preview what would be sent</summary><pre>{{ (w.body|pretty)|highlight }}</pre></details>
+<form class="controls" method="post" action="/privacy/waiting/{{ w.id }}">
+<button class="primary" name="action" value="approve">Approve</button>
+{% if mode == 'per_job_type' %}<button name="action" value="approve_type">Approve this kind for 30 days</button>{% endif %}
+<button name="action" value="reject">Decline</button>
+</form>
+</li>{% endfor %}
+</ol>
+{% else %}
+<p class="key">Nothing is waiting.{% if mode == 'never' %} Previews are switched off in Settings, so requests to the Claude API go without asking.{% else %} When a job routed to the Claude API has something to send, it waits here with a preview until you approve it.{% endif %}</p>
+{% endif %}
+
+<h2 id="approved">Approved for 30 days</h2>
+{% if approved %}
+<p class="key">These kinds of request go without asking until the date shown. Stop one and it asks you again from the next request.</p>
+<table class="register privacy-table">
+<tr><th>Kind</th><th>Approved</th><th><span class="visually-hidden">Stop</span></th></tr>
+{% for a in approved %}<tr><td class="name">{{ a.title }}</td><td>Approved on {{ a.since.strftime('%-d %b') }}. Asks again from {{ a.until.strftime('%-d %b') }}.</td>
+<td class="acts"><form class="inline" method="post" action="/privacy/approved/{{ a.kind }}/stop"><button>Stop</button></form></td></tr>{% endfor %}
+</table>
+{% else %}
+<p class="key">None.{% if mode == 'per_job_type' %} "Approve this kind for 30 days" on a waiting request lets that kind go without asking for 30 days.{% elif mode == 'always' %} Settings ask for a preview of every request, so nothing is approved by kind.{% endif %}</p>
+{% endif %}
+
+<h2 id="sent">What has left this server</h2>
+{% if sent %}
+<p class="key">Every send, newest first, including calls from apps connected over MCP. Only a description, the size and a
+fingerprint of each send are kept, never the text.</p>
+<table class="register privacy-table">
+<tr><th>When</th><th class="wide">To</th><th>What</th><th class="size">Size</th></tr>
+{% for r in sent %}<tr><td>{{ r.when }}<span class="narrow"><br><span class="muted">{{ r.to }}</span></span></td><td class="wide">{{ r.to }}</td><td>{{ r.what }}</td><td class="size">{{ r.size }}</td></tr>{% endfor %}
+</table>
+{% if sent_total > sent|length %}<p><a href="/privacy/sent">See all {{ "{:,}".format(sent_total) }} sends</a></p>{% endif %}
+{% else %}
+<p class="key">Nothing has left this server. Sends to the Claude API and calls from connected apps are listed here as they happen.</p>
+{% endif %}
+
+<h2 id="sees">What an outside model sees</h2>
+{% if sample %}
+<p class="key">{% if text %}Your text{% else %}A message from your own chats{% endif %}, before and after names, numbers and places are replaced. The same person always gets the same stand-in. Nothing on this page is sent anywhere.</p>
+<dl class="sample">
+<dt>Stored here</dt><dd>{{ sample.stored }}</dd>
+<dt>Sent out</dt><dd>{{ sample.sent|highlight }}</dd>
+</dl>
+<p class="key">Names, numbers and places replaced: {{ sample.replaced }}.{% if not text %} <a href="/privacy#sees">Another sample</a>{% endif %}</p>
+{% else %}
+<p class="key">Once you have messages here, a sample from your own chats shows before and after the anonymiser. Or try your own text.</p>
+{% endif %}
+<form method="get" action="/privacy#sees" class="stack">
+<label for="try-text">Try your own text</label>
+<textarea id="try-text" name="text" rows="3">{{ text }}</textarea>
+<div><button>Show what would be sent</button>{% if text %} <a href="/privacy#sees">Back to samples from your chats</a>{% endif %}</div>
+</form>
+
+<h2 id="kept">Kept out entirely</h2>
+{% if kept %}
+<p class="key">People you excluded or forgot. Excluded people are never analysed or sent anywhere; forgetting also
+deleted their messages and keeps them from coming back.</p>
+<table class="register privacy-table">
+<tr><th>Who</th><th>State</th><th><span class="visually-hidden">Include again</span></th></tr>
+{% for k in kept %}<tr><td class="name">{% if k.forgotten %}A forgotten person{% else %}<a href="/people/{{ k.id }}">{{ k.name }}</a>{% endif %}</td>
+<td>{% if k.forgotten %}Forgotten on {{ k.forgotten.strftime('%-d %b %Y') }}{% else %}Excluded from profiles{% endif %}</td>
+<td class="acts">{% if not k.forgotten %}<form class="inline" method="post" action="/privacy/people/{{ k.id }}/include"><button>Include again</button></form>{% endif %}</td></tr>{% endfor %}
+</table>
+{% if kept_total > kept|length %}<p><a href="/people?who=excluded#everyone">See all {{ kept_total }} excluded people</a></p>{% endif %}
+{% else %}
+<p class="key">Nobody. Exclude someone from their page or from People to keep them out of profiles and anything sent out.</p>
+{% endif %}
+{% endblock %}

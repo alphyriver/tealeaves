@@ -7,6 +7,7 @@ outbound_log row, and only then hands the LLM client the gate it needs to call t
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 
@@ -26,18 +27,74 @@ class OverBudget(Exception):
     """The monthly Claude token budget would be exceeded."""
 
 
+APPROVAL_DAYS = 30  # approving a whole kind of request lasts this long, then it asks again
+
+# What each kind of request is called on the Privacy page.
+PURPOSES = {
+    "session_summary": "Conversation summary", "open_loops": "Open loops", "topics": "Topics",
+    "person_labels": "How someone comes across", "self_profile": "Your own profile", "ask": "A question you asked",
+    "preview": "Anonymiser preview",
+}
+
+
+def purpose_label(purpose: str | None) -> str:
+    purpose = purpose or ""
+    if purpose.startswith("mcp:"):
+        return "MCP " + purpose[4:].replace("_", " ")
+    return PURPOSES.get(purpose, purpose.replace("_", " ").capitalize() or "Request")
+
+
+def counts(payload) -> str:
+    """What a payload holds, as counts of its parts: "42 messages, 3 summaries"."""
+    parts = []
+    if isinstance(payload, dict):
+        for key, value in payload.items():
+            if isinstance(value, (list, dict)) and value:
+                parts.append(f"{len(value):,} {key.replace('_', ' ')}")
+    elif isinstance(payload, list):
+        parts.append(f"{len(payload):,} item{'s' if len(payload) != 1 else ''}")
+    return ", ".join(parts[:4])
+
+
+def describe(purpose: str | None, payload) -> str:
+    """A short description of a send in structure and counts only, never names or text:
+    "Conversation summary: 42 messages"."""
+    held = counts(payload)
+    return purpose_label(purpose) + (": " + held if held else "")
+
+
+def approvals(conn) -> dict[str, datetime]:
+    """The kinds of request approved as a whole and still in force: {kind: when it was approved}."""
+    raw = cfg.get_state(conn, "claude_approved_job_types", {}) or {}
+    if isinstance(raw, list):  # from before approvals expired: their 30 days start now
+        raw = {t: datetime.now(timezone.utc).isoformat() for t in raw}
+    since = datetime.now(timezone.utc) - timedelta(days=APPROVAL_DAYS)
+    out = {}
+    for kind, at in raw.items():
+        try:
+            when = datetime.fromisoformat(at)
+        except (TypeError, ValueError):
+            continue
+        if when.tzinfo is None:
+            when = when.replace(tzinfo=timezone.utc)
+        if when > since:
+            out[kind] = when
+    return out
+
+
 def approved_types(conn) -> list[str]:
-    return cfg.get_state(conn, "claude_approved_job_types", []) or []
+    return sorted(approvals(conn))
 
 
 def approve_type(conn, job_type: str) -> None:
-    types = set(approved_types(conn))
-    types.add(job_type)
-    cfg.set_state(conn, "claude_approved_job_types", sorted(types))
+    kinds = {k: v.isoformat() for k, v in approvals(conn).items()}
+    kinds[job_type] = datetime.now(timezone.utc).isoformat()
+    cfg.set_state(conn, "claude_approved_job_types", kinds)
 
 
 def revoke_type(conn, job_type: str) -> None:
-    cfg.set_state(conn, "claude_approved_job_types", sorted(set(approved_types(conn)) - {job_type}))
+    cfg.set_state(conn, "claude_approved_job_types",
+                  {k: v.isoformat() for k, v in approvals(conn).items() if k != job_type})
 
 
 def month_tokens(conn) -> int:
@@ -50,9 +107,10 @@ def month_tokens(conn) -> int:
 def _log(conn, destination: str, clean: CleanPayload, job_id, approved_by, preview_shown, tokens=None):
     conn.execute(
         """INSERT INTO outbound_log (destination, purpose, job_id, payload_hash, token_count, replacements,
-                                     approved_by, preview_shown) VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+                                     approved_by, preview_shown, what, size_bytes)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
         (destination, clean.purpose, job_id, clean.hash(), tokens, len(clean.replacements), approved_by,
-         preview_shown),
+         preview_shown, describe(clean.purpose, clean.payload), len(clean.json().encode())),
     )
 
 

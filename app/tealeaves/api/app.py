@@ -1138,32 +1138,116 @@ async def save_settings(request: Request):
 def revoke(job_type: str):
     with db.tx() as conn:
         outbound.revoke_type(conn, job_type)
-    return RedirectResponse("/settings", status_code=303)
+    return RedirectResponse("/privacy#approved", status_code=303)
 
 
-# ---------------------------------------------------------------- approvals
+# ---------------------------------------------------------------- privacy
 
-@app.get("/approvals", response_class=HTMLResponse)
-def approvals(request: Request):
-    with db.tx() as conn:
-        rows = conn.execute(
-            """SELECT id, job_id, job_type, destination, payload, replacements, created_at FROM outbound_pending
-               WHERE status = 'pending' ORDER BY id""").fetchall()
-    return render(request, "approvals.html", rows=rows)
+PRIVACY_FIRST_ROWS = 8
+SENT_PAGE = 50
 
 
-@app.post("/approvals/{pid}")
-def decide(pid: int, action: str = Form(...)):
-    with db.tx() as conn:
-        row = conn.execute("SELECT job_id, job_type FROM outbound_pending WHERE id = %s", (pid,)).fetchone()
+def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
+    rows = conn.execute(
+        """SELECT at, destination, purpose, what, size_bytes, token_count, approved_by FROM outbound_log
+           ORDER BY at DESC, id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
+    now = datetime.now(tz)
+    out = []
+    for at, dest, purpose, what, size, tokens, approved_by in rows:
+        local = at.astimezone(tz)
+        day = ("Today" if local.date() == now.date() else "Yesterday" if (now.date() - local.date()).days == 1
+               else f"{local:%-d %b}" if local.year == now.year else f"{local:%-d %b %Y}")
+        size = size if size is not None else (tokens or 0) * 4
+        out.append({"when": f"{day}, {local:%H:%M}",
+                    "to": "Claude API" if dest == "claude" else "An app connected over MCP",
+                    "what": (what or outbound.purpose_label(purpose))
+                            + {"preview": ", approved by you", "job_type_approval": ", approved for 30 days"}.get(approved_by or "", ""),
+                    "size": f"{max(1, round(size / 1024)):,} KB" if size >= 512 else f"{size:,} bytes"})
+    return out
+
+
+def _waiting(conn, tz) -> list[dict]:
+    rows = conn.execute(
+        """SELECT id, job_type, payload, replacements, created_at FROM outbound_pending
+           WHERE status = 'pending' ORDER BY id""").fetchall()
+    approved = outbound.approvals(conn)
+    out = []
+    for pid, job_type, payload, reps, created in rows:
+        body = payload.get("body", payload) if isinstance(payload, dict) else payload
+        text = json.dumps(body, ensure_ascii=False, default=str)
+        out.append({"id": pid, "kind": job_type, "title": outbound.purpose_label(job_type),
+                    "what": outbound.counts(body) or "one request", "words": len(re.findall(r"\w+", text)),
+                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body,
+                    "kind_approved": job_type in approved})
+    return out
+
+
+def _sample(conn, c, text: str):
+    """(stored, sent out) for the anonymiser section: your own text, or a message picked from your chats."""
+    if not text:
+        row = conn.execute(
+            """SELECT m.body FROM messages m JOIN chats ch ON ch.id = m.chat_id
+               LEFT JOIN persons p ON p.id = m.sender_person_id
+               WHERE NOT ch.excluded AND ch.deleted_at IS NULL AND coalesce(NOT p.excluded, true)
+                 AND m.media_type IS NULL AND length(m.body) BETWEEN 40 AND 280
+               ORDER BY random() LIMIT 1""").fetchone()
         if not row:
-            return RedirectResponse("/approvals", status_code=303)
+            return None
+        text = row[0]
+    clean = Anonymiser(conn, c).pseudonymise(text, purpose="preview", sweep=False)
+    return {"stored": text, "sent": clean.payload, "replaced": len(clean.replacements)}
+
+
+@app.get("/privacy", response_class=HTMLResponse)
+def privacy(request: Request, text: str = ""):
+    """What's waiting for your OK, what has left this server, and what an outside model sees."""
+    text = text.strip()[:2000]
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+        waiting = _waiting(conn, tz)
+        approved = [{"kind": k, "title": outbound.purpose_label(k), "since": v.astimezone(tz),
+                     "until": (v + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz)}
+                    for k, v in sorted(outbound.approvals(conn).items(), key=lambda kv: kv[1])]
+        sent_total = conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0]
+        sent = _sent_rows(conn, tz, PRIVACY_FIRST_ROWS)
+        sample = _sample(conn, c, text)
+        kept = conn.execute(
+            """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
+               ORDER BY forgotten_at DESC NULLS LAST, display_name""").fetchall()
+    kept_rows = [{"id": k[0], "name": k[1], "forgotten": k[2].astimezone(tz) if k[2] else None} for k in kept]
+    return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
+                  sample=sample, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
+                  mode=c.get("analysis.claude.require_preview") or "per_job_type")
+
+
+@app.get("/privacy/sent", response_class=HTMLResponse)
+def privacy_sent(request: Request, page: int = 1):
+    """Every send, newest first, 50 to a page."""
+    with db.tx() as conn:
+        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        total = conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0]
+        pages = max(1, -(-total // SENT_PAGE))
+        page = min(max(page, 1), pages)
+        rows = _sent_rows(conn, tz, SENT_PAGE, (page - 1) * SENT_PAGE)
+    return render(request, "privacy_sent.html", sent=rows, total=total, page=page, pages=pages,
+                  first=(page - 1) * SENT_PAGE + 1, last=(page - 1) * SENT_PAGE + len(rows))
+
+
+def _decide(pid: int, action: str) -> str:
+    """Approve, approve the kind for 30 days, or decline one waiting request. Returns what to say."""
+    with db.tx() as conn:
+        row = conn.execute("SELECT job_id, job_type FROM outbound_pending WHERE id = %s AND status = 'pending'",
+                           (pid,)).fetchone()
+        if not row:
+            return "That request was already decided."
         job_id, job_type = row
+        label = outbound.purpose_label(job_type)
         if action in ("approve", "approve_type"):
             conn.execute("UPDATE outbound_pending SET status = 'approved', decided_at = now() WHERE id = %s", (pid,))
             if action == "approve_type":
                 outbound.approve_type(conn, job_type)
-                # the other payloads of this type that were waiting go too
+                # the other requests of this kind that were waiting go too
                 held = [r[0] for r in conn.execute(
                     """UPDATE outbound_pending SET status = 'approved_by_type', decided_at = now()
                        WHERE job_type = %s AND status = 'pending' RETURNING job_id""", (job_type,))]
@@ -1171,23 +1255,63 @@ def decide(pid: int, action: str = Form(...)):
                     conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
                                     WHERE id = ANY(%s) AND status = 'awaiting_approval'""", (held,))
             conn.execute("UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0 WHERE id = %s", (job_id,))
-        elif action == "reject":
-            conn.execute("UPDATE outbound_pending SET status = 'rejected', decided_at = now() WHERE id = %s", (pid,))
-            conn.execute("UPDATE jobs SET status = 'failed', last_error = 'payload rejected by you' WHERE id = %s",
-                         (job_id,))
-    return RedirectResponse("/approvals", status_code=303)
+            return (f"Approved. {label} requests go without asking for {outbound.APPROVAL_DAYS} days."
+                    if action == "approve_type" else "Approved. It goes out once, exactly as previewed.")
+        conn.execute("UPDATE outbound_pending SET status = 'rejected', decided_at = now() WHERE id = %s", (pid,))
+        conn.execute("UPDATE jobs SET status = 'failed', last_error = 'payload rejected by you' WHERE id = %s",
+                     (job_id,))
+        return "Declined. Nothing was sent."
 
 
-# ---------------------------------------------------------------- outbound log and annotations
+@app.post("/privacy/waiting/{pid}")
+def privacy_decide(pid: int, action: str = Form(...)):
+    if action not in ("approve", "approve_type", "reject"):
+        return RedirectResponse("/privacy#waiting", status_code=303)
+    return RedirectResponse("/privacy?msg=" + quote_plus(_decide(pid, action)) + "#waiting", status_code=303)
 
-@app.get("/outbound", response_class=HTMLResponse)
-def outbound_log(request: Request):
+
+@app.post("/privacy/approved/{job_type}/stop")
+def privacy_stop(job_type: str):
     with db.tx() as conn:
-        rows = conn.execute(
-            """SELECT at, destination, purpose, job_id, payload_hash, token_count, replacements, approved_by,
-                      preview_shown FROM outbound_log ORDER BY id DESC LIMIT 200""").fetchall()
-    return render(request, "outbound.html", rows=rows)
+        outbound.revoke_type(conn, job_type)
+    return RedirectResponse("/privacy?msg=" + quote_plus(
+        f"Stopped. {outbound.purpose_label(job_type)} requests ask you again from the next one.") + "#approved",
+        status_code=303)
 
+
+@app.post("/privacy/people/{pid}/include")
+def privacy_include(pid: int):
+    with db.tx() as conn:
+        row = conn.execute("""UPDATE persons SET excluded = false WHERE id = %s AND forgotten_at IS NULL
+                              RETURNING display_name""", (pid,)).fetchone()
+        if row:
+            jobs.enqueue(conn, "rollups", {}, priority=30)
+    msg = f"{row[0]} is included again." if row else "That person can't be included again."
+    return RedirectResponse("/privacy?msg=" + quote_plus(msg) + "#kept", status_code=303)
+
+
+# The pages Privacy replaced, kept as addresses so old links and bookmarks still land somewhere.
+@app.get("/approvals")
+def approvals_moved():
+    return RedirectResponse("/privacy#waiting", status_code=303)
+
+
+@app.post("/approvals/{pid}")
+def decide(pid: int, action: str = Form(...)):
+    return privacy_decide(pid, action)
+
+
+@app.get("/outbound")
+def outbound_moved():
+    return RedirectResponse("/privacy/sent", status_code=303)
+
+
+@app.get("/preview")
+def preview_moved(text: str = ""):
+    return RedirectResponse("/privacy" + ("?text=" + quote_plus(text) if text else "") + "#sees", status_code=303)
+
+
+# ---------------------------------------------------------------- life events
 
 @app.get("/annotations", response_class=HTMLResponse)
 def annotations(request: Request):
@@ -1212,18 +1336,6 @@ def delete_annotation(aid: int):
     with db.tx() as conn:
         conn.execute("DELETE FROM annotations WHERE id = %s AND kind = 'life_event'", (aid,))
     return RedirectResponse("/annotations", status_code=303)
-
-
-@app.get("/preview", response_class=HTMLResponse)
-def preview(request: Request, text: str = ""):
-    """Try the anonymiser on any text: shows what would be sent, with replacements highlighted."""
-    result, reps = None, []
-    if text:
-        with db.tx() as conn:
-            c = cfg.Config.load(conn)
-            clean = Anonymiser(conn, c).pseudonymise(text, purpose="preview", sweep=False)
-            result, reps = clean.payload, clean.replacements
-    return render(request, "preview.html", text=text, result=result, reps=reps)
 
 
 def main() -> None:

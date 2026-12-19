@@ -1,6 +1,0 @@
-{% extends "base.html" %}{% block title %}Sent to Claude{% endblock %}{% block body %}
-<p class="lede">Every payload that left the server, to Claude or to an MCP client. Payload text is not kept here, only its hash and size.</p>
-<table><tr><th>When</th><th>To</th><th>Purpose</th><th>Job</th><th>Tokens</th><th>Replacements</th><th>Approved</th></tr>
-{% for r in rows %}<tr><td>{{r[0].strftime('%Y-%m-%d %H:%M')}}</td><td>{{r[1]}}</td><td>{{r[2]}}</td><td>{{r[3] or ''}}</td><td>{{r[5]}}</td><td>{{r[6]}}</td><td>{{r[7] or ''}}{{' (previewed)' if r[8]}}</td></tr>
-{% else %}<tr><td colspan=7 class="muted">Nothing has been sent.</td></tr>{% endfor %}</table>
-{% endblock %}

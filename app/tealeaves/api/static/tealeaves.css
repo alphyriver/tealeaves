@@ -305,8 +305,21 @@ p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(
 .everyone-table .num { font-size: 0.9rem; color: var(--ink-soft); }
 .everyone-table .acts { text-align: right; white-space: nowrap; }
 
+.asks .controls { grid-column: 1 / -1; grid-row: auto; display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.6rem; }
+.peek { grid-column: 1 / -1; margin-top: 0.4rem; font-size: 0.9rem; }
+.peek pre { max-height: 22rem; overflow: auto; padding: 0.75rem; background: var(--paper-deep); white-space: pre-wrap; }
+.privacy-table .acts { text-align: right; white-space: nowrap; }
+.privacy-table .narrow { display: none; }
+.privacy-table .size { text-align: right; white-space: nowrap; }
+.sample { display: grid; grid-template-columns: max-content 1fr; gap: 0.6rem 1.25rem; margin: 0 0 0.75rem; max-width: var(--measure); }
+.sample dt { font-size: 0.85rem; color: var(--ink-soft); padding-top: 0.2rem; }
+.sample dd { margin: 0; font: 1.1rem/1.55 var(--serif); }
+#try-text { width: 100%; max-width: var(--measure); }
+
 @media (max-width: 760px) {
-  .tgchats .wide, .chatlist .wide, .everyone-table .wide { display: none; }
+  .sample { grid-template-columns: 1fr; }
+  .tgchats .wide, .chatlist .wide, .everyone-table .wide, .privacy-table .wide { display: none; }
+  .privacy-table .narrow { display: inline; }
   .everyone-table .msgs { min-width: 6rem; }
   .chatlist .acts { white-space: normal; }
   .chatlist .acts form { display: block; margin: 0 0 0.4rem; }
