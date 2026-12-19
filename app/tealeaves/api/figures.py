@@ -291,6 +291,14 @@ def pipeline(conn) -> dict:
     pending = dict(conn.execute(
         """SELECT type, count(*) FROM jobs WHERE status IN ('pending', 'running') GROUP BY type""").fetchall())
     running = [t for (t,) in conn.execute("SELECT type FROM jobs WHERE status = 'running'").fetchall()]
+    # A pull or upload in progress: what it has stored so far (it records its own totals only when it ends).
+    importing = None
+    row = conn.execute(
+        "SELECT id, source, file_name FROM imports WHERE status = 'running' ORDER BY id DESC LIMIT 1").fetchone()
+    if row:
+        arrived = conn.execute("SELECT count(*) FROM messages WHERE import_id = %s", (row[0],)).fetchone()[0]
+        importing = {"id": row[0], "what": "Telegram pull" if row[1] == "api" else (row[2] or "upload"),
+                     "new": arrived}
     per_hour = conn.execute(
         """SELECT count(*) FROM findings WHERE kind = 'summary' AND created_at > now() - interval '1 hour'""").fetchone()[0]
 
@@ -298,8 +306,9 @@ def pipeline(conn) -> dict:
         return 100 if not b else min(100, round(a / b * 100))
 
     steps = [
-        {"name": "Imported", "pct": 100 if msgs else 0, "note": f"{msgs:,} messages",
-         "busy": bool(pending.get("post_import"))},
+        {"name": "Imported", "pct": 100 if msgs else 0,
+         "note": f"{msgs:,} messages" + (f", {importing['new']:,} new arriving" if importing else ""),
+         "busy": bool(pending.get("post_import")) or importing is not None},
         {"name": "Split into conversations", "pct": 100 if sess or not msgs else 0, "note": f"{sess:,} conversations",
          "busy": bool(pending.get("post_import"))},
         {"name": "Moods scored", "pct": pct(scored, msgs),
@@ -317,7 +326,7 @@ def pipeline(conn) -> dict:
         hours = left / per_hour
         eta = "under an hour" if hours < 1 else f"about {round(hours)} hour{'s' if round(hours) != 1 else ''}" \
             if hours < 48 else f"about {round(hours / 24)} days"
-    return {"steps": steps, "running": running, "summaries_left": left, "summaries_done": done,
+    return {"steps": steps, "running": running, "importing": importing, "summaries_left": left, "summaries_done": done,
             "summaries_want": want, "eta": eta, "per_hour": per_hour}
 
 

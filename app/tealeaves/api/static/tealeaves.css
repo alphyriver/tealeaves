@@ -201,7 +201,9 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .steps li.busy { background: var(--paper-deep); }
 .steps .stepno { font-size: 0.8rem; color: var(--ink-soft); margin: 0; }
 .steps .name { font: 1.25rem/1.25 var(--serif); margin: 0.125rem 0 0.625rem; }
-.steps .bar { height: 6px; background: var(--track); } .steps .bar i { display: block; height: 6px; background: var(--sencha); }
+.steps .bar { height: 6px; background: var(--track); }
+.steps .bar i { display: block; height: 6px; background: var(--sencha); transition: width 0.9s ease-out; }
+.steps li { transition: background-color 0.6s; }
 .steps .stepnote { font-size: 0.8rem; margin: 0.5rem 0 0; }
 .coverage { overflow-x: auto; }
 .coverage .row { display: grid; grid-template-columns: 9.5rem minmax(30rem, 1fr); gap: 0.75rem; align-items: center; padding: 0.2rem 0; }
@@ -215,6 +217,13 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .dropzone label { font: 1.1rem/1.4 var(--serif); }
 .attention { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.75rem 1.25rem; align-items: center; padding: 0.75rem 0; border-top: 1px solid var(--vein); }
 .attention:last-child { border-bottom: 1px solid var(--vein); }
+
+/* Live pages (static/live.js): a changed figure is tinted for a moment, then settles back into the page. */
+.fresh { animation: fresh 2.4s ease-out; border-radius: 2px; }
+@keyframes fresh { from { background-color: var(--mark); } to { background-color: transparent; } }
+.coverage .squares i { transition: background-color 0.6s; }
+.live-note { margin-top: -1.25rem; }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
 @media (max-width: 760px) {
   body { display: block; }

@@ -155,7 +155,7 @@ def test_pages_render_the_figures(conn):
     for piece in ("The years together", "When you talk", "Give and take", 'class="mirror', 'svg class="spark you"',
                   "Ana moves house", "weekend plans", "see you soon", 'class="split"'):
         assert piece in page, piece
-    head = page[page.index('<header class="masthead">'):page.index("</header>")]
+    head = page[page.index('<header class="masthead"'):page.index("</header>")]
     assert '<a href="/people">People</a>' in head and 'id="flags-' in head  # switches sit beside the name
     assert 'href="/static/tealeaves.css?v=' in page
     people = client.get("/people").text
