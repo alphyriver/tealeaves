@@ -556,29 +556,130 @@ def resume_pull():
 
 # ---------------------------------------------------------------- people
 
+PEOPLE_PAGE = 50
+TRACKED_FIRST_ROWS = 6
+PEOPLE_WHO = {"all": "Everyone", "direct": "One to one", "groups": "Only in groups", "excluded": "Excluded"}
+PEOPLE_SORTS = {"messages": "Most messages", "recent": "Talked most recently", "name": "Name"}
+
+
+def _rhythm(active_weeks: int) -> str:
+    """How often you talk, from the weeks with any message out of the last 52."""
+    if active_weeks >= 40:
+        return "Most weeks"
+    if active_weeks >= 20:
+        return "Many weeks"
+    if active_weeks >= 8:
+        return "Every few weeks"
+    return "Now and then"
+
+
+def _when(then: datetime | None, now: datetime) -> str:
+    """Last talked, in the words people use: Today, Yesterday, Last week, 2 Dec, Oct, Oct 2024."""
+    if then is None:
+        return ""
+    days = (now.date() - then.date()).days
+    if days <= 0:
+        return "Today"
+    if days == 1:
+        return "Yesterday"
+    if days < 7:
+        return f"{then:%A}"
+    if days < 14:
+        return "Last week"
+    if days < 60:
+        return f"{then:%-d %b}"
+    return f"{then:%b}" if then.year == now.year else f"{then:%b %Y}"
+
+
+def _people_rows(conn, me: int | None, tz) -> list[dict]:
+    """Everyone you have messages with (not you, not forgotten): their messages in any chat plus yours in your
+    one-to-one chat with them, when you last talked, and the chats they are in."""
+    rows = conn.execute(
+        """WITH live AS (SELECT id, kind, title, counterpart_person_id FROM chats
+                         WHERE NOT excluded AND deleted_at IS NULL),
+                theirs AS (SELECT m.sender_person_id AS pid, m.chat_id, count(*) AS n, max(m.sent_at) AS last
+                           FROM messages m JOIN live ON live.id = m.chat_id
+                           WHERE m.sender_person_id IS NOT NULL AND NOT m.is_me GROUP BY 1, 2),
+                mine AS (SELECT live.counterpart_person_id AS pid, live.id AS chat_id, count(*) AS n, max(m.sent_at) AS last
+                         FROM messages m JOIN live ON live.id = m.chat_id
+                         WHERE live.kind = 'direct' AND m.is_me AND live.counterpart_person_id IS NOT NULL GROUP BY 1, 2),
+                both_ AS (SELECT pid, chat_id, n, 0 AS mine_n, last FROM theirs
+                          UNION ALL SELECT pid, chat_id, 0, n, last FROM mine)
+           SELECT p.id, p.display_name, p.tracked, p.excluded, p.nicknames,
+                  sum(b.n)::int, sum(b.mine_n)::int, max(b.last),
+                  bool_or(live.kind = 'direct'),
+                  array_agg(DISTINCT coalesce(live.title, '') ORDER BY coalesce(live.title, ''))
+                      FILTER (WHERE live.kind <> 'direct'),
+                  count(DISTINCT b.chat_id)::int
+           FROM both_ b JOIN persons p ON p.id = b.pid JOIN live ON live.id = b.chat_id
+           WHERE p.id IS DISTINCT FROM %s AND p.forgotten_at IS NULL
+           GROUP BY p.id""", (me,)).fetchall()
+    return [{"id": r[0], "name": r[1], "tracked": r[2], "excluded": r[3], "nicknames": r[4] or [],
+             "theirs": r[5], "mine": r[6], "messages": r[5] + r[6], "last": r[7].astimezone(tz) if r[7] else None,
+             "direct": bool(r[8]), "groups": [t for t in (r[9] or []) if t], "chats": r[10]} for r in rows]
+
+
 @app.get("/people", response_class=HTMLResponse)
-def people(request: Request, q: str = "", show: str = "direct"):
+def people(request: Request, q: str = "", who: str = "all", sort: str = "messages", page: int = 1,
+           tracked: str = ""):
+    """The people you track first (6 rows, the ones that most need a look), then everyone else in a table of
+    50 a page that you can search, filter and sort. ?tracked=all lists every tracked person instead."""
+    q, who = q.strip(), who if who in PEOPLE_WHO else "all"
+    sort = sort if sort in PEOPLE_SORTS else "messages"
     with db.tx() as conn:
         me = db.me_person_id(conn)
-        rows = conn.execute(
-            """SELECT p.id, p.display_name, p.tracked, p.excluded, p.nicknames,
-                      count(m.id) FILTER (WHERE ch.kind = 'direct') AS direct_msgs,
-                      max(m.sent_at) AS last, bool_or(ch.kind = 'direct') AS has_direct
-               FROM persons p
-               LEFT JOIN chats ch ON ch.counterpart_person_id = p.id
-               LEFT JOIN messages m ON m.chat_id = ch.id
-               WHERE p.id <> coalesce(%s, 0) AND p.forgotten_at IS NULL AND p.display_name ILIKE %s
-               GROUP BY p.id ORDER BY max(m.sent_at) FILTER (WHERE ch.kind = 'direct') DESC NULLS LAST,
-                        p.display_name""",
-            (me, f"%{q}%")).fetchall()
-        if show == "direct":
-            rows = [r for r in rows if r[7]]
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
-        strips = figures.strips(conn, [r[0] for r in rows if r[7]], datetime.now(tz).date())
-    direct = [r for r in rows if r[7]]
-    summary = {"direct": len(direct), "tracked": sum(1 for r in direct if r[2] and not r[3]),
-               "quieter": sum(1 for r in direct if r[2] and (strips.get(r[0]) or {}).get("drift"))}
-    return render(request, "people.html", people=rows, q=q, show=show, strips=strips, summary=summary)
+        c = cfg.Config.load(conn)
+        tzname = c.get("timezone") or "Asia/Singapore"
+        tz = ZoneInfo(tzname)
+        now = datetime.now(tz)
+        rows = _people_rows(conn, me, tz)
+        everyone = figures.everyone_quieter(conn, now.date(), tzname)
+        followed = [r for r in rows if r["tracked"] and not r["excluded"]]
+        seen = {r["id"] for r in followed}
+        followed += [{"id": pid, "name": name, "tracked": True, "excluded": False, "nicknames": nick or [],
+                      "theirs": 0, "mine": 0, "messages": 0, "last": None, "direct": False, "groups": [], "chats": 0}
+                     for pid, name, nick in conn.execute(
+                         f"SELECT id, display_name, nicknames FROM persons p WHERE id IN ({TRACKED_PEOPLE.replace('count(*)', 'id')})"
+                     ).fetchall() if pid not in seen]
+        strips = figures.strips(conn, [r["id"] for r in followed], now.date(), flag=everyone is None)
+        topics = dict(conn.execute(
+            """SELECT DISTINCT ON (person_id) person_id, payload->>'name' FROM findings
+               WHERE kind = 'topic' AND superseded_by IS NULL AND person_id = ANY(%s)
+               ORDER BY person_id, (payload->>'count')::int DESC NULLS LAST""",
+            ([r["id"] for r in followed],)).fetchall())
+    for r in followed:
+        st = strips.get(r["id"]) or {}
+        r["strip"], r["drift"] = st.get("weeks"), st.get("drift")
+        r["about"] = (_rhythm(st.get("active", 0)) + (f", mostly about {topics[r['id']]}" if topics.get(r["id"]) else "")
+                      if r["messages"] else "No messages yet")
+    followed.sort(key=lambda r: (r["drift"] is None, -(r["last"].timestamp() if r["last"] else 0)))
+    others = [r for r in rows if not r["tracked"] and not r["excluded"]]
+    counts = {"all": len(others), "direct": sum(1 for r in others if r["direct"]),
+              "groups": sum(1 for r in others if not r["direct"]),
+              "excluded": sum(1 for r in rows if r["excluded"])}
+    pool = [r for r in rows if r["excluded"]] if who == "excluded" else [
+        r for r in others if who == "all" or (who == "direct") == r["direct"]]
+    if q:
+        ql = q.casefold()
+        pool = [r for r in pool if ql in r["name"].casefold() or any(ql in n.casefold() for n in r["nicknames"])]
+    if sort == "recent":
+        pool.sort(key=lambda r: (r["last"] is None, -(r["last"].timestamp() if r["last"] else 0), r["name"].casefold()))
+    elif sort == "name":
+        pool.sort(key=lambda r: r["name"].casefold())
+    else:
+        pool.sort(key=lambda r: (-r["messages"], r["name"].casefold()))
+    pages = max(1, -(-len(pool) // PEOPLE_PAGE))
+    page = min(max(page, 1), pages)
+    shown = pool[(page - 1) * PEOPLE_PAGE:page * PEOPLE_PAGE]
+    peak = max((r["messages"] for r in pool), default=0) or 1
+    for r in shown:
+        r["when"] = _when(r["last"], now)
+        r["bar_mine"], r["bar_theirs"] = 100 * r["mine"] / peak, 100 * r["theirs"] / peak
+    return render(request, "people.html", tracked_rows=followed if tracked == "all" else followed[:TRACKED_FIRST_ROWS],
+                  tracked_total=len(followed), all_tracked=tracked == "all", everyone=everyone,
+                  with_messages=len(rows) - counts["excluded"], people=shown, total=len(pool), page=page,
+                  pages=pages, first=(page - 1) * PEOPLE_PAGE + 1, last=(page - 1) * PEOPLE_PAGE + len(shown),
+                  q=q, who=who, sort=sort, whos=PEOPLE_WHO, sorts=PEOPLE_SORTS, counts=counts)
 
 
 TRAIT_NAMES = {
@@ -681,7 +782,7 @@ def person(request: Request, pid: int):
 
 
 @app.post("/people/{pid}/toggle", response_class=HTMLResponse)
-def toggle_person(request: Request, pid: int, field: str = Form(...)):
+def toggle_person(request: Request, pid: int, field: str = Form(...), compact: str = Form("")):
     if field not in ("tracked", "excluded"):
         return HTMLResponse("bad field", status_code=400)
     with db.tx() as conn:
@@ -693,7 +794,8 @@ def toggle_person(request: Request, pid: int, field: str = Form(...)):
             conn.execute("UPDATE persons SET tracked = false WHERE id = %s", (pid,))
         jobs.enqueue(conn, "rollups", {}, priority=30)
         row = conn.execute("SELECT tracked, excluded FROM persons WHERE id = %s", (pid,)).fetchone()
-    return templates.TemplateResponse(request, "_person_flags.html", {"pid": pid, "tracked": row[0], "excluded": row[1]})
+    return templates.TemplateResponse(request, "_person_flags.html",
+                                      {"pid": pid, "tracked": row[0], "excluded": row[1], "compact": compact})
 
 
 @app.post("/people/{pid}/nicknames")

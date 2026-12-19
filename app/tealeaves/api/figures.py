@@ -235,8 +235,9 @@ def session_split(conn, session_ids: list[int]) -> dict:
     return {sid: (a, b) for sid, a, b in rows}
 
 
-def strips(conn, pids: list[int], today: date, weeks: int = 52) -> dict:
-    """{person_id: {"weeks": [...], "drift": str | None}} for the People register."""
+def strips(conn, pids: list[int], today: date, weeks: int = 52, flag: bool = True) -> dict:
+    """{person_id: {"weeks": [...], "drift": str | None, "active": int}} for the People register. With flag
+    off (you have been quieter with everyone), nobody gets a drift note of their own."""
     if not pids:
         return {}
     starts = [week_start(today) - timedelta(days=7 * i) for i in range(weeks - 1, -1, -1)]
@@ -255,19 +256,50 @@ def strips(conn, pids: list[int], today: date, weeks: int = 52) -> dict:
         peak = max(max(v) for v in per.values()) or 1  # each strip to its own scale: the shape is the point
         cols = [{"up": bar_height(per[s][0], peak) if s in per else 0,
                  "down": bar_height(per[s][1], peak) if s in per else 0} for s in starts]
-        out[pid] = {"weeks": cols, "drift": drift([sum(per[s]) if s in per else 0 for s in starts])}
+        weekly = [sum(per[s]) if s in per else 0 for s in starts]
+        out[pid] = {"weeks": cols, "drift": drift(weekly) if flag else None,
+                    "active": sum(1 for w in weekly if w)}
     return out
 
 
-def drift(weekly: list[float]) -> str | None:
-    """A plain note when the last two weeks are far below this person's usual pace over the year before."""
+def _quiet(weekly: list[float]) -> tuple[float, float] | None:
+    """(last two weeks, usual two weeks) when the last two weeks fell far below the pace of the year before."""
     if len(weekly) < 12:
         return None
     before, recent = weekly[:-2], sum(weekly[-2:])
     usual = sum(before) / len(before) * 2
     if usual < 20 or recent >= usual * 0.35:
         return None
-    return f"Quieter than usual: {recent:,.0f} message{'s' if recent != 1 else ''} in the last fortnight, against about {round(usual):,}."
+    return recent, usual
+
+
+def drift(weekly: list[float]) -> str | None:
+    """A plain note when the last two weeks are far below this person's own pace over the year before."""
+    q = _quiet(weekly)
+    if q is None:
+        return None
+    recent, usual = q
+    return (f"Quieter than usual: {recent:,.0f} message{'s' if recent != 1 else ''} in the last two weeks, "
+            f"against about {round(usual):,} every two weeks over the past year.")
+
+
+def everyone_quieter(conn, today: date, tz: str, weeks: int = 52) -> str | None:
+    """When your last two weeks are far below your overall pace (a trip, a busy fortnight), one note for the
+    top of People: then a drop with each person says nothing about them."""
+    starts = [week_start(today) - timedelta(days=7 * i) for i in range(weeks - 1, -1, -1)]
+    per = defaultdict(float)
+    for day, n in conn.execute(
+            """SELECT (m.sent_at AT TIME ZONE %s)::date, count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+               WHERE m.sent_at >= %s AND NOT ch.excluded AND ch.deleted_at IS NULL GROUP BY 1""",
+            (tz, starts[0])).fetchall():
+        per[week_start(day)] += n
+    q = _quiet([per.get(s, 0) for s in starts])
+    if q is None:
+        return None
+    recent, usual = q
+    return (f"You have been quieter with everyone: {recent:,.0f} message{'s' if recent != 1 else ''} in all your "
+            f"chats in the last two weeks, against about {round(usual):,} every two weeks over the past year. "
+            "While that lasts, nobody is marked quieter than usual on their own.")
 
 
 def pipeline(conn) -> dict:

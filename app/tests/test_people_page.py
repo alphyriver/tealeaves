@@ -1,0 +1,137 @@
+"""The People page with many people: tracked people first (6 rows), then everyone else in a table you can
+search, filter, sort and page, counting group messages too; and the fairer "Quieter than usual".
+Needs DATABASE_URL (see conftest.py)."""
+import os
+import re
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+NOW = datetime.now(timezone.utc)
+
+
+def _client():
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    return TestClient(app)
+
+
+def _msgs(senders, n, end=NOW, every=timedelta(hours=1)):
+    from tealeaves.importers.common import ParsedMessage
+    return [ParsedMessage(platform_message_id=str(i + 1), sent_at=end - every * (n - i),
+                          sender_platform_id=senders[i % len(senders)][0], sender_name=senders[i % len(senders)][1],
+                          body="hi") for i in range(n)]
+
+
+def _import(conn, chats):
+    from tealeaves import config as cfg
+    from tealeaves.importers.common import finish_import, start_import, write_chats
+    iid = start_import(conn, "telegram", "api", None, None)
+    stats = write_chats(conn, "telegram", "api", chats, "user1", iid, cfg.Config.load(conn))
+    finish_import(conn, iid, stats, "done", None)
+    conn.commit()
+
+
+def _direct(pid, name, n, **kw):
+    from tealeaves.importers.common import ParsedChat
+    return ParsedChat(platform_chat_id=pid, kind="direct", title=name, member_count=2, member_count_source="api",
+                      counterpart_platform_id=f"u{pid}", counterpart_name=name,
+                      messages=_msgs([("user1", "Me"), (f"u{pid}", name)], n, **kw))
+
+
+def _group(pid, title, members, n):
+    from tealeaves.importers.common import ParsedChat
+    return ParsedChat(platform_chat_id=pid, kind="group", title=title, member_count=len(members) + 1,
+                      member_count_source="api", messages=_msgs([("user1", "Me")] + members, n))
+
+
+def _person(conn, name):
+    return conn.execute("SELECT id FROM persons WHERE display_name = %s", (name,)).fetchone()[0]
+
+
+def _rows(page):
+    """The Everyone else table, one line of text per row."""
+    table = page.split('class="register everyone-table"')[1].split("</table>")[0]
+    return [" ".join(re.sub(r"<[^>]+>", " ", tr).split()) for tr in table.split("<tr>")[2:]]
+
+
+def test_everyone_else_counts_group_messages_and_filters(conn):
+    _import(conn, [_direct("10", "Ana", 40), _group("20", "Climbing", [("u30", "Joanne"), ("u31", "Ken")], 90),
+                   _group("21", "Book club", [("u30", "Joanne")], 26)])
+    page = _client().get("/people").text
+    assert "You track 0 people, out of 3 you have messages with." in " ".join(page.split())
+    rows = _rows(page)
+    # Joanne: 30 in Climbing + 13 in Book club, all hers; Ana: 20 hers + 20 yours one to one; Ken 30.
+    assert rows[0].startswith("Joanne Book club, Climbing 43") and rows[0].endswith("2 Track")
+    assert rows[1].startswith("Ana One to one 40")
+    assert rows[2].startswith("Ken Climbing 30")
+    assert '<option value="groups">Only in groups (2)</option>' in page
+    client = _client()
+    assert [r.split()[0] for r in _rows(client.get("/people?who=groups").text)] == ["Joanne", "Ken"]
+    assert [r.split()[0] for r in _rows(client.get("/people?who=direct").text)] == ["Ana"]
+    assert [r.split()[0] for r in _rows(client.get("/people?sort=name").text)] == ["Ana", "Joanne", "Ken"]
+    assert [r.split()[0] for r in _rows(client.get("/people?q=jo").text)] == ["Joanne"]
+    assert 'Nobody matches "zz"' in client.get("/people?q=zz").text
+    # Ana's bar is half yours, half hers; Joanne's is all hers.
+    ana = page.split(">Ana</a>")[1].split("</tr>")[0]
+    assert 'class="mine" style="width:46.5%"' in ana and 'class="theirs" style="width:46.5%"' in ana
+
+
+def test_excluded_people_leave_the_table_until_you_pick_excluded(conn):
+    _import(conn, [_direct("10", "Ana", 40), _direct("11", "Ben", 10)])
+    conn.execute("UPDATE persons SET excluded = true WHERE display_name = 'Ben'")
+    conn.commit()
+    client = _client()
+    page = client.get("/people").text
+    assert [r.split()[0] for r in _rows(page)] == ["Ana"]
+    assert "You track 0 people, out of 1 you have messages with." in " ".join(page.split())
+    rows = _rows(client.get("/people?who=excluded").text)
+    assert len(rows) == 1 and rows[0].startswith("Ben") and "Excluded" in rows[0]
+
+
+def test_tracking_from_the_table_keeps_the_compact_switch(conn):
+    _import(conn, [_direct("10", "Ana", 40)])
+    pid = _person(conn, "Ana")
+    res = _client().post(f"/people/{pid}/toggle", data={"field": "tracked", "compact": "1"})
+    assert ">Tracked</button>" in res.text and "Exclude" not in res.text
+    assert '"compact":"1"' in res.text
+
+
+def test_tracked_shows_six_then_links_to_all(conn):
+    _import(conn, [_direct(str(10 + i), f"Person {i}", 20, end=NOW - timedelta(days=i)) for i in range(8)])
+    conn.execute("UPDATE persons SET tracked = true WHERE display_name LIKE 'Person %'")
+    conn.commit()
+    client = _client()
+    page = client.get("/people").text
+    tracked = page.split('id="tracked"')[1].split('id="everyone"')[0]
+    assert tracked.count('class="who"') == 6 and "All 8 tracked people" in tracked
+    assert "Person 0" in tracked and "Person 7" not in tracked  # most recent first
+    page = client.get("/people?tracked=all").text
+    assert page.split('id="tracked"')[1].count('class="who"') == 8 and 'id="everyone"' not in page
+
+
+def test_quieter_with_everyone_is_said_once():
+    from tealeaves.api import figures
+    usual = [30] * 50
+    assert figures._quiet(usual + [2, 1]) == (3, 60)
+    assert figures._quiet(usual + [30, 28]) is None
+
+
+def test_quieter_with_everyone_note_replaces_the_per_person_flags(conn):
+    from tealeaves import config as cfg
+    from tealeaves import db
+    from tealeaves.analysis.stats import rebuild_rollups
+    from tealeaves.api import figures
+    # A year of daily messages with two people that stopped three weeks ago: you went quiet with everyone.
+    _import(conn, [_direct("10", "Ana", 680, end=NOW - timedelta(days=21), every=timedelta(hours=12)),
+                   _direct("11", "Ben", 680, end=NOW - timedelta(days=21), every=timedelta(hours=12))])
+    conn.execute("UPDATE persons SET tracked = true WHERE display_name IN ('Ana', 'Ben')")
+    rebuild_rollups(conn, cfg.Config.load(conn), db.me_person_id(conn))
+    conn.commit()
+    today = NOW.date()
+    assert figures.everyone_quieter(conn, today, "UTC").startswith("You have been quieter with everyone: 0 messages")
+    assert figures.strips(conn, [_person(conn, "Ana")], today)[_person(conn, "Ana")]["drift"]  # on its own it would flag
+    page = " ".join(_client().get("/people").text.split())
+    assert "You have been quieter with everyone" in page and "Quieter than usual:" not in page

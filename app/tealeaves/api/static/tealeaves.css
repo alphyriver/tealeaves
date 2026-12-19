@@ -295,8 +295,19 @@ p.aside { margin: 0.5rem 0 0; }
 .kept { margin-top: 3rem; }
 .confirm .stack label b { font-weight: 600; }
 
+p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); font: 1.05rem/1.5 var(--serif); color: var(--ink); max-width: var(--measure); }
+.everyone-table .name a { font: 1.1rem var(--serif); color: var(--ink); text-decoration: none; }
+.everyone-table .name a:hover { color: var(--sencha); }
+.everyone-table .msgs { min-width: 12rem; }
+.everyone-table .bar { display: flex; height: 0.55rem; width: 100%; max-width: 14rem; margin: 0.35rem 0 0.2rem; background: var(--track); }
+.everyone-table .bar .mine { background: var(--sencha); }
+.everyone-table .bar .theirs { background: var(--them); }
+.everyone-table .num { font-size: 0.9rem; color: var(--ink-soft); }
+.everyone-table .acts { text-align: right; white-space: nowrap; }
+
 @media (max-width: 760px) {
-  .tgchats .wide, .chatlist .wide { display: none; }
+  .tgchats .wide, .chatlist .wide, .everyone-table .wide { display: none; }
+  .everyone-table .msgs { min-width: 6rem; }
   .chatlist .acts { white-space: normal; }
   .chatlist .acts form { display: block; margin: 0 0 0.4rem; }
   .tgchats button[aria-pressed] { min-width: 4.5rem; }

@@ -36,7 +36,7 @@ def test_spark_needs_three_points_and_skips_gaps():
 def test_drift_only_for_a_real_drop():
     usual = [30] * 50
     assert figures.drift(usual + [30, 28]) is None
-    assert figures.drift(usual + [2, 1]).startswith("Quieter than usual: 3 messages in the last fortnight, against about 60")
+    assert figures.drift(usual + [2, 1]).startswith("Quieter than usual: 3 messages in the last two weeks, against about 60 every two weeks")
     assert figures.drift([2] * 50 + [0, 0]) is None  # too little to call a drop
 
 
@@ -159,7 +159,7 @@ def test_pages_render_the_figures(conn):
     assert '<a href="/people">People</a>' in head and 'id="flags-' in head  # switches sit beside the name
     assert 'href="/static/tealeaves.css?v=' in page
     people = client.get("/people").text
-    assert "You track 1 of the 1 person" in people and 'class="mirror small"' in people
+    assert "You track 1 person, out of 1 you have messages with." in " ".join(people.split()) and 'class="mirror small"' in people
     status = client.get("/").text
     assert "Reading through your chats" in status and "What has been read" in status
     assert "840 messages in the 1 chat you analyse" in status
