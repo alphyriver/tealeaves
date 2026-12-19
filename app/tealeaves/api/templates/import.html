@@ -1,0 +1,61 @@
+{% extends "base.html" %}{% block title %}Import{% endblock %}{% block body %}
+{% if request.query_params.get('uploaded') %}<p class="ok">Export saved. The importer picks it up within a minute; the import shows below once it starts.</p>{% endif %}
+{% set ue = request.query_params.get('upload_error') %}{% if ue %}<p class="bad">{{ 'That file is not a readable zip.' if ue == 'zip' else 'Upload result.json or a .zip of a Telegram Desktop export.' }}</p>{% endif %}
+
+<p class="lede">Two ways to bring chats in. A Telegram pull keeps itself up to date; an export is a one-off copy you
+upload. Both end up in the same place, and the same message is never stored twice.</p>
+
+<div class="pair">
+<section>
+<h2>Pull from Telegram</h2>
+{% if step is none %}
+<p>Telegram API access isn't set up on this server, so chats come in as uploaded exports only.</p>
+{% elif step == 'logged_in' %}
+<p class="standfirst">Connected{% if account.phone_hint %} as {{ account.phone_hint }}{% endif %}.
+{% if mode == 'all' %}Pulls every chat{% else %}Pulls the {{ "{:,}".format(picked) }} chat{{ 's' if picked != 1 }} you picked{% endif %}{% if nightly and next_pull %}; the next pull starts {{ next_pull.strftime('%-d %b at %H:%M') }}{% elif not nightly %}, when you ask{% endif %}.</p>
+{% if running %}<p>A pull is running now: {{ "{:,}".format(running[1]) }} new message{{ 's' if running[1] != 1 }} so far. <a href="/">Follow its progress</a></p>{% endif %}
+<form class="inline" action="/telegram/pull" method="post"><button class="primary" {{ 'disabled' if running or pull_waiting }}>Pull now</button></form>
+<a class="button-link" href="/telegram">Choose chats</a>
+{% if running %}<p class="muted">Pull now waits until the running pull ends.</p>{% elif pull_waiting %}<p class="muted">Queued: the importer starts it within a minute.</p>{% endif %}
+{% else %}
+<p>Not connected. Log in once and tealeaves reads your chats the way a second device would; the people you talk to aren't told.</p>
+<a class="button-link" href="/telegram">Connect Telegram</a>
+{% endif %}
+</section>
+
+<section>
+<h2>Upload an export</h2>
+<form class="dropzone" action="/import" method="post" enctype="multipart/form-data">
+<label for="export-file">A Telegram Desktop export: its result.json, or the whole .zip (JSON or HTML format)</label>
+<input id="export-file" type="file" name="file" accept=".json,.zip" required>
+<button class="primary">Upload</button>
+<p class="muted" style="margin:0">Only chat data is read from a zip; photos and files are skipped. Very large exports
+are easier to copy straight into the inbox folder on the server.</p>
+</form>
+</section>
+</div>
+
+<h2>Making an export in Telegram Desktop</h2>
+<p class="key">Only needed for chats you don't pull. A big chat takes a few minutes.</p>
+<ol class="steps-list">
+<li>Open the chat, then the three-dot menu, then <b>Export chat history</b>.</li>
+<li>Untick photos, videos and files. Set the format to <b>Machine-readable JSON</b>.</li>
+<li>Export, then upload the folder's result.json, or zip the folder and upload the zip.</li>
+</ol>
+<p class="muted">HTML exports work too, but they carry no ids for people, so someone who also reaches tealeaves
+through a pull or a JSON export can show up as two people. Choose JSON when you can. In group chats, your own
+messages are only recognised if your display name is set under <code>me.names</code> in the settings.</p>
+
+<h2>Recent uploads</h2>
+<table class="register">
+<tr><th>Uploaded</th><th>File</th><th>Result</th><th style="text-align:right">New</th></tr>
+{% for u in uploads %}<tr>
+<td>{{ u[0].strftime('%-d %b, %H:%M') if u[0] }}</td>
+<td style="overflow-wrap:anywhere">{{ u[1] or 'Export' }}</td>
+<td>{% if u[2] == 'failed' %}<span class="bad">Failed</span>{% if u[4] %}<br><span class="muted">{{ u[4][:160] }}</span>{% endif %}
+{%- else %}{{ {'done': 'Finished', 'running': 'Running', 'duplicate': 'Already imported', 'emptied': 'Emptied by a delete'}.get(u[2], u[2]|capitalize) }}{% endif %}</td>
+<td style="text-align:right">{{ "{:,}".format(u[3]) }}</td></tr>
+{% else %}<tr><td colspan="4" class="muted">No exports uploaded yet.</td></tr>{% endfor %}
+</table>
+<p class="muted"><a href="/#imports">See every import, Telegram pulls included</a></p>
+{% endblock %}

@@ -6,25 +6,29 @@
 <script src="{{ asset('htmx.min.js') }}"></script>
 </head><body>
 {% set here = request.url.path %}
-{% macro entry(href, label, count=None, waiting=False) -%}
+{% macro entry(href, label, count=None, waiting=False, unit='') -%}
 <li><a class="entry{{' counted' if count}}" href="{{href}}"{% if here == href or (href != '/' and here.startswith(href + '/')) %} aria-current="page"{% endif %}>
-<span>{{label}}</span>{% if count %}<span class="count{{' waiting' if waiting}}">{{count}}</span>{% endif %}</a></li>
+<span>{{label}}</span>{% if count %}<span class="count{{' waiting' if waiting}}">{{count}}{{ ' ' ~ unit if unit }}</span>{% endif %}</a></li>
 {%- endmacro %}
 <nav class="contents" aria-label="Contents">
 <a class="wordmark" href="/">tealeaves</a>
 <details open id="contents"><summary>Contents</summary>
 <ol>
 {{ entry('/', 'Status') }}
-{{ entry('/people', 'People', nav.tracked) }}
+{{ entry('/people', 'People', nav.tracked, unit='tracked') }}
+{{ entry('/annotations', 'Life events', nav.events) }}
+</ol>
+<ol>
 {{ entry('/chats', 'Chats', nav.chats) }}
 {{ entry('/telegram', 'Telegram') }}
-{{ entry('/approvals', 'Approvals', pending_approvals, waiting=True) }}
+{{ entry('/import', 'Import') }}
+</ol>
+<ol>
+{{ entry('/approvals', 'Approvals', pending_approvals, waiting=True, unit='waiting') }}
 {{ entry('/outbound', 'Sent to Claude') }}
 {{ entry('/preview', 'Anonymiser preview') }}
-{{ entry('/annotations', 'Life events', nav.events) }}
 {{ entry('/settings', 'Settings') }}
 </ol></details>
-<p class="colophon">People counts are the ones you track; chats are the ones analysed.</p>
 </nav>
 <script>if (matchMedia('(max-width: 760px)').matches) document.getElementById('contents').open = false;</script>
 <main>

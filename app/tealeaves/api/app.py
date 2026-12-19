@@ -171,6 +171,36 @@ def retry_job(job_id: int):
     return RedirectResponse("/", status_code=303)
 
 
+@app.get("/import", response_class=HTMLResponse)
+def import_page(request: Request):
+    """The two ways chats come in: the Telegram pull and uploaded exports."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        step = account = None
+        if tg.api_credentials() is not None:
+            store = tg.DbStore(conn)
+            step = tg.state(store)
+            account = store.load() if step == "logged_in" else None
+        picked = conn.execute("SELECT count(*) FROM telegram_dialogs WHERE include").fetchone()[0]
+        running = conn.execute(
+            """SELECT i.id, (SELECT count(*) FROM messages m WHERE m.import_id = i.id) FROM imports i
+               WHERE i.source = 'api' AND i.status = 'running' ORDER BY i.id DESC LIMIT 1""").fetchone()
+        uploads = conn.execute(
+            """SELECT started_at, file_name, status, messages_new, error FROM imports
+               WHERE source <> 'api' ORDER BY id DESC LIMIT 5""").fetchall()
+        requested = cfg.get_state(conn, "telegram_pull_requested_at")
+        started = cfg.get_state(conn, "telegram_pull_started_for")
+    nightly = bool(c.get("import.platforms.telegram.api_pull"))
+    next_pull = None
+    if nightly:
+        from croniter import croniter
+        tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+        next_pull = croniter(c.get("import.schedule") or "0 3 * * *", datetime.now(tz)).get_next(datetime)
+    return render(request, "import.html", step=step, account=account, picked=picked,
+                  mode=c.get("import.platforms.telegram.selection") or "all", running=running, uploads=uploads,
+                  nightly=nightly, next_pull=next_pull, pull_waiting=bool(requested and requested != started))
+
+
 @app.post("/import")
 async def upload(file: UploadFile):
     """Save an uploaded export (result.json, or a .zip of a JSON or HTML export) into the inbox."""
@@ -181,15 +211,15 @@ async def upload(file: UploadFile):
     name = re.sub(r"[^\w.-]", "_", file.filename or "result.json")
     suffix = Path(name).suffix.lower()
     if suffix not in (".json", ".zip"):
-        return RedirectResponse("/?upload_error=type", status_code=303)
+        return RedirectResponse("/import?upload_error=type", status_code=303)
     tmp = inbox / f".upload-{datetime.now():%Y%m%d%H%M%S}.part"
     with open(tmp, "wb") as f:
         shutil.copyfileobj(file.file, f, 1 << 20)
     if suffix == ".zip" and not zipfile.is_zipfile(tmp):
         tmp.unlink()
-        return RedirectResponse("/?upload_error=zip", status_code=303)
+        return RedirectResponse("/import?upload_error=zip", status_code=303)
     tmp.rename(inbox / f"{datetime.now():%Y%m%d-%H%M%S}-{name}")
-    return RedirectResponse("/?uploaded=1", status_code=303)
+    return RedirectResponse("/import?uploaded=1", status_code=303)
 
 
 # ---------------------------------------------------------------- telegram

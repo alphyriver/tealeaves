@@ -1,6 +1,4 @@
 {% extends "base.html" %}{% block title %}Status{% endblock %}{% block body %}
-{% if request.query_params.get('uploaded') %}<p class="ok" data-key="uploaded">Export saved to the inbox. The importer picks it up within a minute.</p>{% endif %}
-{% set ue = request.query_params.get('upload_error') %}{% if ue %}<p class="bad" data-key="upload-error">{{ 'That file is not a readable zip.' if ue == 'zip' else 'Upload result.json or a .zip of a Telegram Desktop export.' }}</p>{% endif %}
 {% set st = steps %}
 <p class="lede" data-key="lede">
 {%- if counts[0] -%}
@@ -49,9 +47,8 @@ Nothing imported yet. Upload a Telegram Desktop export below, or log in on the T
 </section>
 {% endif %}
 
-<div class="pair wide" data-key="imports">
-<section>
-<h2>Imports</h2>
+<section class="wide" id="imports" data-key="imports">
+<h2>Imports and pulls</h2>
 <table><tr><th>Started</th><th>From</th><th>Result</th><th style="text-align:right">New</th></tr>
 {% for i in imports %}{% set interrupted = i[10] == 'failed' and (i[11] or '').startswith('interrupted') %}<tr data-import="{{ i[0] }}" data-status="{{ i[10] }}">
 <td>{{ i[4].strftime('%-d %b, %H:%M') if i[4] }}</td>
@@ -63,19 +60,8 @@ Nothing imported yet. Upload a Telegram Desktop export below, or log in on the T
 {%- if i[7] or i[9] %}<br><span class="muted">{% if i[7] %}{{ "{:,}".format(i[7]) }} edited{% endif %}{% if i[7] and i[9] %}, {% endif %}{% if i[9] %}{{ i[9] }} chat{{ 's' if i[9] != 1 }} skipped{% endif %}</span>{% endif %}</td>
 <td style="text-align:right" data-flash>{{ "{:,}".format(st.importing.new if st.importing and st.importing.id == i[0] else i[6]) }}</td></tr>
 {% else %}<tr><td colspan=4 class="muted">No imports yet.</td></tr>{% endfor %}</table>
+<p class="muted" data-live-skip><a href="/import">Add an export</a></p>
 </section>
-<section>
-<h2>Add an export</h2>
-<form class="dropzone" action="/import" method="post" enctype="multipart/form-data" data-live-skip>
-<label for="export-file">A Telegram Desktop export: its result.json, or the whole .zip (JSON or HTML format)</label>
-<input id="export-file" type="file" name="file" accept=".json,.zip" required>
-<button class="primary">Upload</button>
-<p class="muted" style="margin:0">Only the chat data is taken out of a zip; photos and files are left in it. JSON exports work best:
-HTML ones have no ids for people, so set your own display name under Settings (me.names) if you import group chats.
-Large exports are easier to copy straight into the inbox folder on the server.</p>
-</form>
-</section>
-</div>
 
 {% if failed %}
 <section class="wide" data-key="attention">

@@ -33,7 +33,8 @@ def test_polls_slowly_when_idle_and_quickly_when_busy(conn):
     assert 'src="/static/live.js?v=' in page
     for key in ("lede", "steps", "imports", "queue", "live-say"):
         assert f'data-key="{key}"' in page, key
-    assert 'data-live-skip' in page.split('class="dropzone"')[1].split(">")[0]  # the upload form is left alone
+    assert 'class="dropzone"' not in page  # uploading moved to /import (#36)
+    assert re.search(r'<p class="muted" data-live-skip><a href="/import">Add an export</a></p>', page)
 
     conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('cpu', 'classify', 'test')")
     conn.commit()

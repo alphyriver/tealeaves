@@ -14,3 +14,7 @@ bakeoff.md
 __pycache__/
 *.pyc
 .venv/
+
+# Left behind by pip install . in the test container
+app/build/
+*.egg-info/
