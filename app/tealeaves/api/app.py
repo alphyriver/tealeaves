@@ -51,11 +51,18 @@ templates.env.filters["highlight"] = highlight
 templates.env.filters["pretty"] = lambda v: json.dumps(v, ensure_ascii=False, indent=2)
 
 
+# The people you track: your own row is tracked too (it carries your side of every chat), so it is left out,
+# with anyone excluded or forgotten.
+TRACKED_PEOPLE = """SELECT count(*) FROM persons
+    WHERE tracked AND NOT excluded AND forgotten_at IS NULL
+      AND id IS DISTINCT FROM (SELECT (value #>> '{}')::bigint FROM settings WHERE key = 'state.me_person_id')"""
+
+
 def render(request: Request, name: str, **ctx):
     with db.tx() as conn:
         pending, tracked, chats, events = conn.execute(
-            """SELECT (SELECT count(*) FROM outbound_pending WHERE status = 'pending'),
-                      (SELECT count(*) FROM persons WHERE tracked),
+            f"""SELECT (SELECT count(*) FROM outbound_pending WHERE status = 'pending'),
+                      ({TRACKED_PEOPLE}),
                       (SELECT count(*) FROM chats WHERE NOT excluded AND skipped_reason IS NULL),
                       (SELECT count(*) FROM annotations)""").fetchone()
     nav = {"tracked": tracked, "chats": chats, "events": events}
@@ -86,9 +93,9 @@ def home(request: Request):
             "SELECT id, type, scope, attempts, last_error FROM jobs WHERE status = 'failed' ORDER BY id DESC LIMIT 20"
         ).fetchall()
         counts = conn.execute(
-            """SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM chats WHERE skipped_reason IS NULL),
+            f"""SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM chats WHERE skipped_reason IS NULL),
                       (SELECT count(*) FROM chats WHERE skipped_reason IS NOT NULL),
-                      (SELECT count(*) FROM persons WHERE tracked), (SELECT count(*) FROM sessions),
+                      ({TRACKED_PEOPLE}), (SELECT count(*) FROM sessions),
                       (SELECT count(*) FROM findings WHERE superseded_by IS NULL)""").fetchone()
     return render(request, "home.html", imports=imports, queues=q, failed=failed, counts=counts)
 
