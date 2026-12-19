@@ -1,0 +1,25 @@
+{% extends "base.html" %}{% block title %}Merge {{ person.name }} with someone{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/people/{{ person.id }}">{{ person.name }}</a></p>{% endblock %}
+{% block body %}
+{% set error = request.query_params.get('error') %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+<p class="lede">When the same person reached tealeaves twice, for example once from an HTML export (which knows
+people only by the name shown) and once from a Telegram pull, merging puts their messages, chats and profile together.
+Pick the other copy of {{ person.name }}.</p>
+<form class="find" method="get" action="/people/{{ person.id }}/merge">
+<label for="merge-q">Search names</label> <input type="search" id="merge-q" name="q" value="{{ q }}" size="24"> <button>Search</button>
+</form>
+{% if found %}
+<p class="key">{% if q %}People matching "{{ q }}"{% else %}People with the same name or nickname{% endif %}, most messages first.</p>
+<table class="register everyone-table">
+<tr><th>Person</th><th style="text-align:right">Messages</th><th class="wide">Chats</th><th><span class="visually-hidden">Merge</span></th></tr>
+{% for p in found %}<tr>
+<td class="name"><a href="/people/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{% if p.direct %}One to one{% if p.groups %}, {% endif %}{% endif %}{{ p.groups[:2]|join(', ') }}{% if p.groups|length > 2 %} and {{ p.groups|length - 2 }} more{% endif %}</span></td>
+<td style="text-align:right">{{ "{:,}".format(p.messages) }}</td>
+<td class="wide">{{ p.chats }}</td>
+<td class="acts"><a href="/people/{{ person.id }}/merge/{{ p.id }}">Merge with this person</a></td>
+</tr>{% endfor %}
+</table>
+{% if more %}<p class="muted">{{ more }} more match. Search for more of the name to narrow it.</p>{% endif %}
+{% elif q %}<p class="muted">Nobody else matches "{{ q }}".</p>
+{% else %}<p class="muted">Nobody else has the name or nickname {{ person.name }}. Search for the name the other copy goes by.</p>{% endif %}
+{% endblock %}

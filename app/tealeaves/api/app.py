@@ -27,6 +27,7 @@ from markupsafe import Markup, escape
 
 from .. import config as cfg
 from .. import chats as chat_store
+from .. import people_merge
 from ..privacy import forget as forget_store
 from .. import db, jobs, mood
 from ..metrics import push
@@ -825,6 +826,61 @@ def forget(pid: int, confirm: str = Form("")):
     msg = (f"Forgotten. {res['messages']} messages and everything made from them are deleted, "
            "and later imports leave this person out.")
     return RedirectResponse("/people?msg=" + quote_plus(msg), status_code=303)
+
+
+@app.get("/people/{pid}/merge", response_class=HTMLResponse)
+def merge_pick(request: Request, pid: int, q: str = ""):
+    """Pick who to merge this person with: people with the same name first, or a search."""
+    q = q.strip()
+    with db.tx() as conn:
+        me = db.me_person_id(conn)
+        row = conn.execute("SELECT id, display_name FROM persons WHERE id = %s AND forgotten_at IS NULL",
+                           (pid,)).fetchone()
+        if row is None or pid == me:
+            return RedirectResponse("/people?error=No+such+person.", status_code=303)
+        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        others = [r for r in _people_rows(conn, me, tz) if r["id"] != pid]
+    name = row[1].casefold()
+    if q:
+        ql = q.casefold()
+        found = [r for r in others if ql in r["name"].casefold() or any(ql in n.casefold() for n in r["nicknames"])]
+    else:
+        found = [r for r in others if r["name"].casefold() == name
+                 or name in (n.casefold() for n in r["nicknames"])]
+    found.sort(key=lambda r: (r["name"].casefold() != name, -r["messages"]))
+    return render(request, "person_merge.html", person={"id": row[0], "name": row[1]}, q=q,
+                  found=found[:20], more=max(0, len(found) - 20))
+
+
+@app.get("/people/{pid}/merge/{other}", response_class=HTMLResponse)
+def merge_confirm(request: Request, pid: int, other: int):
+    with db.tx() as conn:
+        info = people_merge.preview(conn, pid, other)
+    if info is None:
+        return RedirectResponse(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."),
+                                status_code=303)
+    return render(request, "person_merge_confirm.html", m=info, back=pid)
+
+
+@app.post("/people/{pid}/merge/{other}")
+def merge_people(pid: int, other: int, name: str = Form("")):
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        if people_merge.preview(conn, pid, other) is None:
+            return RedirectResponse(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."),
+                                    status_code=303)
+        keep, gone = people_merge.which_stays(conn, pid, other)
+        try:
+            res = people_merge.merge(conn, keep, gone, name or None)
+        except (LookupError, ValueError):
+            return RedirectResponse(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."),
+                                    status_code=303)
+    try:
+        push.forget_person(c, gone)
+    except Exception as e:
+        log.warning("could not delete VictoriaMetrics series: %s", e)
+    msg = f"Merged into {res['name']}. Figures are counted again{', and the profile is rebuilt' if res.get('rebuild') else ''}."
+    return RedirectResponse(f"/people/{keep}?msg=" + quote_plus(msg), status_code=303)
 
 
 # ---------------------------------------------------------------- chats
