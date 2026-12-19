@@ -8,9 +8,9 @@
 {%- endif -%}
 {%- endmacro %}
 
-{% macro mirrored(cols, label, cls="") -%}
+{% macro mirrored(cols, label, cls="", unit="") -%}
 <div class="mirror {{ cls }}" role="img" aria-label="{{ label }}">
-{%- for c in cols -%}<span><i class="up" style="height:{{ c.up }}%"></i><i class="down" style="height:{{ c.down }}%"></i></span>{%- endfor -%}
+{%- for c in cols -%}<span{% if unit and c.start %} data-start="{{ c.start }}" data-label="{{ c.start.strftime('%B %Y') if unit == 'month' else 'the week of ' ~ c.start.strftime('%-d %B %Y') }}"{% endif %}><i class="up" style="height:{{ c.up }}%"></i><i class="down" style="height:{{ c.down }}%"></i></span>{%- endfor -%}
 </div>
 {%- endmacro %}
 

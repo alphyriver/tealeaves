@@ -1,0 +1,65 @@
+{% extends "base.html" %}{% block title %}Life events{% endblock %}{% block body %}
+{% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
+{% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+<p class="lede">Things that happened in your life or someone else's: a move, a new job, a trip, a loss. They mark
+the figures so a change has a reason beside it. Once a side-by-side check shows it helps, summaries and profiles near
+an event will take it into account too.</p>
+
+<h2>Where they show up</h2>
+<p class="key">On a person's page, each event is a mark along the top of the years strip, and clicking a
+column on the strip adds one right there. Your own events show on everyone's strip; someone else's show only on theirs.
+The Grafana dashboards mark them too.</p>
+
+<h2 id="add">Add an event</h2>
+{% macro fields(day, text, pid) -%}
+<label class="field">When<input type="date" name="at" value="{{ day }}" max="{{ today }}" required></label>
+<label class="field">Whose<select name="person_id">
+<option value="">Mine</option>
+{% for c in choices %}<option value="{{ c[0] }}"{{ ' selected' if c[0] == pid }}>{{ c[1] }}</option>{% endfor %}
+</select></label>
+<label class="field span2">What happened<input type="text" name="text" value="{{ text }}" maxlength="200" required
+{%- if not text %} placeholder="Moved house, a new job, a trip"{% endif %}></label>
+{%- endmacro %}
+<form class="eventform" method="post" action="/events">
+{{ fields(today, '', person) }}
+<button class="primary">Add event</button>
+</form>
+<p class="key">Only the date and a few words are needed. For now an event marks the figures only; summaries start
+using events once a side-by-side check shows they help.</p>
+
+<h2 id="events">All events</h2>
+{% set editing = request.query_params.get('edit', '')|int %}
+{% macro row(e, when, editing) -%}
+<li id="e-{{ e.id }}">
+{%- if editing == e.id %}
+<form class="eventform" method="post" action="/events/{{ e.id }}">
+{{ fields(e.day, e.text, e.pid) }}
+<span class="controls"><button class="primary">Save</button>
+<button formaction="/events/{{ e.id }}/delete">Delete</button>
+<a href="/events#e-{{ e.id }}">Cancel</a></span>
+</form>
+{%- else %}
+<span class="mon">{{ when }}</span>
+<span class="what">{{ e.text }} {% if e.pid %}<a class="theirs" href="/people/{{ e.pid }}">{{ e.name }}</a>{% else %}<span class="mine">Mine</span>{% endif %}</span>
+<a class="edit" href="/events?edit={{ e.id }}#e-{{ e.id }}">Edit<span class="visually-hidden"> “{{ e.text }}”</span></a>
+{%- endif %}
+</li>
+{%- endmacro %}
+{% if total %}
+<p class="key">{{ total }} event{{ 's' if total != 1 }}, newest first, grouped by year. Green: yours. Brown: someone
+else's.{% if older %} Years before {{ oldest_open }} fold away.{% endif %}</p>
+{% for y in years %}
+<h3 class="year">{{ y.year }}</h3>
+<ul class="lifelog">{% for e in y.events %}{{ row(e, e.day.strftime('%b'), editing) }}{% endfor %}</ul>
+{% endfor %}
+{% if older %}
+<details class="older"{{ ' open' if editing in older|map(attribute='id')|list }}><summary>{{ oldest_open - 1 }} and earlier: {{ older|length }} event{{ 's' if older|length != 1 }}</summary>
+<ul class="lifelog">{% for e in older %}{{ row(e, e.day.strftime('%b %Y'), editing) }}{% endfor %}</ul>
+</details>
+{% endif %}
+{% else %}
+<p class="key">No life events yet. Add one above, or from the years strip on a person's page.</p>
+{% endif %}
+<p class="key">Notes the importer writes for itself, like "import finished", are not life events and are not counted
+here.</p>
+{% endblock %}

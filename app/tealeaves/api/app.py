@@ -14,7 +14,7 @@ import os
 import re
 import shutil
 import zipfile
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
@@ -267,8 +267,12 @@ async def upload(file: UploadFile):
 
 # ---------------------------------------------------------------- mood check-in (#51)
 
+def _tz_name(conn) -> str:
+    return cfg.Config.load(conn).get("timezone") or "Asia/Singapore"
+
+
 def _today(conn):
-    return datetime.now(ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")).date()
+    return datetime.now(ZoneInfo(_tz_name(conn))).date()
 
 
 @app.get("/mood", response_class=HTMLResponse)
@@ -1313,29 +1317,115 @@ def preview_moved(text: str = ""):
 
 # ---------------------------------------------------------------- life events
 
-@app.get("/annotations", response_class=HTMLResponse)
-def annotations(request: Request):
+EVENT_YEARS_OPEN = 3  # the most recent years are listed open; older ones fold away
+
+
+def _event_people(conn, also: int | None = None) -> list:
+    """Whose an event can be: tracked people, plus one more (the person it already belongs to)."""
+    return conn.execute(
+        """SELECT id, display_name FROM persons
+           WHERE forgotten_at IS NULL AND (tracked OR id = %s) AND id <> coalesce(%s, 0)
+           ORDER BY display_name""", (also, db.me_person_id(conn))).fetchall()
+
+
+def _event_form(at: str, text: str, person_id: str) -> tuple[date, str, int | None] | str:
+    """The checked fields of an event, or what is wrong with them."""
+    text = " ".join(text.split())[:200]
+    if not text:
+        return "Say what happened in a few words."
+    try:
+        day = date.fromisoformat(at)
+    except ValueError:
+        return "Pick the date it happened."
+    return day, text, int(person_id) if person_id.isdigit() else None
+
+
+def _event_back(back: str) -> tuple[str, str]:
+    """Where to go after adding: back to the person page it was added from, else the list."""
+    if re.fullmatch(r"/people/\d+", back):
+        return back, "#together"
+    return "/events", "#events"
+
+
+@app.get("/events", response_class=HTMLResponse)
+def events(request: Request, person: int | None = None):
     with db.tx() as conn:
+        tzname = _tz_name(conn)
         rows = conn.execute(
-            """SELECT a.id, a.at, a.kind, a.text, p.display_name FROM annotations a
-               LEFT JOIN persons p ON p.id = a.person_id WHERE a.kind = 'life_event' ORDER BY a.at DESC""").fetchall()
-        people = conn.execute("SELECT id, display_name FROM persons WHERE tracked ORDER BY display_name").fetchall()
-    return render(request, "annotations.html", rows=rows, people=people)
+            """SELECT a.id, (a.at AT TIME ZONE %s)::date, a.text, a.person_id, p.display_name
+               FROM annotations a LEFT JOIN persons p ON p.id = a.person_id
+               WHERE a.kind = 'life_event' ORDER BY a.at DESC, a.id DESC""", (tzname,)).fetchall()
+        people = _event_people(conn, person)
+        today = _today(conn)
+    years, older = [], []
+    for aid, day, text, pid, name in rows:
+        e = {"id": aid, "day": day, "text": text, "pid": pid, "name": name}
+        if day.year > today.year - EVENT_YEARS_OPEN:
+            if not years or years[-1]["year"] != day.year:
+                years.append({"year": day.year, "events": []})
+            years[-1]["events"].append(e)
+        else:
+            older.append(e)
+    extra = {e["pid"]: e["name"] for e in [x for y in years for x in y["events"]] + older if e["pid"]}
+    choices = people + [(pid, name) for pid, name in extra.items() if pid not in {p[0] for p in people}]
+    return render(request, "events.html", years=years, older=older, total=len(rows), people=people,
+                  choices=sorted(choices, key=lambda c: c[1].casefold()), person=person,
+                  oldest_open=today.year - EVENT_YEARS_OPEN + 1, today=today)
+
+
+@app.post("/events")
+def add_event(at: str = Form(""), text: str = Form(""), person_id: str = Form(""), back: str = Form("")):
+    form = _event_form(at, text, person_id)
+    where, anchor = _event_back(back)
+    if isinstance(form, str):
+        key = "event_error" if anchor == "#together" else "error"
+        return RedirectResponse(f"{where}?{key}={quote_plus(form)}{anchor}", status_code=303)
+    day, text, pid = form
+    with db.tx() as conn:
+        conn.execute(
+            """INSERT INTO annotations (at, person_id, kind, text)
+               VALUES ((%s::date + time '12:00') AT TIME ZONE %s, %s, 'life_event', %s)""",
+            (day, _tz_name(conn), pid, text))
+    key = "added" if anchor == "#together" else "msg"
+    return RedirectResponse(f"{where}?{key}={quote_plus('Added “' + text + '”.')}{anchor}", status_code=303)
+
+
+@app.post("/events/{aid}")
+def edit_event(aid: int, at: str = Form(""), text: str = Form(""), person_id: str = Form("")):
+    form = _event_form(at, text, person_id)
+    if isinstance(form, str):
+        return RedirectResponse(f"/events?error={quote_plus(form)}", status_code=303)
+    day, text, pid = form
+    with db.tx() as conn:
+        n = conn.execute(
+            """UPDATE annotations SET at = (%s::date + time '12:00') AT TIME ZONE %s, text = %s, person_id = %s
+               WHERE id = %s AND kind = 'life_event'""", (day, _tz_name(conn), text, pid, aid)).rowcount
+    msg = "Saved." if n else "That event was already deleted."
+    return RedirectResponse(f"/events?msg={quote_plus(msg)}", status_code=303)
+
+
+@app.post("/events/{aid}/delete")
+def delete_event(aid: int):
+    with db.tx() as conn:
+        row = conn.execute("DELETE FROM annotations WHERE id = %s AND kind = 'life_event' RETURNING text",
+                           (aid,)).fetchone()
+    msg = f"Deleted “{row[0]}”." if row else "That event was already deleted."
+    return RedirectResponse(f"/events?msg={quote_plus(msg)}", status_code=303)
+
+
+@app.get("/annotations")
+def annotations_moved():
+    return RedirectResponse("/events", status_code=301)
 
 
 @app.post("/annotations")
-def add_annotation(at: str = Form(...), text: str = Form(...), person_id: str = Form("")):
-    with db.tx() as conn:
-        conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', %s)",
-                     (at, int(person_id) if person_id else None, text[:500]))
-    return RedirectResponse("/annotations", status_code=303)
+def add_annotation_moved(at: str = Form(""), text: str = Form(""), person_id: str = Form("")):
+    return add_event(at=at, text=text, person_id=person_id, back="")
 
 
 @app.post("/annotations/{aid}/delete")
-def delete_annotation(aid: int):
-    with db.tx() as conn:
-        conn.execute("DELETE FROM annotations WHERE id = %s AND kind = 'life_event'", (aid,))
-    return RedirectResponse("/annotations", status_code=303)
+def delete_annotation_moved(aid: int):
+    return delete_event(aid)
 
 
 def main() -> None:

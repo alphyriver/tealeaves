@@ -316,7 +316,37 @@ p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(
 .sample dd { margin: 0; font: 1.1rem/1.55 var(--serif); }
 #try-text { width: 100%; max-width: var(--measure); }
 
+/* Life events */
+.eventform { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.75rem 1rem; align-items: end; max-width: 54rem; margin: 0 0 0.6rem; }
+.eventform .field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
+.eventform .field input, .eventform .field select { color: var(--ink); }
+.eventform .span2 { grid-column: span 2; }
+.eventform > button { justify-self: start; }
+.eventform .controls { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
+.lifelog { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--ink); }
+.lifelog li { display: grid; grid-template-columns: 6.5rem minmax(0, 1fr) auto; gap: 0.3rem 1.25rem; padding: 0.75rem 0; border-bottom: 1px solid var(--vein); align-items: baseline; }
+.lifelog li:has(form) { display: block; }
+.lifelog .mon { font-size: 0.85rem; color: var(--ink-soft); }
+.lifelog .what { font: 1.2rem/1.4 var(--serif); }
+.lifelog .mine, .lifelog .theirs { font: 0.82rem var(--sans); margin-left: 0.3rem; white-space: nowrap; }
+.lifelog .mine { color: var(--sencha); }
+.lifelog .theirs { color: var(--hojicha); }
+.older { margin: 1rem 0 1.25rem; }
+.older .lifelog { margin-top: 0.5rem; }
+.add-event { margin-top: 1rem; }
+.eventform fieldset { border: 0; padding: 0; margin: 0; min-width: 0; }
+.eventform legend { padding: 0; margin-bottom: 0.25rem; }
+.eventform .choice label { padding: 0.35rem 0; color: var(--ink); }
+.add-event .eventform { margin-top: 0.75rem; }
+.eventform .whenline { grid-column: 1 / -1; margin: 0; }
+.add-event .choice { display: flex; gap: 1.25rem; }
+.mirror.pick span { cursor: pointer; }
+.mirror.pick span:hover { background: color-mix(in srgb, var(--vein) 45%, transparent); }
+
 @media (max-width: 760px) {
+  .eventform .span2 { grid-column: auto; }
+  .lifelog li { grid-template-columns: 3.5rem minmax(0, 1fr) auto; gap: 0.3rem 0.75rem; }
   .sample { grid-template-columns: 1fr; }
   .tgchats .wide, .chatlist .wide, .everyone-table .wide, .privacy-table .wide { display: none; }
   .privacy-table .narrow { display: inline; }

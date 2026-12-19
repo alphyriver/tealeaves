@@ -30,12 +30,40 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 </article>
 
 {% if p.together %}{% set t = p.together %}
-<section class="wide">
+<section class="wide" id="together">
 <h2>The years together</h2>
-<p class="key">One column per {{ t.unit }}. Your messages rise above the line, {{ p.name }}'s hang below it, on a square-root scale so quiet {{ t.unit }}s still show.{% if p.events %} Marks along the top are life events you added.{% endif %}</p>
+<p class="key">One column per {{ t.unit }}. Your messages rise above the line, {{ p.name }}'s hang below it, on a square-root scale so quiet {{ t.unit }}s still show.{% if p.events %} Marks along the top are life events: yours and {{ p.name }}'s.{% endif %} Click a {{ t.unit }} to add a life event there.</p>
 {% if p.events %}<div class="events">{% for e in p.events %}<span class="{{ 'flip' if e.flip }}" style="left:{{ e.left }}%" title="{{ e.at.strftime('%-d %B %Y') }}">{{ e.text }}</span>{% endfor %}</div>{% endif %}
-{{ fig.mirrored(t.cols, 'Messages per ' ~ t.unit ~ ' from ' ~ t.first.strftime('%B %Y') ~ ' to ' ~ t.last.strftime('%B %Y') ~ ', yours above the line and theirs below') }}
+{{ fig.mirrored(t.cols, 'Messages per ' ~ t.unit ~ ' from ' ~ t.first.strftime('%B %Y') ~ ' to ' ~ t.last.strftime('%B %Y') ~ ', yours above the line and theirs below', 'pick', t.unit) }}
 <div class="axis" aria-hidden="true">{% for y in t.years %}<span style="left:{{ y.left }}%">{{ y.label }}</span>{% endfor %}</div>
+{% set added = request.query_params.get('added') %}{% set event_error = request.query_params.get('event_error') %}
+{% if added %}<p class="ok">{{ added }}</p>{% endif %}
+<details class="add-event" id="add-event"{{ ' open' if event_error }}><summary>Add a life event</summary>
+{% if event_error %}<p class="bad">{{ event_error }}</p>{% endif %}
+<form class="eventform" method="post" action="/events">
+<p class="key whenline" data-when>Pick the date, or click a {{ t.unit }} on the strip above.</p>
+<label class="field">When<input type="date" name="at" value="{{ p.today }}" max="{{ p.today }}" required></label>
+<fieldset class="field"><legend>Whose</legend><span class="choice">
+<label><input type="radio" name="person_id" value="{{ p.id }}" checked> {{ p.name }}'s</label>
+<label><input type="radio" name="person_id" value=""> Mine</label></span></fieldset>
+<label class="field span2">What happened<input type="text" name="text" maxlength="200" required placeholder="Moved house, a new job, a trip"></label>
+<input type="hidden" name="back" value="/people/{{ p.id }}">
+<button class="primary">Add event</button>
+</form>
+<p class="key"><a href="/events">See and edit all life events</a></p>
+</details>
+<script>
+document.querySelectorAll('#together .mirror span[data-start]').forEach(function (col) {
+  col.title = col.dataset.label + ': click to add a life event';
+  col.addEventListener('click', function () {
+    var box = document.getElementById('add-event');
+    box.open = true;
+    box.querySelector('input[name=at]').value = col.dataset.start;
+    box.querySelector('[data-when]').textContent = 'Add an event in ' + col.dataset.label + '.';
+    box.querySelector('input[name=text]').focus();
+  });
+});
+</script>
 </section>
 {% endif %}
 
