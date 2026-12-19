@@ -14,6 +14,7 @@ import shutil
 import zipfile
 from datetime import datetime
 from pathlib import Path
+from urllib.parse import quote_plus
 
 from fastapi import FastAPI, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -22,6 +23,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 
 from .. import config as cfg
+from .. import chats as chat_store
 from .. import db, jobs
 from ..metrics import push
 from ..privacy import outbound
@@ -410,6 +412,39 @@ def exclude_chat(chat_id: int):
                         skipped_reason = CASE WHEN excluded THEN NULL ELSE 'excluded' END WHERE id = %s""", (chat_id,))
         jobs.enqueue(conn, "rollups", {}, priority=30)
     return RedirectResponse("/chats", status_code=303)
+
+
+@app.get("/chats/{chat_id}/delete", response_class=HTMLResponse)
+def delete_chat_page(request: Request, chat_id: int):
+    with db.tx() as conn:
+        info = chat_store.preview(conn, chat_id)
+    if info is None:
+        return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
+    return render(request, "chat_delete.html", chat=info)
+
+
+@app.post("/chats/{chat_id}/delete")
+def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form("")):
+    if confirm.strip().lower() != "delete":
+        return RedirectResponse(f"/chats/{chat_id}/delete?error=Type+delete+in+the+box+to+confirm.",
+                                status_code=303)
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        try:
+            res = chat_store.delete(conn, chat_id, keep_out=bool(keep_out))
+        except LookupError:
+            return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
+    for pid in res["people"]:
+        try:
+            push.forget_person(c, pid)
+        except Exception as e:
+            log.warning("could not delete VictoriaMetrics series: %s", e)
+    people = len(res["people"])
+    msg = f"Deleted {res['messages']} messages"
+    if people:
+        msg += f" and {people} {'person' if people == 1 else 'people'} found only in that chat"
+    msg += ". Later imports skip it." if res["kept_out"] else ". A later import can bring it back."
+    return RedirectResponse("/chats?msg=" + quote_plus(msg), status_code=303)
 
 
 @app.post("/chats/{chat_id}/confirm-size")

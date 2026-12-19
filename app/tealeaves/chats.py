@@ -1,0 +1,105 @@
+"""Deleting a chat: its messages, everything derived from them, and the people found nowhere else.
+
+The usual reason is a chat stored twice, once from an uploaded export and once from the Telegram pull.
+An HTML export names senders only by display name, so it creates its own person for the contact, and
+deleting the uploaded copy should take that duplicate person with it.
+
+With keep_out, a stub of the chat stays behind, marked excluded, so later imports skip it. Without it, a
+later pull or upload brings the chat back.
+"""
+from __future__ import annotations
+
+from . import db, jobs
+
+# Jobs that are not running yet; a job that is already running finishes or fails on its own.
+_WAITING = ("pending", "awaiting_approval", "waiting_budget", "failed")
+
+
+def _people_only_here(conn, chat_id: int, me: int | None) -> list[tuple[int, str]]:
+    """People who appear in this chat and in no other chat: they go with it."""
+    return conn.execute(
+        """WITH here AS (
+               SELECT person_id AS id FROM chat_members WHERE chat_id = %(c)s
+               UNION SELECT sender_person_id FROM messages WHERE chat_id = %(c)s AND sender_person_id IS NOT NULL
+               UNION SELECT counterpart_person_id FROM chats WHERE id = %(c)s AND counterpart_person_id IS NOT NULL)
+           SELECT p.id, p.display_name FROM persons p JOIN here ON here.id = p.id
+           WHERE p.id IS DISTINCT FROM %(me)s
+             AND NOT EXISTS (SELECT 1 FROM chat_members cm WHERE cm.person_id = p.id AND cm.chat_id <> %(c)s)
+             AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.sender_person_id = p.id AND m.chat_id <> %(c)s)
+             AND NOT EXISTS (SELECT 1 FROM chats ch WHERE ch.counterpart_person_id = p.id AND ch.id <> %(c)s)
+           ORDER BY p.display_name""",
+        {"c": chat_id, "me": me},
+    ).fetchall()
+
+
+def preview(conn, chat_id: int) -> dict | None:
+    """What delete() would remove, for the confirmation page."""
+    row = conn.execute(
+        """SELECT ch.id, ch.title, ch.kind, ch.platform,
+                  (SELECT count(*) FROM messages WHERE chat_id = ch.id),
+                  (SELECT count(*) FROM sessions WHERE chat_id = ch.id),
+                  (SELECT count(*) FROM findings f WHERE f.chat_id = ch.id
+                      OR f.session_id IN (SELECT id FROM sessions WHERE chat_id = ch.id)),
+                  (SELECT string_agg(DISTINCT i.source, ', ') FROM imports i
+                      WHERE i.id IN (SELECT import_id FROM messages WHERE chat_id = ch.id))
+           FROM chats ch WHERE ch.id = %s""", (chat_id,)).fetchone()
+    if not row:
+        return None
+    people = _people_only_here(conn, chat_id, db.me_person_id(conn))
+    return {"id": row[0], "title": row[1], "kind": row[2], "platform": row[3], "messages": row[4],
+            "sessions": row[5], "findings": row[6], "sources": row[7] or "", "people": [p[1] for p in people]}
+
+
+def delete(conn, chat_id: int, keep_out: bool = True) -> dict:
+    """Delete the chat's messages and analysis, and the people who appear only in it.
+
+    Returns the ids of the deleted people (their VictoriaMetrics series are the caller's to remove, after
+    commit) and counts for the message shown afterwards. Raises LookupError if the chat does not exist.
+    """
+    if not conn.execute("SELECT 1 FROM chats WHERE id = %s", (chat_id,)).fetchone():
+        raise LookupError(chat_id)
+    people = [p[0] for p in _people_only_here(conn, chat_id, db.me_person_id(conn))]
+    import_ids = [r[0] for r in conn.execute(
+        "SELECT DISTINCT import_id FROM messages WHERE chat_id = %s AND import_id IS NOT NULL", (chat_id,))]
+    messages = conn.execute("SELECT count(*) FROM messages WHERE chat_id = %s", (chat_id,)).fetchone()[0]
+
+    # Embeddings point at messages and sessions by id, without a foreign key, so nothing cascades to them.
+    conn.execute(
+        """DELETE FROM embeddings
+           WHERE (scope = 'message' AND ref_id IN (SELECT id FROM messages WHERE chat_id = %(c)s))
+              OR (scope = 'session' AND ref_id IN (SELECT id FROM sessions WHERE chat_id = %(c)s))""",
+        {"c": chat_id})
+    # Waiting jobs for this chat (summaries and the like); outbound_pending rows go with them.
+    conn.execute("DELETE FROM jobs WHERE scope->>'chat_id' = %s AND status = ANY(%s)",
+                 (str(chat_id), list(_WAITING)))
+
+    if keep_out:
+        # Messages take their scores and reactions with them; sessions take their findings.
+        conn.execute("DELETE FROM messages WHERE chat_id = %s", (chat_id,))
+        conn.execute("DELETE FROM sessions WHERE chat_id = %s", (chat_id,))
+        conn.execute("DELETE FROM findings WHERE chat_id = %s", (chat_id,))
+        conn.execute("DELETE FROM metric_rollups WHERE chat_id = %s", (chat_id,))
+        conn.execute("DELETE FROM metric_rollups_history WHERE chat_id = %s", (chat_id,))
+        conn.execute("DELETE FROM chat_members WHERE chat_id = %s", (chat_id,))
+        # Importers keep a chat excluded once it is (upsert_chat), so this stub keeps it out of later
+        # imports until "Include again" on the Chats page.
+        conn.execute(
+            """UPDATE chats SET excluded = true, skipped_reason = 'deleted', counterpart_person_id = NULL,
+                      size_confirm_needed = false WHERE id = %s""", (chat_id,))
+    else:
+        conn.execute("DELETE FROM chats WHERE id = %s", (chat_id,))  # everything else cascades
+
+    if people:
+        # Handles, pseudonyms, findings, rollups and annotations cascade from persons.
+        conn.execute("DELETE FROM persons WHERE id = ANY(%s)", (people,))
+
+    # An import with nothing left (every chat it brought in is deleted) stops counting as a finished
+    # import, so uploading the same file again imports it instead of reporting a duplicate.
+    if import_ids:
+        conn.execute(
+            """UPDATE imports i SET status = 'emptied', error = 'every chat from this import was deleted'
+               WHERE i.id = ANY(%s) AND i.status = 'done'
+                 AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.import_id = i.id)""", (import_ids,))
+
+    jobs.enqueue(conn, "rollups", {}, priority=30)
+    return {"messages": messages, "people": people, "kept_out": keep_out}

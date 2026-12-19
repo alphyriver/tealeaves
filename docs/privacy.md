@@ -40,6 +40,12 @@ Back up `secrets/pseudonym.key` and `secrets/session.key` separately. Without th
 
 The People page's Forget action blanks that person's message text, deletes their scores, findings, rollups, pseudonyms and metric series, and excludes them from future imports. It can't be undone.
 
+## Deleting a chat
+
+The Chats page's Delete action removes a chat's messages and everything made from them: scores, conversations, summaries, embeddings and the chat's rollups. Metrics are recalculated without it. People who appear in no other chat are deleted with it, including their notes and nicknames. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes before you type *delete*. It can't be undone.
+
+By default a stub of the chat stays, marked excluded, so later pulls and uploads skip it; "Include again" on the Chats page lets it back in. Untick "Keep it out of future imports" to remove the chat completely, so that the next import that includes it brings it back. Once every chat from an upload is deleted, uploading the same file again imports it instead of reporting a duplicate.
+
 ## Other people's messages
 
 - The archive is for your own reflection. Findings about a contact are not shared, not used to confront anyone, and not used to make decisions about a person.

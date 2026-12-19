@@ -29,6 +29,24 @@ jobs:
     defaults:
       run:
         working-directory: app
+    # Tests that need a database (test_chat_delete.py) use this one; they skip without DATABASE_URL.
+    # Postgres 16 with pgvector, as in app/docker-compose.yml.
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.7-pg16
+        env:
+          POSTGRES_USER: tealeaves
+          POSTGRES_PASSWORD: tealeaves
+          POSTGRES_DB: tealeaves
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tealeaves"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://tealeaves:tealeaves@localhost:5432/tealeaves
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
