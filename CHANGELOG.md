@@ -2,6 +2,13 @@
 
 Release notes for each version, newest first. The release pull request adds each entry from the conventional commit messages merged since the last release (see [docs/releasing.md](docs/releasing.md)). Dated notes on the design docs are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
+## [0.5.0](https://github.com/alphyriver/tealeaves/compare/v0.4.1...v0.5.0) (2026-12-19)
+
+
+### New features
+
+* resume a Telegram pull that a restart stopped ([#26](https://github.com/alphyriver/tealeaves/issues/26)) ([5c5da09](https://github.com/alphyriver/tealeaves/commit/5c5da092be040892941282c505e06bfc2fbd72ef))
+
 ## [0.4.1](https://github.com/alphyriver/tealeaves/compare/v0.4.0...v0.4.1) (2026-12-19)
 
 
