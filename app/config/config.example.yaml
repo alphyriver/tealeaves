@@ -12,7 +12,7 @@ import:
   platforms:
     telegram:
       api_pull: false           # the nightly pull; log in on the Telegram page first
-      selection: all            # all, only (chats ticked under Pull) or all_except (unticked under Skip)
+      selection: ask            # what happens to a new chat: all_except (pulled), ask (waits for your answer on the Telegram page) or only (left out)
 
 filters:
   group_size_limit: 50

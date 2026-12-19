@@ -267,7 +267,27 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .inline-form input[type=date] { padding: 0.3rem 0.5rem; border: 1px solid var(--vein); border-radius: 3px; background: transparent; }
 p.aside { margin: 0.5rem 0 0; }
 
+/* Telegram (#38): three facts about pulls, the new-chat question, and chats in groups with a switch each. */
+.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem 2rem; margin: 2rem 0 0.75rem; padding: 1rem 0; border-top: 1px solid var(--ink-soft); border-bottom: 1px solid var(--vein); }
+.trio dt { font: 0.8rem var(--sans); color: var(--ink-soft); }
+.trio dd { margin: 0.2rem 0 0; }
+.trio dd.big { font: 1.3rem/1.3 var(--serif); }
+.asknew { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; margin: 1.5rem 0; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); }
+.asknew p { margin: 0; flex: 1 1 24rem; font: 1.05rem/1.5 var(--serif); }
+.choice fieldset { border: 0; padding: 0; margin: 0 0 0.75rem; }
+.choice legend { font: 1.2rem var(--serif); margin-bottom: 0.4rem; }
+.choice label { display: block; padding: 0.3rem 0; }
+.find { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin: 2rem 0 0.5rem; }
+.find input[type=search], .find select { padding: 0.35rem 0.5rem; border: 1px solid var(--vein); border-radius: 3px; background: transparent; }
+.bulk { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin-bottom: 1rem; }
+.tggroup h3 { font: 1.4rem var(--serif); margin: 2rem 0 0.4rem; }
+.tggroup h3 .muted { font: 0.9rem var(--sans); margin-left: 0.5rem; }
+.tgchats button[aria-pressed] { min-width: 5.5rem; }
+
 @media (max-width: 760px) {
+  .tgchats .wide { display: none; }
+  .tgchats button[aria-pressed] { min-width: 4.5rem; }
+  .trio { grid-template-columns: 1fr; }
   .moodstrip { grid-template-columns: repeat(14, 18px); }
   .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
   body { display: block; }

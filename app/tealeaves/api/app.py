@@ -14,7 +14,7 @@ import os
 import re
 import shutil
 import zipfile
-from datetime import datetime
+from datetime import datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
@@ -147,7 +147,7 @@ def _imports(conn, limit: int, offset: int = 0, show: str = "all") -> list[dict]
     written only when it ends) and, for a Telegram pull, the name of the chat it is on."""
     cur = conn.execute(
         f"""SELECT i.id, i.source, i.file_name, i.started_at, i.finished_at, i.messages_new, i.messages_updated,
-                   i.chats_skipped, i.status, i.error, i.started_by, i.chats_total, i.chats_done, d.title AS chat,
+                   i.chats_skipped, i.status, i.error, i.started_by, i.chats_total, i.chats_done, d.title AS chat, i.current_chat AS current,
                    CASE WHEN i.status = 'running'
                         THEN (SELECT count(*) FROM messages m WHERE m.import_id = i.id) END AS arrived
             FROM imports i LEFT JOIN telegram_dialogs d ON d.platform_chat_id = i.current_chat
@@ -222,7 +222,8 @@ def import_page(request: Request):
             store = tg.DbStore(conn)
             step = tg.state(store)
             account = store.load() if step == "logged_in" else None
-        picked = conn.execute("SELECT count(*) FROM telegram_dialogs WHERE include").fetchone()[0]
+        picked = tg.pulled_count(conn, c.get("import.platforms.telegram.selection") or "ask",
+                                 int(c.get("filters.group_size_limit") or 50))
         running = conn.execute(
             """SELECT i.id, (SELECT count(*) FROM messages m WHERE m.import_id = i.id) FROM imports i
                WHERE i.source = 'api' AND i.status = 'running' ORDER BY i.id DESC LIMIT 1""").fetchone()
@@ -325,28 +326,156 @@ def _telegram_redirect(msg: str | None = None, error: str | None = None) -> Redi
     return RedirectResponse("/telegram" + (f"?{urlencode(q)}" if q else ""), status_code=303)
 
 
+TELEGRAM_GROUPS = (("direct", "One to one", ("direct",)), ("group", "Groups", ("group",)),
+                   ("other", "Channels, bots and Saved Messages", ("channel", "bot", "saved")))
+TELEGRAM_FIRST_ROWS = 8  # each group lists its most recent 8 chats until Show all opens the rest in place
+
+
+def _telegram_state(stored: int, last_stored, last_message, on: bool, pulling: bool) -> str:
+    """What the Pulled column says for one chat."""
+    if pulling:
+        return "Pulling now"
+    if not on:
+        return "Kept, no longer pulled" if stored else "Not pulled"
+    if not stored:
+        return "Waits for the next pull"
+    if last_message is None or (last_stored and last_stored >= last_message - timedelta(minutes=5)):
+        return "Up to date"
+    return f"Pulled up to {last_stored:%-d %b %Y}"
+
+
 @app.get("/telegram", response_class=HTMLResponse)
-def telegram_page(request: Request, msg: str | None = None, error: str | None = None):
+def telegram_page(request: Request, msg: str | None = None, error: str | None = None, q: str = "",
+                  show: str = "all", open: str = ""):
+    """Connect Telegram, see where pulls are, answer for new chats, and switch chats on or off."""
+    q, show = q.strip(), show if show in ("all", "pulled", "not") else "all"
     with db.tx() as conn:
         c = cfg.Config.load(conn)
+        tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+        now = datetime.now(tz)
         store = tg.DbStore(conn)
         account = store.load()
         step = tg.state(store)
-        dialogs = conn.execute(
+        mode = c.get("import.platforms.telegram.selection") or "ask"
+        limit = int(c.get("filters.group_size_limit") or 50)
+        nightly = bool(c.get("import.platforms.telegram.api_pull"))
+        latest = _imports(conn, 1, show="pulls")
+        running = latest[0] if latest and latest[0]["status"] == "running" else None
+        finished = conn.execute(
+            """SELECT finished_at, messages_new FROM imports WHERE source = 'api' AND status = 'done' AND finished_at IS NOT NULL
+               ORDER BY id DESC LIMIT 1""").fetchone()
+        stored = {r[0]: (r[1], r[2]) for r in conn.execute(
+            """SELECT ch.platform_chat_id, count(*), max(m.sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+               WHERE ch.platform = 'telegram' GROUP BY 1""")}
+        rows = conn.execute(
             """SELECT d.platform_chat_id, d.kind, d.title, d.member_count, d.last_message_at, d.include, d.exclude,
                       d.first_seen_at > now() - interval '7 days'
-                        AND d.first_seen_at > (SELECT min(first_seen_at) FROM telegram_dialogs) + interval '1 hour' AS new,
-                      (SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-                        WHERE ch.platform = 'telegram' AND ch.platform_chat_id = d.platform_chat_id) AS stored
-               FROM telegram_dialogs d ORDER BY d.last_message_at DESC NULLS LAST""").fetchall()
-        pulls = _imports(conn, 1, show="pulls")  # the latest; the full history is on Status and /imports
+                        AND d.first_seen_at > (SELECT min(first_seen_at) FROM telegram_dialogs) + interval '1 hour'
+               FROM telegram_dialogs d
+               WHERE NOT EXISTS (SELECT 1 FROM chats c WHERE c.platform = 'telegram'
+                                 AND c.platform_chat_id = d.platform_chat_id AND c.deleted_at IS NOT NULL)
+               ORDER BY d.last_message_at DESC NULLS LAST""").fetchall()
+        waiting = tg.waiting_new_chats(conn, limit) if mode == "ask" else []
         requested = cfg.get_state(conn, "telegram_pull_requested_at")
         started = cfg.get_state(conn, "telegram_pull_started_for")
-    return render(request, "telegram.html", step=step, account=account, dialogs=dialogs, pulls=pulls,
-                  creds=tg.api_credentials() is not None, mode=c.get("import.platforms.telegram.selection") or "all",
-                  nightly=bool(c.get("import.platforms.telegram.api_pull")), schedule=c.get("import.schedule"),
-                  group_limit=c.get("filters.group_size_limit"), pull_waiting=bool(requested and requested != started),
-                  msg=msg, error=error)
+    groups = []
+    for key, label, kinds in TELEGRAM_GROUPS:
+        chats = []
+        for pid, kind, title, members, last, inc, exc, new in rows:
+            if kind not in kinds:
+                continue
+            pullable = kind == "direct" or (kind == "group" and (members is None or members <= limit))
+            on = pullable and tg.wanted(mode, pid, {pid} if inc else set(), {pid} if exc else set())
+            n, last_stored = stored.get(pid, (0, None))
+            chats.append({"pid": pid, "title": title or "(no name)", "new": new, "on": on, "pullable": pullable,
+                          "kind": {"direct": "One to one", "group": f"Group, {members} members" if members else "Group",
+                                   "channel": "Channel", "bot": "Bot", "saved": "Saved Messages"}[kind],
+                          "big": kind == "group" and not pullable, "stored": n,
+                          "last": last.astimezone(tz) if last else None,
+                          "state": _telegram_state(n, last_stored, last, on,
+                                                   bool(running and running.get("current") == pid))
+                          if pullable else ("Too big to pull" if kind == "group" else "Never pulled")})
+        total, pulled = len(chats), sum(1 for x in chats if x["on"])
+        if q:
+            chats = [x for x in chats if q.lower() in x["title"].lower()]
+        if show != "all":
+            chats = [x for x in chats if x["on"] == (show == "pulled")]
+        narrowed = bool(q) or show != "all"
+        closed = key == "other" and not narrowed and open != key
+        shown = chats if narrowed or open == key else chats[:TELEGRAM_FIRST_ROWS]
+        groups.append({"key": key, "label": label, "total": total, "pulled": pulled, "matching": len(chats),
+                       "rows": [] if closed else shown, "closed": closed,
+                       "more": 0 if closed else len(chats) - len(shown)})
+    next_pull = None
+    if nightly:
+        from croniter import croniter
+        next_pull = croniter(c.get("import.schedule") or "0 3 * * *", now).get_next(datetime)
+    return render(request, "telegram.html", step=step, account=account, groups=groups, mode=mode,
+                  answer=tg.policy(mode), creds=tg.api_credentials() is not None, nightly=nightly,
+                  next_pull=next_pull, running=running, finished=finished, waiting=waiting, today=now.date(),
+                  group_limit=limit, pull_waiting=bool(requested and requested != started), q=q, show=show,
+                  open=open, msg=msg, error=error, tz=tz)
+
+
+def _telegram_back(form, msg: str | None = None) -> RedirectResponse:
+    """Back to the Telegram page with the search, filter and open group the form came from."""
+    from urllib.parse import urlencode
+    keep = {k: str(form.get(k)) for k in ("q", "show", "open") if form.get(k) and form.get(k) != "all"}
+    if msg:
+        keep["msg"] = msg
+    return RedirectResponse("/telegram" + (f"?{urlencode(keep)}" if keep else "") + "#chats", status_code=303)
+
+
+@app.post("/telegram/chats/pull")
+async def telegram_chat_pull(request: Request):
+    """Switch one chat, the chats a search and filter show, or the new chats waiting for an answer."""
+    form = await request.form()
+    on = form.get("on") == "1"
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        mode = c.get("import.platforms.telegram.selection") or "ask"
+        limit = int(c.get("filters.group_size_limit") or 50)
+        which = form.get("which")
+        if which == "waiting":
+            pids = [pid for pid, _ in tg.waiting_new_chats(conn, limit)]
+        elif which == "shown":
+            q, show = str(form.get("q") or "").strip().lower(), str(form.get("show") or "all")
+            pids = []
+            for pid, kind, title, members, inc, exc in conn.execute(
+                    "SELECT platform_chat_id, kind, title, member_count, include, exclude FROM telegram_dialogs"):
+                if not (kind == "direct" or (kind == "group" and (members is None or members <= limit))):
+                    continue
+                if q and q not in (title or "").lower():
+                    continue
+                is_on = tg.wanted(mode, pid, {pid} if inc else set(), {pid} if exc else set())
+                if show == "all" or is_on == (show == "pulled"):
+                    pids.append(pid)
+        else:
+            pids = [str(p) for p in form.getlist("pid")]
+        tg.set_pull(conn, pids, on, mode)
+    if not which:  # one chat: its row shows the change
+        return _telegram_back(form)
+    n = len(pids)
+    chats = f"{n} chat{'s' if n != 1 else ''}"
+    return _telegram_back(form, f"{chats} will be pulled from the next pull on." if on else f"{chats} won't be pulled any more.")
+
+
+@app.post("/telegram/new-chats")
+def telegram_new_chats(answer: str = Form(...)):
+    if answer not in tg.NEW_CHAT_POLICIES:
+        return _telegram_redirect(error="Pick one of the three answers for new chats.")
+    with db.tx() as conn:
+        tg.set_policy(conn, answer)
+    return _telegram_redirect(msg={"pull": "New chats will be pulled from the next pull on.",
+                                   "ask": "New chats will be listed here for you to answer.",
+                                   "skip": "New chats will be left out."}[answer])
+
+
+@app.post("/telegram/nightly")
+def telegram_nightly(on: str = Form("0")):
+    with db.tx() as conn:
+        cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", on == "1")
+    return _telegram_redirect(msg="Nightly pulls are on." if on == "1" else "Nightly pulls are off.")
 
 
 async def _telegram_call(fn, *args) -> tuple[object, str | None]:
@@ -401,24 +530,6 @@ async def telegram_logout():
 async def telegram_refresh():
     n, error = await _telegram_call(lambda conn: tg.refresh_dialogs(conn, tg.telethon_client))
     return _telegram_redirect(msg=None if error else f"Found {n} chats.", error=error)
-
-
-@app.post("/telegram/selection")
-async def telegram_selection(request: Request):
-    form = await request.form()
-    mode = str(form.get("mode") or "all")
-    if mode not in tg.SELECTION_MODES:
-        return _telegram_redirect(error="unknown selection mode")
-    include = {str(x) for x in form.getlist("include")}
-    exclude = {str(x) for x in form.getlist("exclude")}
-    shown = {str(x) for x in form.getlist("shown")}
-    with db.tx() as conn:
-        cfg.set_ui_setting(conn, "import.platforms.telegram.selection", mode)
-        cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", form.get("nightly") == "on")
-        for pid in shown:  # both lists are kept, whichever mode is on
-            conn.execute("UPDATE telegram_dialogs SET include = %s, exclude = %s WHERE platform_chat_id = %s",
-                         (pid in include, pid in exclude, pid))
-    return _telegram_redirect(msg="Saved.")
 
 
 @app.post("/telegram/pull")

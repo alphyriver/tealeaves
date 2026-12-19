@@ -72,6 +72,7 @@ def test_a_stopped_pull_keeps_its_messages_and_the_next_carries_on(conn, telegra
     from tealeaves import importer_service
     from tealeaves.importers import telegram_api
 
+    cfg.set_ui_setting(conn, "import.platforms.telegram.selection", "all_except")  # new chats are pulled
     c = cfg.Config.load(conn)
     reached = asyncio.Event()
 

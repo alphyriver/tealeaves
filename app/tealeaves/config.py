@@ -23,9 +23,10 @@ DEFAULTS: dict[str, Any] = {
         "edit_recheck_days": 7,
         "platforms": {
             "telegram": {"enabled": True, "route": "desktop_json", "api_pull": False,
-                         # which chats the API pull fetches: all, only (ticked ones) or all_except (unticked ones);
-                         # chats new since you chose are pulled in "all" and "all_except", ignored in "only"
-                         "selection": "all"},
+                         # which chats the API pull fetches (telegram_account.SELECTION_MODES): each chat is
+                         # switched on or off on the Telegram page; a new chat is pulled under all_except,
+                         # left out under only, and left out but asked about under ask (the default)
+                         "selection": "ask"},
             "whatsapp": {"enabled": False},
             "instagram": {"enabled": False},
         },

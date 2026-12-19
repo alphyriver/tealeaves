@@ -20,7 +20,13 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from . import config as cfg
 
-SELECTION_MODES = ("all", "only", "all_except")
+# How the API pull picks chats. Each chat can be switched on (include) or off (exclude) on the Telegram page;
+# a chat with neither is undecided, and the mode says what happens to it: all_except pulls it, only and ask
+# leave it out, and ask also lists it on the Telegram page when it appeared after asking began.
+# "all" (pull every chat, switches ignored) is from before 0.6.0 and is kept so existing configs still work.
+SELECTION_MODES = ("all", "only", "all_except", "ask")
+# The Telegram page's three answers to "When a new chat appears", and the mode each one sets.
+NEW_CHAT_POLICIES = {"pull": "all_except", "ask": "ask", "skip": "only"}
 PENDING_MINUTES = 15
 
 
@@ -71,7 +77,7 @@ def normalise_phone(phone: str) -> str:
 
 def wanted(mode: str, pid: str, include: set[str], exclude: set[str]) -> bool:
     """Whether the API pull fetches the chat pid under the chosen selection mode."""
-    if mode == "only":
+    if mode in ("only", "ask"):
         return pid in include
     if mode == "all_except":
         return pid not in exclude
@@ -248,6 +254,62 @@ def record_dialog(conn, pid: str, kind: str, title: str | None, member_count: in
                member_count = COALESCE(EXCLUDED.member_count, telegram_dialogs.member_count),
                last_message_at = EXCLUDED.last_message_at, seen_at = now()""",
         {"pid": pid, "kind": kind, "title": title, "count": member_count, "last": last_message_at})
+
+
+def policy(mode: str) -> str:
+    """The Telegram page's answer for a selection mode: pull, ask or skip."""
+    return {"only": "skip", "ask": "ask"}.get(mode, "pull")
+
+
+def set_pull(conn, pids, on: bool, mode: str) -> str:
+    """Switch the given chats on or off for the API pull, and return the mode in force afterwards.
+    Under the old "all" mode the switches did nothing, so the first switch turns it into all_except
+    with every other chat still on."""
+    pids = list(pids)
+    if mode == "all":
+        conn.execute("UPDATE telegram_dialogs SET include = false, exclude = false")
+        cfg.set_ui_setting(conn, "import.platforms.telegram.selection", "all_except")
+        mode = "all_except"
+    if pids:
+        conn.execute("UPDATE telegram_dialogs SET include = %s, exclude = %s WHERE platform_chat_id = ANY(%s)",
+                     (on, not on, pids))
+    return mode
+
+
+def set_policy(conn, answer: str) -> None:
+    """Save the answer to "When a new chat appears". Choosing ask starts the clock for what counts as new."""
+    mode = NEW_CHAT_POLICIES[answer]
+    if mode == "ask" and cfg.Config.load(conn).get("import.platforms.telegram.selection") != "ask":
+        cfg.set_state(conn, "telegram_ask_since", datetime.now(timezone.utc).isoformat())
+    cfg.set_ui_setting(conn, "import.platforms.telegram.selection", mode)
+
+
+def waiting_new_chats(conn, group_limit: int) -> list[tuple[str, str]]:
+    """Chats that appeared since asking began and are neither on nor off: (id, title), newest first.
+    Only chats that can be pulled at all (one-to-one, and groups within the size limit) are asked about.
+    Before the first pull nothing counts as new: the whole list is new then, and is picked below it."""
+    since = cfg.get_state(conn, "telegram_ask_since")
+    first_pull = conn.execute("SELECT min(started_at) FROM imports WHERE source = 'api'").fetchone()[0]
+    if first_pull is None:
+        return []
+    return [(r[0], r[1]) for r in conn.execute(
+        """SELECT platform_chat_id, title FROM telegram_dialogs
+           WHERE NOT include AND NOT exclude AND title IS NOT NULL
+             AND first_seen_at > greatest(%s::timestamptz, coalesce(%s::timestamptz, %s::timestamptz))
+             AND (kind = 'direct' OR (kind = 'group' AND (member_count IS NULL OR member_count <= %s)))
+           ORDER BY first_seen_at DESC""", (first_pull, since, first_pull, group_limit)).fetchall()]
+
+
+PULLABLE = "(d.kind = 'direct' OR (d.kind = 'group' AND (d.member_count IS NULL OR d.member_count <= %(limit)s)))"
+
+
+def pulled_count(conn, mode: str, group_limit: int) -> int:
+    """How many listed chats the next pull fetches (channels, bots, Saved Messages and big groups never are)."""
+    on = {"all": "true", "all_except": "NOT d.exclude"}.get(mode, "d.include")
+    return conn.execute(f"""SELECT count(*) FROM telegram_dialogs d WHERE {PULLABLE} AND {on}
+                             AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.platform = 'telegram'
+                                             AND c.platform_chat_id = d.platform_chat_id AND c.deleted_at IS NOT NULL)""",
+                        {"limit": group_limit}).fetchone()[0]
 
 
 def selection(conn) -> tuple[set[str], set[str]]:
