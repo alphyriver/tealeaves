@@ -91,7 +91,7 @@ def render(request: Request, name: str, **ctx):
             f"""SELECT (SELECT count(*) FROM outbound_pending WHERE status = 'pending'),
                       ({TRACKED_PEOPLE}),
                       (SELECT count(*) FROM chats WHERE NOT excluded AND skipped_reason IS NULL),
-                      (SELECT count(*) FROM annotations)""").fetchone()
+                      (SELECT count(*) FROM annotations WHERE kind = 'life_event')""").fetchone()
     nav = {"tracked": tracked, "chats": chats, "events": events}
     return templates.TemplateResponse(request, name, {"pending_approvals": pending, "nav": nav, **ctx})
 
@@ -209,13 +209,18 @@ def telegram_page(request: Request, msg: str | None = None, error: str | None = 
         step = tg.state(store)
         dialogs = conn.execute(
             """SELECT d.platform_chat_id, d.kind, d.title, d.member_count, d.last_message_at, d.include, d.exclude,
-                      d.first_seen_at > now() - interval '7 days' AS new,
+                      d.first_seen_at > now() - interval '7 days'
+                        AND d.first_seen_at > (SELECT min(first_seen_at) FROM telegram_dialogs) + interval '1 hour' AS new,
                       (SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
                         WHERE ch.platform = 'telegram' AND ch.platform_chat_id = d.platform_chat_id) AS stored
                FROM telegram_dialogs d ORDER BY d.last_message_at DESC NULLS LAST""").fetchall()
+        # A running pull records its total only when it ends: count what it has stored so far.
         pulls = conn.execute(
-            """SELECT id, started_at, finished_at, status, messages_new, error FROM imports
-               WHERE source = 'api' ORDER BY id DESC LIMIT 5""").fetchall()
+            """SELECT i.id, i.started_at, i.finished_at, i.status,
+                      CASE WHEN i.status = 'running'
+                           THEN (SELECT count(*) FROM messages m WHERE m.import_id = i.id) ELSE i.messages_new END,
+                      i.error
+               FROM imports i WHERE i.source = 'api' ORDER BY i.id DESC LIMIT 5""").fetchall()
         requested = cfg.get_state(conn, "telegram_pull_requested_at")
         started = cfg.get_state(conn, "telegram_pull_started_for")
     return render(request, "telegram.html", step=step, account=account, dialogs=dialogs, pulls=pulls,
@@ -514,7 +519,7 @@ def include_deleted_chat(chat_id: int):
         conn.execute(
             """UPDATE chats SET deleted_at = NULL, excluded = false, skipped_reason = NULL
                WHERE id = %s AND skipped_reason = 'deleted'""", (chat_id,))
-    return RedirectResponse("/chats?msg=" + quote_plus("Included again. The next import that has this chat "
+    return RedirectResponse("/chats?msg=" + quote_plus("Allowed again. The next import that has this chat "
                                                        "brings it back."), status_code=303)
 
 
@@ -531,8 +536,12 @@ def exclude_chat(chat_id: int):
 def delete_chat_page(request: Request, chat_id: int):
     with db.tx() as conn:
         info = chat_store.preview(conn, chat_id)
+        gone = conn.execute("SELECT deleted_at IS NOT NULL FROM chats WHERE id = %s", (chat_id,)).fetchone()
     if info is None:
         return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
+    if gone and gone[0]:  # already deleted: what is left only keeps it out of imports
+        return RedirectResponse("/chats?error=" + quote_plus("That chat is already deleted. Use Allow again to let "
+                                                              "imports bring it back."), status_code=303)
     return render(request, "chat_delete.html", chat=info)
 
 

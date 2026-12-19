@@ -10,11 +10,12 @@
 <td>{% if c[2] in ('direct','group','supergroup') %}<form class="inline" method="post" action="/chats/{{c[0]}}/exclude"><button>{{'Include again' if c[7] else 'Exclude'}}</button></form>{% endif %}
 <form class="inline" method="get" action="/chats/{{c[0]}}/delete"><button class="danger">Delete</button></form></td></tr>{% endfor %}</table>
 {% if deleted %}
-<h2>Deleted chats</h2>
-<p class="lede">Kept out of imports. Nothing from them is stored, not even the name.</p>
+<h2>Kept out of imports</h2>
+<p class="lede">Chats you deleted. Nothing from them is stored, not even the name: each row only lets the importer
+recognise the chat and leave it out. Allow it again and the next import that has it brings it back.</p>
 <table><tr><th>Chat</th><th>Kind</th><th>Deleted</th><th></th></tr>
 {% for d in deleted %}<tr><td class="muted">{{ 'A forgotten person\'s chat' if d[3] == 'forgotten' else 'Deleted chat' }}</td><td>{{d[2]}}</td><td>{{d[4].strftime('%Y-%m-%d')}}</td>
-<td>{% if d[3] == 'deleted' %}<form class="inline" method="post" action="/chats/{{d[0]}}/include-again"><button>Include again</button></form>{% endif %}
-<form class="inline" method="get" action="/chats/{{d[0]}}/delete"><button class="danger">Remove</button></form></td></tr>{% endfor %}</table>
+<td>{% if d[3] == 'deleted' %}<form class="inline" method="post" action="/chats/{{d[0]}}/include-again"><button>Allow again</button></form>
+{%- else %}<span class="muted">Stays out while that person is forgotten</span>{% endif %}</td></tr>{% endfor %}</table>
 {% endif %}
 {% endblock %}
