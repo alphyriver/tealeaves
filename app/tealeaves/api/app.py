@@ -24,6 +24,7 @@ from markupsafe import Markup, escape
 
 from .. import config as cfg
 from .. import chats as chat_store
+from ..privacy import forget as forget_store
 from .. import db, jobs
 from ..metrics import push
 from ..privacy import outbound
@@ -247,7 +248,7 @@ def people(request: Request, q: str = "", show: str = "direct"):
                FROM persons p
                LEFT JOIN chats ch ON ch.counterpart_person_id = p.id
                LEFT JOIN messages m ON m.chat_id = ch.id
-               WHERE p.id <> coalesce(%s, 0) AND p.display_name ILIKE %s
+               WHERE p.id <> coalesce(%s, 0) AND p.forgotten_at IS NULL AND p.display_name ILIKE %s
                GROUP BY p.id ORDER BY direct_msgs DESC NULLS LAST, p.display_name""",
             (me, f"%{q}%")).fetchall()
         if show == "direct":
@@ -297,8 +298,9 @@ def _ago(then: datetime | None, now: datetime) -> str:
 def person(request: Request, pid: int):
     with db.tx() as conn:
         me = db.me_person_id(conn)
-        row = conn.execute("SELECT id, display_name, tracked, excluded, nicknames FROM persons WHERE id = %s",
-                           (pid,)).fetchone()
+        row = conn.execute(
+            "SELECT id, display_name, tracked, excluded, nicknames FROM persons WHERE id = %s AND forgotten_at IS NULL",
+            (pid,)).fetchone()
         if row is None or pid == me:
             return RedirectResponse("/people?error=No+such+person.", status_code=303)
         stats = conn.execute(
@@ -368,27 +370,23 @@ def set_nicknames(pid: int, nicknames: str = Form("")):
 
 @app.post("/people/{pid}/forget")
 def forget(pid: int, confirm: str = Form("")):
-    if confirm != "forget":
+    if confirm.strip().lower() != "forget":
         return RedirectResponse(f"/people/{pid}?error=Type+forget+in+the+box+to+confirm.", status_code=303)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        if pid == db.me_person_id(conn):
+        try:
+            res = forget_store.forget(conn, pid)
+        except ValueError:
             return RedirectResponse(f"/people/{pid}?error=You+can%27t+forget+yourself.", status_code=303)
-        conn.execute("DELETE FROM message_scores WHERE message_id IN (SELECT id FROM messages WHERE sender_person_id = %s)", (pid,))
-        conn.execute("UPDATE messages SET body = NULL, word_count = 0 WHERE sender_person_id = %s", (pid,))
-        conn.execute("DELETE FROM findings WHERE person_id = %s", (pid,))
-        conn.execute("DELETE FROM metric_rollups WHERE person_id = %s", (pid,))
-        conn.execute("DELETE FROM metric_rollups_history WHERE person_id = %s", (pid,))
-        conn.execute("DELETE FROM pseudonyms WHERE person_id = %s", (pid,))
-        conn.execute("DELETE FROM handles WHERE person_id = %s", (pid,))
-        conn.execute("""UPDATE persons SET display_name = 'Forgotten person', nicknames = '{}', notes = NULL,
-                        tracked = false, excluded = true WHERE id = %s""", (pid,))
-        jobs.enqueue(conn, "rollups", {}, priority=30)
+        except LookupError:
+            return RedirectResponse("/people?error=No+such+person.", status_code=303)
     try:
         push.forget_person(c, pid)
     except Exception as e:
         log.warning("could not delete VictoriaMetrics series: %s", e)
-    return RedirectResponse("/people?msg=Forgotten.+Their+messages+are+blanked+and+their+findings+deleted.", status_code=303)
+    msg = (f"Forgotten. {res['messages']} messages and everything made from them are deleted, "
+           "and later imports leave this person out.")
+    return RedirectResponse("/people?msg=" + quote_plus(msg), status_code=303)
 
 
 # ---------------------------------------------------------------- chats
@@ -400,9 +398,25 @@ def chats(request: Request):
             """SELECT ch.id, ch.platform, ch.kind, ch.title, ch.member_count, ch.member_count_source,
                       ch.size_confirm_needed, ch.excluded, ch.skipped_reason,
                       (SELECT count(*) FROM messages m WHERE m.chat_id = ch.id)
-               FROM chats ch ORDER BY ch.skipped_reason NULLS FIRST, ch.kind, ch.title""").fetchall()
+               FROM chats ch WHERE ch.deleted_at IS NULL
+               ORDER BY ch.skipped_reason NULLS FIRST, ch.kind, ch.title""").fetchall()
+        deleted = conn.execute(
+            """SELECT id, platform, kind, skipped_reason, deleted_at FROM chats WHERE deleted_at IS NOT NULL
+               ORDER BY deleted_at DESC""").fetchall()
         limit = cfg.Config.load(conn).get("filters.group_size_limit")
-    return render(request, "chats.html", chats=rows, limit=limit)
+    return render(request, "chats.html", chats=rows, deleted=deleted, limit=limit)
+
+
+@app.post("/chats/{chat_id}/include-again")
+def include_deleted_chat(chat_id: int):
+    """Let a deleted chat back in: the next import that includes it fills it again. A forgotten person's
+    chats stay out (their messages are left out of every import anyway)."""
+    with db.tx() as conn:
+        conn.execute(
+            """UPDATE chats SET deleted_at = NULL, excluded = false, skipped_reason = NULL
+               WHERE id = %s AND skipped_reason = 'deleted'""", (chat_id,))
+    return RedirectResponse("/chats?msg=" + quote_plus("Included again. The next import that has this chat "
+                                                       "brings it back."), status_code=303)
 
 
 @app.post("/chats/{chat_id}/exclude")

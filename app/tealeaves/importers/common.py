@@ -14,6 +14,7 @@ from datetime import datetime
 
 from .. import config as cfg
 from .. import db, jobs
+from ..privacy.forget import forgotten_ids, suppression_key
 
 log = logging.getLogger(__name__)
 
@@ -97,6 +98,11 @@ class PersonResolver:
             "SELECT person_id FROM handles WHERE platform = %s AND platform_user_id = %s",
             (self.platform, platform_user_id),
         ).fetchone()
+        if row is None:  # a forgotten person keeps a hashed handle, so their id maps to the tombstone
+            row = self.conn.execute(
+                "SELECT person_id FROM handles WHERE platform = %s AND platform_user_id = %s",
+                (self.platform, suppression_key(self.platform, platform_user_id)),
+            ).fetchone()
         if row:
             self.cache[platform_user_id] = row[0]
             return row[0]
@@ -125,6 +131,11 @@ def _skip_reason(pc: ParsedChat, c: cfg.Config, excluded_ids: set[str]) -> str |
 
 def upsert_chat(conn, platform: str, pc: ParsedChat, c: cfg.Config, excluded_ids: set[str],
                 counterpart_id: int | None) -> tuple[int, str | None]:
+    stub = conn.execute(
+        "SELECT id, skipped_reason FROM chats WHERE platform = %s AND platform_chat_id = %s AND deleted_at IS NOT NULL",
+        (platform, pc.platform_chat_id)).fetchone()
+    if stub:  # deleted (or a forgotten person's): leave the stub as it is, title included
+        return stub[0], stub[1]
     reason = _skip_reason(pc, c, excluded_ids)
     limit = int(c.get("filters.group_size_limit") or 50)
     confirm = (pc.kind == "group" and pc.member_count_source == "distinct_senders"
@@ -159,11 +170,16 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     resolver = PersonResolver(conn, platform, me_platform_id, me_pid)
     excluded_chat_ids = {str(x) for x in (c.get("filters.exclude.chats") or [])}
     history_from = c.get("filters.history_from")
+    forgotten = forgotten_ids(conn)
 
     for pc in chats:
         counterpart = None
         if pc.kind == "direct" and pc.counterpart_platform_id:
             counterpart = resolver.resolve(pc.counterpart_platform_id, pc.counterpart_name or pc.title)
+        if counterpart in forgotten:  # a direct chat with someone you forgot is never stored
+            stats.chats_skipped += 1
+            log.info("skipping a direct chat with a forgotten person")
+            continue
         chat_id, reason = upsert_chat(conn, platform, pc, c, excluded_chat_ids, counterpart)
         if reason:
             stats.chats_skipped += 1
@@ -175,6 +191,8 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             if history_from and m.sent_at.date().isoformat() < str(history_from):
                 continue
             sender = resolver.resolve(m.sender_platform_id, m.sender_name)
+            if sender in forgotten:  # their messages in group chats are left out
+                continue
             is_me = sender is not None and sender == me_pid
             stats.messages_seen += 1
             row = conn.execute(

@@ -237,13 +237,17 @@ def logged_in_session(conn) -> str | None:
 
 def record_dialog(conn, pid: str, kind: str, title: str | None, member_count: int | None,
                   last_message_at: datetime | None) -> None:
+    # A chat you deleted (or one with a forgotten person) is listed without its title.
     conn.execute(
         """INSERT INTO telegram_dialogs (platform_chat_id, kind, title, member_count, last_message_at)
-           VALUES (%s, %s, %s, %s, %s)
+           VALUES (%(pid)s, %(kind)s,
+                   CASE WHEN EXISTS (SELECT 1 FROM chats WHERE platform = 'telegram' AND platform_chat_id = %(pid)s
+                                     AND deleted_at IS NOT NULL) THEN NULL ELSE %(title)s END,
+                   %(count)s, %(last)s)
            ON CONFLICT (platform_chat_id) DO UPDATE SET kind = EXCLUDED.kind, title = EXCLUDED.title,
                member_count = COALESCE(EXCLUDED.member_count, telegram_dialogs.member_count),
                last_message_at = EXCLUDED.last_message_at, seen_at = now()""",
-        (pid, kind, title, member_count, last_message_at))
+        {"pid": pid, "kind": kind, "title": title, "count": member_count, "last": last_message_at})
 
 
 def selection(conn) -> tuple[set[str], set[str]]:

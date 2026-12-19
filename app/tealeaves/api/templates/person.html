@@ -71,8 +71,8 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <label for="nicknames">Other names you use for {{ p.name }}, separated by commas. The anonymiser replaces these too.</label>
 <div><input id="nicknames" name="nicknames" value="{{ p.nicknames|join(', ') }}" size="32"> <button>Save nicknames</button></div>
 </form>
-<form method="post" action="/people/{{ p.id }}/forget" class="stack" onsubmit="return confirm('Blank this person\'s messages and delete everything derived from them? This cannot be undone.')">
-<label for="confirm-forget">Forget {{ p.name }}: blank every message they sent and delete their summaries, labels and metrics. This cannot be undone. Type <i>forget</i> to confirm.</label>
+<form method="post" action="/people/{{ p.id }}/forget" class="stack" onsubmit="return confirm('Delete everything about this person and keep them out of later imports? This cannot be undone.')">
+<label for="confirm-forget">Forget {{ p.name }}: delete your chats with them (both sides), their messages in group chats, and every summary, label and metric about them. Later imports leave them out. This cannot be undone. Type <i>forget</i> to confirm.</label>
 <div><input id="confirm-forget" name="confirm" size="10" autocomplete="off"> <button class="danger">Forget {{ p.name }}</button></div>
 </form>
 </article>

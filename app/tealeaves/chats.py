@@ -4,7 +4,8 @@ The usual reason is a chat stored twice, once from an uploaded export and once f
 An HTML export names senders only by display name, so it creates its own person for the contact, and
 deleting the uploaded copy should take that duplicate person with it.
 
-With keep_out, a stub of the chat stays behind, marked excluded, so later imports skip it. Without it, a
+With keep_out, a stub of the chat stays behind: its platform id and kind, nothing that names anyone, and
+deleted_at set. Importers skip a chat whose stub exists (importers.common.upsert_chat). Without keep_out, a
 later pull or upload brings the chat back.
 """
 from __future__ import annotations
@@ -50,15 +51,18 @@ def preview(conn, chat_id: int) -> dict | None:
             "sessions": row[5], "findings": row[6], "sources": row[7] or "", "people": [p[1] for p in people]}
 
 
-def delete(conn, chat_id: int, keep_out: bool = True) -> dict:
-    """Delete the chat's messages and analysis, and the people who appear only in it.
+def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True,
+           reason: str = "deleted") -> dict:
+    """Delete the chat's messages and analysis, and (with delete_people) the people who appear only in it.
 
-    Returns the ids of the deleted people (their VictoriaMetrics series are the caller's to remove, after
-    commit) and counts for the message shown afterwards. Raises LookupError if the chat does not exist.
+    reason is the stub's skipped_reason: "deleted", or "forgotten" when Forget deletes a forgotten person's
+    chats (that stub cannot be included again). Returns the ids of the deleted people (their
+    VictoriaMetrics series are the caller's to remove, after commit) and counts for the message shown
+    afterwards. Raises LookupError if the chat does not exist.
     """
     if not conn.execute("SELECT 1 FROM chats WHERE id = %s", (chat_id,)).fetchone():
         raise LookupError(chat_id)
-    people = [p[0] for p in _people_only_here(conn, chat_id, db.me_person_id(conn))]
+    people = [p[0] for p in _people_only_here(conn, chat_id, db.me_person_id(conn))] if delete_people else []
     import_ids = [r[0] for r in conn.execute(
         "SELECT DISTINCT import_id FROM messages WHERE chat_id = %s AND import_id IS NOT NULL", (chat_id,))]
     messages = conn.execute("SELECT count(*) FROM messages WHERE chat_id = %s", (chat_id,)).fetchone()[0]
@@ -81,11 +85,16 @@ def delete(conn, chat_id: int, keep_out: bool = True) -> dict:
         conn.execute("DELETE FROM metric_rollups WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM metric_rollups_history WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM chat_members WHERE chat_id = %s", (chat_id,))
-        # Importers keep a chat excluded once it is (upsert_chat), so this stub keeps it out of later
-        # imports until "Include again" on the Chats page.
+        # The stub keeps only what an importer needs to recognise the chat (platform and platform id;
+        # an HTML export's id is a hash of the title). Importers skip it until "Include again".
         conn.execute(
-            """UPDATE chats SET excluded = true, skipped_reason = 'deleted', counterpart_person_id = NULL,
-                      size_confirm_needed = false WHERE id = %s""", (chat_id,))
+            """UPDATE chats SET excluded = true, skipped_reason = %s, deleted_at = now(), title = NULL,
+                      member_count = NULL, member_count_source = NULL, counterpart_person_id = NULL,
+                      size_confirm_needed = false WHERE id = %s""", (reason, chat_id))
+        # The Telegram page's chat list keeps the selection flags but loses the title.
+        conn.execute(
+            """UPDATE telegram_dialogs SET title = NULL WHERE platform_chat_id =
+                 (SELECT platform_chat_id FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))
     else:
         conn.execute("DELETE FROM chats WHERE id = %s", (chat_id,))  # everything else cascades
 

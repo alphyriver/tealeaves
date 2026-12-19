@@ -44,6 +44,8 @@ def build_sessions(conn, chat_id: int, gap_hours: float) -> dict:
                               content_hash = %s WHERE id = %s""",
                     (last[1], last[0], len(g), h, sid),
                 )
+                # The summary reruns for the new content; its embedding is made again from that.
+                conn.execute("DELETE FROM embeddings WHERE scope = 'session' AND ref_id = %s", (sid,))
                 changed += 1
         else:
             sid = conn.execute(
@@ -56,6 +58,8 @@ def build_sessions(conn, chat_id: int, gap_hours: float) -> dict:
             created += 1
     stale = [sid for sid, _ in existing.values() if sid not in keep]
     if stale:
+        # Embeddings point at sessions without a foreign key, so they don't cascade.
+        conn.execute("DELETE FROM embeddings WHERE scope = 'session' AND ref_id = ANY(%s)", (stale,))
         conn.execute("DELETE FROM sessions WHERE id = ANY(%s)", (stale,))
     return {"chat_id": chat_id, "sessions": len(groups), "created": created, "changed": changed,
             "removed": len(stale)}

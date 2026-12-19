@@ -146,10 +146,16 @@ async def pull(conn, c: cfg.Config) -> dict:
     total = ImportStats()
     limit = int(c.get("filters.group_size_limit") or 50)
     try:
+        from ..privacy.forget import suppression_key
         from ..telegram_account import record_dialog, selection, wanted
 
         mode = c.get("import.platforms.telegram.selection") or "all"
         include, exclude = selection(conn)
+        # Deleted chats, and direct chats with someone you forgot, are not fetched at all.
+        deleted = {r[0] for r in conn.execute(
+            "SELECT platform_chat_id FROM chats WHERE platform = 'telegram' AND deleted_at IS NOT NULL")}
+        suppressed = {r[0] for r in conn.execute(
+            "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND platform_user_id LIKE 'forgotten:%'")}
         async with TelegramClient(StringSession(load_session(conn)), api_id, api_hash,
                                   flood_sleep_threshold=0) as client:
             me = await client.get_me()
@@ -158,7 +164,8 @@ async def pull(conn, c: cfg.Config) -> dict:
                 ent = dialog.entity
                 kind = _kind(ent)
                 pid = _peer_id(ent)
-                want = wanted(mode, pid, include, exclude)
+                want = wanted(mode, pid, include, exclude) and pid not in deleted and not (
+                    kind == "direct" and suppression_key("telegram", f"user{ent.id}") in suppressed)
                 count = getattr(ent, "participants_count", None)
                 if kind == "group" and count is None and want:  # an API call: only for chats being pulled
                     try:

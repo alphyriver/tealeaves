@@ -38,13 +38,19 @@ Back up `secrets/pseudonym.key` and `secrets/session.key` separately. Without th
 
 ## Forgetting someone
 
-The People page's Forget action blanks that person's message text, deletes their scores, findings, rollups, pseudonyms and metric series, and excludes them from future imports. It can't be undone.
+The People page's Forget action deletes everything about a person and keeps them out of later imports. It can't be undone.
+
+- Your direct chats with them are deleted as the Chats page's Delete does: both sides of the conversation, its conversations, summaries, embeddings and rollups. Each leaves a nameless stub so imports skip it.
+- Their messages in group chats are deleted, with their scores and embeddings. The summaries of the group conversations they took part in go too, and those conversations are rebuilt from what is left.
+- Their findings, rollups, pseudonyms, annotations, chat memberships and metric series are deleted.
+
+What remains is a tombstone ("Forgotten person", hidden from the People page) and their platform ids, stored only as SHA-256 hashes. An import that meets one of those ids recognises it without knowing who it was: it stores none of their messages and never brings back a direct chat with them. The Telegram pull doesn't even fetch those chats.
 
 ## Deleting a chat
 
 The Chats page's Delete action removes a chat's messages and everything made from them: scores, conversations, summaries, embeddings and the chat's rollups. Metrics are recalculated without it. People who appear in no other chat are deleted with it, including their notes and nicknames. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes before you type *delete*. It can't be undone.
 
-By default a stub of the chat stays, marked excluded, so later pulls and uploads skip it; "Include again" on the Chats page lets it back in. Untick "Keep it out of future imports" to remove the chat completely, so that the next import that includes it brings it back. Once every chat from an upload is deleted, uploading the same file again imports it instead of reporting a duplicate.
+By default a stub of the chat stays so that later pulls and uploads skip it. The stub holds only the chat's platform id and kind: no title, members or messages. The Telegram page lists it without its title too. "Include again" under Deleted chats lets it back in. Untick "Keep it out of future imports" (or Remove a stub) to drop the chat completely, so that the next import that includes it brings it back. Once every chat from an upload is deleted, uploading the same file again imports it instead of reporting a duplicate.
 
 ## Other people's messages
 

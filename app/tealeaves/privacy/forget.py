@@ -1,0 +1,96 @@
+"""Forgetting a person: delete everything about them, and keep them out of later imports.
+
+What goes:
+- their direct chats, deleted as the Chats page's Delete does (messages from both sides, conversations,
+  summaries, embeddings, rollups), each leaving a stub marked "forgotten" so imports skip it;
+- their messages in group chats, with those messages' scores, reactions and embeddings, and the group
+  conversations' summaries and embeddings (they read those messages); the group's conversations are
+  rebuilt from what is left;
+- their findings, rollups, pseudonyms, annotations, graph edges and chat memberships, and waiting jobs
+  about them.
+
+What stays: a tombstone person row ("Forgotten person", excluded, forgotten_at set) and their handles,
+rewritten to suppression_key() hashes. An import that meets one of their ids resolves it to the
+tombstone, and importers.common.write_chats then leaves their messages and their direct chats out. The
+hash needs the original id to match, so the tombstone itself names nobody.
+"""
+from __future__ import annotations
+
+import hashlib
+
+from .. import chats, db, jobs
+
+PREFIX = "forgotten:"
+
+
+def suppression_key(platform: str, platform_user_id: str) -> str:
+    return PREFIX + hashlib.sha256(f"{platform}:{platform_user_id}".encode()).hexdigest()
+
+
+def forgotten_ids(conn) -> set[int]:
+    return {r[0] for r in conn.execute("SELECT id FROM persons WHERE forgotten_at IS NOT NULL")}
+
+
+def forget(conn, pid: int) -> dict:
+    """Forget person pid. Raises LookupError for an unknown person and ValueError for yourself.
+
+    The caller removes their VictoriaMetrics series after commit (metrics.push.forget_person).
+    """
+    if pid == db.me_person_id(conn):
+        raise ValueError("you can't forget yourself")
+    if not conn.execute("SELECT 1 FROM persons WHERE id = %s", (pid,)).fetchone():
+        raise LookupError(pid)
+
+    direct = [r[0] for r in conn.execute(
+        "SELECT id FROM chats WHERE counterpart_person_id = %s AND deleted_at IS NULL", (pid,))]
+    deleted_messages = 0
+    for chat_id in direct:
+        deleted_messages += chats.delete(conn, chat_id, keep_out=True, delete_people=False,
+                                         reason="forgotten")["messages"]
+
+    # Their messages in group chats. The conversations those messages sat in are summarised from them,
+    # so their summaries and embeddings go too; post_import rebuilds the conversations from what is left.
+    groups = [r[0] for r in conn.execute(
+        "SELECT DISTINCT chat_id FROM messages WHERE sender_person_id = %s", (pid,))]
+    if groups:
+        conn.execute(
+            """DELETE FROM embeddings WHERE scope = 'message'
+                 AND ref_id IN (SELECT id FROM messages WHERE sender_person_id = %s)""", (pid,))
+        conn.execute(
+            """DELETE FROM embeddings WHERE scope = 'session'
+                 AND ref_id IN (SELECT id FROM sessions WHERE chat_id = ANY(%s))""", (groups,))
+        conn.execute(
+            """DELETE FROM findings WHERE chat_id = ANY(%(g)s)
+                 OR session_id IN (SELECT id FROM sessions WHERE chat_id = ANY(%(g)s))""", {"g": groups})
+        deleted_messages += conn.execute(
+            "DELETE FROM messages WHERE sender_person_id = %s", (pid,)).rowcount
+        jobs.enqueue(conn, "post_import", {"chat_ids": sorted(groups), "reason": "forget"}, priority=10)
+
+    for sql in ("DELETE FROM findings WHERE person_id = %(p)s",
+                "DELETE FROM metric_rollups WHERE person_id = %(p)s",
+                "DELETE FROM metric_rollups_history WHERE person_id = %(p)s",
+                "DELETE FROM pseudonyms WHERE person_id = %(p)s",
+                "DELETE FROM annotations WHERE person_id = %(p)s",
+                "DELETE FROM edges WHERE person_a = %(p)s OR person_b = %(p)s",
+                "DELETE FROM reactions WHERE person_id = %(p)s",
+                "DELETE FROM chat_members WHERE person_id = %(p)s",
+                "UPDATE chats SET counterpart_person_id = NULL WHERE counterpart_person_id = %(p)s",
+                "UPDATE sessions SET initiator_person_id = NULL WHERE initiator_person_id = %(p)s",
+                """DELETE FROM jobs WHERE scope->>'person_id' = %(ps)s
+                     AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'failed')"""):
+        conn.execute(sql, {"p": pid, "ps": str(pid)})
+
+    # Handles become hashes: enough to recognise them in a later import, not enough to name them.
+    for hid, platform, uid in conn.execute(
+            "SELECT id, platform, platform_user_id FROM handles WHERE person_id = %s", (pid,)).fetchall():
+        if not uid.startswith(PREFIX):
+            conn.execute(
+                "UPDATE handles SET platform_user_id = %s, username = NULL, phone_hash = NULL WHERE id = %s",
+                (suppression_key(platform, uid), hid))
+
+    conn.execute(
+        """UPDATE persons SET display_name = 'Forgotten person', nicknames = '{}', notes = NULL,
+                  relationship_tag = NULL, tracked = false, excluded = true, forgotten_at = now()
+           WHERE id = %s""", (pid,))
+    jobs.enqueue(conn, "rollups", {}, priority=30)
+    return {"chats": len(direct), "messages": deleted_messages, "groups": len(groups)}

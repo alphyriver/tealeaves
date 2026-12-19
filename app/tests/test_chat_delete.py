@@ -103,9 +103,12 @@ def test_delete_keep_out_removes_the_copy_and_its_duplicate_person(conn):
     assert count(conn, "SELECT count(*) FROM embeddings") == 0
     assert count(conn, "SELECT count(*) FROM persons WHERE id = %s", s["html_person"]) == 0
     assert count(conn, "SELECT count(*) FROM handles WHERE platform_user_id = 'name:Ana'") == 0
-    # The stub stays, excluded, so importers skip it.
-    assert conn.execute("SELECT excluded, skipped_reason, counterpart_person_id FROM chats WHERE id = %s",
-                        (hc,)).fetchone() == (True, "deleted", None)
+    # The stub stays, excluded and nameless, so importers skip it.
+    excluded, reason, counterpart, title, members, deleted_at = conn.execute(
+        "SELECT excluded, skipped_reason, counterpart_person_id, title, member_count, deleted_at FROM chats WHERE id = %s",
+        (hc,)).fetchone()
+    assert (excluded, reason, counterpart, title, members) == (True, "deleted", None, None, None)
+    assert deleted_at is not None
     # The waiting summary for the deleted chat is gone; the pulled chat's is not.
     assert count(conn, "SELECT count(*) FROM jobs WHERE type = 'session_summary' AND scope->>'chat_id' = %s",
                  str(hc)) == 0
@@ -130,6 +133,33 @@ def test_kept_out_chat_is_skipped_by_a_later_import(conn):
     _, stats = _import(conn, "desktop_html", [_chat("h-abc", "Ana", "name:Ana", "name:Ana")], "hash-1")
     assert stats.chats_skipped == 1 and stats.messages_new == 0
     assert count(conn, "SELECT count(*) FROM messages WHERE chat_id = %s", s["html_chat"]) == 0
+    # The import doesn't write the name back onto the stub.
+    assert conn.execute("SELECT title FROM chats WHERE id = %s", (s["html_chat"],)).fetchone()[0] is None
+
+
+def test_include_again_lets_the_chat_back(conn):
+    from tealeaves import chats
+    s = _seed(conn)
+    chats.delete(conn, s["html_chat"], keep_out=True)
+    conn.execute("UPDATE chats SET deleted_at = NULL, excluded = false, skipped_reason = NULL WHERE id = %s",
+                 (s["html_chat"],))  # what POST /chats/{id}/include-again does
+    conn.commit()
+    _, stats = _import(conn, "desktop_html", [_chat("h-abc", "Ana", "name:Ana", "name:Ana")], "hash-1")
+    assert stats.messages_new == 4
+    assert conn.execute("SELECT title FROM chats WHERE id = %s", (s["html_chat"],)).fetchone()[0] == "Ana"
+
+
+def test_deleted_api_chat_loses_its_title_in_the_telegram_list(conn):
+    from tealeaves import chats
+    from tealeaves.telegram_account import record_dialog
+    s = _seed(conn)
+    record_dialog(conn, "555", "direct", "Ana", None, None)
+    conn.execute("UPDATE telegram_dialogs SET include = true WHERE platform_chat_id = '555'")
+    chats.delete(conn, s["api_chat"], keep_out=True)
+    assert conn.execute("SELECT title, include FROM telegram_dialogs WHERE platform_chat_id = '555'").fetchone() \
+        == (None, True)
+    record_dialog(conn, "555", "direct", "Ana", None, None)  # the next pull or refresh lists it again
+    assert conn.execute("SELECT title FROM telegram_dialogs WHERE platform_chat_id = '555'").fetchone()[0] is None
 
 
 def test_delete_without_keep_out_lets_a_later_import_bring_it_back(conn):
