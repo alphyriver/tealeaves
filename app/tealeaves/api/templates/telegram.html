@@ -39,9 +39,9 @@ next to <code>session.key</code>, and restart the app. Until then you can still 
   <form class="inline" action="/telegram/pull" method="post"><button class="primary" {{'disabled' if pull_waiting}}>Pull now</button></form>
   {% if pull_waiting %}<span class="muted">Queued: the importer starts it within a minute.</span>{% endif %}
   <form class="inline" action="/telegram/dialogs/refresh" method="post"><button>Refresh the chat list</button></form>
-  {% if pulls %}<table><tr><th>#</th><th>Started</th><th>Status</th><th>New messages</th></tr>
-  {% for p in pulls %}<tr><td>{{p[0]}}</td><td>{{p[1].strftime('%Y-%m-%d %H:%M')}}</td>
-  <td class="{{'bad' if p[3]=='failed'}}">{{p[3]}}{% if p[5] %}<br><span class="muted">{{p[5][:200]}}</span>{% endif %}</td><td>{{p[4]}}</td></tr>{% endfor %}</table>{% endif %}
+  {% if pulls %}{% set p = pulls[0] %}<p class="muted">Last pull: {{ p.started_at.strftime('%-d %b, %H:%M') }},
+  {% if p.status == 'running' %}running now ({{ "{:,}".format(p.arrived) }} new so far){% elif p.status == 'done' %}finished with {{ "{:,}".format(p.messages_new) }} new{% elif (p.error or '').startswith('interrupted') %}stopped for a restart{% else %}failed{% endif %}.
+  <a href="/imports?show=pulls">See every pull</a></p>{% endif %}
 </div>
 
 <form action="/telegram/selection" method="post">

@@ -110,9 +110,8 @@ def healthz():
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
     with db.tx() as conn:
-        imports = conn.execute(
-            """SELECT id, platform, source, file_name, started_at, finished_at, messages_new, messages_updated,
-                      messages_seen, chats_skipped, status, error FROM imports ORDER BY id DESC LIMIT 15""").fetchall()
+        imports = _imports(conn, limit=STATUS_IMPORTS)
+        imports_total = conn.execute("SELECT count(*) FROM imports").fetchone()[0]
         q = conn.execute(
             """SELECT queue, status, count(*) FROM jobs WHERE status <> 'done' OR finished_at > now() - interval '1 day'
                GROUP BY 1, 2 ORDER BY 1, 2""").fetchall()
@@ -120,7 +119,7 @@ def home(request: Request):
             "SELECT id, type, scope, attempts, last_error FROM jobs WHERE status = 'failed' ORDER BY id DESC LIMIT 20"
         ).fetchall()
         counts = conn.execute(
-            f"""SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM chats WHERE skipped_reason IS NULL),
+            f"""SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM chats WHERE skipped_reason IS NULL AND NOT excluded AND deleted_at IS NULL),
                       (SELECT count(*) FROM chats WHERE skipped_reason IS NOT NULL),
                       ({TRACKED_PEOPLE}), (SELECT count(*) FROM sessions),
                       (SELECT count(*) FROM findings WHERE superseded_by IS NULL)""").fetchone()
@@ -133,8 +132,49 @@ def home(request: Request):
         pull_waiting = bool(requested and requested != cfg.get_state(conn, "telegram_pull_started_for"))
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
                  "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
-    return render(request, "home.html", imports=imports, queues=q, failed=problems, counts=counts, steps=steps,
-                  cover=cover, last_pull=last_pull, pull_waiting=pull_waiting)
+    return render(request, "home.html", imports=imports, imports_total=imports_total, queues=q, failed=problems,
+                  counts=counts, steps=steps, cover=cover, last_pull=last_pull, pull_waiting=pull_waiting)
+
+
+STATUS_IMPORTS = 6  # rows of the imports table on Status; the rest are on /imports
+IMPORTS_PAGE = 50
+IMPORT_SHOWS = {"all": "", "pulls": "WHERE i.source = 'api'", "uploads": "WHERE i.source <> 'api'"}
+
+
+def _imports(conn, limit: int, offset: int = 0, show: str = "all") -> list[dict]:
+    """Imports newest first, as dicts. A running import carries what it has stored so far (its own totals are
+    written only when it ends) and, for a Telegram pull, the name of the chat it is on."""
+    cur = conn.execute(
+        f"""SELECT i.id, i.source, i.file_name, i.started_at, i.finished_at, i.messages_new, i.messages_updated,
+                   i.chats_skipped, i.status, i.error, i.started_by, i.chats_total, i.chats_done, d.title AS chat,
+                   CASE WHEN i.status = 'running'
+                        THEN (SELECT count(*) FROM messages m WHERE m.import_id = i.id) END AS arrived
+            FROM imports i LEFT JOIN telegram_dialogs d ON d.platform_chat_id = i.current_chat
+            {IMPORT_SHOWS[show]} ORDER BY i.id DESC LIMIT %s OFFSET %s""", (limit, offset))
+    names = [c.name for c in cur.description]
+    tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+    rows = [dict(zip(names, r)) for r in cur.fetchall()]
+    for r in rows:  # shown in the configured timezone, not the database's
+        r["started_at"] = r["started_at"] and r["started_at"].astimezone(tz)
+    return rows
+
+
+@app.get("/imports", response_class=HTMLResponse)
+def imports_page(request: Request, page: int = 1, show: str = "all"):
+    """Every import and Telegram pull, 50 to a page; show narrows it to pulls or uploads."""
+    if show not in IMPORT_SHOWS:
+        show = "all"
+    with db.tx() as conn:
+        total = conn.execute(f"SELECT count(*) FROM imports i {IMPORT_SHOWS[show]}").fetchone()[0]
+        pages = max(1, -(-total // IMPORTS_PAGE))
+        page = min(max(page, 1), pages)
+        rows = _imports(conn, IMPORTS_PAGE, (page - 1) * IMPORTS_PAGE, show)
+        last_pull = conn.execute("SELECT max(id) FROM imports WHERE source = 'api'").fetchone()[0]
+        requested = cfg.get_state(conn, "telegram_pull_requested_at")
+        pull_waiting = bool(requested and requested != cfg.get_state(conn, "telegram_pull_started_for"))
+    return render(request, "imports.html", imports=rows, total=total, page=page, pages=pages, show=show,
+                  first=(page - 1) * IMPORTS_PAGE + 1, last=(page - 1) * IMPORTS_PAGE + len(rows),
+                  last_pull=last_pull, pull_waiting=pull_waiting)
 
 
 JOB_WHAT = {
@@ -244,13 +284,7 @@ def telegram_page(request: Request, msg: str | None = None, error: str | None = 
                       (SELECT count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
                         WHERE ch.platform = 'telegram' AND ch.platform_chat_id = d.platform_chat_id) AS stored
                FROM telegram_dialogs d ORDER BY d.last_message_at DESC NULLS LAST""").fetchall()
-        # A running pull records its total only when it ends: count what it has stored so far.
-        pulls = conn.execute(
-            """SELECT i.id, i.started_at, i.finished_at, i.status,
-                      CASE WHEN i.status = 'running'
-                           THEN (SELECT count(*) FROM messages m WHERE m.import_id = i.id) ELSE i.messages_new END,
-                      i.error
-               FROM imports i WHERE i.source = 'api' ORDER BY i.id DESC LIMIT 5""").fetchall()
+        pulls = _imports(conn, 1, show="pulls")  # the latest; the full history is on Status and /imports
         requested = cfg.get_state(conn, "telegram_pull_requested_at")
         started = cfg.get_state(conn, "telegram_pull_started_for")
     return render(request, "telegram.html", step=step, account=account, dialogs=dialogs, pulls=pulls,
@@ -337,7 +371,8 @@ def telegram_pull():
     with db.tx() as conn:
         if not tg.DbStore(conn).load().get("session_enc"):
             return _telegram_redirect(error="log in to Telegram first")
-        cfg.set_state(conn, "telegram_pull_requested_at", datetime.now().isoformat(timespec="seconds"))
+        from ..importer_service import request_pull
+        request_pull(conn, "pull_now")
     return _telegram_redirect(msg="Pull queued: the importer starts it within a minute.")
 
 
@@ -348,7 +383,8 @@ def resume_pull():
     with db.tx() as conn:
         if not tg.DbStore(conn).load().get("session_enc"):
             return _telegram_redirect(error="log in to Telegram first")
-        cfg.set_state(conn, "telegram_pull_requested_at", datetime.now().isoformat(timespec="seconds"))
+        from ..importer_service import request_pull
+        request_pull(conn, "resume")
     return RedirectResponse("/", status_code=303)
 
 

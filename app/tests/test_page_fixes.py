@@ -58,7 +58,7 @@ def test_telegram_page_counts_a_running_pull_and_marks_only_later_chats_new(conn
                     ('3', 'direct', 'Started later', now())""")
     conn.commit()
     page = _client().get("/telegram").text
-    row = page.split(f"<td>{iid}</td>")[1].split("</tr>")[0]
-    assert "running" in row and "<td>40</td>" in row
+    assert "running now (40 new so far)." in page  # the full pull history is on Status and /imports (#37)
+    assert '<a href="/imports?show=pulls">See every pull</a>' in page
     assert re.search(r"Started later\s*<span class=\"n\">new</span>", page)
     assert not re.search(r"First listing\s*<span class=\"n\">new</span>", page)

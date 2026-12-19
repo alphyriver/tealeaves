@@ -294,11 +294,12 @@ def pipeline(conn) -> dict:
     # A pull or upload in progress: what it has stored so far (it records its own totals only when it ends).
     importing = None
     row = conn.execute(
-        "SELECT id, source, file_name FROM imports WHERE status = 'running' ORDER BY id DESC LIMIT 1").fetchone()
+        """SELECT id, source, file_name, chats_total, chats_done FROM imports WHERE status = 'running'
+           ORDER BY id DESC LIMIT 1""").fetchone()
     if row:
         arrived = conn.execute("SELECT count(*) FROM messages WHERE import_id = %s", (row[0],)).fetchone()[0]
         importing = {"id": row[0], "what": "Telegram pull" if row[1] == "api" else (row[2] or "upload"),
-                     "new": arrived}
+                     "new": arrived, "chats_total": row[3], "chats_done": row[4]}
     per_hour = conn.execute(
         """SELECT count(*) FROM findings WHERE kind = 'summary' AND created_at > now() - interval '1 hour'""").fetchone()[0]
 
@@ -307,17 +308,22 @@ def pipeline(conn) -> dict:
 
     steps = [
         {"name": "Imported", "pct": 100 if msgs else 0,
-         "note": f"{msgs:,} messages" + (f", {importing['new']:,} new arriving" if importing else ""),
+         "note": (f"Pulling from Telegram: {importing['new']:,} new so far" if importing and importing["what"] ==
+                  "Telegram pull" else f"Reading an export: {importing['new']:,} new so far" if importing
+                  else f"{msgs:,} messages"),
          "busy": bool(pending.get("post_import")) or importing is not None},
         {"name": "Split into conversations", "pct": 100 if sess or not msgs else 0, "note": f"{sess:,} conversations",
          "busy": bool(pending.get("post_import"))},
         {"name": "Moods scored", "pct": pct(scored, msgs),
-         "note": "All messages" if scored >= msgs else f"{scored:,} of {msgs:,}", "busy": bool(pending.get("classify"))},
+         "note": ("All messages" if scored >= msgs else f"{scored:,} of {msgs:,}"
+                  + ("; the rest once the import ends" if importing else "")),
+         "busy": bool(pending.get("classify"))},
         {"name": "Summarised", "pct": pct(done, want),
          "note": (f"{done:,} of {want:,}" if want else "Track someone to start"),
          "busy": bool(pending.get("session_summary"))},
         {"name": "Profiles", "pct": pct(profiled, tracked),
-         "note": (f"{profiled} of {tracked} people" if tracked else "Nobody tracked yet"),
+         "note": ("Waits for summaries" if tracked and pending.get("session_summary")
+                  else f"{profiled} of {tracked} people" if tracked else "Nobody tracked yet"),
          "busy": any(pending.get(t) for t in ("open_loops", "topics", "person_labels"))},
     ]
     left = want - done

@@ -142,7 +142,7 @@ def _msg(m) -> ParsedMessage:
     )
 
 
-async def pull(conn, c: cfg.Config) -> dict:
+async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
     from telethon import TelegramClient
     from telethon.errors import FloodWaitError
     from telethon.sessions import StringSession
@@ -150,7 +150,9 @@ async def pull(conn, c: cfg.Config) -> dict:
     api_id = int(cfg.read_secret("telegram_api_id"))
     api_hash = cfg.read_secret("telegram_api_hash")
     iid = start_import(conn, "telegram", "api", None, None)
+    conn.execute("UPDATE imports SET started_by = %s WHERE id = %s", (started_by, iid))
     conn.commit()
+    done = 0
     total = ImportStats()
     limit = int(c.get("filters.group_size_limit") or 50)
     page: list[ParsedMessage] = []
@@ -171,12 +173,22 @@ async def pull(conn, c: cfg.Config) -> dict:
                                   flood_sleep_threshold=0) as client:
             me = await client.get_me()
             me_id = f"user{me.id}"
-            async for dialog in client.iter_dialogs():
+
+            def _wanted(ent) -> bool:
+                pid = _peer_id(ent)
+                return wanted(mode, pid, include, exclude) and pid not in deleted and not (
+                    _kind(ent) == "direct" and suppression_key("telegram", f"user{ent.id}") in suppressed)
+
+            # The whole chat list first, so Status can say how many chats this pull covers.
+            dialogs = [d async for d in client.iter_dialogs()]
+            conn.execute("UPDATE imports SET chats_total = %s WHERE id = %s",
+                         (sum(1 for d in dialogs if _wanted(d.entity)), iid))
+            conn.commit()
+            for dialog in dialogs:
                 ent = dialog.entity
                 kind = _kind(ent)
                 pid = _peer_id(ent)
-                want = wanted(mode, pid, include, exclude) and pid not in deleted and not (
-                    kind == "direct" and suppression_key("telegram", f"user{ent.id}") in suppressed)
+                want = _wanted(ent)
                 count = getattr(ent, "participants_count", None)
                 if kind == "group" and count is None and want:  # an API call: only for chats being pulled
                     try:
@@ -189,6 +201,9 @@ async def pull(conn, c: cfg.Config) -> dict:
                 conn.commit()
                 if not want:
                     continue
+                conn.execute("UPDATE imports SET current_chat = %s, chats_done = %s WHERE id = %s", (pid, done, iid))
+                conn.commit()
+                done += 1  # counted as done from the next chat on, or when the pull ends
                 base = ParsedChat(platform_chat_id=pid, kind=kind, title=title,
                                   member_count=count, member_count_source="api",
                                   counterpart_platform_id=f"user{ent.id}" if kind == "direct" else None,
@@ -227,6 +242,7 @@ async def pull(conn, c: cfg.Config) -> dict:
                 if page:
                     _write_page(conn, base, page, me_id, iid, c, total)
                     page = []
+        _progress_end(conn, iid, done)
         finish_import(conn, iid, total, "done")
         queue_post_import(conn, iid, total)
         conn.commit()
@@ -236,18 +252,25 @@ async def pull(conn, c: cfg.Config) -> dict:
         conn.rollback()
         if page and base is not None:
             _write_page(conn, base, page, me_id, iid, c, total)
+        _progress_end(conn, iid, max(done - 1, 0))
         finish_import(conn, iid, total, "failed", STOPPED)
         queue_post_import(conn, iid, total)
         conn.commit()
         return {"import_id": iid, "status": "stopped", "messages_new": total.messages_new}
     except Exception as e:
         conn.rollback()
+        _progress_end(conn, iid, max(done - 1, 0))
         finish_import(conn, iid, total, "failed", repr(e)[:2000])
         queue_post_import(conn, iid, total)
         conn.commit()
         raise
     finally:
         restore()
+
+
+def _progress_end(conn, iid: int, done: int) -> None:
+    """A pull that ended: how many of its chats it finished, and no chat in hand."""
+    conn.execute("UPDATE imports SET chats_done = %s, current_chat = NULL WHERE id = %s", (done, iid))
 
 
 def _cancel_on_sigterm():

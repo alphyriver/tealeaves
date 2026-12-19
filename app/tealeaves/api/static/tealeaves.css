@@ -229,7 +229,17 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .live-note { margin-top: -1.25rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
+/* Page numbers under a long table, and the filter links above it. */
+.pg { display: flex; gap: 0.75rem 1.25rem; align-items: center; justify-content: space-between; flex-wrap: wrap; margin-top: 0.75rem; font: 0.875rem var(--sans); }
+.pg div { display: flex; gap: 2px; align-items: center; flex-wrap: wrap; }
+.pg a, .pg .gap { display: inline-flex; min-width: 36px; min-height: 36px; align-items: center; justify-content: center; padding: 0 6px; border-radius: 3px; text-decoration: none; }
+.pg a[aria-current] { background: var(--sencha); color: var(--paper); }
+.pg a[aria-disabled] { color: var(--ink-soft); opacity: 0.6; pointer-events: none; }
+.filters { display: flex; gap: 0.25rem 1.25rem; flex-wrap: wrap; font: 0.9rem var(--sans); }
+.filters [aria-current] { font-style: italic; color: var(--sencha); }
+
 @media (max-width: 760px) {
+  .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
   body { display: block; }
   .contents { position: static; height: auto; border-bottom: 1px solid var(--vein); padding: 1rem 1.25rem; }
   .wordmark { margin-bottom: 0.5rem; font-size: 1.6rem; }

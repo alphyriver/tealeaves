@@ -50,7 +50,7 @@ def test_a_running_import_shows_what_it_has_stored(conn):
     conn.commit()
     page = _status()
     assert "A Telegram pull is running: 25 new messages so far." in page
-    assert "25 new arriving" in page
+    assert "Pulling from Telegram: 25 new so far" in page
     row = page.split(f'data-import="{iid}"')[1].split("</tr>")[0]
     assert 'data-status="running"' in page and "Running" in row and ">25</td>" in row
     assert _every(page) == "10"

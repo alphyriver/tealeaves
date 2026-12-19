@@ -113,11 +113,11 @@ def scan_inbox(c: cfg.Config) -> list[dict]:
     return results
 
 
-def run_api_pull(c: cfg.Config) -> dict:
+def run_api_pull(c: cfg.Config, started_by: str | None = None) -> dict:
     from .importers import telegram_api
 
     with db.tx() as conn:
-        return asyncio.run(telegram_api.pull(conn, c))
+        return asyncio.run(telegram_api.pull(conn, c, started_by=started_by))
 
 
 def resume_wanted(conn) -> bool:
@@ -133,20 +133,23 @@ def resume_wanted(conn) -> bool:
     return logged_in_session(conn) is not None
 
 
-def request_pull(conn) -> str:
-    stamp = datetime.now().isoformat(timespec="seconds")
+def request_pull(conn, reason: str = "pull_now") -> str:
+    """Ask the importer for a Telegram pull. reason is what Status says started it: pull_now (the button)
+    or resume (carrying on after a restart)."""
+    stamp = datetime.now().isoformat(timespec="milliseconds")  # two requests in one second stay two
+    cfg.set_state(conn, "telegram_pull_reason", reason)
     cfg.set_state(conn, "telegram_pull_requested_at", stamp)
     return stamp
 
 
-def pull_requested() -> str | None:
-    """A "Pull now" from the Telegram page, not yet started. Marks it started before returning it."""
+def pull_requested() -> tuple[str, str] | None:
+    """A requested pull, not yet started, as (when, reason). Marks it started before returning it."""
     with db.tx() as conn:
         requested = cfg.get_state(conn, "telegram_pull_requested_at")
         if not requested or requested == cfg.get_state(conn, "telegram_pull_started_for"):
             return None
         cfg.set_state(conn, "telegram_pull_started_for", requested)
-        return requested
+        return requested, cfg.get_state(conn, "telegram_pull_reason") or "pull_now"
 
 
 def main() -> None:
@@ -158,7 +161,7 @@ def main() -> None:
                         "and queued their analysis", r)
     with db.tx() as conn:
         if resume_wanted(conn):
-            log.info("the last Telegram pull stopped midway; resuming it (%s)", request_pull(conn))
+            log.info("the last Telegram pull stopped midway; resuming it (%s)", request_pull(conn, "resume"))
     signal.signal(signal.SIGTERM, _on_sigterm)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -176,20 +179,20 @@ def main() -> None:
         except Exception:
             log.exception("inbox scan failed")
         if (requested := pull_requested()) is not None:
-            _pull(c, f"Telegram API pull asked for ({requested})")
+            _pull(c, f"Telegram API pull asked for ({requested[0]})", requested[1])
         if datetime.now(tz) >= next_pull:
             if c.get("import.platforms.telegram.api_pull"):
-                _pull(c, "nightly Telegram API pull")
+                _pull(c, "nightly Telegram API pull", "schedule")
             next_pull = croniter(schedule, datetime.now(tz)).get_next(datetime)
         _idle(int(c.get("import.inbox_poll_seconds") or 60))
 
 
-def _pull(c: cfg.Config, what: str) -> None:
+def _pull(c: cfg.Config, what: str, started_by: str | None = None) -> None:
     global _stopping
     if _stopping:  # a SIGTERM arrived during the inbox scan: don't start anything new
         raise SystemExit(0)
     try:
-        res = run_api_pull(c)
+        res = run_api_pull(c, started_by)
         log.info("%s: %s", what, res)
         if res.get("status") == "stopped":  # the pull took the SIGTERM; finish stopping here
             _stopping = True

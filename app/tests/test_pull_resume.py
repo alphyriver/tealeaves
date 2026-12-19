@@ -93,12 +93,17 @@ def test_a_stopped_pull_keeps_its_messages_and_the_next_carries_on(conn, telegra
     assert status == "failed" and error == telegram_api.STOPPED and kept == 150
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'post_import'").fetchone()[0] == 1
     assert importer_service.resume_wanted(conn)
+    # Status: the one chat was not finished, and no chat is in hand any more (#37).
+    assert conn.execute("SELECT chats_total, chats_done, current_chat FROM imports WHERE id = %s",
+                        (first["import_id"],)).fetchone() == (1, 0, None)
 
     telegram.setattr(telethon, "TelegramClient", _client(200))
-    second = asyncio.run(telegram_api.pull(conn, c))
+    second = asyncio.run(telegram_api.pull(conn, c, started_by="resume"))
     assert second["status"] == "done" and second["messages_new"] == 50  # 151..200, nothing fetched twice
     assert conn.execute("SELECT count(*) FROM messages").fetchone()[0] == 200
     assert not importer_service.resume_wanted(conn)
+    assert conn.execute("SELECT started_by, chats_total, chats_done, current_chat FROM imports WHERE id = %s",
+                        (second["import_id"],)).fetchone() == ("resume", 1, 1, None)
 
 
 @needs_db
@@ -133,7 +138,8 @@ def test_status_offers_to_resume_the_last_stopped_pull(conn):
                      "('telegram', 'api', 'failed', 'interrupted: stopped for a restart', %s)", (new,))
     conn.commit()
     page = TestClient(app).get("/").text
-    assert page.count("Stopped midway") == 2
+    assert page.count("Stopped for a restart") == 2
+    assert page.count("Carried on by the next pull.") == 1  # the older one: a later pull picked it up
     assert page.count('action="/imports/resume"') == 1  # only the latest pull can be resumed
 
     cfg.set_state(conn, "telegram_pull_requested_at", "2026-12-19T20:00:00")
