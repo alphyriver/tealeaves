@@ -1,0 +1,48 @@
+{% extends "base.html" %}{% block title %}Mood check-in{% endblock %}
+{% block body %}
+<p class="lede">One minute a day, kept on this server. After six to eight weeks it can be set against how your
+messages read over the same weeks.</p>
+
+{% if saved %}<p class="ok" role="status">Saved. You can change {{ 'today' if is_today else 'yesterday' }}'s check-in until {{ 'the day ends' if is_today else 'today ends' }}.</p>{% endif %}
+{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+{% if deleted %}<p class="ok" role="status">{% if deleted.startswith('all-') %}Deleted every check-in ({{ deleted[4:] }}).{% else %}Deleted the check-in for {{ deleted }}.{% endif %}</p>{% endif %}
+
+<form method="post" action="/mood" class="mood">
+<input type="hidden" name="day" value="{{ 'today' if is_today else 'yesterday' }}">
+<h2>{{ 'Today' if is_today else 'Yesterday' }}, {{ when.strftime('%A %-d %b') }}</h2>
+<label for="valence" class="ask">How was {{ 'today' if is_today else 'yesterday' }}?</label>
+<input id="valence" name="valence" type="range" min="0" max="100" value="{{ checkin.valence if checkin else 50 }}">
+<div class="ends" aria-hidden="true"><span>Very bad</span><span>Very good</span></div>
+
+<p class="ask">How much did you feel each of these {{ 'today' if is_today else 'yesterday' }}?</p>
+<p class="key">1 is not at all, 5 is extremely.</p>
+<table class="panas">
+<thead><tr><th scope="col">Feeling</th><th scope="col"><span class="likert"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span></span></th></tr></thead>
+<tbody>
+{% for item in items %}<tr><th scope="row">{{ item|capitalize }}</th><td><span class="likert">
+{% for n in range(1, 6) %}<label><input type="radio" name="{{ item }}" value="{{ n }}" aria-label="{{ item|capitalize }}: {{ n }}"{% if checkin and checkin['items'][item] == n %} checked{% endif %} required></label>{% endfor %}
+</span></td></tr>
+{% endfor %}</tbody></table>
+
+<label for="note" class="ask">A line about {{ 'today' if is_today else 'yesterday' }}, if you want one</label>
+<input id="note" name="note" type="text" maxlength="500" value="{{ checkin.note if checkin and checkin.note else '' }}">
+<p class="actions"><button class="primary">{{ 'Save today' if is_today else 'Save yesterday' }}</button>
+{% if is_today %}<a href="/mood?day=yesterday">Fill in yesterday instead</a>{% else %}<a href="/mood">Fill in today instead</a>{% endif %}</p>
+<p class="key">Only today and yesterday can be filled in: moods recalled days later aren't reliable, so older days stay empty.</p>
+</form>
+
+<h2>The last 8 weeks</h2>
+<p class="key">One square a day, oldest first. A deeper green is a better day. Empty: not filled in.</p>
+<div class="moodstrip" role="img" aria-label="{{ strip.summary }}">{% for d in strip.days %}<i class="{{ 's%d'|format(d.shade) if d.shade is not none else 'none' }}{{ ' today' if d.day == today }}" title="{{ d.title }}"></i>{% endfor %}</div>
+<p class="key">{{ strip.summary }}.</p>
+
+<h2>Where it goes</h2>
+<p>Nowhere. Check-ins never leave this server, aren't shared with connected apps, and the dashboards' database
+account can't read them.</p>
+<form method="post" action="/mood/delete" class="inline-form">
+<label for="del-day">Delete the check-in for</label> <input id="del-day" name="day" type="date" max="{{ today.isoformat() }}" value="{{ when.isoformat() }}" required>
+<button>Delete this day</button></form>
+<form method="post" action="/mood/delete-all" class="inline-form" onsubmit="return confirm('Delete every mood check-in? This can\'t be undone.')">
+<button class="danger">Delete every check-in</button></form>
+<p class="key">The ten feelings are the international short form of the Positive and Negative Affect Schedule (Thompson 2007).</p>
+{% endblock %}

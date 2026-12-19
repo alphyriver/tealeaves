@@ -18,6 +18,9 @@ Nothing imported yet. To start, <a href="/import">add a Telegram Desktop export<
 {% set busy = st.importing or st.running or st.steps|selectattr('busy')|list %}
 <p class="key live-note" data-key="live-note" data-live-every="{{ 10 if busy else 60 }}">This page keeps itself up to date while it is open{{ ', checking every few seconds while the worker is busy' if busy }}.</p>
 <p class="visually-hidden" aria-live="polite" data-key="live-say" data-live-skip></p>
+{% if counts[0] and not nav.mood_done %}
+<p class="aside" data-key="mood">Today's mood check-in: not done yet. About a minute. <a href="/mood">Fill in today's check-in</a></p>
+{% endif %}
 
 {% if failed %}
 <section class="wide" data-key="attention">

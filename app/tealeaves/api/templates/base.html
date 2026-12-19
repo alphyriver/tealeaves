@@ -17,6 +17,7 @@
 {{ entry('/', 'Status') }}
 {{ entry('/people', 'People', nav.tracked, unit='tracked') }}
 {{ entry('/annotations', 'Life events', nav.events) }}
+{{ entry('/mood', 'Mood check-in', None if nav.mood_done else 'not yet today') }}
 </ol>
 <ol>
 {{ entry('/chats', 'Chats', nav.chats) }}

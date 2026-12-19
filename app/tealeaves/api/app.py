@@ -28,7 +28,7 @@ from markupsafe import Markup, escape
 from .. import config as cfg
 from .. import chats as chat_store
 from ..privacy import forget as forget_store
-from .. import db, jobs
+from .. import db, jobs, mood
 from ..metrics import push
 from ..privacy import outbound
 from ..privacy.anonymiser import TOKEN_RE, Anonymiser
@@ -92,7 +92,8 @@ def render(request: Request, name: str, **ctx):
                       ({TRACKED_PEOPLE}),
                       (SELECT count(*) FROM chats WHERE NOT excluded AND skipped_reason IS NULL),
                       (SELECT count(*) FROM annotations WHERE kind = 'life_event')""").fetchone()
-    nav = {"tracked": tracked, "chats": chats, "events": events}
+        mood_done = mood.done_today(conn, _today(conn))
+    nav = {"tracked": tracked, "chats": chats, "events": events, "mood_done": mood_done}
     return templates.TemplateResponse(request, name, {"pending_approvals": pending, "nav": nav, **ctx})
 
 
@@ -260,6 +261,60 @@ async def upload(file: UploadFile):
         return RedirectResponse("/import?upload_error=zip", status_code=303)
     tmp.rename(inbox / f"{datetime.now():%Y%m%d-%H%M%S}-{name}")
     return RedirectResponse("/import?uploaded=1", status_code=303)
+
+
+# ---------------------------------------------------------------- mood check-in (#51)
+
+def _today(conn):
+    return datetime.now(ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")).date()
+
+
+@app.get("/mood", response_class=HTMLResponse)
+def mood_page(request: Request, day: str = "today", saved: str | None = None, error: str | None = None,
+              deleted: str | None = None):
+    with db.tx() as conn:
+        today = _today(conn)
+        when = today if day != "yesterday" else mood.fillable(today)[1]
+        entry = mood.get(conn, when)
+        strip = mood.strip(conn, today)
+    return render(request, "mood.html", today=today, when=when, is_today=when == today, checkin=entry,
+                  items=mood.ITEMS, strip=strip, saved=saved, error=error, deleted=deleted)
+
+
+@app.post("/mood")
+async def mood_save(request: Request):
+    form = await request.form()
+    which = "yesterday" if form.get("day") == "yesterday" else "today"
+    with db.tx() as conn:
+        today = _today(conn)
+        when = today if which == "today" else mood.fillable(today)[1]
+        try:
+            mood.save(conn, when, today, form.get("valence"), {i: form.get(i) for i in mood.ITEMS}, form.get("note"))
+        except mood.CheckInError as e:
+            conn.rollback()
+            return RedirectResponse(f"/mood?day={which}&error={quote_plus(str(e))}", status_code=303)
+    return RedirectResponse(f"/mood?day={which}&saved=1", status_code=303)
+
+
+@app.post("/mood/delete")
+def mood_delete(day: str = Form(...)):
+    try:
+        when = datetime.strptime(day, "%Y-%m-%d").date()
+    except ValueError:
+        return RedirectResponse("/mood?error=" + quote_plus("Pick the day to delete."), status_code=303)
+    with db.tx() as conn:
+        gone = mood.delete(conn, when)
+    if not gone:
+        return RedirectResponse("/mood?error=" + quote_plus(f"There is no check-in for {when:%-d %b %Y}."),
+                                status_code=303)
+    return RedirectResponse(f"/mood?deleted={when.isoformat()}", status_code=303)
+
+
+@app.post("/mood/delete-all")
+def mood_delete_all():
+    with db.tx() as conn:
+        n = mood.delete_all(conn)
+    return RedirectResponse(f"/mood?deleted=all-{n}", status_code=303)
 
 
 # ---------------------------------------------------------------- telegram
