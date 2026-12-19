@@ -21,7 +21,7 @@ dependencies = [
 nlp = ["presidio-analyzer>=2.2", "spacy>=3.7,<4"]
 gpu = ["transformers>=4.45", "sentencepiece", "protobuf"]
 telegram = ["telethon>=1.36,<2"]
-test = ["pytest>=8"]
+test = ["pytest>=8", "telethon>=1.36,<2"]  # telethon: the API pull tests drive the real pull code
 
 [project.scripts]
 tealeaves = "tealeaves.__main__:main"

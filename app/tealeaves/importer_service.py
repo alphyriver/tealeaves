@@ -3,12 +3,17 @@ in JSON or HTML format, or a .zip of either) and, only if you turned it on,
 runs the nightly Telegram API pull on its schedule.
 
 An export dropped in the inbox is imported, then moved to inbox/done/ (or inbox/failed/ with a .error file).
+
+It stops cleanly on SIGTERM: between jobs it exits at once, and a Telegram pull in progress closes itself as
+stopped (importers/telegram_api.py). When it starts and finds the last pull stopped midway, it asks for another,
+which carries on from the last message each chat stored.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
 import shutil
+import signal
 import time
 from datetime import datetime
 from pathlib import Path
@@ -22,6 +27,7 @@ from .importers import export_archive, telegram_desktop, telegram_html
 from .importers.common import recover_interrupted
 
 log = logging.getLogger(__name__)
+_stopping = False
 
 
 def _find_export(folder: Path) -> tuple[str, Path] | None:
@@ -114,6 +120,25 @@ def run_api_pull(c: cfg.Config) -> dict:
         return asyncio.run(telegram_api.pull(conn, c))
 
 
+def resume_wanted(conn) -> bool:
+    """Whether the last Telegram pull stopped midway and should be picked up now rather than at the next
+    scheduled run. Only when it kept something: a pull that stopped without storing a message may be the thing
+    stopping the importer, and asking again would loop. Needs a logged-in session."""
+    from .telegram_account import logged_in_session
+
+    last = conn.execute(
+        "SELECT status, error, messages_new FROM imports WHERE source = 'api' ORDER BY id DESC LIMIT 1").fetchone()
+    if not last or last[0] != "failed" or not (last[1] or "").startswith("interrupted") or not last[2]:
+        return False
+    return logged_in_session(conn) is not None
+
+
+def request_pull(conn) -> str:
+    stamp = datetime.now().isoformat(timespec="seconds")
+    cfg.set_state(conn, "telegram_pull_requested_at", stamp)
+    return stamp
+
+
 def pull_requested() -> str | None:
     """A "Pull now" from the Telegram page, not yet started. Marks it started before returning it."""
     with db.tx() as conn:
@@ -132,6 +157,10 @@ def main() -> None:
             log.warning("import %(import_id)s was interrupted; kept %(messages)s messages in %(chats)s chats "
                         "and queued their analysis", r)
     with db.tx() as conn:
+        if resume_wanted(conn):
+            log.info("the last Telegram pull stopped midway; resuming it (%s)", request_pull(conn))
+    signal.signal(signal.SIGTERM, _on_sigterm)
+    with db.tx() as conn:
         c = cfg.Config.load(conn)
     tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
     schedule = c.get("import.schedule") or "0 3 * * *"
@@ -147,15 +176,47 @@ def main() -> None:
         except Exception:
             log.exception("inbox scan failed")
         if (requested := pull_requested()) is not None:
-            try:
-                log.info("Telegram API pull asked for in the web UI (%s): %s", requested, run_api_pull(c))
-            except Exception:
-                log.exception("Telegram API pull failed")
+            _pull(c, f"Telegram API pull asked for ({requested})")
         if datetime.now(tz) >= next_pull:
             if c.get("import.platforms.telegram.api_pull"):
-                try:
-                    log.info("nightly Telegram API pull: %s", run_api_pull(c))
-                except Exception:
-                    log.exception("Telegram API pull failed")
+                _pull(c, "nightly Telegram API pull")
             next_pull = croniter(schedule, datetime.now(tz)).get_next(datetime)
-        time.sleep(int(c.get("import.inbox_poll_seconds") or 60))
+        _idle(int(c.get("import.inbox_poll_seconds") or 60))
+
+
+def _pull(c: cfg.Config, what: str) -> None:
+    global _stopping
+    if _stopping:  # a SIGTERM arrived during the inbox scan: don't start anything new
+        raise SystemExit(0)
+    try:
+        res = run_api_pull(c)
+        log.info("%s: %s", what, res)
+        if res.get("status") == "stopped":  # the pull took the SIGTERM; finish stopping here
+            _stopping = True
+            raise SystemExit(0)
+    except SystemExit:
+        raise
+    except Exception:
+        log.exception("Telegram API pull failed")
+
+
+def _on_sigterm(signum, frame) -> None:
+    """docker stop: leave now if idle, else after the inbox file in hand (the pull handles its own)."""
+    global _stopping
+    _stopping = True
+    if _idling:
+        raise SystemExit(0)
+
+
+_idling = False
+
+
+def _idle(seconds: int) -> None:
+    global _idling
+    if _stopping:
+        raise SystemExit(0)
+    _idling = True
+    try:
+        time.sleep(seconds)
+    finally:
+        _idling = False

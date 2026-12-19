@@ -128,10 +128,13 @@ def home(request: Request):
         steps = figures.pipeline(conn)
         cover = figures.coverage(conn, datetime.now(tz).date())
         whose = _job_people(conn, failed)
+        last_pull = conn.execute("SELECT max(id) FROM imports WHERE source = 'api'").fetchone()[0]
+        requested = cfg.get_state(conn, "telegram_pull_requested_at")
+        pull_waiting = bool(requested and requested != cfg.get_state(conn, "telegram_pull_started_for"))
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
                  "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "home.html", imports=imports, queues=q, failed=problems, counts=counts, steps=steps,
-                  cover=cover)
+                  cover=cover, last_pull=last_pull, pull_waiting=pull_waiting)
 
 
 JOB_WHAT = {
@@ -301,6 +304,17 @@ def telegram_pull():
             return _telegram_redirect(error="log in to Telegram first")
         cfg.set_state(conn, "telegram_pull_requested_at", datetime.now().isoformat(timespec="seconds"))
     return _telegram_redirect(msg="Pull queued: the importer starts it within a minute.")
+
+
+@app.post("/imports/resume")
+def resume_pull():
+    """Resume, from the Status page, a Telegram pull that stopped midway: a new pull carries on from the last
+    message each chat stored."""
+    with db.tx() as conn:
+        if not tg.DbStore(conn).load().get("session_enc"):
+            return _telegram_redirect(error="log in to Telegram first")
+        cfg.set_state(conn, "telegram_pull_requested_at", datetime.now().isoformat(timespec="seconds"))
+    return RedirectResponse("/", status_code=303)
 
 
 # ---------------------------------------------------------------- people

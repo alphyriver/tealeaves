@@ -12,11 +12,16 @@ Each run: list dialogs, skip channels, bots and groups above the size limit befo
 then fetch messages newer than the last stored id per chat (less a 7-day recheck window, so edits are
 picked up), oldest first, 100 at a time,
 sleeping through FloodWait. Each page is written in its own transaction.
+
+A SIGTERM (docker stop, a redeploy) cancels the run cleanly: the page in hand is written, the import is closed
+as stopped with what it kept, and its analysis is queued. Because every chat restarts from its last stored
+message, the next pull carries on where this one stopped; the importer asks for one when it starts again.
 """
 from __future__ import annotations
 
 import asyncio
 import logging
+import signal
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -30,6 +35,9 @@ from .telegram_desktop import KIND_MAP  # noqa: F401
 log = logging.getLogger(__name__)
 
 SESSION_FILE = "telegram.session.enc"
+# Imports closed early carry an error starting "interrupted" (see common.recover_interrupted); the Status page
+# and resume_wanted() go by that prefix.
+STOPPED = "interrupted: stopped for a restart; the next pull carries on from here"
 
 
 def _fernet() -> Fernet:
@@ -145,6 +153,9 @@ async def pull(conn, c: cfg.Config) -> dict:
     conn.commit()
     total = ImportStats()
     limit = int(c.get("filters.group_size_limit") or 50)
+    page: list[ParsedMessage] = []
+    base: ParsedChat | None = None
+    restore = _cancel_on_sigterm()
     try:
         from ..privacy.forget import suppression_key
         from ..telegram_account import record_dialog, selection, wanted
@@ -195,7 +206,7 @@ async def pull(conn, c: cfg.Config) -> dict:
                          AND m.sent_at < now() - make_interval(days => %s)""",
                     (pid, int(c.get("import.edit_recheck_days") or 7))).fetchone()
                 min_id = int(row[0] or 0)
-                page: list[ParsedMessage] = []
+                page = []
                 while True:
                     try:
                         async for m in client.iter_messages(ent, min_id=min_id, reverse=True, limit=None,
@@ -215,16 +226,44 @@ async def pull(conn, c: cfg.Config) -> dict:
                         await asyncio.sleep(e.seconds + 15)
                 if page:
                     _write_page(conn, base, page, me_id, iid, c, total)
+                    page = []
         finish_import(conn, iid, total, "done")
         queue_post_import(conn, iid, total)
         conn.commit()
         return {"import_id": iid, "status": "done", "messages_new": total.messages_new}
+    except asyncio.CancelledError:
+        log.warning("Telegram pull stopped for a restart; keeping what it fetched")
+        conn.rollback()
+        if page and base is not None:
+            _write_page(conn, base, page, me_id, iid, c, total)
+        finish_import(conn, iid, total, "failed", STOPPED)
+        queue_post_import(conn, iid, total)
+        conn.commit()
+        return {"import_id": iid, "status": "stopped", "messages_new": total.messages_new}
     except Exception as e:
         conn.rollback()
         finish_import(conn, iid, total, "failed", repr(e)[:2000])
         queue_post_import(conn, iid, total)
         conn.commit()
         raise
+    finally:
+        restore()
+
+
+def _cancel_on_sigterm():
+    """Turn a SIGTERM during the pull into a cancellation of it, and return a function that puts the
+    previous handler back. Only the main thread can take signals; elsewhere (tests) this does nothing."""
+    loop, task = asyncio.get_running_loop(), asyncio.current_task()
+    previous = signal.getsignal(signal.SIGTERM)
+    try:
+        loop.add_signal_handler(signal.SIGTERM, task.cancel)
+    except (NotImplementedError, RuntimeError, ValueError):
+        return lambda: None
+
+    def restore():
+        loop.remove_signal_handler(signal.SIGTERM)
+        signal.signal(signal.SIGTERM, previous if previous is not None else signal.SIG_DFL)
+    return restore
 
 
 def _write_page(conn, base: ParsedChat, page, me_id, iid, c, total: ImportStats) -> None:

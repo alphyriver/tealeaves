@@ -51,7 +51,8 @@ Nothing imported yet. Upload a Telegram Desktop export below, or log in on the T
 {% for i in imports %}{% set interrupted = i[10] == 'failed' and (i[11] or '').startswith('interrupted') %}<tr>
 <td>{{ i[4].strftime('%-d %b, %H:%M') if i[4] }}</td>
 <td style="overflow-wrap:anywhere">{{ i[3] or ('Telegram pull' if i[2] == 'api' else i[2]) }}</td>
-<td>{% if interrupted %}<span class="bad">Stopped midway</span><br><span class="muted">Analysis was queued for what arrived</span>
+<td>{% if interrupted %}{% set resumable = i[2] == 'api' and i[0] == last_pull %}<span class="bad">Stopped midway</span><br><span class="muted">Analysis was queued for what arrived.{% if resumable %} {{ 'Resuming now.' if pull_waiting else 'The next pull carries on from here.' }}{% endif %}</span>
+{%- if resumable and not pull_waiting %} <form class="inline" method="post" action="/imports/resume"><button class="link">Resume now</button></form>{% endif %}
 {%- elif i[10] == 'failed' %}<span class="bad">Failed</span>{% if i[11] %}<br><span class="muted">{{ i[11][:160] }}</span>{% endif %}
 {%- else %}{{ {'done': 'Finished', 'running': 'Running', 'duplicate': 'Already imported'}.get(i[10], i[10]|capitalize) }}{% endif %}
 {%- if i[7] or i[9] %}<br><span class="muted">{% if i[7] %}{{ "{:,}".format(i[7]) }} edited{% endif %}{% if i[7] and i[9] %}, {% endif %}{% if i[9] %}{{ i[9] }} chat{{ 's' if i[9] != 1 }} skipped{% endif %}</span>{% endif %}</td>
