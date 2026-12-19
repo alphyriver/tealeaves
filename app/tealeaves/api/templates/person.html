@@ -1,71 +1,114 @@
-{% extends "base.html" %}{% block title %}{{ p.name }}{% endblock %}{% block body %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% block title %}{{ p.name }}{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+{% set m = p.monthly %}
 <article class="profile">
 <p class="standfirst">
 {%- if p.messages -%}
-You've exchanged {{ '{:,}'.format(p.messages) }} message{{ 's' if p.messages != 1 }} with {{ p.name }} since {{ p.first.strftime('%B %Y') }}
+You've exchanged {{ '{:,}'.format(p.messages) }} message{{ 's' if p.messages != 1 }}{% if m.msgs_spark %} {{ fig.spark(m.msgs_spark, 'you', 'Messages per month over the last 12 months') }}{% endif %} with {{ p.name }} since {{ p.first.strftime('%B %Y') }}
 {%- if p.sessions %}, over {{ '{:,}'.format(p.sessions) }} conversation{{ 's' if p.sessions != 1 }}{% endif %}. The last was {{ p.last_ago }}
 {%- if p.sessions >= 4 -%}
 {%- set share = p.i_started / p.sessions -%}
-{%- if share >= 0.6 %}, and you usually start things{% elif share <= 0.4 %}, and they usually start things{% else %}, and you take turns starting{% endif -%}
+{%- if share >= 0.6 %}, and you usually start things{% elif share <= 0.4 %}, and {{ p.name }} usually starts things{% else %}, and you take turns starting{% endif -%}
 {%- endif -%}.
+{%- if m.reply_now %} {{ p.name }} usually answers within {{ m.reply_now }}{% if m.reply_spark %} {{ fig.spark(m.reply_spark, 'them', 'Their typical reply time per month over the last 12 months') }}{% endif %}{% if m.reply_trend == 'quicker' %}, quicker than a year ago{% elif m.reply_trend == 'slower' %}, slower than a year ago{% endif %}.{% endif %}
 {%- else -%}
 You haven't chatted with {{ p.name }} one to one; they appear only in group chats.
 {%- endif -%}
 </p>
+{% if m.msgs_spark or m.reply_spark %}<p class="key">Each small line covers the last 12 months: green is your side, brown is {{ p.name }}'s.</p>{% endif %}
 
 {% if p.excluded %}
 <div class="note"><b>Excluded.</b> {{ p.name }} is never analysed and never sent anywhere. Include them again to build a profile.</div>
 {% elif not p.tracked %}
-<div class="note"><b>Not tracked yet.</b> Track {{ p.name }} to summarise your conversations, find topics and open loops, and describe how they write.</div>
+<div class="note"><b>Not tracked yet.</b> Track {{ p.name }} to summarise your conversations, find topics and open loops, and describe how they write. The figures below come from message counts alone.</div>
 {% endif %}
 
 <p class="controls">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</p>
+</article>
 
-{% if p.topics %}
-<h2>What you talk about</h2>
-<p class="prose topics-list">
-{%- for t in p.topics -%}
-<span class="topic" title="{{ t.count }} conversation{{ 's' if t.count != 1 }}{% if t.last_seen %}, last in {{ t.last_seen[:7] }}{% endif %}">{{ t.name }}</span>{{ ', ' if not loop.last }}
-{%- endfor -%}
-.</p>
+{% if p.together %}{% set t = p.together %}
+<section class="wide">
+<h2>The years together</h2>
+<p class="key">One column per {{ t.unit }}. Your messages rise above the line, {{ p.name }}'s hang below it.{% if p.events %} Marks along the top are life events you added.{% endif %}</p>
+{% if p.events %}<div class="events">{% for e in p.events %}<span class="{{ 'flip' if e.flip }}" style="left:{{ e.left }}%" title="{{ e.at.strftime('%-d %B %Y') }}">{{ e.text }}</span>{% endfor %}</div>{% endif %}
+{{ fig.mirrored(t.cols, 'Messages per ' ~ t.unit ~ ' from ' ~ t.first.strftime('%B %Y') ~ ' to ' ~ t.last.strftime('%B %Y') ~ ', yours above the line and theirs below') }}
+<div class="axis" aria-hidden="true">{% for y in t.years %}<span style="left:{{ y.left }}%">{{ y.label }}</span>{% endfor %}</div>
+</section>
 {% endif %}
 
-{% if p.loops %}
+{% if p.clock or p.give %}
+<div class="pair wide">
+{% if p.clock %}<section>
+<h2>When you talk</h2>
+<p class="key">Every message is a dot, placed by date and time of day. The shaded band is midnight to 6am.{% if p.clock.sampled %} One in every few messages is drawn.{% endif %}</p>
+{{ fig.clock(p.clock, p.name) }}
+</section>{% endif %}
+{% if p.give %}<section>
+<h2>Give and take</h2>
+<p class="key">The last 12 months, your side on the left and {{ p.name }}'s on the right.</p>
+{{ fig.balance(p.give, p.name) }}
+</section>{% endif %}
+</div>
+{% endif %}
+
+{% if p.topics or p.loops %}
+<div class="pair wide">
+{% if p.topics %}<section>
+<h2>What you talk about</h2>
+{% for t in p.topics %}<div class="topicrow" title="{{ t.count }} conversation{{ 's' if t.count != 1 }}{% if t.last_seen %}, last in {{ t.last_seen[:7] }}{% endif %}">
+<span class="name">{{ t.name }}</span>
+<span class="months" aria-hidden="true">{% for mo in t.months %}<i class="{{ 'none' if not mo.n }}" style="height:{{ mo.h if mo.n else 6 }}%"></i>{% endfor %}</span>
+<span class="count">{{ t.count }}</span>
+</div>{% endfor %}
+<p class="key" style="margin-top: 0.5rem">Bars are the last 12 months; the number is how many conversations touched on it.</p>
+</section>{% endif %}
+{% if p.loops %}<section>
 <h2>What's left open</h2>
 <ul class="loops">
-{% for pl, started in p.loops %}<li class="{{ 'theirs' if pl.owner != 'me' }}">{{ pl.text }} <span class="muted">{{ 'You owe this' if pl.owner == 'me' else 'They owe this' }}{% if started %}, from {{ started.strftime('%-d %b %Y') }}{% endif %}.</span></li>
+{% for pl, started in p.loops %}<li class="{{ 'theirs' if pl.owner != 'me' }}">{{ pl.text }} <span class="muted" style="display:block">{{ 'You owe this' if pl.owner == 'me' else p.name ~ ' owes this' }}{% if started %}, from {{ started.strftime('%-d %b %Y') }}{% set age = (p.today - started.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% endif %}</span></li>
 {% endfor %}</ul>
-<p class="muted">A hollow mark is yours to follow up; a filled one is theirs.</p>
+<p class="key">A hollow mark is yours to follow up; a filled one is {{ p.name }}'s.</p>
+</section>{% endif %}
+</div>
 {% endif %}
 
 {% if p.traits %}
+<section class="wide">
 <h2>How they come across</h2>
-<p class="prose">How {{ p.name }} writes to you, not who they are. Each rating runs from 1 to 5.</p>
-<dl class="traits">
-{% for t in p.traits %}<div class="trait"{% if t.quote %} title="&ldquo;{{ t.quote }}&rdquo;"{% endif %}><dt>{{ t.name }}</dt><dd class="score" aria-label="{{ t.score }} of 5"><span class="pips" aria-hidden="true">{% for i in range(5) %}<i class="{{ 'on' if i < t.score }}"></i>{% endfor %}</span></dd></div>
-{% endfor %}</dl>
-{% if p.labels.interests %}<p class="prose">Interests: {{ p.labels.interests|join(', ') }}.</p>{% endif %}
-{% if p.labels['values'] %}<p class="prose">What seems to matter to them: {{ p.labels['values']|map(attribute='value')|join(', ') }}.</p>{% endif %}
+<p class="key">How {{ p.name }} writes to you, not who they are. Each line is a 1 to 5 scale{% if p.traits|selectattr('quote')|list %}, with a line they wrote that shows it{% endif %}.</p>
+<div class="traitgrid">
+{% for t in p.traits %}<div>
+<div class="head"><span>{{ t.name }}</span><small>{{ t.score }} of 5</small></div>
+<div class="scale" aria-hidden="true"><i style="left:{{ (t.score - 1) * 25 }}%"></i></div>
+{% if t.quote %}<q>{{ t.quote }}</q>{% endif %}
+</div>
+{% endfor %}</div>
+{% if p.labels.interests %}<p class="prose" style="margin-top: 1rem">Interests: {{ p.labels.interests|join(', ') }}.</p>{% endif %}
+{% if p.labels.get('values') %}<p class="prose">What seems to matter to them: {{ p.labels.get('values')|map(attribute='value')|join(', ') }}.</p>{% endif %}
 <p class="muted">Read from {{ '{:,}'.format(p.labels.words_in_window or 0) }} words they wrote{% if p.label_made %}, on {{ p.label_made.strftime('%-d %B %Y') }}{% endif %}{% if p.label_confidence is not none %}; overall confidence {{ (p.label_confidence * 100)|round|int }}%{% endif %}.</p>
+</section>
 {% endif %}
 
 {% if p.recent %}
+<section class="wide">
 <h2>Recent conversations</h2>
 <div class="timeline">
-{% for started, n, s in p.recent %}<div class="day">
-<div class="when">{{ started.strftime('%-d %b %Y') }}</div>
+{% for started, n, s, sid in p.recent %}{% set sp = p.split.get(sid) %}<div class="day">
+<div class="when">{{ started.strftime('%-d %b %Y') }}{% if sp and (sp[0] + sp[1]) %}{% set tot = sp[0] + sp[1] %}<div class="split" aria-hidden="true"><i class="me" style="width:{{ (sp[0] / tot * 64)|round(1) }}px"></i><i class="them" style="width:{{ (sp[1] / tot * 64)|round(1) }}px"></i></div>{% endif %}</div>
 <div><p class="what">{{ s.summary }}</p>
 <p class="topics">{{ n }} message{{ 's' if n != 1 }}{% if s.mood %}, {{ s.mood }}{% endif %}{% if s.topics %}. {{ s.topics|join(', ') }}{% endif %}.</p></div>
 </div>
 {% endfor %}</div>
+<p class="key">The small bar under each date splits that conversation between you and {{ p.name }}.</p>
+</section>
 {% endif %}
 
 {% if p.tracked and not (p.topics or p.loops or p.traits or p.recent) %}
-<p class="prose">Nothing to read yet. Summaries appear as the worker gets through your conversations; check the queues on the <a href="/">Status</a> page.</p>
+<p class="prose">Nothing to read yet. Summaries appear as the worker gets through your conversations; check the steps on the <a href="/">Status</a> page.</p>
 {% endif %}
 
+<section>
 <h2>Names and forgetting</h2>
 <form method="post" action="/people/{{ p.id }}/nicknames" class="stack">
 <label for="nicknames">Other names you use for {{ p.name }}, separated by commas. The anonymiser replaces these too.</label>
@@ -75,6 +118,6 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <label for="confirm-forget">Forget {{ p.name }}: delete your chats with them (both sides), their messages in group chats, and every summary, label and metric about them. Later imports leave them out. This cannot be undone. Type <i>forget</i> to confirm.</label>
 <div><input id="confirm-forget" name="confirm" size="10" autocomplete="off"> <button class="danger">Forget {{ p.name }}</button></div>
 </form>
-</article>
+</section>
 <p><a href="/people">Back to People</a></p>
 {% endblock %}

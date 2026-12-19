@@ -1,20 +1,89 @@
 {% extends "base.html" %}{% block title %}Status{% endblock %}{% block body %}
 {% if request.query_params.get('uploaded') %}<p class="ok">Export saved to the inbox. The importer picks it up within a minute.</p>{% endif %}
 {% set ue = request.query_params.get('upload_error') %}{% if ue %}<p class="bad">{{ 'That file is not a readable zip.' if ue == 'zip' else 'Upload result.json or a .zip of a Telegram Desktop export.' }}</p>{% endif %}
-<p class="lede">{% if counts[0] %}{{ "{:,}".format(counts[0]) }} messages in {{counts[1]}} chats you analyse, with {{counts[2]}} more skipped. You track {{counts[3]}} {{ "person" if counts[3] == 1 else "people" }}; {{ "{:,}".format(counts[4]) }} conversations and {{ "{:,}".format(counts[5]) }} findings so far.{% else %}Nothing imported yet. Upload a Telegram Desktop export below, or log in on the Telegram page to pull chats directly.{% endif %}</p>
-<div class="card"><form action="/import" method="post" enctype="multipart/form-data">
-<b>Import a Telegram Desktop export</b>: result.json, or the export's .zip (JSON or HTML format)<br>
-<input type="file" name="file" accept=".json,.zip" required> <button class="primary">Upload</button></form>
-<p class="muted">Only the chat data is taken out of a zip; photos and files are left in it. JSON exports work best:
+{% set st = steps %}
+<p class="lede">
+{%- if counts[0] -%}
+{{ "{:,}".format(counts[0]) }} messages in the {{counts[1]}} chat{{ 's' if counts[1] != 1 }} you analyse{% if counts[2] %}, with {{counts[2]}} more skipped{% endif %}.
+{% if st.steps[3].busy and st.summaries_left > 0 %}The worker is writing conversation summaries: {{ "{:,}".format(st.summaries_done) }} of {{ "{:,}".format(st.summaries_want) }} done{% if st.eta %}, {{ st.eta }} to go at this pace{% endif %}. Profiles are rebuilt once that finishes.
+{%- elif st.steps[2].busy %}The worker is scoring the mood of new messages.
+{%- elif st.steps[0].busy %}The worker is splitting new messages into conversations.
+{%- elif st.steps[4].busy %}The worker is updating profiles.
+{%- elif st.running %}The worker is busy with background work.
+{%- else %}Everything imported so far has been read.{% endif %}
+{%- else -%}
+Nothing imported yet. Upload a Telegram Desktop export below, or log in on the Telegram page to pull chats directly.
+{%- endif -%}
+</p>
+
+{% if counts[0] %}
+<section class="wide">
+<h2>Reading through your chats</h2>
+<p class="key">Each import passes through these steps in order. A shaded step is running now.</p>
+<ol class="steps">
+{% for s in st.steps %}<li class="{{ 'busy' if s.busy }}">
+<p class="stepno">Step {{ loop.index }}</p>
+<p class="name">{{ s.name }}</p>
+<div class="bar" role="img" aria-label="{{ s.pct }}% done"><i style="width:{{ s.pct }}%"></i></div>
+<p class="stepnote">{{ s.note }}</p>
+</li>{% endfor %}
+</ol>
+</section>
+{% endif %}
+
+{% if cover.rows %}
+<section class="wide">
+<h2>What has been read</h2>
+<p class="key">One square per month for the chats with people you track. Solid: summarised. Half: partly summarised. Pale: waiting for the worker. Outlined: no messages that month.</p>
+<div class="coverage">
+{% for r in cover.rows %}<div class="row"><span>{{ r.name }}</span>
+<div class="squares" role="img" aria-label="{{ r.name }}: {{ r.squares|selectattr('state', 'equalto', 'done')|list|length }} of the last 48 months fully summarised">{% for q in r.squares %}<i class="{{ q.state }}" title="{{ q.title }}"></i>{% endfor %}</div></div>
+{% endfor %}
+<div class="row" aria-hidden="true"><span></span><div class="axis">{% for l in cover.labels %}<span style="left:{{ l.left }}%">{{ l.label }}</span>{% endfor %}</div></div>
+</div>
+</section>
+{% endif %}
+
+<div class="pair wide">
+<section>
+<h2>Imports</h2>
+<table><tr><th>Started</th><th>From</th><th>Result</th><th style="text-align:right">New</th></tr>
+{% for i in imports %}{% set interrupted = i[10] == 'failed' and (i[11] or '').startswith('interrupted') %}<tr>
+<td>{{ i[4].strftime('%-d %b, %H:%M') if i[4] }}</td>
+<td style="overflow-wrap:anywhere">{{ i[3] or ('Telegram pull' if i[2] == 'api' else i[2]) }}</td>
+<td>{% if interrupted %}<span class="bad">Stopped midway</span><br><span class="muted">Analysis was queued for what arrived</span>
+{%- elif i[10] == 'failed' %}<span class="bad">Failed</span>{% if i[11] %}<br><span class="muted">{{ i[11][:160] }}</span>{% endif %}
+{%- else %}{{ {'done': 'Finished', 'running': 'Running', 'duplicate': 'Already imported'}.get(i[10], i[10]|capitalize) }}{% endif %}
+{%- if i[7] or i[9] %}<br><span class="muted">{% if i[7] %}{{ "{:,}".format(i[7]) }} edited{% endif %}{% if i[7] and i[9] %}, {% endif %}{% if i[9] %}{{ i[9] }} chat{{ 's' if i[9] != 1 }} skipped{% endif %}</span>{% endif %}</td>
+<td style="text-align:right">{{ "{:,}".format(i[6]) }}</td></tr>
+{% else %}<tr><td colspan=4 class="muted">No imports yet.</td></tr>{% endfor %}</table>
+</section>
+<section>
+<h2>Add an export</h2>
+<form class="dropzone" action="/import" method="post" enctype="multipart/form-data">
+<label for="export-file">A Telegram Desktop export: its result.json, or the whole .zip (JSON or HTML format)</label>
+<input id="export-file" type="file" name="file" accept=".json,.zip" required>
+<button class="primary">Upload</button>
+<p class="muted" style="margin:0">Only the chat data is taken out of a zip; photos and files are left in it. JSON exports work best:
 HTML ones have no ids for people, so set your own display name under Settings (me.names) if you import group chats.
-Large exports are easier to copy straight into the inbox folder on the server.</p></div>
-<h2>Imports</h2><table><tr><th>#</th><th>Started</th><th>File</th><th>Status</th><th>New</th><th>Edited</th><th>Seen</th><th>Chats skipped</th></tr>
-{% for i in imports %}<tr><td>{{i[0]}}</td><td>{{i[4].strftime('%Y-%m-%d %H:%M') if i[4]}}</td><td>{{i[3] or i[2]}}</td>
-<td class="{{'bad' if i[10]=='failed' else ''}}">{{i[10]}}{% if i[11] %}<br><span class="muted">{{i[11]}}</span>{% endif %}</td>
-<td>{{i[6]}}</td><td>{{i[7]}}</td><td>{{i[8]}}</td><td>{{i[9]}}</td></tr>{% else %}<tr><td colspan=8 class="muted">No imports yet.</td></tr>{% endfor %}</table>
-<h2>Job queue</h2><table><tr><th>Queue</th><th>Status</th><th>Count</th></tr>
+Large exports are easier to copy straight into the inbox folder on the server.</p>
+</form>
+</section>
+</div>
+
+{% if failed %}
+<section class="wide">
+<h2>Needs a look</h2>
+{% for f in failed %}<div class="attention">
+<p style="margin:0"><b>{{ f.what }}</b>{% if f.who %} for {{ f.who }}{% endif %} failed after {{ f.tries }} tr{{ 'y' if f.tries == 1 else 'ies' }}.{% if f.error %} <span class="muted">{{ f.error }}</span>{% endif %}</p>
+<form class="inline" method="post" action="/jobs/{{f.id}}/retry"><button>Try again</button></form>
+</div>{% endfor %}
+</section>
+{% endif %}
+
+<details class="wide" style="margin-top:2rem"><summary class="muted">Job queue detail</summary>
+<table><tr><th>Queue</th><th>Status</th><th>Jobs</th></tr>
 {% for q in queues %}<tr><td>{{q[0]}}</td><td>{{q[1]}}</td><td>{{q[2]}}</td></tr>{% endfor %}</table>
-{% if failed %}<h3>Failed jobs</h3><table><tr><th>#</th><th>Type</th><th>Scope</th><th>Tries</th><th>Error</th><th></th></tr>
-{% for f in failed %}<tr><td>{{f[0]}}</td><td>{{f[1]}}</td><td><code>{{f[2]|tojson}}</code></td><td>{{f[3]}}</td><td class="muted">{{(f[4] or '')[:300]}}</td>
-<td><form class="inline" method="post" action="/jobs/{{f[0]}}/retry"><button>Retry</button></form></td></tr>{% endfor %}</table>{% endif %}
+<p class="muted">Counts include jobs that finished in the last day.</p>
+</details>
 {% endblock %}

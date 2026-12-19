@@ -15,6 +15,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 from urllib.parse import quote_plus
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
@@ -29,7 +30,7 @@ from .. import db, jobs
 from ..metrics import push
 from ..privacy import outbound
 from ..privacy.anonymiser import TOKEN_RE, Anonymiser
-from . import guard
+from . import figures, guard
 from .. import telegram_account as tg
 
 log = logging.getLogger(__name__)
@@ -97,7 +98,41 @@ def home(request: Request):
                       (SELECT count(*) FROM chats WHERE skipped_reason IS NOT NULL),
                       ({TRACKED_PEOPLE}), (SELECT count(*) FROM sessions),
                       (SELECT count(*) FROM findings WHERE superseded_by IS NULL)""").fetchone()
-    return render(request, "home.html", imports=imports, queues=q, failed=failed, counts=counts)
+        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        steps = figures.pipeline(conn)
+        cover = figures.coverage(conn, datetime.now(tz).date())
+        whose = _job_people(conn, failed)
+    problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
+                 "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
+    return render(request, "home.html", imports=imports, queues=q, failed=problems, counts=counts, steps=steps,
+                  cover=cover)
+
+
+JOB_WHAT = {
+    "session_summary": "Summarising conversations", "topics": "Finding topics", "open_loops": "Finding open loops",
+    "person_labels": "Describing how someone writes", "self_profile": "Your own profile",
+    "post_import": "Reading an import", "classify": "Scoring moods", "rollups": "Counting messages",
+    "embed_sessions": "Indexing conversations for search", "metrics_push": "Sending figures to Grafana",
+    "track_changed": "Starting on a newly tracked person", "ask": "Answering a question",
+}
+
+
+def _job_people(conn, failed) -> dict:
+    """{job id: the person a failed job was about}, from a person_id or a direct chat in its scope."""
+    out = {}
+    for job_id, _type, scope, *_ in failed:
+        scope = scope or {}
+        row = None
+        if scope.get("person_id"):
+            row = conn.execute("SELECT display_name FROM persons WHERE id = %s AND forgotten_at IS NULL",
+                               (scope["person_id"],)).fetchone()
+        elif scope.get("chat_id"):
+            row = conn.execute(
+                """SELECT p.display_name FROM chats ch JOIN persons p ON p.id = ch.counterpart_person_id
+                   WHERE ch.id = %s AND ch.kind = 'direct' AND p.forgotten_at IS NULL""", (scope["chat_id"],)).fetchone()
+        if row:
+            out[job_id] = row[0]
+    return out
 
 
 @app.post("/jobs/{job_id}/retry")
@@ -256,11 +291,17 @@ def people(request: Request, q: str = "", show: str = "direct"):
                LEFT JOIN chats ch ON ch.counterpart_person_id = p.id
                LEFT JOIN messages m ON m.chat_id = ch.id
                WHERE p.id <> coalesce(%s, 0) AND p.forgotten_at IS NULL AND p.display_name ILIKE %s
-               GROUP BY p.id ORDER BY direct_msgs DESC NULLS LAST, p.display_name""",
+               GROUP BY p.id ORDER BY max(m.sent_at) FILTER (WHERE ch.kind = 'direct') DESC NULLS LAST,
+                        p.display_name""",
             (me, f"%{q}%")).fetchall()
         if show == "direct":
             rows = [r for r in rows if r[7]]
-    return render(request, "people.html", people=rows, q=q, show=show)
+        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        strips = figures.strips(conn, [r[0] for r in rows if r[7]], datetime.now(tz).date())
+    direct = [r for r in rows if r[7]]
+    summary = {"direct": len(direct), "tracked": sum(1 for r in direct if r[2] and not r[3]),
+               "quieter": sum(1 for r in direct if r[2] and (strips.get(r[0]) or {}).get("drift"))}
+    return render(request, "people.html", people=rows, q=q, show=show, strips=strips, summary=summary)
 
 
 TRAIT_NAMES = {
@@ -332,11 +373,20 @@ def person(request: Request, pid: int):
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
                ORDER BY created_at DESC LIMIT 1""", (pid,)).fetchone()
         recent = conn.execute(
-            """SELECT s.started_at, s.message_count, f.payload FROM findings f
+            """SELECT s.started_at, s.message_count, f.payload, s.id FROM findings f
                JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
                WHERE f.kind = 'summary' AND f.superseded_by IS NULL
                  AND ch.counterpart_person_id = %s AND ch.kind = 'direct'
                ORDER BY s.started_at DESC LIMIT 8""", (pid,)).fetchall()
+        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        today = datetime.now(tz).date()
+        monthly = figures.person_monthly(conn, pid, today)
+        together = figures.years_together(conn, pid)
+        events = figures.life_events(conn, pid, together["first"], together["span"]) if together else []
+        when = figures.clock(conn, pid, tz)
+        give = figures.give_and_take(conn, pid, today)
+        topics = figures.topic_months(conn, topics, today)
+        split = figures.session_split(conn, [r[3] for r in recent])
     now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
     total, theirs, first, last = stats
     profile = {
@@ -347,6 +397,8 @@ def person(request: Request, pid: int):
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
         "label_made": label[2] if label else None,
         "traits": _traits(label[0]) if label else [],
+        "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
+        "split": split, "today": today,
     }
     return render(request, "person.html", p=profile)
 

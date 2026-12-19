@@ -1,0 +1,141 @@
+"""The figures drawn into the Person, People and Status pages (tealeaves.api.figures, templates/_figures.html).
+
+Seeds one direct chat spread over 14 months, builds its sessions and rollups the way the worker does, adds
+the findings a tracked person gets, and renders the three pages through the real app.
+
+The pure helpers run without a database; the rest needs DATABASE_URL (see conftest.py).
+"""
+import os
+from datetime import date, datetime, timedelta, timezone
+
+import pytest
+
+from tealeaves.api import figures
+
+needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+TODAY = datetime.now(timezone.utc).date()
+
+
+def test_duration_reads_like_speech():
+    assert figures.duration(None) == ""
+    assert figures.duration(20) == "under a minute"
+    assert figures.duration(360) == "6 min"
+    assert figures.duration(2 * 3600) == "2 h"
+    assert figures.duration(5400) == "1.5 h"
+    assert figures.duration(3 * 86400) == "3 days"
+
+
+def test_spark_needs_three_points_and_skips_gaps():
+    assert figures.spark_points([1, None, 2]) is None
+    s = figures.spark_points([1, None, 3, 2])
+    assert len(s["points"].split()) == 3
+    assert s["end"][0] == 62.0
+
+
+def test_drift_only_for_a_real_drop():
+    usual = [30] * 50
+    assert figures.drift(usual + [30, 28]) is None
+    assert figures.drift(usual + [2, 1]).startswith("Quieter than usual: 3 messages in the last fortnight, against about 60")
+    assert figures.drift([2] * 50 + [0, 0]) is None  # too little to call a drop
+
+
+def test_months_back_crosses_the_year():
+    assert figures.months_back(date(2026, 2, 10), 4) == [date(2025, 11, 1), date(2025, 12, 1), date(2026, 1, 1),
+                                                         date(2026, 2, 1)]
+
+
+def _seed(conn):
+    from tealeaves import config as cfg
+    from tealeaves import db
+    from tealeaves.analysis.sessions import build_sessions
+    from tealeaves.analysis.stats import rebuild_rollups
+    from tealeaves.importers.common import ParsedChat, ParsedMessage, finish_import, start_import, write_chats
+
+    start = datetime.combine(TODAY - timedelta(days=420), datetime.min.time(), tzinfo=timezone.utc)
+    msgs, n = [], 0
+    for day in range(0, 420, 2):
+        for k in range(4):  # a short conversation every other day, alternating who starts
+            n += 1
+            mine = (k + day // 2) % 2 == 0
+            msgs.append(ParsedMessage(platform_message_id=str(n),
+                                      sent_at=start + timedelta(days=day, hours=12, minutes=k * 4),
+                                      sender_platform_id="user1" if mine else "user555",
+                                      sender_name="Me" if mine else "Ana",
+                                      body="how was it?" if k == 0 else f"message {n}"))
+    c = cfg.Config.load(conn)
+    iid = start_import(conn, "telegram", "api", None, None)
+    stats = write_chats(conn, "telegram", "api", [ParsedChat(
+        platform_chat_id="555", kind="direct", title="Ana", member_count=2, member_count_source="api",
+        counterpart_platform_id="user555", counterpart_name="Ana", messages=msgs)], "user1", iid, c)
+    finish_import(conn, iid, stats, "done", None)
+    chat_id, pid = conn.execute("SELECT id, counterpart_person_id FROM chats WHERE platform_chat_id = '555'").fetchone()
+    conn.execute("UPDATE persons SET tracked = true WHERE id = %s", (pid,))
+    build_sessions(conn, chat_id, 6)
+    rebuild_rollups(conn, c, db.me_person_id(conn))
+    sids = [r[0] for r in conn.execute("SELECT id FROM sessions WHERE chat_id = %s ORDER BY started_at DESC", (chat_id,))]
+
+    def finding(kind, payload, session_id=None):
+        conn.execute(
+            """INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version, payload)
+               VALUES (%s, %s, %s, %s, %s, 'local', 'm', 'v1', %s::jsonb)""",
+            (kind, f"{kind}|{session_id}", pid, chat_id, session_id, __import__("json").dumps(payload)))
+
+    for sid in sids[:3]:
+        finding("summary", {"summary": "They talk about the weekend.", "mood": "light", "topics": ["weekend"]}, sid)
+    finding("topic", {"name": "weekend plans", "session_ids": sids[:10], "count": 10,
+                      "first_seen": "2026-01-01", "last_seen": "2026-12-01"})
+    finding("open_loop", {"text": "Send the photos", "owner": "me", "status": "open"}, sids[0])
+    finding("label", {"communication_style": {"warmth": {"score": 4, "quote": "see you soon"}}})
+    conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', 'Ana moves house')",
+                 (start + timedelta(days=200), pid))
+    conn.commit()
+    return pid
+
+
+@needs_db
+def test_person_figures_from_the_rollups(conn):
+    pid = _seed(conn)
+    monthly = figures.person_monthly(conn, pid, TODAY)
+    assert monthly["msgs_spark"] and monthly["reply_now"]
+    together = figures.years_together(conn, pid)
+    assert together["unit"] == "week" and len(together["cols"]) >= 58
+    assert max(c["up"] for c in together["cols"]) <= 100
+    events = figures.life_events(conn, pid, together["first"], together["span"])
+    assert [e["text"] for e in events] == ["Ana moves house"] and 0 < events[0]["left"] < 100
+    rows = {r["label"]: r for r in figures.give_and_take(conn, pid, TODAY)}
+    assert {"Messages", "Questions asked", "Conversations started", "Typical reply time"} <= set(rows)
+    assert rows["Messages"]["you"] == rows["Messages"]["them"]  # two each way every conversation
+    dots = figures.clock(conn, pid, __import__("zoneinfo").ZoneInfo("UTC"))
+    assert dots["total"] == 840 and all(abs(d["y"] - 50) < 2 for d in dots["dots"])  # all around noon UTC
+
+
+@needs_db
+def test_people_strips_and_status_steps(conn):
+    pid = _seed(conn)
+    st = figures.strips(conn, [pid], TODAY)
+    assert len(st[pid]["weeks"]) == 52 and st[pid]["drift"] is None
+    steps = {s["name"]: s for s in figures.pipeline(conn)["steps"]}
+    assert steps["Imported"]["note"] == "840 messages"
+    assert steps["Summarised"]["note"].startswith("3 of ")
+    cover = figures.coverage(conn, TODAY)
+    assert cover["rows"][0]["name"] == "Ana" and len(cover["rows"][0]["squares"]) == 48
+    states = {q["state"] for q in cover["rows"][0]["squares"]}
+    assert {"waiting", "none"} <= states and states & {"done", "part"}  # 3 summaries: part of the latest month
+
+
+@needs_db
+def test_pages_render_the_figures(conn):
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    pid = _seed(conn)
+    client = TestClient(app)
+    page = client.get(f"/people/{pid}").text
+    for piece in ("The years together", "When you talk", "Give and take", 'class="mirror', 'svg class="spark you"',
+                  "Ana moves house", "weekend plans", "see you soon", 'class="split"'):
+        assert piece in page, piece
+    people = client.get("/people").text
+    assert "You track 1 of the 1 person" in people and 'class="mirror small"' in people
+    status = client.get("/").text
+    assert "Reading through your chats" in status and "What has been read" in status
+    assert "840 messages in the 1 chat you analyse" in status

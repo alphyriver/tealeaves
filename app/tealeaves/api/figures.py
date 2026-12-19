@@ -1,0 +1,344 @@
+"""Data for the figures drawn into the reading pages (Person, People, Status).
+
+Every figure here is drawn server-side by the macros in templates/_figures.html: small SVG and CSS, no chart
+library. The numbers come from metric_rollups (scope 'person': one direct chat, keyed by the other person),
+from the messages themselves where a rollup does not hold them (the time-of-day plot), and from findings.
+Each function returns plain dicts and lists, and returns empty data rather than raising when nothing has
+been computed yet, so a page renders before the first rollup has run.
+"""
+from __future__ import annotations
+
+import math
+import statistics
+from collections import defaultdict
+from datetime import date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+from ..analysis.stats import month_start, week_start
+
+
+def _add_months(d: date, n: int) -> date:
+    m = d.month - 1 + n
+    return date(d.year + m // 12, m % 12 + 1, 1)
+
+
+def _rollups(conn, pid: int, period: str, metrics: list[str], since: date | None = None) -> dict:
+    """{period_start: {metric: value}} for one person."""
+    rows = conn.execute(
+        """SELECT period_start, metric, value FROM metric_rollups
+           WHERE scope = 'person' AND person_id = %s AND period = %s AND metric = ANY(%s)
+             AND (%s::date IS NULL OR period_start >= %s::date)""",
+        (pid, period, metrics, since, since)).fetchall()
+    out: dict = defaultdict(dict)
+    for start, metric, value in rows:
+        out[start][metric] = value
+    return out
+
+
+def months_back(today: date, n: int = 12) -> list[date]:
+    """The first day of each of the last n months, oldest first, this month last."""
+    this = month_start(today)
+    return [_add_months(this, -i) for i in range(n - 1, -1, -1)]
+
+
+def duration(seconds: float | None) -> str:
+    if seconds is None:
+        return ""
+    if seconds < 90:
+        return "under a minute" if seconds < 45 else "1 min"
+    if seconds < 3600:
+        return f"{round(seconds / 60)} min"
+    if seconds < 36 * 3600:
+        h = seconds / 3600
+        return f"{h:.1f} h".replace(".0 h", " h") if h < 10 else f"{round(h)} h"
+    return f"{round(seconds / 86400)} days"
+
+
+def spark_points(values: list[float | None], width: int = 64, height: int = 16) -> dict | None:
+    """Polyline points for a word-sized line; None where there is too little to draw."""
+    vals = [v for v in values if v is not None]
+    if len(vals) < 3:
+        return None
+    lo, hi = min(vals), max(vals)
+    span = (hi - lo) or 1.0
+    pts = []
+    n = len(values)
+    for i, v in enumerate(values):
+        if v is None:
+            continue
+        x = 2 + i / (n - 1) * (width - 4)
+        y = height - 2 - (v - lo) / span * (height - 4)
+        pts.append((round(x, 1), round(y, 1)))
+    return {"points": " ".join(f"{x},{y}" for x, y in pts), "end": pts[-1], "width": width, "height": height}
+
+
+def person_monthly(conn, pid: int, today: date) -> dict:
+    """The last 12 months: messages both ways, their typical reply time, and the sparklines for both."""
+    months = months_back(today)
+    data = _rollups(conn, pid, "month",
+                    ["messages.sent", "messages.received", "reply_latency_median.received"], months[0])
+    msgs = [(data.get(m, {}).get("messages.sent", 0) + data.get(m, {}).get("messages.received", 0)) for m in months]
+    reply = [data.get(m, {}).get("reply_latency_median.received") for m in months]
+    recent_reply = next((r for r in reversed(reply) if r is not None), None)
+    year_ago = next((r for r in reply if r is not None), None)
+    trend = None
+    if recent_reply is not None and year_ago is not None and year_ago > 0:
+        ratio = recent_reply / year_ago
+        trend = "quicker" if ratio < 0.8 else "slower" if ratio > 1.25 else "about the same"
+    return {"msgs_spark": spark_points(msgs) if any(msgs) else None,
+            "reply_spark": spark_points(reply), "reply_now": duration(recent_reply), "reply_trend": trend}
+
+
+def years_together(conn, pid: int) -> dict | None:
+    """Messages per week (or per month past five years), your side and theirs, for the whole history."""
+    weeks = _rollups(conn, pid, "week", ["messages.sent", "messages.received"])
+    if not weeks:
+        return None
+    first, last = min(weeks), max(weeks)
+    by_month = (last - first).days > 5 * 365
+    buckets: dict = defaultdict(lambda: [0.0, 0.0])
+    for start, vals in weeks.items():
+        key = month_start(start) if by_month else start
+        buckets[key][0] += vals.get("messages.sent", 0)
+        buckets[key][1] += vals.get("messages.received", 0)
+    keys, d = [], (month_start(first) if by_month else first)
+    while d <= last:
+        keys.append(d)
+        d = _add_months(d, 1) if by_month else d + timedelta(days=7)
+    peak = max(max(v) for v in buckets.values()) or 1
+    cols = [{"start": k, "up": round(buckets[k][0] / peak * 100, 1), "down": round(buckets[k][1] / peak * 100, 1)}
+            for k in keys]
+    span = (keys[-1] - keys[0]).days or 1
+    years = [{"label": str(y), "left": round((date(y, 1, 1) - keys[0]).days / span * 100, 1)}
+             for y in range(keys[0].year + 1, keys[-1].year + 1)]
+    if (date(keys[0].year + 1, 1, 1) - keys[0]).days > span * 0.06:
+        years.insert(0, {"label": str(keys[0].year), "left": 0})
+    return {"cols": cols, "years": years, "unit": "month" if by_month else "week",
+            "first": keys[0], "last": keys[-1], "span": span}
+
+
+def life_events(conn, pid: int, first: date, span_days: int) -> list[dict]:
+    """Life events about this person or about you, placed along the years strip."""
+    rows = conn.execute(
+        """SELECT at, text FROM annotations
+           WHERE kind = 'life_event' AND (person_id = %s OR person_id IS NULL) ORDER BY at""", (pid,)).fetchall()
+    out = []
+    for at, text in rows:
+        left = (at.date() - first).days / span_days * 100
+        if 0 <= left <= 100:
+            out.append({"left": round(left, 1), "text": text, "at": at, "flip": left > 70})
+    return out
+
+
+def clock(conn, pid: int, tz: ZoneInfo, limit: int = 1400) -> dict | None:
+    """When you talk: a sample of the messages, placed by date (x) and time of day (y), in your time zone."""
+    total = conn.execute(
+        """SELECT count(*), min(m.sent_at), max(m.sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+           WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct'
+             AND coalesce(m.media_type, '') <> 'service'""", (pid,)).fetchone()
+    n, first, last = total
+    if not n or n < 20:
+        return None
+    step = max(1, math.ceil(n / limit))
+    rows = conn.execute(
+        """SELECT m.sent_at, m.is_me FROM messages m JOIN chats ch ON ch.id = m.chat_id
+           WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct'
+             AND coalesce(m.media_type, '') <> 'service' AND m.id %% %s = 0""", (pid, step)).fetchall()
+    span = (last - first).total_seconds() or 1
+    dots = []
+    for sent_at, is_me in rows:
+        local = sent_at.astimezone(tz)
+        dots.append({"x": round((sent_at - first).total_seconds() / span * 100, 2),
+                     "y": round((local.hour + local.minute / 60) / 24 * 100, 2), "me": is_me})
+    years = []
+    for y in range(first.astimezone(tz).year + 1, last.astimezone(tz).year + 1):
+        left = (datetime(y, 1, 1, tzinfo=tz) - first).total_seconds() / span * 100
+        years.append({"label": str(y), "left": round(left, 1)})
+    return {"dots": dots, "years": years, "sampled": step > 1, "total": n}
+
+
+def give_and_take(conn, pid: int, today: date) -> list[dict]:
+    """The last 12 months, you against them, as rows for mirrored bars."""
+    since = months_back(today)[0]
+    data = _rollups(conn, pid, "month",
+                    ["messages.sent", "messages.received", "words.sent", "words.received", "questions.sent",
+                     "questions.received", "sessions", "sessions_started_by_me", "unanswered.sent",
+                     "unanswered.received", "reply_latency_median.sent", "reply_latency_median.received"], since)
+    if not data:
+        return []
+
+    def total(metric):
+        return sum(v.get(metric, 0) for v in data.values())
+
+    def median(metric):
+        vals = [v[metric] for v in data.values() if v.get(metric) is not None]
+        return statistics.median(vals) if vals else None
+
+    sessions, mine = total("sessions"), total("sessions_started_by_me")
+    rows = [("Messages", total("messages.sent"), total("messages.received"), "{:,.0f}"),
+            ("Words", total("words.sent"), total("words.received"), "words"),
+            ("Questions asked", total("questions.sent"), total("questions.received"), "{:,.0f}"),
+            ("Conversations started", mine, sessions - mine, "{:,.0f}"),
+            ("Had the last word", total("unanswered.sent"), total("unanswered.received"), "{:,.0f}")]
+    out = []
+    for label, you, them, fmt in rows:
+        if not you and not them:
+            continue
+        peak = max(you, them) or 1
+        show = (lambda v: f"{v / 1000:.1f}k" if v >= 10000 else f"{v:,.0f}") if fmt == "words" else fmt.format
+        out.append({"label": label, "you": show(you), "them": show(them),
+                    "you_w": round(you / peak * 100), "them_w": round(them / peak * 100)})
+    you_r, them_r = median("reply_latency_median.sent"), median("reply_latency_median.received")
+    if you_r is not None and them_r is not None:
+        peak = max(you_r, them_r) or 1
+        out.append({"label": "Typical reply time", "you": duration(you_r), "them": duration(them_r),
+                    "you_w": round(you_r / peak * 100), "them_w": round(them_r / peak * 100)})
+    return out
+
+
+def topic_months(conn, topics: list[dict], today: date) -> list[dict]:
+    """Each topic with a 12-month bar of how many of its conversations fell in each month."""
+    months = months_back(today)
+    ids = sorted({sid for t in topics for sid in (t.get("session_ids") or [])})
+    when = dict(conn.execute("SELECT id, started_at FROM sessions WHERE id = ANY(%s)", (ids,)).fetchall()) if ids else {}
+    out = []
+    for t in topics:
+        counts = defaultdict(int)
+        for sid in t.get("session_ids") or []:
+            if sid in when:
+                counts[month_start(when[sid].date())] += 1
+        series = [counts.get(m, 0) for m in months]
+        peak = max(series) or 1
+        out.append({**t, "months": [{"h": round(v / peak * 100), "n": v} for v in series],
+                    "recent": sum(series)})
+    return out
+
+
+def session_split(conn, session_ids: list[int]) -> dict:
+    """{session_id: (yours, theirs)} message counts."""
+    if not session_ids:
+        return {}
+    rows = conn.execute(
+        """SELECT s.id, count(m.id) FILTER (WHERE m.is_me), count(m.id) FILTER (WHERE NOT m.is_me)
+           FROM sessions s JOIN messages m ON m.chat_id = s.chat_id
+             AND m.sent_at BETWEEN s.started_at AND s.ended_at
+           WHERE s.id = ANY(%s) GROUP BY s.id""", (session_ids,)).fetchall()
+    return {sid: (a, b) for sid, a, b in rows}
+
+
+def strips(conn, pids: list[int], today: date, weeks: int = 52) -> dict:
+    """{person_id: {"weeks": [...], "drift": str | None}} for the People register."""
+    if not pids:
+        return {}
+    starts = [week_start(today) - timedelta(days=7 * i) for i in range(weeks - 1, -1, -1)]
+    rows = conn.execute(
+        """SELECT person_id, period_start, metric, value FROM metric_rollups
+           WHERE scope = 'person' AND period = 'week' AND person_id = ANY(%s) AND period_start >= %s
+             AND metric IN ('messages.sent', 'messages.received')""", (pids, starts[0])).fetchall()
+    data: dict = defaultdict(lambda: defaultdict(lambda: [0.0, 0.0]))
+    for pid, start, metric, value in rows:
+        data[pid][start][0 if metric == "messages.sent" else 1] += value
+    out = {}
+    for pid in pids:
+        per = data.get(pid)
+        if not per:
+            continue
+        peak = max(max(v) for v in per.values()) or 1  # each strip to its own scale: the shape is the point
+        cols = [{"up": round(per[s][0] / peak * 100, 1) if s in per else 0,
+                 "down": round(per[s][1] / peak * 100, 1) if s in per else 0} for s in starts]
+        out[pid] = {"weeks": cols, "drift": drift([sum(per[s]) if s in per else 0 for s in starts])}
+    return out
+
+
+def drift(weekly: list[float]) -> str | None:
+    """A plain note when the last two weeks are far below this person's usual pace over the year before."""
+    if len(weekly) < 12:
+        return None
+    before, recent = weekly[:-2], sum(weekly[-2:])
+    usual = sum(before) / len(before) * 2
+    if usual < 20 or recent >= usual * 0.35:
+        return None
+    return f"Quieter than usual: {recent:,.0f} message{'s' if recent != 1 else ''} in the last fortnight, against about {round(usual):,}."
+
+
+def pipeline(conn) -> dict:
+    """The steps every import goes through, with how far each has got."""
+    msgs, scored, sess = conn.execute(
+        """SELECT (SELECT count(*) FROM messages),
+                  (SELECT count(DISTINCT message_id) FROM message_scores),
+                  (SELECT count(*) FROM sessions)""").fetchone()
+    want, done = conn.execute(
+        """SELECT count(*), count(*) FILTER (WHERE EXISTS (
+                      SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary'
+                        AND f.superseded_by IS NULL))
+           FROM sessions s JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE ch.kind = 'direct' AND NOT ch.excluded AND ch.skipped_reason IS NULL
+             AND p.tracked AND NOT p.excluded""").fetchone()
+    tracked, profiled = conn.execute(
+        """SELECT count(DISTINCT p.id), count(DISTINCT f.person_id) FROM persons p
+           JOIN chats ch ON ch.counterpart_person_id = p.id AND ch.kind = 'direct'
+           LEFT JOIN findings f ON f.person_id = p.id AND f.kind = 'label' AND f.superseded_by IS NULL
+           WHERE p.tracked AND NOT p.excluded AND p.forgotten_at IS NULL""").fetchone()
+    pending = dict(conn.execute(
+        """SELECT type, count(*) FROM jobs WHERE status IN ('pending', 'running') GROUP BY type""").fetchall())
+    running = [t for (t,) in conn.execute("SELECT type FROM jobs WHERE status = 'running'").fetchall()]
+    per_hour = conn.execute(
+        """SELECT count(*) FROM findings WHERE kind = 'summary' AND created_at > now() - interval '1 hour'""").fetchone()[0]
+
+    def pct(a, b):
+        return 100 if not b else min(100, round(a / b * 100))
+
+    steps = [
+        {"name": "Imported", "pct": 100 if msgs else 0, "note": f"{msgs:,} messages",
+         "busy": bool(pending.get("post_import"))},
+        {"name": "Split into conversations", "pct": 100 if sess or not msgs else 0, "note": f"{sess:,} conversations",
+         "busy": bool(pending.get("post_import"))},
+        {"name": "Moods scored", "pct": pct(scored, msgs),
+         "note": "All messages" if scored >= msgs else f"{scored:,} of {msgs:,}", "busy": bool(pending.get("classify"))},
+        {"name": "Summarised", "pct": pct(done, want),
+         "note": (f"{done:,} of {want:,}" if want else "Track someone to start"),
+         "busy": bool(pending.get("session_summary"))},
+        {"name": "Profiles", "pct": pct(profiled, tracked),
+         "note": (f"{profiled} of {tracked} people" if tracked else "Nobody tracked yet"),
+         "busy": any(pending.get(t) for t in ("open_loops", "topics", "person_labels"))},
+    ]
+    left = want - done
+    eta = None
+    if pending.get("session_summary") and left > 0 and per_hour > 0:
+        hours = left / per_hour
+        eta = "under an hour" if hours < 1 else f"about {round(hours)} hour{'s' if round(hours) != 1 else ''}" \
+            if hours < 48 else f"about {round(hours / 24)} days"
+    return {"steps": steps, "running": running, "summaries_left": left, "summaries_done": done,
+            "summaries_want": want, "eta": eta, "per_hour": per_hour}
+
+
+def coverage(conn, today: date, months: int = 48, chats: int = 6) -> dict:
+    """Month squares for the busiest chats that get summaries: summarised, waiting, or no messages."""
+    starts = months_back(today, months)
+    top = conn.execute(
+        """SELECT ch.id, p.display_name FROM chats ch JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE ch.kind = 'direct' AND NOT ch.excluded AND ch.skipped_reason IS NULL AND p.tracked
+             AND NOT p.excluded
+           ORDER BY (SELECT count(*) FROM sessions s WHERE s.chat_id = ch.id) DESC LIMIT %s""",
+        (chats,)).fetchall()
+    if not top:
+        return {"rows": [], "starts": starts}
+    rows = conn.execute(
+        """SELECT s.chat_id, date_trunc('month', s.started_at)::date, count(*),
+                  count(*) FILTER (WHERE EXISTS (SELECT 1 FROM findings f WHERE f.session_id = s.id
+                                                   AND f.kind = 'summary' AND f.superseded_by IS NULL))
+           FROM sessions s WHERE s.chat_id = ANY(%s) AND s.started_at >= %s GROUP BY 1, 2""",
+        ([c for c, _ in top], starts[0])).fetchall()
+    cells = {(c, m): (n, d) for c, m, n, d in rows}
+    out = []
+    for chat_id, name in top:
+        squares = []
+        for m in starts:
+            n, d = cells.get((chat_id, m), (0, 0))
+            squares.append({"state": "none" if not n else "done" if d >= n else "part" if d else "waiting",
+                            "title": f"{m.strftime('%b %Y')}: " + (f"{d} of {n} conversations summarised" if n
+                                                                    else "no messages")})
+        out.append({"name": name, "squares": squares})
+    labels = [{"label": m.strftime("%b %Y"), "left": round(i / (months - 1) * 100, 1)}
+              for i, m in enumerate(starts) if m.month == 1]
+    return {"rows": out, "starts": starts, "labels": labels}

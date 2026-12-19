@@ -1,0 +1,36 @@
+{#- Figures drawn into the reading pages: small SVG and CSS, no chart library.
+    Green is always you and brown is always them; you sit above or to the left, they below or to the right.
+    The data comes from tealeaves/api/figures.py. -#}
+
+{% macro spark(s, side, label) -%}
+{%- if s -%}
+<svg class="spark {{ side }}" width="{{ s.width }}" height="{{ s.height }}" viewBox="0 0 {{ s.width }} {{ s.height }}" role="img" aria-label="{{ label }}"><polyline points="{{ s.points }}"/><circle cx="{{ s.end[0] }}" cy="{{ s.end[1] }}" r="2.2"/></svg>
+{%- endif -%}
+{%- endmacro %}
+
+{% macro mirrored(cols, label, cls="") -%}
+<div class="mirror {{ cls }}" role="img" aria-label="{{ label }}">
+{%- for c in cols -%}<span><i class="up" style="height:{{ c.up }}%"></i><i class="down" style="height:{{ c.down }}%"></i></span>{%- endfor -%}
+</div>
+{%- endmacro %}
+
+{% macro clock(cl, name) -%}
+<div class="clock">
+<div class="hours" aria-hidden="true"><span>12am</span><span>6am</span><span>12pm</span><span>6pm</span><span>12am</span></div>
+<svg class="dots" viewBox="0 0 1000 240" preserveAspectRatio="none" role="img" aria-label="Every message with {{ name }} as a dot, placed by date from left to right and by time of day from top to bottom">
+<rect class="night" x="0" y="0" width="1000" height="60"/>
+{%- for d in cl.dots %}<rect class="{{ 'me' if d.me else 'them' }}" x="{{ d.x * 10 }}" y="{{ d.y * 2.4 }}" width="6" height="2.6"/>{% endfor -%}
+</svg>
+<div class="years" aria-hidden="true">{% for y in cl.years %}<span style="left:{{ y.left }}%">{{ y.label }}</span>{% endfor %}</div>
+</div>
+{%- endmacro %}
+
+{% macro balance(rows, name) -%}
+<div class="balance">
+<div class="sides"><span>You</span><span>{{ name }}</span></div>
+{% for b in rows %}<div class="row">
+<p>{{ b.label }}</p>
+<div class="bars"><span class="you"><b>{{ b.you }}</b><i style="width:{{ b.you_w * 0.72 }}%"></i></span><span class="them"><i style="width:{{ b.them_w * 0.72 }}%"></i><b>{{ b.them }}</b></span></div>
+</div>
+{% endfor %}</div>
+{%- endmacro %}
