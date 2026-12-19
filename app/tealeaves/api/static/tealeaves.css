@@ -272,8 +272,8 @@ p.aside { margin: 0.5rem 0 0; }
 .trio dt { font: 0.8rem var(--sans); color: var(--ink-soft); }
 .trio dd { margin: 0.2rem 0 0; }
 .trio dd.big { font: 1.3rem/1.3 var(--serif); }
-.asknew { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; margin: 1.5rem 0; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); }
-.asknew p { margin: 0; flex: 1 1 24rem; font: 1.05rem/1.5 var(--serif); }
+.asknew, .undo { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; margin: 1.5rem 0; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); }
+.asknew p, .undo p { margin: 0; flex: 1 1 24rem; font: 1.05rem/1.5 var(--serif); }
 .choice fieldset { border: 0; padding: 0; margin: 0 0 0.75rem; }
 .choice legend { font: 1.2rem var(--serif); margin-bottom: 0.4rem; }
 .choice label { display: block; padding: 0.3rem 0; }
@@ -284,8 +284,21 @@ p.aside { margin: 0.5rem 0 0; }
 .tggroup h3 .muted { font: 0.9rem var(--sans); margin-left: 0.5rem; }
 .tgchats button[aria-pressed] { min-width: 5.5rem; }
 
+.undo { border-left-color: var(--sencha); }
+.chatlist .acts { white-space: nowrap; text-align: right; }
+.chatlist .acts form { margin-right: 0.6rem; }
+.chatlist .st { font-weight: 600; }
+.chatlist .st-partly { color: var(--hojicha); }
+.chatlist .st-left { color: var(--ink-soft); font-weight: 400; }
+.chatlist .size { display: block; margin-top: 0.4rem; font-size: 0.9rem; }
+.chatlist .size input { width: 5rem; }
+.kept { margin-top: 3rem; }
+.confirm .stack label b { font-weight: 600; }
+
 @media (max-width: 760px) {
-  .tgchats .wide { display: none; }
+  .tgchats .wide, .chatlist .wide { display: none; }
+  .chatlist .acts { white-space: normal; }
+  .chatlist .acts form { display: block; margin: 0 0 0.4rem; }
   .tgchats button[aria-pressed] { min-width: 4.5rem; }
   .trio { grid-template-columns: 1fr; }
   .moodstrip { grid-template-columns: repeat(14, 18px); }

@@ -90,7 +90,7 @@ def render(request: Request, name: str, **ctx):
         pending, tracked, chats, events = conn.execute(
             f"""SELECT (SELECT count(*) FROM outbound_pending WHERE status = 'pending'),
                       ({TRACKED_PEOPLE}),
-                      (SELECT count(*) FROM chats WHERE NOT excluded AND skipped_reason IS NULL),
+                      (SELECT count(*) FROM chats WHERE NOT excluded AND deleted_at IS NULL),
                       (SELECT count(*) FROM annotations WHERE kind = 'life_event')""").fetchone()
         mood_done = mood.done_today(conn, _today(conn))
     nav = {"tracked": tracked, "chats": chats, "events": events, "mood_done": mood_done}
@@ -727,20 +727,107 @@ def forget(pid: int, confirm: str = Form("")):
 
 # ---------------------------------------------------------------- chats
 
+CHATS_PAGE = 50
+CHAT_SHOWS = {"all": "All", "imported": "Imported", "partly": "Partly imported", "left": "Left out"}
+KEPT_OUT_FIRST_ROWS = 8
+LEFT_OUT_WHY = {"channel": "Channels aren't conversations with people, so they aren't analysed.",
+                "bot": "Chats with bots aren't analysed.",
+                "saved_messages": "Saved Messages are notes to yourself, so they aren't analysed."}
+
+
+def _chat_kind(kind: str, members: int | None) -> str:
+    if kind == "direct":
+        return "One to one"
+    if kind in ("group", "supergroup"):
+        return f"Group, {members} people" if members else "Group"
+    return {"channel": "Channel", "bot": "Bot", "saved": "Saved Messages"}.get(kind, kind.capitalize())
+
+
+def _chat_from(api: bool, uploaded) -> str:
+    export = f"Export, {uploaded:%-d %b}" if uploaded else ""
+    if api and export:
+        return f"{export}, and Telegram"
+    return export or ("Telegram" if api else "Nothing stored yet")
+
+
+def _chat_list(conn, tz) -> tuple[list[dict], list[dict]]:
+    """Every chat as a dict: (the chats that are imported, the chats kept out of imports). Each imported chat
+    has a state: pulling (the running pull is on it), partly (Telegram has newer messages than are stored and
+    the pull fetches it), imported, or left (skipped for its size or kind)."""
+    c = cfg.Config.load(conn)
+    limit = int(c.get("filters.group_size_limit") or 50)
+    mode = c.get("import.platforms.telegram.selection") or "ask"
+    running = conn.execute("SELECT current_chat FROM imports WHERE status = 'running' AND source = 'api' "
+                           "ORDER BY id DESC LIMIT 1").fetchone()
+    current = running[0] if running else None
+    dialogs = {r[0]: r[1:] for r in conn.execute(
+        "SELECT platform_chat_id, last_message_at, include, exclude FROM telegram_dialogs")}
+    include = {k for k, v in dialogs.items() if v[1]}
+    exclude = {k for k, v in dialogs.items() if v[2]}
+    rows = conn.execute(
+        """SELECT ch.id, ch.platform, ch.platform_chat_id, ch.kind, ch.title, ch.member_count, ch.member_count_source,
+                  ch.size_confirm_needed, ch.excluded, ch.skipped_reason, ch.deleted_at,
+                  coalesce(s.n, 0), s.last, coalesce(s.api, false), s.uploaded
+           FROM chats ch LEFT JOIN (
+               SELECT m.chat_id, count(*) AS n, max(m.sent_at) AS last, bool_or(i.source = 'api') AS api,
+                      max(i.started_at) FILTER (WHERE i.source <> 'api') AS uploaded
+               FROM messages m LEFT JOIN imports i ON i.id = m.import_id GROUP BY m.chat_id) s ON s.chat_id = ch.id
+           ORDER BY s.last DESC NULLS LAST, ch.id""").fetchall()
+    shown, kept = [], []
+    for (cid, platform, pid, kind, title, members, source, confirm, excluded, reason, deleted_at,
+         n, last, api, uploaded) in rows:
+        last_local = last.astimezone(tz) if last else None
+        base = {"id": cid, "title": title, "kind": _chat_kind(kind, members), "messages": n, "last": last_local}
+        if deleted_at is not None or excluded:
+            if reason == "forgotten":
+                why = "Stays out while that person is forgotten."
+            elif deleted_at is not None:
+                why = f"Deleted on {deleted_at.astimezone(tz):%-d %b %Y}. Nothing from it is stored."
+            else:
+                why = f"Excluded. Its {n:,} messages stay stored but are left out of analysis."
+            kept.append(base | {"deleted": deleted_at is not None, "forgotten": reason == "forgotten", "why": why})
+            continue
+        dialog = dialogs.get(pid) if platform == "telegram" else None
+        note = f"Newest message {last_local:%-d %b %Y}" if last_local else None
+        if reason and reason.startswith("group_size>"):
+            state, word, note = "left", "Left out", f"More than {limit} people, so it isn't analysed. The limit is in Settings."
+        elif reason in LEFT_OUT_WHY:
+            state, word, note = "left", "Left out", LEFT_OUT_WHY[reason]
+        elif dialog and current == pid:
+            state, word, note = "partly", "Being pulled", "The pull running now is on this chat."
+        elif (dialog and dialog[0] and tg.wanted(mode, pid, include, exclude)
+              and (last is None or last < dialog[0] - timedelta(minutes=5))):
+            state, word = "partly", "Partly imported"
+            note = (f"Pulled up to {last_local:%-d %b %Y}; the rest comes with the next pull." if last_local
+                    else "Nothing pulled yet; it comes with the next pull.")
+        else:
+            state, word = "imported", "Imported"
+        shown.append(base | {"state": state, "word": word, "note": note, "from": _chat_from(api, uploaded),
+                             "confirm": confirm, "members": members, "source": source, "api": api,
+                             "uploaded": bool(uploaded)})
+    return shown, kept
+
+
 @app.get("/chats", response_class=HTMLResponse)
-def chats(request: Request):
+def chats(request: Request, q: str = "", show: str = "all", page: int = 1, excluded: int = 0, kept: str = ""):
+    """Every stored chat, 50 to a page, with where it came from and how far it is imported; then the chats kept
+    out of imports. ?excluded=<id> shows the Undo line after an exclude."""
+    q, show = q.strip(), show if show in CHAT_SHOWS else "all"
     with db.tx() as conn:
-        rows = conn.execute(
-            """SELECT ch.id, ch.platform, ch.kind, ch.title, ch.member_count, ch.member_count_source,
-                      ch.size_confirm_needed, ch.excluded, ch.skipped_reason,
-                      (SELECT count(*) FROM messages m WHERE m.chat_id = ch.id)
-               FROM chats ch WHERE ch.deleted_at IS NULL
-               ORDER BY ch.skipped_reason NULLS FIRST, ch.kind, ch.title""").fetchall()
-        deleted = conn.execute(
-            """SELECT id, platform, kind, skipped_reason, deleted_at FROM chats WHERE deleted_at IS NOT NULL
-               ORDER BY deleted_at DESC""").fetchall()
-        limit = cfg.Config.load(conn).get("filters.group_size_limit")
-    return render(request, "chats.html", chats=rows, deleted=deleted, limit=limit)
+        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        rows, kept_out = _chat_list(conn, tz)
+    counts = {k: sum(1 for r in rows if k == "all" or r["state"] == k) for k in CHAT_SHOWS}
+    found = [r for r in rows if (show == "all" or r["state"] == show)
+             and (not q or q.lower() in (r["title"] or "").lower())]
+    pages = max(1, -(-len(found) // CHATS_PAGE))
+    page = min(max(page, 1), pages)
+    undo = next((k for k in kept_out if k["id"] == excluded and not k["deleted"]), None)
+    return render(request, "chats.html", chats=found[(page - 1) * CHATS_PAGE:page * CHATS_PAGE], total=len(found),
+                  page=page, pages=pages, first=(page - 1) * CHATS_PAGE + 1,
+                  last=min(page * CHATS_PAGE, len(found)), q=q, show=show, shows=CHAT_SHOWS, counts=counts,
+                  messages=sum(r["messages"] for r in rows), from_api=sum(1 for r in rows if r["api"]),
+                  from_upload=sum(1 for r in rows if r["uploaded"]), undo=undo,
+                  kept=kept_out if kept == "all" else kept_out[:KEPT_OUT_FIRST_ROWS], kept_total=len(kept_out))
 
 
 @app.post("/chats/{chat_id}/include-again")
@@ -757,11 +844,31 @@ def include_deleted_chat(chat_id: int):
 
 @app.post("/chats/{chat_id}/exclude")
 def exclude_chat(chat_id: int):
+    """Exclude at once (no confirm page): the page then offers Undo."""
     with db.tx() as conn:
-        conn.execute("""UPDATE chats SET excluded = NOT excluded,
-                        skipped_reason = CASE WHEN excluded THEN NULL ELSE 'excluded' END WHERE id = %s""", (chat_id,))
-        jobs.enqueue(conn, "rollups", {}, priority=30)
-    return RedirectResponse("/chats", status_code=303)
+        hit = conn.execute("""UPDATE chats SET excluded = true, skipped_reason = 'excluded'
+                              WHERE id = %s AND deleted_at IS NULL RETURNING id""", (chat_id,)).fetchone()
+        if hit:
+            jobs.enqueue(conn, "rollups", {}, priority=30)
+    if not hit:
+        return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
+    return RedirectResponse(f"/chats?excluded={chat_id}", status_code=303)
+
+
+@app.post("/chats/{chat_id}/allow")
+def allow_chat(chat_id: int):
+    """Undo an exclude: the chat is analysed again and later imports bring it up to date."""
+    with db.tx() as conn:
+        row = conn.execute("""UPDATE chats SET excluded = false, skipped_reason = NULL
+                              WHERE id = %s AND deleted_at IS NULL AND skipped_reason = 'excluded'
+                              RETURNING title""", (chat_id,)).fetchone()
+        if row:
+            jobs.enqueue(conn, "rollups", {}, priority=30)
+    if not row:
+        return RedirectResponse("/chats?error=" + quote_plus("That chat isn't excluded."), status_code=303)
+    return RedirectResponse("/chats?msg=" + quote_plus(f"Allowed {row[0] or 'the chat'} again. It is analysed "
+                                                       "again, and later imports bring it up to date."),
+                            status_code=303)
 
 
 @app.get("/chats/{chat_id}/delete", response_class=HTMLResponse)
@@ -779,11 +886,12 @@ def delete_chat_page(request: Request, chat_id: int):
 
 @app.post("/chats/{chat_id}/delete")
 def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form("")):
-    if confirm.strip().lower() != "delete":
-        return RedirectResponse(f"/chats/{chat_id}/delete?error=Type+delete+in+the+box+to+confirm.",
-                                status_code=303)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
+        row = conn.execute("SELECT title FROM chats WHERE id = %s", (chat_id,)).fetchone()
+        if row and confirm.strip().casefold() != (row[0] or "delete").strip().casefold():
+            return RedirectResponse(f"/chats/{chat_id}/delete?error=" + quote_plus(
+                "Type the chat's name exactly to confirm." if row[0] else "Type delete to confirm."), status_code=303)
         try:
             res = chat_store.delete(conn, chat_id, keep_out=bool(keep_out))
         except LookupError:

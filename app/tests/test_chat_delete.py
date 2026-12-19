@@ -83,7 +83,7 @@ def test_preview_lists_what_goes(conn):
     p = chats.preview(conn, s["html_chat"])
     assert (p["messages"], p["sessions"], p["findings"]) == (4, 1, 1)
     assert p["people"] == ["Ana"]          # the HTML duplicate; "Me" and the pulled Ana stay
-    assert p["sources"] == "desktop_html"
+    assert p["sources"] == "uploaded exports"
     assert chats.preview(conn, 999) is None
 
 

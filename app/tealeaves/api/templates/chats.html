@@ -1,21 +1,53 @@
-{% extends "base.html" %}{% block title %}Chats{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_pager.html" import pager %}{% block title %}Chats{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
-<p class="lede">Group size limit: <b>{{limit}}</b> (change it in Settings). Groups near the limit whose size was only estimated from who spoke are flagged for you to confirm.</p>
-<table><tr><th>Chat</th><th>Kind</th><th>Members</th><th>Messages</th><th>Status</th><th></th></tr>
-{% for c in chats %}<tr><td>{{c[3] or '(untitled)'}}</td><td>{{c[2]}}</td>
-<td>{{c[4] if c[4] is not none else '?'}} <span class="muted">{{c[5] or ''}}</span>
-{% if c[6] %}<form method="post" action="/chats/{{c[0]}}/confirm-size"><input name="members" type="number" min="1" size="5" placeholder="real size" required><button>Confirm size</button></form>{% endif %}</td>
-<td>{{c[9]}}</td><td>{% if c[8] %}<span class="muted">skipped: {{c[8]}}</span>{% else %}<span class="ok">analysed</span>{% endif %}</td>
-<td>{% if c[2] in ('direct','group','supergroup') %}<form class="inline" method="post" action="/chats/{{c[0]}}/exclude"><button>{{'Include again' if c[7] else 'Exclude'}}</button></form>{% endif %}
-<form class="inline" method="get" action="/chats/{{c[0]}}/delete"><button class="danger">Delete</button></form></td></tr>{% endfor %}</table>
-{% if deleted %}
-<h2>Kept out of imports</h2>
-<p class="lede">Chats you deleted. Nothing from them is stored, not even the name: each row only lets the importer
-recognise the chat and leave it out. Allow it again and the next import that has it brings it back.</p>
-<table><tr><th>Chat</th><th>Kind</th><th>Deleted</th><th></th></tr>
-{% for d in deleted %}<tr><td class="muted">{{ 'A forgotten person\'s chat' if d[3] == 'forgotten' else 'Deleted chat' }}</td><td>{{d[2]}}</td><td>{{d[4].strftime('%Y-%m-%d')}}</td>
-<td>{% if d[3] == 'deleted' %}<form class="inline" method="post" action="/chats/{{d[0]}}/include-again"><button>Allow again</button></form>
-{%- else %}<span class="muted">Stays out while that person is forgotten</span>{% endif %}</td></tr>{% endfor %}</table>
+<p class="lede">{{ "{:,}".format(counts.all) }} chat{{ 's' if counts.all != 1 }}, {{ "{:,}".format(messages) }} messages.
+{% if from_api or from_upload %}{{ from_api }} have messages from Telegram pulls and {{ from_upload }} from exports you uploaded.{% endif %}
+Excluding a chat keeps it out of every future import; deleting it also removes what is stored.</p>
+
+{% if undo %}<div class="undo" role="status"><p>Excluded {{ undo.title or 'the chat' }}. Its {{ "{:,}".format(undo.messages) }} messages stay stored but are left out of analysis.</p>
+<form class="inline" method="post" action="/chats/{{ undo.id }}/allow"><button>Undo</button></form></div>{% endif %}
+
+<form class="find" method="get" action="/chats">
+<label for="chat-q">Find a chat</label> <input type="search" id="chat-q" name="q" value="{{ q }}" size="24">
+<label for="chat-show">Show</label> <select id="chat-show" name="show">
+{% for key, label in shows.items() %}{% if key == 'all' or counts[key] %}<option value="{{ key }}"{{ ' selected' if show == key }}>{{ 'All ' ~ counts.all ~ ' chats' if key == 'all' else label ~ ' (' ~ counts[key] ~ ')' }}</option>{% endif %}{% endfor %}
+</select> <button>Show</button>
+</form>
+
+{% if chats %}
+<table class="register chatlist">
+<tr><th>Chat</th><th class="wide">Comes from</th><th class="wide" style="text-align:right">Messages</th><th>State</th><th><span class="visually-hidden">Exclude or delete</span></th></tr>
+{% for c in chats %}<tr>
+<td class="name">{{ c.title or '(no name)' }}<br><span class="muted">{{ c.kind }}</span></td>
+<td class="wide">{{ c.from }}</td>
+<td class="wide" style="text-align:right">{{ "{:,}".format(c.messages) }}</td>
+<td><span class="st st-{{ c.state }}">{{ c.word }}</span>{% if c.note %}<br><span class="muted">{{ c.note }}</span>{% endif %}
+{% if c.confirm %}<form class="inline size" method="post" action="/chats/{{ c.id }}/confirm-size">
+<label for="size-{{ c.id }}">{{ c.members }} people spoke here, close to the limit. How many are in it?</label>
+<input id="size-{{ c.id }}" name="members" type="number" min="1" size="5" required> <button>Save size</button></form>{% endif %}</td>
+<td class="acts">{% if c.state != 'left' %}<form class="inline" method="post" action="/chats/{{ c.id }}/exclude"><button>Exclude</button></form>{% endif %}
+<a href="/chats/{{ c.id }}/delete">Delete</a></td>
+</tr>{% endfor %}
+</table>
+{% if total > 0 %}{{ pager('/chats', page, pages, first, last, total, {'q': q, 'show': show if show != 'all' else ''}) }}{% endif %}
+{% elif q or show != 'all' %}<p class="muted">No chats match. <a href="/chats">Show all chats</a></p>
+{% else %}<p class="muted">No chats yet. <a href="/import">Add an export</a> or <a href="/telegram">connect Telegram</a>.</p>{% endif %}
+
+{% if kept_total %}
+<h2 class="kept" id="kept">Kept out of imports</h2>
+<p class="lede">No pull or upload brings these chats back. Excluded chats keep their messages, left out of
+analysis; deleted chats keep nothing, not even the name, only what lets imports recognise them.</p>
+<table class="register chatlist">
+<tr><th>Chat</th><th>Why it's out</th><th><span class="visually-hidden">Allow again or delete</span></th></tr>
+{% for k in kept %}<tr>
+<td class="name">{% if k.forgotten %}A forgotten person's chat{% elif k.deleted %}Deleted chat{% else %}{{ k.title or '(no name)' }}{% endif %}<br><span class="muted">{{ k.kind }}</span></td>
+<td>{{ k.why }}</td>
+<td class="acts">{% if k.forgotten %}{% elif k.deleted %}<form class="inline" method="post" action="/chats/{{ k.id }}/include-again"><button>Allow again</button></form>
+{%- else %}<form class="inline" method="post" action="/chats/{{ k.id }}/allow"><button>Allow again</button></form>
+<a href="/chats/{{ k.id }}/delete">Delete</a>{% endif %}</td>
+</tr>{% endfor %}
+</table>
+{% if kept_total > kept|length %}<p><a href="/chats?kept=all#kept">Show all {{ kept_total }} chats kept out</a></p>{% endif %}
 {% endif %}
 {% endblock %}

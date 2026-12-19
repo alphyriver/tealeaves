@@ -1,19 +1,22 @@
-{% extends "base.html" %}{% block title %}Delete chat{% endblock %}{% block body %}
+{% extends "base.html" %}{% block title %}Delete {{ chat.title or 'this chat' }}?{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/chats">Chats</a></p>{% endblock %}
+{% block body %}
 {% set error = request.query_params.get('error') %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
-<article>
-<h2>Delete {{ chat.title or '(untitled)' }}</h2>
-<p class="lede">This deletes the chat's {{ chat.messages }} messages{% if chat.sources %} (imported from {{ chat.sources }}){% endif %}, its {{ chat.sessions }} conversations and the {{ chat.findings }} summaries and findings made from them. Metrics are recalculated without it. This cannot be undone.</p>
+{% set name = chat.title or 'delete' %}
+<article class="confirm">
+<p class="lede">This removes its {{ "{:,}".format(chat.messages) }} messages{% if chat.sources %}, from {{ chat.sources }}{% endif %}{% if chat.sessions %},
+the {{ "{:,}".format(chat.sessions) }} conversations they form{% endif %}{% if chat.findings %} and the {{ "{:,}".format(chat.findings) }} summaries and findings made from them{% endif %}.
+Profiles and figures are rebuilt without it. This can't be undone.</p>
 {% if chat.people %}
-<p>These people appear in no other chat, so they are deleted too, with their notes and nicknames:</p>
-<ul>{% for name in chat.people %}<li>{{ name }}</li>{% endfor %}</ul>
+<p>{{ chat.people|length }} {{ 'person appears' if chat.people|length == 1 else 'people appear' }} in no other chat, so they go too, with notes and nicknames:</p>
+<ul>{% for p in chat.people %}<li>{{ p }}</li>{% endfor %}</ul>
 {% else %}
 <p>Everyone in this chat also appears in another chat, so nobody else is deleted.</p>
 {% endif %}
 <form method="post" action="/chats/{{ chat.id }}/delete" class="stack">
-<label><input type="checkbox" name="keep_out" value="1" checked> Keep it out of future imports. Without this, the next Telegram pull or upload that includes this chat brings it back. You can undo this with "Allow again" under Kept out of imports on the Chats page.</label>
-<label for="confirm-delete">Type <i>delete</i> to confirm.</label>
-<div><input id="confirm-delete" name="confirm" size="10" autocomplete="off" required> <button class="danger">Delete chat</button></div>
+<label><input type="checkbox" name="keep_out" value="1" checked> Keep it out of future imports. Without this, the next Telegram pull or upload that has this chat brings it back.</label>
+<label for="confirm-delete">Type <b>{{ name }}</b> to confirm.</label>
+<div><input id="confirm-delete" name="confirm" size="24" autocomplete="off" required> <button class="danger">Delete chat</button> <a href="/chats">Cancel</a></div>
 </form>
 </article>
-<p><a href="/chats">Back to Chats</a></p>
 {% endblock %}

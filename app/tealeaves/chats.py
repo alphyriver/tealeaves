@@ -41,7 +41,8 @@ def preview(conn, chat_id: int) -> dict | None:
                   (SELECT count(*) FROM sessions WHERE chat_id = ch.id),
                   (SELECT count(*) FROM findings f WHERE f.chat_id = ch.id
                       OR f.session_id IN (SELECT id FROM sessions WHERE chat_id = ch.id)),
-                  (SELECT string_agg(DISTINCT i.source, ', ') FROM imports i
+                  (SELECT string_agg(DISTINCT CASE WHEN i.source = 'api' THEN 'Telegram pulls'
+                                                   ELSE 'uploaded exports' END, ' and ') FROM imports i
                       WHERE i.id IN (SELECT import_id FROM messages WHERE chat_id = ch.id))
            FROM chats ch WHERE ch.id = %s""", (chat_id,)).fetchone()
     if not row:
