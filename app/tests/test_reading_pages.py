@@ -40,6 +40,27 @@ def test_drift_only_for_a_real_drop():
     assert figures.drift([2] * 50 + [0, 0]) is None  # too little to call a drop
 
 
+def test_bars_use_a_square_root_scale():
+    assert figures.bar_height(0, 10) == 0
+    assert figures.bar_height(10, 10) == 100
+    assert figures.bar_height(1, 100) == 10  # a week at a hundredth of the peak still shows
+    assert figures.bar_height(5, 0) == 0
+
+
+def test_stylesheet_links_carry_a_content_hash_and_cache_headers():
+    """A deploy must never be hidden behind the browser's copy of the last release's stylesheet."""
+    import re
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app, asset
+    url = asset("tealeaves.css")
+    assert re.fullmatch(r"/static/tealeaves\.css\?v=[0-9a-f]{12}", url)
+    client = TestClient(app)
+    versioned = client.get(url)
+    assert versioned.status_code == 200 and "immutable" in versioned.headers["cache-control"]
+    plain = client.get("/static/tealeaves.css")
+    assert plain.headers["cache-control"] == "no-cache"
+
+
 def test_months_back_crosses_the_year():
     assert figures.months_back(date(2026, 2, 10), 4) == [date(2025, 11, 1), date(2025, 12, 1), date(2026, 1, 1),
                                                          date(2026, 2, 1)]
@@ -134,6 +155,9 @@ def test_pages_render_the_figures(conn):
     for piece in ("The years together", "When you talk", "Give and take", 'class="mirror', 'svg class="spark you"',
                   "Ana moves house", "weekend plans", "see you soon", 'class="split"'):
         assert piece in page, piece
+    head = page[page.index('<header class="masthead">'):page.index("</header>")]
+    assert '<a href="/people">People</a>' in head and 'id="flags-' in head  # switches sit beside the name
+    assert 'href="/static/tealeaves.css?v=' in page
     people = client.get("/people").text
     assert "You track 1 of the 1 person" in people and 'class="mirror small"' in people
     status = client.get("/").text

@@ -1,13 +1,13 @@
 {% extends "base.html" %}{% import "_figures.html" as fig %}{% block title %}People{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
-<p class="lede">{% if summary.direct %}You track {{ summary.tracked }} of the {{ summary.direct }} {{ 'person' if summary.direct == 1 else 'people' }} you talk to one to one.{% if summary.quieter %} {{ summary.quieter }} of them {{ 'has' if summary.quieter == 1 else 'have' }} gone quieter than usual.{% endif %} {% endif %}Track someone to read their profile: what you talk about, what's left open, and how they come across. Excluded people are never analysed and never sent anywhere.</p>
+<p class="lede">{% if summary.direct %}You track {{ summary.tracked }} of the {{ summary.direct }} {{ 'person' if summary.direct == 1 else 'people' }} you talk to one to one.{% if summary.quieter %} {{ summary.quieter }} of them {{ 'has' if summary.quieter == 1 else 'have' }} gone quieter than usual.{% endif %}{% else %}Track someone to read their profile: what you talk about, what's left open, and how they come across.{% endif %}</p>
 <form method="get" class="filter">
 <input name="q" value="{{q}}" placeholder="Search names" aria-label="Search names">
 <select name="show" aria-label="Who to list"><option value="direct" {{'selected' if show=='direct'}}>People you've chatted with one to one</option><option value="all" {{'selected' if show=='all'}}>Everyone seen in any chat</option></select>
 <button>Filter</button></form>
 {% if people %}
-{% if strips %}<p class="key">Each strip is the last 52 weeks, scaled to that person: your messages above the line, theirs below. Newest conversations first.</p>{% endif %}
+{% if strips %}<p class="key">Each strip is the last 52 weeks, scaled to that person: your messages above the line, theirs below, on a square-root scale so quiet weeks still show. Sorted by how recently you talked.</p>{% endif %}
 <ol class="register wide">
 {% for p in people %}{% set st = strips.get(p[0]) %}<li>
 <a class="who" href="/people/{{p[0]}}">{{p[1]}}</a>
@@ -17,6 +17,7 @@
 <span class="controls">{% with pid=p[0], tracked=p[2], excluded=p[3] %}{% include "_person_flags.html" %}{% endwith %}</span></span>
 </li>{% endfor %}
 </ol>
+<p class="key">{% if strips %}Untracked people have lighter strips: theirs come from message counts alone, with no summaries or profile yet. {% endif %}Track someone to read what you talk about, what's left open and how they come across. Excluded people are never analysed and never sent anywhere.</p>
 {% elif q %}<p>Nobody matches "{{q}}". Try part of a name, or list everyone seen in any chat.</p>
 {% else %}<p>No one here yet. Import a chat export on the <a href="/">Status</a> page, or pull from <a href="/telegram">Telegram</a>.</p>{% endif %}
 {% endblock %}

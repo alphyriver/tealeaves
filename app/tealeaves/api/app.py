@@ -6,6 +6,8 @@ API_TRUSTED_PROXIES and API_AUTH_HEADER set, requests that skip the proxy are re
 """
 from __future__ import annotations
 
+import functools
+import hashlib
 import json
 import logging
 import os
@@ -38,8 +40,32 @@ HERE = Path(__file__).parent
 app = FastAPI(title="tealeaves", docs_url=None, redoc_url=None)
 app.add_middleware(guard.SameOriginPosts)
 app.add_middleware(guard.ProxyGuard, **guard.from_env())
-app.mount("/static", StaticFiles(directory=HERE / "static"), name="static")
+
+
+class Assets(StaticFiles):
+    """Static files with explicit caching. Pages link the stylesheet and script as /static/<path>?v=<content
+    hash> (see asset()), so a versioned URL never changes meaning and can be kept for a year. Anything fetched
+    without ?v= is revalidated on every use (the ETag makes that a 304), so a deploy is never hidden behind a
+    copy the browser kept from the last release."""
+
+    async def get_response(self, path, scope):
+        response = await super().get_response(path, scope)
+        if response.status_code in (200, 304):
+            versioned = b"v=" in scope.get("query_string", b"")
+            response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if versioned else "no-cache"
+        return response
+
+
+@functools.cache
+def asset(path: str) -> str:
+    """The URL of a static file, carrying a hash of its contents so each release's copy has its own address."""
+    digest = hashlib.sha256((HERE / "static" / path).read_bytes()).hexdigest()[:12]
+    return f"/static/{path}?v={digest}"
+
+
+app.mount("/static", Assets(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
+templates.env.globals["asset"] = asset
 
 
 def highlight(text: str) -> Markup:

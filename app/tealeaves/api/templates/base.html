@@ -2,8 +2,8 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>tealeaves{% if self.title() != "tealeaves" %}: {{ self.title() }}{% endif %}</title>
 <link rel="preload" href="/static/fonts/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
-<link rel="stylesheet" href="/static/tealeaves.css">
-<script src="/static/htmx.min.js"></script>
+<link rel="stylesheet" href="{{ asset('tealeaves.css') }}">
+<script src="{{ asset('htmx.min.js') }}"></script>
 </head><body>
 {% set here = request.url.path %}
 {% macro entry(href, label, count=None, waiting=False) -%}
@@ -28,7 +28,10 @@
 </nav>
 <script>if (matchMedia('(max-width: 760px)').matches) document.getElementById('contents').open = false;</script>
 <main>
-<h1>{% block title %}tealeaves{% endblock %}</h1>
+<header class="masthead">
+{% block crumb %}{% endblock %}
+<div class="titlerow"><h1>{% block title %}tealeaves{% endblock %}</h1>{% block actions %}{% endblock %}</div>
+</header>
 {% block body %}{% endblock %}
 </main>
 </body></html>

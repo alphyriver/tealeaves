@@ -1,17 +1,20 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% block title %}{{ p.name }}{% endblock %}{% block body %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% block title %}{{ p.name }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/people">People</a> / {{ p.name }}</p>{% endblock %}
+{% block actions %}<div class="actions">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</div>{% endblock %}
+{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 {% set m = p.monthly %}
 <article class="profile">
 <p class="standfirst">
 {%- if p.messages -%}
-You've exchanged {{ '{:,}'.format(p.messages) }} message{{ 's' if p.messages != 1 }}{% if m.msgs_spark %} {{ fig.spark(m.msgs_spark, 'you', 'Messages per month over the last 12 months') }}{% endif %} with {{ p.name }} since {{ p.first.strftime('%B %Y') }}
+You've exchanged <b>{{ '{:,}'.format(p.messages) }} message{{ 's' if p.messages != 1 }}</b>{% if m.msgs_spark %} {{ fig.spark(m.msgs_spark, 'you', 'Messages per month over the last 12 months') }}{% endif %} with {{ p.name }} since {{ p.first.strftime('%B %Y') }}
 {%- if p.sessions %}, over {{ '{:,}'.format(p.sessions) }} conversation{{ 's' if p.sessions != 1 }}{% endif %}. The last was {{ p.last_ago }}
 {%- if p.sessions >= 4 -%}
 {%- set share = p.i_started / p.sessions -%}
 {%- if share >= 0.6 %}, and you usually start things{% elif share <= 0.4 %}, and {{ p.name }} usually starts things{% else %}, and you take turns starting{% endif -%}
 {%- endif -%}.
-{%- if m.reply_now %} {{ p.name }} usually answers within {{ m.reply_now }}{% if m.reply_spark %} {{ fig.spark(m.reply_spark, 'them', 'Their typical reply time per month over the last 12 months') }}{% endif %}{% if m.reply_trend == 'quicker' %}, quicker than a year ago{% elif m.reply_trend == 'slower' %}, slower than a year ago{% endif %}.{% endif %}
+{%- if m.reply_now %} {{ p.name }} usually answers within <b>{{ m.reply_now }}</b>{% if m.reply_spark %} {{ fig.spark(m.reply_spark, 'them', 'Their typical reply time per month over the last 12 months') }}{% endif %}{% if m.reply_trend == 'quicker' %}, quicker than a year ago{% elif m.reply_trend == 'slower' %}, slower than a year ago{% endif %}.{% endif %}
 {%- else -%}
 You haven't chatted with {{ p.name }} one to one; they appear only in group chats.
 {%- endif -%}
@@ -24,13 +27,12 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <div class="note"><b>Not tracked yet.</b> Track {{ p.name }} to summarise your conversations, find topics and open loops, and describe how they write. The figures below come from message counts alone.</div>
 {% endif %}
 
-<p class="controls">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</p>
 </article>
 
 {% if p.together %}{% set t = p.together %}
 <section class="wide">
 <h2>The years together</h2>
-<p class="key">One column per {{ t.unit }}. Your messages rise above the line, {{ p.name }}'s hang below it.{% if p.events %} Marks along the top are life events you added.{% endif %}</p>
+<p class="key">One column per {{ t.unit }}. Your messages rise above the line, {{ p.name }}'s hang below it, on a square-root scale so quiet {{ t.unit }}s still show.{% if p.events %} Marks along the top are life events you added.{% endif %}</p>
 {% if p.events %}<div class="events">{% for e in p.events %}<span class="{{ 'flip' if e.flip }}" style="left:{{ e.left }}%" title="{{ e.at.strftime('%-d %B %Y') }}">{{ e.text }}</span>{% endfor %}</div>{% endif %}
 {{ fig.mirrored(t.cols, 'Messages per ' ~ t.unit ~ ' from ' ~ t.first.strftime('%B %Y') ~ ' to ' ~ t.last.strftime('%B %Y') ~ ', yours above the line and theirs below') }}
 <div class="axis" aria-hidden="true">{% for y in t.years %}<span style="left:{{ y.left }}%">{{ y.label }}</span>{% endfor %}</div>

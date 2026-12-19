@@ -89,6 +89,15 @@ def person_monthly(conn, pid: int, today: date) -> dict:
             "reply_spark": spark_points(reply), "reply_now": duration(recent_reply), "reply_trend": trend}
 
 
+def bar_height(value: float, peak: float) -> float:
+    """A bar's height in percent on a square-root scale. Chat volume is spiky: on a straight scale one busy week
+    flattens every other week to a sliver, while the square root keeps ordinary weeks visible and the order of
+    every bar intact. The keys under these figures say so."""
+    if value <= 0 or peak <= 0:
+        return 0
+    return round(math.sqrt(value / peak) * 100, 1)
+
+
 def years_together(conn, pid: int) -> dict | None:
     """Messages per week (or per month past five years), your side and theirs, for the whole history."""
     weeks = _rollups(conn, pid, "week", ["messages.sent", "messages.received"])
@@ -106,7 +115,7 @@ def years_together(conn, pid: int) -> dict | None:
         keys.append(d)
         d = _add_months(d, 1) if by_month else d + timedelta(days=7)
     peak = max(max(v) for v in buckets.values()) or 1
-    cols = [{"start": k, "up": round(buckets[k][0] / peak * 100, 1), "down": round(buckets[k][1] / peak * 100, 1)}
+    cols = [{"start": k, "up": bar_height(buckets[k][0], peak), "down": bar_height(buckets[k][1], peak)}
             for k in keys]
     span = (keys[-1] - keys[0]).days or 1
     years = [{"label": str(y), "left": round((date(y, 1, 1) - keys[0]).days / span * 100, 1)}
@@ -244,8 +253,8 @@ def strips(conn, pids: list[int], today: date, weeks: int = 52) -> dict:
         if not per:
             continue
         peak = max(max(v) for v in per.values()) or 1  # each strip to its own scale: the shape is the point
-        cols = [{"up": round(per[s][0] / peak * 100, 1) if s in per else 0,
-                 "down": round(per[s][1] / peak * 100, 1) if s in per else 0} for s in starts]
+        cols = [{"up": bar_height(per[s][0], peak) if s in per else 0,
+                 "down": bar_height(per[s][1], peak) if s in per else 0} for s in starts]
         out[pid] = {"weeks": cols, "drift": drift([sum(per[s]) if s in per else 0 for s in starts])}
     return out
 
