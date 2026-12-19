@@ -2,6 +2,13 @@
 
 Release notes for each version, newest first. The release pull request adds each entry from the conventional commit messages merged since the last release (see [docs/releasing.md](docs/releasing.md)). Dated notes on the design docs are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
+## [0.4.0](https://github.com/alphyriver/tealeaves/compare/v0.3.1...v0.4.0) (2026-12-19)
+
+
+### New features
+
+* draw the figures into the Person, People and Status pages ([#22](https://github.com/alphyriver/tealeaves/issues/22)) ([9c94085](https://github.com/alphyriver/tealeaves/commit/9c940851087da4ceb750514b96f830308fcd0d5a))
+
 ## [0.3.1](https://github.com/alphyriver/tealeaves/compare/v0.3.0...v0.3.1) (2026-12-19)
 
 
