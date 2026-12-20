@@ -24,7 +24,7 @@ chmod 644 "$WORK/secrets/postgres_password"
 PW=$(cat "$WORK/secrets/postgres_password")
 export DATABASE_URL="postgresql://tealeaves:$PW@127.0.0.1:$PORT/tealeaves"
 
-wait_ready() { for _ in $(seq 1 90); do docker exec "$1" pg_isready -U tealeaves -d tealeaves -q 2>/dev/null && return; sleep 1; done; exit 1; }
+wait_ready() { for _ in $(seq 1 90); do docker exec "$1" pg_isready -h 127.0.0.1 -U tealeaves -d tealeaves -q 2>/dev/null && return; sleep 1; done; exit 1; }  # TCP: see upgrade_postgres.sh
 counts() { python3 - <<'EOF'
 from tealeaves import db
 with db.connect() as c:
@@ -37,7 +37,7 @@ echo "== Postgres 16 with synthetic data"
 docker volume create "$OLD_VOL" >/dev/null
 docker run -d --name "$RUN-old" -p "127.0.0.1:$PORT:5432" -e POSTGRES_DB=tealeaves -e POSTGRES_USER=tealeaves \
   -e POSTGRES_PASSWORD="$PW" -v "$OLD_VOL:/var/lib/postgresql/data" pgvector/pgvector:0.8.7-pg16 >/dev/null
-wait_ready "$RUN-old"; sleep 2; wait_ready "$RUN-old"
+wait_ready "$RUN-old"
 python3 -m tealeaves migrate
 python3 -m tealeaves synth --out "$WORK/synthetic.json" >/dev/null
 python3 -m tealeaves import-file "$WORK/synthetic.json" >/dev/null

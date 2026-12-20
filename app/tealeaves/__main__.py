@@ -115,7 +115,10 @@ def cmd_model_bakeoff(a):
     with db.connect() as conn:
         c = cfg.Config.load(conn)
         llm = LLM(c, None)
-        ctx = llm_jobs.Ctx(conn, c, llm, job_id=0)
+        try:
+            ctx = llm_jobs.Ctx(conn, c, llm, job_id=0)
+        except llm_jobs.NoOwner as e:
+            sys.exit(f"model-bakeoff: {e}")
         version, template = llm_jobs.load_prompt("session_summary")
         sids = conn.execute(
             """SELECT s.id, s.started_at FROM sessions s JOIN chats ch ON ch.id = s.chat_id

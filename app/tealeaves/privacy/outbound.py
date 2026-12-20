@@ -145,6 +145,11 @@ def send_to_claude(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: 
     mode = c.get("analysis.claude.require_preview") or "per_job_type"
     preview_shown = False
     approved_by = "job_type_approval"
+    if conn.execute(
+            """SELECT 1 FROM outbound_pending WHERE job_id = %s AND payload->>'hash' = %s AND status = 'rejected'""",
+            (job_id, clean.hash())).fetchone():
+        # A payload you declined never goes out, even after its kind is approved or previews are switched off.
+        raise PermissionError("you rejected this payload")
     seen = conn.execute(
         """SELECT 1 FROM outbound_pending WHERE job_id = %s AND payload->>'hash' = %s AND status = 'approved'""",
         (job_id, clean.hash())).fetchone()

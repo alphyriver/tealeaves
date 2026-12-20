@@ -61,12 +61,31 @@ def fill(template: str, **kw) -> str:
     return template
 
 
+class NoOwner(RuntimeError):
+    """No owner in the database yet, so nothing can be told apart as yours."""
+
+
+def _number(value, default: float) -> float | None:
+    """A model's number as a float: default when missing, None when it isn't a number."""
+    if value is None:
+        return default
+    if isinstance(value, bool):
+        return None
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 class Ctx:
     def __init__(self, conn, c: cfg.Config, llm, job_id: int, run_id: int | None = None):
         self.conn, self.c, self.llm, self.job_id, self.run_id = conn, c, llm, job_id, run_id
         self.tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
         self.me = db.me_person_id(conn)
-        self.me_name = conn.execute("SELECT display_name FROM persons WHERE id = %s", (self.me,)).fetchone()[0]
+        row = conn.execute("SELECT display_name FROM persons WHERE id = %s", (self.me,)).fetchone()
+        if row is None:
+            raise NoOwner("you aren't known yet: import a chat, or set me.names or me.telegram_user_id, first")
+        self.me_name = row[0]
         self._anon = None
 
     @property
@@ -374,7 +393,10 @@ def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool
         if not ev or not isinstance(r.get("score"), (int, float)):
             return None
         score = max(1.0, min(5.0, float(r["score"])))
-        conf = max(0.0, min(1.0, float(r.get("confidence", 0.5))))
+        conf = _number(r.get("confidence"), 0.5)
+        if conf is None:  # a confidence that isn't a number ("high"): this one rating is dropped, not the job
+            return None
+        conf = max(0.0, min(1.0, conf))
         conf = min(conf, CONF_CAP_BY_EVIDENCE.get(len(ev), CONF_CAP_MAX))
         quote = str(r.get("quote", ""))[:200].strip()
         q = _norm(quote)
@@ -401,8 +423,9 @@ def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool
     for v in res.get("values") or []:
         if isinstance(v, dict):
             ev = [ref_map[e] for e in v.get("evidence", []) if e in ref_map]
-            if ev:
-                vals.append({"value": v.get("value"), "confidence": min(float(v.get("confidence", 0.3)), 0.5),
+            conf = _number(v.get("confidence"), 0.3)
+            if ev and conf is not None:
+                vals.append({"value": v.get("value"), "confidence": max(0.0, min(conf, 0.5)),
                              "evidence": ev, "support": "weak"})
     if vals:
         out["values"] = vals[:3]

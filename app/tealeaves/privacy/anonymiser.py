@@ -21,7 +21,7 @@ import logging
 import re
 import threading
 from dataclasses import dataclass, field
-from functools import lru_cache
+from collections import OrderedDict
 
 from cryptography.fernet import Fernet
 
@@ -235,8 +235,11 @@ class Anonymiser:
             "SELECT person_id, username FROM handles WHERE username IS NOT NULL").fetchall()
         for pid, name, nicks in rows:
             tok = SELF_TOKEN if pid == me else self.person_token(pid)
-            forms = {name.strip()} if name else set()
-            parts = [p for p in re.split(r"\s+", name or "") if p]
+            # "Unknown 12345" is the importer's placeholder for someone with no name: neither it nor its parts
+            # ("Unknown", the bare id) is a name, so only the nicknames you gave such a person are matched.
+            placeholder = bool(re.fullmatch(r"unknown(?:\s+\S+)?", (name or "").strip(), re.IGNORECASE))
+            forms = {name.strip()} if name and not placeholder else set()
+            parts = [p for p in re.split(r"\s+", name or "") if p] if not placeholder else []
             if len(parts) > 1:
                 for p in parts:
                     if len(p) >= 3 and p.lower() not in COMMON_WORDS:
@@ -439,27 +442,46 @@ distinctive events. Return JSON: {"items": [{"text": "<exact substring>", "kind"
 Return {"items": []} if nothing is left. Do not explain."""
 
 
-@lru_cache(maxsize=4096)
-def _sweep_cached_inner(llm_id: int, text: str) -> str:
-    llm = _LLM_REGISTRY[llm_id]
-    try:
-        res = llm.complete_json("anonymiser_sweep", [
-            {"role": "system", "content": SWEEP_PROMPT},
-            {"role": "user", "content": text[:6000]},
-        ], schema={"type": "object", "properties": {"items": {"type": "array"}}, "required": ["items"]},
-            route="local")
-        return json.dumps(res.get("items", []))
-    except Exception as e:
-        log.warning("LLM sweep failed, continuing with passes 1 and 2: %s", e)
-        return "[]"
+SWEEP_CACHE_SIZE = 4096
+_SWEEP_CACHE: OrderedDict[tuple, str] = OrderedDict()
+_SWEEP_LOCK = threading.Lock()
 
 
-_LLM_REGISTRY: dict[int, object] = {}
+def _sweep_key(llm, text: str) -> tuple:
+    """The same text read by the same model gives the same answer. A real client is known by its gateway and model;
+    any other object by itself (the key holds it, so its id can't be reused while the answer is cached)."""
+    alias = getattr(llm, "local_alias", None)
+    who = ("model", getattr(llm, "base", None), alias) if alias else ("object", llm)
+    return who, text
+
+
+def _sweep_cache_clear() -> None:
+    with _SWEEP_LOCK:
+        _SWEEP_CACHE.clear()
 
 
 def _sweep_cached(llm, text: str) -> list[dict]:
-    _LLM_REGISTRY[id(llm)] = llm
+    key = _sweep_key(llm, text)
+    with _SWEEP_LOCK:
+        raw = _SWEEP_CACHE.get(key)
+        if raw is not None:
+            _SWEEP_CACHE.move_to_end(key)
+    if raw is None:
+        try:
+            res = llm.complete_json("anonymiser_sweep", [
+                {"role": "system", "content": SWEEP_PROMPT},
+                {"role": "user", "content": text[:6000]},
+            ], schema={"type": "object", "properties": {"items": {"type": "array"}}, "required": ["items"]},
+                route="local")
+            raw = json.dumps(res.get("items", []))
+        except Exception as e:  # not cached: the next time this text comes up, the sweep is tried again
+            log.warning("LLM sweep failed, continuing with passes 1 and 2: %s", e)
+            return []
+        with _SWEEP_LOCK:
+            _SWEEP_CACHE[key] = raw
+            while len(_SWEEP_CACHE) > SWEEP_CACHE_SIZE:
+                _SWEEP_CACHE.popitem(last=False)
     try:
-        return [x for x in json.loads(_sweep_cached_inner(id(llm), text)) if isinstance(x, dict)]
+        return [x for x in json.loads(raw) if isinstance(x, dict)]
     except Exception:
         return []

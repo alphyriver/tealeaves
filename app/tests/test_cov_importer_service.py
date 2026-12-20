@@ -133,9 +133,10 @@ def test_a_damaged_member_leaves_no_half_extracted_folder(tmp_path):
     data[data.index(b"xxxx")] = ord("y")  # one flipped byte: the CRC no longer matches
     p = tmp_path / "damaged.zip"
     p.write_bytes(bytes(data))
-    with pytest.raises(zipfile.BadZipFile):
-        export_archive.extract_export(p, tmp_path / "out", 10 ** 6)
+    with pytest.raises(export_archive.ExportArchiveError, match="a chat file in this zip is damaged"):
+        export_archive.extract_export(p, tmp_path / "out", 10 ** 6)  # refused, so it is listed with the imports
     assert not (tmp_path / "out").exists() and not (tmp_path / "out.part").exists()
+    assert svc.REFUSED["is damaged"] == "the zip can't be opened: it may be cut short or damaged"
 
 
 def test_unsafe_member_names_are_passed_over_for_a_safe_one(tmp_path):

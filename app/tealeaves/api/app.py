@@ -249,7 +249,17 @@ def _job_people(conn, failed) -> dict:
 
 @app.post("/jobs/{job_id}/retry")
 def retry_job(job_id: int):
+    """Try a failed job again. If the same work has been queued again since, the failed copy is cleared instead."""
     with db.tx() as conn:
+        row = conn.execute("SELECT status, dedupe_key FROM jobs WHERE id = %s", (job_id,)).fetchone()
+        if row is None or row[0] != "failed":
+            return RedirectResponse("/?msg=" + quote_plus("That job isn't waiting to be tried again."), status_code=303)
+        if row[1] and conn.execute(
+                """SELECT 1 FROM jobs WHERE dedupe_key = %s AND id <> %s
+                   AND status IN ('pending', 'awaiting_approval', 'waiting_budget')""", (row[1], job_id)).fetchone():
+            conn.execute("DELETE FROM jobs WHERE id = %s", (job_id,))
+            return RedirectResponse("/?msg=" + quote_plus("The same work is already queued again, so the failed "
+                                                         "copy was cleared."), status_code=303)
         conn.execute("UPDATE jobs SET status = 'pending', attempts = 0, run_after = now() WHERE id = %s", (job_id,))
     return RedirectResponse("/", status_code=303)
 

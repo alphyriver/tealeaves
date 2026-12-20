@@ -33,9 +33,9 @@ def keyring():
 
 @pytest.fixture(autouse=True)
 def _fresh_sweep_cache():
-    an._sweep_cached_inner.cache_clear()
+    an._sweep_cache_clear()
     yield
-    an._sweep_cached_inner.cache_clear()
+    an._sweep_cache_clear()
 
 
 def _person(conn, name, nicknames=(), username=None, me=False):
@@ -329,7 +329,7 @@ def test_a_failed_sweep_keeps_the_first_two_passes(conn, keyring):
 
 def test_a_sweep_answer_of_the_wrong_shape_is_ignored(conn, keyring):
     for raw in ({"items": 5}, {"other": []}):
-        an._sweep_cached_inner.cache_clear()
+        an._sweep_cache_clear()
         out, reps = _anon(conn, keyring, llm=SweepModel(raw=raw)).clean_text("hello there", True)
         assert out == "hello there" and reps == []
 

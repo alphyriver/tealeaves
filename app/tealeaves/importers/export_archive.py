@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 import shutil
 import zipfile
+import zlib
 from pathlib import Path, PurePosixPath
 
 JSON_NAME = "result.json"
@@ -93,6 +94,9 @@ def extract_export(zip_path: Path, dest: Path, max_bytes: int) -> tuple[str, Pat
                                 f"the chat files in this zip expand past the limit of {max_bytes} bytes "
                                 "(import.max_extract_bytes)")
                         dst.write(chunk)
+        except (zipfile.BadZipFile, zlib.error, EOFError) as e:  # a chat file inside is damaged
+            shutil.rmtree(part, ignore_errors=True)
+            raise ExportArchiveError(f"a chat file in this zip is damaged: {e}") from e
         except BaseException:
             shutil.rmtree(part, ignore_errors=True)
             raise

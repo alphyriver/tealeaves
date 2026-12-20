@@ -53,7 +53,9 @@ in_use() {  # a running container that mounts this data
 }
 wait_ready() {
   for _ in $(seq 1 120); do
-    docker exec "$1" pg_isready -U "$USER_" -d "$DB" -q 2>/dev/null && return 0
+    # Over TCP: while a new data folder is set up, the image runs a socket-only server and then shuts it down,
+    # so a socket check can answer before the real server has started.
+    docker exec "$1" pg_isready -h 127.0.0.1 -U "$USER_" -d "$DB" -q 2>/dev/null && return 0
     sleep 1
   done
   docker logs --tail 30 "$1" >&2

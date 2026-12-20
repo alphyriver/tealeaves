@@ -102,7 +102,9 @@ def _direct_chat(rng: random.Random, cid: int, name: str, style: str, chattiness
         gap_days = rng.expovariate(chattiness / 3.0)
         if rng.random() < 0.03:
             gap_days += rng.uniform(20, 60)
+        session_end = t
         t += timedelta(days=gap_days, hours=rng.uniform(-6, 6))
+        t = max(t, session_end + timedelta(minutes=30))  # the next session never starts before this one ended
         # keep to waking hours, Singapore time
         if t.hour < 8:
             t = t.replace(hour=rng.randint(9, 22))
@@ -113,17 +115,16 @@ def _group(rng: random.Random, gid: int, title: str, n_senders: int, n_msgs: int
            start: datetime, end: datetime, ids: list[int]) -> dict:
     people = [(gid * 1000 + i, f"Member {gid % 100}-{i}") for i in range(n_senders - 1)] + [(ME_ID, ME_NAME)]
     # make sure every sender appears at least once, so distinct senders = n_senders
-    msgs = []
+    ids[0] += 1  # the group's creation comes first, so it gets the first id, as in a real export
+    msgs = [{"id": ids[0], "type": "service", "date": start.strftime("%Y-%m-%dT%H:%M:%S"),
+                    "date_unixtime": str(int(start.timestamp())), "actor": ME_NAME, "actor_id": f"user{ME_ID}",
+                    "action": "create_group", "title": title, "text": "", "text_entities": []}]
     times = sorted(start + (end - start) * rng.random() for _ in range(max(n_msgs, n_senders)))
     order = people + [rng.choice(people) for _ in range(len(times) - len(people))]
     rng.shuffle(order)
     for t, sender in zip(times, order):
         ids[0] += 1
         msgs.append(_msg(ids[0], t, sender, rng.choice(LINES["singlish"] + LINES["warm"])))
-    ids[0] += 1
-    msgs.insert(0, {"id": ids[0], "type": "service", "date": start.strftime("%Y-%m-%dT%H:%M:%S"),
-                    "date_unixtime": str(int(start.timestamp())), "actor": ME_NAME, "actor_id": f"user{ME_ID}",
-                    "action": "create_group", "title": title, "text": "", "text_entities": []})
     return {"name": title, "type": "private_supergroup", "id": gid, "messages": msgs}
 
 

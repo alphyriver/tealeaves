@@ -90,6 +90,7 @@ def _candidates(inbox: Path) -> list[Path]:
 REFUSED = {"no result.json or messages.html": "not a Telegram export: no result.json or messages.html in it",
            "password-protected": "the zip is password-protected: make it again without a password",
            "not a readable zip": "the zip can't be opened: it may be cut short or damaged",
+           "is damaged": "the zip can't be opened: it may be cut short or damaged",
            "over the limit": "too big to unpack here (import.max_extract_bytes); copy the export folder into the inbox",
            "expand past the limit": "too big to unpack here (import.max_extract_bytes); copy the export folder into the inbox"}
 
