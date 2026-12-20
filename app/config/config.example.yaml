@@ -23,6 +23,8 @@ filters:
 analysis:
   rollup_history_runs: 20       # earlier metric rollups kept for comparison; pinned runs are always kept; 0 = off
   context_tokens: null          # tokens per model request when the model server doesn't report it (llama-server does); null = 16384
+  # values_dictionary: /config/pvd.dic  # the Personal Values Dictionary (Ponizovskiy et al. 2020) as a LIWC .dic file you
+  #                                     # downloaded from the authors' study materials; unset = values aren't scored (#94)
   # retrieval: true               # long jobs read the closest and a spread of conversations, not the newest (#87)
   # retrieval_sessions: 200
   # model_slots: 2               # model jobs at once; match llama-server --parallel, after `tealeaves slots-check`

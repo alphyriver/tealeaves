@@ -209,9 +209,44 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 </div>
 {% endfor %}</div>
 {% if p.labels.interests %}<p class="prose" style="margin-top: 1rem">Interests: {{ p.labels.interests|join(', ') }}.</p>{% endif %}
-{% if p.labels.get('values') %}<p class="prose">What seems to matter to them: {{ p.labels.get('values')|map(attribute='value')|join(', ') }}.</p>{% endif %}
+{% if p.labels.get('values') %}<p class="prose">What seems to matter to them, as the local model read it: {{ p.labels.get('values')|map(attribute='value')|join(', ') }}.</p>{% endif %}
 <p class="muted">Read from {{ '{:,}'.format(p.labels.words_in_window or 0) }} words they wrote{% if p.label_made and not p.made.label %}, on {{ p.label_made.strftime('%-d %B %Y') }}{% endif %}{% if p.label_confidence is not none %}; overall confidence {{ (p.label_confidence * 100)|round|int }}%{% endif %}.</p>
 {{ made_by(p.made.label) }}
+</section>
+{% endif %}
+
+{% if p.wording and not p.excluded %}{% set w = p.wording %}
+<section class="wide" id="wording">
+<h2>Politeness and values in the words</h2>
+<p class="key">Counted from the words themselves with published word lists, not read by a model, over all your one-to-one messages.</p>
+<div class="pair">
+<div>
+<h3>Politeness, in English messages</h3>
+{% if w.them.messages or w.you.messages %}
+<p>{% if w.them.messages %}{{ p.name }}: <b>{{ '%+.2f'|format(w.them.score) }}</b> over {{ '{:,}'.format(w.them.messages) }} English message{{ 's' if w.them.messages != 1 }}.{% endif %}{% if w.you.messages %} You: <b>{{ '%+.2f'|format(w.you.score) }}</b> over {{ '{:,}'.format(w.you.messages) }}.{% endif %}</p>
+{% if w.strategies %}<table class="wording">
+<thead><tr><th scope="col">Used most</th><th scope="col">{{ p.name }}</th><th scope="col">You</th></tr></thead>
+<tbody>{% for s in w.strategies %}<tr><th scope="row">{{ s.name }}</th><td>{{ '%d%%'|format((s.them * 100)|round) if s.them is not none else '' }}</td><td>{{ '%d%%'|format((s.you * 100)|round) if s.you is not none else '' }}</td></tr>{% endfor %}</tbody>
+</table>{% endif %}
+<p class="key">Each message scores the rating of the politeness strategies it holds, from Danescu-Niculescu-Mizil et al. (2013): requests with thanks were rated 0.87, ones opening with so or but −0.43. Above 0 leans polite. The table gives the share of English messages using each strategy. The ratings come from requests on Wikipedia, not chats, and Chinese and Singlish messages aren't scored.</p>
+{% else %}<p class="key">No English messages to score yet. Chinese and Singlish messages aren't scored.</p>{% endif %}
+</div>
+<div>
+<h3>Values words</h3>
+{% if w.value_rows %}
+{% macro value_rows(rows) %}{% for v in rows %}<tr><th scope="row">{{ v.name }}</th><td>{{ '%.1f'|format(v.them) if v.them is not none else '' }}</td><td>{{ '%.1f'|format(v.you) if v.you is not none else '' }}</td></tr>{% endfor %}{% endmacro %}
+<table class="wording">
+<thead><tr><th scope="col">Per 1,000 words</th><th scope="col">{{ p.name }}</th><th scope="col">You</th></tr></thead>
+<tbody>{{ value_rows(w.value_rows[:6]) }}</tbody>
+</table>
+{% if w.value_rows|length > 6 %}<details class="folded"><summary>Show the other {{ w.value_rows|length - 6 }} values</summary>
+<table class="wording"><tbody>{{ value_rows(w.value_rows[6:]) }}</tbody></table></details>{% endif %}
+<p class="key">Words from the Personal Values Dictionary (Ponizovskiy et al. 2020), one list for each of Schwartz's ten values, counted in English messages only. In its tests, counts like these agreed only weakly with the values people reported (about 0.1 to 0.3, for 7 of the 10), so they show what comes up in conversation more than what someone holds dear.</p>
+{% elif w.values_error %}<p class="bad">Values words aren't counted: {{ w.values_error }}. Fix the file named under analysis.values_dictionary in the config, and they're counted at the next count of messages.</p>
+{% else %}<p class="key">Values words aren't counted yet. They need the Personal Values Dictionary file, named under analysis.values_dictionary in the config.</p>{% endif %}
+</div>
+</div>
+<p class="muted">These figures describe; they haven't been checked against your labels yet.</p>
 </section>
 {% endif %}
 
