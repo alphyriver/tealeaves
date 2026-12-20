@@ -62,8 +62,15 @@ Dated snapshots of the design doc and draft architecture are in `docs/` too.
 
 ## Roadmap
 
-1. **Run the POC on real data** and pass the eight acceptance checks in the design doc.
-2. **Make the results checkable**: analysis-run records (done), ground truth (questionnaires, closeness ratings, hand labels, daily mood) and evaluations of the local model against that ground truth.
-3. **Fix the weak metrics**: turn-level style matching, Chinese function words (done), a trained formality model, validated politeness and values measures.
-4. **v1**: WhatsApp (encrypted backup with the 64-digit key) and Instagram imports, cross-platform identity, RAG search over sessions, n8n webhook.
-5. **Phase 2**: voice notes and calls, then the research tracks (closeness and relationship tagging, the social graph, game videos).
+The roadmap lives in the [milestones](https://github.com/alphyriver/tealeaves/milestones). Each one has a tracking issue that gives the order of the work and a decisions log.
+
+| Milestone | What it brings | Plan |
+|---|---|---|
+| 0.7.0 | Faster and just as accurate, with more metrics: run provenance, a token budget, one model switch, retrieval, your ratings | [#5](https://github.com/alphyriver/tealeaves/issues/5) |
+| 0.8.0 | Analysis and trust: the anonymiser gate, sign-in and hardening, backups, MCP summaries and search, an outside model with your own key | [#10](https://github.com/alphyriver/tealeaves/issues/10) |
+| 0.9.0 | The second round of metrics: run export, formality, emotions | [#14](https://github.com/alphyriver/tealeaves/issues/14) |
+| 1.0.0 | The first release, Telegram only: install and upgrade docs, an end-to-end release check, a security review | [#31](https://github.com/alphyriver/tealeaves/issues/31) |
+| 1.1.0 | More sources: WhatsApp, Instagram, one person across sources, an n8n webhook | |
+| Later | Voice notes and calls, the social graph, relationship tagging, social deduction game videos | |
+
+Done so far: analysis-run records, Chinese function words and the daily mood check-in.
