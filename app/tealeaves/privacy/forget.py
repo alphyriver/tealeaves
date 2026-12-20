@@ -67,6 +67,7 @@ def forget(conn, pid: int) -> dict:
         jobs.enqueue(conn, "post_import", {"chat_ids": sorted(groups), "reason": "forget"}, priority=10)
 
     for sql in ("DELETE FROM findings WHERE person_id = %(p)s",
+                "DELETE FROM check_items WHERE %(p)s = ANY(person_ids)",  # pairs and labels that show them (#50)
                 "DELETE FROM metric_rollups WHERE person_id = %(p)s",
                 "DELETE FROM metric_rollups_history WHERE person_id = %(p)s",
                 "DELETE FROM pseudonyms WHERE person_id = %(p)s",

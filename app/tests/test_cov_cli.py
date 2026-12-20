@@ -239,9 +239,10 @@ def _seed_sessions(conn, n_sessions=2, per_session=6):
     return sids
 
 
-def test_model_bakeoff_writes_both_models_side_by_side(conn, secrets, tmp_path, monkeypatch, capsys):
+def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkeypatch, capsys):
     import tealeaves.llm
-    sids = _seed_sessions(conn)
+    from tealeaves import checks
+    sids = _seed_sessions(conn, n_sessions=3)
     seen = []
 
     class TwoModels:
@@ -250,25 +251,41 @@ def test_model_bakeoff_writes_both_models_side_by_side(conn, secrets, tmp_path, 
 
         def chat(self, model, messages):
             seen.append((model, messages))
-            if model == "model-b":
+            if model == "model-b" and len(seen) == 2:
                 return "not json at all", {}
-            return '```json\n{"summary": "they planned dinner"}\n```', {}
+            return '```json\n{"summary": "they planned dinner", "mood": "warm", "topics": ["dinner"]}\n```', {}
 
     monkeypatch.setattr(tealeaves.llm, "LLM", TwoModels)
-    out = tmp_path / "bakeoff.md"
-    _run("model-bakeoff", "--model-a", "model-a", "--model-b", "model-b", "-n", "5", "--out", str(out))
-    assert "holds real chat text" in capsys.readouterr().out
-    text = out.read_text()
-    assert text.startswith("# Model bake-off: model-a vs model-b\n")
-    assert "2 sessions." in text  # the one-message session is left out
-    assert "| model-a | 0 | 0 |" in text and "| model-b | 0 | 2 |" in text
-    for sid in sids:
-        assert f"## Session {sid}" in text
-    assert text.count('"summary": "they planned dinner"') == 2
-    assert text.count("FAILED:") == 2
-    assert "line 0.0" in text  # the transcript is included for reading side by side
-    assert len(seen) == 4 and "Test Owner" in seen[0][1][0]["content"]
+    _run("model-bakeoff", "--model-a", "model-a", "--model-b", "model-b", "-n", "5")
+    out = capsys.readouterr().out
+    assert "Model comparison ready on the Checks page (/checks/" in out and ": 2 pairs." in out
+    assert "model-b: " in out and "1 failed or invalid" in out
+    (batch,) = checks.batches(conn)
+    assert (batch["purpose"], batch["kind"], batch["total"], batch["title"]) == \
+        ("model", "pairs", 2, "Model comparison: 2 conversations")
+    assert batch["sides"]["a"]["label"] == "model-a" and batch["sides"]["b"]["failed"] == 1
+    rows = conn.execute("SELECT session_id, text_a, text_b, subject FROM check_items ORDER BY position").fetchall()
+    assert {r[0] for r in rows} < set(sids) and len(rows) == 2  # the one-message session is left out
+    assert rows[0][1] == "they planned dinner Mood: warm. Topics: dinner." and rows[0][3].startswith("a conversation with Ana")
+    assert len(seen) == 6 and "Test Owner" in seen[0][1][0]["content"]
     assert seen[0][1][1]["content"].count("Ana Example") == 3
+
+
+def test_model_bakeoff_with_nothing_valid_says_so(conn, secrets, monkeypatch):
+    import tealeaves.llm
+    _seed_sessions(conn)
+
+    class Broken:
+        def __init__(self, c, conn=None):
+            pass
+
+        def chat(self, model, messages):
+            return "nope", {}
+
+    monkeypatch.setattr(tealeaves.llm, "LLM", Broken)
+    with pytest.raises(SystemExit, match="no conversation got a valid summary from both models"):
+        _run("model-bakeoff", "-n", "2")
+    assert conn.execute("SELECT count(*) FROM check_batches").fetchone()[0] == 0
 
 
 def test_python_dash_m_runs_main(tmp_path, monkeypatch, capsys):

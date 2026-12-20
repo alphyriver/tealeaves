@@ -149,11 +149,14 @@ would look like after pseudonymising.
 ## Choose the local model (decision 4)
 
 ```bash
-docker compose exec worker python -m tealeaves model-bakeoff -n 20
+docker compose exec worker python -m tealeaves model-bakeoff -n 20 --model-a local-reader --model-b local-reader-alt
 ```
-Writes `data/bakeoff.md` with Qwen2.5 14B and Qwen3 14B summaries of the same 20 sessions side by
-side. The file holds real chat text, so read it on the server and delete it afterwards. Change the
-`local-reader` line in `litellm/config.yaml` to the winner and `docker compose restart litellm`.
+Summarises the same 20 conversations (spread across English, Singlish and Chinese where the archive has
+them) with both models and puts the pairs on the Checks page as a blind model comparison: you judge each
+pair without knowing which model wrote which, and see the result once every pair is judged. Label 200 of
+your messages and 50 conversations on the same page: the model is picked by how well it agrees with your
+labels, and the comparison only breaks a tie. Nothing is written to a file. Change the `local-reader` line
+in `litellm/config.yaml` to the winner and `docker compose restart litellm`.
 
 ## Sending work to Claude (off by default)
 

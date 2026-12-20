@@ -45,3 +45,21 @@ class Tokenizer:
             else:
                 out.append(tok)
         return out
+
+
+# Words that mark a message as Singlish rather than standard English (checks page sampling, #50).
+SINGLISH = {"lah", "leh", "lor", "meh", "sia", "liao", "alamak", "shiok", "jialat", "paiseh", "bojio", "kena",
+            "makan", "dabao", "tapao", "walao", "wah", "aiyo", "aiyah", "abuden", "chope", "sian", "lepak", "hor",
+            "nia", "mah"}
+_LETTER_RE = re.compile(rf"[A-Za-z{CJK}]")
+_CJK_RE = re.compile(rf"[{CJK}]")
+
+
+def language(text: str) -> str:
+    """english, singlish or chinese, roughly: Chinese when at least a third of its letters are Chinese
+    characters; Singlish when it uses one of the SINGLISH particles; English otherwise."""
+    letters = len(_LETTER_RE.findall(text or ""))
+    if letters and len(_CJK_RE.findall(text)) * 3 >= letters:
+        return "chinese"
+    words = set(re.findall(r"[a-z]+", (text or "").lower()))
+    return "singlish" if words & SINGLISH else "english"

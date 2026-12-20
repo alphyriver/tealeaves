@@ -29,6 +29,7 @@ from .. import config as cfg
 from .. import chats as chat_store
 from .. import people_merge
 from ..privacy import forget as forget_store
+from .. import checks as check_store
 from .. import db, health, jobs, mood, rebuild, regression, runs
 from ..mcp_server import tokens
 from ..metrics import push
@@ -95,7 +96,9 @@ def render(request: Request, name: str, **ctx):
                       (SELECT count(*) FROM chats WHERE NOT excluded AND deleted_at IS NULL),
                       (SELECT count(*) FROM annotations WHERE kind = 'life_event')""").fetchone()
         mood_done = mood.done_today(conn, _today(conn))
-    nav = {"tracked": tracked, "chats": chats, "events": events, "mood_done": mood_done}
+        checks_left = conn.execute("SELECT count(*) FROM check_items WHERE answered_at IS NULL").fetchone()[0]
+    nav = {"tracked": tracked, "chats": chats, "events": events, "mood_done": mood_done,
+           "checks_left": checks_left}
     return templates.TemplateResponse(request, name, {"pending_approvals": pending, "nav": nav, **ctx})
 
 
@@ -244,6 +247,68 @@ def regression_page(request: Request, report_id: int):
                                   (sorted(ids),)).fetchall()) if ids else {}
     return render(request, "regression.html", rep=rep, names=names, at=rep["created_at"].astimezone(tz),
                   kind_names=runs.RUN_KINDS)
+
+
+def _check_page(request: Request, conn, batch: dict | None, error: str | None = None):
+    every = check_store.batches(conn)
+    item = check_store.next_item(conn, batch["id"]) if batch else None
+    result = None
+    if batch and batch["kind"] == "pairs" and (batch["finished"] or not item):
+        result = check_store.pair_result(conn, batch)
+    elif batch and batch["kind"] != "pairs" and batch["done"]:
+        result = check_store.label_result(conn, batch)
+    return render(request, "checks.html", batch=batch, item=item, result=result, batches=every,
+                  started=check_store.started_label_batches(conn), error=error,
+                  sentiment_labels=check_store.SENTIMENT_LABELS, session_fields=check_store.SESSION_FIELDS,
+                  words=check_store.unit_words, sentiment_count=check_store.SENTIMENT_COUNT,
+                  session_count=check_store.SESSION_COUNT,
+                  chance=lambda k, n: check_store.chance_words(check_store.chance_at_least(k, n)),
+                  needed=check_store.needed)
+
+
+@app.get("/checks", response_class=HTMLResponse)
+def checks_page(request: Request):
+    """Blind pair checks and hand labels (#50). Shows the first unfinished check where it stopped."""
+    with db.tx() as conn:
+        every = check_store.batches(conn)
+        open_ones = [b for b in every if not b["finished"]]
+        return _check_page(request, conn, open_ones[0] if open_ones else None)
+
+
+@app.get("/checks/{bid}", response_class=HTMLResponse)
+def check_page(request: Request, bid: int):
+    with db.tx() as conn:
+        batch = check_store.get_batch(conn, bid)
+        if batch is None:
+            return RedirectResponse("/checks?error=No+such+check.", status_code=303)
+        return _check_page(request, conn, batch, request.query_params.get("error"))
+
+
+@app.post("/checks/{bid}/items/{iid}")
+async def check_answer(request: Request, bid: int, iid: int):
+    form = dict(await request.form())
+    with db.tx() as conn:
+        try:
+            check_store.answer(conn, bid, iid, form)
+        except check_store.CheckError as e:
+            return RedirectResponse(f"/checks/{bid}?error={quote_plus(str(e))}", status_code=303)
+    return RedirectResponse(f"/checks/{bid}", status_code=303)
+
+
+@app.post("/checks/start/{kind}")
+def check_start(kind: str):
+    """Start a labels batch: 200 of your messages, or 50 conversations."""
+    makers = {"sentiment": check_store.create_sentiment_batch, "session_labels": check_store.create_session_batch}
+    if kind not in makers:
+        return RedirectResponse("/checks?error=No+such+kind+of+check.", status_code=303)
+    with db.tx() as conn:
+        if kind in check_store.started_label_batches(conn):
+            return RedirectResponse("/checks?error=Those+labels+are+already+started.", status_code=303)
+        try:
+            bid = makers[kind](conn)
+        except check_store.CheckError as e:
+            return RedirectResponse(f"/checks?error={quote_plus(str(e))}", status_code=303)
+    return RedirectResponse(f"/checks/{bid}", status_code=303)
 
 
 STATUS_IMPORTS = 6  # rows of the imports table on Status; the rest are on /imports

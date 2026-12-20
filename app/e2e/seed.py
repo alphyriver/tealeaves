@@ -143,12 +143,49 @@ def seed(today: date | None = None) -> dict:
                                                   approved_by, preview_shown, what, size_bytes, token_id)
                         VALUES ('mcp', 'mcp:person_profile', 'demo', NULL, 4, 'token', false,
                                 'MCP person profile: 6 traits', 812, %s)""", (laptop,))
+        # Checks (#50): labels started, a finished pairs check with a rule, and a model comparison under way.
+        from tealeaves import checks
+        sent = checks.create_sentiment_batch(conn, n=12, seed=1)
+        sess = checks.create_session_batch(conn, n=5, seed=1)
+        for bid, form in ((sent, {"label": "positive"}), (sent, {"label": "neutral"}), (sent, {"label": "positive"}),
+                          (sess, {"follow_up_questions_me": "2", "self_disclosure_them": "1", "disagreement": "no"})):
+            iid = checks.next_item(conn, bid)["id"]
+            checks.answer(conn, bid, iid, form)
+        events = checks.create_pairs(
+            conn, "life_events", "Life events in summaries", "Which reads truer to what happened?",
+            {"a": {"label": "Without life events"}, "b": {"label": "With life events"}},
+            [{"subject": f"a conversation with Mei Ling Tan, {i + 1} Nov 2026", "text_a": "They planned the weekend.",
+              "text_b": "After the new job started, they planned the weekend."} for i in range(23)],
+            {"side": "b", "share": 0.74, "min_decided": 15, "max_ties": 8,
+             "text": "Summaries start using life events only if the version with events is preferred in at least "
+                     "74% of the pairs you could tell apart (17 of 23 when there are no ties), with at least 15 such "
+                     "pairs. Pairs marked About the same are counted on their own and left out of that share."},
+            seed=1)
+        for n in range(23):
+            item = checks.next_item(conn, events)
+            with_events = "second" if item["shown"][1].startswith("After") else "first"
+            pick = "same" if n % 7 == 6 else (with_events if n % 5 else ("second" if with_events == "first" else "first"))
+            checks.answer(conn, events, item["id"], {"pick": pick})
+        model = checks.create_pairs(
+            conn, "model", "Model comparison: 6 conversations", "Which summary reads truer to the conversation?",
+            {"a": {"label": "local-reader", "notes": "74 s in all, 0 failed"},
+             "b": {"label": "local-reader-alt", "notes": "51 s in all, 1 failed"}},
+            [{"subject": f"a conversation with {name}, {d} Dec 2026", "person_ids": [people[name][0]],
+              "text_a": f"Catching up with {name.split()[0]} about the weekend. Mood: light. Topics: plans.",
+              "text_b": f"{name.split()[0]} and you settle on Saturday lunch and who books. Mood: warm. Topics: lunch."}
+             for name, d in (("Mei Ling Tan", 3), ("Darren Koh", 5), ("Priya Nair", 8), ("Mei Ling Tan", 11),
+                             ("Darren Koh", 14), ("Priya Nair", 16))],
+            {"note": "The model is picked by how well it agrees with your labels; this only breaks a tie."}, seed=2)
+        for pick in ("first", "same"):
+            checks.answer(conn, model, checks.next_item(conn, model)["id"], {"pick": pick})
+
         from tealeaves import regression  # the second count checked against the pinned first, as a speed-up would be
         regression.save(conn, regression.check(conn, "1", "2"))
         conn.commit()
         return {"people": {n: p for n, (p, _) in people.items()},
                 "chat": people["Mei Ling Tan"][1],
-                "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0]}
+                "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
+                "checks": {"sentiment": sent, "sessions": sess, "events": events, "model": model}}
 
 
 if __name__ == "__main__":

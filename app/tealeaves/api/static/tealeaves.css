@@ -496,3 +496,24 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
 /* Regression check (#86): rows where a tolerance broke. */
 table.regression tr.broken td:first-child { color: var(--ume); font-weight: 600; }
+
+/* Checks (#50): progress, two versions side by side, a message or a conversation to label. */
+.check .progressline { margin: 0 0 0.5rem; }
+.progress { height: 6px; background: var(--paper-deep); max-width: 45rem; margin-bottom: 0.5rem; }
+.progress i { display: block; height: 6px; background: var(--sencha); }
+.checkpair { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 300px), 1fr)); gap: 1.25rem 2rem; }
+.checkpair figure { margin: 0; }
+.checktext { margin: 0; padding: 1rem 1.15rem; border: 1px solid var(--vein); font: 1.0625rem/1.6 var(--serif); max-width: 45rem; white-space: pre-wrap; }
+.check fieldset.pick { border: 0; padding: 0; margin: 1.5rem 0 0; }
+.check fieldset.pick legend { font: 1.3125rem/1.4 var(--serif); margin-bottom: 0.5rem; }
+.check .acts { display: flex; gap: 0.5rem; flex-wrap: wrap; }
+.check .notelabel { display: block; margin: 1rem 0 0.4rem; font-size: 0.875rem; }
+.check input#note { width: 100%; max-width: 45rem; box-sizing: border-box; }
+.checkcontext { list-style: none; padding: 0; margin: 0 0 0.75rem; color: var(--ink-soft); font-size: 0.9375rem; }
+.checktranscript { max-height: 28rem; overflow: auto; border: 1px solid var(--vein); padding: 0.75rem 1rem; max-width: 45rem; font-size: 0.9375rem; }
+.checktranscript p { margin: 0 0 0.4rem; }
+.checkcounts { max-width: 45rem; margin-top: 1rem; }
+.checkcounts > label { display: flex; justify-content: space-between; gap: 1rem; align-items: center; padding: 0.35rem 0; border-bottom: 1px solid var(--vein); }
+.checkcounts input[type=number] { width: 5rem; }
+.checkcounts fieldset { border: 0; padding: 0.5rem 0; margin: 0; }
+.checkresult { max-width: 30rem; }

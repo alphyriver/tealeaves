@@ -9,7 +9,7 @@
   push-metrics              push rollups and pipeline metrics to VictoriaMetrics now
   telegram-login            log in for the Telegram API pull from a terminal (the web UI's Telegram page does the same)
   anonymiser-eval [FILE]    measure how much the anonymiser catches on a labelled test set
-  model-bakeoff             run the session summary prompt with two local models side by side
+  model-bakeoff             summarise the same conversations with two local models, for the Checks page
   pin RUN [--note N] [--off]  pin an analysis run as a baseline (Status and /runs do the same), or unpin it
   regression --baseline RUN --candidate RUN
                             compare analysis runs with a pinned baseline; exits 1 when a tolerance is broken
@@ -108,11 +108,15 @@ def cmd_anonymiser_eval(a):
 
 
 def cmd_model_bakeoff(a):
-    """Decision 4: run the same session summaries through two local models and write both outputs side by side."""
+    """#82: run the same conversations through two local models and put both summaries on the Checks page as a
+    blind model comparison (#50). Conversations are picked across English, Singlish and Chinese where the archive
+    has them. Real chat text stays in the database, never in a file."""
+    from . import checks
     from . import config as cfg
     from . import db
     from .analysis import llm_jobs
     from .analysis.sessions import session_messages
+    from .analysis.text import language
     from .llm import LLM, _strip_fences
 
     with db.connect() as conn:
@@ -123,33 +127,56 @@ def cmd_model_bakeoff(a):
         except llm_jobs.NoOwner as e:
             sys.exit(f"model-bakeoff: {e}")
         version, template = llm_jobs.load_prompt("session_summary")
-        sids = conn.execute(
-            """SELECT s.id, s.started_at FROM sessions s JOIN chats ch ON ch.id = s.chat_id
-               WHERE ch.kind = 'direct' AND ch.skipped_reason IS NULL AND s.message_count >= 6
-               ORDER BY random() LIMIT %s""", (a.n,)).fetchall()
-        out = [f"# Model bake-off: {a.model_a} vs {a.model_b}\n", f"Prompt {version}, {len(sids)} sessions.\n"]
-        timing = {a.model_a: 0.0, a.model_b: 0.0}
-        fails = {a.model_a: 0, a.model_b: 0}
-        for sid, started in sids:
-            rows = session_messages(conn, sid, 200)
-            user = llm_jobs.transcript(ctx, rows, started)
-            out.append(f"\n## Session {sid}\n\n<details><summary>Transcript</summary>\n\n```\n{user}\n```\n</details>\n")
-            for model in (a.model_a, a.model_b):
+        candidates = conn.execute(
+            """SELECT s.id, s.started_at, ch.counterpart_person_id, p.display_name FROM sessions s
+               JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
+               WHERE ch.kind = 'direct' AND ch.skipped_reason IS NULL AND NOT ch.excluded AND NOT p.excluded
+                 AND p.forgotten_at IS NULL AND s.message_count >= 6
+               ORDER BY random() LIMIT %s""", (a.n * 20,)).fetchall()
+        by_lang: dict[str, list] = {lang: [] for lang in checks.LANGUAGES}
+        texts = {}
+        for row in candidates:
+            rows = session_messages(conn, row[0], 200)
+            texts[row[0]] = rows
+            by_lang[language(" ".join(r[4] or "" for r in rows))].append(row)
+        picked, per = [], -(-a.n // len(checks.LANGUAGES))
+        for lang in checks.LANGUAGES:
+            picked += by_lang[lang][:per]
+        picked += [r for r in candidates if r not in picked]
+        picked = picked[:a.n]
+        sides = {"a": {"label": a.model_a, "seconds": 0.0, "failed": 0},
+                 "b": {"label": a.model_b, "seconds": 0.0, "failed": 0}}
+        pairs = []
+        for sid, started, pid, name in picked:
+            user = llm_jobs.transcript(ctx, texts[sid], started)
+            system = llm_jobs.fill(template, owner=ctx.me_name)
+            out = {}
+            for side in ("a", "b"):
                 t0 = time.time()
                 try:
-                    text, _ = llm.chat(model, [{"role": "system", "content": llm_jobs.fill(template, owner=ctx.me_name)},
-                                               {"role": "user", "content": user}])
-                    body = json.dumps(json.loads(_strip_fences(text)), ensure_ascii=False, indent=2)
-                except Exception as e:
-                    fails[model] += 1
-                    body = f"FAILED: {e}"
-                timing[model] += time.time() - t0
-                out.append(f"\n### {model}\n\n```json\n{body}\n```\n")
-        out.insert(2, "| Model | Seconds total | Failed or invalid JSON |\n|---|---|---|\n" + "".join(
-            f"| {m} | {timing[m]:.0f} | {fails[m]} |\n" for m in timing))
-        conn.rollback()
-    Path(a.out).write_text("".join(out), encoding="utf-8")
-    print(f"wrote {a.out}. This file holds real chat text: keep it on the server and delete it when done.")
+                    text, _ = llm.chat(sides[side]["label"], [{"role": "system", "content": system},
+                                                              {"role": "user", "content": user}])
+                    out[side] = checks.summary_text(json.loads(_strip_fences(text)))
+                except Exception:
+                    sides[side]["failed"] += 1
+                sides[side]["seconds"] += time.time() - t0
+            if len(out) == 2 and all(out.values()):
+                pairs.append({"subject": f"a conversation with {name}, {started:%-d %b %Y}", "person_ids": [pid],
+                              "session_id": sid, "text_a": out["a"], "text_b": out["b"]})
+        for side in sides.values():
+            side["seconds"] = round(side["seconds"], 1)
+            side["notes"] = f"{side['seconds']:g} s in all, {side['failed']} failed or invalid"
+        if not pairs:
+            conn.rollback()
+            sys.exit(f"model-bakeoff: no conversation got a valid summary from both models "
+                     f"({sides['a']['failed']} and {sides['b']['failed']} failed)")
+        bid = checks.create_pairs(
+            conn, "model", f"Model comparison: {len(pairs)} conversations",
+            "Which summary reads truer to the conversation?", {**sides, "prompt": version}, pairs,
+            {"note": "The model is picked by how well it agrees with your labels; this only breaks a tie."})
+        conn.commit()
+    print(f"Model comparison ready on the Checks page (/checks/{bid}): {len(pairs)} pairs. "
+          f"{a.model_a}: {sides['a']['notes']}; {a.model_b}: {sides['b']['notes']}.")
 
 
 def cmd_pin(a):
@@ -223,8 +250,7 @@ def main(argv=None):
     s = sub.add_parser("model-bakeoff")
     s.add_argument("--model-a", default="local-reader")
     s.add_argument("--model-b", default="local-reader-alt")
-    s.add_argument("-n", type=int, default=20)
-    s.add_argument("--out", default="/data/bakeoff.md")
+    s.add_argument("-n", type=int, default=20, help="conversations to compare")
     s.set_defaults(fn=cmd_model_bakeoff)
     s = sub.add_parser("pin", help="pin an analysis run as a baseline, or unpin it")
     s.add_argument("run", type=int)
