@@ -1,0 +1,158 @@
+"""Screenshots of every page on the demo seed, at desktop width and at 390px, with Playwright (Chromium).
+
+    DATABASE_URL=... python -m e2e.screenshots --out screenshots     # from the app folder; empties that database
+
+Runs the web app in this process on the demo seed (e2e/seed.py), with Telegram stood in for, so the signed-in and
+signed-out Telegram pages can both be shown. Fails if a page answers with an error or logs a script error. Writes one
+PNG per page and width, and index.md listing them with any page wider than the phone screen.
+"""
+from __future__ import annotations
+
+import argparse
+import os
+import socket
+import sys
+import tempfile
+import threading
+import time
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
+TELEGRAM = {"state": "logged_in"}  # what the stood-in Telegram account says, changed between pages
+
+
+def _secrets(folder: Path) -> None:
+    from cryptography.fernet import Fernet
+    for name in ("pseudonym.key", "session.key"):
+        (folder / name).write_text(Fernet.generate_key().decode())
+    (folder / "mcp_token").write_text("demo-server-token")
+
+
+def _stand_in_telegram() -> None:
+    from tealeaves import telegram_account as tg
+    tg.api_credentials = lambda: (1, "demo")
+    tg.state = lambda store: TELEGRAM["state"]
+    real_load = tg.DbStore.load
+
+    def load(self):
+        if TELEGRAM["state"] != "logged_in":
+            return real_load(self)
+        return {"session_enc": "demo", "phone_hint": "+65 •••• 4821", "display_name": "Test Owner",
+                "logged_in_at": datetime.now(timezone.utc) - timedelta(days=12)}
+    tg.DbStore.load = load
+
+
+def _free_port() -> int:
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        return s.getsockname()[1]
+
+
+def _serve(port: int):
+    import uvicorn
+    from tealeaves.api.app import app
+    server = uvicorn.Server(uvicorn.Config(app, host="127.0.0.1", port=port, log_level="warning"))
+    thread = threading.Thread(target=server.run, daemon=True)
+    thread.start()
+    for _ in range(100):
+        if server.started:
+            return server
+        time.sleep(0.1)
+    raise SystemExit("the web app did not start")
+
+
+def _heartbeat(minutes_ago: float) -> None:
+    from tealeaves import config as cfg
+    from tealeaves import db
+    with db.tx() as conn:
+        cfg.set_state(conn, "mcp_heartbeat", (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat())
+
+
+def pages(seeded: dict) -> list[tuple[str, str, dict]]:
+    """(name, path, setup): every page, plus the states 0.6.1 changed."""
+    mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
+    return [
+        ("status", "/", {}),
+        ("people", "/people", {}),
+        ("person", f"/people/{mei}", {}),
+        ("person-merge", f"/people/{mei}/merge", {}),
+        ("events", "/events", {}),
+        ("mood", "/mood", {}),
+        ("chats", "/chats", {}),
+        ("chat-delete", f"/chats/{chat}/delete", {}),
+        ("imports", "/imports", {}),
+        ("import-connected", "/import", {"telegram": "logged_in"}),
+        ("import-not-connected", "/import", {"telegram": "logged_out"}),
+        ("telegram", "/telegram", {"telegram": "logged_in"}),
+        ("telegram-login", "/telegram", {"telegram": "logged_out"}),
+        ("privacy", "/privacy", {}),
+        ("privacy-sent", "/privacy/sent", {}),
+        ("settings-you", "/settings/you", {}),
+        ("settings-analysis", "/settings/analysis", {}),
+        ("settings-privacy", "/settings/privacy", {}),
+        ("settings-server", "/settings/server", {}),
+        ("integrations", "/integrations", {"heartbeat": 0.2}),
+        ("integrations-not-answering", "/integrations", {"heartbeat": 10}),
+        ("integrations-calls", "/integrations/calls", {}),
+    ]
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--out", default="screenshots", help="folder for the PNGs and index.md")
+    p.add_argument("--only", nargs="*", help="page names to take (default: all)")
+    a = p.parse_args(argv)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    secrets = Path(tempfile.mkdtemp(prefix="tealeaves-shots-"))
+    _secrets(secrets)
+    os.environ["SECRETS_DIR"] = str(secrets)
+    os.environ.setdefault("TEALEAVES_CONFIG", str(secrets / "config.yaml"))  # absent: defaults
+
+    from e2e.seed import seed
+    seeded = seed()
+    _stand_in_telegram()
+    port = _free_port()
+    server = _serve(port)
+
+    from playwright.sync_api import sync_playwright
+    problems, rows = [], []
+    with sync_playwright() as pw:
+        browser = pw.chromium.launch()
+        for name, path, setup in pages(seeded):
+            if a.only and name not in a.only:
+                continue
+            TELEGRAM["state"] = setup.get("telegram", "logged_in")
+            _heartbeat(setup.get("heartbeat", 0.2))
+            for width_name, (w, h) in WIDTHS.items():
+                page = browser.new_page(viewport={"width": w, "height": h})
+                errors = []
+                page.on("pageerror", lambda e, errors=errors: errors.append(str(e)))
+                page.on("console", lambda m, errors=errors: errors.append(m.text) if m.type == "error" else None)
+                res = page.goto(f"http://127.0.0.1:{port}{path}", wait_until="networkidle")
+                status = res.status if res else 0
+                if status >= 400:
+                    problems.append(f"{name} ({width_name}): HTTP {status}")
+                problems += [f"{name} ({width_name}): {e}" for e in errors]
+                wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
+                file = f"{name}-{width_name}.png"
+                page.screenshot(path=str(out / file), full_page=True)
+                rows.append((name, path, width_name, file, wide))
+                page.close()
+        browser.close()
+    server.should_exit = True
+
+    lines = ["# Screenshots on the demo seed", "", "| Page | Path | Width | File | Wider than the screen |",
+             "|---|---|---|---|---|"]
+    lines += [f"| {n} | `{p_}` | {wn} | {f} | {'yes' if wide else ''} |" for n, p_, wn, f, wide in rows]
+    if problems:
+        lines += ["", "## Problems", ""] + [f"- {x}" for x in problems]
+    (out / "index.md").write_text("\n".join(lines) + "\n")
+    print("\n".join(lines))
+    return 1 if problems else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
