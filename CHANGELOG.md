@@ -2,6 +2,35 @@
 
 Release notes for each version, newest first. The release pull request adds each entry from the conventional commit messages merged since the last release (see [docs/releasing.md](docs/releasing.md)). Dated notes on the design docs are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
+## [0.6.0](https://github.com/alphyriver/tealeaves/compare/v0.5.0...v0.6.0) (2026-12-20)
+
+
+### New features
+
+* contents list in three groups, and Import as a page of its own ([#58](https://github.com/alphyriver/tealeaves/issues/58)) ([e99da2f](https://github.com/alphyriver/tealeaves/commit/e99da2fdfd944cf620eb6d337cc8a8b8098ce803))
+* daily mood check-in ([#60](https://github.com/alphyriver/tealeaves/issues/60)) ([191ba35](https://github.com/alphyriver/tealeaves/commit/191ba354f7277c8ea3205e0e9cb3a909185869a8))
+* first-run and error states: each page says what happened and what you can do ([#75](https://github.com/alphyriver/tealeaves/issues/75)) ([db70376](https://github.com/alphyriver/tealeaves/commit/db70376ed0b075a982d1e6be9a0c2534605c88ea))
+* keep the Status page up to date while it is open ([#28](https://github.com/alphyriver/tealeaves/issues/28)) ([cae31ea](https://github.com/alphyriver/tealeaves/commit/cae31ead2c3f5e625c553baf92e53c6148de74f3))
+* Life events page: add, edit and delete, grouped by year, and add one from a person's strip ([#70](https://github.com/alphyriver/tealeaves/issues/70)) ([018e54b](https://github.com/alphyriver/tealeaves/commit/018e54b875d976b68546c1a6cb5d713a1cd27b3e))
+* merge two people who are the same person ([#68](https://github.com/alphyriver/tealeaves/issues/68)) ([3623275](https://github.com/alphyriver/tealeaves/commit/36232757e73ed84a15038b606ee80f19bd4bc5bb))
+* one Privacy page: what's waiting, what has left, what an outside model sees ([#69](https://github.com/alphyriver/tealeaves/issues/69)) ([70a3dc5](https://github.com/alphyriver/tealeaves/commit/70a3dc5d20565bd5ea1a1b2155634e3dad18bbfc))
+* Settings in six sections, in plain words, with Sending to Claude as a real on/off ([#72](https://github.com/alphyriver/tealeaves/issues/72)) ([253da0b](https://github.com/alphyriver/tealeaves/commit/253da0b338b1c1cad63328d74d93dcef762f6697))
+* Status takes in the Telegram pull history ([#59](https://github.com/alphyriver/tealeaves/issues/59)) ([16aaea5](https://github.com/alphyriver/tealeaves/commit/16aaea50e16c2c940814c6eb3c9d7154342a9bc1))
+* summaries only overnight, your own model on stand-ins, and a new gap that regroups, each confirmed with an estimate ([#73](https://github.com/alphyriver/tealeaves/issues/73)) ([c547b59](https://github.com/alphyriver/tealeaves/commit/c547b598628738f6febb88bd8c931ddd38161ed0))
+* tables keep their actions in view at phone width ([#76](https://github.com/alphyriver/tealeaves/issues/76)) ([b7e381f](https://github.com/alphyriver/tealeaves/commit/b7e381f7a00638670a1ce163a75241c9fba7fcb5))
+* the Chats page: where each chat came from, plain states, exclude with Undo ([#62](https://github.com/alphyriver/tealeaves/issues/62)) ([7dcc615](https://github.com/alphyriver/tealeaves/commit/7dcc615ef67de692a1e796d85e864afe2bf8975a))
+* the Integrations page: a token for each app, kept only as a hash, with its own tools and a record of every call ([#74](https://github.com/alphyriver/tealeaves/issues/74)) ([8694026](https://github.com/alphyriver/tealeaves/commit/8694026df6c93b50fda2e412672d6ed341e06123))
+* the People page for hundreds of people, and a fairer quieter-than-usual ([#63](https://github.com/alphyriver/tealeaves/issues/63)) ([6f4c620](https://github.com/alphyriver/tealeaves/commit/6f4c620a762e25f7c76430645a4e75507d1a6109))
+* the Telegram page: a switch per chat, and an answer for new chats ([#61](https://github.com/alphyriver/tealeaves/issues/61)) ([7febe45](https://github.com/alphyriver/tealeaves/commit/7febe45004fc865096db60da54dc500528987fc0))
+
+
+### Fixes
+
+* labels keep only quotes that check out, with confidence the evidence can carry ([#49](https://github.com/alphyriver/tealeaves/issues/49)) ([e2d8bec](https://github.com/alphyriver/tealeaves/commit/e2d8bec8d4bb70e49293cc1b339730acc4e51f25))
+* **mcp:** count each message once, list group members, honest medians and windows ([#47](https://github.com/alphyriver/tealeaves/issues/47)) ([75c22b0](https://github.com/alphyriver/tealeaves/commit/75c22b011b419a6f96f40e95874a96ad408534d8))
+* **mcp:** one anonymiser engine per process, so parallel calls don't run the MCP server out of memory ([#77](https://github.com/alphyriver/tealeaves/issues/77)) ([6629cb4](https://github.com/alphyriver/tealeaves/commit/6629cb43466b463674550075e3026084b65ddb3d))
+* Remove that did nothing, the Life events count, and the Telegram pull list ([#29](https://github.com/alphyriver/tealeaves/issues/29)) ([5dd0b0d](https://github.com/alphyriver/tealeaves/commit/5dd0b0d07489b210133e7388558175634ea83929))
+
 ## [0.5.0](https://github.com/alphyriver/tealeaves/compare/v0.4.1...v0.5.0) (2026-12-19)
 
 
