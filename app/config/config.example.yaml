@@ -25,6 +25,7 @@ analysis:
   context_tokens: null          # tokens per model request when the model server doesn't report it (llama-server does); null = 16384
   classifier:
     backend: transformers       # lexicon = rough fallback with no GPU
+    # half_precision: true      # faster on the GPU; turn on after `tealeaves sentiment-check` passes
   routes:                       # local or claude, per job type. Claude only ever gets pseudonymised text.
     session_summary: local
     open_loops: local

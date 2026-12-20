@@ -146,6 +146,18 @@ in the same format (`tests/anonymiser_testset.jsonl`) with real-looking lines fr
 get an honest number; keep that file on the server. The Preview page shows exactly what a line
 would look like after pseudonymising.
 
+## Faster mood scoring
+
+```bash
+docker compose exec worker python -m tealeaves sentiment-check -n 2000
+```
+Scores 2,000 messages (spread across English, Singlish and Chinese) with the mood model at full and at half
+precision, without storing anything, and says whether half precision keeps at least 99.5% of the labels and
+every person's mean score within 0.01, with messages per second for each. If it passes, set
+`analysis.classifier.half_precision: true` in `config.yaml`, `docker compose restart worker`, and run
+`tealeaves rescore` to score every message again and count again. Messages are always
+scored shortest first, so each batch pads less.
+
 ## Choose the local model (decision 4)
 
 ```bash

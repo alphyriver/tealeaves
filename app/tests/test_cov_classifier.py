@@ -78,12 +78,14 @@ def _fake_ml(monkeypatch, cuda=False, sentiment=None, emotion=None):
 
     def pipeline(task, model, device, **kw):
         built.append({"task": task, "model": model, "device": device, **kw})
-        if len(built) == 1:
-            return lambda texts, batch_size: sentiment[:len(texts)]
-        return lambda texts, batch_size: emotion[:len(texts)]
+        answers = sentiment if len(built) == 1 else emotion
+        if isinstance(answers, dict):  # keyed by text, so the order texts arrive in doesn't matter
+            return lambda texts, batch_size: [answers[t] for t in texts]
+        return lambda texts, batch_size: answers[:len(texts)]
 
     torch = types.ModuleType("torch")
     torch.cuda = types.SimpleNamespace(is_available=lambda: cuda)
+    torch.float16 = "float16"
     tf = types.ModuleType("transformers")
     tf.pipeline = pipeline
     monkeypatch.setitem(sys.modules, "torch", torch)
@@ -92,11 +94,14 @@ def _fake_ml(monkeypatch, cuda=False, sentiment=None, emotion=None):
 
 
 def test_transformers_backend_turns_label_probabilities_into_a_score(monkeypatch):
-    sentiment = [
-        [{"label": "positive", "score": 0.8}, {"label": "neutral", "score": 0.15}, {"label": "negative", "score": 0.05}],
-        [{"label": "LABEL_0", "score": 0.7}, {"label": "LABEL_1", "score": 0.2}, {"label": "LABEL_2", "score": 0.1}],
-        [{"label": "LABEL_0", "score": 0.1}, {"label": "LABEL_1", "score": 0.8}, {"label": "LABEL_2", "score": 0.1}],
-    ]
+    sentiment = {
+        "so good": [{"label": "positive", "score": 0.8}, {"label": "neutral", "score": 0.15},
+                    {"label": "negative", "score": 0.05}],
+        "terrible day": [{"label": "LABEL_0", "score": 0.7}, {"label": "LABEL_1", "score": 0.2},
+                         {"label": "LABEL_2", "score": 0.1}],
+        "我在路上": [{"label": "LABEL_0", "score": 0.1}, {"label": "LABEL_1", "score": 0.8},
+                 {"label": "LABEL_2", "score": 0.1}],
+    }
     built = _fake_ml(monkeypatch, cuda=True, sentiment=sentiment)
     clf = classifier.TransformersClassifier("xlm-t", None, device="auto", batch_size=8)
     assert clf.name == "xlm-t" and clf.emo is None
@@ -109,13 +114,37 @@ def test_transformers_backend_turns_label_probabilities_into_a_score(monkeypatch
 
 
 def test_transformers_backend_adds_an_emotion_when_a_model_is_set(monkeypatch):
-    sentiment = [[{"label": "positive", "score": 0.9}, {"label": "negative", "score": 0.1}]] * 2
-    emotion = [[{"label": "Joy", "score": 0.9}], {"label": "ANGER", "score": 0.7}]  # list and bare dict forms
+    sentiment = {t: [{"label": "positive", "score": 0.9}, {"label": "negative", "score": 0.1}] for t in ("yay", "argh")}
+    emotion = {"yay": [{"label": "Joy", "score": 0.9}], "argh": {"label": "ANGER", "score": 0.7}}  # list and dict forms
     built = _fake_ml(monkeypatch, cuda=True, sentiment=sentiment, emotion=emotion)
     clf = classifier.TransformersClassifier("xlm-t", "emo-model", device="auto")
     assert len(built) == 2 and built[1]["model"] == "emo-model" and built[1]["top_k"] == 1
     out = clf.score(["yay", "argh"])
     assert [o["emotion"] for o in out] == ["joy", "anger"]
+
+
+def test_texts_are_scored_shortest_first_and_answered_in_their_own_order(monkeypatch):
+    seen = []
+    built = _fake_ml(monkeypatch, cuda=True, sentiment={})
+
+    def pipe(texts, batch_size):
+        seen.append(list(texts))
+        return [[{"label": "positive" if "good" in t else "negative", "score": 1.0}] for t in texts]
+
+    clf = classifier.TransformersClassifier("m", None)
+    clf.pipe = pipe
+    out = clf.score(["a much longer good message", "bad", "good one"])
+    assert seen == [["bad", "good one", "a much longer good message"]]
+    assert [o["sentiment_label"] for o in out] == ["positive", "negative", "positive"]
+    assert clf.score([]) == [] and "torch_dtype" not in built[0]
+
+
+@pytest.mark.parametrize("cuda,half", [(True, True), (False, False)])
+def test_half_precision_only_on_the_gpu(monkeypatch, cuda, half):
+    built = _fake_ml(monkeypatch, cuda=cuda, sentiment=[])
+    clf = classifier.TransformersClassifier("m", "emo", half=True)
+    assert clf.half is half
+    assert all(("torch_dtype" in b) is half for b in built)
 
 
 @pytest.mark.parametrize("device,cuda,expected", [("auto", False, -1), ("1", True, 1), ("cpu", True, -1)])
@@ -217,3 +246,80 @@ def test_active_model_is_the_one_with_the_most_scores(conn):
         conn.execute("INSERT INTO message_scores (message_id, model, model_version) VALUES (%s, %s, '1')",
                      (mid, "xlm-t" if i < 4 else "lexicon"))
     assert classifier.active_model(conn) == ("xlm-t", "1")
+
+
+# ---------- sentiment-check (#88) ----------
+
+class _TwoPrecisions:
+    """Stands in for the transformers classifier: half precision flips the label of texts containing 'flip'."""
+    gpu = True
+
+    def __init__(self, model, emotion, device, batch, half=False):
+        self.half = half and self.gpu
+
+    def score(self, texts):
+        out = []
+        for t in texts:
+            s = 0.5 if "good" in t else -0.5
+            flipped = self.half and "flip" in t
+            out.append({"sentiment": -s if flipped else s + (0.001 if self.half else 0),
+                        "sentiment_label": ("negative" if s > 0 else "positive") if flipped else
+                        ("positive" if s > 0 else "negative"), "emotion": None, "language": "en"})
+        return out
+
+
+def _check_messages(conn, bodies):
+    pid = conn.execute("INSERT INTO persons (display_name) VALUES ('Ana Example') RETURNING id").fetchone()[0]
+    chat = conn.execute("INSERT INTO chats (platform, platform_chat_id, kind, counterpart_person_id) "
+                        "VALUES ('telegram', 'c', 'direct', %s) RETURNING id", (pid,)).fetchone()[0]
+    for i, b in enumerate(bodies):
+        conn.execute("INSERT INTO messages (chat_id, platform_message_id, sent_at, body) VALUES (%s, %s, %s, %s)",
+                     (chat, str(i), T0 + timedelta(minutes=i), b))
+    conn.commit()
+
+
+@needs_db
+def test_sentiment_check_passes_when_half_precision_keeps_the_labels(conn, monkeypatch, capsys):
+    from tealeaves.__main__ import main
+    _check_messages(conn, ["good day", "bad day", "can lah good", "好累 bad"] * 5)
+    monkeypatch.setattr(classifier, "TransformersClassifier", _TwoPrecisions)
+    main(["sentiment-check", "-n", "12"])
+    out = capsys.readouterr().out
+    assert "12 messages (4 english, 4 singlish, 4 chinese)." in out
+    assert "Labels the same at half precision: 100.00% (needs 99.5%)." in out
+    assert "Largest change in one person's mean score: 0.0010 (needs 0.01 or less, 1 people)." in out
+    assert "set analysis.classifier.half_precision: true." in out
+
+
+@needs_db
+def test_sentiment_check_fails_when_labels_change_and_explains_other_stops(conn, monkeypatch, capsys):
+    from tealeaves.__main__ import main
+    monkeypatch.setattr(classifier, "TransformersClassifier", _TwoPrecisions)
+    with pytest.raises(SystemExit, match="no messages to score yet"):
+        main(["sentiment-check"])
+    _check_messages(conn, ["good flip", "good day", "bad day"])
+    with pytest.raises(SystemExit) as e:
+        main(["sentiment-check", "-n", "3"])
+    assert e.value.code == 1 and "Half precision changes the results: keep it off." in capsys.readouterr().out
+    monkeypatch.setattr(_TwoPrecisions, "gpu", False)
+    with pytest.raises(SystemExit, match="no GPU here"):
+        main(["sentiment-check", "-n", "3"])
+
+    def no_torch(*a, **kw):
+        raise ImportError("torch")
+
+    monkeypatch.setattr(classifier, "TransformersClassifier", no_torch)
+    with pytest.raises(SystemExit, match="needs the GPU worker image"):
+        main(["sentiment-check", "-n", "3"])
+
+
+@needs_db
+def test_rescore_queues_every_message_with_text_and_a_scoring_job(conn, capsys):
+    from tealeaves.__main__ import main
+    ids = _seed(conn)
+    classifier.classify_pending(conn, _cfg(backend="lexicon"))
+    conn.commit()
+    main(["rescore"])
+    assert "2 messages queued for scoring again." in capsys.readouterr().out  # the two scored; two still wait
+    assert _needs(conn) == {ids["happy"], ids["sad"], ids["hidden"], ids["big"]}
+    assert conn.execute("SELECT type FROM jobs").fetchall() == [("classify",)]

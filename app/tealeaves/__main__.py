@@ -10,6 +10,8 @@
   telegram-login            log in for the Telegram API pull from a terminal (the web UI's Telegram page does the same)
   anonymiser-eval [FILE]    measure how much the anonymiser catches on a labelled test set
   model-bakeoff             summarise the same conversations with two local models, for the Checks page
+  sentiment-check           compare the mood model at full and half precision before turning half on
+  rescore                   score every message's mood again, then count again
   pin RUN [--note N] [--off]  pin an analysis run as a baseline (Status and /runs do the same), or unpin it
   regression --baseline RUN --candidate RUN
                             compare analysis runs with a pinned baseline; exits 1 when a tolerance is broken
@@ -223,6 +225,86 @@ def cmd_model_bakeoff(a):
               "messages from the middle.")
 
 
+def cmd_sentiment_check(a):
+    """#88: score the same messages with the mood model at full and at half precision, and say whether half
+    precision keeps the labels (at least 99.5% the same) and each person's mean score (within 0.01). Nothing is
+    stored. Messages are sampled across English, Singlish and Chinese."""
+    from collections import Counter, defaultdict
+
+    from . import checks
+    from . import config as cfg
+    from . import db
+    from .analysis import classifier
+    from .analysis.text import language
+
+    with db.connect() as conn:
+        c = cfg.Config.load(conn)
+        rows = conn.execute(
+            """SELECT m.id, m.body, coalesce(ch.counterpart_person_id, m.sender_person_id) FROM messages m
+               JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_reason IS NULL AND NOT ch.excluded
+               WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'
+               ORDER BY random() LIMIT %s""", (a.n * 10,)).fetchall()
+    by_lang: dict[str, list] = {lang: [] for lang in checks.LANGUAGES}
+    for r in rows:
+        by_lang[language(r[1])].append(r)
+    picked, per = [], -(-a.n // len(checks.LANGUAGES))
+    for lang in checks.LANGUAGES:
+        picked += by_lang[lang][:per]
+    picked += [r for r in rows if r not in picked]
+    picked = picked[:a.n]
+    if not picked:
+        sys.exit("sentiment-check: no messages to score yet")
+    texts = [r[1][:2000] for r in picked]
+    model = c.get("analysis.classifier.sentiment_model")
+    device = str(c.get("analysis.classifier.device") or "auto")
+    batch = int(c.get("analysis.classifier.batch_size") or 64)
+    results, speed = {}, {}
+    try:
+        for half in (False, True):
+            clf = classifier.TransformersClassifier(model, None, device, batch, half=half)
+            if half and not clf.half:
+                sys.exit("sentiment-check: no GPU here, so half precision would change nothing")
+            t0 = time.time()
+            results[half] = clf.score(texts)
+            speed[half] = len(texts) / max(time.time() - t0, 1e-9)
+    except ImportError:
+        sys.exit("sentiment-check: the mood model needs the GPU worker image (transformers and torch)")
+    full, halfp = results[False], results[True]
+    same = sum(x["sentiment_label"] == y["sentiment_label"] for x, y in zip(full, halfp)) / len(texts)
+    per_person: dict = defaultdict(lambda: [0.0, 0.0, 0])
+    for r, x, y in zip(picked, full, halfp):
+        acc = per_person[r[2]]
+        acc[0] += x["sentiment"]
+        acc[1] += y["sentiment"]
+        acc[2] += 1
+    worst = max(abs(f - h) / n for f, h, n in per_person.values())
+    ok = same >= 0.995 and worst <= 0.01
+    langs = Counter(language(r[1]) for r in picked)
+    print(f"{len(texts):,} messages ({', '.join(f'{langs[g]:,} {g}' for g in checks.LANGUAGES)}).")
+    print(f"Labels the same at half precision: {same:.2%} (needs 99.5%).")
+    print(f"Largest change in one person's mean score: {worst:.4f} (needs 0.01 or less, {len(per_person)} people).")
+    print(f"Messages a second: {speed[False]:,.0f} at full precision, {speed[True]:,.0f} at half.")
+    print("Half precision keeps the results: set analysis.classifier.half_precision: true." if ok else
+          "Half precision changes the results: keep it off.")
+    if not ok:
+        sys.exit(1)
+
+
+def cmd_rescore(a):
+    """#88: queue every message with text for mood scoring again, for example after turning on half precision.
+    The worker scores them, then counts again, so the new counting run can be checked against a pinned one."""
+    from . import db, jobs
+
+    with db.connect() as conn:
+        n = conn.execute(
+            """UPDATE messages SET needs_rescore = true
+               WHERE NOT needs_rescore AND body IS NOT NULL AND coalesce(media_type, '') <> 'service'""").rowcount
+        jobs.enqueue(conn, "classify", {}, priority=20)
+        conn.commit()
+    print(f"{n:,} messages queued for scoring again. The worker scores them, then counts again; check that "
+          "counting run against your pinned one with `tealeaves regression`.")
+
+
 def cmd_pin(a):
     from . import db, runs
 
@@ -296,6 +378,10 @@ def main(argv=None):
     s.add_argument("--model-b", default="local-reader-alt")
     s.add_argument("-n", type=int, default=20, help="conversations to compare")
     s.set_defaults(fn=cmd_model_bakeoff)
+    s = sub.add_parser("sentiment-check", help="compare the mood model at full and half precision (#88)")
+    s.add_argument("-n", type=int, default=2000, help="messages to score (default 2000)")
+    s.set_defaults(fn=cmd_sentiment_check)
+    sub.add_parser("rescore", help="score every message's mood again (#88)").set_defaults(fn=cmd_rescore)
     s = sub.add_parser("pin", help="pin an analysis run as a baseline, or unpin it")
     s.add_argument("run", type=int)
     s.add_argument("--note", help="why it is pinned (replaces the run's note)")

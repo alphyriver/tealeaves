@@ -216,9 +216,13 @@ def test_a_later_export_adds_new_messages_and_updates_edited_ones(conn, tmp_path
     # the edited message lost its old scores so it is scored again
     assert conn.execute("SELECT count(*) FROM message_scores WHERE message_id = %s", (mid,)).fetchone()[0] == 0
 
-    # the same edit seen again changes nothing: only a newer edit replaces the stored copy
+    # the same edit seen again changes nothing: only a newer edit replaces the stored copy, and nothing already
+    # scored is queued for scoring again (#88)
+    conn.execute("UPDATE messages SET needs_rescore = false")
+    conn.commit()
     res = td.import_file(conn, _write(tmp_path, _export(later, owner=1) | {"about": "x"}, "c.json"), _config())
     assert (res["messages_new"], res["messages_updated"]) == (0, 0)
+    assert conn.execute("SELECT count(*) FROM messages WHERE needs_rescore").fetchone()[0] == 0
 
 
 @needs_db

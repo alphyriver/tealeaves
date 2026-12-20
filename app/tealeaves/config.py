@@ -55,6 +55,7 @@ DEFAULTS: dict[str, Any] = {
             "emotion_model": None,
             "batch_size": 64,
             "device": "auto",
+            "half_precision": False,  # on the GPU only; turn on once `tealeaves sentiment-check` agrees (#88)
         },
         "routes": {
             "session_summary": "local",

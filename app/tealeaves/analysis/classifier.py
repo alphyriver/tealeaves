@@ -53,7 +53,11 @@ class LexiconClassifier:
 
 
 class TransformersClassifier:
-    def __init__(self, model_name: str, emotion_model: str | None, device: str = "auto", batch_size: int = 64):
+    """The XLM-T sentiment model through a transformers pipeline. Texts are scored shortest first, so each batch
+    pads to similar lengths (#88); half=True loads the model in half precision on the GPU (ignored on the CPU)."""
+
+    def __init__(self, model_name: str, emotion_model: str | None, device: str = "auto", batch_size: int = 64,
+                 half: bool = False):
         import torch
         from transformers import pipeline
 
@@ -64,19 +68,24 @@ class TransformersClassifier:
         self.name = model_name
         self.version = "1"
         self.batch_size = batch_size
+        self.half = bool(half and dev >= 0)
+        extra = {"torch_dtype": torch.float16} if self.half else {}
         self.pipe = pipeline("text-classification", model=model_name, tokenizer=model_name, device=dev,
-                             top_k=None, truncation=True, max_length=256)
+                             top_k=None, truncation=True, max_length=256, **extra)
         self.emo = None
         if emotion_model:
             self.emo = pipeline("text-classification", model=emotion_model, device=dev, top_k=1,
-                                truncation=True, max_length=256)
-        log.info("classifier %s loaded on %s", model_name, "cuda" if dev >= 0 else "cpu")
+                                truncation=True, max_length=256, **extra)
+        log.info("classifier %s loaded on %s%s", model_name, "cuda" if dev >= 0 else "cpu",
+                 " in half precision" if self.half else "")
 
     def score(self, texts: list[str]) -> list[dict]:
-        res = self.pipe(texts, batch_size=self.batch_size)
-        emos = self.emo(texts, batch_size=self.batch_size) if self.emo else [None] * len(texts)
-        out = []
-        for t, r, e in zip(texts, res, emos):
+        order = sorted(range(len(texts)), key=lambda i: len(texts[i]))
+        ordered = [texts[i] for i in order]
+        res = self.pipe(ordered, batch_size=self.batch_size)
+        emos = self.emo(ordered, batch_size=self.batch_size) if self.emo else [None] * len(texts)
+        out: list[dict] = [{}] * len(texts)
+        for i, t, r, e in zip(order, ordered, res, emos):
             probs = {d["label"].lower(): d["score"] for d in r}
             pos = probs.get("positive", probs.get("label_2", 0.0))
             neg = probs.get("negative", probs.get("label_0", 0.0))
@@ -86,8 +95,8 @@ class TransformersClassifier:
             if e:
                 e0 = e[0] if isinstance(e, list) else e
                 emotion = e0["label"].lower()
-            out.append({"sentiment": float(pos - neg), "sentiment_label": label, "emotion": emotion,
-                        "language": detect_language(t)})
+            out[i] = {"sentiment": float(pos - neg), "sentiment_label": label, "emotion": emotion,
+                      "language": detect_language(t)}
         return out
 
 
@@ -103,7 +112,8 @@ def get_classifier(c):
         try:
             _cached = TransformersClassifier(
                 c.get("analysis.classifier.sentiment_model"), c.get("analysis.classifier.emotion_model"),
-                str(c.get("analysis.classifier.device") or "auto"), int(c.get("analysis.classifier.batch_size") or 64))
+                str(c.get("analysis.classifier.device") or "auto"), int(c.get("analysis.classifier.batch_size") or 64),
+                bool(c.get("analysis.classifier.half_precision")))
             return _cached
         except ImportError:
             log.warning("transformers/torch not installed in this image; falling back to the lexicon classifier")
