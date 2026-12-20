@@ -10,7 +10,7 @@ else that has left this server.</p>
 <p class="state">{% if not mcp_on %}<span class="bad">Off: mcp.enabled is false in config.yaml.</span>{% elif mcp_down %}<span class="bad">Not answering.</span>{% elif last_call %}Last call {{ last_call }}.{% else %}No calls yet.{% endif %}</p></div>
 {% if mcp_down %}<div class="asknew" role="alert"><p><b>The MCP server isn't answering.</b> Connected apps can't reach tealeaves until it is back.
 {% if mcp_beat %}Last answer: {{ mcp_beat }}.{% else %}It hasn't answered since it was last started.{% endif %}</p>
-<a class="button-link" href="/integrations">Check again now</a></div>{% endif %}
+<a class="button-link" href="/integrations">Reload to check again</a></div>{% endif %}
 <p class="key">Through the MCP server on your network. Claude Code can list people, read profiles, open loops and
 metrics, always as stand-ins such as Person_001. Real names never leave this server, whatever the token.</p>
 

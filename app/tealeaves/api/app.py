@@ -1386,7 +1386,8 @@ def privacy(request: Request, text: str = ""):
     kept_rows = [{"id": k[0], "name": k[1], "forgotten": k[2].astimezone(tz) if k[2] else None} for k in kept]
     return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
                   sample=sample, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
-                  mode=c.get("analysis.claude.require_preview") or "per_job_type", budget=budget)
+                  mode=c.get("analysis.claude.require_preview") or "per_job_type", budget=budget,
+                  claude_on=cfg.claude_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names")
 
 
 @app.get("/privacy/sent", response_class=HTMLResponse)
