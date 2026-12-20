@@ -237,8 +237,8 @@ def test_people_shows_the_spread_and_circles(conn):
     assert "your closest 5 got <b>" in html and "your closest 15 got" not in html  # 7 people: 15 is everyone
     assert "Group chats took" in html
     assert "Dunbar 2020" in html and "a reference, not a target" in html
-    assert "haven&#39;t been checked against your closeness ratings" in html or \
-        "haven't been checked against your closeness ratings" in html
+    assert "Once 10 people have a closeness rating, this shows how closely each person&#39;s share matches it" in html \
+        or "Once 10 people have a closeness rating, this shows how closely each person's share matches it" in html
     assert "<th class=\"circle\">Circle</th>" in html
     rows = c.get("/people?sort=circle").text
     order = [rows.index(f">Person {i}<") for i in range(7)]
@@ -296,3 +296,29 @@ def test_the_dashboards_show_the_shares():
     assert any("tealeaves_top5_share" in e for e in exprs) and any("tealeaves_top15_share" in e for e in exprs)
     exprs = [t["expr"] for p in person["panels"] for t in p.get("targets", []) if "expr" in t]
     assert any('tealeaves_share_of_my_words{person="$person"' in e for e in exprs)
+
+
+@needs_db
+def test_the_spread_is_checked_against_closeness_once_ten_are_rated(conn):
+    """#198: each person's share of your words against your latest closeness rating, from 10 rated people."""
+    from tealeaves import ratings
+    from tealeaves.agreement import spearman
+    from tealeaves.api import figures
+    today = date(2026, 12, 20)
+    ids = _seed_rollups(conn, {f"P{i}": 10 * (i + 1) for i in range(11)}, 700, today)
+    unshared = conn.execute("INSERT INTO persons (display_name) VALUES ('No words') RETURNING id").fetchone()[0]
+    ratings.save_closeness(conn, unshared, 7)  # rated, but no share: left out
+    for i in range(9):
+        ratings.save_closeness(conn, ids[f"P{i}"], 1 + i % 7)
+    sp = figures.spread(conn, today)
+    assert sp["agreement"] is None and sp["rated"] == 9
+    ratings.save_closeness(conn, ids["P9"], 7)
+    ratings.save_closeness(conn, ids["P0"], 6)  # the latest rating counts
+    sp = figures.spread(conn, today)
+    assert sp["rated"] == 10
+    latest = [6] + [1 + i % 7 for i in range(1, 9)] + [7]
+    assert sp["agreement"] == pytest.approx(spearman([float(10 * (i + 1)) for i in range(10)], [float(v) for v in latest]))
+    conn.commit()
+    html = _client().get("/people").text
+    assert "Across the 10 people you&#39;ve rated" in html or "Across the 10 people you've rated" in html
+    assert f"<b>{sp['agreement']:.2f}</b>" in html
