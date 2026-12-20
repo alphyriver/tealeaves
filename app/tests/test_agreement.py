@@ -177,7 +177,8 @@ def test_bakeoff_scores_both_models_against_your_labels(conn, monkeypatch, capsy
         def __init__(self, c, conn=None):
             pass
 
-        def chat(self, model, messages):
+        def chat(self, model, messages, schema=None):
+            assert schema is not None and "summary" in schema["properties"]  # as the summary job sends it
             calls.append(model)
             # the second model counts your follow-up questions in your order, the first in reverse
             first = messages[1]["content"]
@@ -229,7 +230,7 @@ def test_bakeoff_with_a_tie_skips_empty_conversations_and_counts_shortened_ones(
         def __init__(self, c, conn=None):
             pass
 
-        def chat(self, model, messages):
+        def chat(self, model, messages, schema=None):
             assert "<photo>" not in messages[1]["content"] or "line" in messages[1]["content"]
             return next(answers), {}
 

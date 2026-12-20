@@ -249,7 +249,7 @@ def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkey
         def __init__(self, c, conn=None):
             pass
 
-        def chat(self, model, messages):
+        def chat(self, model, messages, schema=None):
             seen.append((model, messages))
             if model == "model-b" and len(seen) == 2:
                 return "not json at all", {}
@@ -280,7 +280,7 @@ def test_model_bakeoff_with_nothing_valid_says_so(conn, secrets, monkeypatch):
         def __init__(self, c, conn=None):
             pass
 
-        def chat(self, model, messages):
+        def chat(self, model, messages, schema=None):
             return "nope", {}
 
     monkeypatch.setattr(tealeaves.llm, "LLM", Broken)

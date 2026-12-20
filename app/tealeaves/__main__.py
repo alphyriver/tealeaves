@@ -172,7 +172,8 @@ def cmd_model_bakeoff(a):
                 sides[side]["calls"] += 1
                 try:
                     text, _ = llm.chat(sides[side]["label"], [{"role": "system", "content": system},
-                                                              {"role": "user", "content": user}])
+                                                              {"role": "user", "content": user}],
+                                       schema=llm_jobs.SCHEMAS["session_summary"])
                     res = json.loads(_strip_fences(text))
                     if not isinstance(res, dict) or not checks.summary_text(res):
                         raise ValueError("not a summary")
