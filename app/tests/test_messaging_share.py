@@ -137,7 +137,7 @@ def test_rebuild_writes_the_shares(conn):
     assert _rollup(conn, "self", "group_share", me) == pytest.approx(10 / 20)
     assert _rollup(conn, "self", "top5_share", me, "quarter") is None  # quarter starts 1 Oct, not 1 Nov
     from tealeaves.analysis.stats import STATS_VERSION
-    assert STATS_VERSION == "3"
+    assert int(STATS_VERSION) >= 3  # 3 added the shares
 
 
 def _seed_rollups(conn, words: dict, mine: float, today: date):

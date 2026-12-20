@@ -56,7 +56,8 @@ FORMAL = {"please", "kindly", "regards", "thank", "would", "could", "appreciate"
 
 # Bump when a metric's definition changes, so runs before and after can be told apart (analysis_runs.versions).
 # 2: Chinese multi-character function words (我们, 但是, 没有...) are matched as one word.
-STATS_VERSION = "3"  # 3: share of your messaging per person and in your top 5, 15 and 50 (#91)
+# 3: share of your messaging per person and in your top 5, 15 and 50 (#91). 4: tie strength per person (#92).
+STATS_VERSION = "4"
 
 TOKENIZER = Tokenizer([w for vocab in FUNCTION_WORDS.values() for w in vocab] + sorted(INFORMAL | FORMAL))
 
@@ -117,6 +118,109 @@ class Acc:
 
 
 SHARE_TOPS = (5, 15, 50)
+
+# Tie strength (#92): the cues Gilbert and Karahalios 2009 found mattered most, standardised across everyone you
+# talk to one to one and averaged with equal weights (Dawes 1979). The score is descriptive: it ranks people, and
+# its agreement with your closeness ratings is shown beside it once enough people are rated.
+TIE_FEATURES = ("days_since_last", "days_known", "words_90d", "words_all", "disclosure_share", "started_by_me")
+TIE_WINDOW_DAYS = 90
+TIE_MIN_PEOPLE = 3        # fewer and a standardised score says nothing
+TIE_MIN_SUMMARIES = 3     # summarised conversations before the share with something personal counts
+TIE_MIN_SESSIONS = 4      # conversations before who starts them counts
+EPOCH = date(1970, 1, 1)  # period_start of the 'all' period
+
+
+def tie_features(sums: dict, spans: dict, disclosure: dict, tz) -> dict[int, dict]:
+    """The raw cues per person, from the summed counts (words per month and day, sessions and who started them),
+    each person's first and last one-to-one message, and {person: (summarised conversations, ones where either
+    of you shared something personal)}. Days are counted to the newest message in the archive, not to today, so
+    the same messages give the same score whenever the rollups are rebuilt."""
+    if not spans:
+        return {}
+    as_of = max(last for _first, last in spans.values())
+    cutoff = as_of.astimezone(tz).date() - timedelta(days=TIE_WINDOW_DAYS)
+    acc: dict[int, dict[str, float]] = defaultdict(lambda: defaultdict(float))
+    for (scope, pid, per, start, metric), v in sums.items():
+        if scope != "person" or pid not in spans:
+            continue
+        if per == "month" and metric in ("words.sent", "words.received"):
+            acc[pid]["words_all"] += v
+        elif per == "day" and start > cutoff and metric in ("words.sent", "words.received"):
+            acc[pid]["words_90d"] += v
+        elif per == "month" and metric in ("sessions", "sessions_started_by_me"):
+            acc[pid][metric] += v
+    out = {}
+    for pid, (first, last) in spans.items():
+        a = acc[pid]
+        f = {"days_since_last": (as_of - last).total_seconds() / 86400,
+             "days_known": (last - first).total_seconds() / 86400,
+             "words_90d": a["words_90d"], "words_all": a["words_all"]}
+        summarised, personal = disclosure.get(pid, (0, 0))
+        if summarised >= TIE_MIN_SUMMARIES:
+            f["disclosure_share"] = personal / summarised
+        if a["sessions"] >= TIE_MIN_SESSIONS:
+            f["started_by_me"] = a["sessions_started_by_me"] / a["sessions"]
+        out[pid] = f
+    return out
+
+
+def _tie_scale(feature: str, v: float) -> float:
+    """Each cue on the scale it is standardised on: counts and days on a log scale, since a few people take most
+    of the words; recency turned round, so more recent is higher; who starts as how even it is (1 when you take
+    turns, 0 when one side always starts)."""
+    if feature == "days_since_last":
+        return -math.log1p(max(v, 0.0))
+    if feature in ("days_known", "words_90d", "words_all"):
+        return math.log1p(max(v, 0.0))
+    if feature == "started_by_me":
+        return 1 - 2 * abs(v - 0.5)
+    return v
+
+
+def tie_scores(features: dict[int, dict]) -> dict[int, float]:
+    """Each person's tie strength: the mean of their standardised cues (z-scores across everyone). A cue someone
+    lacks (no summaries yet, too few conversations) is left out of their mean, not counted as average. A cue
+    everyone shares the same value of says nothing and is left out for all."""
+    if len(features) < TIE_MIN_PEOPLE:
+        return {}
+    z: dict[int, list[float]] = defaultdict(list)
+    for feat in TIE_FEATURES:
+        vals = {pid: _tie_scale(feat, f[feat]) for pid, f in features.items() if feat in f}
+        if len(vals) < 2:
+            continue
+        mean = statistics.fmean(vals.values())
+        sd = statistics.pstdev(vals.values())
+        if sd == 0:
+            continue
+        for pid, v in vals.items():
+            z[pid].append((v - mean) / sd)
+    return {pid: statistics.fmean(zs) for pid, zs in z.items() if zs}
+
+
+def tie_rollups(conn, sums: dict, tz) -> list[tuple]:
+    """Tie strength and its cues per person, period 'all' (#92), for the people you talk to one to one."""
+    spans = {pid: (first, last) for pid, first, last in conn.execute(
+        """SELECT ch.counterpart_person_id, min(m.sent_at), max(m.sent_at)
+           FROM chats ch JOIN messages m ON m.chat_id = ch.id JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE ch.kind = 'direct' AND ch.skipped_reason IS NULL AND NOT ch.excluded
+             AND NOT p.excluded AND p.forgotten_at IS NULL AND coalesce(m.media_type, '') <> 'service'
+           GROUP BY ch.counterpart_person_id""").fetchall()}
+    disclosure = {pid: (n, personal) for pid, n, personal in conn.execute(
+        """SELECT ch.counterpart_person_id, count(*),
+                  count(*) FILTER (WHERE coalesce((f.payload->'counts'->>'self_disclosure_me')::int, 0)
+                                       + coalesce((f.payload->'counts'->>'self_disclosure_them')::int, 0) > 0)
+           FROM findings f JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
+           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND ch.kind = 'direct'
+             AND f.payload->'counts' IS NOT NULL
+           GROUP BY ch.counterpart_person_id""").fetchall()}
+    feats = tie_features(sums, spans, disclosure, tz)
+    scores = tie_scores(feats)
+    out = []
+    for pid, score in scores.items():
+        out.append(("person", pid, "all", EPOCH, "tie_strength", score))
+        for feat, v in feats[pid].items():
+            out.append(("person", pid, "all", EPOCH, f"tie_{feat}", v))
+    return out
 
 
 def share_rollups(sums: dict, me_pid: int) -> list[tuple]:
@@ -390,6 +494,7 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
             emit("self_by_person", pid, "all", base, "messages_sent", mb["msgs"])
 
     out_rows += _disclosure_rollups(conn, me_pid, tz)
+    out_rows += tie_rollups(conn, sums, tz)
 
     archived = _archive_rollups(conn, c) if run_id is not None else 0
     conn.execute("DELETE FROM metric_rollups WHERE scope IN ('person', 'all', 'self', 'self_by_person')")

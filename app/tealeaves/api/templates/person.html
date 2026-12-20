@@ -133,6 +133,25 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 <p class="key">The green circle is you, the brown one is {{ p.name }}. From apart (1) to almost one (7). It takes a few seconds and is asked again every 3 months.</p>
 {{ closeness_form(none) }}
 {% endif %}
+{% if p.tie %}{% set t = p.tie %}
+{% macro tie_body() -%}
+<p class="tie-rank">Tie strength from your messages: <b>{{ t.rank }} of {{ t.n }}</b> people you talk to one to one.</p>
+<table class="tie-cues">
+<thead><tr><th scope="col">What it weighs</th><th scope="col">{{ p.name }}</th><th scope="col">Middle of everyone</th></tr></thead>
+<tbody>{% for f in t.features %}<tr><th scope="row">{{ f.name }}</th><td>{{ f.shown }}</td><td>{{ f.middle_shown }}</td></tr>{% endfor %}</tbody>
+</table>
+<p class="key">Each cue is set against everyone you talk to one to one, and the cues count equally: more recent, longer known, more words, more personal conversations and more even turns at starting all rank higher. Days count to the newest message in your archive. Whether something personal was shared comes from the conversation summaries the local model wrote.{% if t.run %} From <a href="/runs/{{ t.run }}">run {{ t.run }}</a>.{% endif %}</p>
+{% if t.agreement is not none %}<p class="key">Across the {{ t.rated }} people you've rated, the score's rank agreement with your closeness ratings is <b>{{ '%.2f'|format(t.agreement) }}</b> (Spearman; 1 is the same order, 0 is no relation).</p>
+{% else %}<p class="key">Once {{ t.agreement_from }} people have a closeness rating, this shows how closely the score's order matches yours. {{ t.rated }} so far.</p>{% endif %}
+<p class="muted">This figure describes; it hasn't been checked against your labels yet.</p>
+{%- endmacro %}
+<div class="tie">
+{% if r.closeness and not r.closeness_due %}{{ tie_body() }}
+{% else %}<details class="folded"><summary>Show the tie strength from your messages</summary>
+{{ tie_body() }}</details>
+<p class="key">It stays folded until you've rated closeness, so its number doesn't shape yours.</p>{% endif %}
+</div>
+{% endif %}
 </div>
 
 <div class="tipi">

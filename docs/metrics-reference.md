@@ -22,6 +22,7 @@ Two rules follow from the research below and are already in the design: compare 
 | Hour-of-day and weekday profile | Computed on query | Descriptive | Exact | |
 | Gap since last contact | Days since last message | Recency is a tie-strength cue (Gilbert and Karahalios 2009) | Exact; moderate as a closeness proxy | IOS ratings |
 | Share of your messaging per person (built, #91) | Each person's share of the words and messages you sent one to one, per month and quarter (`share_of_my_words`, `share_of_my_messages`); for you, the share held by your top 5, 15 and 50 (`top5_share` ...) and the share of all your words that went to group chats (`group_share`), in `analysis/stats.py`. People shows the last 12 months as a curve with Dunbar's figures as a reference, and each person's circle (5, 15, 50, 150) | Dunbar 2020: personal networks form layers of about 5, 15, 50 and 150; the closest 5 get about 40% of social effort and the closest 15 about 60% | Moderate (many datasets; layer sizes vary by person) | Map each person's share to a layer and compare with your own closeness ratings |
+| Tie strength (built, #92) | Per person you talk to one to one, six cues: days since you last talked and since your first message (both counted to the newest message in the archive), words exchanged in the last 90 days and all time, the share of summarised conversations where either of you shared something personal (from the summary counts, at least 3), and how evenly you take turns starting (at least 4 conversations). Days and words on a log scale, each cue standardised across everyone, then averaged with equal weights; a missing cue is left out of that person's mean (`tie_strength` and `tie_*`, period `all`, in `analysis/stats.py`). The person page shows the rank among everyone and each cue against the median, beside your closeness rating and folded until you've rated it | Gilbert and Karahalios 2009: days since last communication (β −0.76) and since first (β 0.76) were the strongest predictors, then words exchanged; strong and weak sorted 87.2% of the time. Jones et al. 2013: interaction frequency alone told closest friends apart nearly as well as a full model (82% against 84%). Dawes 1979: equal weights on standardised predictors hold up close to fitted weights out of sample | Moderate (one platform per study, survey ground truth) | Rank agreement (Spearman) with your latest closeness rating, shown once 10 people are rated. Fitted weights wait for at least 15 rated people, with leave-one-out |
 
 ## Balance and responsiveness
 
@@ -65,11 +66,10 @@ All of these come from `prompts/person_labels.md` and `prompts/self_profile.md`:
 
 Session summaries, topics, open loops and interests are utilities, not psychological measures. Judge them by spot checks: read 20 summaries against the sessions and note the errors.
 
-## Planned: closeness and tie strength
+## Closeness (tie strength is built: see Activity and rhythm)
 
 | Measure | Research basis | Evidence | Ground truth |
 |---|---|---|---|
-| Tie strength | Gilbert and Karahalios 2009: 2,184 Facebook ties from 35 people sorted into strong and weak with 87.2% accuracy; recency, tie age, words exchanged and intimate words mattered most | Moderate (one platform, small sample) but a good feature list | IOS scale per person |
 | Hours to friendship | Hall 2019: about 40 to 60 hours for a casual friend, 80 to 100 to become a friend, over 200 for a close friend; relaxed time counts, work time much less | Moderate (two studies, self-reported hours) | Needs calls and in-person time, so phase 2 |
 | Closeness (ground truth, built in #54) | Inclusion of Other in the Self scale (Aron et al. 1992), asked on a person's page and again every 3 months (`ratings.py`). Gächter et al. 2015: correlates 0.41 to 0.82 with longer closeness measures and about 0.85 with a composite | Strong for a one-item measure | This *is* the instrument |
 
@@ -91,7 +91,9 @@ Tausczik and Pennebaker 2010 review what word categories reveal: pronoun use tra
 - Fast, E., Chen, B., & Bernstein, M. (2016). Empath: Understanding topic signals in large-scale text. *CHI 2016*. [arXiv](https://arxiv.org/abs/1602.06979v1)
 - Fisher, H., et al. (2025). Using natural language processing to track negative emotions in the daily lives of adolescents. Preprint. [Article](https://pmc.ncbi.nlm.nih.gov/articles/PMC12047991)
 - Gächter, S., Starmer, C., & Tufano, F. (2015). Measuring the closeness of relationships: A comprehensive evaluation of the "Inclusion of the Other in the Self" scale. *PLoS ONE, 10*(6), e0129478. [Article](https://pmc.ncbi.nlm.nih.gov/articles/PMC4466912/)
+- Dawes, R. M. (1979). The robust beauty of improper linear models in decision making. *American Psychologist, 34*(7), 571–582. [PDF](https://www.cmu.edu/dietrich/sds/docs/dawes/the-robust-beauty-of-improper-linear-models-in-decision-making.pdf)
 - Gilbert, E., & Karahalios, K. (2009). Predicting tie strength with social media. *CHI 2009*. [PDF](https://collablab.northwestern.edu/CollabolabDistro/nucmc/GilbertKarahalios-PredictingTieStrength-CHI09.pdf)
+- Jones, J. J., Settle, J. E., Bond, R. M., Fariss, C. J., Marlow, C., & Fowler, J. H. (2013). Inferring tie strength from online directed behavior. *PLOS ONE, 8*(1), e52168. [Article](https://pmc.ncbi.nlm.nih.gov/articles/PMC3534669)
 - Gosling, S. D., Rentfrow, P. J., & Swann, W. B. (2003). A very brief measure of the Big-Five personality domains. *Journal of Research in Personality, 37*(6), 504–528.
 - Hall, J. A. (2019). How many hours does it take to make a friend? *Journal of Social and Personal Relationships, 36*(4), 1278–1296. [Article](https://journals.sagepub.com/doi/10.1177/0265407518761225)
 - Huang, K., Yeomans, M., Brooks, A. W., Minson, J., & Gino, F. (2017). It doesn't hurt to ask: Question-asking increases liking. *Journal of Personality and Social Psychology, 113*(3), 430–452. [PDF](https://gwern.net/doc/psychology/novelty/2017-huang.pdf)
