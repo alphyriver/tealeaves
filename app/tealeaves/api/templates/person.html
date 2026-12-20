@@ -33,7 +33,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <section class="wide" id="together">
 <h2>The years together</h2>
 <p class="key">One column per {{ t.unit }}. Your messages rise above the line, {{ p.name }}'s hang below it, on a square-root scale so quiet {{ t.unit }}s still show.{% if p.events %} Marks along the top are life events: yours and {{ p.name }}'s.{% endif %} Click a {{ t.unit }} to add a life event there.</p>
-{% if p.events %}<div class="events">{% for e in p.events %}<span class="{{ 'flip' if e.flip }}" style="left:{{ e.left }}%" title="{{ e.at.strftime('%-d %B %Y') }}">{{ e.text }}</span>{% endfor %}</div>{% endif %}
+{% if p.events %}<div class="events" style="--rows-wide:{{ p.events|map(attribute='lane')|max + 1 }};--rows-mid:{{ p.events|map(attribute='lane_mid')|max + 1 }};--rows-narrow:{{ p.events|map(attribute='lane_narrow')|max + 1 }}">{% for e in p.events %}<span class="{{ 'flip' if e.flip }}" style="left:{{ e.left }}%;--row-wide:{{ e.lane }};--row-mid:{{ e.lane_mid }};--row-narrow:{{ e.lane_narrow }}" title="{{ e.at.strftime('%-d %B %Y') }}">{{ e.text }}</span>{% endfor %}</div>{% endif %}
 {{ fig.mirrored(t.cols, 'Messages per ' ~ t.unit ~ ' from ' ~ t.first.strftime('%B %Y') ~ ' to ' ~ t.last.strftime('%B %Y') ~ ', yours above the line and theirs below', 'pick', t.unit) }}
 <div class="axis" aria-hidden="true">{% for y in t.years %}<span style="left:{{ y.left }}%">{{ y.label }}</span>{% endfor %}</div>
 {% set added = request.query_params.get('added') %}{% set event_error = request.query_params.get('event_error') %}

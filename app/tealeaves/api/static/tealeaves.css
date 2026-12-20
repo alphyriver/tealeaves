@@ -156,9 +156,15 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .mirror.small span::before { background: var(--ink-soft); }
 .mirror.faint { opacity: 0.55; }
 .events, .axis { position: relative; }
-.events { height: 2.2rem; }
-.events span { position: absolute; bottom: 0; height: 1.9rem; border-left: 1px solid var(--ink); padding: 0 0 0.25rem 0.4rem;
+/* Life event labels: a label that would cover another goes a row up (the page sets the row for each screen
+   width), its mark running down to the strip. */
+.events { height: calc(0.3rem + var(--rows-wide, 1) * 1.9rem); }
+.events span { position: absolute; bottom: 0; height: calc(1.9rem + var(--row-wide, 0) * 1.9rem); border-left: 1px solid var(--ink); padding: 0 0 0.25rem 0.4rem;
   font: italic 0.9rem/1.2 var(--serif); white-space: nowrap; }
+@media (max-width: 1199px) {
+  .events { height: calc(0.3rem + var(--rows-mid, 1) * 1.9rem); }
+  .events span { height: calc(1.9rem + var(--row-mid, 0) * 1.9rem); }
+}
 .events span.flip { border-left: 0; border-right: 1px solid var(--ink); padding: 0 0.4rem 0.25rem 0; transform: translateX(-100%); }
 .axis { height: 1.4rem; font-size: 0.75rem; color: var(--ink-soft); }
 .axis span { position: absolute; top: 0.25rem; }
@@ -418,6 +424,8 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .server-table tbody th { font: 1rem var(--serif); }
 
 @media (max-width: 760px) {
+  .events { height: calc(0.3rem + var(--rows-narrow, 1) * 1.9rem); }
+  .events span { height: calc(1.9rem + var(--row-narrow, 0) * 1.9rem); }
   .settings .sections { flex: 1 1 100%; padding: 0; border: 0; }
   .settings:not(.index) .sections, .settings.index .section, .settings:not(.index) .lede { display: none; }
   .settings .sections ul { border-top: 1px solid var(--ink); }

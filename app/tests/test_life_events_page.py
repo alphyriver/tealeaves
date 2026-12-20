@@ -110,7 +110,7 @@ def test_add_from_a_person_strip_returns_there(conn):
                                        "person_id": str(ana), "back": f"/people/{ana}"}, follow_redirects=False)
     assert res.headers["location"].startswith(f"/people/{ana}?added=") and res.headers["location"].endswith("#together")
     page = client.get(res.headers["location"]).text
-    assert "Added “Moved away”." in page and re.search(r'<div class="events"><span[^>]*>Moved away</span>', page)
+    assert "Added “Moved away”." in page and re.search(r'<div class="events"[^>]*><span[^>]*>Moved away</span>', page)
 
     res = client.post("/events", data={"at": "", "text": "x", "back": f"/people/{ana}"}, follow_redirects=False)
     assert res.headers["location"].startswith(f"/people/{ana}?event_error=")

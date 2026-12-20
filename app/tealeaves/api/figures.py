@@ -136,7 +136,48 @@ def life_events(conn, pid: int, first: date, span_days: int) -> list[dict]:
         left = (at.date() - first).days / span_days * 100
         if 0 <= left <= 100:
             out.append({"left": round(left, 1), "text": text, "at": at, "flip": left > 70})
+    for key, strip_px in EVENT_STRIPS:
+        for e, lane in zip(out, event_lanes(out, strip_px)):
+            e[key] = lane
     return out
+
+
+# Widths used to keep life event labels apart on the years strip: the narrowest the strip gets at each of the
+# stylesheet's screen widths (1200px and up, 761px and up with the contents beside it, a phone), and a generous
+# width per character of the italic label.
+EVENT_STRIPS = (("lane", 860), ("lane_mid", 460), ("lane_narrow", 330))
+EVENT_CHAR_PX = 7.5
+EVENT_PAD_PX = 12
+
+
+def event_lanes(events: list[dict], strip_px: float) -> list[int]:
+    """A row for each label on the years strip. Row 0 sits on the strip; a label that would cover another label, or
+    a higher label's mark, goes a row up, its own mark running down past the rows below. Where it can, a label also
+    takes a row whose mark passes no lower label; when no row allows that, its mark crosses the lower label."""
+    placed: list[tuple[float, float, float, int]] = []  # (text from, text to, mark, row), in pixels
+    lanes = []
+    for e in events:
+        x = e["left"] / 100 * strip_px
+        w = len(e["text"]) * EVENT_CHAR_PX + EVENT_PAD_PX
+        a, b = (x - w, x) if e.get("flip") else (x, x + w)
+
+        def fits(lane: int, strict: bool) -> bool:
+            for pa, pb, px, row in placed:
+                if row == lane and a < pb and pa < b:          # two labels in one row
+                    return False
+                if row > lane and a <= px <= b:                # a higher label's mark through this one
+                    return False
+                if strict and row < lane and pa <= x <= pb:    # this mark through a lower label
+                    return False
+            return True
+
+        rows = range(len(placed) + 1)
+        lane = next((r for r in rows if fits(r, True)), None)
+        if lane is None:
+            lane = next(r for r in rows if fits(r, False))
+        placed.append((a, b, x, lane))
+        lanes.append(lane)
+    return lanes
 
 
 def clock(conn, pid: int, tz: ZoneInfo, limit: int = 1400) -> dict | None:
