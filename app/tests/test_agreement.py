@@ -181,8 +181,9 @@ def test_bakeoff_scores_both_models_against_your_labels(conn, monkeypatch, capsy
         def unload_models(self):
             calls.append("unload")
 
-        def chat(self, model, messages, schema=None):
+        def chat(self, model, messages, schema=None, max_tokens=None):
             assert schema is not None and "summary" in schema["properties"]  # as the summary job sends it
+            assert max_tokens == 1024  # capped at the summary's answer room (#200)
             calls.append(model)
             # the second model counts your follow-up questions in your order, the first in reverse
             first = messages[1]["content"]
@@ -241,7 +242,7 @@ def test_bakeoff_with_a_tie_skips_empty_conversations_and_counts_shortened_ones(
         def unload_models(self):
             pass
 
-        def chat(self, model, messages, schema=None):
+        def chat(self, model, messages, schema=None, max_tokens=None):
             assert "<photo>" not in messages[1]["content"] or "line" in messages[1]["content"]
             return next(answers), {}
 

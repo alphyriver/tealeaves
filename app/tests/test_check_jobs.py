@@ -602,7 +602,7 @@ def test_bakeoff_starts_claudes_labels_says_they_are_unfinished_and_hands_over_t
         def unload_models(self):
             pass
 
-        def chat(self, model, messages, schema=None):
+        def chat(self, model, messages, schema=None, max_tokens=None):
             return json.dumps({"summary": "they talked", "mood": "warm", "counts": {"follow_up_questions_me": 1}}), {}
 
     monkeypatch.setattr(tealeaves.llm, "LLM", TwoModels)

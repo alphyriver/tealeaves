@@ -252,7 +252,7 @@ def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkey
         def unload_models(self):
             pass
 
-        def chat(self, model, messages, schema=None):
+        def chat(self, model, messages, schema=None, max_tokens=None):
             seen.append((model, messages))
             if model == "model-b" and len(seen) == 4:  # model-b's first conversation, after model-a's three
                 return "not json at all", {}
@@ -287,7 +287,7 @@ def test_model_bakeoff_with_nothing_valid_says_so(conn, secrets, monkeypatch):
         def unload_models(self):
             pass
 
-        def chat(self, model, messages, schema=None):
+        def chat(self, model, messages, schema=None, max_tokens=None):
             return "nope", {}
 
     monkeypatch.setattr(tealeaves.llm, "LLM", Broken)
@@ -317,7 +317,8 @@ def test_slots_check_compares_one_at_a_time_with_several_at_once(conn, secrets, 
         def __init__(self, c, conn=None):
             self.drift = False
 
-        def chat(self, model, messages, temperature=None, schema=None):
+        def chat(self, model, messages, temperature=None, schema=None, max_tokens=None):
+            assert max_tokens == 1024  # capped at the summary's answer room (#200)
             calls.append((model, temperature, schema is not None))
             n = len(calls)
             return ('{"summary": "same"}' if not (Steady.drift and n == 5) else '{"summary": "other"}'), {}
