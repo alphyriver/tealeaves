@@ -113,10 +113,14 @@ class LLM:
                 sizes = []
                 for m in (models or {}).get("data", []) if isinstance(models, dict) else []:
                     preset = (m.get("status") or {}).get("preset") if isinstance(m.get("status"), dict) else None
+                    keys = {}
                     for line in preset.splitlines() if isinstance(preset, str) else []:
                         k, _, v = line.partition("=")
-                        if k.strip() == "ctx-size" and v.strip().isdigit():
-                            sizes.append(int(v.strip()))
+                        if v.strip().isdigit():
+                            keys[k.strip()] = int(v.strip())
+                    if keys.get("ctx-size"):
+                        # the KV cache is split between parallel slots (#90)
+                        sizes.append(keys["ctx-size"] // max(1, keys.get("parallel") or keys.get("np") or 1))
                     if isinstance(m.get("context_length"), int):
                         sizes.append(m["context_length"])
                 found = min(sizes) if sizes else None

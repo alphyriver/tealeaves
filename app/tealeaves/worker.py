@@ -139,8 +139,18 @@ def run_job(conn, c, llm, job_id, job_type, scope, run_id=None):
     raise ValueError(f"unknown job type {job_type}")
 
 
-def loop(queue: str, stop: threading.Event, once: bool = False) -> int:
-    """Run jobs from one queue. With once=True, return when the queue is empty (for tests and backfills)."""
+def model_slots(c) -> int:
+    """Model jobs to run at once (#90): analysis.model_slots, 1 to 4."""
+    try:
+        return min(4, max(1, int(c.get("analysis.model_slots") or 1)))
+    except (TypeError, ValueError):
+        return 1
+
+
+def loop(queue: str, stop: threading.Event, once: bool = False, models_only: bool = False) -> int:
+    """Run jobs from one queue. With once=True, return when the queue is empty (for tests and backfills).
+    models_only: an extra model slot (#90), which leaves the GPU's other jobs (mood scoring, embeddings) to the
+    first, so the GPU never loads two of those at once."""
     ran = 0
     conn = db.connect()
     budget_checked = 0.0
@@ -154,6 +164,8 @@ def loop(queue: str, stop: threading.Event, once: bool = False) -> int:
             conn.commit()
         # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
         leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
+        if models_only:
+            leave = tuple(set(leave) | (jobs.GPU_TYPES - jobs.CHAT_TYPES))
         conn.commit()
         row = jobs.claim(conn, queue, leave)
         if not row:
@@ -226,6 +238,12 @@ def main(once: bool = False) -> None:
             lock.close()
         return
     threads = [threading.Thread(target=loop, args=(q, stop), daemon=True, name=f"worker-{q}") for q in ("cpu", "gpu")]
+    with db.tx() as conn:
+        slots = model_slots(cfg.Config.load(conn))
+    threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,
+                                 name=f"worker-gpu-{n}") for n in range(2, slots + 1)]
+    if slots > 1:
+        log.info("%s model jobs at once (analysis.model_slots)", slots)
     for t in threads:
         t.start()
     try:

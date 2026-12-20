@@ -47,6 +47,7 @@ DEFAULTS: dict[str, Any] = {
         "context_tokens": None,      # the model's context per request when the server doesn't report it; None = 16,384
         "rollup_history_runs": 20,   # rollups runs kept in metric_rollups_history (pinned runs always kept); 0 = off
         "llm_hours": None,           # e.g. "01:00-07:00": model jobs wait outside these hours; None = any time
+        "model_slots": 1,  # model jobs the worker runs at once (#90); match llama-server's --parallel
         "summary_min_messages": 1,  # conversations shorter than this get no summary (#89); 1 summarises all
         "own_model_reads": "names",  # names or stand_ins: what your own model reads (anything sent out: stand-ins)
         "embeddings": True,

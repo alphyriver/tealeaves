@@ -12,6 +12,7 @@
   model-bakeoff             summarise the same conversations with two local models, for the Checks page
   sentiment-check           compare the mood model at full and half precision before turning half on
   rescore                   score every message's mood again, then count again
+  slots-check               compare summaries made one at a time and several at once, before adding model slots
   pin RUN [--note N] [--off]  pin an analysis run as a baseline (Status and /runs do the same), or unpin it
   regression --baseline RUN --candidate RUN
                             compare analysis runs with a pinned baseline; exits 1 when a tolerance is broken
@@ -305,6 +306,84 @@ def cmd_rescore(a):
           "counting run against your pinned one with `tealeaves regression`.")
 
 
+def _gpu_memory() -> str | None:
+    """Memory in use on each GPU, from nvidia-smi, or None where there is none."""
+    import subprocess
+    try:
+        out = subprocess.run(["nvidia-smi", "--query-gpu=memory.used,memory.total", "--format=csv,noheader"],
+                             capture_output=True, text=True, timeout=10)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return out.stdout.strip().replace("\n", "; ") or None if out.returncode == 0 else None
+
+
+def cmd_slots_check(a):
+    """#90: summarise the same conversations one at a time and then several at once, at temperature 0, and say
+    whether the answers are identical and how much faster several at once are. Nothing is stored."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    from . import config as cfg
+    from . import db
+    from .analysis import budget as tb
+    from .analysis import llm_jobs
+    from .analysis.sessions import session_messages
+    from .llm import LLM
+    from .worker import model_slots
+
+    with db.connect() as conn:
+        c = cfg.Config.load(conn)
+        llm = LLM(c, None)
+        try:
+            ctx = llm_jobs.Ctx(conn, c, llm, job_id=0)
+        except llm_jobs.NoOwner as e:
+            sys.exit(f"slots-check: {e}")
+        slots = a.slots or max(2, model_slots(c))
+        _version, template = llm_jobs.load_prompt("session_summary")
+        system = llm_jobs.fill(template, owner=ctx.me_name)
+        bud = ctx.budget("session_summary", system)
+        rows = conn.execute(
+            """SELECT s.id, s.started_at FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+               JOIN persons p ON p.id = ch.counterpart_person_id
+               WHERE ch.kind = 'direct' AND ch.skipped_reason IS NULL AND NOT ch.excluded AND NOT p.excluded
+                 AND p.forgotten_at IS NULL AND s.message_count >= 6
+               ORDER BY random() LIMIT %s""", (a.n,)).fetchall()
+        prompts = []
+        for sid, started in rows:
+            rs = session_messages(conn, sid, 200)
+            if any(r[4] for r in rs):
+                _sent, user = tb.keep_ends(rs, lambda x, started=started: llm_jobs.transcript(ctx, x, started), bud)
+                prompts.append([{"role": "system", "content": system},
+                                {"role": "user", "content": tb.shorten(user, bud)}])
+    if not prompts:
+        sys.exit("slots-check: no conversation of six messages or more to summarise yet")
+    schema = llm_jobs.SCHEMAS["session_summary"]
+
+    def ask(msgs):
+        return llm.chat(llm.local_alias, msgs, temperature=0, schema=schema)[0]
+
+    before = _gpu_memory()
+    t0 = time.time()
+    one = [ask(m) for m in prompts]
+    serial = time.time() - t0
+    t0 = time.time()
+    with ThreadPoolExecutor(max_workers=slots) as pool:
+        many = list(pool.map(ask, prompts))
+    parallel = time.time() - t0
+    after = _gpu_memory()
+    same = sum(x == y for x, y in zip(one, many))
+    print(f"{len(prompts)} conversations, summarised at temperature 0 by {llm.local_alias}.")
+    print(f"Answers identical one at a time and {slots} at once: {same} of {len(prompts)}.")
+    print(f"Time: {serial:.1f} s one at a time, {parallel:.1f} s {slots} at once "
+          f"({serial / parallel if parallel else 0:.2f} times as fast).")
+    if before or after:
+        print(f"GPU memory in use (used, total): before {before}; after {after}.")
+    if same == len(prompts):
+        print(f"{slots} at once keeps the answers: set analysis.model_slots: {slots} with llama-server --parallel {slots}.")
+    else:
+        print("Some answers changed: keep analysis.model_slots at 1.")
+        sys.exit(1)
+
+
 def cmd_pin(a):
     from . import db, runs
 
@@ -382,6 +461,10 @@ def main(argv=None):
     s.add_argument("-n", type=int, default=2000, help="messages to score (default 2000)")
     s.set_defaults(fn=cmd_sentiment_check)
     sub.add_parser("rescore", help="score every message's mood again (#88)").set_defaults(fn=cmd_rescore)
+    s = sub.add_parser("slots-check", help="compare summaries made one at a time and several at once (#90)")
+    s.add_argument("-n", type=int, default=20, help="conversations to summarise (default 20)")
+    s.add_argument("--slots", type=int, default=0, help="requests at once (default: analysis.model_slots, at least 2)")
+    s.set_defaults(fn=cmd_slots_check)
     s = sub.add_parser("pin", help="pin an analysis run as a baseline, or unpin it")
     s.add_argument("run", type=int)
     s.add_argument("--note", help="why it is pinned (replaces the run's note)")

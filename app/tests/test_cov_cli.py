@@ -296,3 +296,57 @@ def test_python_dash_m_runs_main(tmp_path, monkeypatch, capsys):
     monkeypatch.delitem(sys.modules, "tealeaves.__main__", raising=False)  # run it fresh, as python -m does
     runpy.run_module("tealeaves", run_name="__main__")
     assert _last_json(capsys.readouterr().out)["chats"] == 18
+
+
+def test_slots_check_compares_one_at_a_time_with_several_at_once(conn, secrets, monkeypatch, capsys):
+    import tealeaves.__main__ as cli
+    import tealeaves.llm
+    _seed_sessions(conn, n_sessions=3)
+    calls = []
+
+    class Steady:
+        local_alias = "local-reader"
+
+        def __init__(self, c, conn=None):
+            self.drift = False
+
+        def chat(self, model, messages, temperature=None, schema=None):
+            calls.append((model, temperature, schema is not None))
+            n = len(calls)
+            return ('{"summary": "same"}' if not (Steady.drift and n == 5) else '{"summary": "other"}'), {}
+
+    Steady.drift = False
+    monkeypatch.setattr(tealeaves.llm, "LLM", Steady)
+    monkeypatch.setattr(cli, "_gpu_memory", lambda: "1000 MiB, 16000 MiB")
+    _run("slots-check", "-n", "5")
+    out = capsys.readouterr().out
+    assert "3 conversations, summarised at temperature 0 by local-reader." in out  # the short one is left out
+    assert "Answers identical one at a time and 2 at once: 3 of 3." in out
+    assert "GPU memory in use (used, total): before 1000 MiB, 16000 MiB" in out
+    assert "set analysis.model_slots: 2 with llama-server --parallel 2." in out
+    assert calls[0] == ("local-reader", 0, True)
+    Steady.drift = True
+    calls.clear()
+    with pytest.raises(SystemExit) as e:
+        _run("slots-check", "--slots", "3")
+    assert e.value.code == 1 and "Some answers changed: keep analysis.model_slots at 1." in capsys.readouterr().out
+
+
+def test_slots_check_needs_conversations_and_reads_no_gpu_quietly(conn, secrets, monkeypatch):
+    import subprocess
+    import tealeaves.__main__ as cli
+    from tealeaves import config as cfg
+    me = conn.execute("INSERT INTO persons (display_name) VALUES ('Me') RETURNING id").fetchone()[0]
+    cfg.set_state(conn, "me_person_id", me)
+    conn.commit()
+    with pytest.raises(SystemExit, match="no conversation of six messages or more"):
+        _run("slots-check")
+
+    def missing(*a, **kw):
+        raise FileNotFoundError("nvidia-smi")
+    monkeypatch.setattr(subprocess, "run", missing)
+    assert cli._gpu_memory() is None
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: type("R", (), {"returncode": 0, "stdout": "1 MiB, 2 MiB\n3 MiB, 4 MiB\n"})())
+    assert cli._gpu_memory() == "1 MiB, 2 MiB; 3 MiB, 4 MiB"
+    monkeypatch.setattr(subprocess, "run", lambda *a, **kw: type("R", (), {"returncode": 9, "stdout": ""})())
+    assert cli._gpu_memory() is None

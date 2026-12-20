@@ -158,6 +158,18 @@ every person's mean score within 0.01, with messages per second for each. If it 
 `tealeaves rescore` to score every message again and count again. Messages are always
 scored shortest first, so each batch pads less.
 
+## Two model jobs at once
+
+Run the reader on llama-server with `--parallel 2` (continuous batching is on by default), which splits the
+context between the two slots, so give it twice the `--ctx-size` to keep each request's window. Then:
+```bash
+docker compose exec worker python -m tealeaves slots-check -n 20
+```
+It summarises the same 20 conversations one at a time and two at once at temperature 0, stores nothing, and
+says whether the answers are identical, how much faster two at once are, and the GPU memory in use. If they
+are identical, set `analysis.model_slots: 2` in `config.yaml` and `docker compose restart worker`. For the
+bundled Ollama, also set `OLLAMA_NUM_PARALLEL=2`.
+
 ## Choose the local model (decision 4)
 
 ```bash

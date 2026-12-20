@@ -44,6 +44,7 @@ def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
 
 # Jobs that run a language model. Outside analysis.llm_hours they wait; classification still runs.
 MODEL_TYPES = GPU_TYPES - {"classify"}
+CHAT_TYPES = MODEL_TYPES - {"embed_sessions"}  # chat calls to the reader model; extra model slots take only these
 
 
 def claim(conn, queue: str, leave: tuple[str, ...] = ()):

@@ -68,6 +68,11 @@ def test_context_from_the_model_list_then_the_setting(monkeypatch, tmp_path):
     llm = _llm(monkeypatch, tmp_path, routes={"/props": {"n_ctx": "lots"}, "/v1/models": models})
     assert llm.context_tokens() == 24576  # the smallest any model reports
     assert _llm(monkeypatch, tmp_path, routes={"/v1/models": {"data": []}}, context_tokens=8192).context_tokens() == 8192
+    # two parallel slots share the KV cache, so each request gets half (#90)
+    split = {"data": [{"id": "a", "status": {"preset": "ctx-size = 131072\nparallel = 2"}}]}
+    assert _llm(monkeypatch, tmp_path, routes={"/v1/models": split}).context_tokens() == 65536
+    split = {"data": [{"id": "a", "status": {"preset": "ctx-size = 65536\nnp = 4"}}]}
+    assert _llm(monkeypatch, tmp_path, routes={"/v1/models": split}).context_tokens() == 16384
     assert _llm(monkeypatch, tmp_path).context_tokens() == 16384
     assert _llm(monkeypatch, tmp_path, routes={"/v1/models": ["odd"]}).context_tokens() == 16384
     ollama = _llm(monkeypatch, tmp_path, server="ollama", url="http://ollama:11434", context_tokens=4096)

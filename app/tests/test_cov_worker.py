@@ -414,3 +414,50 @@ def test_run_job_sends_classify_to_the_gpu_handler(conn, monkeypatch):
     _seed(conn, sessions=1)
     res = worker.run_job(conn, _cfg(analysis__classifier={"backend": "lexicon"}), None, None, "classify", {})
     assert res == {"scored": 4}
+
+
+# ---------------------------------------------------------------- model slots (#90)
+
+def test_model_slots_reads_the_setting_within_bounds():
+    from tealeaves import worker
+    assert worker.model_slots(_cfg()) == 1
+    assert worker.model_slots(_cfg(analysis={"model_slots": 2})) == 2
+    assert worker.model_slots(_cfg(analysis={"model_slots": 9})) == 4
+    assert worker.model_slots(_cfg(analysis={"model_slots": "x"})) == 1
+
+
+def test_an_extra_model_slot_takes_chat_jobs_only(conn, fake_llm):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import jobs, worker
+    chat_id, _ = _seed(conn, sessions=1)
+    jobs.enqueue(conn, "classify", {})
+    jobs.enqueue(conn, "embed_sessions", {})
+    jid = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    conn.commit()
+    worker.loop("gpu", threading.Event(), once=True, models_only=True)
+    conn.commit()
+    assert _job(conn, jid)[0] == "done"
+    assert {"classify", "embed_sessions"} <= set(_types(conn))  # left for the first slot
+
+
+def test_main_adds_a_model_slot_per_setting(conn, monkeypatch):
+    from tealeaves import db, jobs, worker
+    started = []
+
+    def fake_loop(queue, stop, once=False, models_only=False):
+        started.append((queue, models_only))
+        stop.wait(10)
+        return 0
+
+    def interrupt(seconds):
+        raise KeyboardInterrupt
+    _set(conn, analysis__model_slots=3)
+    monkeypatch.setattr(db, "migrate", lambda: None)
+    monkeypatch.setattr(jobs, "take_worker_lock", lambda: None)
+    monkeypatch.setattr(worker, "loop", fake_loop)
+    monkeypatch.setattr(worker.time, "sleep", interrupt)
+    worker.main()
+    for t in threading.enumerate():
+        if t.name.startswith("worker-"):
+            t.join(5)
+    assert sorted(started) == [("cpu", False), ("gpu", False), ("gpu", True), ("gpu", True)]

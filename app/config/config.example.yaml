@@ -23,6 +23,7 @@ filters:
 analysis:
   rollup_history_runs: 20       # earlier metric rollups kept for comparison; pinned runs are always kept; 0 = off
   context_tokens: null          # tokens per model request when the model server doesn't report it (llama-server does); null = 16384
+  # model_slots: 2               # model jobs at once; match llama-server --parallel, after `tealeaves slots-check`
   # summary_min_messages: 4     # shorter conversations get no summary (#89); check them on the Checks page first
   classifier:
     backend: transformers       # lexicon = rough fallback with no GPU

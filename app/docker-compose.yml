@@ -97,7 +97,7 @@ services:
     volumes: [ollama:/root/.ollama]
     environment:
       OLLAMA_KEEP_ALIVE: 10m
-      OLLAMA_NUM_PARALLEL: "1"
+      OLLAMA_NUM_PARALLEL: "${OLLAMA_NUM_PARALLEL:-1}"  # with analysis.model_slots (#90)
       OLLAMA_CONTEXT_LENGTH: "16384"
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
