@@ -22,6 +22,7 @@ filters:
 
 analysis:
   rollup_history_runs: 20       # earlier metric rollups kept for comparison; pinned runs are always kept; 0 = off
+  context_tokens: null          # tokens per model request when the model server doesn't report it (llama-server does); null = 16384
   classifier:
     backend: transformers       # lexicon = rough fallback with no GPU
   routes:                       # local or claude, per job type. Claude only ever gets pseudonymised text.

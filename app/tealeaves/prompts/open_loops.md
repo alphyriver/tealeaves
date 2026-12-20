@@ -1,4 +1,4 @@
-version: 1
+version: 2
 ---
 You read several conversation sessions between {owner} (the archive's owner) and {other}.
 Each session starts with a header like "=== S3 (2026-05-02) ===".

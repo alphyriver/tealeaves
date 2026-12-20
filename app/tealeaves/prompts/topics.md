@@ -1,4 +1,4 @@
-version: 1
+version: 2
 ---
 Below are short summaries of conversation sessions between {owner} and {other}, each with a reference like S12
 and the raw topics noted for it. Merge the raw topics into a clean list of at most 15 general topics

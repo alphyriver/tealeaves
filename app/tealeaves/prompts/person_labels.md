@@ -1,4 +1,4 @@
-version: 2
+version: 3
 ---
 You describe how one person, {subject}, writes in their chats with {owner}, using session summaries
 (each with a reference like S7) and a sample of {subject}'s own messages (each tagged with its session).

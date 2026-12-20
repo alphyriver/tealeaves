@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import os
+import re
 import time
 
 import httpx
@@ -36,6 +37,18 @@ def _unreachable(status: int, text: str) -> bool:
     return status in (502, 503, 504) or (status == 500 and any(w.lower() in text.lower() for w in _UNREACHABLE))
 
 
+DEFAULT_CONTEXT_TOKENS = 16_384
+CLAUDE_CONTEXT_TOKENS = 200_000
+_CJK = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U0002ffff]")
+
+
+def estimate_tokens(text: str) -> int:
+    """A conservative token count without a tokenizer: one per Chinese, Japanese or Korean character, one per
+    three other characters, and one per line for the chat format. Real tokenizers give fewer for both."""
+    cjk = len(_CJK.findall(text))
+    return cjk + -(-(len(text) - cjk) // 3) + text.count("\n")
+
+
 class LLM:
     def __init__(self, c: cfg.Config, conn=None):
         self.c = c
@@ -48,6 +61,79 @@ class LLM:
         self.claude_alias = c.get("analysis.models.claude") or "claude-reader"
         self.embed_alias = c.get("analysis.models.embed") or "local-embed"
         self.run_id: int | None = None  # the analysis run the calls belong to; the worker sets it (#86)
+        self._context: int | None = None
+        self._tokenize: bool | None = None  # None: not tried yet; False: the server has no /tokenize
+
+    # ---------------------------------------------------------------- context size and token counts (#81)
+
+    def _server_root(self) -> str | None:
+        """The OpenAI-compatible model server's address without /v1 (llama-server), or None for Ollama or none."""
+        from .runs import model_server
+        try:
+            kind, url = model_server(self.c)
+        except ValueError:
+            return None
+        if kind != "openai" or not url:
+            return None
+        return url[: -len("/v1")] if url.endswith("/v1") else url
+
+    def _server_get(self, path: str):
+        from . import config as cfg_mod
+        root = self._server_root()
+        if not root:
+            return None
+        key = cfg_mod.read_secret("model_server_api_key", required=False)
+        try:
+            r = httpx.get(root + path, timeout=5, headers={"Authorization": f"Bearer {key}"} if key else {})
+            r.raise_for_status()
+            return r.json()
+        except Exception:
+            return None
+
+    def context_tokens(self, route: str = "local") -> int:
+        """Tokens one request may use on a route: Claude's window, or for your own model what the server reports
+        per slot (llama-server /props, else ctx-size or context_length from /v1/models), else
+        analysis.context_tokens, else 16,384."""
+        if route == "claude":
+            return CLAUDE_CONTEXT_TOKENS
+        if self._context is None:
+            found = None
+            props = self._server_get("/props")
+            if isinstance(props, dict):
+                n = (props.get("default_generation_settings") or {}).get("n_ctx") or props.get("n_ctx")
+                found = int(n) if isinstance(n, (int, float)) and n > 0 else None
+            if found is None:
+                models = self._server_get("/v1/models")
+                sizes = []
+                for m in (models or {}).get("data", []) if isinstance(models, dict) else []:
+                    preset = (m.get("status") or {}).get("preset") if isinstance(m.get("status"), dict) else None
+                    for line in preset.splitlines() if isinstance(preset, str) else []:
+                        k, _, v = line.partition("=")
+                        if k.strip() == "ctx-size" and v.strip().isdigit():
+                            sizes.append(int(v.strip()))
+                    if isinstance(m.get("context_length"), int):
+                        sizes.append(m["context_length"])
+                found = min(sizes) if sizes else None
+            self._context = found or int(self.c.get("analysis.context_tokens") or DEFAULT_CONTEXT_TOKENS)
+        return self._context
+
+    def count_tokens(self, text: str, route: str = "local") -> int:
+        """Tokens in text: the model server's own tokenizer where it has one (llama-server /tokenize), else a
+        conservative estimate. Claude is always estimated."""
+        if route == "local" and self._tokenize is not False:
+            root = self._server_root()
+            if root:
+                from . import config as cfg_mod
+                key = cfg_mod.read_secret("model_server_api_key", required=False)
+                try:
+                    r = httpx.post(root + "/tokenize", json={"content": text}, timeout=10,
+                                   headers={"Authorization": f"Bearer {key}"} if key else {})
+                    r.raise_for_status()
+                    self._tokenize = True
+                    return len(r.json()["tokens"])
+                except Exception:
+                    self._tokenize = False  # not this server: estimate from here on
+        return estimate_tokens(text)
 
     def _usage(self, route, model, job_type, usage, valid: bool | None = None, seconds: float | None = None):
         if self.conn is None or not usage:

@@ -44,6 +44,7 @@ DEFAULTS: dict[str, Any] = {
         "label_min_words": 2000,
         "open_loops_window_days": 90,
         "max_session_messages": 200,
+        "context_tokens": None,      # the model's context per request when the server doesn't report it; None = 16,384
         "rollup_history_runs": 20,   # rollups runs kept in metric_rollups_history (pinned runs always kept); 0 = off
         "llm_hours": None,           # e.g. "01:00-07:00": model jobs wait outside these hours; None = any time
         "own_model_reads": "names",  # names or stand_ins: what your own model reads (anything sent out: stand-ins)

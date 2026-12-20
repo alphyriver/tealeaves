@@ -1,0 +1,131 @@
+"""Token budget (#81): every model call fits the model's context window, with room for the answer.
+
+A call's budget is the route's context size (llm.LLM.context_tokens) minus the system prompt, minus the room the
+answer needs, minus a 10% margin and a little for the chat template. Jobs pack what they send into that budget:
+session transcripts lose middle messages, open-loop transcripts are chunked by tokens, topics batch summaries by
+tokens, and profiles drop sample messages first, then the oldest summaries, and past that read period notes made
+from the summaries in chunks. What was left out is recorded as counts on the finding and on the run.
+
+Ctx.run checks every prompt against its budget before it is sent, and raises PromptTooLong instead of sending one
+that would overflow.
+"""
+from __future__ import annotations
+
+import hashlib
+
+from ..llm import CLAUDE_CONTEXT_TOKENS, DEFAULT_CONTEXT_TOKENS, estimate_tokens
+
+MARGIN = 0.10            # of the context, kept free for tokenizer differences and stand-ins
+TEMPLATE_TOKENS = 64     # the chat template's own tokens around the two messages
+ANSWER_TOKENS = {        # room kept for each job's answer
+    "session_summary": 1024, "open_loops": 2048, "topics": 2048, "person_labels": 3072, "self_profile": 3072,
+    "period_notes": 2048,
+}
+DEFAULT_ANSWER = 2048
+
+
+class PromptTooLong(RuntimeError):
+    """A prompt that can't be made to fit; it is never sent."""
+
+
+class Budget:
+    """The token budget of one kind of call, and a cached counter for the text packed into it."""
+
+    def __init__(self, llm, route: str, job_type: str, system: str):
+        self.llm, self.route, self.job_type = llm, route, job_type
+        self._cache: dict[str, int] = {}
+        # A client without these (a stand-in in tests, an older client) gets the default window and the estimate.
+        context = getattr(llm, "context_tokens", None)
+        self.context = context(route) if context else (CLAUDE_CONTEXT_TOKENS if route == "claude"
+                                                         else DEFAULT_CONTEXT_TOKENS)
+        self._counter = getattr(llm, "count_tokens", None)
+        self.answer = ANSWER_TOKENS.get(job_type, DEFAULT_ANSWER)
+        self.system = self.count(system)
+        self.tokens = self.context - self.system - self.answer - int(self.context * MARGIN) - TEMPLATE_TOKENS
+
+    def count(self, text: str) -> int:
+        key = hashlib.sha1(text.encode()).hexdigest()
+        if key not in self._cache:
+            self._cache[key] = self._counter(text, self.route) if self._counter else estimate_tokens(text)
+        return self._cache[key]
+
+    def fits(self, text: str) -> bool:
+        return self.count(text) <= self.tokens
+
+    def check(self, text: str) -> int:
+        """The prompt's tokens; PromptTooLong when it is over budget."""
+        n = self.count(text)
+        if self.tokens <= 0 or n > self.tokens:
+            raise PromptTooLong(f"{self.job_type}: the prompt needs {n:,} tokens but only {max(self.tokens, 0):,} fit "
+                                f"(context {self.context:,}, system prompt {self.system:,}, answer {self.answer:,}, "
+                                f"margin {int(self.context * MARGIN):,}); it was not sent")
+        return n
+
+
+def keep_ends(items: list, render, budget: Budget) -> tuple[list, str]:
+    """The most items from the start and the end of items whose rendering fits, dropping the middle.
+    Returns (kept items, rendering). Keeps at least one item from each end when there are two or more."""
+    text = render(items)
+    if budget.fits(text) or len(items) <= 2:
+        return items, text
+    lo, hi = 1, len(items) // 2  # items kept from each end
+    best = None
+    while lo <= hi:
+        k = (lo + hi) // 2
+        kept = items[:k] + items[-k:]
+        t = render(kept)
+        if budget.fits(t):
+            best, lo = (kept, t), k + 1
+        else:
+            hi = k - 1
+    if best is None:
+        kept = items[:1] + items[-1:]
+        return kept, render(kept)
+    return best
+
+
+def keep_newest(items: list, render, budget: Budget, floor: int = 0) -> tuple[list, str] | None:
+    """The most of the newest items whose rendering fits, keeping at least floor; None when floor items don't."""
+    text = render(items)
+    if budget.fits(text):
+        return items, text
+    lo, hi, best = max(floor, 1), len(items) - 1, None
+    while lo <= hi:
+        k = (lo + hi) // 2
+        t = render(items[-k:])
+        if budget.fits(t):
+            best, lo = (items[-k:], t), k + 1
+        else:
+            hi = k - 1
+    if best is None and floor == 0:
+        return [], render([])
+    return best
+
+
+def pack(blocks: list[str], budget: Budget, sep: str = "\n\n") -> list[list[int]]:
+    """Group blocks, in order, into chunks that each fit the budget. Returns the block indexes of each chunk.
+    A block that doesn't fit even alone is a chunk of its own; the caller must shorten it."""
+    chunks: list[list[int]] = []
+    cur: list[int] = []
+    for i, b in enumerate(blocks):
+        if cur and not budget.fits(sep.join([blocks[j] for j in cur] + [b])):
+            chunks.append(cur)
+            cur = []
+        cur.append(i)
+    if cur:
+        chunks.append(cur)
+    return chunks
+
+
+def shorten(text: str, budget: Budget, note: str = " […]") -> str:
+    """Cut text from the end until it fits: the last resort for a single message longer than a whole window."""
+    if budget.fits(text):
+        return text
+    lo, hi = 0, len(text)
+    while lo < hi:
+        mid = (lo + hi + 1) // 2
+        if budget.fits(text[:mid] + note):
+            lo = mid
+        else:
+            hi = mid - 1
+    return text[:lo] + note

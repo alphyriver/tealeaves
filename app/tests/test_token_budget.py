@@ -1,0 +1,266 @@
+"""Token budget (#81): counting tokens, the context size a server reports, the budget of a call, the packing helpers,
+and every LLM job staying inside its budget: session summaries, open loops with Chinese text, and profiles with
+200 long summaries in a 16k and a 64k window. A prompt over budget is never sent.
+
+The job tests need DATABASE_URL (see conftest.py) and are skipped without it.
+"""
+import os
+import re
+
+import httpx
+import pytest
+
+from test_cov_llm_jobs import FakeLLM, LUNCH, SmallLLM, _cfg, _ctx, _seed, _summarise
+
+needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+CHINESE = "我们星期六去市场然后一起吃午饭好吗那里真的很不错吃完还可以沿着河边散步" * 3
+
+
+# ---------------------------------------------------------------- counting and the window
+
+def test_estimate_counts_chinese_per_character_and_others_per_three():
+    from tealeaves.llm import estimate_tokens
+    assert estimate_tokens("") == 0
+    assert estimate_tokens("abcdef") == 2 and estimate_tokens("abcdefg") == 3
+    assert estimate_tokens("你好吗") == 3 and estimate_tokens("한국어") == 3
+    assert estimate_tokens("a\nb") == 1 + 1  # three characters, plus one per line
+    assert estimate_tokens(CHINESE) == len(CHINESE)
+
+
+def _llm(monkeypatch, tmp_path, server="openai", url="http://gpu:8080/v1", routes=None, **analysis):
+    from tealeaves import config as cfg
+    from tealeaves import llm as llm_mod
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    calls = []
+
+    def answer(method):
+        def call(address, **kw):
+            calls.append((method, address, kw.get("json")))
+            for path, reply in (routes or {}).items():
+                if address.endswith(path):
+                    if isinstance(reply, Exception):
+                        raise reply
+                    return httpx.Response(200, json=reply, request=httpx.Request(method, address))
+            return httpx.Response(404, json={}, request=httpx.Request(method, address))
+        return call
+    monkeypatch.setattr(llm_mod.httpx, "get", answer("GET"))
+    monkeypatch.setattr(llm_mod.httpx, "post", answer("POST"))
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"llm": {"model_server": {"kind": server, "url": url}},
+                                                  "analysis": analysis}))
+    client = llm_mod.LLM(c)
+    client.server_calls = calls
+    return client
+
+
+def test_context_from_the_servers_props(monkeypatch, tmp_path):
+    llm = _llm(monkeypatch, tmp_path, routes={"/props": {"default_generation_settings": {"n_ctx": 65536}}})
+    assert llm.context_tokens() == 65536 and llm.context_tokens() == 65536
+    assert [c[1] for c in llm.server_calls] == ["http://gpu:8080/props"]  # asked once, then kept
+    assert llm.context_tokens("claude") == 200_000
+    llm = _llm(monkeypatch, tmp_path, url="http://gpu:8080", routes={"/props": {"n_ctx": 32768}})
+    assert llm.context_tokens() == 32768
+
+
+def test_context_from_the_model_list_then_the_setting(monkeypatch, tmp_path):
+    models = {"data": [{"id": "a", "status": {"preset": "model = a.gguf\nctx-size = 40960\nnope"}},
+                       {"id": "b", "context_length": 24576}, {"id": "c", "status": "loaded"}]}
+    llm = _llm(monkeypatch, tmp_path, routes={"/props": {"n_ctx": "lots"}, "/v1/models": models})
+    assert llm.context_tokens() == 24576  # the smallest any model reports
+    assert _llm(monkeypatch, tmp_path, routes={"/v1/models": {"data": []}}, context_tokens=8192).context_tokens() == 8192
+    assert _llm(monkeypatch, tmp_path).context_tokens() == 16384
+    assert _llm(monkeypatch, tmp_path, routes={"/v1/models": ["odd"]}).context_tokens() == 16384
+    ollama = _llm(monkeypatch, tmp_path, server="ollama", url="http://ollama:11434", context_tokens=4096)
+    assert ollama.context_tokens() == 4096 and ollama.server_calls == []
+    broken = _llm(monkeypatch, tmp_path, server="weird")
+    assert broken.context_tokens() == 16384 and broken.count_tokens("abc") == 1
+
+
+def test_tokens_from_the_servers_tokenizer_else_the_estimate(monkeypatch, tmp_path):
+    llm = _llm(monkeypatch, tmp_path, routes={"/tokenize": {"tokens": [1, 2, 3, 4, 5]}})
+    assert llm.count_tokens("hello there") == 5
+    assert llm.server_calls[-1] == ("POST", "http://gpu:8080/tokenize", {"content": "hello there"})
+    assert llm.count_tokens("x" * 300, "claude") == 100  # Claude: estimated
+    down = _llm(monkeypatch, tmp_path, routes={"/tokenize": httpx.ConnectError("no")})
+    assert down.count_tokens("abcdef") == 2 and down.count_tokens("abcdef") == 2
+    assert len(down.server_calls) == 1  # no /tokenize here: estimated from then on
+    assert _llm(monkeypatch, tmp_path, server="none", url="").count_tokens("abc") == 1
+
+
+# ---------------------------------------------------------------- the budget and packing
+
+class CharLLM:
+    """One token per character, with a set window."""
+
+    def __init__(self, context):
+        self.context = context
+
+    def context_tokens(self, route="local"):
+        return self.context
+
+    def count_tokens(self, text, route="local"):
+        return len(text)
+
+
+def test_budget_leaves_room_for_the_system_prompt_answer_and_margin():
+    from tealeaves.analysis import budget
+    b = budget.Budget(CharLLM(10_000), "local", "topics", "s" * 500)
+    assert b.tokens == 10_000 - 500 - 2048 - 1000 - 64
+    assert b.check("x" * b.tokens) == b.tokens
+    with pytest.raises(budget.PromptTooLong, match="it was not sent"):
+        b.check("x" * (b.tokens + 1))
+    tiny = budget.Budget(CharLLM(1000), "local", "person_labels", "")
+    with pytest.raises(budget.PromptTooLong, match="only 0 fit"):
+        tiny.check("")
+    assert budget.Budget(CharLLM(5000), "local", "something_else", "").answer == budget.DEFAULT_ANSWER
+    plain = budget.Budget(object(), "claude", "topics", "abc")  # a client that can't count: the defaults
+    assert plain.context == 200_000 and plain.system == 1
+
+
+def test_keep_ends_newest_pack_and_shorten():
+    from tealeaves.analysis import budget
+    b = budget.Budget(CharLLM(3200), "local", "topics", "")  # 3200 - 2048 - 320 - 64 = 768
+    items = [f"{i:03d}" + "x" * 46 for i in range(40)]      # 50 characters each
+    join = "\n".join
+    kept, text = budget.keep_ends(items, join, b)
+    assert len(text) <= 768 and kept[0] is items[0] and kept[-1] is items[-1] and len(kept) == 14
+    assert budget.keep_ends(items[:3], join, b) == (items[:3], join(items[:3]))
+    huge = ["y" * 1000] * 5
+    assert budget.keep_ends(huge, join, b)[0] == [huge[0], huge[-1]]  # nothing fits: the two ends, to shorten
+    new, text = budget.keep_newest(items, join, b, floor=5)
+    assert new == items[-15:] and len(text) <= 768
+    assert budget.keep_newest(items, join, b, floor=20) is None
+    assert budget.keep_newest(items[:2], join, b) == (items[:2], join(items[:2]))
+    assert budget.keep_newest(huge, join, b) == ([], "")
+    chunks = budget.pack(items, b, sep="\n")
+    assert [i for c in chunks for i in c] == list(range(40)) and all(len(join(items[i] for i in c)) <= 768 for c in chunks)
+    assert budget.pack(["z" * 900, "a"], b) == [[0], [1]]  # too long alone: its own chunk, to shorten
+    cut = budget.shorten("w" * 2000, b)
+    assert len(cut) == 768 and cut.endswith(" […]") and budget.shorten("ok", b) == "ok"
+
+
+# ---------------------------------------------------------------- the jobs
+
+def _within(ctx, job, calls, kind=None):
+    from tealeaves.analysis import budget
+    for call in calls:
+        room = budget.Budget(ctx.llm, "local", kind or job, call["messages"][0]["content"]).tokens
+        assert budget.estimate_tokens(call["messages"][1]["content"]) <= room
+
+
+@needs_db
+def test_a_long_conversation_keeps_its_ends_and_says_so(conn):
+    chat_id, pid = _seed(conn, sessions=1, body_me=LUNCH * 6, body_them=CHINESE)
+    ctx, res = _summarise(conn, chat_id, llm=SmallLLM(2300))
+    ref = conn.execute("SELECT input_ref FROM findings WHERE kind = 'summary'").fetchone()[0]
+    assert ref["fit"]["messages"][1] == 4 and ref["fit"]["messages"][0] < 4 and len(ref["message_ids"]) < 4
+    assert res["fit"] == "1 of 1 conversations shortened to fit the model"
+    _within(ctx, "session_summary", ctx.llm.calls)
+
+
+@needs_db
+def test_open_loops_chunks_fit_with_chinese_text(conn):
+    from tealeaves.analysis import llm_jobs
+    chat_id, pid = _seed(conn, sessions=6, body_me=CHINESE, body_them=CHINESE)
+    _summarise(conn, chat_id)
+    ctx = _ctx(conn, llm=SmallLLM(4200))
+    res = llm_jobs.job_open_loops(ctx, {"person_id": pid})
+    calls = [c for c in ctx.llm.calls if c["job_type"] == "open_loops"]
+    assert len(calls) >= 2 and res["fit"].startswith(f"{len(calls)} calls")
+    _within(ctx, "open_loops", calls)
+    seen = set().union(*(set(re.findall(r"=== (S\d+)", c["messages"][1]["content"])) for c in calls))
+    assert seen == {f"S{i}" for i in range(1, 7)}  # every conversation read
+    ref = conn.execute("SELECT input_ref FROM findings WHERE kind = 'open_loop' LIMIT 1").fetchone()[0]
+    assert ref["fit"]["chunks"] == len(calls)
+    tight = _ctx(conn, llm=SmallLLM(3000))  # a conversation too long for one call keeps its ends
+    assert "shortened" in llm_jobs.job_open_loops(tight, {"person_id": pid})["fit"]
+    _within(tight, "open_loops", [c for c in tight.llm.calls if c["job_type"] == "open_loops"])
+
+
+class NotesLLM(SmallLLM):
+    """Writes period notes when asked for them, citing the first session reference it was given."""
+
+    def complete_json(self, job_type, messages, schema, route="local", gate=None):
+        if "notes" in schema.get("required", []):
+            self.calls.append({"job_type": "period_notes", "route": route, "messages": messages})
+            refs = re.findall(r"\bS\d+\b", messages[1]["content"])
+            return {"notes": [{"text": "They plan weekends together.", "refs": refs[:2]},
+                              {"text": "  ", "refs": []}, {"text": "Short replies.", "refs": []}]}
+        return super().complete_json(job_type, messages, schema, route, gate)
+
+
+def _long_history(conn, sessions=200):
+    long_summary = {"session_summary": lambda user: {
+        "summary": "They talked about plans: " + LUNCH * 3, "topics": ["plans"], "mood": "warm"}}
+    chat_id, pid = _seed(conn, sessions=sessions)
+    _summarise(conn, chat_id, llm=FakeLLM(long_summary))
+    return pid
+
+
+@needs_db
+def test_a_profile_of_200_long_summaries_fits_16k_and_64k(conn):
+    from tealeaves.analysis import llm_jobs
+    pid = _long_history(conn)
+    c = _cfg(analysis__label_window_days=1000)
+    small, big = _ctx(conn, llm=NotesLLM(16_384), c=c), _ctx(conn, llm=NotesLLM(65_536), c=c)
+    res_small = llm_jobs.job_person_labels(small, {"person_id": pid})
+    res_big = llm_jobs.job_person_labels(big, {"person_id": pid})
+    for ctx in (small, big):
+        _within(ctx, "person_labels", [x for x in ctx.llm.calls if x["job_type"] == "person_labels"])
+        _within(ctx, "person_labels", [x for x in ctx.llm.calls if x["job_type"] == "period_notes"], "period_notes")
+    fits = [r[0]["fit"] for r in conn.execute(
+        "SELECT input_ref FROM findings WHERE kind = 'label' ORDER BY id").fetchall()]
+    assert fits[-1]["summaries"] == [200, 200] and fits[-1]["period_notes"] == 0  # 64k: every summary
+    assert res_big["fit"].startswith("200 of 200 summaries")
+    assert res_small["fit"].startswith(("1", "2", "3", "4", "5", "6", "7", "8", "9"))
+    notes = [x for x in small.llm.calls if x["job_type"] == "period_notes"]
+    assert notes and "notes made from 200 summaries" in res_small["fit"]  # 16k: read as period notes
+    profile = [x for x in small.llm.calls if x["job_type"] == "person_labels"][-1]["messages"][1]["content"]
+    assert "Notes on the conversations" in profile and "- They plan weekends together. (S" in profile
+    assert "- Short replies." in profile and "-   " not in profile
+
+
+@needs_db
+def test_a_profile_drops_samples_then_old_summaries_before_notes(conn):
+    from tealeaves.analysis import llm_jobs
+    pid = _long_history(conn, sessions=60)
+    c = _cfg(analysis__label_window_days=1000)
+    sizes = {}
+    for window in (13_000, 19_000, 30_000):
+        ctx = _ctx(conn, llm=NotesLLM(window), c=c)
+        llm_jobs.job_person_labels(ctx, {"person_id": pid})
+        fit = conn.execute("SELECT input_ref FROM findings WHERE kind = 'label' ORDER BY id DESC").fetchone()[0]["fit"]
+        sizes[window] = fit
+        assert not [x for x in ctx.llm.calls if x["job_type"] == "period_notes"]
+        _within(ctx, "person_labels", [x for x in ctx.llm.calls if x["job_type"] == "person_labels"])
+    assert sizes[30_000]["summaries"] == [60, 60] and sizes[30_000]["samples"][0] == sizes[30_000]["samples"][1]
+    assert sizes[19_000]["summaries"] == [60, 60] and 40 <= sizes[19_000]["samples"][0] < sizes[19_000]["samples"][1]
+    assert 30 <= sizes[13_000]["summaries"][0] < 60 and sizes[13_000]["samples"][0] == 40
+
+
+@needs_db
+def test_the_self_profile_fits_too(conn):
+    from tealeaves.analysis import llm_jobs
+    _long_history(conn, sessions=120)
+    ctx = _ctx(conn, llm=NotesLLM(16_384), c=_cfg(analysis__label_window_days=1000))
+    res = llm_jobs.job_self_profile(ctx, {})
+    assert "summaries" in res["fit"] and "sample messages" in res["fit"]
+    _within(ctx, "self_profile", [x for x in ctx.llm.calls if x["job_type"] == "self_profile"])
+
+
+@needs_db
+def test_a_prompt_over_budget_is_never_sent(conn):
+    from tealeaves.analysis import budget
+    _seed(conn, sessions=1)
+    ctx = _ctx(conn, llm=SmallLLM(8000))
+    with pytest.raises(budget.PromptTooLong, match="was not sent"):
+        ctx.run("topics", "system", "x" * 30_000, [])
+    assert ctx.llm.calls == []
+
+
+def test_fit_words():
+    from tealeaves.analysis import llm_jobs
+    assert llm_jobs._fit_words({"summaries": [150, 200], "samples": [60, 150], "period_notes": 0}) == \
+        "150 of 200 summaries, 60 of 150 sample messages"
+    assert llm_jobs._fit_words({"summaries": [200, 200], "samples": [0, 150], "period_notes": 9, "notes_kept": 7}) == \
+        "7 notes made from 200 summaries, 0 of 150 sample messages"

@@ -1,4 +1,4 @@
-version: 2
+version: 3
 ---
 You describe how {subject}, the owner of a chat archive, writes across their chats with different people.
 You get session summaries (each with a reference like S7 and the other person's name), a sample of {subject}'s

@@ -78,6 +78,17 @@ class FakeLLM:
         return [[0.01] * self.dims for _ in texts]
 
 
+class SmallLLM(FakeLLM):
+    """A FakeLLM whose model has a small context window, to make the token budget (#81) split and trim."""
+
+    def __init__(self, context, answers=None):
+        super().__init__(answers)
+        self.context = context
+
+    def context_tokens(self, route="local"):
+        return self.context
+
+
 def _seed(conn, sessions=4, name="Ana", tracked=True, body_me=LUNCH, body_them=REPLY, start=None):
     """A direct chat with name: `sessions` conversations three days apart, ending a few days ago."""
     from test_chat_delete import _import
@@ -341,7 +352,7 @@ def test_open_loops_keep_only_evidenced_loops_with_owner_and_status_normalised(c
     chat_id, pid = _seed(conn)
     _summarise(conn, chat_id)
     ctx = _ctx(conn)
-    assert llm_jobs.job_open_loops(ctx, {"person_id": pid}) == {"person_id": pid, "loops": 2}
+    assert llm_jobs.job_open_loops(ctx, {"person_id": pid}) == {"person_id": pid, "loops": 2, "fit": "1 call"}
     rows = conn.execute(
         """SELECT f.payload, f.session_id, f.person_id, f.input_ref FROM findings f
            JOIN sessions s ON s.id = f.session_id WHERE f.kind = 'open_loop' ORDER BY s.started_at""").fetchall()
@@ -351,6 +362,7 @@ def test_open_loops_keep_only_evidenced_loops_with_owner_and_status_normalised(c
         {"text": "bring the umbrella", "owner": "them", "kind": "plan", "status": "done"}]
     assert [r[1] for r in rows] == [sids[0], sids[-1]] and rows[0][2] == pid
     assert sorted(rows[0][3]["session_ids"]) == sorted(sids)
+    assert rows[0][3]["fit"] == {"chunks": 1, "sessions_shortened": 0}
     prompt = ctx.llm.calls[0]["messages"]
     assert "=== S1 (Day " in prompt[1]["content"] and "Ana" in prompt[0]["content"]
 
@@ -358,13 +370,15 @@ def test_open_loops_keep_only_evidenced_loops_with_owner_and_status_normalised(c
 @needs_db
 def test_open_loops_split_long_histories_into_several_calls(conn):
     from tealeaves.analysis import llm_jobs
+    from tealeaves.analysis import budget
     chat_id, pid = _seed(conn, sessions=8, body_me=LUNCH * 4, body_them=REPLY * 4)
     _summarise(conn, chat_id)
-    ctx = _ctx(conn)
-    llm_jobs.job_open_loops(ctx, {"person_id": pid})
+    ctx = _ctx(conn, llm=SmallLLM(6000))  # chunks by tokens, so a small window splits the history (#81)
+    res = llm_jobs.job_open_loops(ctx, {"person_id": pid})
     calls = [c for c in ctx.llm.calls if c["job_type"] == "open_loops"]
-    assert len(calls) >= 2
-    assert all(len(c["messages"][1]["content"]) < 12000 + 4000 for c in calls)
+    assert len(calls) >= 2 and res["fit"] == f"{len(calls)} calls"
+    room = budget.Budget(ctx.llm, "local", "open_loops", calls[0]["messages"][0]["content"]).tokens
+    assert all(budget.estimate_tokens(c["messages"][1]["content"]) <= room for c in calls)
     seen = [set(re.findall(r"=== (S\d+)", c["messages"][1]["content"])) for c in calls]
     assert set().union(*seen) == {f"S{i}" for i in range(1, 9)} and not seen[0] & seen[1]
 
@@ -411,13 +425,13 @@ def test_topics_merge_names_and_keep_only_known_sessions(conn):
     chat_id, pid = _seed(conn, sessions=3)
     _summarise(conn, chat_id)
     ctx = _ctx(conn, run_id=None)
-    assert llm_jobs.job_topics(ctx, {"person_id": pid}) == {"person_id": pid, "topics": 1}
+    assert llm_jobs.job_topics(ctx, {"person_id": pid}) == {"person_id": pid, "topics": 1, "fit": "1 call"}
     sids = [r[0] for r in conn.execute("SELECT id, started_at FROM sessions WHERE chat_id = %s ORDER BY started_at",
                                        (chat_id,))]
     payload, start, end, ref = conn.execute(
         "SELECT payload, window_start, window_end, input_ref FROM findings WHERE kind = 'topic'").fetchone()
     assert payload["name"] == "weekend plans" and payload["session_ids"] == sorted(sids[:2]) and payload["count"] == 2
-    assert ref == {"session_ids": sorted(sids[:2])} and start < end
+    assert ref == {"session_ids": sorted(sids[:2]), "fit": {"batches": 1}} and start < end
     body = ctx.llm.calls[-1]["messages"][1]["content"]
     assert body.startswith("S1 (") and "planned lunch at the market. [topics: lunch]" in body
 
@@ -425,16 +439,17 @@ def test_topics_merge_names_and_keep_only_known_sessions(conn):
 @needs_db
 def test_topics_from_several_batches_are_merged_by_name(conn):
     from tealeaves.analysis import llm_jobs
-    chat_id, pid = _seed(conn, sessions=151)  # summaries go to the model 150 at a time
+    chat_id, pid = _seed(conn, sessions=151)  # summaries go to the model in batches that fit its window
     _summarise(conn, chat_id)
     answers = iter([{"topics": [{"name": "Food", "session_refs": ["S1"]}]},
                     {"topics": [{"name": "food", "session_refs": ["S151", "S1"]}]}])
-    ctx = _ctx(conn, llm=FakeLLM({"topics": lambda user: next(answers)}))
+    ctx = _ctx(conn, llm=SmallLLM(5000, {"topics": lambda user: next(answers)}))
     assert llm_jobs.job_topics(ctx, {"person_id": pid})["topics"] == 1
     payload = conn.execute("SELECT payload FROM findings WHERE kind = 'topic'").fetchone()[0]
     sids = [r[0] for r in conn.execute("SELECT id FROM sessions WHERE chat_id = %s ORDER BY started_at", (chat_id,))]
     assert payload["name"] == "food" and payload["session_ids"] == sorted([sids[0], sids[150]])
-    assert [c["messages"][1]["content"].count("\n") + 1 for c in ctx.llm.calls] == [150, 1]
+    lines = [c["messages"][1]["content"].count("\n") + 1 for c in ctx.llm.calls]
+    assert len(lines) == 2 and sum(lines) == 151
 
 
 # ---------------------------------------------------------------- labels and the Self profile
@@ -540,5 +555,5 @@ def test_embed_sessions_refuses_vectors_of_the_wrong_size(conn):
 def test_every_llm_job_type_has_a_handler_and_a_schema():
     from tealeaves import jobs
     from tealeaves.analysis import llm_jobs
-    assert set(llm_jobs.HANDLERS) - {"embed_sessions"} == set(llm_jobs.SCHEMAS)
+    assert set(llm_jobs.HANDLERS) - {"embed_sessions"} == set(llm_jobs.SCHEMAS) - {"period_notes"}
     assert set(llm_jobs.HANDLERS) <= jobs.MODEL_TYPES
