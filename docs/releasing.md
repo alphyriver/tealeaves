@@ -61,6 +61,18 @@ docker compose --profile ollama up -d --no-build
 
 `.env` is ignored by git, so the setting stays when you update. To move to a newer release, check out its tag, change `TEALEAVES_TAG`, pull, and `up -d --no-build` again. Leave both variables out to build the images on the server as before (`TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build`).
 
+## Trying a release on the server first
+
+Some changes ship switched off until they've been checked on the server, and the commands for those checks only exist in the new version. To get them there before the release is published, build pre-release images by hand:
+
+```bash
+gh workflow run prerelease.yml -f tag=0.7.0-rc.1
+```
+
+The workflow (`.github/workflows/prerelease.yml`) builds the three images from the open release pull request's branch, which is main with the next version filled in, and pushes them as `0.7.0-rc.1` and `sha-<commit>`. The tag has to be that branch's version with `-rc.N` added, or the run stops. It never moves `latest` or the `0.7` tag, and it makes no git tag and no GitHub release, so release-please and the published releases are left alone. Run it again with `-rc.2` after more changes merge. Set `TEALEAVES_TAG` to the pre-release tag on the server, as in the previous section.
+
+A pre-release may run new migrations, so going back to the previous release afterwards isn't supported: move forward to the next pre-release or the release itself.
+
 ## One-time setup on GitHub
 
 - **Let Actions open the release pull request (required).** Settings > Actions > General > Workflow permissions: tick **Allow GitHub Actions to create and approve pull requests**. Without it, release-please can't open its pull request.

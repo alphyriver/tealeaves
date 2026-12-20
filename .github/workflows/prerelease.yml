@@ -1,0 +1,156 @@
+# Pre-release images, built by hand to try the next release on the server before it is published.
+#
+# Run it from the Actions tab, or: gh workflow run prerelease.yml -f tag=0.7.0-rc.1
+# It builds the three images from the open release pull request's branch, which is main with the next version
+# filled in, and pushes them as ghcr.io/<owner>/tealeaves:<tag> (and -gpu, -postgres) plus sha-<commit>.
+# It never moves `latest` or the X.Y tag, and it creates no git tag and no GitHub release, so release-please
+# and the published releases are unaffected. Details: docs/releasing.md.
+name: Pre-release images
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Image tag, the next version with -rc.N added, for example 0.7.0-rc.1
+        required: true
+        type: string
+      ref:
+        description: "Branch or commit to build (default: the release pull request's branch)"
+        required: false
+        default: release-please--branches--main
+        type: string
+
+permissions: {}
+
+concurrency:
+  group: prerelease
+  cancel-in-progress: false
+
+jobs:
+  images:
+    name: Build and push pre-release images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write   # push to ghcr.io/<owner>/tealeaves, tealeaves-gpu and tealeaves-postgres
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - name: Check the tag
+        run: |
+          if ! [[ "$TAG" =~ ^[0-9]+\.[0-9]+\.[0-9]+-rc\.[0-9]+$ ]]; then
+            echo "::error::The tag must look like 0.7.0-rc.1, not '$TAG'."
+            exit 1
+          fi
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+
+      - name: Check the version matches the tag
+        id: commit
+        # The images report the version in app/tealeaves/__init__.py, so it has to be the release the tag
+        # is a candidate for.
+        run: |
+          version=$(sed -n 's/^__version__ = "\([^"]*\)".*/\1/p' app/tealeaves/__init__.py)
+          if [ "$version" != "${TAG%-rc.*}" ]; then
+            echo "::error::This commit is version $version, but the tag is $TAG."
+            exit 1
+          fi
+          echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+
+      - name: Free disk space for the CUDA image
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+          sudo docker image prune --all --force
+          df -h /
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ github.token }}
+
+      - name: Image names and tags
+        id: names
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+        run: |
+          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          for name in base gpu postgres; do
+            case $name in base) ref="$image" ;; *) ref="$image-$name" ;; esac
+            echo "$name=$ref" >> "$GITHUB_OUTPUT"
+            echo "${name}-tags=$ref:$TAG,$ref:sha-$SHA" >> "$GITHUB_OUTPUT"
+          done
+
+      - name: Build and push the base image
+        id: base
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app
+          target: base
+          platforms: linux/amd64
+          pull: true
+          push: true
+          build-args: TEALEAVES_COMMIT=${{ steps.commit.outputs.sha }}
+          tags: ${{ steps.names.outputs.base-tags }}
+          labels: |
+            org.opencontainers.image.title=tealeaves
+            org.opencontainers.image.version=${{ inputs.tag }}
+            org.opencontainers.image.revision=${{ steps.commit.outputs.sha }}
+          provenance: mode=max
+          sbom: true
+
+      - name: Build and push the GPU image
+        id: gpu
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app
+          target: gpu
+          platforms: linux/amd64
+          push: true
+          build-args: TEALEAVES_COMMIT=${{ steps.commit.outputs.sha }}
+          tags: ${{ steps.names.outputs.gpu-tags }}
+          labels: |
+            org.opencontainers.image.title=tealeaves-gpu
+            org.opencontainers.image.version=${{ inputs.tag }}
+            org.opencontainers.image.revision=${{ steps.commit.outputs.sha }}
+          provenance: mode=max
+          sbom: true
+
+      - name: Build and push the Postgres image
+        id: postgres
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app/postgres
+          platforms: linux/amd64
+          pull: true
+          push: true
+          tags: ${{ steps.names.outputs.postgres-tags }}
+          labels: |
+            org.opencontainers.image.title=tealeaves-postgres
+            org.opencontainers.image.version=${{ inputs.tag }}
+            org.opencontainers.image.revision=${{ steps.commit.outputs.sha }}
+          provenance: mode=max
+          sbom: true
+
+      - name: Summary
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+          BASE: ${{ steps.names.outputs.base }}
+          GPU: ${{ steps.names.outputs.gpu }}
+          POSTGRES: ${{ steps.names.outputs.postgres }}
+          BASE_DIGEST: ${{ steps.base.outputs.digest }}
+          GPU_DIGEST: ${{ steps.gpu.outputs.digest }}
+          POSTGRES_DIGEST: ${{ steps.postgres.outputs.digest }}
+        run: |
+          {
+            echo "### Pre-release images ${TAG}, built from ${SHA}"
+            echo "- \`${BASE}:${TAG}\` (\`${BASE_DIGEST}\`)"
+            echo "- \`${GPU}:${TAG}\` (\`${GPU_DIGEST}\`)"
+            echo "- \`${POSTGRES}:${TAG}\` (\`${POSTGRES_DIGEST}\`)"
+          } >> "$GITHUB_STEP_SUMMARY"
