@@ -208,8 +208,12 @@ def loop(queue: str, stop: threading.Event, once: bool = False) -> int:
 def main(once: bool = False) -> None:
     db.wait_for_db()
     db.migrate()
+    # The only worker takes back every job a stopped worker left running; with another worker about, only old ones.
+    lock = jobs.take_worker_lock()
     with db.tx() as conn:
-        jobs.recover_stale(conn)
+        n = jobs.recover_stale(conn, None if lock else 120)
+    if n:
+        log.info("took back %s job(s) left running when the worker last stopped", n)
     stop = threading.Event()
     if once:
         # Drain both queues in turn until nothing is left (used by tests and one-off backfills).
@@ -217,6 +221,8 @@ def main(once: bool = False) -> None:
             n = loop("cpu", stop, once=True) + loop("gpu", stop, once=True)
             if n == 0:
                 break
+        if lock:
+            lock.close()
         return
     threads = [threading.Thread(target=loop, args=(q, stop), daemon=True, name=f"worker-{q}") for q in ("cpu", "gpu")]
     for t in threads:

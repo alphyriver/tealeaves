@@ -95,10 +95,42 @@ def pending_counts(conn) -> dict[str, int]:
     return out
 
 
-def recover_stale(conn, minutes: int = 120) -> None:
-    """Jobs left running by a crashed worker go back to pending."""
-    conn.execute(
-        """UPDATE jobs SET status = 'pending' WHERE status = 'running'
-           AND started_at < now() - make_interval(mins => %s)""",
-        (minutes,),
-    )
+# Held by the worker process for as long as it runs (pg_try_advisory_lock). Whoever holds it is the only worker,
+# so at its start every job still marked running was left by a process that is gone (#78).
+WORKER_LOCK = 0x7EA1EAF5
+ORPHAN_ERROR = "the worker stopped during this job"
+
+
+def take_worker_lock():
+    """A connection holding the worker lock, kept open for the life of the process; None if another worker has it."""
+    from . import db
+
+    conn = db.connect(autocommit=True)
+    if conn.execute("SELECT pg_try_advisory_lock(%s)", (WORKER_LOCK,)).fetchone()[0]:
+        return conn
+    conn.close()
+    return None
+
+
+def recover_stale(conn, minutes: int | None = 120, max_attempts: int = 3) -> int:
+    """Jobs left running by a worker that stopped go back to pending; minutes=None takes every running job (the
+    caller holds the worker lock, so none is really running). A job that has had its tries fails instead, so a job
+    that keeps stopping the worker (running out of memory, say) can't loop. One whose work is already queued again
+    (the same dedupe key pending or waiting) is closed, since a second pending copy isn't allowed. Returns how many
+    were recovered."""
+    old = "" if minutes is None else "AND j.started_at < now() - make_interval(mins => %(minutes)s)"
+    rows = conn.execute(
+        f"""WITH orphan AS (
+                SELECT j.id, j.attempts >= %(max)s AS spent,
+                       row_number() OVER (PARTITION BY j.dedupe_key ORDER BY j.id) > 1
+                       OR EXISTS (SELECT 1 FROM jobs l WHERE l.dedupe_key = j.dedupe_key
+                                  AND l.status IN ('pending', 'awaiting_approval', 'waiting_budget')) AS queued
+                FROM jobs j WHERE j.status = 'running' {old})
+            UPDATE jobs SET status = CASE WHEN o.spent OR o.queued THEN 'failed' ELSE 'pending' END,
+                   finished_at = CASE WHEN o.spent OR o.queued THEN now() END,
+                   last_error = %(err)s || CASE WHEN o.queued THEN '; a newer copy is queued' ELSE '' END,
+                   run_after = now()
+            FROM orphan o WHERE jobs.id = o.id RETURNING jobs.id""",
+        {"minutes": minutes, "max": max_attempts, "err": ORPHAN_ERROR},
+    ).fetchall()
+    return len(rows)
