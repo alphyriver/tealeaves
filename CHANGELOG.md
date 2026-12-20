@@ -2,6 +2,47 @@
 
 Release notes for each version, newest first. The release pull request adds each entry from the conventional commit messages merged since the last release (see [docs/releasing.md](docs/releasing.md)). Dated notes on the design docs are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
+## [0.7.0](https://github.com/alphyriver/tealeaves/compare/v0.6.1...v0.7.0) (2026-12-20)
+
+
+### New features
+
+* Checks page for blind pairs and hand labels ([#149](https://github.com/alphyriver/tealeaves/issues/149)) ([2c79954](https://github.com/alphyriver/tealeaves/commit/2c7995480129d60cce3b57097188d9ce3b029c56))
+* Claude labels the Checks batches through the MCP server ([#180](https://github.com/alphyriver/tealeaves/issues/180)) ([f9eb0d1](https://github.com/alphyriver/tealeaves/commit/f9eb0d1bc1d850e0adbfa1020d0e3f0136f45791))
+* fit every model call inside the model's context ([#124](https://github.com/alphyriver/tealeaves/issues/124)) ([cf3db80](https://github.com/alphyriver/tealeaves/commit/cf3db801c5a0048d81dcd2c70a58d5bf9fb9533c))
+* pin analysis runs from Status and show which run made each number ([#117](https://github.com/alphyriver/tealeaves/issues/117)) ([78bae35](https://github.com/alphyriver/tealeaves/commit/78bae3505bc239daf2a60f94f9ae0155969c1d7e))
+* ratings at temperature 0, and the model switch's server settings ([#157](https://github.com/alphyriver/tealeaves/issues/157)) ([3f0bcc2](https://github.com/alphyriver/tealeaves/commit/3f0bcc26b739853a308b252393c95c5d66a23e46))
+* regression check comparing any run with a pinned baseline ([#118](https://github.com/alphyriver/tealeaves/issues/118)) ([a256a06](https://github.com/alphyriver/tealeaves/commit/a256a065991894032b9fed5dfb46199b6a2de13f))
+* the bake-off and the regression check score models against your labels ([#156](https://github.com/alphyriver/tealeaves/issues/156)) ([538b469](https://github.com/alphyriver/tealeaves/commit/538b4695b507451ceda26e9af41a210ee670f3ba))
+* your closeness and trait ratings on a person's page ([#169](https://github.com/alphyriver/tealeaves/issues/169)) ([b1de5a5](https://github.com/alphyriver/tealeaves/commit/b1de5a5a331149b697273ba8ee022e91de56999a))
+* your share of messaging per person, with Dunbar's layers ([#172](https://github.com/alphyriver/tealeaves/issues/172)) ([87698d3](https://github.com/alphyriver/tealeaves/commit/87698d3b43f017cfa1ff55c922dab24d52131018))
+
+
+### Fixes
+
+* each job uses its own model's window on a shared llama-server router ([#189](https://github.com/alphyriver/tealeaves/issues/189)) ([741e254](https://github.com/alphyriver/tealeaves/commit/741e254fd7ca082253aa70ccca93d444355d7af2))
+* read output whole before grep -q in the Postgres upgrade and its check ([#120](https://github.com/alphyriver/tealeaves/issues/120)) ([cd1e68b](https://github.com/alphyriver/tealeaves/commit/cd1e68ba5bdc975e661043931790eefa0f1aeed5))
+* the bake-off sends the summary schema, as the summary job does ([#158](https://github.com/alphyriver/tealeaves/issues/158)) ([4b2531a](https://github.com/alphyriver/tealeaves/commit/4b2531a7cef14b6a7214b3aa7d78d15a5e140c5c))
+* the model bake-off runs one model at a time ([#178](https://github.com/alphyriver/tealeaves/issues/178)) ([6300f31](https://github.com/alphyriver/tealeaves/commit/6300f31303043895281b43d218d475b56945562e))
+* the token budget counts with each job's model on a router-mode llama-server ([#192](https://github.com/alphyriver/tealeaves/issues/192)) ([c4d2cdd](https://github.com/alphyriver/tealeaves/commit/c4d2cdd3eba3f8583626ac6f7e9a790026f0ae4f))
+
+
+### Performance
+
+* long jobs can read the closest and a spread of conversations ([#166](https://github.com/alphyriver/tealeaves/issues/166)) ([30325e5](https://github.com/alphyriver/tealeaves/commit/30325e5885699093fa376a0379308f0e59f89602))
+* model jobs can run two at once, checked first with tealeaves slots-check ([#164](https://github.com/alphyriver/tealeaves/issues/164)) ([00b3ee1](https://github.com/alphyriver/tealeaves/commit/00b3ee1998c2a668b2b12a331a566c5ae374e554))
+* score sentiment shortest first, with half precision behind a check ([#159](https://github.com/alphyriver/tealeaves/issues/159)) ([d07b49c](https://github.com/alphyriver/tealeaves/commit/d07b49c817adb06d82be88089858ff973f23033f))
+* short conversations can go without a summary, checked first on the Checks page ([#160](https://github.com/alphyriver/tealeaves/issues/160)) ([0ae954f](https://github.com/alphyriver/tealeaves/commit/0ae954fc1171bd5464313068f584f11dbb7389d7))
+
+
+### Docs
+
+* a CLAUDE.md with the working rules ([#148](https://github.com/alphyriver/tealeaves/issues/148)) ([803e727](https://github.com/alphyriver/tealeaves/commit/803e727ca119aa779d464c6278bf3e9225c64feb))
+* a README for new users, and a quick start on the demo data ([#165](https://github.com/alphyriver/tealeaves/issues/165)) ([718ecbe](https://github.com/alphyriver/tealeaves/commit/718ecbec76ff4c87af064565563333fd3f8f3c36))
+* the roadmap moves into milestones ([#142](https://github.com/alphyriver/tealeaves/issues/142)) ([ffb2a75](https://github.com/alphyriver/tealeaves/commit/ffb2a756ce06ad756c204d6aee2ac32c4a393f40))
+* the stock-take is brought up to date ([#168](https://github.com/alphyriver/tealeaves/issues/168)) ([a7d45e9](https://github.com/alphyriver/tealeaves/commit/a7d45e9600d9eda794d8834a7d4aadde51d1efed))
+* the test suite notes match CI ([#125](https://github.com/alphyriver/tealeaves/issues/125)) ([e585de8](https://github.com/alphyriver/tealeaves/commit/e585de84ab9cf1cb30e70d3f37d1067832957744))
+
 ## [0.6.1](https://github.com/alphyriver/tealeaves/compare/v0.6.0...v0.6.1) (2026-12-20)
 
 
