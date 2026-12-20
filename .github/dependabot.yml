@@ -1,4 +1,4 @@
-# Weekly pull requests that move the pinned GitHub Actions (full commit SHAs) to new releases.
+# Weekly pull requests for the pinned GitHub Actions (full commit SHAs), the Python packages and the Docker base images.
 version: 2
 updates:
   - package-ecosystem: github-actions
@@ -10,3 +10,38 @@ updates:
     groups:
       actions:
         patterns: ["*"]
+
+  # app/pyproject.toml. These change what the images install, so they go in the release notes under Dependencies.
+  - package-ecosystem: pip
+    directory: /app
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps
+    groups:
+      python-minor-and-patch:
+        update-types: [minor, patch]
+
+  # python:3.12-slim in app/Dockerfile. A move to another Python version is its own change (CI pins 3.12 too).
+  - package-ecosystem: docker
+    directory: /app
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps
+    ignore:
+      - dependency-name: python
+        update-types: [version-update:semver-major, version-update:semver-minor]
+
+  # The tealeaves Postgres image: pgvector on Postgres 16 and 19. pg_upgrade needs the same pgvector version on both,
+  # so they move together. The workflows' Postgres service images (ci.yml, screenshots.yml) aren't covered by
+  # Dependabot: bump them by hand in the same PR.
+  - package-ecosystem: docker
+    directory: /app/postgres
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps
+    groups:
+      pgvector:
+        patterns: ["pgvector/pgvector"]
