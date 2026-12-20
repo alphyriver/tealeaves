@@ -1,0 +1,531 @@
+"""The MCP server's tools, scopes and limits (mcp_server/server.py, tokens.py).
+
+Every tool's answer uses stand-ins (Person_001, Self) and never a real name, even where a finding's text holds
+one; excluded people never show; a token can only list and call the tools in its scope, and failed calls are
+recorded too; each token has its own rate limit; the server stays down when mcp.enabled is false.
+Needs DATABASE_URL (see conftest.py).
+"""
+import json
+import logging
+import os
+from datetime import date, datetime, timedelta, timezone
+
+import anyio
+import pytest
+
+pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+NAMES = ("Ana Example", "Ben Example", "Cleo Example", "Test Owner")
+MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+               "MCP-Protocol-Version": "2025-06-18"}
+
+
+@pytest.fixture(autouse=True)
+def secrets(tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    monkeypatch.delenv("MCP_ALLOWED_HOSTS", raising=False)
+    return tmp_path
+
+
+def _person(conn, name, **flags):
+    cols = ", ".join(["display_name", *flags])
+    marks = ", ".join(["%s"] * (1 + len(flags)))
+    return conn.execute(f"INSERT INTO persons ({cols}) VALUES ({marks}) RETURNING id",
+                        (name, *flags.values())).fetchone()[0]
+
+
+def _week(weeks_ago):
+    return date.today() - timedelta(days=date.today().weekday()) - timedelta(weeks=weeks_ago)
+
+
+def _rollup(conn, scope, pid, weeks_ago, period="week", **metrics):
+    for metric, value in metrics.items():
+        conn.execute("""INSERT INTO metric_rollups (person_id, scope, period, period_start, metric, value)
+                        VALUES (%s, %s, %s, %s, %s, %s)""",
+                     (pid, scope, period, _week(weeks_ago), metric.replace("__", "."), value))
+
+
+def _finding(conn, kind, payload, person=None, session=None, confidence=None):
+    return conn.execute(
+        """INSERT INTO findings (kind, job_key, person_id, session_id, route, model, prompt_version, payload, confidence)
+           VALUES (%s, %s, %s, %s, 'local', 'local-reader', 'v1', %s, %s) RETURNING id""",
+        (kind, f"{kind}|{person}|{session}", person, session, json.dumps(payload), confidence)).fetchone()[0]
+
+
+@pytest.fixture()
+def archive(conn):
+    from tealeaves import config as cfg
+    me = _person(conn, "Test Owner", tracked=True)
+    cfg.set_state(conn, "me_person_id", me)
+    ana = _person(conn, "Ana Example", tracked=True)
+    ben = _person(conn, "Ben Example", tracked=True)
+    cleo = _person(conn, "Cleo Example", tracked=True, excluded=True)
+    now = datetime.now(timezone.utc)
+    chats = {}
+    for pid in (ana, ben, cleo):
+        chats[pid] = conn.execute(
+            """INSERT INTO chats (platform, platform_chat_id, kind, counterpart_person_id)
+               VALUES ('telegram', %s, 'direct', %s) RETURNING id""", (f"d{pid}", pid)).fetchone()[0]
+        ids = [conn.execute(
+            """INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, body)
+               VALUES (%s, %s, %s, %s, %s, 'hi') RETURNING id""",
+            (chats[pid], f"{pid}-{i}", me if i % 2 else pid, bool(i % 2), now - timedelta(days=3, minutes=i))).fetchone()[0]
+            for i in range(4)]
+    sess = conn.execute(
+        """INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id, message_count,
+                                 gap_hours, content_hash) VALUES (%s, %s, %s, %s, %s, 4, 1, 'h') RETURNING id""",
+        (chats[ana], now - timedelta(days=10), now - timedelta(days=10), ids[0], ids[-1])).fetchone()[0]
+    _finding(conn, "summary", {"summary": "Ana Example and Test Owner planned dinner"}, ana, sess)
+    _finding(conn, "label", {"warmth": {"value": 0.8, "evidence": [sess], "quote": "thanks Ana Example"},
+                             "humour": {}, "notes": "",
+                             "traits": [{"name": "patient", "evidence": [sess, "not-an-id"]}]}, ana, confidence=0.7)
+    _finding(conn, "self_profile", {"curiosity": {"value": 0.6, "evidence": [sess]}}, me, confidence=0.5)
+    for name, count in (("dinner with Ana Example", 3), ("work", 5)):
+        _finding(conn, "topic", {"name": name, "count": count,
+                                 "last_seen": (now - timedelta(days=4)).isoformat()}, ana)
+    _finding(conn, "open_loop", {"text": "Ana Example sends the photos", "owner": "them", "status": "open",
+                                 "kind": "promise"}, ana, sess)
+    _finding(conn, "open_loop", {"text": "book a table for Ana Example", "owner": "me", "status": "open",
+                                 "kind": "plan"}, ana, sess)
+    _finding(conn, "open_loop", {"text": "ask Ben Example about the trip", "owner": "me", "status": "done",
+                                 "kind": "question"}, ben)
+    _finding(conn, "open_loop", {"text": "Cleo Example owes a reply", "owner": "them", "status": "open",
+                                 "kind": "question"}, cleo)
+    # weekly rollups: two weeks for Ana, one for Ben, one for Cleo (excluded)
+    _rollup(conn, "person", ana, 1, messages__sent=10, messages__received=20, words__sent=50, words__received=150,
+            sessions=4, sessions_started_by_me=1, emoji__sent=5, formal__sent=2, informal__sent=8,
+            scored__sent=10, sentiment_mean__sent=0.5, style_matching=0.9, questions__sent=2,
+            turns__received=9, reply_latency_median__received=60)
+    _rollup(conn, "person", ana, 2, messages__sent=10, words__sent=50, sessions=1, scored__sent=30,
+            sentiment_mean__sent=-0.5, style_matching=0.4, turns__received=1, reply_latency_median__received=9000)
+    _rollup(conn, "person", ben, 1, messages__sent=10, words__sent=200, emoji__sent=0, formal__sent=9,
+            informal__sent=1, sessions=1, style_matching=0.5)
+    _rollup(conn, "person", cleo, 1, messages__sent=30, words__sent=30)
+    _rollup(conn, "all", None, 1, messages__sent=60, messages__received=40, sessions=6)
+    _rollup(conn, "self", me, 1, messages__sent=60)
+    _rollup(conn, "all", None, 0, period="day", messages__sent=3)
+    conn.commit()
+    return {"me": me, "ana": ana, "ben": ben, "cleo": cleo, "session": sess}
+
+
+def _token(conn, pid):
+    """The stand-in the server gives this person (made on first use)."""
+    from tealeaves import config as cfg
+    from tealeaves.privacy.anonymiser import Anonymiser
+    tok = Anonymiser(conn, cfg.Config.load(conn)).person_token(pid)
+    conn.commit()
+    return tok
+
+
+def _no_names(payload):
+    text = json.dumps(payload, ensure_ascii=False)
+    for name in NAMES:
+        for part in name.split():
+            if part != "Test" and part != "Example":
+                assert part not in text, f"{part!r} leaked: {text[:300]}"
+    return text
+
+
+def test_person_profile_gives_metrics_labels_topics_and_loops_with_stand_ins(archive, conn):
+    from tealeaves.mcp_server.server import person_profile
+    tok = _token(conn, archive["ana"])
+    out = person_profile(tok, window_days=90)
+    text = _no_names(out)
+    assert out["person"] == tok and out["last_contact_days_ago"] == 3
+    m = out["metrics"]
+    assert m["messages.sent"] == 20 and m["sessions"] == 5
+    assert m["initiation_ratio"] == round(1 / 5, 3)
+    assert m["word_share"] == round(100 / 250, 3)
+    assert m["emoji_rate.sent"] == round(100 * 5 / 100, 3)
+    assert m["question_ratio.sent"] == round(2 / 20, 3)
+    assert m["sentiment_mean.sent"] == round((0.5 * 10 - 0.5 * 30) / 40, 3)  # weighted by scored messages
+    assert m["style_matching"] == round((0.9 * 4 + 0.4 * 1) / 5, 3)
+    assert m["reply_latency_median.received"] == 60  # the week with 9 replies outweighs the one with 1
+    labels = out["labels"]
+    assert labels["overall_confidence"] == pytest.approx(0.7) and labels["made_by"] == "local"
+    assert "humour" not in labels["ratings"] and "notes" not in labels["ratings"]  # empty ratings dropped
+    assert labels["ratings"]["traits"][0]["name"] == "patient"
+    ev = labels["evidence_sessions"][str(archive["session"])]
+    assert ev["days_ago"] == 10 and "planned dinner" in ev["summary"]
+    assert [t["topic"].split()[0] for t in out["topics"]] == ["work", "dinner"]  # busiest first
+    assert out["topics"][0]["last_seen_days_ago"] == 4
+    assert {lp["owed_by"] for lp in out["open_loops"]} == {"Self", "them"}
+    assert all(lp["person"] == tok and lp["age_days"] == 10 for lp in out["open_loops"])
+    assert "Person_" in text
+    logged = conn.execute("SELECT destination, purpose FROM outbound_log").fetchall()
+    assert logged == [("mcp", "mcp:person_profile")]
+
+
+def test_a_person_with_no_labels_or_topics_yet(archive, conn):
+    from tealeaves.mcp_server.server import person_profile
+    out = person_profile(_token(conn, archive["ben"]), window_days=5000)  # capped at ten years
+    assert out["labels"] is None and out["topics"] == [] and out["open_loops"] == []
+    assert out["metrics"]["messages.sent"] == 10
+
+
+@pytest.mark.parametrize("who", ["Person_999", "Self", "cleo"])
+def test_person_profile_refuses_unknown_self_and_excluded(archive, conn, who):
+    from tealeaves.mcp_server.server import person_profile
+    token = _token(conn, archive["cleo"]) if who == "cleo" else who
+    assert person_profile(token) == {"error": "unknown person token"}
+
+
+def test_a_label_without_any_summary_says_so(archive, conn):
+    from tealeaves.mcp_server.server import person_profile
+    conn.execute("DELETE FROM findings WHERE kind = 'summary'")
+    conn.commit()
+    out = person_profile(_token(conn, archive["ana"]))
+    (ev,) = out["labels"]["evidence_sessions"].values()
+    assert ev["summary"] == "not summarised yet"
+
+
+def test_self_profile_compares_style_and_lists_what_self_owes(archive, conn):
+    from tealeaves.mcp_server.server import self_profile
+    ana, ben = _token(conn, archive["ana"]), _token(conn, archive["ben"])
+    out = self_profile(window_days=90)
+    _no_names(out)
+    shift = out["style_shift_by_contact"]
+    assert set(shift) == {ana, ben}  # Cleo is excluded
+    assert shift[ana]["msg_length"] == 5.0 and shift[ben]["msg_length"] == 20.0
+    # averages over everyone in the window, Cleo's messages included in the baseline
+    assert shift[ana]["msg_length_diff"] == round(5.0 - 330 / 60, 3)
+    assert shift[ana]["formality"] == 0.2 and shift[ben]["formality"] == 0.9
+    assert shift[ana]["formality_diff"] == round(0.2 - 11 / 20, 3)
+    assert shift[ana]["style_matching"] == round((0.9 * 4 + 0.4) / 5, 3)
+    assert "style_matching_diff" in shift[ben]
+    (owed,) = out["owes"]  # Ben's question is done; the others are owed by them
+    assert owed["text"] == f"book a table for {ana}" and owed["person"] == ana  # the name in the text is replaced
+    assert all(o["owed_by"] == "Self" and o["status"] == "open" for o in out["owes"])
+    assert out["metrics_all_chats_sent_side"] == {"messages.sent": 60, "sessions": 6}
+    assert out["labels"]["ratings"]["curiosity"]["value"] == 0.6
+    only_ben = self_profile(window_days=90, compare_with=[ben, "Person_404"])["style_shift_by_contact"]
+    assert set(only_ben) == {ben}
+
+
+def test_style_shift_is_empty_without_messages_from_self(conn):
+    from tealeaves import config as cfg
+    from tealeaves.mcp_server.server import _style_shift
+    from tealeaves.privacy.anonymiser import Anonymiser
+    assert _style_shift(conn, Anonymiser(conn, cfg.Config.load(conn)), date.today() - timedelta(days=30), None) == {}
+
+
+def test_get_metrics_for_a_person_self_and_everyone(archive, conn):
+    from tealeaves.mcp_server.server import get_metrics
+    tok = _token(conn, archive["ana"])
+    out = get_metrics(["messages"], person=tok, window_days=30)
+    _no_names(out)
+    assert set(out["series"]) == {"messages.sent", "messages.received"}  # a bare name means both directions
+    assert out["series"]["messages.sent"] == [{"days_ago": (date.today() - _week(w)).days, "value": 10.0}
+                                              for w in (2, 1)]  # oldest first
+    assert get_metrics(["messages.sent"], person="Self")["series"]["messages.sent"][0]["value"] == 60
+    daily = get_metrics(["messages.sent"], person="all", period="day")
+    assert daily["period"] == "day" and daily["series"]["messages.sent"][0]["days_ago"] == (date.today() - _week(0)).days
+    assert get_metrics(["sessions"], period="fortnight")["period"] == "week"
+    assert get_metrics(["messages.sent"], person="Person_404") == {"error": "unknown person token"}
+    assert get_metrics(["messages.sent"], person=_token(conn, archive["cleo"])) == {"error": "unknown person token"}
+
+
+def test_open_loops_filters_and_never_shows_excluded_people(archive, conn):
+    from tealeaves.mcp_server.server import open_loops
+    everything = open_loops(person="all", owner="any", status="any")
+    text = _no_names(everything)
+    assert len(everything["loops"]) == 3 and "owes a reply" not in text
+    assert [lp["text"] for lp in open_loops(owner="me")["loops"]] == [
+        lp["text"] for lp in everything["loops"] if lp["owed_by"] == "Self" and lp["status"] == "open"]
+    ben = _token(conn, archive["ben"])
+    (done,) = open_loops(person=ben, owner="nonsense", status="done")["loops"]
+    assert done["person"] == ben and done["age_days"] is None and done["kind"] == "question"
+    assert open_loops(person=ben, status="weird")["loops"] == []  # an unknown status means open
+    assert open_loops(person="Person_404") == {"error": "unknown person token"}
+
+
+def test_list_people_uses_stand_ins_only(archive, conn):
+    from tealeaves.mcp_server.server import list_people
+    out = list_people(tracked_only=False, limit=0)
+    _no_names(out)
+    assert len(out["people"]) == 1 and out["total"] == 2  # limit is at least 1; Cleo and Self never listed
+    assert all(p["person"].startswith("Person_") for p in out["people"])
+
+
+def test_model_sweep_catches_a_name_the_other_passes_missed(archive, conn, monkeypatch):
+    import tealeaves.llm
+    from tealeaves.mcp_server.server import open_loops
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.llm_sweep_mcp', 'true', 'ui')")
+    _finding(conn, "open_loop", {"text": "Zorvath Quillby will call", "owner": "them", "status": "open"},
+             archive["ana"])
+    conn.commit()
+
+    class Sweep:
+        def __init__(self, c, conn=None):
+            pass
+
+        def complete_json(self, job_type, messages, schema=None, route=None):
+            text = messages[-1]["content"]
+            return {"items": [{"text": "Zorvath Quillby", "kind": "person"}] if "Zorvath" in text else []}
+
+    monkeypatch.setattr(tealeaves.llm, "LLM", Sweep)
+    text = json.dumps(open_loops())
+    assert "Zorvath" not in text and "will call" in text
+
+
+def test_weighted_median_and_combine_edge_cases():
+    from tealeaves.mcp_server.server import _combine, _weighted_median
+    assert _weighted_median([(5.0, 1.0), (1.0, 1.0), (100.0, 1.0)]) == 5.0
+    assert _weighted_median([(3.0, 1.0)]) == 3.0
+    assert _combine([]) == {}
+    w = date(2026, 1, 5)
+    out = _combine([("messages.sent", w, 0.0), ("words.sent", w, 0.0), ("sessions", w, 0.0)])
+    assert "initiation_ratio" not in out and "word_share" not in out and "question_ratio.sent" not in out
+
+
+# ---- scopes, call records and auth ----
+
+def _call(name, args, caller):
+    from tealeaves.mcp_server import server, tokens
+
+    async def go():
+        mark = tokens.CURRENT.set(caller)
+        try:
+            return await server.server.call_tool(name, args)
+        finally:
+            tokens.CURRENT.reset(mark)
+
+    return anyio.run(go)
+
+
+def _list(caller):
+    from tealeaves.mcp_server import server, tokens
+
+    async def go():
+        mark = tokens.CURRENT.set(caller)
+        try:
+            return [t.name for t in await server.server.list_tools()]
+        finally:
+            tokens.CURRENT.reset(mark)
+
+    return anyio.run(go)
+
+
+def test_a_token_lists_and_calls_only_its_scope(archive, conn):
+    from mcp.server.mcpserver.exceptions import ToolError
+    from tealeaves.mcp_server import tokens
+    tid, _v = tokens.create(conn, "phone", ["open_loops"])
+    conn.commit()
+    caller = tokens.Caller(tid, "phone", ("open_loops",))
+    assert _list(caller) == ["open_loops"]
+    assert _list(None) == []  # no caller, no tools
+    for tool in tokens.TOOLS:
+        if tool == "open_loops":
+            continue
+        with pytest.raises(ToolError, match="may not use"):
+            _call(tool, {}, caller)
+    with pytest.raises(ToolError):
+        _call("delete_everything", {}, caller)  # not a tool: refused, not recorded
+    with pytest.raises(ToolError):
+        _call("open_loops", {}, None)
+    res = _call("open_loops", {"person": "all"}, caller)
+    assert not res.is_error
+    rows = conn.execute("SELECT tool, status, detail FROM mcp_calls ORDER BY id").fetchall()
+    assert [r[1] for r in rows] == ["refused"] * 4 + ["ok"]
+    assert all(r[2] == "not in this token's scope" for r in rows[:4])
+    assert "delete_everything" not in {r[0] for r in rows}
+
+
+def test_a_failing_call_is_recorded_as_failed(archive, conn):
+    from mcp.server.mcpserver.exceptions import ToolError
+    from tealeaves.mcp_server import tokens
+    tid, _v = tokens.create(conn, "laptop", list(tokens.TOOLS))
+    conn.commit()
+    caller = tokens.Caller(tid, "laptop", tuple(tokens.TOOLS))
+    with pytest.raises(ToolError):
+        _call("person_profile", {"person": "Person_001", "window_days": "a lot"}, caller)
+    row = conn.execute("SELECT tool, status, detail, size_bytes FROM mcp_calls").fetchone()
+    assert row[:3] == ("person_profile", "failed", "ToolError") and row[3] is None
+
+
+def test_a_call_record_that_cannot_be_written_is_logged_not_raised(monkeypatch, caplog):
+    from tealeaves.mcp_server import server, tokens
+
+    def broken(*a, **k):
+        raise RuntimeError("disk full")
+
+    monkeypatch.setattr(tokens, "record_call", broken)
+    with caplog.at_level(logging.ERROR, logger="tealeaves.mcp_server.server"):
+        server._record(None, "list_people", {}, "ok")
+    assert "could not record an MCP call to list_people" in caplog.text
+
+
+class _App:
+    """An inner ASGI app that notes who the middleware let through."""
+
+    def __init__(self):
+        self.seen = []
+
+    async def __call__(self, scope, receive, send):
+        from tealeaves.mcp_server import tokens
+        self.seen.append(tokens.CURRENT.get())
+
+
+def _asgi(mw, path="/mcp", auth=None, kind="http"):
+    sent = []
+    headers = [(b"authorization", auth.encode())] if auth else []
+
+    async def receive():
+        return {"type": "http.request", "body": b""}
+
+    async def send(msg):
+        sent.append(msg)
+
+    anyio.run(mw, {"type": kind, "path": path, "headers": headers, "method": "POST",
+                   "query_string": b"", "server": ("t", 80), "scheme": "http", "root_path": ""}, receive, send)
+    return next((m["status"] for m in sent if m["type"] == "http.response.start"), None)
+
+
+def test_auth_rate_limits_each_token_on_its_own(conn):
+    from tealeaves.mcp_server import server, tokens
+    a_id, a = tokens.create(conn, "a", ["get_metrics"])
+    _b_id, b = tokens.create(conn, "b", ["get_metrics"])
+    conn.commit()
+    inner = _App()
+    mw = server.TokenAuth(inner, server_token="server-secret", per_minute=2)
+    assert [_asgi(mw, auth=f"Bearer {a}") for _ in range(3)] == [None, None, 429]
+    assert _asgi(mw, auth=f"bearer {b}") is None  # b has its own allowance; "bearer" in any case
+    assert _asgi(mw, auth="Bearer server-secret") is None
+    assert [c.id for c in inner.seen] == [a_id, a_id, _b_id, None]
+    assert inner.seen[-1].scope == tuple(tokens.TOOLS)  # the server token may use every tool
+    assert tokens.CURRENT.get() is None  # reset after each request
+    # calls older than a minute no longer count
+    mw.calls[a_id] = type(mw.calls[a_id])([0.0, 1.0])
+    assert _asgi(mw, auth=f"Bearer {a}") is None and len(mw.calls[a_id]) == 1
+
+
+def test_auth_turns_away_missing_and_unknown_tokens_but_not_health_checks(conn):
+    from tealeaves.mcp_server import server
+    inner = _App()
+    mw = server.TokenAuth(inner, server_token=None, per_minute=5)
+    assert _asgi(mw) == 401
+    assert _asgi(mw, auth="Basic abc") == 401
+    assert _asgi(mw, auth="Bearer not-a-tealeaves-token") == 401
+    assert _asgi(mw, auth="Bearer tl_unknown") == 401
+    assert _asgi(mw, auth="Bearer ") == 401
+    assert inner.seen == []
+    assert _asgi(mw, path="/healthz") is None and _asgi(mw, kind="lifespan") is None
+    assert inner.seen == [None, None]
+
+
+def test_allowed_hosts_turn_away_other_host_headers(conn, secrets, monkeypatch):
+    from starlette.testclient import TestClient
+    from tealeaves.mcp_server import server
+    (secrets / "mcp_token").write_text("server-secret")
+    monkeypatch.setenv("MCP_ALLOWED_HOSTS", " tealeaves.lan:8081 , ")
+    body = {"jsonrpc": "2.0", "id": 1, "method": "tools/list"}
+    headers = {**MCP_HEADERS, "Authorization": "Bearer server-secret"}
+    with TestClient(server.build_app()) as mcp:
+        assert mcp.get("/healthz").json() == {"ok": True}  # no token needed
+        assert mcp.post("/mcp", headers=headers, json=body).status_code == 421
+        ok = mcp.post("/mcp", headers={**headers, "Host": "tealeaves.lan:8081"}, json=body)
+        assert ok.status_code == 200 and len(ok.json()["result"]["tools"]) == 5
+
+
+def test_heartbeat_keeps_going_after_a_failure(monkeypatch, caplog):
+    from tealeaves.mcp_server import server
+    beats = []
+
+    def beat():
+        beats.append(1)
+        if len(beats) == 1:
+            raise RuntimeError("db down")
+
+    class Stop(Exception):
+        pass
+
+    async def sleep(_s):
+        if len(beats) >= 2:
+            raise Stop
+
+    monkeypatch.setattr(server, "beat", beat)
+    monkeypatch.setattr(server.anyio, "sleep", sleep)
+    with caplog.at_level(logging.ERROR, logger="tealeaves.mcp_server.server"), pytest.raises(Stop):
+        anyio.run(server._heartbeat)
+    assert len(beats) == 2 and "could not note the MCP server's heartbeat" in caplog.text
+
+
+def test_anonymiser_models_load_at_start_only_when_presidio_is_on(conn, monkeypatch, caplog):
+    from tealeaves.mcp_server import server
+    from tealeaves.privacy import anonymiser
+    loaded = []
+    monkeypatch.setattr(anonymiser, "shared_presidio", lambda: loaded.append(1))
+    server._load_presidio()
+    assert loaded == [1]
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.presidio', 'false', 'ui')")
+    conn.commit()
+    server._load_presidio()
+    assert loaded == [1]
+
+    def broken():
+        raise RuntimeError("model missing")
+
+    monkeypatch.setattr(server, "_load_presidio", broken)
+    with caplog.at_level(logging.ERROR, logger="tealeaves.mcp_server.server"):
+        anyio.run(server._warm_presidio)  # logged, not raised
+    assert "could not load the anonymiser's models" in caplog.text
+
+
+def test_main_starts_uvicorn_on_the_mcp_port(conn, monkeypatch):
+    import uvicorn
+    from tealeaves.mcp_server import server
+    runs = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, **kw: runs.append(kw))
+    monkeypatch.setenv("MCP_PORT", "9099")
+    server.main()
+    assert runs == [{"host": "0.0.0.0", "port": 9099, "log_level": "info"}]
+
+
+def test_main_does_not_start_when_mcp_is_switched_off(conn, monkeypatch):
+    import uvicorn
+    from tealeaves.mcp_server import server
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('mcp.enabled', 'false', 'ui')")
+    conn.commit()
+    runs = []
+    monkeypatch.setattr(uvicorn, "run", lambda *a, **kw: runs.append(kw))
+    server.main()
+    assert runs == []
+
+
+# ---- tokens.py ----
+
+def test_rotate_revoke_and_scope_only_touch_live_tokens(conn):
+    from tealeaves.mcp_server import tokens
+    tid, value = tokens.create(conn, "  my   laptop  " + "x" * 60, ["open_loops", "nope", "list_people"])
+    name, scope = conn.execute("SELECT name, scope FROM mcp_tokens WHERE id = %s", (tid,)).fetchone()
+    assert name == ("my laptop " + "x" * 60)[:tokens.NAME_MAX] and scope == ["list_people", "open_loops"]
+    assert tokens.set_scope(conn, tid, ["get_metrics"]) is True
+    assert tokens.lookup(conn, value).scope == ("get_metrics",)
+    assert tokens.revoke(conn, tid) == name
+    assert tokens.revoke(conn, tid) is None
+    assert tokens.rotate(conn, tid) is None
+    assert tokens.set_scope(conn, tid, ["list_people"]) is False
+    assert tokens.lookup(conn, "") is None and tokens.lookup(conn, "no-prefix") is None
+    assert tokens.scope_label([]) == "Nothing" and tokens.scope_label(list(tokens.TOOLS)) == "All read tools"
+    assert not tokens.server_token_matches("x", None) and tokens.server_token_matches("s3", "s3")
+
+
+def test_call_records_cut_long_arguments(conn):
+    from tealeaves.mcp_server import tokens
+    tid, _v = tokens.create(conn, "laptop", list(tokens.TOOLS))
+    caller = tokens.Caller(tid, "laptop", tuple(tokens.TOOLS))
+    args = {"compare_with": [f"Person_{i:03d}" for i in range(30)], "nested": {"k" * 100: "v" * 100},
+            "when": date(2026, 1, 2), "n": 3, "flag": True, "none": None}
+    tokens.record_call(conn, caller, "self_profile", args, "failed", "E" * 300, 10, None)
+    stored, detail = conn.execute("SELECT args, detail FROM mcp_calls").fetchone()
+    assert len(stored["compare_with"]) == 20
+    assert stored["nested"] == {"k" * 64: "v" * 64}
+    assert stored["when"] == "2026-01-02" and stored["n"] == 3 and stored["flag"] is True and stored["none"] is None
+    assert len(detail) == 200
+    assert conn.execute("SELECT last_used_at IS NOT NULL FROM mcp_tokens").fetchone()[0]
+    line = tokens.args_text("self_profile", {"compare_with": ["Person_001", "Person_002", "Person_003",
+                                                               "Person_004", "Person_005"],
+                                             "person": "Self", "window_days": 30, "empty": ""})
+    assert line == "self_profile, compare_with Person_001, Person_002, Person_003, Person_004…, Self, window_days 30"

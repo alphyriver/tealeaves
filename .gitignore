@@ -18,3 +18,5 @@ __pycache__/
 # Left behind by pip install . in the test container
 app/build/
 *.egg-info/
+.coverage
+coverage.xml

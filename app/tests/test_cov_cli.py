@@ -1,0 +1,280 @@
+"""The command line (python -m tealeaves <command>).
+
+migrate, synth, import-file, anonymiser-eval and model-bakeoff run for real against the test database, with
+the model faked; the long-running services (importer, worker, api, mcp), the metrics push's HTTP client and
+the Telegram login are replaced, so only the wiring from command to code is checked for those.
+Needs DATABASE_URL (see conftest.py).
+"""
+import json
+import os
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+import pytest
+
+pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+
+@pytest.fixture
+def secrets(tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+    d = tmp_path / "secrets"
+    d.mkdir()
+    (d / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    monkeypatch.setenv("SECRETS_DIR", str(d))
+    return d
+
+
+def _run(*argv):
+    from tealeaves.__main__ import main
+    main(list(argv))
+
+
+def _last_json(out: str):
+    return json.loads(out.strip().splitlines()[-1])
+
+
+def test_a_command_is_required(capsys):
+    with pytest.raises(SystemExit) as e:
+        _run()
+    assert e.value.code == 2
+    assert "required" in capsys.readouterr().err
+
+
+def test_help_lists_every_command(capsys):
+    with pytest.raises(SystemExit) as e:
+        _run("--help")
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    for cmd in ("migrate", "import-file", "importer", "worker", "api", "mcp", "push-metrics", "telegram-login",
+                "anonymiser-eval", "model-bakeoff", "synth"):
+        assert cmd in out
+
+
+def test_migrate(conn, capsys):
+    _run("migrate")
+    assert capsys.readouterr().out.strip() == "database is up to date"
+
+
+def test_synth_writes_a_first_and_a_later_export(tmp_path, capsys):
+    from tealeaves import synth
+    _run("synth", "--out", str(tmp_path / "a.json"), "--seed", "3")
+    first = _last_json(capsys.readouterr().out)
+    assert first["file"] == str(tmp_path / "a.json") and first["chats"] == 18
+    _run("synth", "--out", str(tmp_path / "b.json"), "--seed", "3", "--later")
+    later = _last_json(capsys.readouterr().out)
+    assert later["messages"] == first["messages"] + 12
+    assert json.loads((tmp_path / "b.json").read_text()) == synth.build(later=True, seed=3)
+
+
+def test_import_file_then_a_later_export_then_the_same_file_again(conn, tmp_path, capsys, secrets):
+    from tealeaves import synth
+    first, later = tmp_path / "first.json", tmp_path / "later.json"
+    total = synth.write(first)["messages"]
+    synth.write(later, later=True)
+    _run("import-file", str(first))
+    res = _last_json(capsys.readouterr().out)
+    # the 60-sender group, the channel, the bot and saved messages are left out
+    skipped = sum(len(c["messages"]) for c in synth.build()["chats"]["list"]
+                  if c.get("name") in ("Uni batch 2019", "Deals channel", "Weather bot") or c["type"] == "saved_messages")
+    assert res["status"] == "done" and res["chats_skipped"] == 4
+    assert res["messages_new"] == total - skipped
+    me = conn.execute("SELECT value FROM settings WHERE key = 'state.me_person_id'").fetchone()
+    assert me is not None  # import-file makes the owner's person row
+    _run("import-file", str(later))
+    res2 = _last_json(capsys.readouterr().out)
+    assert (res2["status"], res2["messages_new"], res2["messages_updated"]) == ("done", 12, 1)
+    _run("import-file", str(first))
+    dup = _last_json(capsys.readouterr().out)
+    assert dup["status"] == "duplicate" and dup["messages_new"] == 0
+    assert conn.execute("SELECT count(*) FROM imports WHERE status = 'done'").fetchone()[0] == 2
+
+
+@pytest.mark.parametrize("argv, module, expected", [
+    (["importer"], "tealeaves.importer_service", {}),
+    (["worker"], "tealeaves.worker", {"once": False}),
+    (["worker", "--once"], "tealeaves.worker", {"once": True}),
+    (["api"], "tealeaves.api.app", {}),
+    (["mcp"], "tealeaves.mcp_server.server", {}),
+])
+def test_service_commands_start_the_right_service(monkeypatch, argv, module, expected):
+    import importlib
+    mod = importlib.import_module(module)
+    calls = []
+    monkeypatch.setattr(mod, "main", lambda **kw: calls.append(kw))
+    _run(*argv)
+    assert calls == [expected]
+
+
+def test_push_metrics_prints_what_was_sent(conn, monkeypatch, capsys):
+    import httpx
+    from tealeaves.metrics import push
+    sent = []
+
+    class FakeHTTP:
+        def __init__(self, timeout=None):
+            pass
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *exc):
+            return False
+
+        def post(self, url, params=None, content=None, timeout=None):
+            sent.append(url)
+            return httpx.Response(204, request=httpx.Request("POST", url))
+
+    monkeypatch.setattr(push.httpx, "Client", FakeHTTP)
+    _run("push-metrics")
+    res = _last_json(capsys.readouterr().out)
+    assert res["samples"] >= 2  # at least the two jobs-pending gauges
+    assert sent and all(u.startswith("http://victoriametrics:8428/") for u in sent)
+
+
+@pytest.mark.parametrize("argv, expected", [([], None), (["--out", "/tmp/tg"], Path("/tmp/tg"))])
+def test_telegram_login_hands_over_the_folder(monkeypatch, argv, expected):
+    from tealeaves.importers import telegram_api
+    got = []
+
+    async def fake_login(out):
+        got.append(out)
+
+    monkeypatch.setattr(telegram_api, "interactive_login", fake_login)
+    _run("telegram-login", *argv)
+    assert got == [expected]
+
+
+@pytest.fixture
+def testset(tmp_path):
+    p = tmp_path / "set.jsonl"
+    p.write_text("\n".join(json.dumps(r) for r in [
+        {"text": "my number is 9123 4567, whatsapp me", "must_remove": ["9123 4567"]},
+        {"text": "mail me at zed.example@example.com", "must_remove": ["zed.example@example.com"]},
+        {"text": "Zorblax Quint is coming over", "must_remove": ["Zorblax Quint"]},
+    ]) + "\n\n")
+    return p
+
+
+def test_anonymiser_eval_reports_recall_and_misses(conn, secrets, testset, capsys):
+    from tealeaves import config as cfg
+    with pytest.raises(SystemExit) as e:
+        _run("anonymiser-eval", str(testset), "--no-sweep", "--min", "0.5")
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    assert "recall 66.7% on 3 identifying strings" in out
+    assert "missed 'Zorblax Quint'" in out and "9123 4567'" not in out.split("missed", 1)[1]
+    state = cfg.get_state(conn, "anonymiser_recall")
+    assert state["file"] == "set.jsonl" and state["sweep"] is False and abs(state["recall"] - 2 / 3) < 1e-9
+    # the test set's stand-ins are not kept
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0
+
+
+def test_anonymiser_eval_fails_below_the_minimum(conn, secrets, testset, capsys):
+    with pytest.raises(SystemExit) as e:
+        _run("anonymiser-eval", str(testset), "--no-sweep", "--min", "0.9")
+    assert e.value.code == 1
+
+
+def test_anonymiser_eval_with_the_model_sweep(conn, secrets, testset, monkeypatch, capsys):
+    import tealeaves.llm
+    from tealeaves import config as cfg
+
+    class SweepModel:
+        def __init__(self, c, conn=None):
+            pass
+
+        def complete_json(self, job_type, messages, schema=None, route=None):
+            text = messages[-1]["content"]
+            return {"items": [{"text": "Zorblax Quint", "kind": "person"}] if "Zorblax Quint" in text else []}
+
+    monkeypatch.setattr(tealeaves.llm, "LLM", SweepModel)
+    with pytest.raises(SystemExit) as e:
+        _run("anonymiser-eval", str(testset), "--min", "1")
+    assert e.value.code == 0
+    assert "recall 100.0%" in capsys.readouterr().out
+    assert cfg.get_state(conn, "anonymiser_recall")["sweep"] is True
+
+
+def test_anonymiser_eval_default_test_set(conn, secrets, capsys):
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--no-sweep")
+    out = capsys.readouterr().out
+    n = sum(len(json.loads(line)["must_remove"])
+            for line in (Path(__file__).parent / "anonymiser_testset.jsonl").read_text().splitlines() if line.strip())
+    assert f"on {n} identifying strings" in out
+
+
+def _seed_sessions(conn, n_sessions=2, per_session=6):
+    from tealeaves import config as cfg
+    me = conn.execute("INSERT INTO persons (display_name, tracked) VALUES ('Test Owner', true) RETURNING id").fetchone()[0]
+    cfg.set_state(conn, "me_person_id", me)
+    ana = conn.execute("INSERT INTO persons (display_name, tracked) VALUES ('Ana Example', true) RETURNING id").fetchone()[0]
+    chat = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, counterpart_person_id)
+                           VALUES ('telegram', 'd1', 'direct', %s) RETURNING id""", (ana,)).fetchone()[0]
+    short = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, counterpart_person_id)
+                            VALUES ('telegram', 'd2', 'direct', %s) RETURNING id""", (ana,)).fetchone()[0]
+    t0 = datetime(2026, 11, 1, 10, tzinfo=timezone.utc)
+    sids = []
+    for s in range(n_sessions):
+        start = t0 + timedelta(days=s)
+        ids = []
+        for i in range(per_session):
+            ids.append(conn.execute(
+                """INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, body)
+                   VALUES (%s, %s, %s, %s, %s, %s) RETURNING id""",
+                (chat, f"{s}-{i}", me if i % 2 else ana, bool(i % 2), start + timedelta(minutes=i),
+                 f"line {s}.{i}")).fetchone()[0])
+        sids.append(conn.execute(
+            """INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id, message_count,
+                                     gap_hours, content_hash) VALUES (%s, %s, %s, %s, %s, %s, 1, 'h') RETURNING id""",
+            (chat, start, start + timedelta(minutes=per_session), ids[0], ids[-1], per_session)).fetchone()[0])
+    # too short for the bake-off
+    m = conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, body)
+                        VALUES (%s, 'x', %s, false, %s, 'hi') RETURNING id""", (short, ana, t0)).fetchone()[0]
+    conn.execute("""INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id,
+                                          message_count, gap_hours, content_hash) VALUES (%s, %s, %s, %s, %s, 1, 1, 'h')""",
+                 (short, t0, t0, m, m))
+    conn.commit()
+    return sids
+
+
+def test_model_bakeoff_writes_both_models_side_by_side(conn, secrets, tmp_path, monkeypatch, capsys):
+    import tealeaves.llm
+    sids = _seed_sessions(conn)
+    seen = []
+
+    class TwoModels:
+        def __init__(self, c, conn=None):
+            pass
+
+        def chat(self, model, messages):
+            seen.append((model, messages))
+            if model == "model-b":
+                return "not json at all", {}
+            return '```json\n{"summary": "they planned dinner"}\n```', {}
+
+    monkeypatch.setattr(tealeaves.llm, "LLM", TwoModels)
+    out = tmp_path / "bakeoff.md"
+    _run("model-bakeoff", "--model-a", "model-a", "--model-b", "model-b", "-n", "5", "--out", str(out))
+    assert "holds real chat text" in capsys.readouterr().out
+    text = out.read_text()
+    assert text.startswith("# Model bake-off: model-a vs model-b\n")
+    assert "2 sessions." in text  # the one-message session is left out
+    assert "| model-a | 0 | 0 |" in text and "| model-b | 0 | 2 |" in text
+    for sid in sids:
+        assert f"## Session {sid}" in text
+    assert text.count('"summary": "they planned dinner"') == 2
+    assert text.count("FAILED:") == 2
+    assert "line 0.0" in text  # the transcript is included for reading side by side
+    assert len(seen) == 4 and "Test Owner" in seen[0][1][0]["content"]
+    assert seen[0][1][1]["content"].count("Ana Example") == 3
+
+
+def test_python_dash_m_runs_main(tmp_path, monkeypatch, capsys):
+    import runpy
+    import sys
+    monkeypatch.setattr(sys, "argv", ["tealeaves", "synth", "--out", str(tmp_path / "s.json")])
+    monkeypatch.delitem(sys.modules, "tealeaves.__main__", raising=False)  # run it fresh, as python -m does
+    runpy.run_module("tealeaves", run_name="__main__")
+    assert _last_json(capsys.readouterr().out)["chats"] == 18

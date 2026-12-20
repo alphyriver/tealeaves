@@ -1,0 +1,257 @@
+"""The model client (tealeaves.llm) against a fake gateway, with no network.
+
+Covers retries and how a down model server is told apart from a real error (ModelServerDown makes the job
+wait; LLMError fails it), timeouts, the Claude route's gate, JSON clean-up (code fences, <think> blocks, prose
+around the object), the schema retry, embeddings, and usage rows.
+"""
+import json
+
+import httpx
+import pytest
+
+from tealeaves import config as cfg
+from tealeaves import llm as llm_mod
+from tealeaves.privacy import outbound
+
+SCHEMA = {"type": "object", "properties": {"mood": {"type": "string"}}, "required": ["mood"]}
+
+
+class Gateway:
+    """Answers each request with the next of the given responses (or raises it, for an exception)."""
+
+    def __init__(self, *responses):
+        self.responses = list(responses)
+        self.requests = []
+
+    def __call__(self, request):
+        self.requests.append(request)
+        nxt = self.responses.pop(0)
+        if isinstance(nxt, Exception):
+            raise nxt
+        return nxt
+
+    def bodies(self):
+        return [json.loads(r.content) for r in self.requests]
+
+
+def _reply(content, usage=None, status=200):
+    return httpx.Response(status, json={"choices": [{"message": {"content": content}}], "usage": usage})
+
+
+class Conn:
+    def __init__(self):
+        self.rows = []
+
+    def execute(self, sql, params):
+        self.rows.append(params)
+
+
+@pytest.fixture()
+def make(monkeypatch, tmp_path):
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    monkeypatch.delenv("LLM_BASE_URL", raising=False)
+    sleeps = []
+    monkeypatch.setattr(llm_mod.time, "sleep", sleeps.append)
+    real_client = httpx.Client
+
+    def build(gateway, conn=None, **cfg_over):
+        monkeypatch.setattr(httpx, "Client",
+                            lambda *a, **kw: real_client(*a, transport=httpx.MockTransport(gateway), **kw))
+        c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, cfg_over))
+        client = llm_mod.LLM(c, conn)
+        client.sleeps = sleeps
+        return client
+
+    return build
+
+
+# ---------- chat ----------
+
+def test_chat_sends_json_mode_and_returns_text_and_usage(make):
+    gw = Gateway(_reply('{"mood": "warm"}', {"prompt_tokens": 10, "completion_tokens": 3}))
+    client = make(gw)
+    text, usage = client.chat("local-reader", [{"role": "user", "content": "hi"}])
+    assert text == '{"mood": "warm"}' and usage == {"prompt_tokens": 10, "completion_tokens": 3}
+    body = gw.bodies()[0]
+    assert body["model"] == "local-reader" and body["response_format"] == {"type": "json_object"}
+    assert body["temperature"] == 0.2
+    assert gw.requests[0].url.path.endswith("/chat/completions")
+    assert gw.requests[0].headers["authorization"] == "Bearer sk-local"
+
+
+def test_chat_without_json_mode_and_an_empty_answer(make):
+    gw = Gateway(_reply(None))
+    text, usage = make(gw).chat("local-reader", [], json_mode=False, temperature=0.7)
+    assert text == "" and usage == {}
+    assert "response_format" not in gw.bodies()[0] and gw.bodies()[0]["temperature"] == 0.7
+
+
+def test_gateway_address_and_key_come_from_the_environment_and_secrets(make, monkeypatch, tmp_path):
+    (tmp_path / "litellm_master_key").write_text("sk-real\n")
+    monkeypatch.setenv("LLM_BASE_URL", "http://gateway.test/v9")
+    gw = Gateway(_reply("{}"))
+    make(gw).chat("x", [])
+    assert str(gw.requests[0].url) == "http://gateway.test/v9/chat/completions"
+    assert gw.requests[0].headers["authorization"] == "Bearer sk-real"
+
+
+def test_aliases_and_timeout_come_from_settings(make):
+    client = make(Gateway(), analysis={"models": {"local": "my-local", "claude": "my-claude", "embed": "my-embed"}},
+                  llm={"timeout_seconds": 42})
+    assert (client.local_alias, client.claude_alias, client.embed_alias) == ("my-local", "my-claude", "my-embed")
+    assert client.http.timeout.read == 42
+
+
+def test_a_gateway_that_drops_once_is_retried(make):
+    gw = Gateway(httpx.ConnectError("refused"), _reply("ok"))
+    client = make(gw)
+    assert client.chat("local-reader", [])[0] == "ok"
+    assert client.sleeps == [5] and len(gw.requests) == 2
+
+
+def test_a_gateway_that_never_answers_is_a_down_server(make):
+    gw = Gateway(*[httpx.ConnectError("refused")] * 3)
+    client = make(gw)
+    with pytest.raises(llm_mod.ModelServerDown, match="ConnectError"):
+        client.chat("local-reader", [])
+    assert client.sleeps == [5, 10]
+
+
+def test_a_timeout_counts_as_a_down_server(make):
+    client = make(Gateway(*[httpx.ReadTimeout("slow")] * 3))
+    with pytest.raises(llm_mod.ModelServerDown, match="ReadTimeout"):
+        client.chat("local-reader", [])
+
+
+def test_a_server_error_is_retried_then_answered(make):
+    gw = Gateway(httpx.Response(500, text="boom"), httpx.Response(503, text="busy"), _reply("fine"))
+    client = make(gw)
+    assert client.chat("local-reader", [])[0] == "fine"
+    assert client.sleeps == [5, 10]
+
+
+@pytest.mark.parametrize("status,text", [(503, "Service Unavailable"), (502, "bad gateway"), (504, "x"),
+                                         (500, "litellm.APIConnectionError: Connection refused"),
+                                         (500, "Request timed out")])
+def test_local_model_unreachable_is_a_down_server(make, status, text):
+    client = make(Gateway(*[httpx.Response(status, text=text)] * 3))
+    with pytest.raises(llm_mod.ModelServerDown, match=str(status)):
+        client.chat("local-reader", [])
+
+
+def test_a_real_server_error_is_an_error_not_a_wait(make):
+    client = make(Gateway(*[httpx.Response(500, text="KeyError: choices")] * 3))
+    with pytest.raises(llm_mod.LLMError) as e:
+        client.chat("local-reader", [])
+    assert not isinstance(e.value, llm_mod.ModelServerDown) and "KeyError" in str(e.value)
+
+
+def test_claude_unreachable_is_an_error_not_a_wait(make):
+    client = make(Gateway(*[httpx.Response(503, text="down")] * 3))
+    with pytest.raises(llm_mod.LLMError) as e:
+        client.chat("claude-reader", [])
+    assert not isinstance(e.value, llm_mod.ModelServerDown)
+
+
+def test_a_bad_request_fails_at_once_with_the_gateway_text(make):
+    gw = Gateway(httpx.Response(400, text="context window exceeded " + "x" * 1000))
+    with pytest.raises(llm_mod.LLMError, match="LiteLLM 400: context window exceeded") as e:
+        make(gw).chat("local-reader", [])
+    assert len(gw.requests) == 1 and len(str(e.value)) < 530  # gateway text is cut to 500 characters
+
+
+# ---------- complete_json ----------
+
+def test_complete_json_validates_and_records_usage(make):
+    conn = Conn()
+    gw = Gateway(_reply('{"mood": "warm"}', {"prompt_tokens": 12, "completion_tokens": 4}))
+    client = make(gw, conn)
+    assert client.complete_json("session_summary", [{"role": "user", "content": "hi"}], SCHEMA) == {"mood": "warm"}
+    assert conn.rows == [("local", "local-reader", "session_summary", 12, 4)]
+
+
+def test_no_usage_or_no_connection_records_nothing(make):
+    conn = Conn()
+    make(Gateway(_reply('{"mood": "a"}')), conn).complete_json("t", [], SCHEMA)
+    assert conn.rows == []
+    assert make(Gateway(_reply('{"mood": "a"}', {"prompt_tokens": 1}))).complete_json("t", [], SCHEMA) == {"mood": "a"}
+
+
+@pytest.mark.parametrize("raw", [
+    '```json\n{"mood": "calm"}\n```',
+    '```{"mood": "calm"}```',
+    '<think>they seem relaxed {not json}</think>\n{"mood": "calm"}',
+    'Sure! Here is the JSON: {"mood": "calm"} Hope that helps.',
+])
+def test_complete_json_cleans_up_what_local_models_wrap_around_json(make, raw):
+    gw = Gateway(_reply(raw))
+    assert make(gw).complete_json("t", [], SCHEMA) == {"mood": "calm"}
+    assert len(gw.requests) == 1  # understood first time, no retry
+
+
+def test_fence_and_prose_cleanup_directly():
+    strip = llm_mod._strip_fences
+    assert strip('```json\n{"a": 1}\n```') == '{"a": 1}'
+    assert strip('<think>x</think>{"a": 1}') == '{"a": 1}'
+    assert strip('answer: {"a": {"b": 2}} done') == '{"a": {"b": 2}}'
+    assert strip("no json here") == "no json here"
+    assert strip("```") == ""
+
+
+def test_complete_json_asks_once_more_with_the_schema_error(make):
+    gw = Gateway(_reply('{"feeling": "warm"}'), _reply('{"mood": "warm"}'))
+    msgs = [{"role": "user", "content": "how did it go"}]
+    assert make(gw).complete_json("t", msgs, SCHEMA) == {"mood": "warm"}
+    second = gw.bodies()[1]["messages"]
+    assert second[:1] == msgs and second[1] == {"role": "assistant", "content": '{"feeling": "warm"}'}
+    assert "did not match the JSON schema" in second[2]["content"] and "'mood' is a required property" in second[2]["content"]
+    assert msgs == [{"role": "user", "content": "how did it go"}]  # the caller's list isn't changed
+
+
+def test_complete_json_gives_up_after_the_retry(make):
+    gw = Gateway(_reply("not json at all"), _reply('{"mood": 3}'))
+    with pytest.raises(llm_mod.LLMError, match="session_summary: output did not match schema after retry"):
+        make(gw).complete_json("session_summary", [], SCHEMA)
+    assert len(gw.requests) == 2
+
+
+def test_the_claude_route_needs_the_outbound_gate(make):
+    gw = Gateway(_reply('{"mood": "ok"}', {"prompt_tokens": 1, "completion_tokens": 1}))
+    conn = Conn()
+    client = make(gw, conn)
+    with pytest.raises(PermissionError):
+        client.complete_json("t", [], SCHEMA, route="claude")
+    with pytest.raises(PermissionError):
+        client.complete_json("t", [], SCHEMA, route="claude", gate=object())
+    assert gw.requests == []  # nothing was sent
+    assert client.complete_json("t", [], SCHEMA, route="claude", gate=outbound.GATE) == {"mood": "ok"}
+    assert gw.bodies()[0]["model"] == "claude-reader" and conn.rows[0][:2] == ("claude", "claude-reader")
+
+
+# ---------- embeddings ----------
+
+def test_embeddings_come_back_in_input_order_and_are_recorded(make):
+    conn = Conn()
+    gw = Gateway(httpx.Response(200, json={
+        "data": [{"index": 1, "embedding": [0.2]}, {"index": 0, "embedding": [0.1]}],
+        "usage": {"prompt_tokens": 7}}))
+    assert make(gw, conn).embed(["a", "b"]) == [[0.1], [0.2]]
+    assert gw.bodies()[0] == {"model": "local-embed", "input": ["a", "b"]}
+    assert conn.rows == [("local", "local-embed", "embed", 7, None)]
+
+
+def test_embeddings_when_the_gateway_is_down_or_refuses(make):
+    with pytest.raises(llm_mod.ModelServerDown):
+        make(Gateway(httpx.ConnectError("no"))).embed(["a"])
+    with pytest.raises(llm_mod.ModelServerDown, match="502"):
+        make(Gateway(httpx.Response(502, text="bad gateway"))).embed(["a"])
+    with pytest.raises(llm_mod.LLMError, match="embeddings 400: wrong model") as e:
+        make(Gateway(httpx.Response(400, text="wrong model"))).embed(["a"])
+    assert not isinstance(e.value, llm_mod.ModelServerDown)
+
+
+def test_unreachable_wording_check():
+    assert llm_mod._unreachable(503, "")
+    assert llm_mod._unreachable(500, "httpx.CONNECTERROR")
+    assert not llm_mod._unreachable(500, "ValueError")
+    assert not llm_mod._unreachable(429, "rate limited")

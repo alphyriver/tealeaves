@@ -1,0 +1,444 @@
+"""The anonymising layer (tealeaves.privacy.anonymiser), against a real Postgres.
+
+Covers pass 1 (known names: full names, their parts and runs, nicknames, Telegram usernames, surnames that are
+also everyday words, Chinese names), pass 2 (Singapore numbers, emails, URLs, IDs, addresses, postcodes, codes,
+and dates only when set to relative), Presidio through a fake engine (it isn't installed here), the local model
+sweep through a fake model, stand-ins that stay the same across calls, pseudonymise() over nested payloads, and
+detokenise() for showing answers locally. All names are invented.
+
+Needs DATABASE_URL (see conftest.py); skipped without it.
+"""
+import os
+import sys
+import types
+from types import SimpleNamespace
+
+import pytest
+from cryptography.fernet import Fernet
+
+from tealeaves import config as cfg
+from tealeaves.privacy import anonymiser as an
+
+pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+
+def _cfg(**anon):
+    return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"presidio": False, **anon}}))
+
+
+@pytest.fixture()
+def keyring():
+    return an.Keyring(Fernet.generate_key().decode())
+
+
+@pytest.fixture(autouse=True)
+def _fresh_sweep_cache():
+    an._sweep_cached_inner.cache_clear()
+    yield
+    an._sweep_cached_inner.cache_clear()
+
+
+def _person(conn, name, nicknames=(), username=None, me=False):
+    pid = conn.execute("INSERT INTO persons (display_name, nicknames) VALUES (%s, %s) RETURNING id",
+                       (name, list(nicknames))).fetchone()[0]
+    if username:
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id, username) "
+                     "VALUES (%s, 'telegram', %s, %s)", (pid, f"u{pid}", username))
+    if me:
+        cfg.set_state(conn, "me_person_id", pid)
+    return pid
+
+
+def _anon(conn, keyring, llm=None, **anon):
+    return an.Anonymiser(conn, _cfg(**anon), keyring=keyring, llm=llm)
+
+
+# ---------- pass 1: known names ----------
+
+def test_full_names_parts_and_runs_become_one_stand_in(conn, keyring):
+    _person(conn, "Ah Boy", me=True)
+    mei = _person(conn, "Mei Ling Tan")
+    a = _anon(conn, keyring)
+    tok = a.person_token(mei)
+    assert tok == "Person_001"
+    out, reps = a.clean_text("Mei Ling Tan said Mei Ling and Ling Tan are both her. MEI agreed, said Ah Boy", False)
+    assert out == f"{tok} said {tok} and {tok} are both her. {tok} agreed, said Self"
+    assert {(r.kind, r.token, r.source) for r in reps} == {("person", tok, "known"), ("person", "Self", "known")}
+
+
+def test_a_surname_alone_is_a_generic_name_and_only_when_capitalised(conn, keyring):
+    _person(conn, "Wei Jie Tan")
+    a = _anon(conn, keyring)
+    out, _ = a.clean_text("Tan was late. I got a tan at the beach. tanjong is far", False)
+    assert out == "[NAME] was late. I got a tan at the beach. tanjong is far"
+
+
+def test_short_and_common_name_parts_alone_are_left_but_the_full_name_is_caught(conn, keyring):
+    jo = _person(conn, "Jo Lee")
+    a = _anon(conn, keyring)
+    tok = a.person_token(jo)
+    out, _ = a.clean_text("Jo Lee and jo went to see lee", False)
+    assert out == f"{tok} and jo went to see lee"  # "Jo" is under 3 letters; lowercase "lee" is a word
+
+
+def test_nicknames_and_telegram_usernames(conn, keyring):
+    pid = _person(conn, "Priya Nair", nicknames=["Pri", "Bubbles"], username="@priya_n")
+    a = _anon(conn, keyring)
+    tok = a.person_token(pid)
+    out, _ = a.clean_text("bubbles told @priya_n and priya_n and Pri", False)
+    assert out == f"{tok} told {tok} and {tok} and {tok}"
+    out, _ = a.clean_text("email priya_nair_x or Prime", False)  # no match inside a longer word
+    assert "priya_nair_x" in out and "Prime" in out
+
+
+def test_your_own_handle_becomes_self(conn, keyring):
+    _person(conn, "Kai Ong", username="kaiong", me=True)
+    a = _anon(conn, keyring)
+    assert a.clean_text("@kaiong and Kai", False)[0] == "Self and Self"
+
+
+def test_chinese_names_are_matched_without_word_boundaries(conn, keyring):
+    pid = _person(conn, "陈美玲")
+    a = _anon(conn, keyring)
+    tok = a.person_token(pid)
+    assert a.clean_text("我和陈美玲去吃饭", False)[0] == f"我和{tok}去吃饭"
+
+
+def test_placeholder_nicknames_are_not_used(conn, keyring):
+    pid = _person(conn, "Hui Min Koh", nicknames=["Unknown caller", ""])
+    a = _anon(conn, keyring)
+    tok = a.person_token(pid)
+    assert a.clean_text("Unknown caller rang Hui Min", False)[0] == f"Unknown caller rang {tok}"
+
+
+def test_tokens_already_in_the_text_are_left_alone(conn, keyring):
+    _person(conn, "Self Help Group")  # a name that overlaps a token must not break it
+    a = _anon(conn, keyring)
+    out, _ = a.clean_text("Self and Person_004 and [PHONE]", False)
+    assert out == "Self and Person_004 and [PHONE]"
+
+
+def test_known_names_are_built_once_per_anonymiser(conn, keyring):
+    _person(conn, "Ravi Kumar")
+    a = _anon(conn, keyring)
+    first = a._known_names()
+    _person(conn, "Siti Rahmah")
+    assert a._known_names() is first
+    assert "Siti" in a.clean_text("Siti", False)[0]  # a new person shows up only in a new anonymiser
+    assert _anon(conn, keyring).clean_text("Siti", False)[0].startswith("Person_")
+
+
+# ---------- pass 2: patterns ----------
+
+@pytest.mark.parametrize("text,expected", [
+    ("mail me at ana.k+tl@example.com", "mail me at [EMAIL]"),
+    ("see https://example.org/x?y=1 or www.foo.sg", "see [URL] or [URL]"),
+    ("my nric is S1234567D", "my nric is [ID]"),
+    ("call 9123 4567 or +65 6123-4567", "call [PHONE] or [PHONE]"),
+    ("overseas +44 20 7946 0958", "overseas [PHONE]"),
+    ("at 456 Ang Mo Kio Ave 3", "at [ADDRESS]"),
+    ("blk 123 #05-67 lift", "[ADDRESS] lift"),
+    ("unit #12-345", "unit [ADDRESS]"),
+    ("postal Singapore 510160", "postal [POSTCODE]"),
+    ("booking ref ABC12345XY", "booking ref [CODE]"),
+])
+def test_numbers_and_addresses_become_typed_placeholders(conn, keyring, text, expected):
+    assert _anon(conn, keyring).clean_text(text, False)[0] == expected
+
+
+def test_dates_are_replaced_only_when_set_to_relative(conn, keyring):
+    text = "meet on 12/03/2026 or 2026-03-14"
+    assert _anon(conn, keyring, dates="relative").clean_text(text, False)[0] == "meet on [DATE] or [DATE]"
+    assert _anon(conn, keyring, dates="exact").clean_text(text, False)[0] == text
+
+
+def test_a_known_name_wins_over_a_pattern_that_overlaps_it(conn, keyring):
+    pid = _person(conn, "Hope Street Band", nicknames=["8 Hope Street"])
+    a = _anon(conn, keyring)
+    tok = a.person_token(pid)
+    out, reps = a.clean_text("gig by 8 Hope Street tonight", False)
+    assert out == f"gig by {tok} tonight" and [r.source for r in reps] == ["known"]
+
+
+# ---------- pass 2: Presidio (fake engine) ----------
+
+class FakeEngine:
+    def __init__(self, finds, langs=("en",), fail=False):
+        self.finds, self.supported_languages, self.fail, self.calls = finds, list(langs), fail, []
+
+    def analyze(self, text, language, entities):
+        self.calls.append(language)
+        if self.fail:
+            raise RuntimeError("model crashed")
+        out = []
+        for surface, kind, score in self.finds:
+            i = text.find(surface)
+            if i >= 0:
+                out.append(SimpleNamespace(start=i, end=i + len(surface), entity_type=kind, score=score))
+        return out
+
+
+def _with_engine(monkeypatch, engine):
+    monkeypatch.setattr(an, "_PRESIDIO", {"engine": engine})
+
+
+def test_presidio_finds_become_stand_ins_and_placeholders(conn, keyring, monkeypatch):
+    engine = FakeEngine([("Darren", "PERSON", 0.85), ("Raffles Place", "LOCATION", 0.8),
+                         ("Acme Pte Ltd", "ORGANIZATION", 0.9), ("d@x.io", "EMAIL_ADDRESS", 0.9),
+                         ("12 34 56", "PHONE_NUMBER", 0.7), ("acme.example", "URL", 0.6)])
+    _with_engine(monkeypatch, engine)
+    a = _anon(conn, keyring, presidio=True)
+    out, reps = a.clean_text("Darren from Acme Pte Ltd at Raffles Place, d@x.io, 12 34 56, acme.example", False)
+    assert out == "Person_001 from Org_001 at Place_001, [EMAIL], [PHONE], [URL]"
+    assert {r.source for r in reps} == {"presidio", "regex"}  # the email is caught first by the pattern
+    assert engine.calls == ["en"]
+    # the finds are saved, so the same name gets the same stand-in, and pass 1 knows it next time
+    assert conn.execute("SELECT kind, token, source FROM pseudonyms ORDER BY id").fetchall() == [
+        ("person", "Person_001", "presidio"), ("place", "Place_001", "presidio"), ("org", "Org_001", "presidio")]
+    _with_engine(monkeypatch, None)
+    b = _anon(conn, keyring, presidio=True)
+    assert b.clean_text("darren again", False)[0] == "Person_001 again"
+
+
+def test_presidio_finds_that_are_weak_common_or_local_places_are_skipped(conn, keyring, monkeypatch):
+    engine = FakeEngine([("Bedok", "LOCATION", 0.9), ("Japan", "LOCATION", 0.9), ("Grace", "PERSON", 0.9),
+                         ("Person_007", "PERSON", 0.9), ("Zoltan", "PERSON", 0.3), ("NOTHING", "DATE_TIME", 0.9)])
+    _with_engine(monkeypatch, engine)
+    text = "Bedok then Japan with Grace, Person_007 and Zoltan NOTHING"
+    out, reps = _anon(conn, keyring, presidio=True).clean_text(text, False)
+    assert out == text and reps == []
+
+
+def test_presidio_uses_chinese_when_it_can(conn, keyring, monkeypatch):
+    engine = FakeEngine([("李伟", "PERSON", 0.9)], langs=("en", "zh"))
+    _with_engine(monkeypatch, engine)
+    assert _anon(conn, keyring, presidio=True).clean_text("李伟来了", False)[0] == "Person_001来了"
+    assert engine.calls == ["zh"]
+    en_only = FakeEngine([], langs=("en",))
+    _with_engine(monkeypatch, en_only)
+    _anon(conn, keyring, presidio=True).clean_text("李伟来了", False)
+    assert en_only.calls == ["en"]
+
+
+def test_a_presidio_failure_falls_back_to_the_other_passes(conn, keyring, monkeypatch):
+    _with_engine(monkeypatch, FakeEngine([], fail=True))
+    out, _ = _anon(conn, keyring, presidio=True).clean_text("Darren at 9123 4567", False)
+    assert out == "Darren at [PHONE]"
+
+
+def test_presidio_off_or_blank_text_never_calls_it(conn, keyring, monkeypatch):
+    engine = FakeEngine([("Darren", "PERSON", 0.9)])
+    _with_engine(monkeypatch, engine)
+    a = _anon(conn, keyring, presidio=False)
+    assert a.clean_text("Darren", False)[0] == "Darren"
+    b = _anon(conn, keyring, presidio=True)
+    assert b.clean_text("   ", False)[0] == "   "
+    assert engine.calls == []
+    assert b._presidio_engine() is engine and b._presidio_engine() is engine  # looked up once
+
+
+def _fake_presidio_modules(monkeypatch, chinese):
+    seen = {}
+
+    class Provider:
+        def __init__(self, nlp_configuration):
+            seen["config"] = nlp_configuration
+
+        def create_engine(self):
+            return "nlp"
+
+    class Engine:
+        def __init__(self, nlp_engine, supported_languages):
+            self.nlp_engine, self.supported_languages = nlp_engine, supported_languages
+
+    pa = types.ModuleType("presidio_analyzer")
+    pa.AnalyzerEngine = Engine
+    ne = types.ModuleType("presidio_analyzer.nlp_engine")
+    ne.NlpEngineProvider = Provider
+    monkeypatch.setitem(sys.modules, "presidio_analyzer", pa)
+    monkeypatch.setitem(sys.modules, "presidio_analyzer.nlp_engine", ne)
+    monkeypatch.setitem(sys.modules, "zh_core_web_sm", types.ModuleType("zh_core_web_sm") if chinese else None)
+    return seen
+
+
+@pytest.mark.parametrize("chinese,langs", [(True, ["en", "zh"]), (False, ["en"])])
+def test_building_presidio_loads_english_and_chinese_when_present(monkeypatch, chinese, langs):
+    seen = _fake_presidio_modules(monkeypatch, chinese)
+    engine = an._build_presidio()
+    assert engine.supported_languages == langs and engine.nlp_engine == "nlp"
+    conf = seen["config"]
+    assert [m["lang_code"] for m in conf["models"]] == langs
+    mapping = conf["ner_model_configuration"]["model_to_presidio_entity_mapping"]
+    assert mapping["GPE"] == "LOCATION" and mapping["ORG"] == "ORGANIZATION"
+    assert "DATE" in conf["ner_model_configuration"]["labels_to_ignore"]
+
+
+def test_without_presidio_installed_the_build_gives_none(monkeypatch):
+    monkeypatch.setitem(sys.modules, "presidio_analyzer", None)
+    assert an._build_presidio() is None
+
+
+# ---------- pass 3: local model sweep ----------
+
+class SweepModel:
+    def __init__(self, items=None, fail=False, raw=None):
+        self.items, self.fail, self.raw, self.calls = items or [], fail, raw, []
+
+    def complete_json(self, job_type, messages, schema, route):
+        self.calls.append((job_type, route, messages[1]["content"]))
+        if self.fail:
+            raise RuntimeError("model down")
+        return self.raw if self.raw is not None else {"items": self.items}
+
+
+def test_the_sweep_catches_what_is_left_and_remembers_it(conn, keyring):
+    model = SweepModel([{"text": "Nanyang Poly", "kind": "org"}, {"text": "Uncle Lim", "kind": "person"},
+                        {"text": "the big bash", "kind": "event"}])
+    a = _anon(conn, keyring, llm=model)
+    out, reps = a.clean_text("Uncle Lim teaches at Nanyang Poly, see you at the big bash, call 9123 4567", True)
+    assert out == "Person_001 teaches at Org_001, see you at Name_001, call [PHONE]"
+    assert model.calls[0][:2] == ("anonymiser_sweep", "local")
+    assert "[PHONE]" in model.calls[0][2] and "9123" not in model.calls[0][2]  # it reads the cleaned text
+    assert sorted(r.source for r in reps) == ["llm_sweep", "llm_sweep", "llm_sweep", "regex"]
+    # pass 1 knows the finds now, without asking the model
+    again = SweepModel()
+    b = _anon(conn, keyring, llm=again)
+    assert b.clean_text("uncle lim said hi", False)[0] == "Person_001 said hi" and again.calls == []
+
+
+def test_the_sweep_ignores_tokens_local_places_and_scraps(conn, keyring):
+    model = SweepModel([{"text": "Person_002", "kind": "person"}, {"text": "Tampines", "kind": "place"},
+                        {"text": "x", "kind": "person"}, {"text": "", "kind": "person"}, {"kind": "person"},
+                        "not a dict"])
+    text = "Person_002 lives in Tampines x"
+    out, reps = _anon(conn, keyring, llm=model).clean_text(text, True)
+    assert out == text and reps == []
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0
+
+
+def test_the_sweep_does_not_rewrite_inside_a_token(conn, keyring):
+    model = SweepModel([{"text": "Person", "kind": "person"}])
+    out, _ = _anon(conn, keyring, llm=model).clean_text("Person_003 met a Person", True)
+    assert out == "Person_003 met a Person_001"
+
+
+def test_a_failed_sweep_keeps_the_first_two_passes(conn, keyring):
+    a = _anon(conn, keyring, llm=SweepModel(fail=True))
+    assert a.clean_text("call 9123 4567", True) == ("call [PHONE]", a.clean_text("call 9123 4567", False)[1])
+
+
+def test_a_sweep_answer_of_the_wrong_shape_is_ignored(conn, keyring):
+    for raw in ({"items": 5}, {"other": []}):
+        an._sweep_cached_inner.cache_clear()
+        out, reps = _anon(conn, keyring, llm=SweepModel(raw=raw)).clean_text("hello there", True)
+        assert out == "hello there" and reps == []
+
+
+def test_the_same_text_is_swept_once(conn, keyring):
+    model = SweepModel()
+    a = _anon(conn, keyring, llm=model)
+    a.clean_text("see you soon", True)
+    a.clean_text("see you soon", True)
+    a.clean_text("   ", True)  # nothing to sweep
+    assert len(model.calls) == 1
+
+
+def test_no_sweep_without_a_model_or_when_not_asked(conn, keyring):
+    model = SweepModel([{"text": "Gerald", "kind": "person"}])
+    assert _anon(conn, keyring).clean_text("Gerald", True)[0] == "Gerald"
+    assert _anon(conn, keyring, llm=model).clean_text("Gerald", False)[0] == "Gerald" and model.calls == []
+
+
+# ---------- stand-ins ----------
+
+def test_stand_ins_stay_the_same_and_numbers_skip_taken_ones(conn, keyring):
+    a = _anon(conn, keyring)
+    p1 = a.token_for("place", "Kranji Farm", "presidio")
+    assert a.token_for("place", "  kranji farm ", "presidio") == p1  # same place, any case or spacing
+    assert a.token_for("org", "Kranji Farm", "presidio") == "Org_001"  # another kind is another stand-in
+    # a hand-made token in the way: the next number is used
+    conn.execute("INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, source) "
+                 "VALUES ('handle', 'x', 'h', 'Place_002', 'known')")
+    assert a.token_for("place", "Lim Chu Kang Road", "presidio") == "Place_003"
+    assert a.token_for("handle", "@someone", "known") == "Handle_001"
+    assert a.token_for("other", "the big bash", "llm_sweep") == "Name_001"
+    real = conn.execute("SELECT real_value_enc FROM pseudonyms WHERE token = %s", (p1,)).fetchone()[0]
+    assert b"Kranji" not in bytes(real) and keyring.dec(real) == "Kranji Farm"  # stored encrypted
+
+
+def test_person_tokens_round_trip_and_self_is_you(conn, keyring):
+    me = _person(conn, "Ah Boy", me=True)
+    ana = _person(conn, "Ana Lim")
+    a = _anon(conn, keyring)
+    assert a.person_token(me) == "Self" and a.person_for_token("Self") == me
+    tok = a.person_token(ana)
+    assert a.person_token(ana) == tok and a.person_for_token(tok) == ana
+    assert a.person_for_token("Person_999") is None
+    assert a.person_for_token(a.token_for("place", "Kranji", "presidio")) is None
+
+
+def test_the_keyring_loads_from_the_secrets_folder(monkeypatch, tmp_path):
+    key = Fernet.generate_key().decode()
+    (tmp_path / "pseudonym_key").write_text(key + "\n")
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    ring = an.Keyring.load()
+    assert ring.dec(ring.enc("Ana")) == "Ana"
+    assert ring.h(" ANA ") == ring.h("ana") == an.Keyring(key).h("ana")
+    assert ring.h("ana") != an.Keyring(Fernet.generate_key().decode()).h("ana")
+
+
+# ---------- pseudonymise ----------
+
+def test_pseudonymise_cleans_every_string_in_a_payload(conn, keyring):
+    pid = _person(conn, "Farid Aziz")
+    a = _anon(conn, keyring)
+    tok = a.person_token(pid)
+    payload = {"messages": ["Farid: call 9123 4567", ("Farid", 3)], "count": 2, "meta": {"who": "Farid Aziz",
+                                                                                         "ok": True, "none": None}}
+    clean = a.pseudonymise(payload, "session_summary", sweep=False)
+    assert clean.payload == {"messages": [f"{tok}: call [PHONE]", [tok, 3]], "count": 2,
+                             "meta": {"who": tok, "ok": True, "none": None}}
+    assert clean._minted and clean.purpose == "session_summary"
+    assert {"kind": "phone", "token": "[PHONE]", "source": "regex"} in clean.replacements
+    assert len(clean.replacements) == 4
+    assert payload["meta"]["who"] == "Farid Aziz"  # the caller's payload isn't changed
+    assert clean.json() == an.CleanPayload(clean.payload, [], "x").json()
+    assert len(clean.hash()) == 64 and clean.hash() != a.pseudonymise({"x": 1}, "t", sweep=False).hash()
+
+
+def test_pseudonymise_sweeps_by_setting_with_mcp_set_apart(conn, keyring):
+    model = SweepModel()
+    a = _anon(conn, keyring, llm=model, llm_sweep=True, llm_sweep_mcp=False)
+    a.pseudonymise({"t": "first text"}, "session_summary")
+    a.pseudonymise({"t": "second text"}, "mcp:search")
+    assert [c[2] for c in model.calls] == ["first text"]
+    b = _anon(conn, keyring, llm=model, llm_sweep=False, llm_sweep_mcp=True)
+    b.pseudonymise({"t": "third text"}, "topics")
+    b.pseudonymise({"t": "fourth text"}, "mcp:search")
+    assert [c[2] for c in model.calls] == ["first text", "fourth text"]
+
+
+# ---------- detokenise ----------
+
+def test_detokenise_puts_real_names_back_for_local_display(conn, keyring):
+    _person(conn, "Ah Boy", me=True)
+    ana = _person(conn, "Ana Lim")
+    a = _anon(conn, keyring)
+    p = a.person_token(ana)
+    place = a.token_for("place", "Kranji Farm", "presidio")
+    broken = a.token_for("org", "Secret Corp", "presidio")
+    conn.execute("UPDATE pseudonyms SET real_value_enc = 'garbage' WHERE token = %s", (broken,))
+    text = f"Self met {p} at {place} ({broken}), call [PHONE]; Person_999 unknown"
+    assert a.detokenise(text) == f"Ah Boy met Ana Lim at Kranji Farm ({broken}), call [PHONE]; Person_999 unknown"
+
+
+def test_detokenise_without_an_owner_keeps_self(conn, keyring):
+    assert _anon(conn, keyring).detokenise("Self said hi") == "Self said hi"
+
+
+def test_saved_finds_that_cannot_be_read_are_skipped(conn, keyring):
+    a = _anon(conn, keyring)
+    a.token_for("person", "Gerald", "presidio")
+    other = an.Keyring(Fernet.generate_key().decode())  # the key was changed since
+    out, _ = _anon(conn, other).clean_text("Gerald and 9123 4567", False)
+    assert out == "Gerald and [PHONE]"

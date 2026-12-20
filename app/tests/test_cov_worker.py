@@ -1,0 +1,416 @@
+"""The worker (tealeaves.worker) against a real Postgres: each job handler, how run_job dispatches, the run
+records, and one pass of the queue loop for every way a job can end (done, failed and retried, waiting for
+the model server, held for approval, waiting for the Claude budget, left alone outside analysis.llm_hours),
+plus main(once=True) taking back a job a stopped worker left running.
+
+No model, LiteLLM or VictoriaMetrics is called: the LLM client is the stand-in from test_cov_llm_jobs, and the
+lookups a run records are replaced. The infinite loop is never started; loop(..., once=True) returns when the
+queue is empty.
+
+Needs DATABASE_URL (see conftest.py); skipped without it.
+"""
+import os
+import threading
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+
+class _Http:
+    closed = False
+
+    def close(self):
+        self.closed = True
+
+
+@pytest.fixture
+def fake_llm(monkeypatch):
+    """worker.LLM builds a stand-in model; the list holds every one the worker made."""
+    from test_cov_llm_jobs import FakeLLM
+    from tealeaves import runs, worker
+    made = []
+
+    def build(c, conn=None):
+        llm = FakeLLM()
+        llm.http = _Http()
+        made.append(llm)
+        return llm
+
+    monkeypatch.setattr(worker, "LLM", build)
+    monkeypatch.setattr(runs, "model_server_models", lambda c: {"kind": "ollama", "models": {"qwen": "abc"}})
+    monkeypatch.setattr(runs, "litellm_routes", lambda c: [{"alias": "local-reader", "model": "ollama/qwen"}])
+    return made
+
+
+def _set(conn, **settings):
+    import json
+    for key, value in settings.items():
+        conn.execute("""INSERT INTO settings (key, value, source) VALUES (%s, %s, 'ui')
+                        ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, source = 'ui'""",
+                     (key.replace("__", "."), json.dumps(value)))
+    conn.commit()
+
+
+def _cfg(**over):
+    from test_cov_llm_jobs import _cfg as base
+    return base(**over)
+
+
+def _job(conn, job_id):
+    return conn.execute("SELECT status, attempts, last_error FROM jobs WHERE id = %s", (job_id,)).fetchone()
+
+
+def _types(conn, status="pending"):
+    return sorted(r[0] for r in conn.execute("SELECT type FROM jobs WHERE status = %s", (status,)))
+
+
+def _run_once(conn, queue):
+    from tealeaves import worker
+    conn.commit()
+    n = worker.loop(queue, threading.Event(), once=True)
+    conn.commit()
+    return n
+
+
+# ---------------------------------------------------------------- handlers
+
+def test_post_import_builds_sessions_and_queues_summaries_for_tracked_direct_chats(conn):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import worker
+    chat_id, pid = _seed(conn, sessions=3)
+    conn.execute("DELETE FROM sessions")
+    res = worker.h_post_import(conn, _cfg(), None, {"chat_ids": [chat_id]})
+    assert res == {"chats": 1, "sessions_created": 3, "sessions_changed": 0}
+    assert conn.execute("SELECT count(*) FROM sessions WHERE chat_id = %s", (chat_id,)).fetchone()[0] == 3
+    assert _types(conn) == ["classify", "embed_sessions", "rollups", "session_summary"]
+    assert conn.execute("SELECT scope->>'chat_id' FROM jobs WHERE type = 'session_summary'").fetchone()[0] == str(chat_id)
+
+
+def test_post_import_leaves_untracked_people_and_embeddings_when_turned_off(conn):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import worker
+    chat_id, _ = _seed(conn, sessions=1, tracked=False)
+    worker.h_post_import(conn, _cfg(analysis__embeddings=False), None, {"chat_ids": [chat_id]})
+    assert _types(conn) == ["classify", "rollups"]
+    conn.execute("DELETE FROM jobs")
+    worker.h_post_import(conn, _cfg(analysis__tracked_only_llm=False, analysis__embeddings=False), None,
+                         {"chat_ids": [chat_id]})
+    assert _types(conn) == ["classify", "rollups", "session_summary"]
+
+
+def test_busier_chats_are_summarised_first(conn):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import worker
+    quiet, _ = _seed(conn, sessions=1)
+    conn.execute("UPDATE chats SET platform_chat_id = 'quiet' WHERE id = %s", (quiet,))
+    busy, _ = _seed(conn, sessions=4, name="Ben")
+    conn.commit()
+    worker._queue_llm(conn, _cfg(analysis__embeddings=False), [quiet, busy])
+    order = conn.execute("SELECT scope->>'chat_id', priority FROM jobs ORDER BY priority").fetchall()
+    assert order == [(str(busy), 40), (str(quiet), 41)]
+
+
+def test_classify_scores_every_pending_message_then_queues_rollups(conn, monkeypatch):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import worker
+    from tealeaves.analysis import classifier
+    monkeypatch.setattr(classifier, "_cached", None)
+    chat_id, _ = _seed(conn, sessions=2)
+    monkeypatch.setattr(classifier, "classify_pending",
+                        lambda conn, c, real=classifier.classify_pending: real(conn, c, limit=3))
+    res = worker.h_classify(conn, _cfg(analysis__classifier={"backend": "lexicon"}), None, {})
+    assert res == {"scored": 8}  # three at a time until none is left
+    assert conn.execute("SELECT count(*) FROM messages WHERE needs_rescore").fetchone()[0] == 0
+    assert conn.execute("SELECT count(DISTINCT message_id) FROM message_scores").fetchone()[0] == 8
+    assert _types(conn) == ["rollups"]
+
+
+def test_rollups_rebuild_and_queue_a_metrics_push_unless_turned_off(conn):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import worker
+    _seed(conn, sessions=2)
+    res = worker.h_rollups(conn, _cfg(), None, {})
+    assert res["rows"] > 0 and res["stats_version"] == worker.stats.STATS_VERSION
+    assert _types(conn) == ["metrics_push"]
+    conn.execute("DELETE FROM jobs")
+    worker.h_rollups(conn, _cfg(metrics__push_after_import=False), None, {})
+    assert _types(conn) == []
+
+
+def test_metrics_push_passes_its_result_on_and_raises_when_the_store_is_down(conn, monkeypatch):
+    from tealeaves import worker
+    monkeypatch.setattr(worker.push, "push", lambda conn, c: {"lines": 7})
+    assert worker.h_metrics_push(conn, _cfg(), None, {}) == {"lines": 7}
+
+    def down(conn, c):
+        raise ConnectionError("victoriametrics refused")
+    monkeypatch.setattr(worker.push, "push", down)
+    with pytest.raises(ConnectionError):
+        worker.h_metrics_push(conn, _cfg(), None, {})
+
+
+def test_marking_someone_tracked_queues_their_chats(conn):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import worker
+    chat_id, pid = _seed(conn, sessions=1)
+    res = worker.h_track_changed(conn, _cfg(analysis__embeddings=False), None, {"person_id": pid})
+    assert res == {"chats": 1} and _types(conn) == ["session_summary"]
+
+
+def test_run_job_sends_each_type_to_its_handler(conn, fake_llm):
+    from test_cov_llm_jobs import FakeLLM, _seed
+    from tealeaves import worker
+    chat_id, pid = _seed(conn, sessions=1)
+    res = worker.run_job(conn, _cfg(), FakeLLM(), None, "session_summary", {"chat_id": chat_id})
+    assert res["summarised"] == 1
+    res = worker.run_job(conn, _cfg(analysis__embeddings=False), None, None, "track_changed", {"person_id": pid})
+    assert res == {"chats": 1}
+    run_id = worker.runs.start(conn, "rollups", _cfg())
+    worker.run_job(conn, _cfg(), None, None, "rollups", {}, run_id=run_id)
+    assert conn.execute("SELECT count(*) FROM metric_rollups WHERE run_id = %s", (run_id,)).fetchone()[0] > 0
+    with pytest.raises(ValueError, match="unknown job type teleport"):
+        worker.run_job(conn, _cfg(), None, None, "teleport", {})
+
+
+# ---------------------------------------------------------------- run records
+
+def test_runs_are_recorded_only_for_analysis_jobs(conn, fake_llm):
+    from tealeaves import worker
+    assert worker.start_run(conn, _cfg(), None, "metrics_push") is None
+    worker.finish_run(conn, None, "done")  # nothing to record
+    rid = worker.start_run(conn, _cfg(), None, "rollups")
+    kind, models, versions = conn.execute("SELECT kind, models, versions FROM analysis_runs WHERE id = %s",
+                                          (rid,)).fetchone()
+    assert kind == "rollups" and models == {"sentiment": None} and versions == {"stats": worker.stats.STATS_VERSION}
+    rid = worker.start_run(conn, _cfg(), None, "topics")
+    models = conn.execute("SELECT models FROM analysis_runs WHERE id = %s", (rid,)).fetchone()[0]
+    assert models == {"model_server": {"kind": "ollama", "models": {"qwen": "abc"}},
+                      "litellm": [{"alias": "local-reader", "model": "ollama/qwen"}]}
+
+
+def test_a_rollups_run_names_the_sentiment_model_in_use(conn, fake_llm):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import worker
+    _seed(conn, sessions=1)
+    conn.execute("""INSERT INTO message_scores (message_id, model, model_version, sentiment)
+                    SELECT id, 'lexicon', '3', 0 FROM messages""")
+    rid = worker.start_run(conn, _cfg(), None, "rollups")
+    assert conn.execute("SELECT models FROM analysis_runs WHERE id = %s", (rid,)).fetchone()[0] == \
+        {"sentiment": "lexicon@3"}
+
+
+def test_finishing_an_llm_run_records_the_models_and_prompts_its_findings_used(conn, fake_llm):
+    from test_cov_llm_jobs import FakeLLM, _seed
+    from tealeaves import worker
+    chat_id, _ = _seed(conn, sessions=2)
+    rid = worker.start_run(conn, _cfg(), None, "session_summary")
+    res = worker.run_job(conn, _cfg(), FakeLLM(), None, "session_summary", {"chat_id": chat_id}, run_id=rid)
+    worker.finish_run(conn, rid, "done", res)
+    status, models, versions, result = conn.execute(
+        "SELECT status, models, versions, result FROM analysis_runs WHERE id = %s", (rid,)).fetchone()
+    assert status == "done" and result["summarised"] == 2
+    assert models["summary"] == ["local:local-reader"] and models["model_server"]["kind"] == "ollama"
+    assert versions["prompt.summary"][0].startswith("session_summary.v")
+
+
+def test_a_run_that_cannot_be_recorded_fails_loudly_only_when_the_job_succeeded(conn, caplog):
+    from tealeaves import worker
+    with pytest.raises(TypeError):
+        worker.finish_run(conn, 424242, "done", {})
+    conn.rollback()
+    worker.finish_run(conn, 424242, "failed", {"error": "x"})  # logged, not raised
+    assert "could not record run 424242 as failed" in caplog.text
+
+
+# ---------------------------------------------------------------- the queue loop
+
+def test_loop_runs_a_cpu_job_and_records_it_done(conn, fake_llm):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import jobs
+    _, pid = _seed(conn, sessions=1)
+    _set(conn, analysis__embeddings=False)
+    jid = jobs.enqueue(conn, "track_changed", {"person_id": pid})
+    assert _run_once(conn, "cpu") == 1
+    assert _job(conn, jid) == ("done", 1, None)
+    assert _types(conn) == ["session_summary"]  # gpu work queued, not run by the cpu loop
+    assert fake_llm and fake_llm[0].http.closed
+
+
+def test_loop_retries_a_failing_job_later_and_gives_up_after_three_tries(conn, fake_llm):
+    from tealeaves import jobs
+    jid = jobs.enqueue(conn, "teleport", {})
+    conn.execute("UPDATE jobs SET queue = 'cpu' WHERE id = %s", (jid,))
+    assert _run_once(conn, "cpu") == 1
+    status, attempts, err = _job(conn, jid)
+    assert (status, attempts) == ("pending", 1) and err.startswith("unknown job type teleport")
+    assert conn.execute("SELECT run_after > now() + interval '50 seconds' FROM jobs WHERE id = %s",
+                        (jid,)).fetchone()[0]
+    conn.execute("UPDATE jobs SET attempts = 2, run_after = now() WHERE id = %s", (jid,))
+    _run_once(conn, "cpu")
+    assert _job(conn, jid)[:2] == ("failed", 3)
+
+
+def test_loop_runs_a_summary_and_marks_the_model_server_up(conn, fake_llm):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import health, jobs
+    chat_id, _ = _seed(conn, sessions=2)
+    jid = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    # the summary, then the three reduce steps it queues for the person; the Self profile waits a while
+    assert _run_once(conn, "gpu") == 4
+    assert _job(conn, jid)[0] == "done"
+    assert _types(conn, "done") == ["open_loops", "person_labels", "session_summary", "topics"]
+    assert conn.execute("SELECT count(*) FROM findings WHERE kind = 'summary'").fetchone()[0] == 2
+    run = conn.execute("SELECT kind, status, models->'summary' FROM analysis_runs WHERE job_id = %s",
+                       (jid,)).fetchall()
+    assert run == [("session_summary", "done", ["local:local-reader"])]
+    assert conn.execute("SELECT count(*) FROM analysis_runs WHERE status = 'done'").fetchone()[0] == 4
+    assert conn.execute("SELECT count(*) FROM findings WHERE run_id IS NULL").fetchone()[0] == 0
+    assert health.state(conn)["last_ok"] is not None and health.state(conn)["down_since"] is None
+
+
+def test_loop_puts_a_job_back_without_counting_the_try_when_the_model_server_is_down(conn, fake_llm, monkeypatch):
+    from test_cov_llm_jobs import FakeLLM, _seed
+    from tealeaves import health, jobs
+    from tealeaves.llm import ModelServerDown
+
+    def down(self, *a, **kw):
+        raise ModelServerDown("the model server isn't answering (gateway said 502)")
+    monkeypatch.setattr(FakeLLM, "complete_json", down)
+    chat_id, _ = _seed(conn, sessions=1)
+    jid = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    assert _run_once(conn, "gpu") == 1
+    status, attempts, err = _job(conn, jid)
+    assert (status, attempts) == ("pending", 0) and "gateway said 502" in err
+    assert conn.execute("SELECT status FROM analysis_runs").fetchone()[0] == "held"
+    assert conn.execute("SELECT count(*) FROM findings").fetchone()[0] == 0
+    st = health.state(conn)
+    assert st["down_since"] is not None and "502" in st["error"] and health.waiting(conn)
+    # while it is down, model jobs wait even when due
+    conn.execute("UPDATE jobs SET run_after = now() WHERE id = %s", (jid,))
+    assert _run_once(conn, "gpu") == 0 and _job(conn, jid)[0] == "pending"
+
+
+def test_loop_holds_a_claude_job_for_approval_and_keeps_the_preview(conn, fake_llm, tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+    from test_cov_llm_jobs import _seed
+    from tealeaves import jobs
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    chat_id, _ = _seed(conn, sessions=1)
+    _set(conn, analysis__routes__session_summary="claude", analysis__claude__enabled=True,
+         analysis__claude__require_preview="per_job_type", anonymiser__presidio=False)
+    jid = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    _run_once(conn, "gpu")
+    status, _, err = _job(conn, jid)
+    assert status == "awaiting_approval" and "waits for your approval" in err
+    pending = conn.execute("SELECT job_id, job_type, status, payload FROM outbound_pending").fetchall()
+    assert len(pending) == 1 and pending[0][:3] == (jid, "session_summary", "pending")
+    assert "Ana" not in str(pending[0][3])
+    assert conn.execute("SELECT status FROM analysis_runs").fetchone()[0] == "held"
+    assert not [c for c in fake_llm[0].calls if c["route"] == "claude"]
+
+
+def test_loop_parks_a_claude_job_that_would_go_over_the_monthly_budget(conn, fake_llm, tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+    from test_cov_llm_jobs import _seed
+    from tealeaves import jobs
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    chat_id, _ = _seed(conn, sessions=1)
+    _set(conn, analysis__routes__session_summary="claude", analysis__claude__enabled=True,
+         analysis__claude__monthly_token_budget=10, anonymiser__presidio=False)
+    jid = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    _run_once(conn, "gpu")
+    status, _, err = _job(conn, jid)
+    assert status == "waiting_budget" and "budget 10" in err
+    assert conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0
+    # a higher budget lets the cpu loop put it back in the queue
+    _set(conn, analysis__claude__monthly_token_budget=0)
+    _run_once(conn, "cpu")
+    assert _job(conn, jid)[0] == "pending"
+
+
+def test_loop_leaves_model_jobs_outside_the_llm_hours(conn, fake_llm):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import jobs
+    chat_id, _ = _seed(conn, sessions=1)
+    now = datetime.now(ZoneInfo("Asia/Singapore"))
+    later, after = now + timedelta(hours=2), now + timedelta(hours=3)
+    _set(conn, analysis__llm_hours=f"{later:%H}:00-{after:%H}:00")
+    jid = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    assert _run_once(conn, "gpu") == 0 and _job(conn, jid) == ("pending", 0, None)
+    _set(conn, analysis__llm_hours=None)
+    assert _run_once(conn, "gpu") >= 1 and _job(conn, jid)[0] == "done"
+
+
+def test_main_once_takes_back_a_job_left_running_and_drains_both_queues(conn, fake_llm, monkeypatch):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import db, jobs, worker
+    chat_id, pid = _seed(conn, sessions=1)
+    _set(conn, analysis__embeddings=False)
+    jid = jobs.enqueue(conn, "track_changed", {"person_id": pid})
+    conn.execute("UPDATE jobs SET status = 'running', attempts = 1, started_at = now() WHERE id = %s", (jid,))
+    conn.commit()
+    monkeypatch.setattr(db, "migrate", lambda: None)
+    worker.main(once=True)
+    conn.commit()
+    assert _job(conn, jid)[0] == "done"
+    # its follow-up, a summary on the gpu queue, ran in the same drain, and so did the jobs that queued
+    done = _types(conn, "done")
+    assert "session_summary" in done and "track_changed" in done
+    assert conn.execute("SELECT count(*) FROM findings WHERE kind = 'summary'").fetchone()[0] == 1
+    # what is left is only what was queued to run later (the Self profile and rollups wait a while)
+    due = conn.execute("SELECT type FROM jobs WHERE status = 'pending' AND run_after <= now()").fetchall()
+    assert due == [] and _types(conn) == ["rollups", "self_profile"]
+
+
+def test_without_once_an_empty_queue_waits_until_the_worker_is_stopped(conn, fake_llm, monkeypatch):
+    from tealeaves import worker
+    stop = threading.Event()
+    waits = []
+
+    def sleep(seconds):
+        waits.append(seconds)
+        if len(waits) == 2:
+            stop.set()
+    monkeypatch.setattr(worker.time, "sleep", sleep)
+    conn.commit()
+    assert worker.loop("cpu", stop) == 0
+    assert waits == [3, 3]
+
+
+def test_main_runs_one_loop_per_queue_until_interrupted(conn, monkeypatch):
+    from tealeaves import db, jobs, worker
+    started, stopped = [], []
+
+    def fake_loop(queue, stop, once=False):
+        started.append(queue)
+        stop.wait(10)
+        stopped.append(queue)
+        return 0
+
+    def interrupt(seconds):
+        raise KeyboardInterrupt
+    monkeypatch.setattr(db, "migrate", lambda: None)
+    monkeypatch.setattr(jobs, "take_worker_lock", lambda: None)  # don't hold the lock past this test
+    monkeypatch.setattr(worker, "loop", fake_loop)
+    monkeypatch.setattr(worker.time, "sleep", interrupt)
+    conn.commit()
+    worker.main()
+    for t in threading.enumerate():
+        if t.name.startswith("worker-"):
+            t.join(5)
+    assert sorted(started) == ["cpu", "gpu"] and sorted(stopped) == ["cpu", "gpu"]
+
+
+def test_run_job_sends_classify_to_the_gpu_handler(conn, monkeypatch):
+    from test_cov_llm_jobs import _seed
+    from tealeaves import worker
+    from tealeaves.analysis import classifier
+    monkeypatch.setattr(classifier, "_cached", None)
+    _seed(conn, sessions=1)
+    res = worker.run_job(conn, _cfg(analysis__classifier={"backend": "lexicon"}), None, None, "classify", {})
+    assert res == {"scored": 4}
