@@ -147,6 +147,23 @@ def seed(today: date | None = None) -> dict:
             finding("label", pid, chat_id, {"big_five": _big_five(name, lambda s, q=None: {"score": s, "confidence": 0.7}),
                                             "words_in_window": 1800, "confidence": 0.6}, run=run)
             end_run(run)
+        # Your own profile (#162), as the self_profile job writes it, for the You page
+        run = llm_run("self_profile", {})
+        rating = lambda sc, q=None: {"score": sc, "confidence": 0.7, **({"quote": q} if q else {})}  # noqa: E731
+        conn.execute(
+            """INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload, confidence, run_id)
+               VALUES ('self_profile', 'self_profile|self|180d', %s, 'local', 'local-reader', 'v3', %s::jsonb, 0.68, %s)""",
+            (me, json.dumps({
+                "big_five": {"openness": rating(4), "conscientiousness": rating(3.5), "extraversion": rating(3),
+                             "agreeableness": rating(4, "no worries, take your time"), "emotional_stability": rating(3.5)},
+                "communication_style": {"directness": rating(3, "can we do saturday instead"),
+                                        "warmth": rating(4, "miss you guys"), "verbosity": rating(2),
+                                        "humour_frequency": rating(3, "haha that's so you")},
+                "responsiveness": rating(4), "interests": ["food", "badminton", "travel"],
+                "values": [{"value": "friendship"}, {"value": "reliability"}], "words_in_window": 9100,
+                "style_by_contact": [{"person": "Mei Ling Tan", "note": "Longer messages and more questions."},
+                                     {"person": "Darren Koh", "note": "Short replies, mostly about plans."}]}), run))
+        end_run(run)
         for name, (tipi, closeness) in RATED.items():
             pid = people[name][0]
             at = datetime.combine(today - timedelta(days=12), datetime.min.time(), timezone.utc)

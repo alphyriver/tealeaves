@@ -16,6 +16,7 @@
 <ol>
 {{ entry('/', 'Status') }}
 {{ entry('/people', 'People', nav.tracked, unit='tracked') }}
+{{ entry('/you', 'You') }}
 {{ entry('/events', 'Life events', nav.events) }}
 {{ entry('/mood', 'Mood check-in', None if nav.mood_done else 'not yet today') }}
 {{ entry('/checks', 'Checks', nav.checks_left, unit='to do') }}
