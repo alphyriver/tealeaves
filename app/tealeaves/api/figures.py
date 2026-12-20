@@ -478,7 +478,8 @@ def spread(conn, today: date, quarters: int = 8) -> dict | None:
     People are ranked by the words you sent them in direct chats. Returns the share your top 5, 15 and 50 got,
     the share that went to group chats, the bar of where your words went (closest 5, next 10, next 35, everyone
     else), each person's circle (5, 15, 50, 150 or none) and rank, and sparklines of the top 5 and
-    top 15 shares by quarter. None when you sent nothing one to one in those months.
+    top 15 shares by quarter, and the rank agreement of each person's share with your closeness ratings once
+    enough people are rated (#198). None when you sent nothing one to one in those months.
     """
     since = months_back(today)[0]
     per_person = dict(conn.execute(
@@ -507,8 +508,9 @@ def spread(conn, today: date, quarters: int = 8) -> dict | None:
     for start, metric, value in qrows:
         by_q[start][metric] = value
     recent = sorted(by_q)[-quarters:]
+    agree, rated = closeness_agreement(conn, {pid: w / total for pid, w in per_person.items()})
     return {
-        "people": len(ranked), "top": top,
+        "people": len(ranked), "top": top, "agreement": agree, "rated": rated, "agreement_from": TIE_AGREEMENT_FROM,
         "groups": max(0.0, mine - total) / mine if mine else 0.0,
         "segments": _segments(shares),
         "dunbar": [{"n": n, "share": s, "left": round(100 * s, 2)} for n, s in DUNBAR],
@@ -555,7 +557,6 @@ def tie_strength(conn, pid: int) -> dict | None:
     you talk to one to one, their cues against the middle of everyone's, the run that wrote it, and, once
     TIE_AGREEMENT_FROM people have both, the rank agreement (Spearman) between the score and your latest
     closeness rating of each. None before the score has been computed for pid."""
-    from .. import agreement
     from ..analysis.stats import TIE_FEATURES
     from ..ratings import _rank
     rows = conn.execute(
@@ -579,14 +580,22 @@ def tie_strength(conn, pid: int) -> dict | None:
         features.append({"key": feat, "name": TIE_NAMES[feat], "value": cues[pid].get(feat), "middle": middle,
                          "shown": tie_shown(feat, cues[pid].get(feat)),
                          "middle_shown": tie_shown(feat, middle) if middle is not None else ""})
+    agree, rated = closeness_agreement(conn, scores)
+    return {"rank": _rank(scores, pid), "n": len(scores), "features": features, "run": run,
+            "rated": rated, "agreement": agree, "agreement_from": TIE_AGREEMENT_FROM}
+
+
+def closeness_agreement(conn, scores: dict[int, float]) -> tuple[float | None, int]:
+    """The rank agreement (Spearman) between a score per person and your latest closeness rating of each (IOS,
+    #54), over the people who have both, and how many that is. None until TIE_AGREEMENT_FROM people have both."""
+    from .. import agreement
     closeness = dict(conn.execute(
         """SELECT DISTINCT ON (person_id) person_id, items[1] FROM ratings WHERE instrument = 'ios'
            ORDER BY person_id, created_at DESC, id DESC""").fetchall())
     rated = sorted(p for p in closeness if p in scores)
     agree = (agreement.spearman([scores[p] for p in rated], [float(closeness[p]) for p in rated])
              if len(rated) >= TIE_AGREEMENT_FROM else None)
-    return {"rank": _rank(scores, pid), "n": len(scores), "features": features, "run": run,
-            "rated": len(rated), "agreement": agree, "agreement_from": TIE_AGREEMENT_FROM}
+    return agree, len(rated)
 
 
 YOU_ROWS = 8      # rows a section of the You page shows before its link to the full table
