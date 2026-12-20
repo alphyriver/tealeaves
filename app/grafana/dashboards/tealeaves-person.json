@@ -325,7 +325,7 @@
   {
    "id": 16,
    "type": "timeseries",
-   "title": "Style matching (how alike your function words are, 0 to 1)",
+   "title": "Style matching, 0 to 1: per conversation, and turn by turn each way",
    "datasource": {
     "type": "prometheus",
     "uid": "tealeaves-vm"
@@ -338,7 +338,27 @@
      },
      "expr": "tealeaves_style_matching{scope=\"person\",person=\"$person\",period=\"week\"}",
      "refId": "A",
-     "legendFormat": "match",
+     "legendFormat": "per conversation",
+     "interval": "1d"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_style_matching_turn{scope=\"person\",person=\"$person\",period=\"week\",direction=\"sent\"}",
+     "refId": "B",
+     "legendFormat": "your replies to them",
+     "interval": "1d"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_style_matching_turn{scope=\"person\",person=\"$person\",period=\"week\",direction=\"received\"}",
+     "refId": "C",
+     "legendFormat": "their replies to you",
      "interval": "1d"
     }
    ],

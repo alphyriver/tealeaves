@@ -49,6 +49,9 @@ FUNCTION_WORDS = {
     "quant": {"some", "many", "much", "few", "all", "every", "each", "more", "most", "less", "lot", "lots",
               "several", "一些", "很多"},
 }
+# Singlish discourse particles (#93): matched as their own category and reported apart from the composite, since no
+# study of style matching covers them.
+PARTICLES = {"lah", "leh", "lor", "meh", "sia", "liao", "hor", "mah", "ah"}
 INFORMAL = {"lol", "haha", "hahaha", "lah", "leh", "lor", "sia", "liao", "meh", "u", "ur", "ya", "yah", "ok",
             "okok", "k", "omg", "btw", "idk", "tmr", "tml", "can", "nvm", "bro", "wah", "eh", "abit", "gonna"}
 FORMAL = {"please", "kindly", "regards", "thank", "would", "could", "appreciate", "sincerely", "dear",
@@ -57,9 +60,10 @@ FORMAL = {"please", "kindly", "regards", "thank", "would", "could", "appreciate"
 # Bump when a metric's definition changes, so runs before and after can be told apart (analysis_runs.versions).
 # 2: Chinese multi-character function words (我们, 但是, 没有...) are matched as one word.
 # 3: share of your messaging per person and in your top 5, 15 and 50 (#91). 4: tie strength per person (#92).
-STATS_VERSION = "4"
+# 5: style matching turn by turn (#93).
+STATS_VERSION = "5"
 
-TOKENIZER = Tokenizer([w for vocab in FUNCTION_WORDS.values() for w in vocab] + sorted(INFORMAL | FORMAL))
+TOKENIZER = Tokenizer([w for vocab in FUNCTION_WORDS.values() for w in vocab] + sorted(INFORMAL | FORMAL | PARTICLES))
 
 
 def features(body: str | None) -> dict:
@@ -77,6 +81,7 @@ def features(body: str | None) -> dict:
         "question": bool(QUESTION_RE.search(text)),
         "informal": sum(w in INFORMAL for w in words) + (1 if "!!" in text else 0),
         "formal": sum(w in FORMAL for w in words),
+        "particles": sum(w in PARTICLES for w in words),
         "fw": fw,
     }
 
@@ -103,6 +108,54 @@ def lsm(a: dict, aw: int, b: dict, bw: int) -> float | None:
     return sum(vals) / len(vals)
 
 
+def rlsm(prev: dict, prev_words: int, reply: dict, reply_words: int, cats=None) -> float | None:
+    """Turn-by-turn style matching (rLSM, Müller-Frommeyer et al. 2019): how closely a reply's function words
+    match the turn it answers, Ireland and Pennebaker's formula per category on the two turns' rates. A category
+    neither turn used is left out rather than counted as a perfect match; None when either turn has no words or
+    neither used any category."""
+    if prev_words < 1 or reply_words < 1:
+        return None
+    vals = []
+    for cat in cats or FUNCTION_WORDS:
+        pa, pb = prev.get(cat, 0) / prev_words, reply.get(cat, 0) / reply_words
+        if pa == 0 and pb == 0:
+            continue
+        vals.append(1 - abs(pa - pb) / (pa + pb + 0.0001))
+    return sum(vals) / len(vals) if vals else None
+
+
+TURN_CHECK_PEOPLE = 5   # people with enough turn pairs before the two checks are written
+TURN_CHECK_PAIRS = 10   # scored turn pairs per person (per half, for the halves check)
+
+
+def turn_checks(pairs: dict[int, list[tuple]], sessions: dict[int, float]) -> dict[str, float]:
+    """The two checks #93 asks of the turn-by-turn score, across people (Spearman): does it rank people like the
+    per-session score (expected positive, not identical, since rLSM and LSM are related but distinct), and does
+    it rank them the same in the earlier and later halves of each person's history. pairs: {person: [(when,
+    score)]}, both directions; sessions: {person: mean per-session score}. Each check needs TURN_CHECK_PEOPLE."""
+    from ..agreement import spearman
+    out: dict[str, float] = {}
+    whole = {pid: statistics.fmean(v for _w, v in ps) for pid, ps in pairs.items() if len(ps) >= TURN_CHECK_PAIRS}
+    both = sorted(pid for pid in whole if pid in sessions)
+    if len(both) >= TURN_CHECK_PEOPLE:
+        rho = spearman([whole[p] for p in both], [sessions[p] for p in both])
+        if rho is not None:
+            out["style_matching_turn_vs_session"] = rho
+            out["style_matching_turn_vs_session_people"] = len(both)
+    halves = {}
+    for pid, ps in pairs.items():
+        ps = sorted(ps)
+        first, second = ps[:len(ps) // 2], ps[len(ps) // 2:]
+        if len(first) >= TURN_CHECK_PAIRS and len(second) >= TURN_CHECK_PAIRS:
+            halves[pid] = (statistics.fmean(v for _w, v in first), statistics.fmean(v for _w, v in second))
+    if len(halves) >= TURN_CHECK_PEOPLE:
+        rho = spearman([a for a, _b in halves.values()], [b for _a, b in halves.values()])
+        if rho is not None:
+            out["style_matching_turn_halves"] = rho
+            out["style_matching_turn_halves_people"] = len(halves)
+    return out
+
+
 class Acc:
     """Accumulates values per (scope, person, period, period_start, metric)."""
 
@@ -118,6 +171,7 @@ class Acc:
 
 
 SHARE_TOPS = (5, 15, 50)
+EPOCH = date(1970, 1, 1)  # period_start of the 'all' period
 
 # Tie strength (#92): the cues Gilbert and Karahalios 2009 found mattered most, standardised across everyone you
 # talk to one to one and averaged with equal weights (Dawes 1979). The score is descriptive: it ranks people, and
@@ -127,7 +181,6 @@ TIE_WINDOW_DAYS = 90
 TIE_MIN_PEOPLE = 3        # fewer and a standardised score says nothing
 TIE_MIN_SUMMARIES = 3     # summarised conversations before the share with something personal counts
 TIE_MIN_SESSIONS = 4      # conversations before who starts them counts
-EPOCH = date(1970, 1, 1)  # period_start of the 'all' period
 
 
 def tie_features(sums: dict, spans: dict, disclosure: dict, tz) -> dict[int, dict]:
@@ -275,6 +328,7 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
                                                          "informal": 0, "lsm": []})
     active_days: dict[tuple, set] = defaultdict(set)
     active_contacts: dict[tuple, set] = defaultdict(set)
+    turn_pairs: dict[int, list[tuple]] = defaultdict(list)  # person -> [(when, turn score)], both directions
 
     for chat_id, kind, counterpart in chats:
         if counterpart in excluded_people:
@@ -392,17 +446,37 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
             for scope, pid in scopes:
                 for per, start in (("week", week_start(d)), ("month", month_start(d))):
                     sums[(scope, pid, per, start, f"unanswered.{last_dir}")] += 1
-            # Style matching for the session.
+            # Style matching for the session, and turn by turn (#93).
             a_fw, b_fw, aw, bw = defaultdict(int), defaultdict(int), 0, 0
-            for r in msgs:
-                f = features(r[4])
-                tgt = a_fw if r[2] else b_fw
-                for cat, n in f["fw"].items():
-                    tgt[cat] += n
-                if r[2]:
-                    aw += f["words"]
-                else:
-                    bw += f["words"]
+            by_turn = []
+            for t in turns:
+                t_fw, t_words, t_particles = defaultdict(int), 0, 0
+                for r in t:
+                    f = features(r[4])
+                    tgt = a_fw if r[2] else b_fw
+                    for cat, n in f["fw"].items():
+                        tgt[cat] += n
+                        t_fw[cat] += n
+                    t_words += f["words"]
+                    t_particles += f["particles"]
+                    if r[2]:
+                        aw += f["words"]
+                    else:
+                        bw += f["words"]
+                by_turn.append((t_fw, t_words, {"particles": t_particles}))
+            for (p_fw, p_words, p_part), (r_fw, r_words, r_part), t_next in zip(by_turn, by_turn[1:], turns[1:]):
+                direction = "sent" if t_next[0][2] else "received"  # sent: your reply matching their turn
+                v = rlsm(p_fw, p_words, r_fw, r_words)
+                vp = rlsm(p_part, p_words, r_part, r_words, ("particles",))
+                for scope, pid in scopes:
+                    for per, start in (("week", week_start(d)), ("month", month_start(d)),
+                                       ("quarter", quarter_start(d)), ("all", EPOCH)):
+                        if v is not None:
+                            lists[(scope, pid, per, start, f"style_matching_turn.{direction}")].append(v)
+                        if vp is not None:
+                            lists[(scope, pid, per, start, f"style_matching_particles.{direction}")].append(vp)
+                if v is not None:
+                    turn_pairs[counterpart].append((t_next[0][1], v))
             v = lsm(a_fw, aw, b_fw, bw)
             if v is not None:
                 for scope, pid in scopes:
@@ -434,8 +508,8 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
                  statistics.median(vals))
         elif metric == "session_length":
             emit(scope, pid, per, start, "session_length_median", statistics.median(vals))
-        elif metric == "style_matching":
-            emit(scope, pid, per, start, "style_matching", statistics.fmean(vals))
+        elif metric == "style_matching" or metric.startswith(("style_matching_turn.", "style_matching_particles.")):
+            emit(scope, pid, per, start, metric, statistics.fmean(vals))
 
     # Derived ratios from the summed counts.
     keys = {(s, p, per, st) for (s, p, per, st, _m) in sums}
@@ -495,6 +569,9 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
 
     out_rows += _disclosure_rollups(conn, me_pid, tz)
     out_rows += tie_rollups(conn, sums, tz)
+    session_lsm = {pid: statistics.fmean(mb["lsm"]) for pid, mb in my_by_person.items() if mb["lsm"]}
+    for metric, value in turn_checks(turn_pairs, session_lsm).items():
+        emit("self", me_pid, "all", EPOCH, metric, value)
 
     archived = _archive_rollups(conn, c) if run_id is not None else 0
     conn.execute("DELETE FROM metric_rollups WHERE scope IN ('person', 'all', 'self', 'self_by_person')")
