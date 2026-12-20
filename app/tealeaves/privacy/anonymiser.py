@@ -19,6 +19,7 @@ import hmac
 import json
 import logging
 import re
+import threading
 from dataclasses import dataclass, field
 from functools import lru_cache
 
@@ -111,6 +112,53 @@ class Keyring:
 
     def dec(self, blob: bytes) -> str:
         return self.fernet.decrypt(bytes(blob)).decode()
+
+
+# One Presidio engine per process (#34). Building it loads the English and Chinese spaCy models, about 500 MiB at
+# its peak. Built per Anonymiser, every MCP call loaded them again, and a few calls at once (MetaMCP sends them in
+# parallel) went past the MCP container's 1 GiB limit and got it killed mid-request. The lock makes callers that
+# arrive while it is being built wait for that one build instead of starting their own.
+_PRESIDIO_LOCK = threading.Lock()
+_PRESIDIO: dict = {}
+
+
+def _build_presidio():
+    try:
+        from presidio_analyzer import AnalyzerEngine
+        from presidio_analyzer.nlp_engine import NlpEngineProvider
+
+        logging.getLogger("presidio-analyzer").setLevel(logging.ERROR)
+
+        models = [{"lang_code": "en", "model_name": "en_core_web_sm"}]
+        try:
+            import zh_core_web_sm  # noqa: F401
+            models.append({"lang_code": "zh", "model_name": "zh_core_web_sm"})
+        except ImportError:
+            pass
+        provider = NlpEngineProvider(nlp_configuration={
+            "nlp_engine_name": "spacy",
+            "models": models,
+            "ner_model_configuration": {
+                "model_to_presidio_entity_mapping": {
+                    "PERSON": "PERSON", "PER": "PERSON", "GPE": "LOCATION", "LOC": "LOCATION",
+                    "FAC": "LOCATION", "ORG": "ORGANIZATION",
+                },
+                "labels_to_ignore": ["CARDINAL", "ORDINAL", "QUANTITY", "MONEY", "PERCENT", "TIME", "DATE",
+                                     "NORP", "LANGUAGE", "EVENT", "PRODUCT", "WORK_OF_ART", "LAW"],
+            },
+        })
+        return AnalyzerEngine(nlp_engine=provider.create_engine(), supported_languages=[m["lang_code"] for m in models])
+    except Exception as e:  # not installed in this image or model missing
+        log.warning("Presidio not available (%s); using known names and patterns only", e)
+        return None
+
+
+def shared_presidio():
+    """This process's Presidio engine, built on first use; None when Presidio isn't installed."""
+    with _PRESIDIO_LOCK:
+        if "engine" not in _PRESIDIO:
+            _PRESIDIO["engine"] = _build_presidio()
+        return _PRESIDIO["engine"]
 
 
 class Anonymiser:
@@ -236,38 +284,7 @@ class Anonymiser:
         if self._presidio_tried:
             return self._presidio
         self._presidio_tried = True
-        if not self.c.get("anonymiser.presidio", True):
-            return None
-        try:
-            from presidio_analyzer import AnalyzerEngine
-            from presidio_analyzer.nlp_engine import NlpEngineProvider
-
-            logging.getLogger("presidio-analyzer").setLevel(logging.ERROR)
-
-            models = [{"lang_code": "en", "model_name": "en_core_web_sm"}]
-            try:
-                import zh_core_web_sm  # noqa: F401
-                models.append({"lang_code": "zh", "model_name": "zh_core_web_sm"})
-            except ImportError:
-                pass
-            provider = NlpEngineProvider(nlp_configuration={
-                "nlp_engine_name": "spacy",
-                "models": models,
-                "ner_model_configuration": {
-                    "model_to_presidio_entity_mapping": {
-                        "PERSON": "PERSON", "PER": "PERSON", "GPE": "LOCATION", "LOC": "LOCATION",
-                        "FAC": "LOCATION", "ORG": "ORGANIZATION",
-                    },
-                    "labels_to_ignore": ["CARDINAL", "ORDINAL", "QUANTITY", "MONEY", "PERCENT", "TIME", "DATE",
-                                         "NORP", "LANGUAGE", "EVENT", "PRODUCT", "WORK_OF_ART", "LAW"],
-                },
-            })
-            engine = AnalyzerEngine(nlp_engine=provider.create_engine(),
-                                    supported_languages=[m["lang_code"] for m in models])
-            self._presidio = engine
-        except Exception as e:  # not installed in this image or model missing
-            log.warning("Presidio not available (%s); using known names and patterns only", e)
-            self._presidio = None
+        self._presidio = shared_presidio() if self.c.get("anonymiser.presidio", True) else None
         return self._presidio
 
     # ---------- core ----------

@@ -525,6 +525,22 @@ async def _heartbeat() -> None:
         await anyio.sleep(HEARTBEAT_SECONDS)
 
 
+def _load_presidio() -> None:
+    with db.tx() as conn:
+        enabled = cfg.Config.load(conn).get("anonymiser.presidio", True)
+    if enabled:
+        from ..privacy.anonymiser import shared_presidio
+        shared_presidio()
+
+
+async def _warm_presidio() -> None:
+    """Load the anonymiser's models once at start, so the first calls don't wait for them."""
+    try:
+        await anyio.to_thread.run_sync(_load_presidio)
+    except Exception:
+        log.exception("could not load the anonymiser's models at start; the first call loads them")
+
+
 def build_app():
     from mcp.server.transport_security import TransportSecuritySettings
 
@@ -540,6 +556,7 @@ def build_app():
     async def lifespan(app):
         async with mcp_app.router.lifespan_context(mcp_app), anyio.create_task_group() as tg:
             tg.start_soon(_heartbeat)
+            tg.start_soon(_warm_presidio)
             yield
             tg.cancel_scope.cancel()
 
