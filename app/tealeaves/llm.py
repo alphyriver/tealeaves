@@ -23,6 +23,19 @@ class LLMError(RuntimeError):
     pass
 
 
+class ModelServerDown(LLMError):
+    """The model gateway, or the model server behind it, isn't answering. The job waits; it hasn't failed."""
+
+
+# How LiteLLM words a model server it can't reach, in the body of its 500.
+_UNREACHABLE = ("APIConnectionError", "Connection refused", "ConnectError", "connect error", "Cannot connect",
+                "Name or service not known", "timed out", "Timeout")
+
+
+def _unreachable(status: int, text: str) -> bool:
+    return status in (502, 503, 504) or (status == 500 and any(w.lower() in text.lower() for w in _UNREACHABLE))
+
+
 class LLM:
     def __init__(self, c: cfg.Config, conn=None):
         self.c = c
@@ -47,18 +60,21 @@ class LLM:
         body = {"model": alias, "messages": messages, "temperature": temperature}
         if json_mode:
             body["response_format"] = {"type": "json_object"}
+        local = alias != self.claude_alias
         for attempt in range(3):
             try:
                 r = self.http.post("/chat/completions", json=body)
             except httpx.HTTPError as e:
                 if attempt == 2:
-                    raise LLMError(f"LiteLLM unreachable: {e}") from e
+                    raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}") from e
                 time.sleep(5 * (attempt + 1))
                 continue
             if r.status_code >= 500 and attempt < 2:
                 time.sleep(5 * (attempt + 1))
                 continue
             if r.status_code != 200:
+                if local and _unreachable(r.status_code, r.text):
+                    raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
                 raise LLMError(f"LiteLLM {r.status_code}: {r.text[:500]}")
             data = r.json()
             return data["choices"][0]["message"]["content"] or "", data.get("usage") or {}
@@ -91,7 +107,12 @@ class LLM:
         raise LLMError(f"{job_type}: output did not match schema after retry: {last_err}")
 
     def embed(self, texts: list[str]) -> list[list[float]]:
-        r = self.http.post("/embeddings", json={"model": self.embed_alias, "input": texts})
+        try:
+            r = self.http.post("/embeddings", json={"model": self.embed_alias, "input": texts})
+        except httpx.HTTPError as e:
+            raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}") from e
+        if r.status_code != 200 and _unreachable(r.status_code, r.text):
+            raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
         if r.status_code != 200:
             raise LLMError(f"embeddings {r.status_code}: {r.text[:300]}")
         data = r.json()

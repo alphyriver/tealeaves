@@ -1,6 +1,9 @@
-{% extends "base.html" %}{% from "_pager.html" import pager %}{% block title %}Chats{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_notice.html" import notice %}{% block title %}Chats{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+{% if not counts.all and not kept_total|default(0) %}
+{% call notice("No chats yet.", "Every chat you pull from Telegram or upload as an export is listed here, with where it came from.", 'calm') %}<a href="/import">Import a chat</a>{% endcall %}
+{% else %}
 <p class="lede">{{ "{:,}".format(counts.all) }} chat{{ 's' if counts.all != 1 }}, {{ "{:,}".format(messages) }} messages.
 {% if from_api or from_upload %}{{ from_api }} have messages from Telegram pulls and {{ from_upload }} from exports you uploaded.{% endif %}
 Excluding a chat keeps it out of every future import; deleting it also removes what is stored.</p>
@@ -34,6 +37,7 @@ Excluding a chat keeps it out of every future import; deleting it also removes w
 {% elif q or show != 'all' %}<p class="muted">No chats match. <a href="/chats">Show all chats</a></p>
 {% else %}<p class="muted">No chats yet. <a href="/import">Add an export</a> or <a href="/telegram">connect Telegram</a>.</p>{% endif %}
 
+{% endif %}
 {% if kept_total %}
 <h2 class="kept" id="kept">Kept out of imports</h2>
 <p class="lede">No pull or upload brings these chats back. Excluded chats keep their messages, left out of

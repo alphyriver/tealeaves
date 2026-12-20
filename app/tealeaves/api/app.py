@@ -29,7 +29,7 @@ from .. import config as cfg
 from .. import chats as chat_store
 from .. import people_merge
 from ..privacy import forget as forget_store
-from .. import db, jobs, mood, rebuild
+from .. import db, health, jobs, mood, rebuild
 from ..mcp_server import tokens
 from ..metrics import push
 from ..privacy import outbound
@@ -110,6 +110,43 @@ def healthz():
     return {"ok": True}
 
 
+def _problems(conn, tz) -> list[dict]:
+    """What has paused work and needs saying (#56): Telegram signed out, Telegram asking to wait, the model
+    server not answering."""
+    out = []
+    now = datetime.now(tz)
+    if tg.signed_out_at(conn) and tg.state(tg.DbStore(conn)) != "logged_in":
+        out.append({"kind": "signed_out"})
+    flood = cfg.get_state(conn, "telegram_flood_wait")
+    if flood:
+        try:
+            until = datetime.fromisoformat(flood["until"]).astimezone(tz)
+        except (KeyError, TypeError, ValueError):
+            until = None
+        if until and until > now:
+            out.append({"kind": "flood", "until": f"{until:%H:%M}",
+                        "minutes": max(1, round((until - now).total_seconds() / 60))})
+    ms = health.state(conn)
+    if ms["down_since"]:
+        out.append({"kind": "model", "since": ms["down_since"].astimezone(tz),
+                    "last_ok": _since_day(ms["last_ok"].astimezone(tz), now) if ms["last_ok"] else None})
+    return out
+
+
+def _since_day(then: datetime, now: datetime) -> str:
+    """A time today as 20:31, an earlier one as 18 Dec, 20:31."""
+    return f"{then:%H:%M}" if then.date() == now.date() else f"{then:%-d %b, %H:%M}"
+
+
+@app.post("/model-server/check")
+def model_server_check():
+    """Ask the worker to try the model server at once instead of waiting out the minute."""
+    with db.tx() as conn:
+        health.check_now(conn)
+    return RedirectResponse("/?msg=" + quote_plus("Asked the worker to try the model server now. This page "
+                                                   "updates when it answers."), status_code=303)
+
+
 @app.get("/", response_class=HTMLResponse)
 def home(request: Request):
     with db.tx() as conn:
@@ -133,10 +170,13 @@ def home(request: Request):
         last_pull = conn.execute("SELECT max(id) FROM imports WHERE source = 'api'").fetchone()[0]
         requested = cfg.get_state(conn, "telegram_pull_requested_at")
         pull_waiting = bool(requested and requested != cfg.get_state(conn, "telegram_pull_started_for"))
+        paused = _problems(conn, tz)
+        creds = tg.api_credentials() is not None
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
                  "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "home.html", imports=imports, imports_total=imports_total, queues=q, failed=problems,
-                  counts=counts, steps=steps, cover=cover, last_pull=last_pull, pull_waiting=pull_waiting)
+                  counts=counts, steps=steps, cover=cover, last_pull=last_pull, pull_waiting=pull_waiting,
+                  paused=paused, creds=creds)
 
 
 STATUS_IMPORTS = 6  # rows of the imports table on Status; the rest are on /imports
@@ -247,22 +287,38 @@ def import_page(request: Request):
 
 @app.post("/import")
 async def upload(file: UploadFile):
-    """Save an uploaded export (result.json, or a .zip of a JSON or HTML export) into the inbox."""
+    """Save an uploaded export (result.json, a .zip of a JSON or HTML export, or one messages.html) into the
+    inbox, after checking that it is a Telegram export that hasn't been imported already."""
+    from ..importers import upload_check
+
     with db.tx() as conn:
         c = cfg.Config.load(conn)
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
     inbox.mkdir(parents=True, exist_ok=True)
     name = re.sub(r"[^\w.-]", "_", file.filename or "result.json")
     suffix = Path(name).suffix.lower()
-    if suffix not in (".json", ".zip"):
-        return RedirectResponse("/import?upload_error=type", status_code=303)
+    if suffix not in (".json", ".zip", ".html"):
+        return RedirectResponse("/import?upload_error=not_export", status_code=303)
     tmp = inbox / f".upload-{datetime.now():%Y%m%d%H%M%S}.part"
     with open(tmp, "wb") as f:
         shutil.copyfileobj(file.file, f, 1 << 20)
-    if suffix == ".zip" and not zipfile.is_zipfile(tmp):
+    with db.tx() as conn:
+        verdict, when = upload_check.check(conn, tmp, suffix)
+    if verdict != "ok":
         tmp.unlink()
-        return RedirectResponse("/import?upload_error=zip", status_code=303)
-    tmp.rename(inbox / f"{datetime.now():%Y%m%d-%H%M%S}-{name}")
+        if verdict == "duplicate":
+            tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+            day = when.astimezone(tz).strftime("%-d %b %Y") if when else ""
+            return RedirectResponse(f"/import?duplicate={quote_plus(day)}", status_code=303)
+        return RedirectResponse(f"/import?upload_error={verdict}", status_code=303)
+    stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
+    if suffix == ".html":  # the importer reads an HTML export as a folder of messages*.html pages
+        folder = inbox / f".{stamp}-{Path(name).stem}.part"
+        folder.mkdir()
+        tmp.rename(folder / "messages.html")
+        folder.rename(inbox / f"{stamp}-{Path(name).stem}")
+    else:
+        tmp.rename(inbox / f"{stamp}-{name}")
     return RedirectResponse("/import?uploaded=1", status_code=303)
 
 
@@ -384,6 +440,7 @@ def telegram_page(request: Request, msg: str | None = None, error: str | None = 
         waiting = tg.waiting_new_chats(conn, limit) if mode == "ask" else []
         requested = cfg.get_state(conn, "telegram_pull_requested_at")
         started = cfg.get_state(conn, "telegram_pull_started_for")
+        paused = [p for p in _problems(conn, tz) if p["kind"] in ("signed_out", "flood")]
     groups = []
     for key, label, kinds in TELEGRAM_GROUPS:
         chats = []
@@ -420,7 +477,7 @@ def telegram_page(request: Request, msg: str | None = None, error: str | None = 
                   answer=tg.policy(mode), creds=tg.api_credentials() is not None, nightly=nightly,
                   next_pull=next_pull, running=running, finished=finished, waiting=waiting, today=now.date(),
                   group_limit=limit, pull_waiting=bool(requested and requested != started), q=q, show=show,
-                  open=open, msg=msg, error=error, tz=tz)
+                  open=open, msg=msg, error=error, tz=tz, paused=paused)
 
 
 def _telegram_back(form, msg: str | None = None) -> RedirectResponse:
@@ -499,6 +556,9 @@ async def _telegram_call(fn, *args) -> tuple[object, str | None]:
 
 async def _telegram_step(fn, *args, done: str | None = None):
     step, error = await _telegram_call(lambda conn, *a: fn(tg.DbStore(conn), tg.telethon_client, *a), *args)
+    if step == "logged_in":
+        with db.tx() as conn:
+            cfg.set_state(conn, "telegram_signed_out", None)  # pulls carry on
     return _telegram_redirect(msg=done if step == "logged_in" else None, error=error)
 
 
@@ -1282,6 +1342,19 @@ def _sample(conn, c, text: str):
     return {"stored": text, "sent": clean.payload, "replaced": len(clean.replacements)}
 
 
+def _budget_wait(conn, c, tz) -> dict | None:
+    """Requests waiting because this month's Claude budget is used up: which kinds, and when it resets."""
+    rows = conn.execute("""SELECT type, count(*) FROM jobs WHERE status = 'waiting_budget'
+                           GROUP BY type ORDER BY count(*) DESC""").fetchall()
+    if not rows:
+        return None
+    now = datetime.now(tz)
+    first = (now.replace(day=1) + timedelta(days=32)).replace(day=1)
+    kinds = [outbound.purpose_label(t) + (f" ({n:,} requests)" if n > 1 else "") for t, n in rows]
+    return {"kinds": kinds, "total": sum(n for _t, n in rows), "resets": f"{first:%-d %b}",
+            "budget": int(c.get("analysis.claude.monthly_token_budget") or 0), "used": outbound.month_tokens(conn)}
+
+
 @app.get("/privacy", response_class=HTMLResponse)
 def privacy(request: Request, text: str = ""):
     """What's waiting for your OK, what has left this server, and what an outside model sees."""
@@ -1296,13 +1369,14 @@ def privacy(request: Request, text: str = ""):
         sent_total = conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0]
         sent = _sent_rows(conn, tz, PRIVACY_FIRST_ROWS)
         sample = _sample(conn, c, text)
+        budget = _budget_wait(conn, c, tz)
         kept = conn.execute(
             """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
                ORDER BY forgotten_at DESC NULLS LAST, display_name""").fetchall()
     kept_rows = [{"id": k[0], "name": k[1], "forgotten": k[2].astimezone(tz) if k[2] else None} for k in kept]
     return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
                   sample=sample, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
-                  mode=c.get("analysis.claude.require_preview") or "per_job_type")
+                  mode=c.get("analysis.claude.require_preview") or "per_job_type", budget=budget)
 
 
 @app.get("/privacy/sent", response_class=HTMLResponse)

@@ -1,5 +1,6 @@
-{% extends "base.html" %}{% block title %}Telegram{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import problems %}{% block title %}Telegram{% endblock %}{% block body %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+{{ problems(paused, 'telegram') }}
 
 {% if not creds %}
 <div class="card"><b>Telegram API access isn't set up.</b>

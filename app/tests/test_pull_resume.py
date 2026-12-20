@@ -37,6 +37,9 @@ def _client(history: int, hang: asyncio.Event | None = None):
         async def __aexit__(self, *exc):
             return False
 
+        async def is_user_authorized(self):
+            return True
+
         async def get_me(self):
             return SimpleNamespace(id=1)
 

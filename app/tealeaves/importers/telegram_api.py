@@ -38,6 +38,29 @@ SESSION_FILE = "telegram.session.enc"
 # Imports closed early carry an error starting "interrupted" (see common.recover_interrupted); the Status page
 # and resume_wanted() go by that prefix.
 STOPPED = "interrupted: stopped for a restart; the next pull carries on from here"
+SIGNED_OUT = "signed out: Telegram ended this session; log in again on the Telegram page"
+# Telethon's names for a session that Telegram no longer accepts (ended from another device, or expired).
+SIGNED_OUT_ERRORS = {"AuthKeyUnregisteredError", "SessionRevokedError", "SessionExpiredError", "AuthKeyInvalidError",
+                     "AuthKeyDuplicatedError", "UserDeactivatedError", "UserDeactivatedBanError", "UnauthorizedError"}
+
+
+class SignedOut(Exception):
+    """Telegram no longer accepts the stored session."""
+
+
+def signed_out_error(e: BaseException) -> bool:
+    return isinstance(e, SignedOut) or type(e).__name__ in SIGNED_OUT_ERRORS
+
+
+def set_flood_wait(conn, seconds: int | None) -> None:
+    """While Telegram asks the pull to slow down: until when, so Telegram and Status can say so. None clears it."""
+    from datetime import datetime, timedelta, timezone
+    value = None
+    if seconds:
+        until = datetime.now(timezone.utc) + timedelta(seconds=seconds)
+        value = {"until": until.isoformat(), "seconds": int(seconds)}
+    cfg.set_state(conn, "telegram_flood_wait", value)
+    conn.commit()
 
 
 def _fernet() -> Fernet:
@@ -174,6 +197,8 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
             "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND platform_user_id LIKE 'forgotten:%'")}
         async with TelegramClient(StringSession(load_session(conn)), api_id, api_hash,
                                   flood_sleep_threshold=0) as client:
+            if not await client.is_user_authorized():
+                raise SignedOut("the stored session is not logged in")
             me = await client.get_me()
             me_id = f"user{me.id}"
 
@@ -241,7 +266,9 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                             _write_page(conn, base, page, me_id, iid, c, total)
                             min_id = int(page[-1].platform_message_id)
                             page = []
+                        set_flood_wait(conn, e.seconds + 15)
                         await asyncio.sleep(e.seconds + 15)
+                        set_flood_wait(conn, None)
                 if page:
                     _write_page(conn, base, page, me_id, iid, c, total)
                     page = []
@@ -263,11 +290,24 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
     except Exception as e:
         conn.rollback()
         _progress_end(conn, iid, max(done - 1, 0))
+        if signed_out_error(e):
+            from ..telegram_account import mark_signed_out
+            finish_import(conn, iid, total, "failed", SIGNED_OUT)
+            queue_post_import(conn, iid, total)
+            mark_signed_out(conn, type(e).__name__)
+            conn.commit()
+            log.warning("Telegram signed tealeaves out (%s); pulls pause until you log in again", type(e).__name__)
+            return {"import_id": iid, "status": "signed_out", "messages_new": total.messages_new}
         finish_import(conn, iid, total, "failed", repr(e)[:2000])
         queue_post_import(conn, iid, total)
         conn.commit()
         raise
     finally:
+        try:
+            if cfg.get_state(conn, "telegram_flood_wait"):
+                set_flood_wait(conn, None)
+        except Exception:  # never let clearing a note hide the pull's own outcome
+            conn.rollback()
         restore()
 
 

@@ -337,6 +337,19 @@ p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(
 .newtoken { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: end; margin: 1rem 0 0.75rem; }
 .newtoken .pick { flex-basis: 100%; font-size: 0.9rem; }
 .newtoken .pick label { color: var(--ink); }
+/* Empty and error states (#56): what happened, in a line or two, and the action that fixes it. */
+.notice, .firstrun { margin: 0 0 1.5rem; padding: 0.9rem 1.1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); max-width: var(--measure); }
+.notice.bad-notice { border-left-color: var(--ume); }
+.notice.calm-notice { border-left-color: var(--vein); background: none; padding-left: 1rem; }
+.notice .title, .firstrun .title { margin: 0; font: 1.25rem/1.4 var(--serif); font-variation-settings: "opsz" 20; color: var(--ink); }
+.notice p:not(.title), .firstrun p:not(.title) { margin: 0.25rem 0 0; color: var(--ink-soft); }
+.notice .acts, .firstrun .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-top: 0.75rem; }
+.firstrun { border-left-color: var(--sencha); padding: 1.25rem 1.4rem; margin-bottom: 2.25rem; }
+.firstrun .title { font-size: 1.6rem; }
+.firstrun p:not(.title) { font: 1.1rem/1.55 var(--serif); }
+.firstrun p.muted { font: 0.85rem var(--sans); margin-top: 0.6rem; }
+a.button-link.primary-link { background: var(--sencha); border-color: var(--sencha); color: var(--paper); }
+a.button-link.primary-link:hover { filter: brightness(1.08); color: var(--paper); }
 
 /* Life events */
 .eventform { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.75rem 1rem; align-items: end; max-width: 54rem; margin: 0 0 0.6rem; }

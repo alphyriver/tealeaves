@@ -1,9 +1,11 @@
-{% extends "base.html" %}{% block title %}Privacy{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import notice %}{% block title %}Privacy{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 <p class="lede">Everything is read on this server by your own model, which sees real names. Nothing leaves it unless
 you approve it, and anything that does leave, calls from connected apps included, goes out with names, numbers and
 places replaced. This page shows what's waiting, what has left, and what it looks like.</p>
+
+{% if budget %}{% call notice("This month's Claude budget is used up.", (budget.kinds|join(', ')) ~ (' wait' if budget.total > 1 else ' waits') ~ " until the budget resets on " ~ budget.resets ~ ". Nothing is sent before then unless you raise it.", '', 'budget') %}<a class="button-link" href="/settings/privacy#analysis.claude.monthly_token_budget">Raise the budget</a>{% endcall %}{% endif %}
 
 <h2 id="waiting">Waiting for your OK</h2>
 {% if waiting %}
@@ -46,7 +48,7 @@ fingerprint of each send are kept, never the text.</p>
 </table>
 {% if sent_total > sent|length %}<p><a href="/privacy/sent">See all {{ "{:,}".format(sent_total) }} sends</a></p>{% endif %}
 {% else %}
-<p class="key">Nothing has left this server. Sends to the Claude API and calls from connected apps are listed here as they happen.</p>
+{{ notice("Nothing has left this server.", "When something is sent to the Claude API or to an app you connected, each send is listed here.", 'calm') }}
 {% endif %}
 
 <h2 id="sees">What an outside model sees</h2>

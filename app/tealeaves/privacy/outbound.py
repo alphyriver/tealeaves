@@ -104,6 +104,19 @@ def month_tokens(conn) -> int:
     ).fetchone()[0]
 
 
+def release_budget_waits(conn, c: cfg.Config) -> int:
+    """Requests that waited for the budget go back in the queue once it has room: a new month, or a higher
+    budget set in Settings. Returns how many."""
+    if not conn.execute("SELECT 1 FROM jobs WHERE status = 'waiting_budget' LIMIT 1").fetchone():
+        return 0
+    budget = int(c.get("analysis.claude.monthly_token_budget") or 0)
+    if budget and month_tokens(conn) >= budget:
+        return 0
+    return conn.execute(
+        "UPDATE jobs SET status = 'pending', run_after = now(), finished_at = NULL WHERE status = 'waiting_budget'"
+    ).rowcount
+
+
 def _log(conn, destination: str, clean: CleanPayload, job_id, approved_by, preview_shown, tokens=None,
          token_id=None) -> int:
     return conn.execute(

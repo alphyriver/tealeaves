@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager %}{% from "_notice.html" import notice %}
 {% block title %}People{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
@@ -6,7 +6,7 @@
 <p class="lede">You track {{ tracked_total }} {{ 'person' if tracked_total == 1 else 'people' }}, out of {{ "{:,}".format(with_messages) }} you have messages with.
 Tracked people get summaries and a profile; everyone else is counted, so you can see who to track next.</p>
 {% else %}
-<p class="lede">No one here yet. <a href="/import">Add an export</a> or <a href="/telegram">connect Telegram</a>, and everyone you have messages with is listed here.</p>
+{% call notice("No people yet.", "People appear here once a chat is imported. You choose whom to track; everyone else is listed in a table you can sort.", 'calm') %}<a href="/import">Import a chat</a>{% endcall %}
 {% endif %}
 
 {% if everyone %}<p class="drift everyone">{{ everyone }}</p>{% endif %}

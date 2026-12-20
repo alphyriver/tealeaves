@@ -68,6 +68,13 @@ def finish(conn, job_id: int, status: str = "done", error: str | None = None) ->
     )
 
 
+def wait_for_model(conn, job_id: int, error: str, seconds: int) -> None:
+    """Back to pending for a model server that isn't answering: the try doesn't count."""
+    conn.execute(
+        """UPDATE jobs SET status = 'pending', attempts = greatest(attempts - 1, 0), last_error = %s,
+                  run_after = now() + make_interval(secs => %s) WHERE id = %s""", (error[:4000], seconds, job_id))
+
+
 def fail(conn, job_id: int, attempts: int, error: str, max_attempts: int = 3) -> None:
     if attempts >= max_attempts:
         finish(conn, job_id, "failed", error[:4000])

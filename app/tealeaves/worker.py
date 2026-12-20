@@ -14,9 +14,9 @@ import time
 import traceback
 
 from . import config as cfg
-from . import db, jobs, rebuild, runs
+from . import db, health, jobs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
-from .llm import LLM
+from .llm import LLM, ModelServerDown
 from .metrics import push
 from .privacy import outbound
 
@@ -143,10 +143,18 @@ def loop(queue: str, stop: threading.Event, once: bool = False) -> int:
     """Run jobs from one queue. With once=True, return when the queue is empty (for tests and backfills)."""
     ran = 0
     conn = db.connect()
+    budget_checked = 0.0
     while not stop.is_set():
         c = cfg.Config.load(conn)
         conn.commit()
-        leave = () if rebuild.in_llm_hours(c) else tuple(jobs.MODEL_TYPES)
+        if queue == "cpu" and time.time() - budget_checked > 60:  # one thread is enough
+            budget_checked = time.time()
+            if (n := outbound.release_budget_waits(conn, c)):
+                log.info("the Claude budget has room again: %s waiting requests queued", n)
+            conn.commit()
+        # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
+        leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
+        conn.commit()
         row = jobs.claim(conn, queue, leave)
         if not row:
             if once:
@@ -162,6 +170,8 @@ def loop(queue: str, stop: threading.Event, once: bool = False) -> int:
             res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
             finish_run(conn, run_id, "done", res)
             jobs.finish(conn, job_id, "done")
+            if job_type in jobs.MODEL_TYPES:
+                health.mark_ok(conn)
             conn.commit()
             log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
         except outbound.HeldForApproval as e:
@@ -170,6 +180,13 @@ def loop(queue: str, stop: threading.Event, once: bool = False) -> int:
             jobs.finish(conn, job_id, "awaiting_approval", str(e))
             conn.commit()
             log.info("[%s] %s held: %s", queue, job_type, e)
+        except ModelServerDown as e:
+            conn.rollback()
+            finish_run(conn, run_id, "held", {"reason": str(e)})
+            jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
+            health.mark_down(conn, str(e))
+            conn.commit()
+            log.warning("[%s] %s waits: %s", queue, job_type, e)
         except outbound.OverBudget as e:
             conn.rollback()
             finish_run(conn, run_id, "held", {"reason": str(e)})

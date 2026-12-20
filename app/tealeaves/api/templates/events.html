@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}Life events{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import notice %}{% block title %}Life events{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 <p class="lede">Things that happened in your life or someone else's: a move, a new job, a trip, a loss. They mark
@@ -58,7 +58,7 @@ else's.{% if older %} Years before {{ oldest_open }} fold away.{% endif %}</p>
 </details>
 {% endif %}
 {% else %}
-<p class="key">No life events yet. Add one above, or from the years strip on a person's page.</p>
+{% call notice("No life events yet.", "Add a move, a new job or a trip, yours or someone else's. Each one marks the figures for that time.", 'calm') %}<a href="#add">Add an event</a>{% endcall %}
 {% endif %}
 <p class="key">Notes the importer writes for itself, like "import finished", are not life events and are not counted
 here.</p>

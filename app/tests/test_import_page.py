@@ -58,7 +58,7 @@ def test_upload_lands_in_the_inbox_and_returns_to_import(conn, tmp_path, monkeyp
     assert r.status_code == 303 and r.headers["location"] == "/import?uploaded=1"
     assert [p.name.endswith("-result.json") for p in tmp_path.iterdir()] == [True]
     r = c.post("/import", files={"file": ("notes.txt", b"x", "text/plain")}, follow_redirects=False)
-    assert r.headers["location"] == "/import?upload_error=type"
+    assert r.headers["location"] == "/import?upload_error=not_export"
     assert "Export saved." in c.get("/import?uploaded=1").text
 
 

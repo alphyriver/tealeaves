@@ -62,7 +62,7 @@ def import_path(path: Path, c: cfg.Config, work: Path) -> dict:
     if path.is_dir():
         found = _find_export(path)
         if found is None:
-            raise ValueError(f"{path.name} holds no result.json or messages.html")
+            raise export_archive.ExportArchiveError(f"{path.name} holds no result.json or messages.html")
         return _import_found(found, c)
     return _import_found(("json", path), c)
 
@@ -87,6 +87,27 @@ def _candidates(inbox: Path) -> list[Path]:
     return out
 
 
+REFUSED = {"no result.json or messages.html": "not a Telegram export: no result.json or messages.html in it",
+           "password-protected": "the zip is password-protected: make it again without a password",
+           "not a readable zip": "the zip can't be opened: it may be cut short or damaged",
+           "over the limit": "too big to unpack here (import.max_extract_bytes); copy the export folder into the inbox",
+           "expand past the limit": "too big to unpack here (import.max_extract_bytes); copy the export folder into the inbox"}
+
+
+def _record_refused(path: Path, e: Exception) -> None:
+    """An export refused before it was read (not an export, a damaged or locked zip): list it with the imports,
+    with why, so the Import page and Status show it instead of the file quietly moving to inbox/failed."""
+    from .importers.common import finish_import, start_import
+
+    why = next((plain for key, plain in REFUSED.items() if key in str(e)), str(e)[:200])
+    try:
+        with db.tx() as conn:
+            iid = start_import(conn, "telegram", "desktop_json", path.name, None)
+            finish_import(conn, iid, None, "failed", why)
+    except Exception:
+        log.exception("could not record the refused import of %s", path)
+
+
 def scan_inbox(c: cfg.Config) -> list[dict]:
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
     for sub in ("done", "failed", ".extract"):
@@ -107,6 +128,8 @@ def scan_inbox(c: cfg.Config) -> list[dict]:
             shutil.move(str(path), str(inbox / "done" / f"{stamp}-{path.name}"))
         except Exception as e:
             log.exception("import of %s failed", path)
+            if isinstance(e, export_archive.ExportArchiveError):
+                _record_refused(path, e)
             dest = inbox / "failed" / f"{stamp}-{path.name}"
             shutil.move(str(path), str(dest))
             Path(str(dest) + ".error").write_text(repr(e))
@@ -115,8 +138,12 @@ def scan_inbox(c: cfg.Config) -> list[dict]:
 
 def run_api_pull(c: cfg.Config, started_by: str | None = None) -> dict:
     from .importers import telegram_api
+    from .telegram_account import logged_in_session, signed_out_at
 
     with db.tx() as conn:
+        if signed_out_at(conn) and logged_in_session(conn) is None:
+            # Telegram signed tealeaves out: pulls pause until you log in again on the Telegram page.
+            return {"status": "paused", "reason": "signed out of Telegram"}
         return asyncio.run(telegram_api.pull(conn, c, started_by=started_by))
 
 

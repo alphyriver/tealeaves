@@ -236,6 +236,22 @@ async def logout(store: Store, client_factory: ClientFactory) -> None:
     store.save(**CLEAR_ACCOUNT, **CLEAR_PENDING)
 
 
+def mark_signed_out(conn, why: str) -> None:
+    """Telegram ended the session (from another device, or it expired): forget it, so the page offers a login,
+    and note when, so Telegram and Status can say why. Pulls pause until you log in again."""
+    from datetime import datetime, timezone
+    DbStore(conn).save(**CLEAR_ACCOUNT, **CLEAR_PENDING)
+    cfg.set_state(conn, "telegram_signed_out", {"at": datetime.now(timezone.utc).isoformat(), "why": why})
+
+
+def signed_out_at(conn) -> datetime | None:
+    s = cfg.get_state(conn, "telegram_signed_out")
+    try:
+        return datetime.fromisoformat(s["at"]) if s else None
+    except (KeyError, TypeError, ValueError):
+        return None
+
+
 def logged_in_session(conn) -> str | None:
     s = DbStore(conn).load()
     return decrypt(s["session_enc"]) if s.get("session_enc") else None

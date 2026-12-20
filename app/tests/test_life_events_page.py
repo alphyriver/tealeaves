@@ -33,7 +33,7 @@ def _events(conn):
 
 def test_an_empty_page_says_how_to_add_one(conn):
     page = _text(_client().get("/events").text)
-    assert "No life events yet. Add one above, or from the years strip on a person's page." in page
+    assert "No life events yet. Add a move, a new job or a trip" in page
     assert "Where they show up" in page and "Add event" in page
 
 

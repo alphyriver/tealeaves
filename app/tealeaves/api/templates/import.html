@@ -1,6 +1,11 @@
 {% extends "base.html" %}{% block title %}Import{% endblock %}{% block body %}
 {% if request.query_params.get('uploaded') %}<p class="ok">Export saved. The importer picks it up within a minute; the import shows below once it starts.</p>{% endif %}
-{% set ue = request.query_params.get('upload_error') %}{% if ue %}<p class="bad">{{ 'That file is not a readable zip.' if ue == 'zip' else 'Upload result.json or a .zip of a Telegram Desktop export.' }}</p>{% endif %}
+{% set ue = request.query_params.get('upload_error') %}{% set dup = request.query_params.get('duplicate') %}
+{% if ue %}<div class="notice bad-notice" role="alert"><p class="title">{{ "That zip can't be opened." if ue == 'bad_zip' else "That file isn't a Telegram export." }}</p>
+<p>{% if ue == 'bad_zip' %}It may be cut short or damaged. Make the zip again, or upload the export's result.json on its own.{% else %}Upload the result.json from a Telegram Desktop export, the whole export folder as a .zip, or its messages.html.{% endif %}</p>
+<a class="button-link" href="#export-file">Choose another file</a></div>{% endif %}
+{% if dup is not none %}<div class="notice" role="status"><p class="title">This export was already imported{% if dup %} on {{ dup }}{% endif %}.</p>
+<p>Nothing new was found in it. Delete that chat first if you want to import it again from scratch.</p></div>{% endif %}
 
 <p class="lede">Two ways to bring chats in. A Telegram pull keeps itself up to date; an export is a one-off copy you
 upload. Both end up in the same place, and the same message is never stored twice.</p>
@@ -26,8 +31,8 @@ upload. Both end up in the same place, and the same message is never stored twic
 <section>
 <h2>Upload an export</h2>
 <form class="dropzone" action="/import" method="post" enctype="multipart/form-data">
-<label for="export-file">A Telegram Desktop export: its result.json, or the whole .zip (JSON or HTML format)</label>
-<input id="export-file" type="file" name="file" accept=".json,.zip" required>
+<label for="export-file">A Telegram Desktop export: its result.json, the whole export folder as a .zip (JSON or HTML format), or its messages.html</label>
+<input id="export-file" type="file" name="file" accept=".json,.zip,.html" required>
 <button class="primary">Upload</button>
 <p class="muted" style="margin:0">Only chat data is read from a zip; photos and files are skipped. Very large exports
 are easier to copy straight into the inbox folder on the server.</p>

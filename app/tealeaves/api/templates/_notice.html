@@ -1,0 +1,18 @@
+{# One message that says what happened and what you can do (#56): a title in the serif, a line or two, and the
+   action that fixes it. tone: '' (waiting, brown), 'bad' (needs you, plum) or 'calm' (nothing wrong, green). #}
+{% macro notice(title, text, tone='', key='') -%}
+<div class="notice{{ ' ' ~ tone ~ '-notice' if tone }}"{% if key %} data-key="{{ key }}"{% endif %} role="{{ 'alert' if tone == 'bad' else 'status' }}">
+<p class="title">{{ title }}</p>{% if text %}<p>{{ text }}</p>{% endif %}
+{%- if caller %}<div class="acts">{{ caller() }}</div>{% endif %}
+</div>
+{%- endmacro %}
+
+{# The problems that pause work, as notices: Telegram signed out, Telegram asking to wait, the model server down. #}
+{% macro problems(list, here='') -%}
+{% for p in list %}
+{% if p.kind == 'signed_out' %}{% call notice("Telegram signed tealeaves out.", "Pulls are paused. This happens when the session is ended from another device or expires. Messages already pulled stay.", 'bad', 'signed-out') %}{% if here != 'telegram' %}<a class="button-link primary-link" href="/telegram">Log in again</a>{% else %}<span class="muted">Log in below to carry on.</span>{% endif %}{% endcall %}
+{% elif p.kind == 'flood' %}{{ notice("Waiting " ~ p.minutes ~ " minute" ~ ('s' if p.minutes != 1 else '') ~ ", as Telegram asked.", "Telegram limits how fast chats can be read. The pull carries on by itself at " ~ p.until ~ ".", '', 'flood') }}
+{% elif p.kind == 'model' %}{% call notice("Summaries are paused: the model server isn't answering.", "Nothing is lost. Summaries carry on by themselves once the model server answers again. " ~ ("Last answer: " ~ p.last_ok ~ "." if p.last_ok else "It hasn't answered since this server started."), '', 'model') %}<form class="inline" method="post" action="/model-server/check"><button>Check again now</button></form>{% endcall %}
+{% endif %}
+{% endfor %}
+{%- endmacro %}
