@@ -170,8 +170,31 @@ def test_page_says_when_the_mcp_server_is_not_answering(conn, secrets):
     cfg.set_state(conn, "mcp_heartbeat", (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat())
     conn.commit()
     page = _flat(_client().get("/integrations").text)
+    # a time today, or the day and time when the last answer was before midnight (#179)
     assert re.search(r"The MCP server isn't answering\. Connected apps can't reach tealeaves until it is back\. "
-                     r"Last answer: \d\d:\d\d\.", page.replace("&#39;", "'"))
+                     r"Last answer: (\d{1,2} \w{3}, )?\d\d:\d\d\.", page.replace("&#39;", "'"))
+
+
+@pytest.mark.parametrize("now, beat, shown", [
+    ("2026-12-21T12:00:00+08:00", "2026-12-21T11:55:00+08:00", "Last answer: 11:55."),
+    # five minutes after midnight in Singapore the last answer was yesterday, so the page gives the day (#179)
+    ("2026-12-21T00:03:00+08:00", "2026-12-20T23:58:00+08:00", "Last answer: 20 Dec, 23:58."),
+])
+def test_last_answer_gives_the_day_when_it_was_before_midnight(conn, secrets, monkeypatch, now, beat, shown):
+    from datetime import datetime
+    from tealeaves import config as cfg
+    from tealeaves.api import app as app_mod
+    fixed = datetime.fromisoformat(now)
+
+    class Pinned(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return fixed.astimezone(tz) if tz else fixed
+
+    monkeypatch.setattr(app_mod, "datetime", Pinned)
+    cfg.set_state(conn, "mcp_heartbeat", datetime.fromisoformat(beat).isoformat())
+    conn.commit()
+    assert shown in _flat(_client().get("/integrations").text)
 
 
 def test_the_mcp_server_notes_it_is_up(conn, secrets):
