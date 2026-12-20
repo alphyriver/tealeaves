@@ -29,9 +29,15 @@ SESSION_FIELDS = [  # what a labelled conversation records, as the session summa
     ("self_disclosure_me", "Times you shared something personal"),
     ("self_disclosure_them", "Times they shared something personal"),
 ]
+SHORT_FIELDS = [  # what a short conversation may hold that a summary should keep (#89)
+    ("plan", "A plan, a promise or an open question"),
+    ("personal", "Something personal"),
+    ("disagreement", "A disagreement"),
+]
 LANGUAGES = ("english", "singlish", "chinese")
-SENTIMENT_COUNT, SESSION_COUNT = 200, 50
-KIND_NAMES = {"pairs": "pairs", "sentiment": "messages", "session_labels": "conversations"}
+SENTIMENT_COUNT, SESSION_COUNT, SHORT_COUNT = 200, 50, 100
+KIND_NAMES = {"pairs": "pairs", "sentiment": "messages", "session_labels": "conversations",
+              "short_sessions": "short conversations"}
 CONTEXT_MESSAGES = 3     # earlier messages shown above a message to label
 SESSION_LINES = 80       # most messages of a conversation shown for labelling
 
@@ -113,6 +119,30 @@ def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None) 
     bid = conn.execute(
         """INSERT INTO check_batches (kind, purpose, title) VALUES ('session_labels', 'labels', %s) RETURNING id""",
         (f"Your labels: {len(rows)} conversations",)).fetchone()[0]
+    for pos, (sid, started, pid, name) in enumerate(rows, 1):
+        conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, session_id, subject)
+                        VALUES (%s, %s, %s, %s, %s)""",
+                     (bid, pos, [pid], sid, f"a conversation with {name}, {started:%-d %b %Y}"))
+    return bid
+
+
+def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, below: int | None = None) -> int:
+    """Short conversations to check (#89): the ones a minimum of `below` messages would leave without a summary
+    (the suggested 4 by default), from one-to-one chats with people you analyse."""
+    from .analysis import tiny
+
+    below = below or tiny.SUGGESTED
+    probe = {"analysis.summary_min_messages": below}
+    rows = conn.execute(
+        f"""SELECT s.id, s.started_at, ch.counterpart_person_id, p.display_name FROM sessions s
+            JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
+            WHERE {tiny.skipped_sql(probe)} AND {_analysed_direct_chats()}
+            ORDER BY md5(s.id::text || %s) LIMIT %s""", (str(seed), n)).fetchall()
+    if not rows:
+        raise CheckError(f"no conversation of fewer than {below} messages would go without a summary")
+    bid = conn.execute(
+        """INSERT INTO check_batches (kind, purpose, title, rule) VALUES ('short_sessions', 'labels', %s, %s)
+           RETURNING id""", (f"Short conversations: {len(rows)}", Jsonb({"below": below}))).fetchone()[0]
     for pos, (sid, started, pid, name) in enumerate(rows, 1):
         conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, session_id, subject)
                         VALUES (%s, %s, %s, %s, %s)""",
@@ -203,6 +233,8 @@ def answer(conn, bid: int, iid: int, form: dict) -> None:
         if form.get("label") not in dict(SENTIMENT_LABELS):
             raise CheckError("pick one of the labels")
         value = {"label": form["label"]}
+    elif kind == "short_sessions":
+        value = {key: form.get(key) == "yes" for key, _label in SHORT_FIELDS}
     else:
         value = {}
         for key, _label in SESSION_FIELDS:
@@ -280,6 +312,9 @@ def label_result(conn, batch: dict) -> dict:
     rows = conn.execute("SELECT answer FROM check_items WHERE batch_id = %s AND answered_at IS NOT NULL",
                         (batch["id"],)).fetchall()
     answers = [r[0] for r in rows]
+    if batch["kind"] == "short_sessions":
+        return {"held": {key: sum(1 for a in answers if a.get(key)) for key, _ in SHORT_FIELDS},
+                "any": sum(1 for a in answers if any(a.get(key) for key, _ in SHORT_FIELDS))}
     means = {key: (sum(a.get(key, 0) for a in answers) / len(answers) if answers else None)
              for key, _ in SESSION_FIELDS}
     return {"means": means, "disagreements": sum(1 for a in answers if a.get("disagreement"))}

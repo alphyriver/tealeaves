@@ -47,6 +47,7 @@ DEFAULTS: dict[str, Any] = {
         "context_tokens": None,      # the model's context per request when the server doesn't report it; None = 16,384
         "rollup_history_runs": 20,   # rollups runs kept in metric_rollups_history (pinned runs always kept); 0 = off
         "llm_hours": None,           # e.g. "01:00-07:00": model jobs wait outside these hours; None = any time
+        "summary_min_messages": 1,  # conversations shorter than this get no summary (#89); 1 summarises all
         "own_model_reads": "names",  # names or stand_ins: what your own model reads (anything sent out: stand-ins)
         "embeddings": True,
         "classifier": {
@@ -119,6 +120,7 @@ UI_KEYS = {
     "analysis.label_min_words",
     "analysis.open_loops_window_days",
     "analysis.max_session_messages",
+    "analysis.summary_min_messages",
     "analysis.rollup_history_runs",
     "analysis.llm_hours",
     "analysis.own_model_reads",

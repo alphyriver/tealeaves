@@ -14,6 +14,8 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
+from .. import config as cfg
+from ..analysis import tiny
 from ..analysis.stats import month_start, week_start
 
 
@@ -349,10 +351,11 @@ def pipeline(conn) -> dict:
         """SELECT (SELECT count(*) FROM messages),
                   (SELECT count(DISTINCT message_id) FROM message_scores),
                   (SELECT count(*) FROM sessions)""").fetchone()
-    want, done = conn.execute(
-        """SELECT count(*), count(*) FILTER (WHERE EXISTS (
+    skipped_sql = tiny.skipped_sql(cfg.Config.load(conn))
+    want, done, tiny_n = conn.execute(
+        f"""SELECT count(*) FILTER (WHERE NOT {skipped_sql}), count(*) FILTER (WHERE NOT {skipped_sql} AND EXISTS (
                       SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary'
-                        AND f.superseded_by IS NULL))
+                        AND f.superseded_by IS NULL)), count(*) FILTER (WHERE {skipped_sql})
            FROM sessions s JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
            WHERE ch.kind = 'direct' AND NOT ch.excluded AND ch.skipped_reason IS NULL
              AND p.tracked AND NOT p.excluded""").fetchone()
@@ -392,7 +395,9 @@ def pipeline(conn) -> dict:
                   + ("; the rest once the import ends" if importing else "")),
          "busy": bool(pending.get("classify"))},
         {"name": "Summarised", "pct": pct(done, want),
-         "note": (f"{done:,} of {want:,}" if want else "Track someone to start"),
+         "note": ((f"{done:,} of {want:,}" if want else "Track someone to start")
+                  + (f"; {tiny_n:,} short one{'s' if tiny_n != 1 else ''} need{'s' if tiny_n == 1 else ''} none"
+                     if tiny_n else "")),
          "busy": bool(pending.get("session_summary"))},
         {"name": "Profiles", "pct": pct(profiled, tracked),
          "note": ("Waits for summaries" if tracked and pending.get("session_summary")
@@ -420,21 +425,25 @@ def coverage(conn, today: date, months: int = 48, chats: int = 6) -> dict:
         (chats,)).fetchall()
     if not top:
         return {"rows": [], "starts": starts}
+    skipped_sql = tiny.skipped_sql(cfg.Config.load(conn))
     rows = conn.execute(
-        """SELECT s.chat_id, date_trunc('month', s.started_at)::date, count(*),
-                  count(*) FILTER (WHERE EXISTS (SELECT 1 FROM findings f WHERE f.session_id = s.id
-                                                   AND f.kind = 'summary' AND f.superseded_by IS NULL))
+        f"""SELECT s.chat_id, date_trunc('month', s.started_at)::date, count(*), count(*) FILTER (WHERE NOT {skipped_sql}),
+                  count(*) FILTER (WHERE NOT {skipped_sql} AND EXISTS (SELECT 1 FROM findings f
+                      WHERE f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL))
            FROM sessions s WHERE s.chat_id = ANY(%s) AND s.started_at >= %s GROUP BY 1, 2""",
         ([c for c, _ in top], starts[0])).fetchall()
-    cells = {(c, m): (n, d) for c, m, n, d in rows}
+    cells = {(c, m): (a, n, d) for c, m, a, n, d in rows}
     out = []
     for chat_id, name in top:
         squares = []
         for m in starts:
-            n, d = cells.get((chat_id, m), (0, 0))
-            squares.append({"state": "none" if not n else "done" if d >= n else "part" if d else "waiting",
-                            "title": f"{m.strftime('%b %Y')}: " + (f"{d} of {n} conversations summarised" if n
-                                                                    else "no messages")})
+            every, n, d = cells.get((chat_id, m), (0, 0, 0))
+            short = every - n  # too short for a summary (#89): counted as done
+            words = (f"{d} of {n} conversations summarised" if n else "no messages" if not every else "")
+            if short:
+                words += ("; " if n else "") + f"{short} short one{'s' if short != 1 else ''} need{'s' if short == 1 else ''} none"
+            squares.append({"state": "none" if not every else "done" if d >= n else "part" if d else "waiting",
+                            "title": f"{m.strftime('%b %Y')}: " + words})
         out.append({"name": name, "squares": squares})
     labels = [{"label": m.strftime("%b %Y"), "left": round(i / (months - 1) * 100, 1)}
               for i, m in enumerate(starts) if m.month == 1]

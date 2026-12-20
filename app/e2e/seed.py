@@ -187,13 +187,17 @@ def seed(today: date | None = None) -> dict:
         for pick in ("first", "same"):
             checks.answer(conn, model, checks.next_item(conn, model)["id"], {"pick": pick})
 
+        short = checks.create_short_batch(conn, n=8, seed=1)  # #89: short conversations, two checked
+        for form in ({"plan": "no"}, {"personal": "yes"}):
+            checks.answer(conn, short, checks.next_item(conn, short)["id"], form)
+
         from tealeaves import regression  # the second count checked against the pinned first, as a speed-up would be
         regression.save(conn, regression.check(conn, "1", "2"))
         conn.commit()
         return {"people": {n: p for n, (p, _) in people.items()},
                 "chat": people["Mei Ling Tan"][1],
                 "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
-                "checks": {"sentiment": sent, "sessions": sess, "events": events, "model": model}}
+                "checks": {"sentiment": sent, "sessions": sess, "events": events, "model": model, "short": short}}
 
 
 if __name__ == "__main__":

@@ -38,6 +38,20 @@ conversations, so tealeaves can check its models against you. Nothing here leave
 <input id="note" name="note" type="text" maxlength="500" placeholder="Only for you">
 </form>
 
+{% elif item and batch.kind == 'short_sessions' %}
+<h2>Short conversation {{ item.position }}: {{ item.subject }}</h2>
+<div class="checktranscript" tabindex="0" aria-label="The conversation">
+{% for l in item.lines %}<p><span class="muted">{{ l.at.strftime('%H:%M') }}</span> <b>{{ 'You' if l.me else (l.who or 'Them') }}:</b> {{ l.text }}</p>{% endfor %}
+</div>
+<form method="post" action="/checks/{{ batch.id }}/items/{{ item.id }}" class="checkcounts">
+<fieldset><legend>Does it hold anything a summary should keep?</legend>
+<p class="key">Leave it unticked when there's nothing, or when the conversations just before or after already carry it.</p>
+{% for key, label in short_fields %}<label><input type="checkbox" name="{{ key }}" value="yes"> {{ label }}</label>{% endfor %}</fieldset>
+<label for="note" class="notelabel">Note, if you want one</label>
+<input id="note" name="note" type="text" maxlength="500" placeholder="Only for you">
+<p><button class="primary">Save and go on</button></p>
+</form>
+
 {% elif item %}
 <h2>Conversation {{ item.position }}: {{ item.subject }}</h2>
 <div class="checktranscript" tabindex="0" aria-label="The conversation">
@@ -77,6 +91,10 @@ conversations, so tealeaves can check its models against you. Nothing here leave
 {% for lang, counts in result.by_language.items() %}<tr><td>{{ lang|capitalize }}</td>{% for value, label in sentiment_labels %}<td style="text-align:right">{{ counts.get(value, 0) }}</td>{% endfor %}</tr>{% endfor %}</table>
 {% for m in result.models %}<p class="key" data-key="mood-agreement">The mood model {{ m.model.split('/')[-1] }} gives your label for {{ pct(m.share_same) }} of the {{ m.n }} messages you labelled{% if m.kappa is not none %} (kappa {{ '%.2f'|format(m.kappa) }}){% endif %}{% set parts = [] %}{% for lang, x in m.by_language.items() if x.n %}{% set _ = parts.append(lang|capitalize ~ ' ' ~ pct(x.share_same)) %}{% endfor %}{% if parts %}: {{ parts|join(', ') }}{% endif %}.</p>
 {% else %}<p class="key">tealeaves compares its mood scores and models with these labels when it picks the model.</p>{% endfor %}
+{% elif result and batch.kind == 'short_sessions' %}
+<h2>Your labels so far</h2>
+<p class="{{ 'bad' if result.any else 'ok' }}">{{ result.any }} of {{ batch.done }} short conversations held something a summary should keep{% if result.any %}: {% for key, label in short_fields if result.held[key] %}{{ label|lower }} in {{ result.held[key] }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}.</p>
+<p class="key">{% if result.any %}Some would be lost, so leave Shortest conversation summarised below {{ batch.rule.below }} messages for now.{% else %}None so far, so a minimum of {{ batch.rule.below }} messages loses nothing in these. Set it under Settings, Analysis.{% endif %}</p>
 {% elif result %}
 <h2>Your labels so far</h2>
 <p class="prose">On average, per conversation: {% for key, label in session_fields %}{{ label|lower }} {{ '%.1f'|format(result.means[key]) }}{{ ', ' if not loop.last }}{% endfor %}. You disagreed in {{ result.disagreements }} of {{ batch.done }}.</p>
@@ -93,6 +111,8 @@ conversations, so tealeaves can check its models against you. Nothing here leave
 <td class="acts"><form method="post" action="/checks/start/sentiment"><button>Start</button></form></td></tr>{% endif %}
 {% if 'session_labels' not in started %}<tr><td>Your labels: {{ session_count }} conversations</td><td class="muted">Not started. About an hour, in as many sittings as you like.</td>
 <td class="acts"><form method="post" action="/checks/start/session_labels"><button>Start</button></form></td></tr>{% endif %}
+{% if 'short_sessions' not in started %}<tr><td>Short conversations: {{ short_count }}</td><td class="muted">Not started. Before conversations of a few messages go without a summary, check that they hold nothing a summary should keep. About 20 minutes.</td>
+<td class="acts"><form method="post" action="/checks/start/short_sessions"><button>Start</button></form></td></tr>{% endif %}
 {% if not batches|selectattr('purpose', 'equalto', 'model')|list %}<tr><td>Model comparison</td><td class="muted">Not started. It appears here once the second model has summarised the same conversations, which runs on the server with <code>tealeaves model-bakeoff</code>.</td><td></td></tr>{% endif %}
 </table>
 </section>

@@ -137,6 +137,14 @@ SECTIONS = [
             "Default: 200 messages",
             [Field("analysis.max_session_messages", "int", "Longest conversation", "messages", low=20, high=5000)],
             less=True, keys="analysis.max_session_messages"),
+        Row("short", "Shortest conversation summarised",
+            "Conversations with fewer messages than this get no summary, unless a message asks a question or names a "
+            "day or a time. They still count in every number and mood score. Check what they hold on the Checks page "
+            "before raising it.",
+            "Default: 1 message, so every conversation gets one",
+            [Field("analysis.summary_min_messages", "int", "Shortest conversation summarised", "messages",
+                   low=1, high=50)],
+            less=True, keys="analysis.summary_min_messages"),
         Row("runs", "Runs kept",
             "How many past analysis runs keep their numbers, so you can compare. 0 keeps none.",
             "Default: 20 runs",

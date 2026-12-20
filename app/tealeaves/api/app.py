@@ -31,6 +31,7 @@ from .. import people_merge
 from ..privacy import forget as forget_store
 from .. import checks as check_store
 from .. import db, health, jobs, mood, rebuild, regression, runs
+from ..analysis import tiny
 from ..mcp_server import tokens
 from ..metrics import push
 from ..privacy import outbound
@@ -264,7 +265,8 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
                   started=check_store.started_label_batches(conn), error=error,
                   sentiment_labels=check_store.SENTIMENT_LABELS, session_fields=check_store.SESSION_FIELDS,
                   words=check_store.unit_words, sentiment_count=check_store.SENTIMENT_COUNT,
-                  session_count=check_store.SESSION_COUNT,
+                  session_count=check_store.SESSION_COUNT, short_fields=check_store.SHORT_FIELDS,
+                  short_count=check_store.SHORT_COUNT,
                   chance=lambda k, n: check_store.chance_words(check_store.chance_at_least(k, n)),
                   needed=check_store.needed)
 
@@ -301,7 +303,8 @@ async def check_answer(request: Request, bid: int, iid: int):
 @app.post("/checks/start/{kind}")
 def check_start(kind: str):
     """Start a labels batch: 200 of your messages, or 50 conversations."""
-    makers = {"sentiment": check_store.create_sentiment_batch, "session_labels": check_store.create_session_batch}
+    makers = {"sentiment": check_store.create_sentiment_batch, "session_labels": check_store.create_session_batch,
+              "short_sessions": check_store.create_short_batch}
     if kind not in makers:
         return RedirectResponse("/checks?error=No+such+kind+of+check.", status_code=303)
     with db.tx() as conn:
@@ -1300,6 +1303,7 @@ def _settings(request: Request, section: str, index: bool):
         sources = dict(conn.execute("SELECT key, source FROM settings").fetchall())
         approved = len(outbound.approved_types(conn))
         used = outbound.month_tokens(conn)
+        short_effect = tiny.effect_words(conn, c) if section == "analysis" else ""
     values = {f.key: settings_page.current(c, f) for r in sec.rows for f in r.fields}
     return render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index,
                   values=values, sp=settings_page, approved=approved, used=used,
@@ -1309,7 +1313,7 @@ def _settings(request: Request, section: str, index: bool):
                   new_chats={"all": "pull it", "all_except": "pull it", "only": "leave it out"}.get(
                       c.get("import.platforms.telegram.selection") or "ask", "ask me first"),
                   server=settings_page.server_rows(c) if section == "server" else [],
-                  tz=c.get("timezone") or "Asia/Singapore")
+                  short_effect=short_effect, tz=c.get("timezone") or "Asia/Singapore")
 
 
 @app.get("/settings", response_class=HTMLResponse)

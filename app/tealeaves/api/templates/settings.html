@@ -47,7 +47,8 @@ what it starts as. Changes apply from the next run.</p>
 <p>{{ r.explain }}{% if r.keys %} <code>{{ r.keys }}</code>{% endif %}</p>
 <p class="default">{{ r.default }}
 {%- if r.id == 'asking' %}. {{ approved }} kind{{ 's' if approved != 1 }} approved now. <a href="/privacy#approved">See or stop approvals</a>{% endif %}
-{%- if r.id == 'budget' %}. Used this month: {{ '{:,}'.format(used) }} tokens{% endif %}</p>
+{%- if r.id == 'budget' %}. Used this month: {{ '{:,}'.format(used) }} tokens{% endif %}
+{%- if r.id == 'short' and short_effect %}. {{ short_effect }}{% endif %}</p>
 {% if r.id == 'pull_time' and sp.daily_time(values[r.fields[0].key]) is none %}<p class="default">config.yaml runs it on the schedule <code>{{ values[r.fields[0].key] }}</code>. Pick a time to run it once a day instead.</p>{% endif %}
 {% if r.note %}<p class="warn">{{ r.note }}</p>{% endif %}
 {% for f in r.fields %}{% if f.key in changed %}<p class="warn">{% if r.fields|length > 1 %}{{ f.label }}: changed{% else %}Changed{% endif %} here. config.yaml says {{ changed[f.key] }}.

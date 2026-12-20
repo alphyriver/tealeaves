@@ -22,6 +22,7 @@ from .. import db, jobs
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
 from . import budget as tb
+from . import tiny
 from .sessions import session_messages
 
 log = logging.getLogger(__name__)
@@ -208,10 +209,11 @@ def _store(ctx: Ctx, *, kind: str, job_key: str, supersede_prefix: str, rows: li
 
 # ---------------------------------------------------------------- session summaries (map)
 
-def sessions_needing_summary(conn, chat_id: int, version: str, model: str) -> list[tuple]:
+def sessions_needing_summary(conn, chat_id: int, version: str, model: str, skipped: str = "false") -> list[tuple]:
+    """Sessions of a chat without a current summary. skipped is tiny.skipped_sql: sessions it is true for get none."""
     return conn.execute(
-        """SELECT s.id, s.started_at, s.content_hash FROM sessions s
-           WHERE s.chat_id = %s AND NOT EXISTS (
+        f"""SELECT s.id, s.started_at, s.content_hash FROM sessions s
+           WHERE s.chat_id = %s AND NOT {skipped} AND NOT EXISTS (
                SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary'
                  AND f.superseded_by IS NULL AND f.prompt_version = %s AND f.model = %s
                  AND f.input_ref->>'content_hash' = s.content_hash)
@@ -229,7 +231,7 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
     if not chat or chat[2] or chat[3]:
         return {"skipped": "chat excluded or skipped"}
     person_ids = [chat[1]] if chat[1] else []
-    todo = sessions_needing_summary(ctx.conn, chat_id, version, model)
+    todo = sessions_needing_summary(ctx.conn, chat_id, version, model, tiny.skipped_sql(ctx.c))
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
     done = trimmed = 0
     for sid, started, chash in todo:
