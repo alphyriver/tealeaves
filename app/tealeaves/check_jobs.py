@@ -67,8 +67,8 @@ def on(c: cfg.Config) -> bool:
 
 
 def start(conn, c: cfg.Config) -> dict:
-    """Make Claude's batches where its labelling is on: one for each kind of labels that has no batch yet, and take
-    the model comparisons nobody has judged yet. Safe to run again. Returns what it did, by kind of labelling."""
+    """Make Claude's batches where its labelling is on: take your batches of labels and model comparisons that nobody
+    has answered yet (#190), and make one for each kind of labels that has no batch at all. Safe to run again. Returns what it did, by kind of labelling."""
     out: dict[str, str] = {}
     for job, kind in cfg.CHECK_JOB_TYPES.items():
         if cfg.check_route(c, job) != "mcp":
@@ -83,6 +83,8 @@ def start(conn, c: cfg.Config) -> dict:
                    RETURNING b.id""", (CLAUDE_TAG,)).fetchall()
             if claimed:
                 note = f"{len(claimed)} model comparison(s) taken"
+        elif claimed := _take_unanswered(conn, kind):
+            note = f"{len(claimed)} batch(es) taken"
         elif not conn.execute("SELECT 1 FROM check_batches WHERE kind = %s AND purpose = 'labels' LIMIT 1",
                               (kind,)).fetchone():
             make = checks.create_session_batch if kind == "session_labels" else checks.create_short_batch
@@ -92,6 +94,21 @@ def start(conn, c: cfg.Config) -> dict:
                 note = f"not yet: {e}"
         out[job] = note
     return out
+
+
+def _take_unanswered(conn, kind: str) -> list[int]:
+    """Your unfinished batches of a kind of labels that you haven't answered any of (#190): Claude labels them, under
+    Claude's title. A batch with any of your answers stays yours."""
+    rows = conn.execute(
+        """SELECT b.id, (SELECT count(*) FROM check_items i WHERE i.batch_id = b.id) FROM check_batches b
+           WHERE b.kind = %s AND b.purpose = 'labels' AND b.labeller = 'you' AND b.finished_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM check_items i WHERE i.batch_id = b.id AND i.answered_at IS NOT NULL)
+           ORDER BY b.id""", (kind,)).fetchall()
+    what = "conversations" if kind == "session_labels" else "short conversations"
+    for bid, n in rows:
+        conn.execute("UPDATE check_batches SET labeller = 'claude', title = %s WHERE id = %s",
+                     (checks._labels_title("claude", f"{n} {what}"), bid))
+    return [r[0] for r in rows]
 
 
 def unfinished(conn) -> list[dict]:

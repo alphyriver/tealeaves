@@ -206,10 +206,32 @@ def test_start_leaves_a_kind_you_label_and_says_when_nothing_can_be_labelled_yet
     assert out["check_short"].startswith("not yet:") and out["check_pairs"] == "nothing to do"
     conn.rollback()
     _archive(conn, short=0)
-    checks.create_session_batch(conn)  # yours
+    yours = checks.create_session_batch(conn)
+    checks.answer(conn, yours, checks.next_item(conn, yours)["id"], {"disagreement": "no"})  # you've started it
     out = check_jobs.start(conn, _cfg(analysis__routes={"check_short": "none"}))
     assert out["check_labels"] == "nothing to do" and out["check_short"] == "off"
     assert not [b for b in checks.batches(conn) if b["claude"]]
+    assert checks.get_batch(conn, yours)["title"] == "Your labels: 3 conversations"
+
+
+@needs_db
+def test_start_takes_your_batches_of_labels_that_nobody_has_answered(conn):
+    """#190: a batch you made but never answered goes to Claude, under Claude's title, rather than waiting for you."""
+    from tealeaves import check_jobs, checks
+    _archive(conn)
+    empty = checks.create_session_batch(conn, n=2, seed=1)
+    short = checks.create_short_batch(conn)
+    begun = checks.create_session_batch(conn, n=1, seed=2)
+    checks.answer(conn, begun, checks.next_item(conn, begun)["id"], {"disagreement": "yes"})
+    out = check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none"}))
+    assert out == {"check_labels": "1 batch(es) taken", "check_short": "1 batch(es) taken", "check_pairs": "off"}
+    assert checks.get_batch(conn, empty)["labeller"] == "claude"
+    assert checks.get_batch(conn, empty)["title"] == "Claude's labels: 2 conversations"
+    assert checks.get_batch(conn, short)["title"] == "Claude's labels: 3 short conversations"
+    assert checks.get_batch(conn, begun)["labeller"] == "you"  # you've answered one of it
+    assert len(checks.batches(conn)) == 3  # nothing new made: each kind already had a batch
+    again = check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none"}))
+    assert again["check_labels"] == again["check_short"] == "nothing to do"
 
 
 # ---------------------------------------------------------------- the tools, end to end
