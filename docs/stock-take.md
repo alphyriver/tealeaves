@@ -51,7 +51,7 @@ The design treats the metrics as outputs to look at. To learn anything about you
 | Gap | Why it matters |
 |---|---|
 | **Ground truth you supply** (questionnaires, closeness ratings, hand labels, mood check-ins) | Without it there is no way to tell whether a rating is right |
-| ~~Analysis-run records~~ (built) | `analysis_runs` records the commit, settings, models, the model server's model list (Ollama digests, or llama.cpp ids with their preset's model source), LiteLLM routes and prompt and metric versions for every rollups rebuild and LLM job; rollups and findings carry the run id, and the last 20 rollups runs (plus pinned runs) are kept in `metric_rollups_history`. Untested against a live database with the full stack |
+| ~~Analysis-run records~~ (built) | `analysis_runs` records the commit, settings, models, the model server's model list (Ollama digests, or llama.cpp ids with their preset's model source), LiteLLM routes and prompt and metric versions for every rollups rebuild and LLM job; rollups and findings carry the run id, and the last 20 rollups runs (plus pinned runs) are kept in `metric_rollups_history`. Runs are listed on Status and `/runs` with Pin and a note; pinned runs keep their findings too, and person pages name the run behind each section (#55). Untested against a live database with the full stack |
 | **Evaluation reports** (agreement of the classifier and LLM with your labels) | Turns "moderate support in the literature" into "this is how well it works on my chats" |
 | **Notebook access** | A read-only way to pull rollups and findings into Python for analysis |
 

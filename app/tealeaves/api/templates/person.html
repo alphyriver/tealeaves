@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% block title %}{{ p.name }}{% endblock %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import made_by, run_links %}{% block title %}{{ p.name }}{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/people">People</a> / {{ p.name }}</p>{% endblock %}
 {% block actions %}<div class="actions">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</div>{% endblock %}
 {% block body %}
@@ -19,7 +19,7 @@ You've exchanged <b>{{ '{:,}'.format(p.messages) }} message{{ 's' if p.messages 
 You haven't chatted with {{ p.name }} one to one; they appear only in group chats.
 {%- endif -%}
 </p>
-{% if m.msgs_spark or m.reply_spark %}<p class="key">Each small line covers the last 12 months: green is your side, brown is {{ p.name }}'s.</p>{% endif %}
+{% if m.msgs_spark or m.reply_spark %}<p class="key">Each small line covers the last 12 months: green is your side, brown is {{ p.name }}'s.{% if p.made.counts %} Counts from {{ run_links(p.made.counts.runs) }}{% if p.made.counts.latest %} on {{ p.made.counts.latest.strftime('%-d %b %Y') }}{% endif %}.{% endif %}</p>{% endif %}
 
 {% if p.excluded %}
 <div class="note"><b>Excluded.</b> {{ p.name }} is never analysed and never sent anywhere. Include them again to build a profile.</div>
@@ -92,6 +92,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 <span class="count">{{ t.count }}</span>
 </div>{% endfor %}
 <p class="key" style="margin-top: 0.5rem">Bars are the last 12 months; the number is how many conversations touched on it.</p>
+{{ made_by(p.made.topics) }}
 </section>{% endif %}
 {% if p.loops %}<section>
 <h2>What's left open</h2>
@@ -99,6 +100,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 {% for pl, started in p.loops %}<li class="{{ 'theirs' if pl.owner != 'me' }}">{{ pl.text }} <span class="muted" style="display:block">{{ 'You owe this' if pl.owner == 'me' else p.name ~ ' owes this' }}{% if started %}, from {{ started.strftime('%-d %b %Y') }}{% set age = (p.today - started.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% endif %}</span></li>
 {% endfor %}</ul>
 <p class="key">A hollow mark is yours to follow up; a filled one is {{ p.name }}'s.</p>
+{{ made_by(p.made.loops) }}
 </section>{% endif %}
 </div>
 {% endif %}
@@ -116,7 +118,8 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 {% endfor %}</div>
 {% if p.labels.interests %}<p class="prose" style="margin-top: 1rem">Interests: {{ p.labels.interests|join(', ') }}.</p>{% endif %}
 {% if p.labels.get('values') %}<p class="prose">What seems to matter to them: {{ p.labels.get('values')|map(attribute='value')|join(', ') }}.</p>{% endif %}
-<p class="muted">Read from {{ '{:,}'.format(p.labels.words_in_window or 0) }} words they wrote{% if p.label_made %}, on {{ p.label_made.strftime('%-d %B %Y') }}{% endif %}{% if p.label_confidence is not none %}; overall confidence {{ (p.label_confidence * 100)|round|int }}%{% endif %}.</p>
+<p class="muted">Read from {{ '{:,}'.format(p.labels.words_in_window or 0) }} words they wrote{% if p.label_made and not p.made.label %}, on {{ p.label_made.strftime('%-d %B %Y') }}{% endif %}{% if p.label_confidence is not none %}; overall confidence {{ (p.label_confidence * 100)|round|int }}%{% endif %}.</p>
+{{ made_by(p.made.label) }}
 </section>
 {% endif %}
 
@@ -131,6 +134,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 </div>
 {% endfor %}</div>
 <p class="key">The small bar under each date splits that conversation between you and {{ p.name }}.</p>
+{{ made_by(p.made.summaries) }}
 </section>
 {% endif %}
 

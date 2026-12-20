@@ -95,6 +95,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("integrations", "/integrations", {"heartbeat": 0.2}),
         ("integrations-not-answering", "/integrations", {"heartbeat": 10}),
         ("integrations-calls", "/integrations/calls", {}),
+        ("runs", "/runs", {}),
+        ("run", f"/runs/{seeded['pinned_run']}", {}),
     ]
 
 

@@ -1,5 +1,5 @@
 """The demo seed for screenshots: the synthetic export (invented people only), three tracked people with summaries,
-topics, open loops and ratings, life events, mood check-ins, the Telegram chat list, a connected-app token and a
+topics, open loops and ratings, the analysis runs that made them (one pinned), life events, mood check-ins, the Telegram chat list, a connected-app token and a
 few sends. Nothing here is real.
 
     DATABASE_URL=... python -m e2e.seed        # from the app folder; empties the database first
@@ -12,13 +12,15 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from tealeaves import config as cfg
-from tealeaves import db, mood, synth
+from tealeaves import db, mood, runs, synth
 from tealeaves.analysis.sessions import build_sessions
-from tealeaves.analysis.stats import rebuild_rollups
+from tealeaves.analysis.stats import STATS_VERSION, rebuild_rollups
 from tealeaves.importers import telegram_desktop
 from tealeaves.mcp_server import tokens
 
 TRACKED = ("Mei Ling Tan", "Darren Koh", "Priya Nair")
+DEMO_SENTIMENT = "cardiffnlp/twitter-xlm-roberta-base-sentiment@demo"
+DEMO_ROUTES = [{"alias": "local-reader", "model": "openai/qwen2.5-14b-instruct"}]  # what LiteLLM would report
 
 
 def _empty(conn) -> None:
@@ -50,38 +52,64 @@ def seed(today: date | None = None) -> dict:
             people[name] = (pid, chat_id)
         for (chat_id,) in conn.execute("SELECT id FROM chats WHERE deleted_at IS NULL AND NOT excluded").fetchall():
             build_sessions(conn, chat_id, 3)
-        rebuild_rollups(conn, c, me)
+        # Two counts of the messages, the first pinned as a baseline, as after a model switch.
+        for note in ("Before the model switch", None):
+            run = runs.start(conn, "rollups", c, models={"sentiment": DEMO_SENTIMENT}, versions={"stats": STATS_VERSION})
+            res = rebuild_rollups(conn, c, me, run_id=run)
+            runs.finish(conn, run, "done", res)
+            if note:
+                runs.set_pin(conn, run, True, note)
 
-        def finding(kind, pid, chat_id, payload, session_id=None):
+        def llm_run(kind, scope):
+            job = conn.execute(
+                """INSERT INTO jobs (queue, type, scope, dedupe_key, status, finished_at)
+                   VALUES ('gpu', %s, %s::jsonb, %s, 'done', now()) RETURNING id""",
+                (kind, json.dumps(scope), f"demo|{kind}|{json.dumps(scope)}")).fetchone()[0]
+            return runs.start(conn, kind, c, job, models={"litellm": DEMO_ROUTES})
+
+        def end_run(run):
+            models, versions = runs.finding_provenance(conn, run)
+            runs.finish(conn, run, "done", {"written": conn.execute(
+                "SELECT count(*) FROM findings WHERE run_id = %s", (run,)).fetchone()[0]}, models, versions)
+
+        def finding(kind, pid, chat_id, payload, session_id=None, run=None):
             conn.execute(
                 """INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version,
-                                         payload)
-                   VALUES (%s, %s, %s, %s, %s, 'local', 'demo', 'v1', %s::jsonb)""",
-                (kind, f"{kind}|{pid}|{session_id}", pid, chat_id, session_id, json.dumps(payload)))
+                                         payload, run_id)
+                   VALUES (%s, %s, %s, %s, %s, 'local', 'local-reader', 'v1', %s::jsonb, %s)""",
+                (kind, f"{kind}|{pid}|{session_id}", pid, chat_id, session_id, json.dumps(payload), run))
 
         topics = {"Mei Ling Tan": ["weekend plans", "the new flat"], "Darren Koh": ["badminton"],
                   "Priya Nair": ["work trips", "recipes"]}
         for name, (pid, chat_id) in people.items():
             sids = [r[0] for r in conn.execute(
                 "SELECT id FROM sessions WHERE chat_id = %s ORDER BY started_at DESC", (chat_id,))]
+            run = llm_run("session_summary", {"chat_id": chat_id})
             for sid in sids[:5]:
                 finding("summary", pid, chat_id, {"summary": f"Catching up on {topics[name][0]}.", "mood": "light",
-                                                  "topics": topics[name]}, sid)
+                                                  "topics": topics[name]}, sid, run)
+            end_run(run)
+            run = llm_run("topics", {"person_id": pid})
             for t in topics[name]:
                 finding("topic", pid, chat_id, {"name": t, "session_ids": sids[:8], "count": min(8, len(sids)),
-                                                "first_seen": "2026-01-10", "last_seen": "2026-12-01"})
+                                                "first_seen": "2026-01-10", "last_seen": "2026-12-01"}, run=run)
+            end_run(run)
+            run = llm_run("open_loops", {"person_id": pid})
             finding("open_loop", pid, chat_id, {"text": "Send the photos from Saturday", "owner": "me",
-                                                "status": "open"}, sids[0] if sids else None)
+                                                "status": "open"}, sids[0] if sids else None, run)
             finding("open_loop", pid, chat_id, {"text": "Share the restaurant name", "owner": "them",
-                                                "status": "open"}, sids[1] if len(sids) > 1 else None)
+                                                "status": "open"}, sids[1] if len(sids) > 1 else None, run)
+            end_run(run)
             rating = lambda s, q=None: {"score": s, "confidence": 0.8, **({"quote": q} if q else {})}  # noqa: E731
+            run = llm_run("person_labels", {"person_id": pid})
             finding("label", pid, chat_id, {
                 "big_five": {"openness": rating(4), "agreeableness": rating(4, "happy to help anytime")},
                 "communication_style": {"directness": rating(3), "warmth": rating(4, "see you soon!"),
                                         "verbosity": rating(2), "humour_frequency": rating(3)},
                 "responsiveness": rating(4), "interests": ["food", "travel"],
                 "values": [{"value": "family"}, {"value": "reliability"}], "words_in_window": 4200,
-                "confidence": 0.72})
+                "confidence": 0.72}, run=run)
+            end_run(run)
             conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', %s)",
                          (datetime.combine(today - timedelta(days=150), datetime.min.time(), timezone.utc), pid,
                           f"{name.split()[0]} starts a new job"))
@@ -117,7 +145,8 @@ def seed(today: date | None = None) -> dict:
                                 'MCP person profile: 6 traits', 812, %s)""", (laptop,))
         conn.commit()
         return {"people": {n: p for n, (p, _) in people.items()},
-                "chat": people["Mei Ling Tan"][1]}
+                "chat": people["Mei Ling Tan"][1],
+                "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0]}
 
 
 if __name__ == "__main__":

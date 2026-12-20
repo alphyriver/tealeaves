@@ -4,7 +4,11 @@ Every rollups rebuild and every LLM job gets a row in analysis_runs with the cod
 copy of the settings that shape the analysis, the models and the prompt or metric-definition versions.
 metric_rollups and findings rows carry the run_id that wrote them. Before a rebuild replaces the rollups,
 the old rows are copied to metric_rollups_history, which keeps the last analysis.rollup_history_runs runs
-plus any run you pin (UPDATE analysis_runs SET pinned = true, notes = '...' WHERE id = ...).
+plus any run you pin.
+
+Pin a run from Status or its page (/runs/N), or with `tealeaves pin N --note '...'`. A pinned run is a baseline
+(#55, #86): its rollups stay in metric_rollups_history whatever the history limit, and its findings stay, marked
+superseded, when a later run of the same job would replace them. Unpinning drops what a rerun would have dropped.
 """
 from __future__ import annotations
 
@@ -14,6 +18,7 @@ import json
 import os
 import subprocess
 from pathlib import Path
+from datetime import datetime
 from typing import Any
 
 from psycopg.types.json import Jsonb
@@ -187,3 +192,224 @@ def finding_provenance(conn, run_id: int) -> tuple[dict, dict]:
         models.setdefault(kind, []).append(f"{route}:{model}")
         versions.setdefault(f"prompt.{kind}", []).append(version)
     return ({k: sorted(set(v)) for k, v in models.items()}, {k: sorted(set(v)) for k, v in versions.items()})
+
+
+# ---------------------------------------------------------------- pins and what each run made (#55)
+
+# What a run of each kind did, in the words Status uses for the job behind it.
+RUN_KINDS = {
+    "rollups": "Counting messages", "session_summary": "Summarising conversations", "topics": "Finding topics",
+    "open_loops": "Finding open loops", "person_labels": "Describing how someone writes",
+    "self_profile": "Your own profile", "embed_sessions": "Indexing conversations for search",
+}
+STATUS_WORDS = {"running": "Running", "done": "Finished", "failed": "Failed", "held": "Held"}
+NOTE_MAX = 200
+STATUS_RUNS = 8   # rows of the runs table on Status; the rest are on /runs
+RUNS_PAGE = 50
+
+
+def set_pin(conn, run_id: int, pinned: bool, note: str | None = None) -> bool:
+    """Pin or unpin a run and keep its note (blank clears it). False when there is no such run."""
+    note = (note or "").strip()[:NOTE_MAX] or None
+    row = conn.execute("UPDATE analysis_runs SET pinned = %s, notes = %s WHERE id = %s RETURNING kind",
+                       (pinned, note, run_id)).fetchone()
+    if row is None:
+        return False
+    if not pinned:
+        drop_kept(conn, run_id, row[0])
+    return True
+
+
+def drop_kept(conn, run_id: int, kind: str, c=None) -> dict:
+    """What a pin kept that nothing else would have: the run's findings that a later run of the same job
+    replaced, and its rollups history once it is older than the last analysis.rollup_history_runs runs."""
+    replaced = conn.execute(
+        """SELECT f.id, (SELECT g.id FROM findings g WHERE g.job_key = f.job_key AND g.superseded_by IS NULL
+                         ORDER BY g.id DESC LIMIT 1)
+           FROM findings f WHERE f.run_id = %s AND f.superseded_by IS NOT NULL""", (run_id,)).fetchall()
+    gone = [(fid, now) for fid, now in replaced if now is not None]
+    for fid, now in gone:  # rows it superseded point at the current row instead, so they stay superseded
+        conn.execute("UPDATE findings SET superseded_by = %s WHERE superseded_by = %s", (now, fid))
+    if gone:
+        conn.execute("DELETE FROM findings WHERE id = ANY(%s)", ([fid for fid, _ in gone],))
+    history = 0
+    if kind == "rollups":
+        keep = int((c or cfg.Config.load(conn)).get("analysis.rollup_history_runs") or 0)
+        history = conn.execute(
+            """DELETE FROM metric_rollups_history WHERE run_id = %s AND run_id NOT IN (
+                   SELECT id FROM analysis_runs WHERE kind = 'rollups' AND status = 'done'
+                   ORDER BY id DESC LIMIT %s)""", (run_id, max(keep, 0))).rowcount
+    return {"findings": len(gone), "history_rows": history}
+
+
+def short_model(name: str | None) -> str:
+    """cardiffnlp/twitter-xlm-roberta-base-sentiment@abc123 -> twitter-xlm-roberta-base-sentiment;
+    openai/qwen2.5:14b -> qwen2.5:14b."""
+    if not name:
+        return ""
+    return str(name).split("@")[0].rsplit("/", 1)[-1]
+
+
+def model_label(route: str, model: str, run_models: dict | None) -> str:
+    """The model a finding names, with the weights behind its alias when the run recorded LiteLLM's routes:
+    local-reader (qwen2.5:14b). Findings read from stand-ins say so."""
+    stand_ins = model.endswith("+stand-ins")
+    alias = model.removesuffix("+stand-ins")
+    behind = next((r.get("model") for r in ((run_models or {}).get("litellm") or [])
+                   if isinstance(r, dict) and r.get("alias") == alias), None)
+    label = f"{alias} ({short_model(behind)})" if behind and short_model(behind) != alias else alias
+    if route == "claude" and "claude" not in label.lower():
+        label = f"Claude: {label}"
+    return label + (", reading stand-ins" if stand_ins else "")
+
+
+def made_with(kind: str, models: dict | None, versions: dict | None) -> str:
+    """One line on the models and versions a run used."""
+    models, versions = models or {}, versions or {}
+    if kind == "rollups":
+        parts = []
+        if models.get("sentiment"):
+            parts.append(f"mood model {short_model(models['sentiment'])}")
+        if versions.get("stats"):
+            parts.append(f"metric definitions version {versions['stats']}")
+        return ", ".join(parts)
+    names = []
+    for key, used in models.items():
+        if key in ("model_server", "litellm") or not isinstance(used, list):
+            continue
+        for u in used:
+            route, _, model = str(u).partition(":")
+            label = model_label(route, model, models)
+            if label not in names:
+                names.append(label)
+    prompts = sorted({v for key, vs in versions.items() if key.startswith("prompt.") and isinstance(vs, list)
+                      for v in vs})
+    line = ", ".join(names)
+    if prompts:
+        line += (", " if line else "") + ("prompt " if len(prompts) == 1 else "prompts ") + ", ".join(prompts)
+    return line
+
+
+RUN_COLUMNS = """r.id, r.kind, r.status, r.pinned, r.notes, r.started_at, r.finished_at, r.models, r.versions,
+                 r.result, r.code_version, r.config_hash, j.scope"""
+
+
+def _who(conn, scope: dict | None) -> str | None:
+    """The person or chat a run was about, from its job's scope."""
+    scope = scope or {}
+    row = None
+    if scope.get("person_id"):
+        row = conn.execute("SELECT display_name FROM persons WHERE id = %s AND forgotten_at IS NULL",
+                           (scope["person_id"],)).fetchone()
+    elif scope.get("chat_id"):
+        row = conn.execute(
+            """SELECT coalesce(p.display_name, ch.title) FROM chats ch
+               LEFT JOIN persons p ON p.id = ch.counterpart_person_id AND ch.kind = 'direct' AND p.forgotten_at IS NULL
+               WHERE ch.id = %s AND ch.deleted_at IS NULL""", (scope["chat_id"],)).fetchone()
+    return row[0] if row else None
+
+
+def took(started: datetime | None, finished: datetime | None) -> str:
+    if not started or not finished:
+        return ""
+    s = (finished - started).total_seconds()
+    if s < 60:
+        return f"{max(1, round(s))} s"
+    if s < 3600:
+        return f"{round(s / 60)} min"
+    return f"{s / 3600:.1f} h".replace(".0 h", " h")
+
+
+def describe(conn, row, tz) -> dict:
+    """A run as the pages show it."""
+    (rid, kind, status, pinned, notes, started, finished, models, versions, result, code, chash, scope) = row
+    return {
+        "id": rid, "kind": kind, "what": RUN_KINDS.get(kind, kind.replace("_", " ").capitalize()),
+        "who": _who(conn, scope), "status": status, "status_word": STATUS_WORDS.get(status, status.capitalize()),
+        "pinned": pinned, "note": notes, "started": started.astimezone(tz) if started else None,
+        "finished": finished.astimezone(tz) if finished else None, "took": took(started, finished),
+        "made_with": made_with(kind, models, versions), "models": models or {}, "versions": versions or {},
+        "result": result, "code_version": code, "config_hash": chash,
+    }
+
+
+def status_runs(conn, tz, limit: int = STATUS_RUNS) -> list[dict]:
+    """For Status: the latest run of each kind and every pinned run, newest first."""
+    rows = conn.execute(
+        f"""SELECT {RUN_COLUMNS} FROM analysis_runs r LEFT JOIN jobs j ON j.id = r.job_id
+            WHERE r.pinned OR r.id IN (SELECT max(id) FROM analysis_runs GROUP BY kind)
+            ORDER BY r.id DESC LIMIT %s""", (limit,)).fetchall()
+    return [describe(conn, r, tz) for r in rows]
+
+
+RUN_SHOWS = {"all": ("", ()), "pinned": ("WHERE r.pinned", ())}
+RUN_SHOWS.update({k: ("WHERE r.kind = %s", (k,)) for k in RUN_KINDS})
+
+
+def count_runs(conn, show: str = "all") -> int:
+    where, params = RUN_SHOWS.get(show, RUN_SHOWS["all"])
+    return conn.execute(f"SELECT count(*) FROM analysis_runs r {where}", params).fetchone()[0]
+
+
+def list_runs(conn, tz, show: str = "all", limit: int = RUNS_PAGE, offset: int = 0) -> tuple[list[dict], int]:
+    where, params = RUN_SHOWS.get(show, RUN_SHOWS["all"])
+    total = count_runs(conn, show)
+    rows = conn.execute(
+        f"""SELECT {RUN_COLUMNS} FROM analysis_runs r LEFT JOIN jobs j ON j.id = r.job_id {where}
+            ORDER BY r.id DESC LIMIT %s OFFSET %s""", params + (limit, offset)).fetchall()
+    return [describe(conn, r, tz) for r in rows], total
+
+
+def get_run(conn, run_id: int, tz) -> dict | None:
+    row = conn.execute(f"SELECT {RUN_COLUMNS} FROM analysis_runs r LEFT JOIN jobs j ON j.id = r.job_id WHERE r.id = %s",
+                       (run_id,)).fetchone()
+    if row is None:
+        return None
+    run = describe(conn, row, tz)
+    made = conn.execute(
+        """SELECT count(*) FILTER (WHERE superseded_by IS NULL), count(*) FILTER (WHERE superseded_by IS NOT NULL)
+           FROM findings WHERE run_id = %s""", (run_id,)).fetchone()
+    rollups = conn.execute("SELECT count(*) FROM metric_rollups WHERE run_id = %s", (run_id,)).fetchone()[0]
+    history = conn.execute("SELECT count(*) FROM metric_rollups_history WHERE run_id = %s", (run_id,)).fetchone()[0]
+    run["made"] = {"findings_current": made[0], "findings_replaced": made[1], "rollups_current": rollups,
+                   "rollups_history": history}
+    return run
+
+
+def _made(conn, sql: str, params: tuple, tz) -> dict | None:
+    """Group what made a set of findings: the runs, the models and prompts, and when the latest was written."""
+    rows = conn.execute(
+        f"""SELECT f.run_id, f.route, f.model, f.prompt_version, f.created_at, r.models
+            FROM findings f LEFT JOIN analysis_runs r ON r.id = f.run_id {sql}""", params).fetchall()
+    if not rows:
+        return None
+    run_ids = sorted({r[0] for r in rows if r[0] is not None})
+    models, prompts = [], []
+    for _, route, model, version, _, run_models in rows:
+        label = model_label(route, model, run_models)
+        if label not in models:
+            models.append(label)
+        if version not in prompts:
+            prompts.append(version)
+    latest = max(r[4] for r in rows)
+    return {"runs": run_ids, "unrecorded": any(r[0] is None for r in rows), "models": models,
+            "prompts": sorted(prompts), "latest": latest.astimezone(tz) if latest else None, "count": len(rows)}
+
+
+def person_provenance(conn, pid: int, session_ids: list[int], tz) -> dict:
+    """Which runs made what a person page shows (#55): the counts behind its figures, the ratings, topics,
+    open loops and the summaries listed."""
+    out: dict[str, Any] = {}
+    row = conn.execute(
+        """SELECT r.id, coalesce(r.finished_at, r.started_at) FROM analysis_runs r
+           WHERE r.id = (SELECT max(run_id) FROM metric_rollups WHERE scope = 'person' AND person_id = %s)""",
+        (pid,)).fetchone()
+    out["counts"] = {"runs": [row[0]], "latest": row[1].astimezone(tz) if row[1] else None} if row else None
+    out["label"] = _made(conn, """WHERE f.id = (SELECT id FROM findings WHERE kind = 'label' AND person_id = %s
+                                  AND superseded_by IS NULL ORDER BY created_at DESC LIMIT 1)""", (pid,), tz)
+    for key, kind in (("topics", "topic"), ("loops", "open_loop")):
+        out[key] = _made(conn, "WHERE f.kind = %s AND f.person_id = %s AND f.superseded_by IS NULL", (kind, pid), tz)
+    out["summaries"] = _made(
+        conn, "WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND f.session_id = ANY(%s)",
+        (list(session_ids),), tz) if session_ids else None
+    return out

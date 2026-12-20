@@ -1,0 +1,28 @@
+{# Analysis runs: the table on Status (the latest of each kind and pinned runs) and on /runs, and the line under
+   a person page's sections saying which run made what is shown (#55). #}
+{% macro runs_table(runs, back, empty='No runs yet. The worker records one each time it counts messages or asks the model something.') %}
+<table class="runs"><tr><th>Run</th><th>What it did</th><th>Made with</th><th></th></tr>
+{% for r in runs %}<tr data-run="{{ r.id }}" data-status="{{ r.status }}"{% if r.pinned %} data-pinned{% endif %}>
+<td><a href="/runs/{{ r.id }}">Run {{ r.id }}</a><br><span class="muted" style="white-space:nowrap">{{ r.started.strftime('%-d %b, %H:%M') if r.started }}</span></td>
+<td>{{ r.what }}{% if r.who %} <span class="muted">for {{ r.who }}</span>{% endif %}
+<br><span class="{{ 'bad' if r.status == 'failed' else 'muted' }}">{{ r.status_word }}{% if r.took %} in {{ r.took }}{% endif %}{% if r.pinned %}. Pinned{% endif %}</span>
+{%- if r.note %}<br><span class="runnote">{{ r.note }}</span>{% endif %}</td>
+<td style="overflow-wrap:anywhere">{{ r.made_with or '' }}</td>
+<td class="acts"><form class="inline" method="post" action="/runs/{{ r.id }}/pin">
+<input type="hidden" name="pinned" value="{{ 'no' if r.pinned else 'yes' }}"><input type="hidden" name="back" value="{{ back }}">
+<button>{{ 'Unpin' if r.pinned else 'Pin' }}</button></form></td></tr>
+{% else %}<tr><td colspan=4 class="muted">{{ empty }}</td></tr>{% endfor %}</table>
+{% endmacro %}
+
+{% macro run_links(ids) -%}
+{%- if ids|length == 1 %}<a href="/runs/{{ ids[0] }}">run {{ ids[0] }}</a>
+{%- elif ids|length == 2 %}<a href="/runs/{{ ids[0] }}">runs {{ ids[0] }}</a> and <a href="/runs/{{ ids[1] }}">{{ ids[1] }}</a>
+{%- else %}{{ ids|length }} runs, <a href="/runs/{{ ids[0] }}">{{ ids[0] }}</a> to <a href="/runs/{{ ids[-1] }}">{{ ids[-1] }}</a>{% endif -%}
+{%- endmacro %}
+
+{# "Made by local-reader (qwen2.5:14b) with prompt v3 in run 42 on 18 Dec 2026." #}
+{% macro made_by(m) -%}
+{%- if m %}<p class="muted madeby" data-made-by>Made by {{ m.models|join(' and ') }} with prompt{{ 's' if m.prompts|length > 1 }} {{ m.prompts|join(', ') }}
+{%- if m.runs %} in {{ run_links(m.runs) }}{% if m.unrecorded %} and earlier, unrecorded work{% endif %}{% else %}, before tealeaves recorded runs{% endif %}
+{%- if m.latest %}{{ ', the latest' if m.count > 1 }} on {{ m.latest.strftime('%-d %b %Y') }}{% endif %}.</p>{% endif -%}
+{%- endmacro %}

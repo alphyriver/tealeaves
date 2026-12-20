@@ -132,6 +132,12 @@ button.danger[aria-pressed="true"] { border-color: var(--ume); color: var(--ume)
 .filter { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0 0 1rem; }
 form.stack { margin: 0 0 1.5rem; max-width: 38rem; }
 form.stack label { display: block; margin-bottom: 0.4rem; }
+/* Analysis runs (#55): a run's note, and the line under a section naming the run that made it. */
+.runnote { font-style: italic; color: var(--ink-soft); }
+p.madeby { margin-top: 0.5rem; }
+table.facts { table-layout: fixed; width: 100%; }
+table.facts th { text-align: left; width: 6.5rem; vertical-align: top; }
+table.facts td { overflow-wrap: anywhere; }
 .timeline { margin: 0; }
 .timeline .day { display: grid; grid-template-columns: 7rem minmax(0, 1fr); gap: 1.25rem; padding: 0.6rem 0; }
 .timeline .when { font: italic 0.95rem/1.6 var(--serif); color: var(--ink-soft); text-align: right; }

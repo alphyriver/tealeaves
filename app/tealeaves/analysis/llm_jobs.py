@@ -164,9 +164,12 @@ def _job_key(job_type: str, scope: str, window: str, model: str, version: str) -
 
 
 def _store(ctx: Ctx, *, kind: str, job_key: str, supersede_prefix: str, rows: list[dict]) -> list[int]:
-    """Replace this job's own rows; mark older versions' rows (same type and scope) superseded."""
+    """Replace this job's own rows; mark older versions' rows (same type and scope) superseded.
+    Rows written by a pinned run are kept as a baseline (#55): marked superseded, not deleted."""
     conn = ctx.conn
-    conn.execute("DELETE FROM findings WHERE job_key = %s", (job_key,))
+    conn.execute(
+        """DELETE FROM findings WHERE job_key = %s
+             AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM analysis_runs WHERE pinned))""", (job_key,))
     ids = []
     for r in rows:
         ids.append(conn.execute(
@@ -182,6 +185,10 @@ def _store(ctx: Ctx, *, kind: str, job_key: str, supersede_prefix: str, rows: li
             """UPDATE findings SET superseded_by = %s
                WHERE job_key LIKE %s AND job_key <> %s AND superseded_by IS NULL AND kind = %s""",
             (ids[0], supersede_prefix + "%", job_key, kind),
+        )
+        conn.execute(  # a pinned run's rows for this very job
+            "UPDATE findings SET superseded_by = %s WHERE job_key = %s AND superseded_by IS NULL AND NOT id = ANY(%s)",
+            (ids[0], job_key, ids),
         )
     return ids
 

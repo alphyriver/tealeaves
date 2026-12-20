@@ -29,7 +29,7 @@ from .. import config as cfg
 from .. import chats as chat_store
 from .. import people_merge
 from ..privacy import forget as forget_store
-from .. import db, health, jobs, mood, rebuild
+from .. import db, health, jobs, mood, rebuild, runs
 from ..mcp_server import tokens
 from ..metrics import push
 from ..privacy import outbound
@@ -172,11 +172,60 @@ def home(request: Request):
         pull_waiting = bool(requested and requested != cfg.get_state(conn, "telegram_pull_started_for"))
         paused = _problems(conn, tz)
         creds = tg.api_credentials() is not None
+        recent_runs = runs.status_runs(conn, tz)
+        runs_total = conn.execute("SELECT count(*) FROM analysis_runs").fetchone()[0]
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
                  "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "home.html", imports=imports, imports_total=imports_total, queues=q, failed=problems,
                   counts=counts, steps=steps, cover=cover, last_pull=last_pull, pull_waiting=pull_waiting,
-                  paused=paused, creds=creds)
+                  paused=paused, creds=creds, runs=recent_runs, runs_total=runs_total)
+
+
+def _local_back(back: str | None, default: str) -> str:
+    """A path on this site to go back to after a form; anything else goes to default."""
+    return back if back and back.startswith("/") and not back.startswith("//") else default
+
+
+@app.get("/runs", response_class=HTMLResponse)
+def runs_page(request: Request, page: int = 1, show: str = "all"):
+    """Every analysis run, newest first, 50 to a page; show narrows it to pinned runs or one kind."""
+    if show not in runs.RUN_SHOWS:
+        show = "all"
+    with db.tx() as conn:
+        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        total = runs.count_runs(conn, show)
+        pages = max(1, -(-total // runs.RUNS_PAGE))
+        page = min(max(page, 1), pages)
+        rows, total = runs.list_runs(conn, tz, show, runs.RUNS_PAGE, (page - 1) * runs.RUNS_PAGE)
+    return render(request, "runs.html", runs=rows, total=total, page=page, pages=pages, show=show,
+                  kinds=list(runs.RUN_KINDS.items()), first=(page - 1) * runs.RUNS_PAGE + 1,
+                  last=(page - 1) * runs.RUNS_PAGE + len(rows))
+
+
+@app.get("/runs/{run_id}", response_class=HTMLResponse)
+def run_page(request: Request, run_id: int):
+    with db.tx() as conn:
+        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        run = runs.get_run(conn, run_id, tz)
+    if run is None:
+        return RedirectResponse("/runs?error=No+such+run.", status_code=303)
+    return render(request, "run.html", r=run, note_max=runs.NOTE_MAX)
+
+
+@app.post("/runs/{run_id}/pin")
+def run_pin(run_id: int, pinned: str = Form("yes"), note: str | None = Form(None), back: str | None = Form(None)):
+    """Pin or unpin a run. A note sent with it replaces the run's note; without one the note is kept."""
+    with db.tx() as conn:
+        if note is None:
+            row = conn.execute("SELECT notes FROM analysis_runs WHERE id = %s", (run_id,)).fetchone()
+            note = row[0] if row else None
+        found = runs.set_pin(conn, run_id, pinned == "yes", note)
+    if not found:
+        return RedirectResponse("/runs?error=No+such+run.", status_code=303)
+    said = f"Pinned run {run_id}." if pinned == "yes" else f"Unpinned run {run_id}."
+    to, _, frag = _local_back(back, f"/runs/{run_id}").partition("#")
+    to = f"{to}{'&' if '?' in to else '?'}msg={quote_plus(said)}" + (f"#{frag}" if frag else "")
+    return RedirectResponse(to, status_code=303)
 
 
 STATUS_IMPORTS = 6  # rows of the imports table on Status; the rest are on /imports
@@ -841,6 +890,7 @@ def person(request: Request, pid: int):
         give = figures.give_and_take(conn, pid, today)
         topics = figures.topic_months(conn, topics, today)
         split = figures.session_split(conn, [r[3] for r in recent])
+        made = runs.person_provenance(conn, pid, [r[3] for r in recent], tz)
     now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
     total, theirs, first, last = stats
     profile = {
@@ -852,7 +902,7 @@ def person(request: Request, pid: int):
         "label_made": label[2] if label else None,
         "traits": _traits(label[0]) if label else [],
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
-        "split": split, "today": today,
+        "split": split, "today": today, "made": made,
     }
     return render(request, "person.html", p=profile)
 

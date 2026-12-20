@@ -1,0 +1,47 @@
+{% extends "base.html" %}{% block title %}Run {{ r.id }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/">Status</a> / <a href="/runs">Analysis runs</a> / Run {{ r.id }}</p>{% endblock %}
+{% block body %}
+{% set msg = request.query_params.get('msg') %}{% if msg %}<p class="ok">{{msg}}</p>{% endif %}
+<p class="lede">{{ r.what }}{% if r.who %} for {{ r.who }}{% endif %}.
+{% if r.status == 'running' %}Started {{ r.started.strftime('%-d %B %Y at %H:%M') }} and still running.
+{%- else %}{{ r.status_word }} on {{ (r.finished or r.started).strftime('%-d %B %Y at %H:%M') }}{% if r.took %}, after {{ r.took }}{% endif %}.{% endif %}
+{% if r.pinned %}Pinned, so what it made is kept as a baseline.{% endif %}</p>
+
+<section data-key="pin">
+<h2>{{ 'Pinned' if r.pinned else 'Pin this run' }}</h2>
+<p class="key">{% if r.pinned %}Its counts and the model's output stay after later runs replace them, so later runs can be compared with it. Unpinning lets them go.{% else %}Pinning keeps its counts and the model's output after later runs replace them, so later runs can be compared with it. Say why in the note, for example "before the model switch".{% endif %}</p>
+<form method="post" action="/runs/{{ r.id }}/pin" class="stack">
+<input type="hidden" name="pinned" value="yes">
+<label for="note">Note</label>
+<div><input id="note" type="text" name="note" value="{{ r.note or '' }}" maxlength="{{ note_max }}" size="32" placeholder="Before the model switch"> <button class="primary">{{ 'Save note' if r.pinned else 'Pin this run' }}</button></div>
+</form>
+{% if r.pinned %}<form method="post" action="/runs/{{ r.id }}/pin" class="stack"><input type="hidden" name="pinned" value="no"><button>Unpin</button></form>{% endif %}
+</section>
+
+<section data-key="made">
+<h2>What it made</h2>
+{% set m = r.made %}
+<p class="prose">
+{%- set now, kept, noun = (m.rollups_current, m.rollups_history, 'figure') if r.kind == 'rollups' else (m.findings_current, m.findings_replaced, 'result') -%}
+{%- if now %}{{ "{:,}".format(now) }} {{ noun }}{{ 's' if now != 1 }} on the pages now come from this run.{% endif %}
+{%- if kept %} {{ "{:,}".format(kept) }} {{ noun }}{{ 's' if kept != 1 }} that a later run replaced on the pages {{ 'are' if kept != 1 else 'is' }} kept here as a baseline.{% endif %}
+{%- if not now and not kept %}Nothing from this run is on the pages now: a later run replaced it, or it had nothing new to write.{% endif -%}
+</p>
+</section>
+
+<section class="wide" data-key="how">
+<h2>How it was made</h2>
+<table class="facts">
+<tr><th>Models</th><td>{{ r.made_with or 'None recorded' }}</td></tr>
+<tr><th>Code</th><td><code>{{ r.code_version }}</code></td></tr>
+<tr><th>Settings</th><td><code>{{ r.config_hash }}</code> <span class="muted">A fingerprint of the timezone, filter, analysis and anonymiser settings. Two runs with the same one used the same settings.</span></td></tr>
+<tr><th>Started</th><td>{{ r.started.strftime('%-d %B %Y, %H:%M:%S') if r.started }}</td></tr>
+{% if r.finished %}<tr><th>Ended</th><td>{{ r.finished.strftime('%-d %B %Y, %H:%M:%S') }}</td></tr>{% endif %}
+</table>
+<details><summary class="muted">Everything the run recorded</summary>
+<p class="key">The model server's list, the model each name pointed to, the prompt and metric versions, and the job's own result counts.</p>
+<pre class="json">{{ {'models': r.models, 'versions': r.versions, 'result': r.result}|pretty }}</pre>
+</details>
+</section>
+<p style="margin-top:1.5rem"><a href="/runs">See all runs</a></p>
+{% endblock %}

@@ -10,6 +10,7 @@
   telegram-login            log in for the Telegram API pull from a terminal (the web UI's Telegram page does the same)
   anonymiser-eval [FILE]    measure how much the anonymiser catches on a labelled test set
   model-bakeoff             run the session summary prompt with two local models side by side
+  pin RUN [--note N] [--off]  pin an analysis run as a baseline (Status and /runs do the same), or unpin it
   synth --out PATH          write a synthetic Telegram export for testing
 """
 from __future__ import annotations
@@ -149,6 +150,23 @@ def cmd_model_bakeoff(a):
     print(f"wrote {a.out}. This file holds real chat text: keep it on the server and delete it when done.")
 
 
+def cmd_pin(a):
+    from . import db, runs
+
+    with db.connect() as conn:
+        if a.off:
+            note = None
+        elif a.note is not None:
+            note = a.note
+        else:  # keep the note it has
+            row = conn.execute("SELECT notes FROM analysis_runs WHERE id = %s", (a.run,)).fetchone()
+            note = row[0] if row else None
+        if not runs.set_pin(conn, a.run, not a.off, note):
+            raise SystemExit(f"no run {a.run}")
+        conn.commit()
+    print(f"{'unpinned' if a.off else 'pinned'} run {a.run}")
+
+
 def cmd_synth(a):
     from . import synth
 
@@ -187,6 +205,11 @@ def main(argv=None):
     s.add_argument("-n", type=int, default=20)
     s.add_argument("--out", default="/data/bakeoff.md")
     s.set_defaults(fn=cmd_model_bakeoff)
+    s = sub.add_parser("pin", help="pin an analysis run as a baseline, or unpin it")
+    s.add_argument("run", type=int)
+    s.add_argument("--note", help="why it is pinned (replaces the run's note)")
+    s.add_argument("--off", action="store_true", help="unpin it instead, letting go of what the pin kept")
+    s.set_defaults(fn=cmd_pin)
     s = sub.add_parser("synth")
     s.add_argument("--out", required=True)
     s.add_argument("--later", action="store_true")

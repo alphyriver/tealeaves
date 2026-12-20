@@ -363,15 +363,15 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
 
 def _archive_rollups(conn, c) -> int:
     """Copy the rollups about to be replaced into metric_rollups_history, then keep only the last
-    analysis.rollup_history_runs rollups runs there, plus pinned runs. 0 turns history off."""
-    keep = int(c.get("analysis.rollup_history_runs") or 0)
-    if keep <= 0:
-        return 0
+    analysis.rollup_history_runs rollups runs there, plus pinned runs. 0 turns history off, except for
+    pinned runs, which are always kept (#55)."""
+    keep = max(int(c.get("analysis.rollup_history_runs") or 0), 0)
+    only_pinned = "" if keep else " AND run_id IN (SELECT id FROM analysis_runs WHERE pinned)"
     n = conn.execute(
         """INSERT INTO metric_rollups_history (run_id, person_id, chat_id, scope, period, period_start, metric,
                                                value, created_at)
            SELECT run_id, person_id, chat_id, scope, period, period_start, metric, value, created_at
-           FROM metric_rollups WHERE run_id IS NOT NULL"""
+           FROM metric_rollups WHERE run_id IS NOT NULL""" + only_pinned
     ).rowcount
     conn.execute(
         """DELETE FROM metric_rollups_history h

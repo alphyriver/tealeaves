@@ -1,0 +1,19 @@
+{% extends "base.html" %}{% from "_runs.html" import runs_table %}{% from "_pager.html" import pager %}
+{% block title %}Analysis runs{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/">Status</a></p>{% endblock %}
+{% block body %}
+{% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
+{% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+<p class="lede">Every time the worker counts your messages or asks the model something, it records a run: the code,
+settings, models and prompts it used. Each number and summary on the other pages names the run that made it.</p>
+<p class="key">Pin a run to keep it as a baseline to compare later runs with. A pinned run keeps its counts and
+the model's output after later runs replace them; unpinning lets them go.</p>
+
+<p class="filters">{% for key, label in [('all', 'All'), ('pinned', 'Pinned')] + kinds %}
+{% if show == key %}<span aria-current="true">{{ label }}</span>{% else %}<a href="/runs{{ '?show=' ~ key if key != 'all' }}">{{ label }}</a>{% endif %}
+{% endfor %}</p>
+
+{{ runs_table(runs, request.url.path ~ ('?' ~ request.url.query if request.url.query else ''),
+   empty='No pinned runs yet.' if show == 'pinned' else 'No runs of this kind yet.' if show != 'all' else 'No runs yet.') }}
+{% if total %}{{ pager('/runs', page, pages, first, last, total, {'show': show if show != 'all' else ''}) }}{% endif %}
+{% endblock %}
