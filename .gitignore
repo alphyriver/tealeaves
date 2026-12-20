@@ -11,6 +11,8 @@ result.json
 *.session
 *.session.enc
 bakeoff.md
+# Local page screenshots (python -m e2e.screenshots --out screenshots); CI keeps them on the screenshots branch
+**/screenshots/
 __pycache__/
 *.pyc
 .venv/
