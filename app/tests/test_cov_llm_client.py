@@ -304,3 +304,87 @@ def test_schema_prompt_cache_and_thinking_go_to_the_local_model_only(make):
 def test_bad_temperature_settings_fall_back():
     assert llm_mod._number(None, 0.2) == 0.2 and llm_mod._number(True, 0.2) == 0.2
     assert llm_mod._number("x", 0.0) == 0.0 and llm_mod._number("0.5", 0.0) == 0.5
+
+
+# ---------- answer cap and cut-off answers (#200) ----------
+
+def _cut(content, usage=None):
+    return httpx.Response(200, json={"choices": [{"message": {"content": content}, "finish_reason": "length"}],
+                                     "usage": usage})
+
+
+def test_chat_sends_max_tokens_only_when_given_and_keeps_the_finish_reason(make):
+    gw = Gateway(_reply('{"mood": "a"}'), _cut('{"mood": '))
+    client = make(gw)
+    client.chat("local-reader", [])
+    assert "max_tokens" not in gw.bodies()[0] and client.last_finish_reason is None
+    client.chat("local-reader", [], max_tokens=512)
+    assert gw.bodies()[1]["max_tokens"] == 512 and client.last_finish_reason == "length"
+
+
+def test_local_answers_are_capped_at_the_jobs_answer_room(make):
+    from tealeaves.analysis.budget import ANSWER_TOKENS, DEFAULT_ANSWER
+    gw = Gateway(_reply('{"mood": "a"}'), _reply('{"mood": "a"}'), _reply('{"mood": "a"}'))
+    client = make(gw)
+    client.complete_json("topics", [], SCHEMA)
+    client.complete_json("not_a_known_job", [], SCHEMA)
+    client.complete_json("topics", [], SCHEMA, max_tokens=300)
+    assert [b["max_tokens"] for b in gw.bodies()] == [ANSWER_TOKENS["topics"], DEFAULT_ANSWER, 300]
+
+
+def test_claude_answers_are_capped_only_when_asked(make):
+    gw = Gateway(_reply('{"mood": "a"}'))
+    make(gw).complete_json("topics", [], SCHEMA, route="claude", gate=outbound.GATE)
+    assert "max_tokens" not in gw.bodies()[0]
+
+
+def test_a_cut_off_answer_is_asked_again_without_sending_it_back(make):
+    """#200: a cut-off answer plus the prompt may overflow the context, so the retry is the prompt again with a
+    note to answer briefly, and the cut-off text is not appended."""
+    conn = Conn()
+    gw = Gateway(_cut('{"mood": "a long and winding', {"prompt_tokens": 9, "completion_tokens": 2048}),
+                 _reply('{"mood": "brief"}', {"prompt_tokens": 9, "completion_tokens": 5}))
+    msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "the transcript"}]
+    assert make(gw, conn).complete_json("topics", msgs, SCHEMA) == {"mood": "brief"}
+    second = gw.bodies()[1]["messages"]
+    assert len(second) == 2 and all(m["role"] != "assistant" for m in second)
+    assert second[1]["content"].startswith("the transcript\n\nYour last answer ran past 2,048 tokens")
+    assert "briefly" in second[1]["content"]
+    assert msgs[1]["content"] == "the transcript"  # the caller's messages aren't changed
+    assert [r[6] for r in conn.rows] == [False, True]
+
+
+def test_a_note_is_added_as_its_own_message_when_the_last_is_not_the_users():
+    out = llm_mod._with_note([{"role": "system", "content": "s"}], "be brief")
+    assert out == [{"role": "system", "content": "s"}, {"role": "user", "content": "be brief"}]
+    assert llm_mod._with_note([], "be brief") == [{"role": "user", "content": "be brief"}]
+
+
+def test_two_cut_off_answers_fail_with_a_clear_error(make):
+    gw = Gateway(_cut('{"mood": "on and'), _cut('{"mood": "on and on'))
+    with pytest.raises(llm_mod.LLMError, match="topics: .*the answer ran past 2,048 tokens and was cut off"):
+        make(gw).complete_json("topics", [{"role": "user", "content": "x"}], SCHEMA)
+    assert len(gw.requests) == 2
+
+
+def test_a_cut_off_claude_answer_names_no_number(make):
+    gw = Gateway(_cut('{"mood"'), _cut('{"mood"'))
+    with pytest.raises(llm_mod.LLMError, match="ran past the room left for it"):
+        make(gw).complete_json("t", [], SCHEMA, route="claude", gate=outbound.GATE)
+    assert "the room left for it" in gw.bodies()[1]["messages"][0]["content"]
+
+
+def test_a_cut_off_answer_that_still_parses_is_kept(make):
+    gw = Gateway(_cut('{"mood": "done"}'))
+    assert make(gw).complete_json("t", [], SCHEMA) == {"mood": "done"}
+    assert len(gw.requests) == 1
+
+
+def test_the_topics_schema_allows_at_most_fifteen_topics():
+    import jsonschema
+
+    from tealeaves.analysis.llm_jobs import SCHEMAS
+    many = {"topics": [{"name": f"topic {i}"} for i in range(16)]}
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(many, SCHEMAS["topics"])
+    jsonschema.validate({"topics": many["topics"][:15]}, SCHEMAS["topics"])

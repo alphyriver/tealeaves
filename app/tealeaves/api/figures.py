@@ -598,6 +598,39 @@ def closeness_agreement(conn, scores: dict[int, float]) -> tuple[float | None, i
     return agree, len(rated)
 
 
+def wording(conn, pid: int) -> dict | None:
+    """Politeness in English messages and values words (#94) for the person page, over all time: each side's
+    politeness score and how many English messages it covers, the strategies either side used most (share of
+    English messages holding each, up to 6), and each side's values per 1,000 words, the most used by the two of you first.
+    None when neither has been computed for pid."""
+    from ..analysis.wording import STRATEGIES, STRATEGY_NAMES, VALUE_NAMES, VALUES
+    rows = dict(((m, v) for m, v in conn.execute(
+        """SELECT metric, value FROM metric_rollups WHERE scope = 'person' AND person_id = %s AND period = 'all'
+             AND (metric LIKE 'politeness%%' OR metric LIKE 'values%%')""", (pid,)).fetchall()))
+    if not rows:
+        return None
+    side = {}
+    for dirn in ("received", "sent"):
+        n = rows.get(f"politeness_messages.{dirn}") or 0
+        side[dirn] = {"score": rows.get(f"politeness.{dirn}"), "messages": int(n)}
+    used = []
+    for s in STRATEGIES:
+        them, you = rows.get(f"politeness_{s}.received", 0), rows.get(f"politeness_{s}.sent", 0)
+        if them or you:
+            used.append({"key": s, "name": STRATEGY_NAMES[s], "rating": STRATEGIES[s],
+                         "them": them / side["received"]["messages"] if side["received"]["messages"] else None,
+                         "you": you / side["sent"]["messages"] if side["sent"]["messages"] else None,
+                         "total": them + you})
+    used.sort(key=lambda u: (-u["total"], u["key"]))
+    values = [{"key": v, "name": VALUE_NAMES[v], "them": rows.get(f"values_{v}.received"),
+               "you": rows.get(f"values_{v}.sent")} for v in VALUES
+              if rows.get(f"values_{v}.received") is not None or rows.get(f"values_{v}.sent") is not None]
+    values.sort(key=lambda r: (-((r["them"] or 0) + (r["you"] or 0)), r["key"]))  # most used by either first
+    from .. import config as cfg
+    return {"them": side["received"], "you": side["sent"], "strategies": used[:6], "more": max(0, len(used) - 6),
+            "value_rows": values, "values_error": cfg.get_state(conn, "values_dictionary_error")}
+
+
 YOU_ROWS = 8      # rows a section of the You page shows before its link to the full table
 YOU_PAGE = 50     # rows a page of a full table shows
 STYLE_COLUMNS = ("messages_sent", "msg_length", "msg_length_diff", "emoji_rate_diff", "formality_diff",

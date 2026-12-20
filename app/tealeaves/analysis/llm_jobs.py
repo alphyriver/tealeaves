@@ -43,7 +43,7 @@ SCHEMAS = {
         "type": "object", "required": ["text", "owner"],
         "properties": {"text": {"type": "string"}, "owner": {"type": "string"}, "kind": {"type": "string"},
                        "session_ref": {"type": "string"}, "status": {"type": "string"}}}}}},
-    "topics": {"type": "object", "required": ["topics"], "properties": {"topics": {"type": "array", "items": {
+    "topics": {"type": "object", "required": ["topics"], "properties": {"topics": {"type": "array", "maxItems": 15, "items": {
         "type": "object", "required": ["name"],
         "properties": {"name": {"type": "string"}, "session_refs": {"type": "array"}}}}}},
     "person_labels": {"type": "object", "required": ["big_five"], "properties": {"big_five": {"type": "object"}}},

@@ -73,7 +73,10 @@ def seed(today: date | None = None) -> dict:
             people[name] = (pid, chat_id)
         for (chat_id,) in conn.execute("SELECT id FROM chats WHERE deleted_at IS NULL AND NOT excluded").fetchall():
             build_sessions(conn, chat_id, 3)
-        # Two counts of the messages, the first pinned as a baseline, as after a model switch.
+        # Two counts of the messages, the first pinned as a baseline, as after a model switch. Values words (#94) are
+        # counted with a made-up demo list standing in for the Personal Values Dictionary, which isn't in the repository.
+        demo_values = str(Path(__file__).with_name("demo_values_synthetic.dic"))
+        c = cfg.Config(cfg._deep_merge(c.data, {"analysis": {"values_dictionary": demo_values}}))
         for note in ("Before the model switch", None):
             run = runs.start(conn, "rollups", c, models={"sentiment": DEMO_SENTIMENT}, versions={"stats": STATS_VERSION})
             res = rebuild_rollups(conn, c, me, run_id=run)

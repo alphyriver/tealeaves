@@ -21,8 +21,8 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import classifier
-from .text import Tokenizer
+from . import classifier, wording
+from .text import Tokenizer, language
 
 log = logging.getLogger(__name__)
 
@@ -60,8 +60,8 @@ FORMAL = {"please", "kindly", "regards", "thank", "would", "could", "appreciate"
 # Bump when a metric's definition changes, so runs before and after can be told apart (analysis_runs.versions).
 # 2: Chinese multi-character function words (我们, 但是, 没有...) are matched as one word.
 # 3: share of your messaging per person and in your top 5, 15 and 50 (#91). 4: tie strength per person (#92).
-# 5: style matching turn by turn (#93).
-STATS_VERSION = "5"
+# 5: style matching turn by turn (#93). 6: politeness and values (#94).
+STATS_VERSION = "6"
 
 TOKENIZER = Tokenizer([w for vocab in FUNCTION_WORDS.values() for w in vocab] + sorted(INFORMAL | FORMAL | PARTICLES))
 
@@ -172,6 +172,7 @@ class Acc:
 
 SHARE_TOPS = (5, 15, 50)
 EPOCH = date(1970, 1, 1)  # period_start of the 'all' period
+WORDING_PERIODS = ("month", "quarter", "all")
 
 # Tie strength (#92): the cues Gilbert and Karahalios 2009 found mattered most, standardised across everyone you
 # talk to one to one and averaged with equal weights (Dawes 1979). The score is descriptive: it ranks people, and
@@ -312,9 +313,24 @@ def share_rollups(sums: dict, me_pid: int) -> list[tuple]:
     return out
 
 
+def _values_dictionary(conn, c):
+    """The values dictionary named in analysis.values_dictionary, or None. One that can't be read leaves values
+    uncounted and the reason in app_state for the person page, rather than stopping every other count."""
+    from .. import config as cfg
+    try:
+        values = wording.load_values(c.get("analysis.values_dictionary"))
+    except wording.DictionaryError as e:
+        log.warning("values aren't counted: %s", e)
+        cfg.set_state(conn, "values_dictionary_error", str(e))
+        return None
+    cfg.set_state(conn, "values_dictionary_error", None)
+    return values
+
+
 def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
     tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
     model = classifier.active_model(conn)
+    values = _values_dictionary(conn, c)
     chats = conn.execute(
         """SELECT id, kind, counterpart_person_id FROM chats
            WHERE skipped_reason IS NULL AND NOT excluded AND kind IN ('direct', 'group')"""
@@ -382,6 +398,24 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
                     if scope == "all" and is_direct:
                         for per, start in (("day", d), ("week", week_start(d)), ("month", month_start(d))):
                             active_contacts[(per, start)].add(counterpart)
+            # Politeness in English messages and values words (#94): month, quarter and all time.
+            english = bool(body) and language(body) == "english"
+            found = wording.strategies(body) if english else set()
+            # the dictionary is English, so values are counted per 1,000 words of English messages, as politeness is
+            hits = values.count(TOKENIZER.tokens(body.lower())) if values is not None and english else None
+            for scope, pid in these:
+                for per, start in zip(WORDING_PERIODS, (month_start(d), quarter_start(d), EPOCH)):
+                    k = (scope, pid, per, start)
+                    if english:
+                        sums[k + (f"politeness_messages.{direction}",)] += 1
+                        sums[k + (f"politeness_points.{direction}",)] += wording.politeness(found)
+                        if per == "all":
+                            for strategy in found:
+                                sums[k + (f"politeness_{strategy}.{direction}",)] += 1
+                    if hits is not None:
+                        sums[k + (f"values_words.{direction}",)] += f["words"]
+                        for value, n in hits.items():
+                            sums[k + (f"values_{value}_count.{direction}",)] += n
             if is_me and is_direct:
                 mb = my_by_person[counterpart]
                 mb["msgs"] += 1
@@ -528,6 +562,12 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
                 emit(*k, f"sentiment_negative_share.{dirn}", g(f"negative.{dirn}") / g(f"scored.{dirn}"))
             if g(f"turns.{dirn}"):
                 emit(*k, f"left_unanswered_rate.{dirn}", g(f"unanswered.{dirn}") / g(f"turns.{dirn}"))
+            if g(f"politeness_messages.{dirn}"):
+                emit(*k, f"politeness.{dirn}", g(f"politeness_points.{dirn}") / g(f"politeness_messages.{dirn}"))
+            if g(f"values_words.{dirn}"):
+                for value in wording.VALUES:
+                    emit(*k, f"values_{value}.{dirn}",
+                         1000.0 * g(f"values_{value}_count.{dirn}") / g(f"values_words.{dirn}"))
         if g("sessions"):
             emit(*k, "initiation_ratio", g("sessions_started_by_me") / g("sessions"))
         total_words = g("words.sent") + g("words.received")

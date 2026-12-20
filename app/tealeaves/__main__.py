@@ -188,7 +188,7 @@ def cmd_model_bakeoff(a):
                 try:
                     text, _ = llm.chat(sides[side]["label"], [{"role": "system", "content": system},
                                                               {"role": "user", "content": user}],
-                                       schema=llm_jobs.SCHEMAS["session_summary"])
+                                       schema=llm_jobs.SCHEMAS["session_summary"], max_tokens=bud.answer)
                     res = json.loads(_strip_fences(text))
                     if not isinstance(res, dict) or not checks.summary_text(res):
                         raise ValueError("not a summary")
@@ -387,7 +387,7 @@ def cmd_slots_check(a):
     schema = llm_jobs.SCHEMAS["session_summary"]
 
     def ask(msgs):
-        return llm.chat(llm.local_alias, msgs, temperature=0, schema=schema)[0]
+        return llm.chat(llm.local_alias, msgs, temperature=0, schema=schema, max_tokens=bud.answer)[0]
 
     before = _gpu_memory()
     t0 = time.time()

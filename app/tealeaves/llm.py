@@ -230,12 +230,17 @@ class LLM:
         )
 
     def chat(self, alias: str, messages: list[dict], json_mode: bool = True, temperature: float | None = None,
-             schema: dict | None = None) -> tuple[str, dict]:
+             schema: dict | None = None, max_tokens: int | None = None) -> tuple[str, dict]:
         """One chat call. temperature defaults to llm.temperature. On the local route, schema goes into
-        response_format when llm.json_schema is on, and llm.cache_prompt and llm.thinking are passed on."""
+        response_format when llm.json_schema is on, and llm.cache_prompt and llm.thinking are passed on.
+        max_tokens caps the answer (#200); why the answer stopped is kept in last_finish_reason ("length" when
+        the cap or the context cut it off)."""
         local = alias != self.claude_alias
         body: dict = {"model": alias, "messages": messages,
                       "temperature": self.temperature if temperature is None else temperature}
+        if max_tokens:
+            body["max_tokens"] = int(max_tokens)
+        self.last_finish_reason = None
         if json_mode:
             if local and schema is not None and self.json_schema:
                 body["response_format"] = {"type": "json_schema",
@@ -262,26 +267,35 @@ class LLM:
                     raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
                 raise LLMError(f"LiteLLM {r.status_code}: {r.text[:500]}")
             data = r.json()
+            self.last_finish_reason = data["choices"][0].get("finish_reason")
             return data["choices"][0]["message"]["content"] or "", data.get("usage") or {}
         raise LLMError("LiteLLM failed after retries")
 
     def complete_json(self, job_type: str, messages: list[dict], schema: dict, route: str = "local",
-                      gate: object | None = None) -> dict:
+                      gate: object | None = None, max_tokens: int | None = None) -> dict:
+        """One call whose answer must be JSON matching schema, retried once. On the local route the answer is
+        capped at the room the token budget keeps for this job (#200), so a model that keeps going can't fill
+        the context. A wrong answer is retried with the error; one that was cut off isn't sent back, since it
+        and the prompt may not fit together: the prompt is asked again with a note to answer briefly."""
+        from .analysis.budget import ANSWER_TOKENS, DEFAULT_ANSWER
         from .privacy import outbound
 
         if route == "claude":
             if gate is not outbound.GATE:
                 raise PermissionError("the Claude route can only be called from the anonymising module")
             alias = self.claude_alias
+            cap = max_tokens
         else:
             alias = self.local_alias
+            cap = max_tokens or ANSWER_TOKENS.get(job_type, DEFAULT_ANSWER)
         msgs = list(messages)
         last_err = None
         for attempt in range(2):  # validate, retry once with the error
             t0 = time.monotonic()
-            text, usage = self.chat(alias, msgs, schema=schema,
+            text, usage = self.chat(alias, msgs, schema=schema, max_tokens=cap,
                                     temperature=self.rating_temperature if job_type in RATING_JOBS else None)
             seconds = time.monotonic() - t0
+            cut_off = getattr(self, "last_finish_reason", None) == "length"
             try:
                 data = json.loads(_strip_fences(text))
                 jsonschema.validate(data, schema)
@@ -290,9 +304,15 @@ class LLM:
             except (json.JSONDecodeError, jsonschema.ValidationError) as e:
                 self._usage(route, alias, job_type, usage, False, seconds)
                 last_err = e
-                msgs = msgs + [{"role": "assistant", "content": text},
-                               {"role": "user", "content": f"That did not match the JSON schema ({str(e)[:300]}). "
-                                                           "Reply with only the corrected JSON."}]
+                if cut_off:
+                    room = f"{cap:,} tokens" if cap else "the room left for it"
+                    last_err = LLMError(f"the answer ran past {room} and was cut off")
+                    msgs = _with_note(messages, f"Your last answer ran past {room} and was cut off. "
+                                                "Answer again, briefly, with only the JSON.")
+                else:
+                    msgs = msgs + [{"role": "assistant", "content": text},
+                                   {"role": "user", "content": f"That did not match the JSON schema ({str(e)[:300]}). "
+                                                               "Reply with only the corrected JSON."}]
         raise LLMError(f"{job_type}: output did not match schema after retry: {last_err}")
 
     def embed(self, texts: list[str]) -> list[list[float]]:
@@ -308,6 +328,16 @@ class LLM:
         data = r.json()
         self._usage("local", self.embed_alias, "embed", data.get("usage"), None, time.monotonic() - t0)
         return [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]
+
+
+def _with_note(messages: list[dict], note: str) -> list[dict]:
+    """The messages with a note added to the last user message (a new one if the last isn't the user's)."""
+    out = [dict(m) for m in messages]
+    if out and out[-1].get("role") == "user":
+        out[-1]["content"] = f"{out[-1]['content']}\n\n{note}"
+    else:
+        out.append({"role": "user", "content": note})
+    return out
 
 
 RATING_JOBS = ("person_labels", "self_profile")  # scores on a scale: run at llm.rating_temperature (#82)

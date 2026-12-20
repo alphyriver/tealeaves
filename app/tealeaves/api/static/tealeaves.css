@@ -149,6 +149,11 @@ table.facts td { overflow-wrap: anywhere; }
 .key { font-size: 0.875rem; color: var(--ink-soft); margin: 0 0 1rem; }
 .pair { margin-top: 3.5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 23.75rem), 1fr)); gap: 3rem 3.5rem; }
 .pair > section > h2:first-child { margin-top: 0; }
+#wording .pair { margin-top: 1rem; }
+#wording h3 { font-size: 1.2rem; margin: 0 0 0.5rem; }
+table.wording { table-layout: fixed; font-size: 0.9rem; margin: 0.25rem 0 0.75rem; }
+table.wording th:first-child { width: 52%; }
+table.wording th[scope=row] { font-weight: normal; font-size: inherit; color: var(--ink); border-bottom: 1px solid var(--vein); }
 svg.spark { vertical-align: -1px; overflow: visible; }
 svg.spark polyline { fill: none; stroke-width: 1.5; stroke-linejoin: round; }
 svg.spark.you polyline { stroke: var(--sencha); } svg.spark.you circle { fill: var(--sencha); }
@@ -531,6 +536,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   .timeline .when { text-align: left; }
   table { display: block; overflow-x: auto; }
   table.tie-cues { display: table; }  /* three short columns fit a phone, so they wrap rather than scroll */
+  table.wording { display: table; }  /* three short columns fit a phone, so they wrap rather than scroll */
 }
 /* Phone width (#57): a table whose rows end in an action (Pull, Track, Exclude, Stop, Revoke) turns each row into
    a short stack, the name, then a fact or two, with the action on the right where it stays in view. Other tables
