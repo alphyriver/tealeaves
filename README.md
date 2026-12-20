@@ -1,60 +1,84 @@
 # tealeaves
 
-A self-hosted tool for studying my own chat history: who I talk to, how, and how that changes over time. It imports Telegram exports, computes conversation metrics, runs summaries and ratings on a local model, and shows the results in Grafana. Claude can query it through MCP and only ever sees pseudonymised data.
+tealeaves is a self-hosted app for studying your own chat history: who you talk to, how, and how that changes over time. You run it on your own server. It imports your chat exports, works out conversation statistics, has a local language model write summaries and ratings, and shows the results in a web app and Grafana dashboards. Message text stays on your server.
 
-The aim is to measure things that published research supports, check them against ground truth, and keep every result reproducible.
+It is early, pre-1.0 software. Every result records the model, prompt and run that made it, so it can be checked. It reads Telegram today. WhatsApp and Instagram exports are planned (see [Roadmap](#roadmap)).
 
-## Status
+## Try it with demo data
 
-**Telegram proof of concept: built.**
+The quick start runs the web app on invented demo data, so you can look around before setting anything up. It needs only Docker with Compose: no GPU, no model server and no chats of your own.
 
-- Works end to end on a synthetic export (14,149 messages): import, sessions, stats, rollups, metric push, local LLM jobs against a stand-in model, anonymiser, Claude approvals, MCP and dashboards.
-- Not yet run on the home server's GPU, with real models, or on a real Telegram export, so summary and rating quality are unknown.
-- Nothing has been checked against ground truth yet.
+```bash
+git clone https://github.com/alphyriver/tealeaves.git
+cd tealeaves/app/quickstart
+cp .env.example .env              # then set POSTGRES_PASSWORD in .env to any value
+docker compose up -d --build      # the first build takes a few minutes
+```
 
-Details: [stock-take](docs/stock-take.md).
+Then open <http://127.0.0.1:8080>. Three people are tracked, with summaries, topics, open loops, ratings, life events, mood check-ins and analysis runs to look at. Everyone in the demo is invented.
 
-## Quick start
+The demo shows what is already in its database: the worker, the local model and the importer don't run, so nothing new gets imported or analysed, and the Status page shows the worker's steps as unfinished. It is its own Compose project with its own database, so it can't touch a real install. `docker compose down` stops it and keeps the demo data; `docker compose down -v` deletes it. More in [`app/quickstart/compose.yaml`](app/quickstart/compose.yaml).
 
-On a server with Docker and the NVIDIA container toolkit, with its `nvidia` runtime registered (`sudo nvidia-ctk runtime configure --runtime=docker`):
+## What it does
+
+1. **Imports your history.** Export your Telegram history from Telegram Desktop (JSON or HTML, or the export's zip) and upload it on the Import page or drop it in the inbox folder. Importing the same export again adds nothing; a newer one adds only new and edited messages. An optional nightly pull through Telegram's own API is off until you log in. Channels, bots and groups over 50 members are skipped.
+2. **Counts.** Messages are split into conversations, scored for mood, and counted per person and over your whole history: activity and rhythm, balance and responsiveness, tone. Each count says how far research supports it ([metrics reference](docs/metrics-reference.md)).
+3. **Reads with a local model.** For the 10 to 20 people you choose to track, and for yourself, a model on your own hardware writes conversation summaries, topics, open loops (things someone said they would do) and ratings of communication style, each with the quotes behind it and a confidence. The model runs in the bundled Ollama or in any OpenAI-compatible server you already have (llama.cpp, vLLM).
+4. **Shows it.** The web app has a page for each person, your chats, life events, a daily mood check-in, hand labels to check the model against, privacy and settings. Six Grafana dashboards chart the numbers over time.
+5. **Answers Claude, pseudonymised.** An optional MCP server lets Claude (or another MCP client) ask about people, metrics and open loops. Every answer has names and identifiers replaced, and every call is logged.
+6. **Keeps a record.** Every count and every model job is saved as an analysis run with the code version, models, prompt versions and settings that made it. You can pin a run as a baseline and check a later run against it.
+
+## Privacy
+
+- **Your messages stay on your server.** Only the code there and the local model you run read them as written, real names included. There is no telemetry.
+- **Claude only ever sees pseudonymised text.** Names, Singapore phone and ID numbers, addresses, places and organisations are replaced with tokens before anything leaves. Sending analysis work to Claude is off for every job until you turn it on; by default the first payload of each kind waits for your approval, and every payload that leaves is listed on the Privacy page.
+- **Grafana can't read message text.** Its database role sees numbers and findings only.
+- **You can forget someone completely**, and their messages are kept out of later imports.
+- **No guesses about sensitive matters.** The model's prompts tell it never to guess at anyone's health, sexuality, religion or politics, and nothing it writes is diagnostic.
+
+How each of these works, and where it still depends on you: [privacy and anonymisation](docs/privacy.md).
+
+## Running it on your own chats
+
+You need:
+
+- A server with Docker and Compose.
+- An NVIDIA GPU with the NVIDIA container toolkit, registered with Docker as the `nvidia` runtime. The worker uses it for the mood model, and the bundled Ollama for the local language models. With a model server of your own, Ollama can stay off, but the worker still needs the GPU.
+- Disk for the images (the worker's first build downloads PyTorch for CUDA 12.8, about 3 GB) and for the models (two readers of about 14B parameters and an embedding model).
+
+The short version, from the `app` folder:
 
 ```bash
 cd app
-sudo bash tools/make_secrets.sh
+sudo bash tools/make_secrets.sh                      # random secrets in ./secrets; back up pseudonym.key and session.key
 sudo mkdir -p data/inbox && sudo chown -R 10001:10001 data
-cp config/config.example.yaml config/config.yaml
+cp config/config.example.yaml config/config.yaml     # set your name and time zone
 TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build   # each analysis run records this commit
-docker compose --profile ollama up -d   # add --profile obs for a bundled VictoriaMetrics and Grafana
+docker compose --profile ollama up -d                # add --profile obs for a VictoriaMetrics and Grafana of its own
 docker compose exec ollama ollama pull qwen2.5:14b
 docker compose exec ollama ollama pull qwen3:14b
 docker compose exec ollama ollama pull bge-m3
 ```
 
-Already run a model server (llama.cpp, vLLM, anything OpenAI-compatible)? Leave out `--profile ollama` and the pulls, and point LiteLLM at yours: see [app/README.md](app/README.md#your-own-model-server).
+Then drop your Telegram export into `app/data/inbox/`, open <http://127.0.0.1:8080> and choose who to track.
 
-Rather pull a released image than build? See [running a release](docs/releasing.md#running-a-release-on-the-server).
+The full guide, with your own model server, your own Grafana, the sign-in proxy in front of the web app, connecting Claude through MCP and the Telegram pull, is [`app/README.md`](app/README.md). To run a released image instead of building, see [running a release](docs/releasing.md#running-a-release-on-the-server).
 
-Then export your Telegram history from Telegram Desktop as machine-readable JSON, drop `result.json` (or the export's zip) into `app/data/inbox/`, and open `http://127.0.0.1:8080` to pick who to track. Full steps, Grafana setup and the MCP connection are in [app/README.md](app/README.md).
+## Status
 
-## Privacy
-
-- Message text never leaves the server.
-- Anything sent to Claude is pseudonymised (names, Singapore phone and ID numbers, addresses, places, organisations), held for approval the first time, and logged.
-- Grafana's database role can't read message text.
-- Anyone can be forgotten completely.
-- Ratings never touch health, sexuality, religion or politics, and nothing is diagnostic.
-
-More in [privacy and anonymisation](docs/privacy.md).
+Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGELOG.md). Summary and rating quality depend on the model you run, and the ratings haven't been checked against ground truth yet; the Checks page is how that gets done. What is built, missing and untested is in the [stock-take](docs/stock-take.md).
 
 ## Docs
 
 | Doc | What it covers |
 |---|---|
+| [Setup guide](app/README.md) | Installing on a server, importing, the local model, Claude and MCP, development and tests |
 | [Architecture](docs/architecture.md) | How the containers and data fit together |
 | [Metrics reference](docs/metrics-reference.md) | Every metric and rating, the research behind it, and how far to trust it |
 | [Privacy and anonymisation](docs/privacy.md) | What can leave the server and how |
 | [Stock-take](docs/stock-take.md) | What's built, what's missing, what's untested |
 | [Releasing](docs/releasing.md) | How versions, images and GitHub releases are made, and how to run a released image |
+| [Upgrading Postgres](docs/upgrading-postgres.md) | The automatic move from Postgres 16 to 19, and rolling back |
 | [Release notes](CHANGELOG.md) | What each release changed |
 | [Design changelog](docs/CHANGELOG.md) | Dated history of the design docs |
 
@@ -74,3 +98,7 @@ The roadmap lives in the [milestones](https://github.com/alphyriver/tealeaves/mi
 | Later | Voice notes and calls, the social graph, relationship tagging, social deduction game videos | |
 
 Done so far: analysis-run records, Chinese function words and the daily mood check-in.
+
+## Development
+
+The test suite needs Python 3.12 and a throwaway Postgres 19 with pgvector, the same image CI uses. It empties every table, so never point it at a database with real chats. The setup is in [`CLAUDE.md`](CLAUDE.md), with how work is planned and merged, and under Development in [`app/README.md`](app/README.md#development).

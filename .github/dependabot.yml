@@ -34,8 +34,8 @@ updates:
         update-types: [version-update:semver-major, version-update:semver-minor]
 
   # The tealeaves Postgres image: pgvector on Postgres 16 and 19. pg_upgrade needs the same pgvector version on both,
-  # so they move together. The workflows' Postgres service images (ci.yml, screenshots.yml) aren't covered by
-  # Dependabot: bump them by hand in the same PR.
+  # so they move together. The workflows' Postgres service images (ci.yml, screenshots.yml) and the quick start's
+  # (app/quickstart/compose.yaml) aren't covered by Dependabot: bump them by hand in the same PR.
   - package-ecosystem: docker
     directory: /app/postgres
     schedule:
