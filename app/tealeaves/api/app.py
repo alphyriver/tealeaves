@@ -98,7 +98,9 @@ def render(request: Request, name: str, **ctx):
                       (SELECT count(*) FROM chats WHERE NOT excluded AND deleted_at IS NULL),
                       (SELECT count(*) FROM annotations WHERE kind = 'life_event')""").fetchone()
         mood_done = mood.done_today(conn, _today(conn))
-        checks_left = conn.execute("SELECT count(*) FROM check_items WHERE answered_at IS NULL").fetchone()[0]
+        checks_left = conn.execute(  # yours to do: Claude's batches (#176) label themselves
+            """SELECT count(*) FROM check_items i JOIN check_batches b ON b.id = i.batch_id
+               WHERE i.answered_at IS NULL AND b.labeller = 'you'""").fetchone()[0]
     nav = {"tracked": tracked, "chats": chats, "events": events, "mood_done": mood_done,
            "checks_left": checks_left}
     return templates.TemplateResponse(request, name, {"pending_approvals": pending, "nav": nav, **ctx})
@@ -252,10 +254,13 @@ def regression_page(request: Request, report_id: int):
 
 
 def _check_page(request: Request, conn, batch: dict | None, error: str | None = None):
+    from .. import check_jobs
     every = check_store.batches(conn)
-    item = check_store.next_item(conn, batch["id"]) if batch else None
+    c = cfg.Config.load(conn)
+    item = check_store.next_item(conn, batch["id"]) if batch and not batch["claude"] else None
     result = None
-    if batch and batch["kind"] == "pairs" and (batch["finished"] or not item):
+    # a pairs result shows once every pair is judged; Claude judges blind too, so its own progress shows meanwhile
+    if batch and batch["kind"] == "pairs" and (batch["finished"] or not (item or batch["claude"])):
         result = check_store.pair_result(conn, batch)
     elif batch and batch["kind"] != "pairs" and batch["done"]:
         result = check_store.label_result(conn, batch)
@@ -269,7 +274,12 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
                   session_count=check_store.SESSION_COUNT, short_fields=check_store.SHORT_FIELDS,
                   short_count=check_store.SHORT_COUNT,
                   chance=lambda k, n: check_store.chance_words(check_store.chance_at_least(k, n)),
-                  needed=check_store.needed)
+                  needed=check_store.needed,
+                  claude_state=check_jobs.state(conn, c, batch) if batch else None,
+                  claude_models=[m.split("/")[-1] for m in check_store.label_models(conn, batch["id"])]
+                  if batch and batch["claude"] else [],
+                  claude_on=check_jobs.on(c),
+                  any_claude=any(b["claude"] for b in every))
 
 
 @app.get("/checks", response_class=HTMLResponse)
@@ -1869,7 +1879,8 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
                       address=address, guessed=guessed, mcp_on=c.get("mcp.enabled", True),
                       server_token=bool(cfg.read_secret("mcp_token", required=False)),
                       server_used=_since_words(server_used.astimezone(tz) if server_used else None, now),
-                      tools=tokens.TOOLS, presets=tokens.PRESETS, expiry=tokens.EXPIRY_CHOICES,
+                      tools=tokens.TOOLS, check_tools=tokens.CHECK_TOOLS, presets=tokens.PRESETS,
+                      expiry=tokens.EXPIRY_CHOICES,
                       created=created, error=error, form=form or {}, mcp_down=down,
                       mcp_beat=(f"{beat:%H:%M}" if beat.date() == now.date() else f"{beat:%-d %b, %H:%M}") if beat else None)
     response.headers["Cache-Control"] = "no-store"  # a page that shows a new token must not be kept

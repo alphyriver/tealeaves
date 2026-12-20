@@ -36,6 +36,11 @@ analysis:
     topics: local
     person_labels: local
     self_profile: local
+    # Claude labels the Checks batches through the MCP server (#176): mcp or none. Unset means mcp while
+    # mcp.enabled is true. Claude, connected with a token that can label checks, reads the items with stand-ins.
+    # check_labels: mcp           # 50 conversations: follow-up questions, sharing, disagreement
+    # check_short: mcp            # 100 short conversations, before analysis.summary_min_messages goes up
+    # check_pairs: mcp            # the model comparison's blind pairs
   claude:
     enabled: false                  # whether any job may use the Claude API; routes set to claude wait for this
     require_preview: per_job_type   # always (ask about each) | per_job_type (approve a kind for 30 days) | never (send without asking; not offered on the settings page)

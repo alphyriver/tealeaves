@@ -48,7 +48,7 @@ def test_value_shown_once_and_only_a_hash_kept(conn, secrets):
     assert value in r.text  # in the ready-made config too
     stored = conn.execute("SELECT token_hash, last4, scope FROM mcp_tokens").fetchone()
     assert stored[0] == tokens.hash_value(value) and stored[1] == value[-4:]
-    assert stored[2] == list(tokens.TOOLS)
+    assert stored[2] == list(tokens.READ_TOOLS)
     dump = " ".join(str(v) for row in conn.execute("SELECT * FROM mcp_tokens").fetchall() for v in row)
     assert value not in dump
     page = c.get("/integrations").text
@@ -140,7 +140,7 @@ def test_tokens_scope_and_call_record_through_the_server(conn, secrets):
         assert refused["result"]["isError"] and "may not use list_people" in refused["result"]["content"][0]["text"]
         ok = _rpc(mcp, full_value, "tools/call", {"name": "open_loops", "arguments": {"person": "all"}}).json()
         assert not ok["result"]["isError"]
-        assert len(_rpc(mcp, "server-secret", "tools/list").json()["result"]["tools"]) == len(tokens.TOOLS)
+        assert len(_rpc(mcp, "server-secret", "tools/list").json()["result"]["tools"]) == len(tokens.READ_TOOLS)
         _rpc(mcp, "server-secret", "tools/call", {"name": "list_people", "arguments": {}})
     calls = conn.execute("SELECT token_id, tool, args, status, outbound_id FROM mcp_calls ORDER BY id").fetchall()
     assert calls[0][:4] == (narrow, "list_people", {"limit": 3}, "refused") and calls[0][4] is None

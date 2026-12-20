@@ -14,7 +14,7 @@ import time
 import traceback
 
 from . import config as cfg
-from . import db, health, jobs, rebuild, runs
+from . import check_jobs, db, health, jobs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelServerDown
 from .metrics import push
@@ -32,6 +32,7 @@ def h_post_import(conn, c, job_id, scope):
     jobs.enqueue(conn, "classify", {}, priority=20)
     jobs.enqueue(conn, "rollups", {}, priority=30)
     _queue_llm(conn, c, scope.get("chat_ids", []))
+    _queue_check_start(conn, c)
     return {"chats": len(out), "sessions_created": sum(o["created"] for o in out),
             "sessions_changed": sum(o["changed"] for o in out)}
 
@@ -82,6 +83,18 @@ def h_metrics_push(conn, c, job_id, scope):
         raise
 
 
+def _queue_check_start(conn, c) -> None:
+    """Claude's labels for the Checks batches (#176), where Claude labels at least one kind through the MCP server."""
+    if any(cfg.check_route(c, j) == "mcp" for j in cfg.CHECK_JOB_TYPES):
+        jobs.enqueue(conn, "check_start", {}, priority=60)
+
+
+def h_check_start(conn, c, job_id, scope):
+    """Claude's labels for the Checks batches (#176): a batch for each kind that has none, ready for Claude to label
+    through the MCP server."""
+    return check_jobs.start(conn, c)
+
+
 def h_track_changed(conn, c, job_id, scope):
     """You marked someone tracked in the web UI: queue their summaries."""
     rows = conn.execute("SELECT id FROM chats WHERE counterpart_person_id = %s", (scope["person_id"],)).fetchall()
@@ -90,7 +103,7 @@ def h_track_changed(conn, c, job_id, scope):
 
 
 CPU_HANDLERS = {"post_import": h_post_import, "rollups": h_rollups, "metrics_push": h_metrics_push,
-                "track_changed": h_track_changed}
+                "track_changed": h_track_changed, "check_start": h_check_start}
 GPU_HANDLERS = {"classify": h_classify}
 
 
@@ -239,7 +252,9 @@ def main(once: bool = False) -> None:
         return
     threads = [threading.Thread(target=loop, args=(q, stop), daemon=True, name=f"worker-{q}") for q in ("cpu", "gpu")]
     with db.tx() as conn:
-        slots = model_slots(cfg.Config.load(conn))
+        c = cfg.Config.load(conn)
+        slots = model_slots(c)
+        _queue_check_start(conn, c)  # Claude's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,
                                  name=f"worker-gpu-{n}") for n in range(2, slots + 1)]
     if slots > 1:

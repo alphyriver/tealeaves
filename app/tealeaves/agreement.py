@@ -8,6 +8,8 @@ Checks page (#50).
   out) is compared by Cohen's kappa and the share that match, overall and per language.
 
 The model that agrees better with your labels is picked; which summary reads better only breaks a tie.
+Labels may be Claude's (#176): where you and Claude both labelled a conversation, yours is used, and label_sources()
+says whose labels a figure was worked out against, so it is never passed off as yours.
 Only numbers leave this module: no message text and no summary.
 """
 from __future__ import annotations
@@ -75,13 +77,32 @@ def _round(v: float | None, places: int = 3) -> float | None:
 
 # ---------------------------------------------------------------- your labels
 
+LABELS_SQL = """SELECT i.session_id, i.answer, coalesce(i.labelled_by, 'you'), i.label_model
+                FROM check_items i JOIN check_batches b ON b.id = i.batch_id
+                WHERE b.kind = 'session_labels' AND i.answered_at IS NOT NULL AND i.session_id IS NOT NULL
+                ORDER BY coalesce(i.labelled_by, 'you') = 'you', i.answered_at"""
+
+
 def session_labels(conn) -> dict[int, dict]:
-    """{session id: your answer} for every conversation you labelled; a later answer for the same one wins."""
-    rows = conn.execute(
-        """SELECT i.session_id, i.answer FROM check_items i JOIN check_batches b ON b.id = i.batch_id
-           WHERE b.kind = 'session_labels' AND i.answered_at IS NOT NULL AND i.session_id IS NOT NULL
-           ORDER BY i.answered_at""").fetchall()
-    return {sid: answer for sid, answer in rows}
+    """{session id: answer} for every labelled conversation. Your answer wins over Claude's for the same one, and
+    a later answer wins over an earlier one by the same labeller."""
+    return {sid: answer for sid, answer, _by, _model in conn.execute(LABELS_SQL).fetchall()}
+
+
+def label_sources(conn) -> dict:
+    """Whose labels session_labels() gives: counts for you and for Claude, and Claude's models."""
+    used: dict[int, tuple[str, str | None]] = {}
+    for sid, _answer, by, model in conn.execute(LABELS_SQL).fetchall():
+        used[sid] = (by, model)
+    claude = [m for by, m in used.values() if by == "claude"]
+    return {"you": len(used) - len(claude), "claude": len(claude), "models": sorted({m for m in claude if m})}
+
+
+def whose(sources: dict) -> str:
+    """'your labels', "Claude's labels" or "your and Claude's labels", for a line about agreement."""
+    if sources.get("claude") and sources.get("you"):
+        return "your and Claude's labels"
+    return "Claude's labels" if sources.get("claude") else "your labels"
 
 
 def _count(payload: dict, key: str) -> float | None:

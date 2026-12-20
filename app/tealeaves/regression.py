@@ -118,7 +118,8 @@ def label_agreement(conn, base: list[int], cand: list[int]) -> dict:
         return {"available": False, "labelled": len(labels),
                 "note": "Neither side summarised enough of the conversations you labelled to compare."}
     b, c = sides["baseline"].get("score"), sides["candidate"].get("score")
-    out = {"available": True, "labelled": len(labels), **sides}
+    out = {"available": True, "labelled": len(labels), **sides,
+           "whose": agreement.whose(agreement.label_sources(conn))}
     if b is not None and c is not None:
         out["change"] = round(c - b, 3)
     out["note"] = labels_note(out)
@@ -134,7 +135,8 @@ def _side_words(side: dict) -> str:
 def labels_note(labels: dict) -> str:
     """One line on agreement: the average rank agreement (Spearman) of the four counts, 1 being the same order as
     yours."""
-    words = (f"Rank agreement with your {labels['labelled']} labelled conversations (1 is the same order as yours): "
+    who = labels.get("whose") or "your labels"
+    words = (f"Rank agreement with {who} for {labels['labelled']} conversations (1 is the same order as the labels): "
              f"baseline {_side_words(labels['baseline'])}, candidate {_side_words(labels['candidate'])}")
     if "change" in labels:
         words += f", a change of {labels['change']:+.2f}"

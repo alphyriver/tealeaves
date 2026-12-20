@@ -105,6 +105,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("checks-conversations", f"/checks/{seeded['checks']['sessions']}", {}),
         ("checks-result", f"/checks/{seeded['checks']['events']}", {}),
         ("checks-short", f"/checks/{seeded['checks']['short']}", {}),
+        ("checks-claude", f"/checks/{seeded['checks']['claude']}", {}),
     ]
 
 

@@ -8,8 +8,13 @@ the first unanswered item, so a batch can be judged over several visits.
 Pairs are shown in a shuffled order, and each pair's sides in a random order, because people favour the first
 option shown. Nothing on the page says which side is which until every pair in the batch is judged.
 
-Everything here stays on this server: the tables aren't readable by the Grafana role, nothing is sent out or served
-over MCP, and Forget deletes every item that shows the forgotten person.
+A batch is labelled by you, or by Claude through the MCP server (#176, check_jobs): Claude's batches are titled
+"Claude's labels", every answer records who gave it (labelled_by, and for Claude's the model, prompt version and MCP
+token), and the page shows their progress instead of a form, so an item never gets two answers.
+
+The tables stay on this server: they aren't readable by the Grafana role and Forget deletes every item that shows the
+forgotten person. Only the MCP check tools serve anything from them, to a token allowed to label checks: the
+conversation and summaries of a Claude batch's items, with stand-ins in place of every name, never a subject line.
 """
 from __future__ import annotations
 
@@ -36,6 +41,7 @@ SHORT_FIELDS = [  # what a short conversation may hold that a summary should kee
 ]
 LANGUAGES = ("english", "singlish", "chinese")
 SENTIMENT_COUNT, SESSION_COUNT, SHORT_COUNT = 200, 50, 100
+LABELLERS = ("you", "claude")
 KIND_NAMES = {"pairs": "pairs", "sentiment": "messages", "session_labels": "conversations",
               "short_sessions": "short conversations"}
 CONTEXT_MESSAGES = 3     # earlier messages shown above a message to label
@@ -44,6 +50,10 @@ SESSION_LINES = 80       # most messages of a conversation shown for labelling
 
 class CheckError(ValueError):
     """Something a check can't do: no messages to sample, an answer that isn't one of the choices."""
+
+
+def _labels_title(labeller: str, what: str) -> str:
+    return f"{'Claude' + chr(39) + 's' if labeller == 'claude' else 'Your'} labels: {what}"
 
 
 # ---------------------------------------------------------------- making batches
@@ -104,9 +114,10 @@ def create_sentiment_batch(conn, n: int = SENTIMENT_COUNT, seed: int | None = No
     return bid
 
 
-def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None) -> int:
+def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None, labeller: str = "you") -> int:
     """Conversations to label for follow-up questions, self-disclosure and disagreement: at least six messages,
-    from one-to-one chats with people you analyse, tracked people first."""
+    from one-to-one chats with people you analyse, tracked people first. The subject line names the person for the
+    page only: Claude's labelling job never reads it."""
     rows = conn.execute(
         f"""SELECT s.id, s.started_at, ch.counterpart_person_id, p.display_name FROM sessions s
             JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
@@ -117,8 +128,8 @@ def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None) 
     rows = list(rows)
     random.Random(seed).shuffle(rows)
     bid = conn.execute(
-        """INSERT INTO check_batches (kind, purpose, title) VALUES ('session_labels', 'labels', %s) RETURNING id""",
-        (f"Your labels: {len(rows)} conversations",)).fetchone()[0]
+        """INSERT INTO check_batches (kind, purpose, title, labeller) VALUES ('session_labels', 'labels', %s, %s)
+           RETURNING id""", (_labels_title(labeller, f"{len(rows)} conversations"), labeller)).fetchone()[0]
     for pos, (sid, started, pid, name) in enumerate(rows, 1):
         conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, session_id, subject)
                         VALUES (%s, %s, %s, %s, %s)""",
@@ -126,7 +137,8 @@ def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None) 
     return bid
 
 
-def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, below: int | None = None) -> int:
+def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, below: int | None = None,
+                       labeller: str = "you") -> int:
     """Short conversations to check (#89): the ones a minimum of `below` messages would leave without a summary
     (the suggested 4 by default), from one-to-one chats with people you analyse."""
     from .analysis import tiny
@@ -140,9 +152,12 @@ def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, belo
             ORDER BY md5(s.id::text || %s) LIMIT %s""", (str(seed), n)).fetchall()
     if not rows:
         raise CheckError(f"no conversation of fewer than {below} messages would go without a summary")
+    title = (_labels_title(labeller, f"{len(rows)} short conversations") if labeller == "claude"
+             else f"Short conversations: {len(rows)}")
     bid = conn.execute(
-        """INSERT INTO check_batches (kind, purpose, title, rule) VALUES ('short_sessions', 'labels', %s, %s)
-           RETURNING id""", (f"Short conversations: {len(rows)}", Jsonb({"below": below}))).fetchone()[0]
+        """INSERT INTO check_batches (kind, purpose, title, rule, labeller)
+           VALUES ('short_sessions', 'labels', %s, %s, %s) RETURNING id""",
+        (title, Jsonb({"below": below}), labeller)).fetchone()[0]
     for pos, (sid, started, pid, name) in enumerate(rows, 1):
         conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, session_id, subject)
                         VALUES (%s, %s, %s, %s, %s)""",
@@ -153,15 +168,17 @@ def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, belo
 # ---------------------------------------------------------------- reading batches
 
 BATCH_COLUMNS = """b.id, b.kind, b.purpose, b.title, b.question, b.rule, b.sides, b.created_at, b.finished_at,
+                   b.labeller,
                    (SELECT count(*) FROM check_items i WHERE i.batch_id = b.id),
                    (SELECT count(*) FROM check_items i WHERE i.batch_id = b.id AND i.answered_at IS NOT NULL)"""
 
 
 def _batch(row) -> dict:
-    (bid, kind, purpose, title, question, rule, sides, created, finished, total, done) = row
+    (bid, kind, purpose, title, question, rule, sides, created, finished, labeller, total, done) = row
     return {"id": bid, "kind": kind, "purpose": purpose, "title": title, "question": question, "rule": rule or {},
             "sides": sides or {}, "created_at": created, "finished_at": finished, "total": total, "done": done,
-            "finished": total > 0 and done == total, "unit": KIND_NAMES[kind]}
+            "finished": total > 0 and done == total, "unit": KIND_NAMES[kind], "labeller": labeller,
+            "claude": labeller == "claude"}
 
 
 def batches(conn) -> list[dict]:
@@ -216,18 +233,20 @@ def _session_lines(conn, sid: int) -> list[dict]:
 # ---------------------------------------------------------------- answering
 
 def answer(conn, bid: int, iid: int, form: dict) -> None:
-    """Record the answer to one item from the page's form, then mark the batch finished when nothing is left."""
+    """Record your answer to one item from the page's form, then mark the batch finished when nothing is left."""
     row = conn.execute(
-        """SELECT b.kind, i.a_first FROM check_items i JOIN check_batches b ON b.id = i.batch_id
+        """SELECT b.kind, i.a_first, b.labeller FROM check_items i JOIN check_batches b ON b.id = i.batch_id
            WHERE i.id = %s AND i.batch_id = %s""", (iid, bid)).fetchone()
     if row is None:
         raise CheckError("no such item in this check")
-    kind, a_first = row
+    kind, a_first, labeller = row
+    if labeller == "claude":
+        raise CheckError("Claude labels this check, so its answers can't be given here")
     if kind == "pairs":
         shown = form.get("pick")
         if shown not in ("first", "second", "same"):
             raise CheckError("pick Version A, Version B or About the same")
-        pick = "same" if shown == "same" else ("a" if (shown == "first") == bool(a_first) else "b")
+        pick = pick_for(shown, a_first)
         value: dict = {"pick": pick}
     elif kind == "sentiment":
         if form.get("label") not in dict(SENTIMENT_LABELS):
@@ -244,11 +263,40 @@ def answer(conn, bid: int, iid: int, form: dict) -> None:
             value[key] = int(raw)
         value["disagreement"] = form.get("disagreement") == "yes"
     note = (form.get("note") or "").strip()[:500] or None
-    conn.execute("UPDATE check_items SET answer = %s, note = %s, answered_at = now() WHERE id = %s",
-                 (Jsonb(value), note, iid))
+    conn.execute("""UPDATE check_items SET answer = %s, note = %s, answered_at = now(), labelled_by = 'you'
+                    WHERE id = %s""", (Jsonb(value), note, iid))
+    finish_if_done(conn, bid)
+
+
+def record_claude(conn, bid: int, iid: int, value: dict, model: str, prompt_version: str,
+                  token_id: int | None) -> None:
+    """Store Claude's answer to one item of a Claude batch, with the model (as the MCP client reported it), the
+    prompt version and the MCP token it came through."""
+    conn.execute(
+        """UPDATE check_items SET answer = %s, answered_at = now(), labelled_by = 'claude', label_model = %s,
+                  prompt_version = %s, label_token_id = %s
+           WHERE id = %s AND batch_id = %s AND answered_at IS NULL""",
+        (Jsonb(value), model, prompt_version, token_id, iid, bid))
+    finish_if_done(conn, bid)
+
+
+def finish_if_done(conn, bid: int) -> None:
     conn.execute(
         """UPDATE check_batches SET finished_at = now() WHERE id = %s AND finished_at IS NULL
-             AND NOT EXISTS (SELECT 1 FROM check_items WHERE batch_id = %s AND answered_at IS NULL)""", (bid, bid))
+             AND EXISTS (SELECT 1 FROM check_items WHERE batch_id = %s)
+             AND NOT EXISTS (SELECT 1 FROM check_items WHERE batch_id = %s AND answered_at IS NULL)""", (bid, bid, bid))
+
+
+def pick_for(shown: str, a_first: bool) -> str:
+    """Which version a pick of the first or second side shown means: a, b or same."""
+    return "same" if shown == "same" else ("a" if (shown == "first") == bool(a_first) else "b")
+
+
+def label_models(conn, bid: int) -> list[str]:
+    """The models that gave Claude's answers in a batch."""
+    return [r[0] for r in conn.execute(
+        """SELECT DISTINCT label_model FROM check_items WHERE batch_id = %s AND labelled_by = 'claude'
+             AND label_model IS NOT NULL ORDER BY 1""", (bid,)).fetchall()]
 
 
 # ---------------------------------------------------------------- results

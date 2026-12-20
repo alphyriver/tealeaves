@@ -1,5 +1,9 @@
 """The only door out of the server: the Claude route and MCP responses.
 
+There is no Anthropic API key, so the Claude route stays off; Claude reaches tealeaves through the MCP server, whose
+responses all go through log_mcp. Items that carry conversation text (the Checks labelling tools, #176) also pass
+hold_for_mcp: the first of each kind waits for your approval on the Privacy page.
+
 send_to_claude() takes a CleanPayload (made only by Anonymiser.pseudonymise), refuses excluded people,
 holds the job for preview until you approve its job type, checks the monthly token budget, writes the
 outbound_log row, and only then hands the LLM client the gate it needs to call the Claude alias.
@@ -34,6 +38,8 @@ PURPOSES = {
     "session_summary": "Conversation summary", "open_loops": "Open loops", "topics": "Topics",
     "person_labels": "How someone comes across", "self_profile": "Your own profile", "ask": "A question you asked",
     "preview": "Anonymiser preview",
+    "check_labels": "Claude's labels for a conversation", "check_short": "Claude's labels for a short conversation",
+    "check_pairs": "Claude's pick between two summaries",
 }
 
 
@@ -180,6 +186,30 @@ def send_to_claude(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: 
     _log(conn, "claude", clean, job_id, approved_by, preview_shown, est_tokens)
     conn.commit()
     return llm.complete_json(job_type, messages, schema, route="claude", gate=GATE)
+
+
+def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload) -> str:
+    """Whether an MCP item that carries conversation text may go: "go", "held" (it waits for your approval on the
+    Privacy page, which it is put on now) or "rejected" (you declined it). The same approval as the Claude route:
+    approving the kind lasts APPROVAL_DAYS; with "Ask about every request", every item waits."""
+    if not isinstance(clean, CleanPayload) or not clean._minted:
+        raise PermissionError("only a pseudonymised payload can be served over MCP")
+    row = conn.execute(
+        """SELECT status FROM outbound_pending WHERE job_id IS NULL AND job_type = %s AND payload->>'hash' = %s
+           ORDER BY id DESC LIMIT 1""", (job_type, clean.hash())).fetchone()
+    if row and row[0] == "rejected":
+        return "rejected"
+    if row and row[0] in ("approved", "approved_by_type"):
+        return "go"
+    mode = c.get("analysis.claude.require_preview") or "per_job_type"
+    if mode == "never" or (mode == "per_job_type" and job_type in approved_types(conn)):
+        return "go"
+    if not row:
+        conn.execute(
+            """INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements)
+               VALUES (NULL, %s, 'mcp', %s, %s)""",
+            (job_type, Jsonb({"hash": clean.hash(), "body": clean.payload}), Jsonb(clean.replacements)))
+    return "held"
 
 
 def log_mcp(conn, clean: CleanPayload, tool: str, token_id: int | None = None) -> int:

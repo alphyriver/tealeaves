@@ -2,8 +2,12 @@
 {% macro pct(x) %}{{ (x * 100)|round|int }}%{% endmacro %}
 {% block body %}
 {% set error = error or request.query_params.get('error') %}
-<p class="lede">Judge two versions of the same thing without knowing which is which, and label your own messages and
-conversations, so tealeaves can check its models against you. Nothing here leaves this server.</p>
+{% if claude_on or any_claude %}<p class="lede">Judge two versions of the same thing without knowing which is which, and label your own messages and
+conversations, so tealeaves can check its models. Claude labels the checks titled Claude's labels through the MCP
+server: it reads each conversation with stand-ins in place of every name, and you approve the first one of each kind.
+Nothing else here leaves this server. <a href="/privacy/sent">See what was sent</a></p>
+{% else %}<p class="lede">Judge two versions of the same thing without knowing which is which, and label your own messages and
+conversations, so tealeaves can check its models against you. Nothing here leaves this server.</p>{% endif %}
 {% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
 
 {% if batch %}
@@ -11,7 +15,12 @@ conversations, so tealeaves can check its models against you. Nothing here leave
 <p class="progressline"><a href="/checks/{{ batch.id }}">{{ batch.title }}</a>: <b>{{ words(batch) }}.</b>{% if item %} <span class="muted">You can stop and come back; the check remembers where you were.</span>{% endif %}</p>
 <div class="progress" role="img" aria-label="{{ words(batch) }}"><i style="width:{{ (batch.done / batch.total * 100)|round(1) if batch.total else 0 }}%"></i></div>
 
-{% if item and batch.kind == 'pairs' %}
+{% if batch.claude and not batch.finished %}
+<p class="key" data-key="claude-state">{% if claude_state == 'held' %}The first conversation of this kind waits for your approval, and nothing goes to Claude until you give it. <a href="/privacy#waiting">Review the waiting request</a>
+{% elif claude_state == 'off' %}Claude's labelling of these is off in config.yaml, or the MCP server is, so the rest wait and nothing is sent.
+{% else %}Waiting for Claude. Ask Claude, connected to the tealeaves MCP server with a token that can label checks, to label the tealeaves checks. This page shows each answer as it comes in. <a href="/integrations#label-checks">Make a token that can label checks</a>{% endif %}</p>
+
+{% elif item and batch.kind == 'pairs' %}
 <h2>Pair {{ item.position }}: {{ item.subject }}</h2>
 <p class="key">Both versions describe the same thing. The order is shuffled for every pair, and which is which is shown only once every pair is judged.</p>
 <form method="post" action="/checks/{{ batch.id }}/items/{{ item.id }}">
@@ -85,6 +94,7 @@ conversations, so tealeaves can check its models against you. Nothing here leave
 {% if result.verdict %}<p class="{{ 'ok' if result.passed else 'bad' }}">{{ result.wins }} of {{ result.decided }} pairs told apart{% if result.share is not none %} ({{ pct(result.share) }}){% endif %}: {{ result.verdict }}. That many or more would happen by chance {{ result.chance }}.</p>
 {% else %}<p class="key">{{ batch.rule.note or 'This check has no pass mark: it is one piece of the decision.' }}</p>{% endif %}
 {% if a.notes or b.notes %}<p class="key">{{ a.label }}: {{ a.notes }}. {{ b.label }}: {{ b.notes }}.</p>{% endif %}
+{% if batch.claude and claude_models %}<p class="key" data-key="claude-labels">Judged by Claude through the MCP server ({{ claude_models|join(', ') }}, as Claude reported it), from the conversation with stand-ins in place of every name, and each pair twice with the summaries swapped; two different picks count as About the same.</p>{% endif %}
 {% elif result and batch.kind == 'sentiment' %}
 <h2>Your labels so far</h2>
 <table class="checkresult"><tr><th scope="col">Language</th>{% for value, label in sentiment_labels %}<th scope="col" style="text-align:right">{{ label }}</th>{% endfor %}</tr>
@@ -92,21 +102,23 @@ conversations, so tealeaves can check its models against you. Nothing here leave
 {% for m in result.models %}<p class="key" data-key="mood-agreement">The mood model {{ m.model.split('/')[-1] }} gives your label for {{ pct(m.share_same) }} of the {{ m.n }} messages you labelled{% if m.kappa is not none %} (kappa {{ '%.2f'|format(m.kappa) }}){% endif %}{% set parts = [] %}{% for lang, x in m.by_language.items() if x.n %}{% set _ = parts.append(lang|capitalize ~ ' ' ~ pct(x.share_same)) %}{% endfor %}{% if parts %}: {{ parts|join(', ') }}{% endif %}.</p>
 {% else %}<p class="key">tealeaves compares its mood scores and models with these labels when it picks the model.</p>{% endfor %}
 {% elif result and batch.kind == 'short_sessions' %}
-<h2>Your labels so far</h2>
+<h2>{{ "Claude's" if batch.claude else 'Your' }} labels so far</h2>
 <p class="{{ 'bad' if result.any else 'ok' }}">{{ result.any }} of {{ batch.done }} short conversations held something a summary should keep{% if result.any %}: {% for key, label in short_fields if result.held[key] %}{{ label|lower }} in {{ result.held[key] }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}.</p>
 <p class="key">{% if result.any %}Some would be lost, so leave Shortest conversation summarised below {{ batch.rule.below }} messages for now.{% else %}None so far, so a minimum of {{ batch.rule.below }} messages loses nothing in these. Set it under Settings, Analysis.{% endif %}</p>
 {% elif result %}
-<h2>Your labels so far</h2>
-<p class="prose">On average, per conversation: {% for key, label in session_fields %}{{ label|lower }} {{ '%.1f'|format(result.means[key]) }}{{ ', ' if not loop.last }}{% endfor %}. You disagreed in {{ result.disagreements }} of {{ batch.done }}.</p>
+<h2>{{ "Claude's" if batch.claude else 'Your' }} labels so far</h2>
+<p class="prose">On average, per conversation: {% for key, label in session_fields %}{{ label|lower }} {{ '%.1f'|format(result.means[key]) }}{{ ', ' if not loop.last }}{% endfor %}. {% if batch.claude %}Claude found a disagreement in{% else %}You disagreed in{% endif %} {{ result.disagreements }} of {{ batch.done }}.</p>
 {% endif %}
+{% if result and batch.claude and batch.kind != 'pairs' and claude_models %}<p class="key" data-key="claude-labels">Labelled by Claude through the MCP server ({{ claude_models|join(', ') }}, as Claude reported it), from the conversation with stand-ins in place of every name. Models are scored against these as Claude's labels, not yours.</p>{% endif %}
 </section>
 {% endif %}
 
 <section class="wide" data-key="all">
 <h2>{{ 'Other checks' if batch else 'Checks' }}</h2>
-<p class="key">Two local models are compared side by side, and your labels for {{ sentiment_count }} messages and {{ session_count }} conversations are the measure the model is picked by; which version reads better only breaks a tie.</p>
+{% if any_claude or claude_on %}<p class="key">Two local models are compared side by side, and the labels for {{ session_count }} conversations are the measure the model is picked by; which version reads better only breaks a tie. Where you and Claude both label a conversation, your label is used.</p>
+{% else %}<p class="key">Two local models are compared side by side, and your labels for {{ sentiment_count }} messages and {{ session_count }} conversations are the measure the model is picked by; which version reads better only breaks a tie.</p>{% endif %}
 <table class="checks"><tr><th scope="col">Check</th><th scope="col">State</th><th scope="col"></th></tr>
-{% for b in batches %}{% if not batch or b.id != batch.id %}<tr><td><a href="/checks/{{ b.id }}">{{ b.title }}</a></td><td>{{ words(b) }}</td><td class="acts"><a class="button-link" href="/checks/{{ b.id }}">{{ 'See the result' if b.finished else 'Carry on' }}</a></td></tr>{% endif %}{% endfor %}
+{% for b in batches %}{% if not batch or b.id != batch.id %}<tr><td><a href="/checks/{{ b.id }}">{{ b.title }}</a></td><td>{{ words(b) }}</td><td class="acts"><a class="button-link" href="/checks/{{ b.id }}">{{ 'See the result' if b.finished else ('See progress' if b.claude else 'Carry on') }}</a></td></tr>{% endif %}{% endfor %}
 {% if 'sentiment' not in started %}<tr><td>Your labels: {{ sentiment_count }} of your messages</td><td class="muted">Not started. About 30 minutes, in as many sittings as you like.</td>
 <td class="acts"><form method="post" action="/checks/start/sentiment"><button>Start</button></form></td></tr>{% endif %}
 {% if 'session_labels' not in started %}<tr><td>Your labels: {{ session_count }} conversations</td><td class="muted">Not started. About an hour, in as many sittings as you like.</td>

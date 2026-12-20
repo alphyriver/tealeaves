@@ -328,8 +328,9 @@ def test_a_token_lists_and_calls_only_its_scope(archive, conn):
     res = _call("open_loops", {"person": "all"}, caller)
     assert not res.is_error
     rows = conn.execute("SELECT tool, status, detail FROM mcp_calls ORDER BY id").fetchall()
-    assert [r[1] for r in rows] == ["refused"] * 4 + ["ok"]
-    assert all(r[2] == "not in this token's scope" for r in rows[:4])
+    refused = len(tokens.TOOLS) - 1
+    assert [r[1] for r in rows] == ["refused"] * refused + ["ok"]
+    assert all(r[2] == "not in this token's scope" for r in rows[:refused])
     assert "delete_everything" not in {r[0] for r in rows}
 
 
@@ -394,7 +395,7 @@ def test_auth_rate_limits_each_token_on_its_own(conn):
     assert _asgi(mw, auth=f"bearer {b}") is None  # b has its own allowance; "bearer" in any case
     assert _asgi(mw, auth="Bearer server-secret") is None
     assert [c.id for c in inner.seen] == [a_id, a_id, _b_id, None]
-    assert inner.seen[-1].scope == tuple(tokens.TOOLS)  # the server token may use every tool
+    assert inner.seen[-1].scope == tuple(tokens.READ_TOOLS)  # the server token may use every read tool, no check tool
     assert tokens.CURRENT.get() is None  # reset after each request
     # calls older than a minute no longer count
     mw.calls[a_id] = type(mw.calls[a_id])([0.0, 1.0])
@@ -508,7 +509,7 @@ def test_rotate_revoke_and_scope_only_touch_live_tokens(conn):
     assert tokens.rotate(conn, tid) is None
     assert tokens.set_scope(conn, tid, ["list_people"]) is False
     assert tokens.lookup(conn, "") is None and tokens.lookup(conn, "no-prefix") is None
-    assert tokens.scope_label([]) == "Nothing" and tokens.scope_label(list(tokens.TOOLS)) == "All read tools"
+    assert tokens.scope_label([]) == "Nothing" and tokens.scope_label(list(tokens.READ_TOOLS)) == "All read tools"
     assert not tokens.server_token_matches("x", None) and tokens.server_token_matches("s3", "s3")
 
 

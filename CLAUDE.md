@@ -32,6 +32,9 @@ exports planned). The app is in `app/`, the design and research docs in `docs/`.
 ## Privacy
 - Real names from the owner's chats must never reach Claude or any outside LLM. Only the local model may see
   them, and only when the owner has allowed it. `docs/privacy.md` says what may leave the server and how.
+- Claude reaches tealeaves only through the tealeaves MCP server, whose responses all pass through
+  `Anonymiser.pseudonymise` and the outbound log. Never add a path around that. There is no Anthropic API key, and the
+  app's Claude API route stays off.
 - Tests and screenshots use synthetic data and the demo seed (`app/e2e/seed.py`), never real chats.
 - Issues and PRs describe structure and counts only, never message content.
 

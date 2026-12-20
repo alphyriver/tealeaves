@@ -6,7 +6,9 @@ enough (a slow password hash protects guessable secrets, which these are not). R
 keeps the old hash working for ROTATE_GRACE, so the app using it can be updated. Revoking stops it at once.
 
 Each token may call only the tools in its scope. Every token sees stand-ins (Person_017) and never names: there
-is no option to send real names to any outside app (#46, 2026-12-19).
+is no option to send real names to any outside app (#46, 2026-12-19). The check tools (#176) read conversation text
+with stand-ins and save Claude's labels, so they are in no preset but their own ("Label checks"), and the server
+token doesn't get them: you give them to a token on purpose.
 
 The token in secrets/mcp_token (TEALEAVES_MCP_TOKEN) still works, as "the server token", until it is removed.
 """
@@ -27,16 +29,23 @@ NAME_MAX = 40
 ARG_TEXT_MAX = 64   # an argument recorded with a call is cut to this many characters
 
 # Every tool the MCP server offers, in the order the page lists them, with what it gives in plain words.
-TOOLS = {
+READ_TOOLS = {
     "list_people": "List people (as stand-ins)",
     "person_profile": "A person's profile",
     "self_profile": "Your own profile",
     "get_metrics": "Metrics over time",
     "open_loops": "Open loops",
 }
+CHECK_TOOLS = {
+    "check_list": "Checks Claude labels",
+    "check_next": "Checks to label (conversation text with stand-ins)",
+    "check_submit": "Save Claude's labels",
+}
+TOOLS = {**READ_TOOLS, **CHECK_TOOLS}
 # Ready-made scopes offered when making a token. "custom" lets you tick tools one by one.
 PRESETS = {
-    "all": ("All read tools", tuple(TOOLS)),
+    "all": ("All read tools", tuple(READ_TOOLS)),
+    "checks": ("Label checks", tuple(CHECK_TOOLS)),
     "metrics": ("Metrics only", ("get_metrics",)),
 }
 EXPIRY_CHOICES = {"": "Never", "30": "After 30 days", "90": "After 90 days", "365": "After a year"}

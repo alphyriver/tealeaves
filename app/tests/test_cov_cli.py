@@ -261,14 +261,15 @@ def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkey
     monkeypatch.setattr(tealeaves.llm, "LLM", TwoModels)
     _run("model-bakeoff", "--model-a", "model-a", "--model-b", "model-b", "-n", "5")
     out = capsys.readouterr().out
-    assert "Model comparison ready on the Checks page (/checks/" in out and ": 2 pairs." in out
+    assert "Model comparison ready on the Checks page (/checks/" in out and ": 2 pairs, which Claude judges next." in out
     assert "model-b: " in out and "1 of 3 failed or not valid, no agreement figure" in out
     assert "No labelled conversations yet" in out
-    (batch,) = checks.batches(conn)
+    (batch,) = [b for b in checks.batches(conn) if b["purpose"] == "model"]  # Claude's label batches start too (#176)
     assert (batch["purpose"], batch["kind"], batch["total"], batch["title"]) == \
-        ("model", "pairs", 2, "Model comparison: 2 conversations")
+        ("model", "pairs", 2, "Model comparison: 2 conversations (Claude's labels)")
     assert batch["sides"]["a"]["label"] == "model-a" and batch["sides"]["b"]["failed"] == 1
-    rows = conn.execute("SELECT session_id, text_a, text_b, subject FROM check_items ORDER BY position").fetchall()
+    rows = conn.execute("SELECT session_id, text_a, text_b, subject FROM check_items WHERE batch_id = %s ORDER BY position",
+                        (batch["id"],)).fetchall()
     assert {r[0] for r in rows} < set(sids) and len(rows) == 2  # the one-message session is left out
     assert rows[0][1] == "they planned dinner Mood: warm. Topics: dinner." and rows[0][3].startswith("a conversation with Ana")
     assert len(seen) == 6 and "Test Owner" in seen[0][1][0]["content"]
@@ -292,7 +293,7 @@ def test_model_bakeoff_with_nothing_valid_says_so(conn, secrets, monkeypatch):
     monkeypatch.setattr(tealeaves.llm, "LLM", Broken)
     with pytest.raises(SystemExit, match="no conversation got a valid summary from both models"):
         _run("model-bakeoff", "-n", "2")
-    assert conn.execute("SELECT count(*) FROM check_batches").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM check_batches WHERE purpose = 'model'").fetchone()[0] == 0
 
 
 def test_python_dash_m_runs_main(tmp_path, monkeypatch, capsys):

@@ -1,0 +1,313 @@
+"""Claude labels the Checks batches (#176) through the tealeaves MCP server, so the model switch and the
+short-conversation threshold need no hand work. There is no Anthropic API key: Claude is the MCP client, on the
+owner's own account, and reaches tealeaves only through the MCP server's check tools (mcp_server/server.py).
+
+Three kinds of labelling, each for one kind of batch on the Checks page (#50), labelled the way you would by hand:
+- check_labels: the 50 conversations (follow-up questions and sharing on each side, and disagreement);
+- check_short: the 100 short conversations (#89: a plan, something personal, a disagreement);
+- check_pairs: the bake-off's blind pairs (#82), each served twice with the summaries swapped, because a model judge
+  tends to favour one position; two different picks count as About the same.
+
+What is served, and how:
+- Each task is built from a fixed list: the instructions, the conversation's transcript and, for a pair, the two
+  summaries. It never reads an item's subject line ("a conversation with <name>, <date>"), its person ids or any
+  display name.
+- The task goes through Anonymiser.pseudonymise (with the local model's sweep where anonymiser.llm_sweep is on), then
+  a last check that no display name of the people in it, or yours, is left; an item that fails it is left out.
+- The first task of each kind waits for your approval on the Privacy page (outbound.hold_for_mcp), and the tool's
+  whole answer passes through the MCP server's _respond: pseudonymised again and written to the outbound log.
+- Answers come back as numbers, yes or no, or a pick, checked against the kind's schema and stored in check_items like
+  yours, with labelled_by 'claude', the model as the client reported it, the prompt version and the MCP token.
+
+The tasks and answers are plain dictionaries, so a general MCP work queue (0.8.0) can serve and store them too.
+Routes: analysis.routes.check_labels, check_short and check_pairs are mcp or none (config.check_route).
+"""
+from __future__ import annotations
+
+import re
+
+import jsonschema
+from psycopg.types.json import Jsonb
+
+from . import checks
+from . import config as cfg
+from .analysis import budget as tb
+from .analysis import llm_jobs
+from .analysis.sessions import session_messages
+from .privacy import outbound
+
+JOB_FOR_KIND = {kind: job for job, kind in cfg.CHECK_JOB_TYPES.items()}
+KIND_WORDS = {"check_labels": "conversation labels", "check_short": "short conversation",
+              "check_pairs": "summary pair"}
+TRANSCRIPT_MESSAGES = 200  # most messages of a conversation read, start and end kept, as for a summary
+MAX_TASKS = 5
+MODEL_MAX = 80
+COUNT = {"type": "integer", "minimum": 0, "maximum": 99}
+SCHEMAS = {
+    "check_labels": {"type": "object", "required": [k for k, _ in checks.SESSION_FIELDS] + ["disagreement"],
+                     "properties": {**{k: COUNT for k, _ in checks.SESSION_FIELDS},
+                                    "disagreement": {"type": "boolean"}}},
+    "check_short": {"type": "object", "required": [k for k, _ in checks.SHORT_FIELDS],
+                    "properties": {k: {"type": "boolean"} for k, _ in checks.SHORT_FIELDS}},
+    "check_pairs": {"type": "object", "required": ["pick"],
+                    "properties": {"pick": {"type": "string", "enum": ["first", "second", "same"]}}},
+}
+CLAUDE_TAG = " (Claude's labels)"
+TASK_RE = re.compile(r"C(\d+)(?:\.([12]))?")
+
+
+class TaskError(ValueError):
+    """A task that can't be served or saved: unknown, already answered, or an answer that isn't one of the choices."""
+
+
+# ---------------------------------------------------------------- starting
+
+def on(c: cfg.Config) -> bool:
+    return any(cfg.check_route(c, job) == "mcp" for job in cfg.CHECK_JOB_TYPES)
+
+
+def start(conn, c: cfg.Config) -> dict:
+    """Make Claude's batches where its labelling is on: one for each kind of labels that has no batch yet, and take
+    the model comparisons nobody has judged yet. Safe to run again. Returns what it did, by kind of labelling."""
+    out: dict[str, str] = {}
+    for job, kind in cfg.CHECK_JOB_TYPES.items():
+        if cfg.check_route(c, job) != "mcp":
+            out[job] = "off"
+            continue
+        note = "nothing to do"
+        if kind == "pairs":
+            claimed = conn.execute(
+                """UPDATE check_batches b SET labeller = 'claude', title = b.title || %s
+                   WHERE b.kind = 'pairs' AND b.purpose = 'model' AND b.labeller = 'you' AND b.finished_at IS NULL
+                     AND NOT EXISTS (SELECT 1 FROM check_items i WHERE i.batch_id = b.id AND i.answered_at IS NOT NULL)
+                   RETURNING b.id""", (CLAUDE_TAG,)).fetchall()
+            if claimed:
+                note = f"{len(claimed)} model comparison(s) taken"
+        elif not conn.execute("SELECT 1 FROM check_batches WHERE kind = %s AND purpose = 'labels' LIMIT 1",
+                              (kind,)).fetchone():
+            make = checks.create_session_batch if kind == "session_labels" else checks.create_short_batch
+            try:
+                note = f"batch {make(conn, labeller='claude')} made"
+            except checks.CheckError as e:
+                note = f"not yet: {e}"
+        out[job] = note
+    return out
+
+
+def unfinished(conn) -> list[dict]:
+    """Claude batches still being labelled, for a command that should wait for them (model-bakeoff)."""
+    return [b for b in checks.batches(conn) if b["claude"] and not b["finished"]]
+
+
+def open_batches(conn, c: cfg.Config) -> list[dict]:
+    """Claude's unfinished batches whose labelling is on, oldest first, with what each kind is called."""
+    out = []
+    for b in sorted(unfinished(conn), key=lambda b: b["id"]):
+        job = JOB_FOR_KIND[b["kind"]]
+        if cfg.check_route(c, job) == "mcp":
+            out.append({**b, "job": job})
+    return out
+
+
+# ---------------------------------------------------------------- building a task
+
+def drop_unsendable(conn, bid: int) -> int:
+    """Unanswered items that may not or can't go out any more: someone excluded or forgotten since the batch was
+    made, a chat excluded, skipped or deleted, or no conversation to read. Removed, so the batch can finish."""
+    return conn.execute(
+        """DELETE FROM check_items i WHERE i.batch_id = %s AND i.answered_at IS NULL AND (
+               i.session_id IS NULL
+               OR EXISTS (SELECT 1 FROM persons p WHERE p.id = ANY(i.person_ids)
+                            AND (p.excluded OR p.forgotten_at IS NOT NULL))
+               OR EXISTS (SELECT 1 FROM sessions s JOIN chats ch ON ch.id = s.chat_id WHERE s.id = i.session_id
+                            AND (ch.excluded OR ch.skipped_reason IS NOT NULL OR ch.deleted_at IS NOT NULL)))""",
+        (bid,)).rowcount
+
+
+def _names(conn, person_ids: list[int], me: int) -> list[str]:
+    """Display names that must not be in a task: the people in it and you. The importer's "Unknown 123"
+    placeholder is no name."""
+    rows = conn.execute("SELECT display_name FROM persons WHERE id = ANY(%s)", (list(person_ids) + [me],)).fetchall()
+    return [n.strip() for (n,) in rows
+            if n and n.strip() and not re.fullmatch(r"unknown(?:\s+\S+)?", n.strip(), re.IGNORECASE)]
+
+
+def name_left(text: str, names: list[str]) -> bool:
+    """Whether any of names is still in text, matched as the anonymiser matches a known name."""
+    for name in names:
+        if re.search(r"[\u3400-\u9fff]", name):
+            pat = re.compile(re.escape(name))
+        else:
+            pat = re.compile(r"(?<![\w@])" + re.escape(name) + r"(?!\w)", re.IGNORECASE)
+        if pat.search(text):
+            return True
+    return False
+
+
+def _transcript(ctx, job: str, fixed: str, sid: int) -> str:
+    """The conversation, start and end kept when it is long, packed so the task (with `fixed`: the instructions and
+    any summaries) fits a Claude window."""
+    rows = session_messages(ctx.conn, sid, TRANSCRIPT_MESSAGES)
+    started = rows[0][1] if rows else None
+    bud = tb.Budget(None, "claude", job, fixed)
+    _kept, text = tb.keep_ends(rows, lambda rs: llm_jobs.transcript(ctx, rs, started), bud)
+    return tb.shorten(text, bud)
+
+
+def _raw_task(ctx, job: str, item: tuple, look: int | None) -> dict:
+    """One task from the fixed list: never the subject line, the person ids or a name."""
+    iid, sid, _person_ids, text_a, text_b, a_first = item
+    _version, template = llm_jobs.load_prompt(job)
+    instructions = llm_jobs.fill(template, owner=ctx.me_name)
+    task = {"task": f"C{iid}" + (f".{look}" if look else ""), "kind": KIND_WORDS[job],
+            "instructions": instructions, "answer_schema": SCHEMAS[job]}
+    if job == "check_pairs":
+        shown = (text_a, text_b) if a_first else (text_b, text_a)
+        first, second = shown if look == 1 else shown[::-1]
+        task["conversation"] = _transcript(ctx, job, "\n\n".join((instructions, first, second)), sid)
+        task["summary_1"], task["summary_2"] = first, second
+    else:
+        task["conversation"] = _transcript(ctx, job, instructions, sid)
+    return task
+
+
+def _open_items(conn, bid: int, job: str) -> list[tuple[tuple, int | None]]:
+    """(item, look) still to serve, in order: one per item, or for a pair each look not yet answered."""
+    rows = conn.execute(
+        """SELECT id, session_id, person_ids, text_a, text_b, a_first, answer FROM check_items
+           WHERE batch_id = %s AND answered_at IS NULL ORDER BY position""", (bid,)).fetchall()
+    out = []
+    for row in rows:
+        item, answer = row[:6], row[6] or {}
+        if job == "check_pairs":
+            looks = answer.get("looks") or {}
+            out += [(item, look) for look in (1, 2) if str(look) not in looks]
+        else:
+            out.append((item, None))
+    return out
+
+
+def next_tasks(ctx, batch_id: int | None = None, limit: int = 3) -> dict:
+    """Up to `limit` tasks from Claude's open batches (or one batch), each pseudonymised and checked for names. Stops
+    at a task whose kind waits for your approval. ctx is an llm_jobs.Ctx; its anonymiser does the stand-ins."""
+    limit = max(1, min(int(limit), MAX_TASKS))
+    tasks: list[dict] = []
+    notes: list[str] = []
+    for batch in open_batches(ctx.conn, ctx.c):
+        if batch_id is not None and batch["id"] != batch_id:
+            continue
+        job = batch["job"]
+        bid = batch["id"]
+        drop_unsendable(ctx.conn, bid)
+        if not ctx.conn.execute("SELECT 1 FROM check_items WHERE batch_id = %s LIMIT 1", (bid,)).fetchone():
+            ctx.conn.execute("DELETE FROM check_batches WHERE id = %s", (bid,))
+            continue
+        checks.finish_if_done(ctx.conn, bid)
+        for item, look in _open_items(ctx.conn, bid, job):
+            if len(tasks) >= limit:
+                return {"tasks": tasks, "notes": notes}
+            # conversation text: swept by the local model where anonymiser.llm_sweep is on, as anything sent to Claude
+            clean = ctx.anon.pseudonymise(_raw_task(ctx, job, item, look), purpose="mcp:check_next",
+                                          sweep=bool(ctx.c.get("anonymiser.llm_sweep")))
+            if name_left(clean.json(), _names(ctx.conn, item[2], ctx.me)):
+                _leave_out(ctx.conn, bid, item[0], "name_left")
+                notes.append("A task was left out: a name was still in it after the stand-ins.")
+                continue
+            held = outbound.hold_for_mcp(ctx.conn, ctx.c, job, clean)
+            if held == "rejected":
+                _leave_out(ctx.conn, bid, item[0], "declined")
+                continue
+            if held == "held":
+                notes.append(f"The next {KIND_WORDS[job]} task waits for approval in tealeaves. Ask again once it "
+                             "is approved.")
+                return {"tasks": tasks, "notes": notes}
+            tasks.append(clean.payload)
+    if not tasks and not notes:
+        notes.append("Nothing to label right now.")
+    return {"tasks": tasks, "notes": notes}
+
+
+def _leave_out(conn, bid: int, iid: int, why: str) -> None:
+    """Remove an item that must not go, and count it on its batch (rule.left_out), so the batch can finish."""
+    conn.execute("DELETE FROM check_items WHERE id = %s AND batch_id = %s", (iid, bid))
+    conn.execute(
+        """UPDATE check_batches SET rule = jsonb_set(rule, %s, to_jsonb(coalesce((rule #>> %s)::int, 0) + 1))
+           WHERE id = %s""", ([f"left_out_{why}"], [f"left_out_{why}"], bid))
+    checks.finish_if_done(conn, bid)
+
+
+# ---------------------------------------------------------------- saving an answer
+
+def submit(conn, c: cfg.Config, task: str, answer: dict, model: str, token_id: int | None) -> dict:
+    """Save Claude's answer to one task. Returns what was saved and how many tasks its batch has left."""
+    m = TASK_RE.fullmatch(str(task or "").strip())
+    if not m:
+        raise TaskError("unknown task: use the task value from check_next")
+    iid, look = int(m.group(1)), int(m.group(2)) if m.group(2) else None
+    row = conn.execute(
+        """SELECT b.id, b.kind, b.labeller, i.answered_at, i.a_first, i.answer FROM check_items i
+           JOIN check_batches b ON b.id = i.batch_id WHERE i.id = %s""", (iid,)).fetchone()
+    if row is None or row[2] != "claude":
+        raise TaskError("unknown task: use the task value from check_next")
+    bid, kind, _labeller, answered, a_first, stored = row
+    job = JOB_FOR_KIND[kind]
+    if cfg.check_route(c, job) != "mcp":
+        raise TaskError("Claude's labelling of this kind is off in tealeaves")
+    if answered is not None:
+        raise TaskError("this task is already answered")
+    if (job == "check_pairs") != (look is not None):
+        raise TaskError("unknown task: use the task value from check_next")
+    if drop_unsendable(conn, bid):
+        if not conn.execute("SELECT 1 FROM check_items WHERE id = %s", (iid,)).fetchone():
+            raise TaskError("this task is no longer available")
+    try:
+        jsonschema.validate(answer, SCHEMAS[job])
+    except jsonschema.ValidationError as e:
+        raise TaskError(f"the answer doesn't match answer_schema: {e.message}") from None
+    version = llm_jobs.load_prompt(job)[0]
+    model = " ".join(str(model or "").split())[:MODEL_MAX] or "not given"
+    if job == "check_pairs":
+        looks = dict((stored or {}).get("looks") or {})
+        if str(look) in looks:
+            raise TaskError("this task is already answered")
+        looks[str(look)] = checks.pick_for(answer["pick"], a_first if look == 1 else not a_first)
+        if len(looks) < 2:
+            conn.execute("UPDATE check_items SET answer = %s WHERE id = %s", (Jsonb({"looks": looks}), iid))
+            return {"saved": task, "left": _left(conn, bid)}
+        value = {"pick": looks["1"] if looks["1"] == looks["2"] else "same", "orders": [looks["1"], looks["2"]]}
+    elif job == "check_short":
+        value = {k: bool(answer[k]) for k, _ in checks.SHORT_FIELDS}
+    else:
+        value = {k: int(answer[k]) for k, _ in checks.SESSION_FIELDS}
+        value["disagreement"] = bool(answer["disagreement"])
+    checks.record_claude(conn, bid, iid, value, model, version, token_id)
+    return {"saved": task, "left": _left(conn, bid)}
+
+
+def _left(conn, bid: int) -> int:
+    row = conn.execute(
+        """SELECT b.kind, count(i.id) FROM check_batches b LEFT JOIN check_items i
+             ON i.batch_id = b.id AND i.answered_at IS NULL WHERE b.id = %s GROUP BY b.kind""", (bid,)).fetchone()
+    return row[1] if row else 0
+
+
+# ---------------------------------------------------------------- for the page and check_list
+
+def listing(conn, c: cfg.Config) -> list[dict]:
+    """Claude's open batches as check_list shows them: no subject lines, no names."""
+    return [{"batch": b["id"], "kind": KIND_WORDS[b["job"]], "title": b["title"], "labelled": b["done"],
+             "to_label": b["total"] - b["done"]} for b in open_batches(conn, c)]
+
+
+def state(conn, c: cfg.Config, batch: dict) -> str | None:
+    """Where an unfinished Claude batch stands: off, held (a task waits for your approval) or waiting (for Claude
+    to ask for tasks). None for any other batch."""
+    if not batch.get("claude") or batch["finished"]:
+        return None
+    job = JOB_FOR_KIND[batch["kind"]]
+    if cfg.check_route(c, job) != "mcp":
+        return "off"
+    if conn.execute("""SELECT 1 FROM outbound_pending WHERE job_id IS NULL AND job_type = %s AND status = 'pending'
+                       LIMIT 1""", (job,)).fetchone():
+        return "held"
+    return "waiting"

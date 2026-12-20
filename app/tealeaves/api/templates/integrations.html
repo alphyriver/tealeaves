@@ -13,6 +13,9 @@ else that has left this server.</p>
 <a class="button-link" href="/integrations">Reload to check again</a></div>{% endif %}
 <p class="key">Through the MCP server on your network. Claude Code can list people, read profiles, open loops and
 metrics, always as stand-ins such as Person_001. Real names never leave this server, whatever the token.</p>
+<p class="key" id="label-checks">A token that can label checks also lets Claude read the conversations on the Checks page,
+with stand-ins in place of every name, and save its labels there. You approve the first conversation of each kind
+before it goes. No other preset includes these tools.</p>
 
 <label class="field" for="mcp-address">Server address</label>
 <div class="copyrow"><input id="mcp-address" type="text" readonly value="{{ address }}"><button type="button" data-copy="mcp-address">Copy</button></div>
@@ -73,7 +76,7 @@ metrics, always as stand-ins such as Person_001. Real names never leave this ser
 {% for key, label in expiry.items() %}<option value="{{ key }}"{% if (form.expires or '') == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
 <button class="primary">New token</button>
 <details class="scope pick"><summary>Pick tools one by one</summary>
-{% for name, label in tools.items() %}<label><input type="checkbox" name="tool" value="{{ name }}" checked> {{ label }}</label>{% endfor %}
+{% for name, label in tools.items() %}<label><input type="checkbox" name="tool" value="{{ name }}"{% if name not in check_tools %} checked{% endif %}> {{ label }}</label>{% endfor %}
 <p class="muted">Used when "Can use" is set to the tools ticked below.</p></details>
 </form>
 <p class="muted">Rotating makes a new value and stops the old one after 10 minutes. Revoking stops it at once.

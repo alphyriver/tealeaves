@@ -176,8 +176,9 @@ def seed(today: date | None = None) -> dict:
                         VALUES ('demo-new-1', 'direct', 'Hana Sato', now(), now() - interval '1 hour')""")
         cfg.set_ui_setting(conn, "import.platforms.telegram.selection", "only")
 
-        laptop, _ = tokens.create(conn, "laptop", list(tokens.TOOLS))
+        laptop, _ = tokens.create(conn, "laptop", list(tokens.READ_TOOLS))
         tokens.create(conn, "phone", ["list_people", "person_profile"], days=90)
+        tokens.create(conn, "labelling", list(tokens.CHECK_TOOLS))  # Claude labels the Checks batches (#176)
         conn.execute("UPDATE mcp_tokens SET last_used_at = now() - interval '2 hours' WHERE id = %s", (laptop,))
         for tool, status in (("list_people", "ok"), ("person_profile", "ok"), ("open_loops", "refused")):
             conn.execute("""INSERT INTO mcp_calls (at, token_id, tool, args, status, size_bytes)
@@ -235,13 +236,23 @@ def seed(today: date | None = None) -> dict:
         for form in ({"plan": "no"}, {"personal": "yes"}):
             checks.answer(conn, short, checks.next_item(conn, short)["id"], form)
 
+        # Claude's labels (#176): a conversations batch Claude is labelling through the MCP server, three of five done,
+        # each answer marked with the model Claude reported and the prompt
+        claude = checks.create_session_batch(conn, n=5, seed=2, labeller="claude")
+        for mine, theirs, me_share, them_share, disagree in ((2, 1, 1, 2, False), (0, 2, 0, 1, False), (3, 1, 2, 1, True)):
+            checks.record_claude(conn, claude, checks.next_item(conn, claude)["id"], {
+                "follow_up_questions_me": mine, "follow_up_questions_them": theirs, "self_disclosure_me": me_share,
+                "self_disclosure_them": them_share, "disagreement": disagree},
+                "claude-opus-5-5", "check_labels.v1", None)
+
         from tealeaves import regression  # the second count checked against the pinned first, as a speed-up would be
         regression.save(conn, regression.check(conn, "1", "2"))
         conn.commit()
         return {"people": {n: p for n, (p, _) in people.items()},
                 "chat": people["Mei Ling Tan"][1],
                 "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
-                "checks": {"sentiment": sent, "sessions": sess, "events": events, "model": model, "short": short}}
+                "checks": {"sentiment": sent, "sessions": sess, "events": events, "model": model, "short": short,
+                           "claude": claude}}
 
 
 if __name__ == "__main__":

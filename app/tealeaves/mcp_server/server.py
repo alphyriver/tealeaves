@@ -1,8 +1,12 @@
-"""Read-only MCP server for Claude (streamable HTTP, bearer token, LAN or Tailscale only).
+"""MCP server for Claude (streamable HTTP, bearer token, LAN or Tailscale only).
 
 Claude sees pseudonyms (Person_017) and Self, never names. Every response passes pseudonymise() and is
-written to outbound_log. Excluded people return nothing and are never listed. No tool writes anything
-except the outbound log and the call record. The POC tools never return message text.
+written to outbound_log. Excluded people return nothing and are never listed. The read tools write nothing
+except the outbound log and the call record, and never return message text.
+
+The check tools (#176, check_jobs) are the exception, in their own scope: check_next serves the conversations of
+Claude's Checks batches with stand-ins in place of every name (never a subject line), the first of each kind held
+for your approval, and check_submit saves Claude's labels on those items and nowhere else.
 
 Each app has its own token, made on the Integrations page (tokens.py): a token lists and calls only the tools
 in its scope, and every call is recorded in mcp_calls with the token that made it, refused and failed calls too.
@@ -27,17 +31,21 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
+from .. import check_jobs
 from .. import config as cfg
 from .. import db
+from ..analysis import llm_jobs
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
 from . import tokens
 
 log = logging.getLogger(__name__)
 
-INSTRUCTIONS = """Read-only access to the owner's personal chat analysis. People appear as stable tokens such as
-Person_017; the owner is Self. Tokens are stable across conversations. Ratings are model guesses from text with
-evidence and confidence, not measurements; compare a person with their own past rather than with others."""
+INSTRUCTIONS = """Access to the owner's personal chat analysis. People appear as stable tokens such as Person_017;
+the owner is Self. Tokens are stable across conversations. Ratings are model guesses from text with evidence and
+confidence, not measurements; compare a person with their own past rather than with others. With the check tools,
+label the owner's Checks batches: check_list, then check_next for tasks and check_submit for each answer, following
+each task's instructions and answer_schema, until check_next has nothing left."""
 
 # What the tool running now has sent back: {"outbound_id": ..., "size": ...}, filled in by _respond.
 _CALL: contextvars.ContextVar[dict | None] = contextvars.ContextVar("tealeaves_mcp_call", default=None)
@@ -467,6 +475,54 @@ def open_loops(person: str = "all", owner: str = "any", status: str = "open") ->
     return _respond("open_loops", {"loops": loops})
 
 
+def _check_llm(c, conn):
+    """The local model for the anonymiser's sweep over conversation text, as for anything sent to Claude."""
+    if not c.get("anonymiser.llm_sweep"):
+        return None
+    from ..llm import LLM
+    return LLM(c, conn)
+
+
+@server.tool(description="Claude's open batches on the Checks page, as stand-ins and counts: what each labels and "
+                         "how many tasks it has left. Take tasks with check_next and answer each with check_submit.")
+def check_list() -> dict:
+    with db.tx() as conn:
+        batches = check_jobs.listing(conn, cfg.Config.load(conn))
+    return _respond("check_list", {"batches": batches})
+
+
+@server.tool(description="Up to limit (1 to 5) tasks to label from Claude's open Checks batches; batch (from "
+                         "check_list) keeps to one. Each task has instructions, answer_schema and the conversation "
+                         "with stand-ins; a pair task also has summary_1 and summary_2. Answer each with "
+                         "check_submit. notes say when a kind waits for approval in tealeaves.")
+def check_next(batch: int | None = None, limit: int = 3) -> dict:
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        llm = _check_llm(c, conn)
+        try:
+            out = check_jobs.next_tasks(llm_jobs.Ctx(conn, c, llm, job_id=None), batch, limit)
+        except llm_jobs.NoOwner:
+            out = {"tasks": [], "notes": ["Nothing to label yet."]}
+        finally:
+            if llm is not None:
+                llm.http.close()
+    return _respond("check_next", out)
+
+
+@server.tool(description="Save the answer to one task from check_next. task: its task value. answer: JSON that "
+                         "matches its answer_schema. model: the model you are, e.g. claude-opus-5-5. Returns how many "
+                         "tasks its batch has left.")
+def check_submit(task: str, answer: dict, model: str = "") -> dict:
+    caller = tokens.CURRENT.get()
+    with db.tx() as conn:
+        try:
+            out = check_jobs.submit(conn, cfg.Config.load(conn), task, answer, model,
+                                    caller.id if caller else None)
+        except check_jobs.TaskError as e:
+            out = {"error": str(e)}
+    return _respond("check_submit", out)
+
+
 class TokenAuth:
     """ASGI middleware: a bearer token made on the Integrations page, or the server token from secrets.
     Each token has its own rate limit. The caller is known to the tools for the length of the request."""
@@ -479,7 +535,7 @@ class TokenAuth:
 
     def _who(self, value: str) -> tokens.Caller | None:
         if tokens.server_token_matches(value, self.server_token):
-            return tokens.Caller(None, tokens.SERVER_TOKEN, tuple(tokens.TOOLS))
+            return tokens.Caller(None, tokens.SERVER_TOKEN, tuple(tokens.READ_TOOLS))  # check tools: page tokens only
         if not value.startswith(tokens.PREFIX):
             return None
         with db.tx() as conn:

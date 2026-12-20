@@ -149,6 +149,20 @@ def claude_enabled(c: "Config") -> bool:
     return bool(on)
 
 
+# Claude labels the Checks batches (#176) through the tealeaves MCP server, with Claude as the MCP client: kind of
+# labelling -> the batch kind it labels. Each is mcp or none (a model can't be checked against its own labels, so
+# there is no local choice), set in config.yaml only. There is no Anthropic API key: the Claude API route stays off.
+CHECK_JOB_TYPES = {"check_labels": "session_labels", "check_short": "short_sessions", "check_pairs": "pairs"}
+
+
+def check_route(c: "Config", job_type: str) -> str:
+    """mcp or none for a kind of Checks labelling. Unset means mcp while the MCP server is on (mcp.enabled)."""
+    wanted = c.get(f"analysis.routes.{job_type}")
+    if wanted not in (None, "", "mcp"):
+        return "none"
+    return "mcp" if c.get("mcp.enabled", True) else "none"
+
+
 def route(c: "Config", job_type: str) -> str:
     """Where a job runs: claude only when its route says so and sending to Claude is on."""
     wanted = c.get(f"analysis.routes.{job_type}") or "local"

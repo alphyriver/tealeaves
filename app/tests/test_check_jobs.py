@@ -1,0 +1,603 @@
+"""Claude labels the Checks batches through the MCP server (#176): the routes, starting batches, the check tools
+(check_list, check_next, check_submit) end to end, the approval of the first task of each kind, the last check that
+no name is left, the swapped second look at each pair, items left out, the token scopes, the pages, the worker's
+wiring and the bake-off's notes.
+
+The privacy test seeds a person with a distinctive name and a nickname, written into the messages and into each
+item's subject line, and checks that none of it is in any task, the approval preview or the outbound log.
+
+The database tests need DATABASE_URL (see conftest.py) and are skipped without it.
+"""
+import json
+import os
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+pytest.importorskip("psycopg")
+
+needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+T0 = datetime(2026, 11, 1, 10, tzinfo=timezone.utc)
+NAME, NICK = "Wilhelmina Quaresma-Okonkwo", "Minnow"
+SECRETS = ("Wilhelmina", "Quaresma", "Okonkwo", NICK, "Test Owner", "a conversation with")
+BASE_YAML = "anonymiser:\n  presidio: false\n  llm_sweep: false\n"
+
+
+def _cfg(**over):
+    from tealeaves import config as cfg
+    base = {"analysis": {"routes": {}}, "anonymiser": {"presidio": False, "llm_sweep": False}}
+    for k, v in over.items():
+        cur = base
+        parts = k.split("__")
+        for p in parts[:-1]:
+            cur = cur.setdefault(p, {})
+        cur[parts[-1]] = v
+    return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, base))
+
+
+@pytest.fixture()
+def keys(tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
+    (tmp_path / "config.yaml").write_text(BASE_YAML + "analysis:\n  claude:\n    require_preview: never\n")
+    return tmp_path
+
+
+def _archive(conn, long=3, short=3):
+    """You and one person with a distinctive name and nickname, in a direct chat: `long` conversations of seven
+    messages that say the name and the nickname, and `short` two-message ones with nothing that keeps a summary."""
+    from tealeaves import config as cfg
+    from tealeaves.importers.common import word_count
+    me = conn.execute("INSERT INTO persons (display_name, tracked) VALUES ('Test Owner', true) RETURNING id"
+                      ).fetchone()[0]
+    cfg.set_state(conn, "me_person_id", me)
+    pid = conn.execute("INSERT INTO persons (display_name, nicknames, tracked) VALUES (%s, %s, true) RETURNING id",
+                       (NAME, [NICK])).fetchone()[0]
+    chat = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, counterpart_person_id)
+                           VALUES ('telegram', 'w', 'direct', %s) RETURNING id""", (pid,)).fetchone()[0]
+    n, sessions, shorts = 0, [], []
+
+    def session(start, bodies):
+        nonlocal n
+        ids = []
+        for k, body in enumerate(bodies):
+            n += 1
+            ids.append(conn.execute(
+                """INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, body,
+                                         word_count) VALUES (%s, %s, %s, %s, %s, %s, %s) RETURNING id""",
+                (chat, str(n), me if k % 2 == 0 else pid, k % 2 == 0, start + timedelta(minutes=k), body,
+                 word_count(body))).fetchone()[0])
+        return conn.execute(
+            """INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id, message_count,
+                                     gap_hours, content_hash) VALUES (%s, %s, %s, %s, %s, %s, 1, 'h') RETURNING id""",
+            (chat, start, start + timedelta(minutes=len(ids)), ids[0], ids[-1], len(ids))).fetchone()[0]
+
+    talk = [f"hi {NICK}, how was the trip", f"great, {NAME.split()[0]} here says hello", "did you see the hills",
+            "yes! Quaresma-Okonkwo family came along", "that sounds lovely", "it was, thanks Test Owner",
+            "see you soon"]
+    for s in range(long):
+        sessions.append(session(T0 + timedelta(days=s), talk))
+    for s in range(short):
+        shorts.append(session(T0 + timedelta(days=30 + s), [f"nice one {NICK}", "thank you"]))
+    conn.commit()
+    return {"me": me, "pid": pid, "chat": chat, "sessions": sessions, "shorts": shorts}
+
+
+def _model_pairs(conn, arch, n=2):
+    from tealeaves import checks
+    bid = checks.create_pairs(
+        conn, "model", "Model comparison: 2 conversations", "Which summary reads truer to the conversation?",
+        {"a": {"label": "local-reader"}, "b": {"label": "local-reader-alt"}},
+        [{"subject": f"a conversation with {NAME}, {k + 1} Nov 2026", "person_ids": [arch["pid"]],
+          "session_id": arch["sessions"][k], "text_a": f"GOOD summary {k} of {NICK}",
+          "text_b": f"weak summary {k} of {NAME}"} for k in range(n)], seed=4)
+    conn.commit()
+    return bid
+
+
+def _claude(task: dict, pick=None) -> dict:
+    """What a stand-in Claude answers for one task."""
+    if task["kind"] == "conversation labels":
+        return {"follow_up_questions_me": 2, "follow_up_questions_them": 1, "self_disclosure_me": 0,
+                "self_disclosure_them": 3, "disagreement": True}
+    if task["kind"] == "short conversation":
+        return {"plan": True, "personal": False, "disagreement": False}
+    if pick:
+        return {"pick": pick(task)}
+    return {"pick": "first" if "GOOD" in task["summary_1"] else "second"}
+
+
+def _caller(conn, scope=("check_list", "check_next", "check_submit")):
+    from tealeaves.mcp_server import tokens
+    name = f"app {conn.execute('SELECT count(*) FROM mcp_tokens').fetchone()[0] + 1}"
+    tid, _value = tokens.create(conn, name, list(scope))
+    conn.commit()
+    return tokens.Caller(tid, name, tuple(scope))
+
+
+def _as(caller, fn, *args, **kw):
+    from tealeaves.mcp_server import tokens
+    mark = tokens.CURRENT.set(caller)
+    try:
+        return fn(*args, **kw)
+    finally:
+        tokens.CURRENT.reset(mark)
+
+
+def _label_all(caller, pick=None, limit=5):
+    """Run the stand-in Claude as an MCP client: take tasks and answer them until nothing is left."""
+    from tealeaves.mcp_server import server
+    seen = []
+    for _ in range(50):
+        out = _as(caller, server.check_next, limit=limit)
+        seen.append(out)
+        if not out["tasks"]:
+            return seen
+        for task in out["tasks"]:
+            res = _as(caller, server.check_submit, task["task"], _claude(task, pick), model="claude-opus-5-5")
+            assert "error" not in res, res
+    raise AssertionError("labelling never ended")
+
+
+# ---------------------------------------------------------------- routes
+
+def test_check_route_is_mcp_while_the_mcp_server_is_on():
+    from tealeaves import check_jobs
+    from tealeaves import config as cfg
+    assert cfg.check_route(_cfg(), "check_labels") == "mcp"
+    assert cfg.check_route(_cfg(analysis__routes={"check_labels": "mcp"}), "check_labels") == "mcp"
+    assert cfg.check_route(_cfg(mcp={"enabled": False}), "check_labels") == "none"
+    assert cfg.check_route(_cfg(analysis__routes={"check_short": "none"}), "check_short") == "none"
+    assert cfg.check_route(_cfg(analysis__routes={"check_pairs": "claude"}), "check_pairs") == "none"
+    assert not set(cfg.CHECK_JOB_TYPES) & set(cfg.JOB_TYPES_WITH_ROUTE)  # not offered on the Settings page
+    assert check_jobs.on(_cfg()) and not check_jobs.on(_cfg(mcp={"enabled": False}))
+
+
+def test_name_left_matches_as_the_anonymiser_does():
+    from tealeaves.check_jobs import name_left
+    assert name_left("hello wilhelmina quaresma-okonkwo", [NAME])
+    assert not name_left("hello Person_004", [NAME])
+    assert not name_left("@Ana and Anabelle", ["Ana"]) and name_left("Ana said", ["Ana"])
+    assert name_left("我和美玲去吃饭", ["美玲"])
+
+
+def test_check_tools_have_a_scope_of_their_own():
+    from tealeaves.mcp_server import tokens
+    assert set(tokens.CHECK_TOOLS) == {"check_list", "check_next", "check_submit"}
+    assert not set(tokens.CHECK_TOOLS) & set(tokens.PRESETS["all"][1])
+    assert tokens.PRESETS["checks"] == ("Label checks", tuple(tokens.CHECK_TOOLS))
+    assert tokens.scope_label(list(tokens.CHECK_TOOLS)) == "Label checks"
+
+
+# ---------------------------------------------------------------- starting
+
+@needs_db
+def test_start_makes_a_claude_batch_for_each_kind_with_none(conn):
+    from tealeaves import check_jobs, checks
+    arch = _archive(conn)
+    judged = _model_pairs(conn, arch)
+    checks.answer(conn, judged, checks.next_item(conn, judged)["id"], {"pick": "first"})
+    fresh = _model_pairs(conn, arch)
+    out = check_jobs.start(conn, _cfg())
+    batches = {b["kind"]: b for b in checks.batches(conn) if b["claude"]}
+    assert batches["session_labels"]["title"] == "Claude's labels: 3 conversations"
+    assert batches["short_sessions"]["title"] == "Claude's labels: 3 short conversations"
+    assert batches["pairs"]["id"] == fresh and batches["pairs"]["title"].endswith(" (Claude's labels)")
+    assert checks.get_batch(conn, judged)["labeller"] == "you"  # you had started judging it
+    assert out["check_pairs"] == "1 model comparison(s) taken" and out["check_labels"].startswith("batch ")
+    assert check_jobs.start(conn, _cfg()) == {"check_labels": "nothing to do", "check_short": "nothing to do",
+                                              "check_pairs": "nothing to do"}
+    assert len(checks.batches(conn)) == 4
+    assert check_jobs.start(conn, _cfg(mcp={"enabled": False})) == {
+        "check_labels": "off", "check_short": "off", "check_pairs": "off"}
+    assert {b["id"] for b in check_jobs.unfinished(conn)} == {b["id"] for b in batches.values()}
+
+
+@needs_db
+def test_start_leaves_a_kind_you_label_and_says_when_nothing_can_be_labelled_yet(conn):
+    from tealeaves import check_jobs, checks
+    from tealeaves import config as cfg
+    me = conn.execute("INSERT INTO persons (display_name) VALUES ('Test Owner') RETURNING id").fetchone()[0]
+    cfg.set_state(conn, "me_person_id", me)
+    out = check_jobs.start(conn, _cfg())
+    assert out["check_labels"].startswith("not yet: no conversation of six messages")
+    assert out["check_short"].startswith("not yet:") and out["check_pairs"] == "nothing to do"
+    conn.rollback()
+    _archive(conn, short=0)
+    checks.create_session_batch(conn)  # yours
+    out = check_jobs.start(conn, _cfg(analysis__routes={"check_short": "none"}))
+    assert out["check_labels"] == "nothing to do" and out["check_short"] == "off"
+    assert not [b for b in checks.batches(conn) if b["claude"]]
+
+
+# ---------------------------------------------------------------- the tools, end to end
+
+@needs_db
+def test_claude_labels_every_kind_over_mcp_and_no_real_name_is_ever_served(conn, keys):
+    from tealeaves import check_jobs, checks
+    from tealeaves.mcp_server import server
+    arch = _archive(conn)
+    pairs = _model_pairs(conn, arch)
+    check_jobs.start(conn, _cfg())
+    conn.commit()
+    caller = _caller(conn)
+    listed = _as(caller, server.check_list)["batches"]
+    assert [(b["kind"], b["to_label"]) for b in listed] == [
+        ("summary pair", 2), ("conversation labels", 3), ("short conversation", 3)]
+    seen = _label_all(caller)
+    tasks = [t for out in seen for t in out["tasks"]]
+    assert len(tasks) == 2 * 2 + 3 + 3  # two looks at each pair
+    assert seen[-1]["notes"] == ["Nothing to label right now."]
+    first = tasks[0]
+    assert set(first) == {"task", "kind", "instructions", "answer_schema", "conversation", "summary_1", "summary_2"}
+    assert first["task"].endswith(".1") and tasks[1]["task"].endswith(".2")
+    assert (first["summary_1"], first["summary_2"]) == (tasks[1]["summary_2"], tasks[1]["summary_1"])  # swapped
+    assert "check_submit" in first["instructions"] and "Self" in first["instructions"]
+    text = json.dumps(seen, ensure_ascii=False).lower()
+    for secret in SECRETS:
+        assert secret.lower() not in text
+    assert "person_" in text
+    logged = conn.execute("SELECT purpose, what FROM outbound_log").fetchall()
+    assert {p for p, _w in logged} >= {"mcp:check_list", "mcp:check_next", "mcp:check_submit"}
+    assert not any(s.lower() in w.lower() for _p, w in logged for s in SECRETS)
+    for bid in [b["batch"] for b in listed]:
+        assert checks.get_batch(conn, bid)["finished"]
+    rows = conn.execute(
+        """SELECT b.kind, i.answer, i.labelled_by, i.label_model, i.prompt_version, i.label_token_id, i.subject
+           FROM check_items i JOIN check_batches b ON b.id = i.batch_id ORDER BY b.id, i.position""").fetchall()
+    assert {(r[2], r[3], r[5]) for r in rows} == {("claude", "claude-opus-5-5", caller.id)}
+    by_kind = {}
+    for kind, answer, *_rest in rows:
+        by_kind.setdefault(kind, []).append(answer)
+    assert by_kind["session_labels"][0] == {"follow_up_questions_me": 2, "follow_up_questions_them": 1,
+                                           "self_disclosure_me": 0, "self_disclosure_them": 3, "disagreement": True}
+    assert by_kind["short_sessions"][0] == {"plan": True, "personal": False, "disagreement": False}
+    assert all(a == {"pick": "a", "orders": ["a", "a"]} for a in by_kind["pairs"])  # GOOD is side a, both looks
+    assert {r[4] for r in rows} == {"check_labels.v1", "check_short.v1", "check_pairs.v1"}
+    assert all(NAME in r[6] for r in rows)  # the subject line names the person, for the page only
+    assert checks.pair_result(conn, checks.get_batch(conn, pairs))["a"] == 2
+
+
+@needs_db
+def test_two_different_picks_on_a_pair_count_as_about_the_same(conn, keys):
+    from tealeaves import check_jobs, checks
+    arch = _archive(conn)
+    bid = _model_pairs(conn, arch, n=3)
+    check_jobs.start(conn, _cfg(analysis__routes={"check_labels": "none", "check_short": "none"}))
+    conn.commit()
+    _label_all(_caller(conn), pick=lambda task: "first")
+    answers = [r[0] for r in conn.execute("SELECT answer FROM check_items WHERE batch_id = %s", (bid,))]
+    assert all(a["pick"] == "same" and sorted(a["orders"]) == ["a", "b"] for a in answers)
+    assert checks.pair_result(conn, checks.get_batch(conn, bid)) == {"a": 0, "b": 0, "same": 3, "decided": 0}
+
+
+@needs_db
+def test_the_first_task_of_each_kind_waits_for_your_approval_with_no_name_in_the_preview(conn, keys):
+    from tealeaves import check_jobs, checks
+    from tealeaves.mcp_server import server
+    from tealeaves.privacy import outbound
+    (keys / "config.yaml").write_text(BASE_YAML)  # "let me approve a kind for 30 days", the default
+    _archive(conn)
+    check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none", "check_short": "none"}))
+    conn.commit()
+    caller = _caller(conn)
+    out = _as(caller, server.check_next)
+    assert out["tasks"] == [] and "waits for approval in tealeaves" in out["notes"][0]
+    job_type, destination, job_id, payload = conn.execute(
+        "SELECT job_type, destination, job_id, payload FROM outbound_pending").fetchone()
+    assert (job_type, destination, job_id) == ("check_labels", "mcp", None)
+    preview = json.dumps(payload, ensure_ascii=False).lower()
+    assert "person_" in preview and not any(s.lower() in preview for s in SECRETS)
+    bid = next(b["id"] for b in checks.batches(conn) if b["claude"])
+    assert check_jobs.state(conn, _cfg(), checks.get_batch(conn, bid)) == "held"
+    _as(caller, server.check_next)  # asking again doesn't add a second preview
+    assert conn.execute("SELECT count(*) FROM outbound_pending").fetchone()[0] == 1
+    # you approve that one: it goes, and the next of the kind waits again
+    conn.execute("UPDATE outbound_pending SET status = 'approved'")
+    conn.commit()
+    out = _as(caller, server.check_next, limit=5)
+    assert len(out["tasks"]) == 1 and "waits" in out["notes"][0]
+    # you approve the kind: the rest go
+    outbound.approve_type(conn, "check_labels")
+    conn.commit()
+    assert len(_as(caller, server.check_next, limit=5)["tasks"]) == 3
+    assert outbound.purpose_label("check_labels") == "Claude's labels for a conversation"
+
+
+@needs_db
+def test_a_task_you_declined_or_one_with_a_name_left_is_left_out(conn, keys, monkeypatch):
+    from tealeaves import check_jobs, checks
+    from tealeaves.mcp_server import server
+    from tealeaves.privacy.anonymiser import Anonymiser, CleanPayload
+    (keys / "config.yaml").write_text(BASE_YAML)
+    _archive(conn)
+    check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none", "check_labels": "none"}))
+    conn.commit()
+    caller = _caller(conn)
+    _as(caller, server.check_next)
+    conn.execute("UPDATE outbound_pending SET status = 'rejected'")
+    conn.commit()
+    out = _as(caller, server.check_next)  # the declined one is left out; the next waits for approval
+    batch = next(b for b in checks.batches(conn) if b["claude"])
+    assert batch["total"] == 2 and batch["rule"]["left_out_declined"] == 1 and "waits" in out["notes"][0]
+    real = Anonymiser.pseudonymise
+    monkeypatch.setattr(Anonymiser, "pseudonymise", lambda self, payload, purpose, sweep=None: (
+        CleanPayload(payload, [], purpose, _minted=True) if purpose == "mcp:check_next"
+        else real(self, payload, purpose, sweep)))
+    out = _as(caller, server.check_next)
+    assert out["tasks"] == [] and out["notes"][0].startswith("A task was left out: a name was still in it")
+    batch = checks.get_batch(conn, batch["id"])
+    assert batch["total"] == 0 or batch["rule"]["left_out_name_left"] >= 1
+    assert not any(s.lower() in json.dumps(out).lower() for s in SECRETS)
+
+
+@needs_db
+def test_check_submit_refuses_what_isnt_an_open_task_of_claudes(conn, keys):
+    from tealeaves import check_jobs, checks
+    from tealeaves.mcp_server import server
+    arch = _archive(conn)
+    pairs = _model_pairs(conn, arch, n=1)
+    yours = checks.create_session_batch(conn, n=1, seed=1)
+    check_jobs.start(conn, _cfg(analysis__routes={"check_labels": "none"}))
+    conn.commit()
+    caller = _caller(conn)
+    short_task = next(t for t in _as(caller, server.check_next, limit=5)["tasks"] if t["kind"] == "short conversation")
+    your_item = checks.next_item(conn, yours)["id"]
+    pair_item = conn.execute("SELECT id FROM check_items WHERE batch_id = %s", (pairs,)).fetchone()[0]
+
+    def err(task, answer):
+        return _as(caller, server.check_submit, task, answer, model="claude-opus-5-5").get("error", "")
+
+    assert err("nonsense", {}).startswith("unknown task")
+    assert err("C999999", {"plan": True}).startswith("unknown task")
+    assert err(f"C{your_item}", {"plan": True}).startswith("unknown task")  # your batch, not Claude's
+    assert err(f"C{pair_item}", {"pick": "first"}).startswith("unknown task")  # a pair needs its look
+    assert err(short_task["task"] + ".1", {"plan": True}).startswith("unknown task")
+    assert err(short_task["task"], {"plan": "yes"}).startswith("the answer doesn't match answer_schema")
+    assert err(f"C{pair_item}.1", {"pick": "maybe"}).startswith("the answer doesn't match answer_schema")
+    ok = _as(caller, server.check_submit, f"C{pair_item}.1", {"pick": "first"})
+    assert ok == {"saved": f"C{pair_item}.1", "left": 1}
+    assert err(f"C{pair_item}.1", {"pick": "first"}) == "this task is already answered"
+    assert _as(caller, server.check_submit, short_task["task"],
+               {"plan": False, "personal": False, "disagreement": False}, model="  ")["left"] == 2
+    assert err(short_task["task"], {"plan": True, "personal": False, "disagreement": False}) == \
+        "this task is already answered"
+    assert conn.execute("SELECT label_model FROM check_items WHERE answered_at IS NOT NULL").fetchone()[0] == \
+        "not given"
+    (keys / "config.yaml").write_text(BASE_YAML + "analysis:\n  routes:\n    check_pairs: none\n")
+    assert err(f"C{pair_item}.2", {"pick": "first"}) == "Claude's labelling of this kind is off in tealeaves"
+    (keys / "config.yaml").write_text(BASE_YAML + "analysis:\n  claude:\n    require_preview: never\n")
+    conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (arch["pid"],))
+    conn.commit()
+    assert err(f"C{pair_item}.2", {"pick": "first"}) == "this task is no longer available"
+
+
+@needs_db
+def test_items_that_may_not_go_are_left_out_and_an_empty_batch_is_dropped(conn, keys):
+    from tealeaves import check_jobs, checks
+    from tealeaves.mcp_server import server
+    arch = _archive(conn)
+    check_jobs.start(conn, _cfg(analysis__routes={"check_short": "none"}))
+    first = conn.execute("SELECT min(id) FROM check_items").fetchone()[0]
+    conn.execute("UPDATE check_items SET session_id = NULL WHERE id = %s", (first,))
+    conn.commit()
+    caller = _caller(conn)
+    out = _as(caller, server.check_next, limit=5)
+    assert len(out["tasks"]) == 2
+    conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (arch["pid"],))
+    conn.commit()
+    assert _as(caller, server.check_next)["notes"] == ["Nothing to label right now."]
+    assert not checks.batches(conn)  # nothing left that may go, so the batch went too
+    assert _as(caller, server.check_list) == {"batches": []}
+
+
+@needs_db
+def test_check_next_with_nobody_known_yet_and_by_batch(conn, keys):
+    from tealeaves import check_jobs
+    from tealeaves.mcp_server import server
+    caller = _caller(conn)
+    assert _as(caller, server.check_next) == {"tasks": [], "notes": ["Nothing to label yet."]}
+    arch = _archive(conn)
+    pairs = _model_pairs(conn, arch, n=1)
+    check_jobs.start(conn, _cfg())
+    conn.commit()
+    tasks = _as(caller, server.check_next, batch=pairs, limit=9)["tasks"]
+    assert [t["kind"] for t in tasks] == ["summary pair", "summary pair"]
+
+
+@needs_db
+def test_check_next_sweeps_with_the_local_model_where_that_is_on(conn, keys, monkeypatch):
+    import tealeaves.llm
+    from tealeaves import check_jobs
+    from tealeaves.mcp_server import server
+    closed = []
+
+    class Sweeper:
+        local_alias, claude_alias = "local-reader", "claude-reader"
+
+        def __init__(self, c, conn=None):
+            self.http = type("H", (), {"close": lambda _self: closed.append(True)})()
+            self.base = "x"
+
+        def complete_json(self, job_type, messages, schema, route="local", gate=None):
+            return {"items": [{"text": "the hills", "kind": "place"}]}
+
+    monkeypatch.setattr(tealeaves.llm, "LLM", Sweeper)
+    (keys / "config.yaml").write_text("anonymiser:\n  presidio: false\n  llm_sweep: true\n"
+                                      "analysis:\n  claude:\n    require_preview: never\n")
+    _archive(conn, short=0)
+    check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none"}))
+    conn.commit()
+    task = _as(_caller(conn), server.check_next, limit=1)["tasks"][0]
+    assert "the hills" not in task["conversation"] and "Place_" in task["conversation"] and closed == [True]
+
+
+# ---------------------------------------------------------------- scopes and whose labels
+
+@needs_db
+def test_only_a_token_given_the_check_tools_can_use_them(conn, keys):
+    import anyio
+    from mcp.server.mcpserver.exceptions import ToolError
+    from tealeaves.mcp_server import server, tokens
+    reader = _caller(conn, scope=tuple(tokens.PRESETS["all"][1]))
+
+    async def go(caller, name, args):
+        mark = tokens.CURRENT.set(caller)
+        try:
+            return await server.server.call_tool(name, args)
+        finally:
+            tokens.CURRENT.reset(mark)
+
+    for name in tokens.CHECK_TOOLS:
+        with pytest.raises(ToolError, match="may not use"):
+            anyio.run(go, reader, name, {})
+    auth = server.TokenAuth(None, server_token="server-secret", per_minute=5)
+    assert not set(tokens.CHECK_TOOLS) & set(auth._who("server-secret").scope)
+    res = anyio.run(go, _caller(conn), "check_list", {})
+    assert not res.is_error
+
+
+@needs_db
+def test_your_label_wins_over_claudes_and_the_figures_say_whose(conn, keys):
+    from tealeaves import agreement, check_jobs, checks
+    _archive(conn)
+    check_jobs.start(conn, _cfg(analysis__routes={"check_short": "none", "check_pairs": "none"}))
+    conn.commit()
+    _label_all(_caller(conn))
+    assert agreement.label_sources(conn) == {"you": 0, "claude": 3, "models": ["claude-opus-5-5"]}
+    assert agreement.whose(agreement.label_sources(conn)) == "Claude's labels"
+    yours = checks.create_session_batch(conn, n=1, seed=1)
+    item = checks.next_item(conn, yours)
+    checks.answer(conn, yours, item["id"], {"follow_up_questions_me": "7", "disagreement": "no"})
+    sid = conn.execute("SELECT session_id FROM check_items WHERE id = %s", (item["id"],)).fetchone()[0]
+    labels = agreement.session_labels(conn)
+    assert labels[sid]["follow_up_questions_me"] == 7 and len(labels) == 3
+    assert agreement.label_sources(conn)["you"] == 1
+    assert agreement.whose(agreement.label_sources(conn)) == "your and Claude's labels"
+    assert agreement.whose({"you": 2, "claude": 0}) == "your labels"
+    with pytest.raises(checks.CheckError, match="Claude labels this check"):
+        bid = next(b["id"] for b in checks.batches(conn) if b["claude"])
+        checks.answer(conn, bid, conn.execute("SELECT id FROM check_items WHERE batch_id = %s LIMIT 1",
+                                              (bid,)).fetchone()[0], {"follow_up_questions_me": "1"})
+
+
+# ---------------------------------------------------------------- pages, worker, bake-off
+
+@needs_db
+def test_checks_page_shows_claudes_progress_and_whose_labels_they_are(conn, keys):
+    from fastapi.testclient import TestClient
+    from tealeaves import check_jobs, checks
+    from tealeaves.api.app import app
+    client = TestClient(app)
+    arch = _archive(conn)
+    (keys / "config.yaml").write_text(BASE_YAML + "mcp:\n  enabled: false\n")
+    page = client.get("/checks").text
+    assert "Nothing here leaves this server." in page and "Claude labels" not in page
+    (keys / "config.yaml").write_text(BASE_YAML + "analysis:\n  claude:\n    require_preview: never\n")
+    check_jobs.start(conn, _cfg())
+    conn.commit()
+    ids = {b["kind"]: b["id"] for b in checks.batches(conn) if b["claude"]}
+    page = client.get(f"/checks/{ids['session_labels']}").text
+    assert "Claude labels the checks titled Claude's labels through the MCP" in page
+    assert 'href="/privacy/sent"' in page and "Waiting for Claude." in page
+    assert 'href="/integrations#label-checks"' in page and "<form" not in page.split('data-key="all"')[0]
+    assert "See progress" in page and "Where you and Claude both label a conversation" in page
+    assert "to do</span>" not in page  # Claude's items aren't yours to do
+    conn.execute("""INSERT INTO outbound_pending (job_type, destination, payload, replacements)
+                    VALUES ('check_labels', 'mcp', '{}', '[]')""")
+    conn.commit()
+    assert "Review the waiting request" in client.get(f"/checks/{ids['session_labels']}").text
+    (keys / "config.yaml").write_text(BASE_YAML + "analysis:\n  routes:\n    check_labels: none\n")
+    assert "labelling of these is off" in client.get(f"/checks/{ids['session_labels']}").text
+    (keys / "config.yaml").write_text(BASE_YAML + "analysis:\n  claude:\n    require_preview: never\n")
+    conn.execute("DELETE FROM outbound_pending")
+    bid = _model_pairs(conn, arch)
+    check_jobs.start(conn, _cfg())
+    conn.commit()
+    page = client.get(f"/checks/{bid}").text
+    assert "Waiting for Claude." in page and "<h2>Result</h2>" not in page
+    _label_all(_caller(conn))
+    page = client.get(f"/checks/{ids['session_labels']}").text
+    assert "<h2>Claude&#39;s labels so far</h2>" in page and "Claude found a disagreement in 3 of 3" in page
+    assert "Labelled by Claude through the MCP server (claude-opus-5-5, as Claude reported it)" in page
+    page = client.get(f"/checks/{ids['short_sessions']}").text
+    assert "<h2>Claude&#39;s labels so far</h2>" in page and "3 of 3 short conversations held" in page
+    page = client.get(f"/checks/{bid}").text
+    assert "<h2>Result</h2>" in page and "Judged by Claude through the MCP server (claude-opus-5-5" in page
+    r = client.post(f"/checks/{bid}/items/1", data={"pick": "first"}, follow_redirects=False)
+    assert r.status_code == 303 and "error=" in r.headers["location"]
+
+
+@needs_db
+def test_nav_counts_only_the_checks_left_for_you(conn, keys):
+    from fastapi.testclient import TestClient
+    from tealeaves import check_jobs, checks
+    from tealeaves.api.app import app
+    _archive(conn)
+    check_jobs.start(conn, _cfg())
+    checks.create_sentiment_batch(conn, n=2)
+    conn.commit()
+    page = TestClient(app).get("/checks").text
+    assert '<span class="count">2 to do</span>' in page  # yours only, not Claude's
+
+
+@needs_db
+def test_integrations_page_offers_the_label_checks_preset_unticked(conn, keys):
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    page = TestClient(app).get("/integrations").text
+    assert '<option value="checks">Label checks</option>' in page and 'id="label-checks"' in page
+    assert 'value="check_next"> Checks to label' in page  # offered, but not ticked for a custom token
+    assert 'value="get_metrics" checked>' in page
+
+
+@needs_db
+def test_worker_queues_check_start_where_claude_labels(conn, keys):
+    from tealeaves import checks, worker
+    _archive(conn)
+    worker._queue_check_start(conn, _cfg(mcp={"enabled": False}))
+    assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
+    worker.h_post_import(conn, _cfg(), 1, {"chat_ids": []})
+    assert ("check_start",) in conn.execute("SELECT type FROM jobs").fetchall()
+    out = worker.run_job(conn, _cfg(), None, 1, "check_start", {})
+    assert out["check_labels"].startswith("batch ") and [b for b in checks.batches(conn) if b["claude"]]
+
+
+@needs_db
+def test_bakeoff_starts_claudes_labels_says_they_are_unfinished_and_hands_over_the_pairs(conn, keys, monkeypatch,
+                                                                                        capsys):
+    import tealeaves.llm
+    from tealeaves import checks
+    from tealeaves.__main__ import main
+    _archive(conn)
+
+    class TwoModels:
+        def __init__(self, c, conn=None):
+            pass
+
+        def unload_models(self):
+            pass
+
+        def chat(self, model, messages, schema=None):
+            return json.dumps({"summary": "they talked", "mood": "warm", "counts": {"follow_up_questions_me": 1}}), {}
+
+    monkeypatch.setattr(tealeaves.llm, "LLM", TwoModels)
+    main(["model-bakeoff", "-n", "2"])
+    out = capsys.readouterr().out
+    assert "pairs, which Claude judges next." in out
+    assert "Claude is still labelling conversations (0 of 3 done), so scoring used only those" in out
+    assert "No labelled conversations yet: label some on the Checks page, or let Claude label them" in out
+    (model,) = [b for b in checks.batches(conn) if b["purpose"] == "model"]
+    assert model["claude"] and model["title"].endswith("(Claude's labels)")
+    assert model["sides"]["whose"] == "your labels"
+
+
+def test_hold_for_mcp_takes_only_a_pseudonymised_payload():
+    from tealeaves.privacy import outbound
+    from tealeaves.privacy.anonymiser import CleanPayload
+    with pytest.raises(PermissionError, match="only a pseudonymised payload"):
+        outbound.hold_for_mcp(None, _cfg(), "check_labels", CleanPayload({"x": 1}, [], "mcp:check_next"))
+    with pytest.raises(PermissionError):
+        outbound.hold_for_mcp(None, _cfg(), "check_labels", {"x": 1})

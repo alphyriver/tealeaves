@@ -115,8 +115,9 @@ def cmd_model_bakeoff(a):
     """#82: run the same conversations through two local models, put both summaries on the Checks page as a blind
     model comparison (#50), and score each model against the conversations you labelled there. Conversations are
     picked across English, Singlish and Chinese where the archive has them. Real chat text stays in the database,
-    never in a file."""
-    from . import agreement, checks
+    never in a file. Where Claude labels the Checks batches (#176), it starts any that are missing first, says when
+    Claude's conversation labels aren't finished, and hands the new comparison's pairs to Claude to judge."""
+    from . import agreement, check_jobs, checks
     from . import config as cfg
     from . import db
     from .analysis import budget as tb
@@ -132,6 +133,9 @@ def cmd_model_bakeoff(a):
             ctx = llm_jobs.Ctx(conn, c, llm, job_id=0)
         except llm_jobs.NoOwner as e:
             sys.exit(f"model-bakeoff: {e}")
+        check_jobs.start(conn, c)  # Claude's labels, where that is on: a batch for each kind that has none
+        conn.commit()
+        waiting = [b for b in check_jobs.unfinished(conn) if b["kind"] == "session_labels"]
         version, template = llm_jobs.load_prompt("session_summary")
         system = llm_jobs.fill(template, owner=ctx.me_name)
         bud = ctx.budget("session_summary", system)
@@ -142,6 +146,7 @@ def cmd_model_bakeoff(a):
                  AND p.forgotten_at IS NULL AND s.message_count >= 6""").fetchall()
         info = {r[0]: r for r in rows}
         labels = {sid: v for sid, v in agreement.session_labels(conn).items() if sid in info}
+        who = agreement.whose(agreement.label_sources(conn))
         candidates = [info[sid] for sid in random.sample(sorted(info), min(len(info), a.n * 20))]
         texts = {}
 
@@ -212,30 +217,36 @@ def cmd_model_bakeoff(a):
                              + (f" after a first call of {side['load_seconds']:g} s that loaded the model"
                                 if warm > 0 else "")
                              + f", {side['failed']} of {side['calls']} failed or not valid, "
-                             + (f"rank agreement with your labels {score:.2f}"
+                             + (f"rank agreement with {who} {score:.2f}"
                                 if score is not None else "no agreement figure"))
         if not pairs:
             conn.rollback()
             sys.exit(f"model-bakeoff: no conversation got a valid summary from both models "
                      f"({sides['a']['failed']} and {sides['b']['failed']} failed)")
         winner = agreement.better(sides["a"]["agreement"], sides["b"]["agreement"])
-        rule_note = ("The model is picked by how well it agrees with your labels; this only breaks a tie. "
+        rule_note = (f"The model is picked by how well it agrees with {who}; this only breaks a tie. "
                      + (f"{sides[winner]['label']} agrees better." if winner
                         else "Neither agrees better yet, so this comparison decides."))
         bid = checks.create_pairs(
             conn, "model", f"Model comparison: {len(pairs)} conversations",
             "Which summary reads truer to the conversation?",
-            {**sides, "prompt": version, "trimmed": trimmed, "labelled": len(labels)}, pairs, {"note": rule_note})
+            {**sides, "prompt": version, "trimmed": trimmed, "labelled": len(labels), "whose": who}, pairs,
+            {"note": rule_note})
+        judged = check_jobs.start(conn, c).get("check_pairs") != "off"  # Claude judges the new pairs, where on
         conn.commit()
-    print(f"Model comparison ready on the Checks page (/checks/{bid}): {len(pairs)} pairs. "
+    print(f"Model comparison ready on the Checks page (/checks/{bid}): {len(pairs)} pairs"
+          f"{', which Claude judges next' if judged else ''}. "
           f"{a.model_a}: {sides['a']['notes']}; {a.model_b}: {sides['b']['notes']}.")
+    for b in waiting:
+        print(f"Claude is still labelling conversations ({b['done']} of {b['total']} done), so scoring used only "
+              "those; run this again once they are done.")
     if not labels:
-        print("No labelled conversations yet: label some on the Checks page, then run this again to score both "
-              "models against them.")
+        print("No labelled conversations yet: label some on the Checks page, or let Claude label them, then run this "
+              "again to score both models against them.")
     elif winner:
-        print(f"{sides[winner]['label']} agrees better with your {len(labels)} labelled conversations.")
+        print(f"{sides[winner]['label']} agrees better with {who} for {len(labels)} conversations.")
     else:
-        print(f"Neither model agrees better with your {len(labels)} labelled conversations; the blind comparison "
+        print(f"Neither model agrees better with {who} for {len(labels)} conversations; the blind comparison "
               "decides.")
     if trimmed:
         print(f"{trimmed} conversation{'s were' if trimmed != 1 else ' was'} too long for the window and lost "
