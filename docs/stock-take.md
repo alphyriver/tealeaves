@@ -1,8 +1,8 @@
 # Stock-take: what is built and what is missing
 
-As of 2026-12-18, against the design doc (revision 19, `2026-12-18_design-doc_v2.md`) and the POC build notes.
+As of 2026-12-18, against the design doc (revision 19, `2026-12-18_design-doc_v2.md`) and the POC build notes. Updated 2026-12-20 for the real-data run: the summary, the compose row and the acceptance-check line below.
 
-**In one line:** the Telegram proof of concept is fully built and has run end to end on synthetic data, but it has never seen a real export, a GPU or a real model, and nothing it produces has been checked against ground truth yet.
+**In one line:** the Telegram proof of concept is built, runs on the home server, and has been running on the owner's own Telegram history since 2026-12-20, but nothing it produces has been checked against ground truth yet.
 
 Status key: **Done** (built and tested here), **Untested** (built, not yet run where it matters), **Partial**, **Missing**.
 
@@ -10,7 +10,7 @@ Status key: **Done** (built and tested here), **Untested** (built, not yet run w
 
 | Component | Status | Notes |
 |---|---|---|
-| Telegram Desktop JSON import | Untested | Works on a synthetic export of 14,149 messages; follows the documented format, never run on a real one |
+| Telegram Desktop JSON import | Untested | Works on a synthetic export of 14,149 messages and follows the documented format. The owner's own Telegram history has been in use since 2026-12-20; this table doesn't record which import route brought it in |
 | Telegram nightly API pull | Untested | Built, off by default, needs `telegram-login` |
 | De-duplication and edits from later exports | Done | |
 | Group-size filter, channels, bots | Done | Default limit 50 |
@@ -27,11 +27,11 @@ Status key: **Done** (built and tested here), **Untested** (built, not yet run w
 | Web UI (settings, people, chats, approvals, outbound, preview, annotations) | Done | |
 | Forget a person | Done | |
 | Grafana: six POC dashboards | Partial | 49 panel queries run; radar and calendar panels need the plugin, untested; topics stream graph left out |
-| Full `docker compose up` with NVIDIA runtime | Untested | |
+| Full `docker compose up` with NVIDIA runtime | Done | Running on the home server since the 0.6.1 deploy (2026-12-20) |
 | Encrypted nightly backups (pg_dump with age) | Missing | In the design's security section, not built |
 | Automated test suite | Done | Updated 2026-12-20: 66 test files in `app/tests`, many against a real Postgres 19 with pgvector. CI runs them on every pull request, with coverage at about 99.8% and a 90% minimum (#103); it also checks the Postgres 16 to 19 upgrade and takes screenshots of every page on the demo seed |
 
-None of the eight POC acceptance checks in the design doc has been run yet.
+Whether each of the eight POC acceptance checks in the design doc passes isn't recorded here yet.
 
 ## After the POC (as planned, not started)
 
