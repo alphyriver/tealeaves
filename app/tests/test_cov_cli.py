@@ -249,9 +249,12 @@ def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkey
         def __init__(self, c, conn=None):
             pass
 
+        def unload_models(self):
+            pass
+
         def chat(self, model, messages, schema=None):
             seen.append((model, messages))
-            if model == "model-b" and len(seen) == 2:
+            if model == "model-b" and len(seen) == 4:  # model-b's first conversation, after model-a's three
                 return "not json at all", {}
             return '```json\n{"summary": "they planned dinner", "mood": "warm", "topics": ["dinner"]}\n```', {}
 
@@ -278,6 +281,9 @@ def test_model_bakeoff_with_nothing_valid_says_so(conn, secrets, monkeypatch):
 
     class Broken:
         def __init__(self, c, conn=None):
+            pass
+
+        def unload_models(self):
             pass
 
         def chat(self, model, messages, schema=None):

@@ -96,6 +96,34 @@ class LLM:
         except Exception:
             return None
 
+    def loaded_models(self) -> list[str]:
+        """Models llama-server in router mode has in memory now (loaded or loading); a sleeping one has freed it."""
+        models = self._server_get("/v1/models")
+        data = models.get("data", []) if isinstance(models, dict) else []
+        return [m["id"] for m in data if isinstance(m, dict) and isinstance(m.get("status"), dict)
+                and m["status"].get("value") in ("loaded", "loading") and m.get("id")]
+
+    def unload_models(self, wait: float = 120.0) -> list[str]:
+        """Ask llama-server in router mode to unload every model it has in memory and wait until they're gone, so
+        the next model has the GPU to itself (#175). Returns the models asked to unload. Best-effort: Ollama, other
+        servers and a server that refuses are left alone."""
+        from . import config as cfg_mod
+        root = self._server_root()
+        names = self.loaded_models() if root else []
+        if not names:
+            return []
+        key = cfg_mod.read_secret("model_server_api_key", required=False)
+        headers = {"Authorization": f"Bearer {key}"} if key else {}
+        for name in names:
+            try:
+                httpx.post(root + "/models/unload", json={"model": name}, timeout=30, headers=headers).raise_for_status()
+            except Exception:
+                log.warning("the model server didn't unload %s", name)
+        deadline = time.monotonic() + wait
+        while self.loaded_models() and time.monotonic() < deadline:
+            time.sleep(1)
+        return names
+
     def context_tokens(self, route: str = "local") -> int:
         """Tokens one request may use on a route: Claude's window, or for your own model what the server reports
         per slot (llama-server /props, else ctx-size or context_length from /v1/models), else

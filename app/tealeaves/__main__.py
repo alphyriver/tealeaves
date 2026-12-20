@@ -158,19 +158,25 @@ def cmd_model_bakeoff(a):
             picked += by_lang[lang][:per]
         picked += [r for r in candidates if r not in picked]
         picked = picked[:a.n]
-        sides = {s: {"label": m, "seconds": 0.0, "calls": 0, "failed": 0}
+        sides = {s: {"label": m, "seconds": 0.0, "calls": 0, "failed": 0, "load_seconds": None}
                  for s, m in (("a", a.model_a), ("b", a.model_b))}
         outputs: dict[str, dict[int, dict]] = {"a": {}, "b": {}}
         trimmed = 0
         # the compared conversations first, then every labelled one not among them, for agreement
+        prompts = []
         for sid in [r[0] for r in picked] + [sid for sid in labels if sid not in {r[0] for r in picked}]:
             rs = messages(sid)
             if not any(r[4] for r in rs):
                 continue  # nothing to read, as the summary job skips it
             sent, user = tb.keep_ends(rs, lambda x, sid=sid: llm_jobs.transcript(ctx, x, info[sid][1]), bud)
             trimmed += len(sent) < len(rs)
-            user = tb.shorten(user, bud)
-            for side in ("a", "b"):
+            prompts.append((sid, tb.shorten(user, bud)))
+        # One model at a time (#175): a GPU may hold only one of them, and switching on every conversation would
+        # time a model load with each summary. Whatever the server has loaded is unloaded before each model, and
+        # the first call, which loads it, is timed apart.
+        for side in ("a", "b"):
+            llm.unload_models()
+            for sid, user in prompts:
                 t0 = time.time()
                 sides[side]["calls"] += 1
                 try:
@@ -183,7 +189,12 @@ def cmd_model_bakeoff(a):
                     outputs[side][sid] = res
                 except Exception:
                     sides[side]["failed"] += 1
-                sides[side]["seconds"] += time.time() - t0
+                took = time.time() - t0
+                if sides[side]["load_seconds"] is None:
+                    sides[side]["load_seconds"] = round(took, 1)
+                else:
+                    sides[side]["seconds"] += took
+        llm.unload_models()  # leave the GPU as the bake-off found it: free
         pairs = []
         for sid, started, pid, name in picked:
             if sid in outputs["a"] and sid in outputs["b"]:
@@ -192,12 +203,17 @@ def cmd_model_bakeoff(a):
                               "text_b": checks.summary_text(outputs["b"][sid])})
         for key, side in sides.items():
             side["agreement"] = agreement.session_agreement(labels, outputs[key])
-            side["seconds_per_summary"] = round(side["seconds"] / side["calls"], 1) if side["calls"] else None
+            warm = side["calls"] - 1  # the first call loads the model and is timed apart
+            side["seconds_per_summary"] = (round(side["seconds"] / warm, 1) if warm > 0
+                                           else side["load_seconds"])
             side["seconds"] = round(side["seconds"], 1)
             score = side["agreement"].get("score")
-            side["notes"] = (f"{side['seconds_per_summary']:g} s a summary, {side['failed']} of {side['calls']} "
-                             f"failed or not valid, " + (f"rank agreement with your labels {score:.2f}"
-                                                         if score is not None else "no agreement figure"))
+            side["notes"] = ((f"{side['seconds_per_summary']:g} s a summary" if side["calls"] else "no summaries")
+                             + (f" after a first call of {side['load_seconds']:g} s that loaded the model"
+                                if warm > 0 else "")
+                             + f", {side['failed']} of {side['calls']} failed or not valid, "
+                             + (f"rank agreement with your labels {score:.2f}"
+                                if score is not None else "no agreement figure"))
         if not pairs:
             conn.rollback()
             sys.exit(f"model-bakeoff: no conversation got a valid summary from both models "

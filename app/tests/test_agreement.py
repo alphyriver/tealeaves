@@ -177,6 +177,9 @@ def test_bakeoff_scores_both_models_against_your_labels(conn, monkeypatch, capsy
         def __init__(self, c, conn=None):
             pass
 
+        def unload_models(self):
+            calls.append("unload")
+
         def chat(self, model, messages, schema=None):
             assert schema is not None and "summary" in schema["properties"]  # as the summary job sends it
             calls.append(model)
@@ -204,7 +207,11 @@ def test_bakeoff_scores_both_models_against_your_labels(conn, monkeypatch, capsy
     assert batch["sides"]["labelled"] == 6 and batch["sides"]["b"]["agreement"]["score"] == 1.0
     assert batch["sides"]["a"]["calls"] == batch["sides"]["b"]["calls"] >= 6
     assert batch["rule"]["note"].endswith("local-reader-alt agrees better.")
-    assert len(calls) == 2 * batch["sides"]["a"]["calls"]
+    n = batch["sides"]["a"]["calls"]
+    # one model at a time, with the server asked to unload before each and after (#175)
+    assert calls == ["unload"] + ["local-reader"] * n + ["unload"] + ["local-reader-alt"] * n + ["unload"]
+    assert batch["sides"]["a"]["load_seconds"] is not None
+    assert "s a summary after a first call of " in out and "s that loaded the model" in out
 
 
 @needs_db
@@ -228,6 +235,9 @@ def test_bakeoff_with_a_tie_skips_empty_conversations_and_counts_shortened_ones(
 
     class Same:
         def __init__(self, c, conn=None):
+            pass
+
+        def unload_models(self):
             pass
 
         def chat(self, model, messages, schema=None):
