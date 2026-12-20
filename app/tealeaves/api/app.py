@@ -595,7 +595,7 @@ async def telegram_logout():
 @app.post("/telegram/dialogs/refresh")
 async def telegram_refresh():
     n, error = await _telegram_call(lambda conn: tg.refresh_dialogs(conn, tg.telethon_client))
-    return _telegram_redirect(msg=None if error else f"Found {n} chats.", error=error)
+    return _telegram_redirect(msg=None if error else f"Found {n:,} chat{'s' if n != 1 else ''}.", error=error)
 
 
 @app.post("/telegram/pull")
@@ -1125,7 +1125,7 @@ def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form(""))
         except Exception as e:
             log.warning("could not delete VictoriaMetrics series: %s", e)
     people = len(res["people"])
-    msg = f"Deleted {res['messages']} messages"
+    msg = f"Deleted {res['messages']:,} message{'s' if res['messages'] != 1 else ''}"
     if people:
         msg += f" and {people} {'person' if people == 1 else 'people'} found only in that chat"
     msg += ". Later imports skip it." if res["kept_out"] else ". A later import can bring it back."

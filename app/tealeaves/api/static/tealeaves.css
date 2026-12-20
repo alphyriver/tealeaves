@@ -219,6 +219,7 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .coverage .squares i.waiting { background: var(--pale); box-shadow: none; }
 .dropzone { border: 1px dashed var(--ink-soft); border-radius: 4px; padding: 1.25rem; display: flex; flex-direction: column; gap: 0.75rem; align-items: flex-start; }
 .dropzone label { font: 1.1rem/1.4 var(--serif); }
+.dropzone input[type=file] { max-width: 100%; }  /* the file box stays inside the dashed border at 390px */
 .steps-list { margin: 0; padding-left: 1.4rem; max-width: var(--measure); font: 1.125rem/1.6 var(--serif); }
 .steps-list li { margin-bottom: 0.35rem; }
 .attention { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.75rem 1.25rem; align-items: center; padding: 0.75rem 0; border-top: 1px solid var(--vein); }

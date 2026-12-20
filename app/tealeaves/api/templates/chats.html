@@ -5,7 +5,7 @@
 {% call notice("No chats yet.", "Every chat you pull from Telegram or upload as an export is listed here, with where it came from.", 'calm') %}<a href="/import">Import a chat</a>{% endcall %}
 {% else %}
 <p class="lede">{{ "{:,}".format(counts.all) }} chat{{ 's' if counts.all != 1 }}, {{ "{:,}".format(messages) }} messages.
-{% if from_api or from_upload %}{{ from_api }} have messages from Telegram pulls and {{ from_upload }} from exports you uploaded.{% endif %}
+{% if from_api or from_upload %}{{ from_api }} {{ 'has' if from_api == 1 else 'have' }} messages from Telegram pulls and {{ from_upload }} from exports you uploaded.{% endif %}
 Excluding a chat keeps it out of every future import; deleting it also removes what is stored.</p>
 
 {% if undo %}<div class="undo" role="status"><p>Excluded {{ undo.title or 'the chat' }}. Its {{ "{:,}".format(undo.messages) }} messages stay stored but are left out of analysis.</p>
@@ -14,7 +14,7 @@ Excluding a chat keeps it out of every future import; deleting it also removes w
 <form class="find" method="get" action="/chats">
 <label for="chat-q">Find a chat</label> <input type="search" id="chat-q" name="q" value="{{ q }}" size="24">
 <label for="chat-show">Show</label> <select id="chat-show" name="show">
-{% for key, label in shows.items() %}{% if key == 'all' or counts[key] %}<option value="{{ key }}"{{ ' selected' if show == key }}>{{ 'All ' ~ counts.all ~ ' chats' if key == 'all' else label ~ ' (' ~ counts[key] ~ ')' }}</option>{% endif %}{% endfor %}
+{% for key, label in shows.items() %}{% if key == 'all' or counts[key] %}<option value="{{ key }}"{{ ' selected' if show == key }}>{{ ('All ' ~ counts.all ~ ' chat' ~ ('s' if counts.all != 1)) if key == 'all' else label ~ ' (' ~ counts[key] ~ ')' }}</option>{% endif %}{% endfor %}
 </select> <button>Show</button>
 </form>
 

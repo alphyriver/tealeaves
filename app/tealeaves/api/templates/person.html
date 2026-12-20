@@ -145,9 +145,9 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 <div><input id="nicknames" name="nicknames" value="{{ p.nicknames|join(', ') }}" size="32"> <button>Save nicknames</button></div>
 </form>
 <p class="stack">Is {{ p.name }} here twice, for example once from an HTML export and once from a Telegram pull? <a href="/people/{{ p.id }}/merge">Merge {{ p.name }} with the other copy</a></p>
-<form method="post" action="/people/{{ p.id }}/forget" class="stack" onsubmit="return confirm('Delete everything about this person and keep them out of later imports? This cannot be undone.')">
-<label for="confirm-forget">Forget {{ p.name }}: delete your chats with them (both sides), their messages in group chats, and every summary, label and metric about them. Later imports leave them out. This cannot be undone. Type <i>forget</i> to confirm.</label>
-<div><input id="confirm-forget" name="confirm" size="10" autocomplete="off"> <button class="danger">Forget {{ p.name }}</button></div>
+<form method="post" action="/people/{{ p.id }}/forget" class="stack" onsubmit="return confirm('Delete everything about this person and keep them out of later imports? This can\'t be undone.')">
+<label for="confirm-forget">Forget {{ p.name }}: delete your chats with them (both sides), their messages in group chats, and every summary, label and metric about them. Later imports leave them out. This can't be undone. Type <i>forget</i> to confirm.</label>
+<div><input id="confirm-forget" name="confirm" size="10" autocomplete="off" required> <button class="danger">Forget {{ p.name }}</button></div>
 </form>
 </section>
 <p><a href="/people">Back to People</a></p>
