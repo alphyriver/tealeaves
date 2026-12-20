@@ -9,12 +9,16 @@ ENV TEALEAVES_COMMIT=${TEALEAVES_COMMIT} \
     TLDEXTRACT_CACHE=/home/app/.cache/tldextract
 RUN useradd -m -u 10001 app && mkdir -p /data/inbox /models && chown -R app /data /models
 WORKDIR /app
+# Dependencies first, at the versions and hashes in the lock file (tools/lock.sh), so two builds of one commit get
+# the same packages and a code change doesn't reinstall them.
+COPY requirements/image.txt ./requirements/
+RUN pip install --require-hashes -r requirements/image.txt \
+ && python -m spacy download en_core_web_sm \
+ && python -m spacy download zh_core_web_sm
 COPY pyproject.toml ./
 COPY tealeaves ./tealeaves
 COPY tests/anonymiser_testset.jsonl ./tests/
-RUN pip install ".[nlp,telegram]" \
- && python -m spacy download en_core_web_sm \
- && python -m spacy download zh_core_web_sm
+RUN pip install --no-deps .
 USER app
 # Presidio's URL check needs the public suffix list; fetch it once now so it never fetches at run time.
 RUN python -c "import tldextract; tldextract.extract('example.com')"
