@@ -243,7 +243,31 @@ Not tested here, only on your server:
 python -m venv .venv && . .venv/bin/activate && pip install -e ".[test]"
 python tools/build_dashboards.py         # regenerate grafana/dashboards/*.json
 python -m tealeaves synth --out /tmp/synth.json
-python -m pytest tests                   # unit tests (no database needed)
 ```
+
+### Tests
+
+Many tests need a database: Postgres 19 with pgvector, the same image and settings CI uses. The tests empty
+every table in it, so give them a throwaway container, never the one with your chats:
+
+```bash
+docker run -d --name tealeaves-test -p 5432:5432 \
+  -e POSTGRES_USER=tealeaves -e POSTGRES_PASSWORD=tealeaves -e POSTGRES_DB=tealeaves \
+  pgvector/pgvector:0.8.7-pg19
+export DATABASE_URL=postgresql://tealeaves:tealeaves@localhost:5432/tealeaves
+python -m pytest tests -ra --cov --cov-report=term   # what CI runs; fails below 90% coverage
+```
+
+Without `DATABASE_URL` the database tests skip themselves: the run still passes, but it tests less and reports
+lower coverage than CI. CI uses Python 3.12, the Dockerfile's version.
+
+Screenshots of every page on the demo seed (invented people only), at 1280px and 390px wide, as the Screenshots
+workflow takes them for each pull request. They also empty the database:
+
+```bash
+pip install -e ".[e2e]" && python -m playwright install --with-deps chromium
+python -m e2e.screenshots --out screenshots
+```
+
 `tests/fake_ollama.py` is a stand-in for Ollama used by the end-to-end test (start the stack
 with `--profile ollama`, or point LiteLLM at the stand-in).

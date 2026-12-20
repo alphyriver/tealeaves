@@ -29,7 +29,7 @@ Status key: **Done** (built and tested here), **Untested** (built, not yet run w
 | Grafana: six POC dashboards | Partial | 49 panel queries run; radar and calendar panels need the plugin, untested; topics stream graph left out |
 | Full `docker compose up` with NVIDIA runtime | Untested | |
 | Encrypted nightly backups (pg_dump with age) | Missing | In the design's security section, not built |
-| Automated test suite | Partial | `tests/test_text_and_runs.py` covers Chinese tokenising and run-record helpers; no database tests or CI yet |
+| Automated test suite | Done | Updated 2026-12-20: 66 test files in `app/tests`, many against a real Postgres 19 with pgvector. CI runs them on every pull request, with coverage at about 99.8% and a 90% minimum (#103); it also checks the Postgres 16 to 19 upgrade and takes screenshots of every page on the demo seed |
 
 None of the eight POC acceptance checks in the design doc has been run yet.
 
