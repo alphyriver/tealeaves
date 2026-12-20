@@ -273,7 +273,53 @@ def compare_findings(conn, base: list[int], cand: list[int], max_changed: dict[s
                       "only_candidate": len(set(cs) - set(bs)), "max_changed": limit,
                       "broken": limit is not None and share is not None and share > limit + EPSILON})
     return {"kinds": kinds, "json_valid": {"baseline": _validity(conn, base), "candidate": _validity(conn, cand)},
-            "quotes": {"baseline": _quotes(b), "candidate": _quotes(c)}}
+            "quotes": {"baseline": _quotes(b), "candidate": _quotes(c)},
+            "traits": trait_agreement(conn, base, cand), "topics": topic_overlap(conn, base, cand)}
+
+
+def _scores(conn, ids: list[int]) -> dict[tuple, float]:
+    """{(kind, person, trait): score} from the ratings (person labels, your profile) these runs wrote."""
+    out = {}
+    for kind, pid, payload in conn.execute(
+            """SELECT kind, person_id, payload FROM findings WHERE run_id = ANY(%s)
+                 AND kind IN ('label', 'self_profile') ORDER BY id""", (ids,)).fetchall():
+        for trait, v in ((payload or {}).get("big_five") or {}).items():
+            if isinstance(v, dict) and isinstance(v.get("score"), (int, float)) and not isinstance(v["score"], bool):
+                out[(kind, pid, trait)] = float(v["score"])
+    return out
+
+
+def trait_agreement(conn, base: list[int], cand: list[int]) -> dict:
+    """How the trait ratings of the same people compare between the sides (#87): rank agreement (Spearman) over
+    every person and trait both rated, and the average gap."""
+    from .agreement import spearman
+    b, c = _scores(conn, base), _scores(conn, cand)
+    both = sorted(set(b) & set(c))
+    if len(both) < 2:
+        return {"compared": len(both)}
+    xs, ys = [b[k] for k in both], [c[k] for k in both]
+    rho = spearman(xs, ys)
+    return {"compared": len(both), "people": len({k[:2] for k in both}),
+            "spearman": round(rho, 3) if rho is not None else None,
+            "mean_gap": round(sum(abs(x - y) for x, y in zip(xs, ys)) / len(both), 3)}
+
+
+def topic_overlap(conn, base: list[int], cand: list[int]) -> dict:
+    """For each person with topics on both sides, the share of topic names in common (Jaccard), averaged (#87)."""
+    def names(ids):
+        out: dict[int, set[str]] = defaultdict(set)
+        for pid, name in conn.execute(
+                "SELECT person_id, payload->>'name' FROM findings WHERE run_id = ANY(%s) AND kind = 'topic'",
+                (ids,)).fetchall():
+            if name:
+                out[pid].add(name)
+        return out
+    b, c = names(base), names(cand)
+    people = sorted(set(b) & set(c))
+    if not people:
+        return {"people": 0}
+    shares = [len(b[p] & c[p]) / len(b[p] | c[p]) for p in people]
+    return {"people": len(people), "overlap": round(sum(shares) / len(shares), 3)}
 
 
 # ---------------------------------------------------------------- time and tokens
@@ -421,6 +467,12 @@ def format_text(report: dict) -> str:
                  f"candidate {_pct(jv['candidate']['share'])} of {jv['candidate']['calls']:,}")
     lines.append(f"  Quotes kept: baseline {_pct(q['baseline']['share'])} of {q['baseline']['ratings']:,} ratings, "
                  f"candidate {_pct(q['candidate']['share'])} of {q['candidate']['ratings']:,}")
+    tr, tp = f.get("traits", {}), f.get("topics", {})
+    if tr.get("spearman") is not None:
+        lines.append(f"  Trait ratings: rank agreement {tr['spearman']:.2f} over {tr['compared']:,} ratings of "
+                     f"{tr['people']} people, off by {tr['mean_gap']:g} on average")
+    if tp.get("people"):
+        lines.append(f"  Topics: {tp['overlap']:.0%} of names in common, averaged over {tp['people']} people")
     lines += ["", "Time and tokens:"]
     t = report["time"]
     for kind in sorted(set(t["baseline"]["by_kind"]) | set(t["candidate"]["by_kind"])):

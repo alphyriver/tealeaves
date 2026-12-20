@@ -22,6 +22,7 @@ from .. import db, jobs
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
 from . import budget as tb
+from . import retrieval
 from . import tiny
 from .sessions import session_messages
 
@@ -286,6 +287,14 @@ def _person_sessions(ctx: Ctx, person_id: int, start: datetime | None, end: date
     ).fetchall()
 
 
+def _pick(ctx: Ctx, job_type: str, sessions: list, newest: int | None) -> tuple[list, dict | None]:
+    """The sessions a job reads: with retrieval on (#87), those closest to what it looks for plus a spread over
+    the window; otherwise the newest `newest` (all when None)."""
+    if retrieval.on(ctx.c):
+        return retrieval.choose(ctx.conn, ctx.llm, job_type, sessions, retrieval.limit(ctx.c))
+    return (sessions[-newest:] if newest else sessions), None
+
+
 def _refs(sessions) -> tuple[dict[str, int], list[str]]:
     ref_map, lines = {}, []
     for i, (sid, started, payload) in enumerate(sessions, 1):
@@ -316,6 +325,7 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
     sessions = _person_sessions(ctx, pid, start, end)
     if not sessions:
         return {"loops": 0}
+    sessions, chosen = _pick(ctx, "open_loops", sessions, None)
     ref_map, lines = _refs(sessions)
     other = _name(ctx, pid)
     system = fill(template, owner=ctx.me_name, other=other)
@@ -335,6 +345,8 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
         res, route, model = ctx.run("open_loops", system, ch, [pid])
         loops += res.get("loops", [])
     fit = {"chunks": len(chunks), "sessions_shortened": shortened}
+    if chosen:
+        fit["chosen"] = chosen
     rows = []
     for lp in loops:
         sid = ref_map.get(str(lp.get("session_ref", "")).strip())
@@ -581,6 +593,8 @@ def _fit_words(fit: dict) -> str:
     else:
         parts.append(f"{fit['summaries'][0]} of {fit['summaries'][1]} summaries")
     parts.append(f"{fit['samples'][0]} of {fit['samples'][1]} sample messages")
+    if fit.get("chosen"):
+        parts.insert(0, retrieval.words(fit["chosen"]))
     return ", ".join(parts)
 
 
@@ -600,7 +614,8 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     sessions = _person_sessions(ctx, pid, start, end)
     if not sessions:
         return {"skipped": "no summaries yet"}
-    ref_map, lines = _refs(sessions[-200:])
+    sessions, chosen = _pick(ctx, "person_labels", sessions, 200)
+    ref_map, lines = _refs(sessions)
     ref_by_session = {v: k for k, v in ref_map.items()}
     disagreements = sum(1 for _r, _s, p in lines if p.get("disagreement"))
     other = _name(ctx, pid)
@@ -609,6 +624,8 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
         ctx, "person_labels", system, other, [f"{ref}: {p.get('summary', '')}" for ref, _s, p in lines],
         f"Messages written by {other}:", _sample_messages(ctx, "m.sender_person_id = %s", (pid,), ref_by_session),
         "", [pid])
+    if chosen:
+        fit["chosen"] = chosen
     res, route, model = ctx.run("person_labels", system, body, [pid])
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
@@ -630,10 +647,11 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
            JOIN chats ch ON ch.id = s.chat_id AND ch.kind = 'direct' AND NOT ch.excluded
            JOIN persons p ON p.id = ch.counterpart_person_id AND p.tracked AND NOT p.excluded
            JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
-           WHERE s.started_at >= %s ORDER BY s.started_at DESC LIMIT 200""", (start,)).fetchall()
+           WHERE s.started_at >= %s ORDER BY s.started_at DESC LIMIT %s""",
+        (start, None if retrieval.on(ctx.c) else 200)).fetchall()
     if not sessions:
         return {"skipped": "no summaries yet"}
-    sessions = sessions[::-1]
+    sessions, chosen = _pick(ctx, "self_profile", sessions[::-1], None)
     ref_map = {f"S{i}": r[0] for i, r in enumerate(sessions, 1)}
     ref_by_session = {v: k for k, v in ref_map.items()}
     words = ctx.conn.execute("SELECT coalesce(sum(word_count),0) FROM messages WHERE is_me AND sent_at >= %s",
@@ -653,6 +671,8 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
         ctx, "self_profile", system, "the people they talk to",
         [f"S{i} (with {r[3]}): {r[2].get('summary', '')}" for i, r in enumerate(sessions, 1)],
         f"Messages written by {ctx.me_name}:", _sample_messages(ctx, "m.is_me", (), ref_by_session, 200), extra, [])
+    if chosen:
+        fit["chosen"] = chosen
     res, route, model = ctx.run("self_profile", system, body, [])
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words

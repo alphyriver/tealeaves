@@ -51,6 +51,8 @@
 <td style="text-align:right">{{ "{:,}".format(k.only_baseline) }}</td><td style="text-align:right">{{ "{:,}".format(k.only_candidate) }}</td></tr>{% endfor %}</table>
 {% else %}<p class="prose">Neither side wrote any.</p>{% endif %}
 {% if f.json_valid.baseline.calls or f.json_valid.candidate.calls %}<p class="prose">Replies that were valid JSON: {{ pct(f.json_valid.baseline.share) }} of {{ "{:,}".format(f.json_valid.baseline.calls) }} calls before, {{ pct(f.json_valid.candidate.share) }} of {{ "{:,}".format(f.json_valid.candidate.calls) }} after.</p>{% endif %}
+{% set tr, tp = f.get('traits') or {}, f.get('topics') or {} %}{% if tr.get('spearman') is not none %}<p class="prose" data-key="traits">The same people's trait ratings agree by rank {{ '%.2f'|format(tr.spearman) }} (1 is the same order) over {{ "{:,}".format(tr.compared) }} ratings of {{ tr.people }} {{ 'person' if tr.people == 1 else 'people' }}, off by {{ tr.mean_gap }} on average.</p>{% endif %}
+{% if tp.get('people') %}<p class="prose" data-key="topics">Topic names in common: {{ pct(tp.overlap) }}, averaged over {{ tp.people }} {{ 'person' if tp.people == 1 else 'people' }}.</p>{% endif %}
 {% if f.quotes.baseline.ratings or f.quotes.candidate.ratings %}<p class="prose">Ratings with a quote that passed the check: {{ pct(f.quotes.baseline.share) }} of {{ "{:,}".format(f.quotes.baseline.ratings) }} before, {{ pct(f.quotes.candidate.share) }} of {{ "{:,}".format(f.quotes.candidate.ratings) }} after.</p>{% endif %}
 </section>
 
