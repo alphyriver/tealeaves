@@ -307,14 +307,15 @@ def test_pages_show_runs_and_pin_them(seeded):
     c = TestClient(app)
     base = seeded["pinned_run"]
     status = c.get("/").text
-    assert 'id="runs"' in status and "Before the model switch" in status and "See all 18 runs" in status
+    assert 'id="runs"' in status and "Before the model switch" in status and "See all 19 runs" in status
     assert f'<td class="acts"><form class="inline" method="post" action="/runs/{base}/pin">' in status
-    assert status.count('data-run="') == 6  # latest of five kinds, and the pinned count
+    assert status.count('data-run="') == 7  # latest of six kinds, and the pinned count
+    assert '<a href="/you">Your own profile</a>' in status  # the run that made your profile links to it (#162)
     assert "Unpin" in status and "local-reader (qwen2.5-14b-instruct), prompt v1" in status
 
     runs_page = c.get("/runs?show=pinned").text
     assert runs_page.count('data-run="') == 1 and '<span aria-current="true">Pinned</span>' in runs_page
-    assert c.get("/runs?show=self_profile").text.count("No runs of this kind yet.") == 1
+    assert c.get("/runs?show=embed_sessions").text.count("No runs of this kind yet.") == 1
     assert "No pinned runs" not in c.get("/runs?show=bogus&page=9").text
     page = c.get(f"/runs/{base}").text
     assert "Counting messages." in page and "Pinned, so what it made is kept" in page and "Save note" in page

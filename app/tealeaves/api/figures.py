@@ -519,6 +519,76 @@ def spread(conn, today: date, quarters: int = 8) -> dict | None:
     }
 
 
+TIE_AGREEMENT_FROM = 10  # people with both a closeness rating and a score before their rank agreement shows
+TIE_NAMES = {
+    "days_since_last": "Since you last talked",
+    "days_known": "Since your first message",
+    "words_90d": "Words exchanged, last 90 days",
+    "words_all": "Words exchanged, all time",
+    "disclosure_share": "Conversations where either of you shared something personal",
+    "started_by_me": "Who starts conversations",
+}
+TIE_MISSING = {"disclosure_share": "Too few summaries", "started_by_me": "Too few conversations"}
+
+
+def tie_shown(feature: str, v: float | None) -> str:
+    """One cue as the person page writes it."""
+    if v is None:
+        return TIE_MISSING.get(feature, "None")
+    if feature in ("days_since_last", "days_known"):
+        if v < 1:
+            return "Under a day"
+        if v < 60:
+            return f"{round(v)} day{'s' if round(v) != 1 else ''}"
+        if v < 548:
+            return f"{round(v / 30.4)} months"
+        return f"{v / 365.25:.1f} years"
+    if feature in ("words_90d", "words_all"):
+        return f"{round(v):,}"
+    if feature == "started_by_me":
+        return f"You start {round(100 * v)}%"
+    return f"{round(100 * v)}%"
+
+
+def tie_strength(conn, pid: int) -> dict | None:
+    """The tie strength the person page shows beside your closeness rating (#92): where pid ranks among everyone
+    you talk to one to one, their cues against the middle of everyone's, the run that wrote it, and, once
+    TIE_AGREEMENT_FROM people have both, the rank agreement (Spearman) between the score and your latest
+    closeness rating of each. None before the score has been computed for pid."""
+    from .. import agreement
+    from ..analysis.stats import TIE_FEATURES
+    from ..ratings import _rank
+    rows = conn.execute(
+        """SELECT r.person_id, r.metric, r.value, r.run_id FROM metric_rollups r JOIN persons p ON p.id = r.person_id
+           WHERE r.scope = 'person' AND r.period = 'all' AND r.metric LIKE 'tie\\_%%'
+             AND p.forgotten_at IS NULL AND NOT p.excluded""").fetchall()
+    scores, cues, run = {}, defaultdict(dict), None
+    for person, metric, value, run_id in rows:
+        if metric == "tie_strength":
+            scores[person] = value
+            if person == pid:
+                run = run_id
+        else:
+            cues[person][metric[len("tie_"):]] = value
+    if pid not in scores:
+        return None
+    features = []
+    for feat in TIE_FEATURES:
+        everyone = [c[feat] for p, c in cues.items() if feat in c and p in scores]
+        middle = statistics.median(everyone) if everyone else None
+        features.append({"key": feat, "name": TIE_NAMES[feat], "value": cues[pid].get(feat), "middle": middle,
+                         "shown": tie_shown(feat, cues[pid].get(feat)),
+                         "middle_shown": tie_shown(feat, middle) if middle is not None else ""})
+    closeness = dict(conn.execute(
+        """SELECT DISTINCT ON (person_id) person_id, items[1] FROM ratings WHERE instrument = 'ios'
+           ORDER BY person_id, created_at DESC, id DESC""").fetchall())
+    rated = sorted(p for p in closeness if p in scores)
+    agree = (agreement.spearman([scores[p] for p in rated], [float(closeness[p]) for p in rated])
+             if len(rated) >= TIE_AGREEMENT_FROM else None)
+    return {"rank": _rank(scores, pid), "n": len(scores), "features": features, "run": run,
+            "rated": len(rated), "agreement": agree, "agreement_from": TIE_AGREEMENT_FROM}
+
+
 YOU_ROWS = 8      # rows a section of the You page shows before its link to the full table
 YOU_PAGE = 50     # rows a page of a full table shows
 STYLE_COLUMNS = ("messages_sent", "msg_length", "msg_length_diff", "emoji_rate_diff", "formality_diff",

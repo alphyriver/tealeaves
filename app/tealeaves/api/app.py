@@ -1002,6 +1002,7 @@ def person(request: Request, pid: int):
         split = figures.session_split(conn, [r[3] for r in recent])
         made = runs.person_provenance(conn, pid, [r[3] for r in recent], tz)
         rated = ratings.section(conn, pid, label[0] if label else None, today)
+        tie = figures.tie_strength(conn, pid)
     now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
     total, theirs, first, last = stats
     profile = {
@@ -1013,7 +1014,7 @@ def person(request: Request, pid: int):
         "label_made": label[2] if label else None,
         "traits": _traits(label[0]) if label else [],
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
-        "split": split, "today": today, "made": made, "rated": rated,
+        "split": split, "today": today, "made": made, "rated": rated, "tie": tie,
     }
     return render(request, "person.html", p=profile)
 
