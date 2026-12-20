@@ -29,7 +29,7 @@ from .. import config as cfg
 from .. import chats as chat_store
 from .. import people_merge
 from ..privacy import forget as forget_store
-from .. import db, health, jobs, mood, rebuild, runs
+from .. import db, health, jobs, mood, rebuild, regression, runs
 from ..mcp_server import tokens
 from ..metrics import push
 from ..privacy import outbound
@@ -207,9 +207,12 @@ def run_page(request: Request, run_id: int):
     with db.tx() as conn:
         tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
         run = runs.get_run(conn, run_id, tz)
+        checks = regression.reports_for(conn, run_id) if run else []
     if run is None:
         return RedirectResponse("/runs?error=No+such+run.", status_code=303)
-    return render(request, "run.html", r=run, note_max=runs.NOTE_MAX)
+    for ch in checks:
+        ch["at"] = ch["at"].astimezone(tz)
+    return render(request, "run.html", r=run, note_max=runs.NOTE_MAX, checks=checks)
 
 
 @app.post("/runs/{run_id}/pin")
@@ -226,6 +229,21 @@ def run_pin(run_id: int, pinned: str = Form("yes"), note: str | None = Form(None
     to, _, frag = _local_back(back, f"/runs/{run_id}").partition("#")
     to = f"{to}{'&' if '?' in to else '?'}msg={quote_plus(said)}" + (f"#{frag}" if frag else "")
     return RedirectResponse(to, status_code=303)
+
+
+@app.get("/regression/{report_id}", response_class=HTMLResponse)
+def regression_page(request: Request, report_id: int):
+    """One regression check (#86): a candidate run compared with a pinned baseline run."""
+    with db.tx() as conn:
+        rep = regression.get_report(conn, report_id)
+        if rep is None:
+            return RedirectResponse("/?error=No+such+regression+check.", status_code=303)
+        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        ids = {x["person_id"] for x in rep["rollups"].get("largest_changes", []) if x.get("person_id")}
+        names = dict(conn.execute("SELECT id, display_name FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL",
+                                  (sorted(ids),)).fetchall()) if ids else {}
+    return render(request, "regression.html", rep=rep, names=names, at=rep["created_at"].astimezone(tz),
+                  kind_names=runs.RUN_KINDS)
 
 
 STATUS_IMPORTS = 6  # rows of the imports table on Status; the rest are on /imports

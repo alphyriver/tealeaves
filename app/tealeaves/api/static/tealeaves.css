@@ -494,3 +494,5 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* Regression check (#86): rows where a tolerance broke. */
+table.regression tr.broken td:first-child { color: var(--ume); font-weight: 600; }

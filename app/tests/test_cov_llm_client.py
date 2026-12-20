@@ -167,7 +167,21 @@ def test_complete_json_validates_and_records_usage(make):
     gw = Gateway(_reply('{"mood": "warm"}', {"prompt_tokens": 12, "completion_tokens": 4}))
     client = make(gw, conn)
     assert client.complete_json("session_summary", [{"role": "user", "content": "hi"}], SCHEMA) == {"mood": "warm"}
-    assert conn.rows == [("local", "local-reader", "session_summary", 12, 4)]
+    (row,) = conn.rows
+    assert row[:7] == ("local", "local-reader", "session_summary", 12, 4, None, True) and row[7] >= 0
+
+
+def test_each_call_names_its_run_and_whether_the_reply_was_valid(make):
+    """#86: a call that didn't match the schema is recorded as not valid, the retry as valid, both with the run."""
+    conn = Conn()
+    gw = Gateway(_reply('not json', {"prompt_tokens": 5, "completion_tokens": 1}),
+                 _reply('{"mood": "ok"}', {"prompt_tokens": 9, "completion_tokens": 2}))
+    client = make(gw, conn)
+    client.run_id = 42
+    assert client.complete_json("topics", [], SCHEMA) == {"mood": "ok"}
+    assert [r[:7] for r in conn.rows] == [("local", "local-reader", "topics", 5, 1, 42, False),
+                                          ("local", "local-reader", "topics", 9, 2, 42, True)]
+    assert all(isinstance(r[7], float) for r in conn.rows)
 
 
 def test_no_usage_or_no_connection_records_nothing(make):
@@ -237,7 +251,7 @@ def test_embeddings_come_back_in_input_order_and_are_recorded(make):
         "usage": {"prompt_tokens": 7}}))
     assert make(gw, conn).embed(["a", "b"]) == [[0.1], [0.2]]
     assert gw.bodies()[0] == {"model": "local-embed", "input": ["a", "b"]}
-    assert conn.rows == [("local", "local-embed", "embed", 7, None)]
+    assert conn.rows[0][:7] == ("local", "local-embed", "embed", 7, None, None, None) and conn.rows[0][7] >= 0
 
 
 def test_embeddings_when_the_gateway_is_down_or_refuses(make):

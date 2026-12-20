@@ -47,13 +47,16 @@ class LLM:
         self.local_alias = c.get("analysis.models.local") or "local-reader"
         self.claude_alias = c.get("analysis.models.claude") or "claude-reader"
         self.embed_alias = c.get("analysis.models.embed") or "local-embed"
+        self.run_id: int | None = None  # the analysis run the calls belong to; the worker sets it (#86)
 
-    def _usage(self, route, model, job_type, usage):
+    def _usage(self, route, model, job_type, usage, valid: bool | None = None, seconds: float | None = None):
         if self.conn is None or not usage:
             return
         self.conn.execute(
-            "INSERT INTO llm_usage (route, model, job_type, prompt_tokens, completion_tokens) VALUES (%s,%s,%s,%s,%s)",
-            (route, model, job_type, usage.get("prompt_tokens"), usage.get("completion_tokens")),
+            """INSERT INTO llm_usage (route, model, job_type, prompt_tokens, completion_tokens, run_id, valid, seconds)
+               VALUES (%s,%s,%s,%s,%s,%s,%s,%s)""",
+            (route, model, job_type, usage.get("prompt_tokens"), usage.get("completion_tokens"), self.run_id, valid,
+             round(seconds, 3) if seconds is not None else None),
         )
 
     def chat(self, alias: str, messages: list[dict], json_mode: bool = True, temperature: float = 0.2) -> tuple[str, dict]:
@@ -93,13 +96,16 @@ class LLM:
         msgs = list(messages)
         last_err = None
         for attempt in range(2):  # validate, retry once with the error
+            t0 = time.monotonic()
             text, usage = self.chat(alias, msgs)
-            self._usage(route, alias, job_type, usage)
+            seconds = time.monotonic() - t0
             try:
                 data = json.loads(_strip_fences(text))
                 jsonschema.validate(data, schema)
+                self._usage(route, alias, job_type, usage, True, seconds)
                 return data
             except (json.JSONDecodeError, jsonschema.ValidationError) as e:
+                self._usage(route, alias, job_type, usage, False, seconds)
                 last_err = e
                 msgs = msgs + [{"role": "assistant", "content": text},
                                {"role": "user", "content": f"That did not match the JSON schema ({str(e)[:300]}). "
@@ -107,6 +113,7 @@ class LLM:
         raise LLMError(f"{job_type}: output did not match schema after retry: {last_err}")
 
     def embed(self, texts: list[str]) -> list[list[float]]:
+        t0 = time.monotonic()
         try:
             r = self.http.post("/embeddings", json={"model": self.embed_alias, "input": texts})
         except httpx.HTTPError as e:
@@ -116,7 +123,7 @@ class LLM:
         if r.status_code != 200:
             raise LLMError(f"embeddings {r.status_code}: {r.text[:300]}")
         data = r.json()
-        self._usage("local", self.embed_alias, "embed", data.get("usage"))
+        self._usage("local", self.embed_alias, "embed", data.get("usage"), None, time.monotonic() - t0)
         return [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]
 
 

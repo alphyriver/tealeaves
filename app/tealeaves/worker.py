@@ -167,6 +167,7 @@ def loop(queue: str, stop: threading.Event, once: bool = False) -> int:
         run_id = None
         try:
             run_id = start_run(conn, c, job_id, job_type)
+            llm.run_id = run_id
             res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
             finish_run(conn, run_id, "done", res)
             jobs.finish(conn, job_id, "done")

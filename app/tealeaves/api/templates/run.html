@@ -29,6 +29,13 @@
 </p>
 </section>
 
+<section data-key="checks">
+<h2>Compared with a baseline</h2>
+{% if checks %}<ul>{% for ch in checks %}<li><a href="/regression/{{ ch.id }}">Check {{ ch.id }}</a> against {{ 'run' if '-' not in ch.baseline and ',' not in ch.baseline else 'runs' }} {{ ch.baseline }}:
+<span class="{{ 'ok' if ch.passed else 'bad' }}">{{ 'every tolerance held' if ch.passed else ch.broken ~ ' tolerance' ~ ('s' if ch.broken != 1) ~ ' broken' }}</span><span class="muted">, {{ ch.at.strftime('%-d %b %Y, %H:%M') }}</span></li>{% endfor %}</ul>
+{% else %}<p class="key">Not checked yet. To see whether this run gives the same results as a pinned run, run <code>tealeaves regression --baseline N --candidate {{ r.id }}</code> on the server, with N the pinned run.</p>{% endif %}
+</section>
+
 <section class="wide" data-key="how">
 <h2>How it was made</h2>
 <table class="facts">

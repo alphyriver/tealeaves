@@ -291,7 +291,9 @@ def made_with(kind: str, models: dict | None, versions: dict | None) -> str:
 
 
 RUN_COLUMNS = """r.id, r.kind, r.status, r.pinned, r.notes, r.started_at, r.finished_at, r.models, r.versions,
-                 r.result, r.code_version, r.config_hash, j.scope"""
+                 r.result, r.code_version, r.config_hash, j.scope,
+                 (SELECT jsonb_build_object('id', g.id, 'passed', g.passed, 'baseline', g.baseline)
+                  FROM regression_reports g WHERE r.id = ANY(g.candidate_runs) ORDER BY g.id DESC LIMIT 1)"""
 
 
 def _who(conn, scope: dict | None) -> str | None:
@@ -322,7 +324,7 @@ def took(started: datetime | None, finished: datetime | None) -> str:
 
 def describe(conn, row, tz) -> dict:
     """A run as the pages show it."""
-    (rid, kind, status, pinned, notes, started, finished, models, versions, result, code, chash, scope) = row
+    (rid, kind, status, pinned, notes, started, finished, models, versions, result, code, chash, scope, check) = row
     return {
         "id": rid, "kind": kind, "what": RUN_KINDS.get(kind, kind.replace("_", " ").capitalize()),
         "who": _who(conn, scope), "status": status, "status_word": STATUS_WORDS.get(status, status.capitalize()),
@@ -330,6 +332,7 @@ def describe(conn, row, tz) -> dict:
         "finished": finished.astimezone(tz) if finished else None, "took": took(started, finished),
         "made_with": made_with(kind, models, versions), "models": models or {}, "versions": versions or {},
         "result": result, "code_version": code, "config_hash": chash,
+        "check": check,  # the newest regression check of this run against a baseline (#86)
     }
 
 

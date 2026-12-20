@@ -1,5 +1,5 @@
 """The demo seed for screenshots: the synthetic export (invented people only), three tracked people with summaries,
-topics, open loops and ratings, the analysis runs that made them (one pinned), life events, mood check-ins, the Telegram chat list, a connected-app token and a
+topics, open loops and ratings, the analysis runs that made them (one pinned, with a regression check against it), life events, mood check-ins, the Telegram chat list, a connected-app token and a
 few sends. Nothing here is real.
 
     DATABASE_URL=... python -m e2e.seed        # from the app folder; empties the database first
@@ -143,6 +143,8 @@ def seed(today: date | None = None) -> dict:
                                                   approved_by, preview_shown, what, size_bytes, token_id)
                         VALUES ('mcp', 'mcp:person_profile', 'demo', NULL, 4, 'token', false,
                                 'MCP person profile: 6 traits', 812, %s)""", (laptop,))
+        from tealeaves import regression  # the second count checked against the pinned first, as a speed-up would be
+        regression.save(conn, regression.check(conn, "1", "2"))
         conn.commit()
         return {"people": {n: p for n, (p, _) in people.items()},
                 "chat": people["Mei Ling Tan"][1],

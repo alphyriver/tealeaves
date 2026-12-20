@@ -11,6 +11,8 @@
   anonymiser-eval [FILE]    measure how much the anonymiser catches on a labelled test set
   model-bakeoff             run the session summary prompt with two local models side by side
   pin RUN [--note N] [--off]  pin an analysis run as a baseline (Status and /runs do the same), or unpin it
+  regression --baseline RUN --candidate RUN
+                            compare analysis runs with a pinned baseline; exits 1 when a tolerance is broken
   synth --out PATH          write a synthetic Telegram export for testing
 """
 from __future__ import annotations
@@ -165,6 +167,25 @@ def cmd_pin(a):
             raise SystemExit(f"no run {a.run}")
         conn.commit()
     print(f"{'unpinned' if a.off else 'pinned'} run {a.run}")
+def cmd_regression(a):
+    from . import db, regression
+
+    with db.connect() as conn:
+        try:
+            report = regression.check(conn, a.baseline, a.candidate,
+                                      regression.parse_limits(a.tolerance, "--tolerance"),
+                                      regression.parse_limits(a.max_changed, "--max-changed"))
+        except regression.CheckError as e:
+            print(f"regression: {e}", file=sys.stderr)
+            raise SystemExit(2)
+        if not a.no_save:
+            report["id"] = regression.save(conn, report)
+            conn.commit()
+    print(json.dumps(report, default=str, indent=2) if a.json else regression.format_text(report))
+    if not a.no_save and not a.json:
+        print(f"\nKept as report {report['id']} with run {max(report['candidate']['runs'])}.")
+    if not report["passed"]:
+        raise SystemExit(1)
 
 
 def cmd_synth(a):
@@ -210,6 +231,16 @@ def main(argv=None):
     s.add_argument("--note", help="why it is pinned (replaces the run's note)")
     s.add_argument("--off", action="store_true", help="unpin it instead, letting go of what the pin kept")
     s.set_defaults(fn=cmd_pin)
+    s = sub.add_parser("regression", help="compare analysis runs with a pinned baseline run (#86)")
+    s.add_argument("--baseline", required=True, help="run number, range or list, e.g. 41 or 40-52,60")
+    s.add_argument("--candidate", required=True, help="run number, range or list")
+    s.add_argument("--tolerance", action="append", metavar="METRIC=X",
+                   help="largest change allowed for a metric (* matches anything); exact when not given")
+    s.add_argument("--max-changed", action="append", metavar="KIND=SHARE",
+                   help="largest share of subjects whose findings of a kind may change, e.g. summary=0.1")
+    s.add_argument("--json", action="store_true", help="print the report as JSON")
+    s.add_argument("--no-save", action="store_true", help="don't keep the report with the candidate run")
+    s.set_defaults(fn=cmd_regression)
     s = sub.add_parser("synth")
     s.add_argument("--out", required=True)
     s.add_argument("--later", action="store_true")
