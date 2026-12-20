@@ -67,7 +67,9 @@ class LLM:
         self.json_schema = bool(c.get("llm.json_schema"))
         self.cache_prompt = bool(c.get("llm.cache_prompt"))
         self.thinking_off = str(c.get("llm.thinking") or "").lower() in ("off", "false", "no")
-        self._context: int | None = None
+        self._contexts: dict[str, int] = {}   # window per model alias (#187)
+        self._server_ids: dict[str, str | None] = {}
+        self._litellm: list | None = None
         self._tokenize: bool | None = None  # None: not tried yet; False: the server has no /tokenize
 
     # ---------------------------------------------------------------- context size and token counts (#81)
@@ -124,36 +126,65 @@ class LLM:
             time.sleep(1)
         return names
 
-    def context_tokens(self, route: str = "local") -> int:
-        """Tokens one request may use on a route: Claude's window, or for your own model what the server reports
-        per slot (llama-server /props, else ctx-size or context_length from /v1/models), else
-        analysis.context_tokens, else 16,384."""
+    def server_id(self, alias: str) -> str | None:
+        """The model server's own id for a LiteLLM alias (local-reader -> tealeaves-reader, #187): the setting
+        llm.model_server.ids.<alias>, else the model LiteLLM routes the alias to (its provider prefix dropped), else
+        the alias itself. None when nothing names one."""
+        if alias not in self._server_ids:
+            given = (self.c.get("llm.model_server.ids") or {}).get(alias)
+            found = str(given) if given else None
+            if found is None:
+                if self._litellm is None:
+                    from .runs import litellm_routes
+                    self._litellm = litellm_routes(self.c) or []
+                for route in self._litellm:
+                    if route.get("alias") == alias and route.get("model"):
+                        found = str(route["model"]).split("/", 1)[-1]
+                        break
+            self._server_ids[alias] = found or alias
+        return self._server_ids[alias]
+
+    @staticmethod
+    def _window(m: dict) -> int | None:
+        """Tokens per request one /v1/models entry allows: its preset's ctx-size split between its parallel slots
+        (#90), else its context_length."""
+        preset = (m.get("status") or {}).get("preset") if isinstance(m.get("status"), dict) else None
+        keys = {}
+        for line in preset.splitlines() if isinstance(preset, str) else []:
+            k, _, v = line.partition("=")
+            if v.strip().isdigit():
+                keys[k.strip()] = int(v.strip())
+        if keys.get("ctx-size"):
+            return keys["ctx-size"] // max(1, keys.get("parallel") or keys.get("np") or 1)
+        if isinstance(m.get("context_length"), int) and m["context_length"] > 0:
+            return m["context_length"]
+        return None
+
+    def context_tokens(self, route: str = "local", model: str | None = None) -> int:
+        """Tokens one request may use on a route: Claude's window, or for one of your models (an alias; the reader by
+        default) what the server reports for that model: llama-server /props on a single-model server, else that
+        model's own entry in /v1/models, matched by server_id (#187). A shared router lists other apps' models too,
+        so an entry that isn't this model's is never used. Else analysis.context_tokens, else 16,384."""
         if route == "claude":
             return CLAUDE_CONTEXT_TOKENS
-        if self._context is None:
+        alias = model or self.local_alias
+        if alias not in self._contexts:
             found = None
             props = self._server_get("/props")
-            if isinstance(props, dict):
+            if isinstance(props, dict) and props.get("role") != "router":  # a router's /props speaks for no model
                 n = (props.get("default_generation_settings") or {}).get("n_ctx") or props.get("n_ctx")
                 found = int(n) if isinstance(n, (int, float)) and n > 0 else None
             if found is None:
                 models = self._server_get("/v1/models")
-                sizes = []
-                for m in (models or {}).get("data", []) if isinstance(models, dict) else []:
-                    preset = (m.get("status") or {}).get("preset") if isinstance(m.get("status"), dict) else None
-                    keys = {}
-                    for line in preset.splitlines() if isinstance(preset, str) else []:
-                        k, _, v = line.partition("=")
-                        if v.strip().isdigit():
-                            keys[k.strip()] = int(v.strip())
-                    if keys.get("ctx-size"):
-                        # the KV cache is split between parallel slots (#90)
-                        sizes.append(keys["ctx-size"] // max(1, keys.get("parallel") or keys.get("np") or 1))
-                    if isinstance(m.get("context_length"), int):
-                        sizes.append(m["context_length"])
-                found = min(sizes) if sizes else None
-            self._context = found or int(self.c.get("analysis.context_tokens") or DEFAULT_CONTEXT_TOKENS)
-        return self._context
+                data = [m for m in (models or {}).get("data", []) if isinstance(m, dict)] \
+                    if isinstance(models, dict) else []
+                wanted = self.server_id(alias) if data else None
+                mine = [m for m in data if m.get("id") == wanted]
+                if not mine and len(data) == 1 and not (isinstance(props, dict) and props.get("role") == "router"):
+                    mine = data  # a server with one model, under another name
+                found = self._window(mine[0]) if mine else None
+            self._contexts[alias] = found or int(self.c.get("analysis.context_tokens") or DEFAULT_CONTEXT_TOKENS)
+        return self._contexts[alias]
 
     def count_tokens(self, text: str, route: str = "local") -> int:
         """Tokens in text: the model server's own tokenizer where it has one (llama-server /tokenize), else a

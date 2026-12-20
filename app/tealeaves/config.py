@@ -91,7 +91,9 @@ DEFAULTS: dict[str, Any] = {
     # use 0). json_schema, cache_prompt and thinking come with the model switch (#82) and act on the local
     # route only: the job's JSON schema in response_format, so the server keeps the answer to it; llama-server's
     # prompt cache; thinking "off" for a model that thinks by default (Qwen4).
-    "llm": {"base_url": "http://litellm:4000/v1", "model_server": {"kind": "ollama", "url": None},
+    # model_server.ids: the model server's own id for a LiteLLM alias, when LiteLLM can't say (#187), e.g.
+    # {"local-reader": "tealeaves-reader"}; a shared llama-server router lists other apps' models too.
+    "llm": {"base_url": "http://litellm:4000/v1", "model_server": {"kind": "ollama", "url": None, "ids": {}},
             "ollama_url": "http://ollama:11434", "timeout_seconds": 600,
             "temperature": 0.2, "rating_temperature": 0.0, "json_schema": False, "cache_prompt": False,
             "thinking": None},

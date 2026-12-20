@@ -138,7 +138,8 @@ def cmd_model_bakeoff(a):
         waiting = [b for b in check_jobs.unfinished(conn) if b["kind"] == "session_labels"]
         version, template = llm_jobs.load_prompt("session_summary")
         system = llm_jobs.fill(template, owner=ctx.me_name)
-        bud = ctx.budget("session_summary", system)
+        # both models read the same input, so it fits the smaller of their two windows (#187)
+        bud = tb.Budget(llm, "local", "session_summary", system, models=(a.model_a, a.model_b))
         rows = conn.execute(
             """SELECT s.id, s.started_at, ch.counterpart_person_id, p.display_name FROM sessions s
                JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id

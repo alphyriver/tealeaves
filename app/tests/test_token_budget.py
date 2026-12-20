@@ -63,10 +63,12 @@ def test_context_from_the_servers_props(monkeypatch, tmp_path):
 
 
 def test_context_from_the_model_list_then_the_setting(monkeypatch, tmp_path):
-    models = {"data": [{"id": "a", "status": {"preset": "model = a.gguf\nctx-size = 40960\nnope"}},
+    models = {"data": [{"id": "local-reader", "status": {"preset": "model = a.gguf\nctx-size = 40960\nnope"}},
                        {"id": "b", "context_length": 24576}, {"id": "c", "status": "loaded"}]}
     llm = _llm(monkeypatch, tmp_path, routes={"/props": {"n_ctx": "lots"}, "/v1/models": models})
-    assert llm.context_tokens() == 24576  # the smallest any model reports
+    assert llm.context_tokens() == 40960  # the reader's own entry, not the smallest (#187)
+    assert llm.context_tokens(model="b") == 24576 and llm.context_tokens(model="c") == 16384
+    assert llm.context_tokens(model="nobody") == 16384  # not listed: the setting or 16,384, never another model's
     assert _llm(monkeypatch, tmp_path, routes={"/v1/models": {"data": []}}, context_tokens=8192).context_tokens() == 8192
     # two parallel slots share the KV cache, so each request gets half (#90)
     split = {"data": [{"id": "a", "status": {"preset": "ctx-size = 131072\nparallel = 2"}}]}
@@ -79,6 +81,48 @@ def test_context_from_the_model_list_then_the_setting(monkeypatch, tmp_path):
     assert ollama.context_tokens() == 4096 and ollama.server_calls == []
     broken = _llm(monkeypatch, tmp_path, server="weird")
     assert broken.context_tokens() == 16384 and broken.count_tokens("abc") == 1
+
+
+def test_context_on_a_shared_router_is_the_jobs_own_model(monkeypatch, tmp_path):
+    """#187: a llama-server router (role router, n_ctx 0) lists other apps' presets too, such as a 2,048 embedder.
+    Each alias gets the window of the preset LiteLLM routes it to."""
+    router = {"/props": {"role": "router", "default_generation_settings": {"n_ctx": 0}},
+              "/v1/models": {"data": [
+                  {"id": "other-app-embed", "status": {"preset": "ctx-size = 2048"}},
+                  {"id": "other-app-chat", "status": {"preset": "ctx-size = 8192"}},
+                  {"id": "tealeaves-reader", "status": {"value": "loaded", "preset": "ctx-size = 16384"}},
+                  {"id": "tealeaves-reader-alt", "status": {"preset": "ctx-size = 131072\nparallel = 2"}}]},
+              "/model/info": {"data": [
+                  {"model_name": "local-reader", "litellm_params": {"model": "openai/tealeaves-reader"}},
+                  {"model_name": "local-reader-alt", "litellm_params": {"model": "openai/tealeaves-reader-alt"}},
+                  {"model_name": "claude-reader", "litellm_params": {"model": "anthropic/claude"}}]}}
+    llm = _llm(monkeypatch, tmp_path, routes=router)
+    assert llm.server_id("local-reader") == "tealeaves-reader"
+    assert llm.context_tokens() == 16384 and llm.context_tokens(model="local-reader-alt") == 65536
+    assert llm.context_tokens() == 16384  # kept per model
+    assert sum(1 for c in llm.server_calls if c[1].endswith("/model/info")) == 1  # LiteLLM asked once
+    # an alias LiteLLM doesn't know, on a router of many: the setting, not another app's preset
+    assert _llm(monkeypatch, tmp_path, routes={k: v for k, v in router.items() if k != "/model/info"},
+                context_tokens=12000).context_tokens() == 12000
+    # the setting names the server's id when LiteLLM can't
+    from tealeaves import config as cfg
+    from tealeaves import llm as llm_mod
+    named = _llm(monkeypatch, tmp_path, routes={k: v for k, v in router.items() if k != "/model/info"})
+    named.c = cfg.Config(cfg._deep_merge(named.c.data, {"llm": {"model_server": {
+        "ids": {"local-reader": "tealeaves-reader-alt"}}}}))
+    assert named.server_id("local-reader") == "tealeaves-reader-alt" and named.context_tokens() == 65536
+    # one model on a plain server, listed under another name: that model's window
+    one = {"/v1/models": {"data": [{"id": "qwen.gguf", "context_length": 32768}]}}
+    assert _llm(monkeypatch, tmp_path, routes=one).context_tokens() == 32768
+
+
+def test_budget_over_two_models_is_the_smaller_window(monkeypatch, tmp_path):
+    from tealeaves.analysis import budget as tb
+    models = {"/v1/models": {"data": [{"id": "local-reader", "context_length": 32768},
+                                      {"id": "local-reader-alt", "context_length": 8192}]}}
+    llm = _llm(monkeypatch, tmp_path, routes=models)
+    assert tb.Budget(llm, "local", "session_summary", "s", models=("local-reader", "local-reader-alt")).context == 8192
+    assert tb.Budget(llm, "local", "session_summary", "s").context == 32768
 
 
 def test_tokens_from_the_servers_tokenizer_else_the_estimate(monkeypatch, tmp_path):

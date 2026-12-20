@@ -31,13 +31,18 @@ class PromptTooLong(RuntimeError):
 class Budget:
     """The token budget of one kind of call, and a cached counter for the text packed into it."""
 
-    def __init__(self, llm, route: str, job_type: str, system: str):
+    def __init__(self, llm, route: str, job_type: str, system: str, models: tuple[str, ...] | None = None):
+        """models: the aliases the prompt will go to, when not just the route's usual model; the budget is the
+        smallest of their windows, so each reads the same input (the bake-off's two models, #187)."""
         self.llm, self.route, self.job_type = llm, route, job_type
         self._cache: dict[str, int] = {}
         # A client without these (a stand-in in tests, an older client) gets the default window and the estimate.
         context = getattr(llm, "context_tokens", None)
-        self.context = context(route) if context else (CLAUDE_CONTEXT_TOKENS if route == "claude"
-                                                         else DEFAULT_CONTEXT_TOKENS)
+        if context and models:
+            self.context = min(context(route, m) for m in models)
+        else:
+            self.context = context(route) if context else (CLAUDE_CONTEXT_TOKENS if route == "claude"
+                                                             else DEFAULT_CONTEXT_TOKENS)
         self._counter = getattr(llm, "count_tokens", None)
         self.answer = ANSWER_TOKENS.get(job_type, DEFAULT_ANSWER)
         self.system = self.count(system)
