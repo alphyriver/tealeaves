@@ -147,10 +147,18 @@ def seed(today: date | None = None) -> dict:
         from tealeaves import checks
         sent = checks.create_sentiment_batch(conn, n=12, seed=1)
         sess = checks.create_session_batch(conn, n=5, seed=1)
-        for bid, form in ((sent, {"label": "positive"}), (sent, {"label": "neutral"}), (sent, {"label": "positive"}),
-                          (sess, {"follow_up_questions_me": "2", "self_disclosure_them": "1", "disagreement": "no"})):
-            iid = checks.next_item(conn, bid)["id"]
-            checks.answer(conn, bid, iid, form)
+        mood_model = "cardiffnlp/twitter-xlm-roberta-base-sentiment"
+        for bid, form, model_says in (
+                (sent, {"label": "positive"}, "positive"), (sent, {"label": "neutral"}, "neutral"),
+                (sent, {"label": "positive"}, "neutral"), (sent, {"label": "negative"}, "negative"),
+                (sent, {"label": "neutral"}, "neutral"), (sent, {"label": "positive"}, "positive"),
+                (sess, {"follow_up_questions_me": "2", "self_disclosure_them": "1", "disagreement": "no"}, None)):
+            item = checks.next_item(conn, bid)
+            checks.answer(conn, bid, item["id"], form)
+            if model_says:  # the mood model's own label for the same message, so the page can show agreement
+                conn.execute("""INSERT INTO message_scores (message_id, model, model_version, sentiment, sentiment_label)
+                                SELECT message_id, %s, '1', 0, %s FROM check_items WHERE id = %s""",
+                             (mood_model, model_says, item["id"]))
         events = checks.create_pairs(
             conn, "life_events", "Life events in summaries", "Which reads truer to what happened?",
             {"a": {"label": "Without life events"}, "b": {"label": "With life events"}},

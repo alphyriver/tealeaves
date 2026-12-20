@@ -14,6 +14,12 @@
 <section data-key="labels">
 <h2>Agreement with your labels</h2>
 <p class="prose">{{ rep.labels.note }}</p>
+{% if rep.labels.available %}{% set lb, lc = rep.labels.baseline, rep.labels.candidate %}
+<table class="regression"><tr><th>Your label</th><th style="text-align:right">Baseline</th><th style="text-align:right">Candidate</th></tr>
+{% for key, f in (lb.fields or lc.fields).items() %}<tr><td>{{ f.label }}</td>
+{% for side in (lb, lc) %}{% set x = (side.fields or {}).get(key) %}<td style="text-align:right">{% if x and x.spearman is not none %}{{ '%.2f'|format(x.spearman) }}<br><span class="muted">off by {{ x.mean_gap }} on average</span>{% else %}none{% endif %}</td>{% endfor %}</tr>{% endfor %}
+<tr><td>Disagreed or not</td>{% for side in (lb, lc) %}{% set d = side.disagreement %}<td style="text-align:right">{% if d and d.kappa is not none %}kappa {{ '%.2f'|format(d.kappa) }}<br><span class="muted">{{ pct(d.share_same) }} the same</span>{% else %}none{% endif %}</td>{% endfor %}</tr>
+</table>{% endif %}
 </section>
 
 {% set r = rep.rollups %}

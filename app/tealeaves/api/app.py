@@ -257,6 +257,9 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
         result = check_store.pair_result(conn, batch)
     elif batch and batch["kind"] != "pairs" and batch["done"]:
         result = check_store.label_result(conn, batch)
+        if batch["kind"] == "sentiment":
+            from .. import agreement
+            result["models"] = [m for m in agreement.sentiment_agreement(conn) if m["enough"]]
     return render(request, "checks.html", batch=batch, item=item, result=result, batches=every,
                   started=check_store.started_label_batches(conn), error=error,
                   sentiment_labels=check_store.SENTIMENT_LABELS, session_fields=check_store.SESSION_FIELDS,

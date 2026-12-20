@@ -259,7 +259,8 @@ def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkey
     _run("model-bakeoff", "--model-a", "model-a", "--model-b", "model-b", "-n", "5")
     out = capsys.readouterr().out
     assert "Model comparison ready on the Checks page (/checks/" in out and ": 2 pairs." in out
-    assert "model-b: " in out and "1 failed or invalid" in out
+    assert "model-b: " in out and "1 of 3 failed or not valid, no agreement figure" in out
+    assert "No labelled conversations yet" in out
     (batch,) = checks.batches(conn)
     assert (batch["purpose"], batch["kind"], batch["total"], batch["title"]) == \
         ("model", "pairs", 2, "Model comparison: 2 conversations")

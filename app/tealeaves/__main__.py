@@ -21,6 +21,7 @@ import argparse
 import asyncio
 import json
 import logging
+import random
 import sys
 import time
 from pathlib import Path
@@ -108,12 +109,14 @@ def cmd_anonymiser_eval(a):
 
 
 def cmd_model_bakeoff(a):
-    """#82: run the same conversations through two local models and put both summaries on the Checks page as a
-    blind model comparison (#50). Conversations are picked across English, Singlish and Chinese where the archive
-    has them. Real chat text stays in the database, never in a file."""
-    from . import checks
+    """#82: run the same conversations through two local models, put both summaries on the Checks page as a blind
+    model comparison (#50), and score each model against the conversations you labelled there. Conversations are
+    picked across English, Singlish and Chinese where the archive has them. Real chat text stays in the database,
+    never in a file."""
+    from . import agreement, checks
     from . import config as cfg
     from . import db
+    from .analysis import budget as tb
     from .analysis import llm_jobs
     from .analysis.sessions import session_messages
     from .analysis.text import language
@@ -127,56 +130,96 @@ def cmd_model_bakeoff(a):
         except llm_jobs.NoOwner as e:
             sys.exit(f"model-bakeoff: {e}")
         version, template = llm_jobs.load_prompt("session_summary")
-        candidates = conn.execute(
+        system = llm_jobs.fill(template, owner=ctx.me_name)
+        bud = ctx.budget("session_summary", system)
+        rows = conn.execute(
             """SELECT s.id, s.started_at, ch.counterpart_person_id, p.display_name FROM sessions s
                JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
                WHERE ch.kind = 'direct' AND ch.skipped_reason IS NULL AND NOT ch.excluded AND NOT p.excluded
-                 AND p.forgotten_at IS NULL AND s.message_count >= 6
-               ORDER BY random() LIMIT %s""", (a.n * 20,)).fetchall()
-        by_lang: dict[str, list] = {lang: [] for lang in checks.LANGUAGES}
+                 AND p.forgotten_at IS NULL AND s.message_count >= 6""").fetchall()
+        info = {r[0]: r for r in rows}
+        labels = {sid: v for sid, v in agreement.session_labels(conn).items() if sid in info}
+        candidates = [info[sid] for sid in random.sample(sorted(info), min(len(info), a.n * 20))]
         texts = {}
+
+        def messages(sid):
+            if sid not in texts:
+                texts[sid] = session_messages(conn, sid, 200)
+            return texts[sid]
+
+        by_lang: dict[str, list] = {lang: [] for lang in checks.LANGUAGES}
         for row in candidates:
-            rows = session_messages(conn, row[0], 200)
-            texts[row[0]] = rows
-            by_lang[language(" ".join(r[4] or "" for r in rows))].append(row)
+            by_lang[language(" ".join(r[4] or "" for r in messages(row[0])))].append(row)
         picked, per = [], -(-a.n // len(checks.LANGUAGES))
         for lang in checks.LANGUAGES:
             picked += by_lang[lang][:per]
         picked += [r for r in candidates if r not in picked]
         picked = picked[:a.n]
-        sides = {"a": {"label": a.model_a, "seconds": 0.0, "failed": 0},
-                 "b": {"label": a.model_b, "seconds": 0.0, "failed": 0}}
-        pairs = []
-        for sid, started, pid, name in picked:
-            user = llm_jobs.transcript(ctx, texts[sid], started)
-            system = llm_jobs.fill(template, owner=ctx.me_name)
-            out = {}
+        sides = {s: {"label": m, "seconds": 0.0, "calls": 0, "failed": 0}
+                 for s, m in (("a", a.model_a), ("b", a.model_b))}
+        outputs: dict[str, dict[int, dict]] = {"a": {}, "b": {}}
+        trimmed = 0
+        # the compared conversations first, then every labelled one not among them, for agreement
+        for sid in [r[0] for r in picked] + [sid for sid in labels if sid not in {r[0] for r in picked}]:
+            rs = messages(sid)
+            if not any(r[4] for r in rs):
+                continue  # nothing to read, as the summary job skips it
+            sent, user = tb.keep_ends(rs, lambda x, sid=sid: llm_jobs.transcript(ctx, x, info[sid][1]), bud)
+            trimmed += len(sent) < len(rs)
+            user = tb.shorten(user, bud)
             for side in ("a", "b"):
                 t0 = time.time()
+                sides[side]["calls"] += 1
                 try:
                     text, _ = llm.chat(sides[side]["label"], [{"role": "system", "content": system},
                                                               {"role": "user", "content": user}])
-                    out[side] = checks.summary_text(json.loads(_strip_fences(text)))
+                    res = json.loads(_strip_fences(text))
+                    if not isinstance(res, dict) or not checks.summary_text(res):
+                        raise ValueError("not a summary")
+                    outputs[side][sid] = res
                 except Exception:
                     sides[side]["failed"] += 1
                 sides[side]["seconds"] += time.time() - t0
-            if len(out) == 2 and all(out.values()):
+        pairs = []
+        for sid, started, pid, name in picked:
+            if sid in outputs["a"] and sid in outputs["b"]:
                 pairs.append({"subject": f"a conversation with {name}, {started:%-d %b %Y}", "person_ids": [pid],
-                              "session_id": sid, "text_a": out["a"], "text_b": out["b"]})
-        for side in sides.values():
+                              "session_id": sid, "text_a": checks.summary_text(outputs["a"][sid]),
+                              "text_b": checks.summary_text(outputs["b"][sid])})
+        for key, side in sides.items():
+            side["agreement"] = agreement.session_agreement(labels, outputs[key])
+            side["seconds_per_summary"] = round(side["seconds"] / side["calls"], 1) if side["calls"] else None
             side["seconds"] = round(side["seconds"], 1)
-            side["notes"] = f"{side['seconds']:g} s in all, {side['failed']} failed or invalid"
+            score = side["agreement"].get("score")
+            side["notes"] = (f"{side['seconds_per_summary']:g} s a summary, {side['failed']} of {side['calls']} "
+                             f"failed or not valid, " + (f"rank agreement with your labels {score:.2f}"
+                                                         if score is not None else "no agreement figure"))
         if not pairs:
             conn.rollback()
             sys.exit(f"model-bakeoff: no conversation got a valid summary from both models "
                      f"({sides['a']['failed']} and {sides['b']['failed']} failed)")
+        winner = agreement.better(sides["a"]["agreement"], sides["b"]["agreement"])
+        rule_note = ("The model is picked by how well it agrees with your labels; this only breaks a tie. "
+                     + (f"{sides[winner]['label']} agrees better." if winner
+                        else "Neither agrees better yet, so this comparison decides."))
         bid = checks.create_pairs(
             conn, "model", f"Model comparison: {len(pairs)} conversations",
-            "Which summary reads truer to the conversation?", {**sides, "prompt": version}, pairs,
-            {"note": "The model is picked by how well it agrees with your labels; this only breaks a tie."})
+            "Which summary reads truer to the conversation?",
+            {**sides, "prompt": version, "trimmed": trimmed, "labelled": len(labels)}, pairs, {"note": rule_note})
         conn.commit()
     print(f"Model comparison ready on the Checks page (/checks/{bid}): {len(pairs)} pairs. "
           f"{a.model_a}: {sides['a']['notes']}; {a.model_b}: {sides['b']['notes']}.")
+    if not labels:
+        print("No labelled conversations yet: label some on the Checks page, then run this again to score both "
+              "models against them.")
+    elif winner:
+        print(f"{sides[winner]['label']} agrees better with your {len(labels)} labelled conversations.")
+    else:
+        print(f"Neither model agrees better with your {len(labels)} labelled conversations; the blind comparison "
+              "decides.")
+    if trimmed:
+        print(f"{trimmed} conversation{'s were' if trimmed != 1 else ' was'} too long for the window and lost "
+              "messages from the middle.")
 
 
 def cmd_pin(a):

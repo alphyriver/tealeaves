@@ -203,7 +203,7 @@ def test_rollups_not_compared_and_notes(conn):
         "compared": False, "note": "No finished count of messages (rollups run) on the baseline side."}
     assert rep["notes"] == ["The baseline isn't pinned, so a later run may already have replaced some of its output.",
                             f"Some runs didn't finish: {cand}.", "The two sides ran with different settings."]
-    assert rep["labels"]["available"] is False and "#50" in rep["labels"]["note"]
+    assert rep["labels"]["available"] is False and "Checks page" in rep["labels"]["note"]
     base_count, cand_count = _run(conn, "rollups"), _run(conn, "rollups")
     assert rg.check(conn, str(base_count), str(cand_count))["rollups"]["note"].startswith(f"Run {base_count} has no")
     assert rg.check(conn, str(base_count), str(cand))["rollups"]["note"].endswith("on the candidate side.")
@@ -211,13 +211,6 @@ def test_rollups_not_compared_and_notes(conn):
         rg.check(conn, f"{base}-{cand}", str(cand))
     text = rg.format_text(rep)
     assert "Passed: every tolerance held." in text and "Model output: neither side wrote any." in text
-
-
-@needs_db
-def test_hand_labels_are_noted_when_their_table_exists(conn):
-    from tealeaves import regression as rg
-    conn.execute("CREATE TABLE hand_labels (id int)")
-    assert rg.label_agreement(conn, [1], [2])["note"].startswith("Hand labels exist")
 
 
 @needs_db

@@ -153,10 +153,17 @@ docker compose exec worker python -m tealeaves model-bakeoff -n 20 --model-a loc
 ```
 Summarises the same 20 conversations (spread across English, Singlish and Chinese where the archive has
 them) with both models and puts the pairs on the Checks page as a blind model comparison: you judge each
-pair without knowing which model wrote which, and see the result once every pair is judged. Label 200 of
-your messages and 50 conversations on the same page: the model is picked by how well it agrees with your
-labels, and the comparison only breaks a tie. Nothing is written to a file. Change the `local-reader` line
-in `litellm/config.yaml` to the winner and `docker compose restart litellm`.
+pair without knowing which model wrote which, and see the result once every pair is judged.
+
+Label 50 conversations on the same page first: the bake-off also runs both models on every conversation
+you labelled and prints how closely each one's counts (follow-up questions, personal sharing) and
+disagreement match yours. The model is picked by that agreement, and the blind comparison only breaks a
+tie. It also prints seconds per summary and how many answers weren't valid. Nothing is written to a file.
+Change the `local-reader` line in `litellm/config.yaml` to the winner and `docker compose restart litellm`.
+
+Your labels for 200 messages score the mood model the same way: the Checks page shows how often it gives
+your label, per language. Every regression check (`tealeaves regression`) shows both sides' agreement with
+your labelled conversations.
 
 ## Sending work to Claude (off by default)
 

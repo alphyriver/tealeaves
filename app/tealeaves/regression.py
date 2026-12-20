@@ -8,8 +8,9 @@ and its PR attaches this check against a pinned baseline run. A run here is a ro
 job is its own run, either side may name several runs (ranges and commas), compared as one set.
 
 The report compares:
-- Agreement with your hand labels, for both sides: filled in once the Checks page (#50) has labels; until then the
-  report says there are none.
+- Agreement with your hand labels, for both sides: how the summaries each side wrote compare with the
+  conversations you labelled on the Checks page (#50). It is reported, not a tolerance: a speed-up that changes
+  the output already shows in the model's output below.
 - Every metric rollup of the newest rollups run on each side: the change per metric and per person, broken when a
   value moves more than its tolerance. Tolerances are exact (0) unless given with --tolerance METRIC=X, where
   METRIC may use * (the longest matching pattern wins). A metric only the candidate has is new and breaks nothing;
@@ -105,12 +106,39 @@ def _side(conn, ids: list[int]) -> dict:
 # ---------------------------------------------------------------- hand labels
 
 def label_agreement(conn, base: list[int], cand: list[int]) -> dict:
-    """Agreement with your hand labels for each side. Hand labels come with the Checks page (#50, #82); until
-    they exist there is nothing to agree with."""
-    has_table = conn.execute("SELECT to_regclass('public.hand_labels') IS NOT NULL").fetchone()[0]
-    if not has_table:
-        return {"available": False, "note": "No hand labels yet. They come with the Checks page (#50)."}
-    return {"available": False, "note": "Hand labels exist, but this version of the check doesn't read them yet."}
+    """Agreement with the conversations you labelled on the Checks page (#50), for the summaries each side wrote.
+    A side that wrote no summaries of labelled conversations has no figure."""
+    from . import agreement
+    labels = agreement.session_labels(conn)
+    if not labels:
+        return {"available": False, "note": "No labelled conversations yet. Label some on the Checks page."}
+    sides = {"baseline": agreement.session_agreement(labels, agreement.summaries_from_runs(conn, base)),
+             "candidate": agreement.session_agreement(labels, agreement.summaries_from_runs(conn, cand))}
+    if not any(s.get("score") is not None for s in sides.values()):
+        return {"available": False, "labelled": len(labels),
+                "note": "Neither side summarised enough of the conversations you labelled to compare."}
+    b, c = sides["baseline"].get("score"), sides["candidate"].get("score")
+    out = {"available": True, "labelled": len(labels), **sides}
+    if b is not None and c is not None:
+        out["change"] = round(c - b, 3)
+    out["note"] = labels_note(out)
+    return out
+
+
+def _side_words(side: dict) -> str:
+    if side.get("score") is None:
+        return f"no figure ({side['compared']} of the labelled conversations summarised)"
+    return f"{side['score']:.2f} over {side['compared']} conversations"
+
+
+def labels_note(labels: dict) -> str:
+    """One line on agreement: the average rank agreement (Spearman) of the four counts, 1 being the same order as
+    yours."""
+    words = (f"Rank agreement with your {labels['labelled']} labelled conversations (1 is the same order as yours): "
+             f"baseline {_side_words(labels['baseline'])}, candidate {_side_words(labels['candidate'])}")
+    if "change" in labels:
+        words += f", a change of {labels['change']:+.2f}"
+    return words + "."
 
 
 # ---------------------------------------------------------------- rollups

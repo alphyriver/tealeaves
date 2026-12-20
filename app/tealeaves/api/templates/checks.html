@@ -75,7 +75,8 @@ conversations, so tealeaves can check its models against you. Nothing here leave
 <h2>Your labels so far</h2>
 <table class="checkresult"><tr><th scope="col">Language</th>{% for value, label in sentiment_labels %}<th scope="col" style="text-align:right">{{ label }}</th>{% endfor %}</tr>
 {% for lang, counts in result.by_language.items() %}<tr><td>{{ lang|capitalize }}</td>{% for value, label in sentiment_labels %}<td style="text-align:right">{{ counts.get(value, 0) }}</td>{% endfor %}</tr>{% endfor %}</table>
-<p class="key">tealeaves compares its mood scores and models with these labels when it picks the model.</p>
+{% for m in result.models %}<p class="key" data-key="mood-agreement">The mood model {{ m.model.split('/')[-1] }} gives your label for {{ pct(m.share_same) }} of the {{ m.n }} messages you labelled{% if m.kappa is not none %} (kappa {{ '%.2f'|format(m.kappa) }}){% endif %}{% set parts = [] %}{% for lang, x in m.by_language.items() if x.n %}{% set _ = parts.append(lang|capitalize ~ ' ' ~ pct(x.share_same)) %}{% endfor %}{% if parts %}: {{ parts|join(', ') }}{% endif %}.</p>
+{% else %}<p class="key">tealeaves compares its mood scores and models with these labels when it picks the model.</p>{% endfor %}
 {% elif result %}
 <h2>Your labels so far</h2>
 <p class="prose">On average, per conversation: {% for key, label in session_fields %}{{ label|lower }} {{ '%.1f'|format(result.means[key]) }}{{ ', ' if not loop.last }}{% endfor %}. You disagreed in {{ result.disagreements }} of {{ batch.done }}.</p>
