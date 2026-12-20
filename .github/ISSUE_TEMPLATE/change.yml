@@ -1,0 +1,35 @@
+name: Change
+description: A new page, metric, pipeline step or improvement
+body:
+  - type: markdown
+    attributes:
+      value: One issue per change. Describe structure and counts only, never message content from real chats.
+  - type: textarea
+    id: today
+    attributes:
+      label: What happens today
+    validations:
+      required: true
+  - type: textarea
+    id: build
+    attributes:
+      label: What to build
+      description: Pages, settings, jobs, tables. For a metric, the research it rests on and how far to trust it.
+    validations:
+      required: true
+  - type: textarea
+    id: accuracy
+    attributes:
+      label: Accuracy check
+      description: For a speed-up, the expected effect (identical, or within a stated tolerance) and the regression check against a pinned run.
+  - type: textarea
+    id: done
+    attributes:
+      label: Done when
+    validations:
+      required: true
+  - type: input
+    id: depends
+    attributes:
+      label: Depends on
+      description: Issue numbers, if any.

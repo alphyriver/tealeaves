@@ -1,0 +1,29 @@
+name: Bug
+description: Something that doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Describe structure and counts only. Never paste message content, names or exports from real chats.
+  - type: textarea
+    id: happens
+    attributes:
+      label: What happens
+      description: Steps, the page or command, and what it showed. Counts and error messages are fine.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What should happen
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Version or commit
+      description: The release (Status page) or the commit, and whether it's the server or a local stack.
+  - type: textarea
+    id: notes
+    attributes:
+      label: Cause and fix, if known
