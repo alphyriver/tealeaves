@@ -3,8 +3,9 @@
 # Run it from the Actions tab, or: gh workflow run prerelease.yml -f tag=0.7.0-rc.1
 # It builds the three images from the open release pull request's branch, which is main with the next version
 # filled in, and pushes them as ghcr.io/<owner>/tealeaves:<tag> (and -gpu, -postgres) plus sha-<commit>.
-# It never moves `latest` or the X.Y tag, and it creates no git tag and no GitHub release, so release-please
-# and the published releases are unaffected. Details: docs/releasing.md.
+# Then it creates the GitHub release v<tag> on that commit, marked as a pre-release and never as latest.
+# It never moves the `latest` image or the X.Y tag, and never replaces a release that exists, so
+# release-please and the published releases are unaffected. Details: docs/releasing.md.
 name: Pre-release images
 
 on:
@@ -32,7 +33,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     permissions:
-      contents: read
+      contents: write   # create the pre-release and its tag
       packages: write   # push to ghcr.io/<owner>/tealeaves, tealeaves-gpu and tealeaves-postgres
     env:
       TAG: ${{ inputs.tag }}
@@ -154,3 +155,36 @@ jobs:
             echo "- \`${GPU}:${TAG}\` (\`${GPU_DIGEST}\`)"
             echo "- \`${POSTGRES}:${TAG}\` (\`${POSTGRES_DIGEST}\`)"
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Create the GitHub pre-release
+        # gh release create stops if v<tag> exists already, so a re-run never replaces a release.
+        env:
+          SHA: ${{ steps.commit.outputs.sha }}
+          BASE: ${{ steps.names.outputs.base }}
+          BASE_DIGEST: ${{ steps.base.outputs.digest }}
+          GPU_DIGEST: ${{ steps.gpu.outputs.digest }}
+          POSTGRES_DIGEST: ${{ steps.postgres.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          previous=$(gh api "repos/${GH_REPO}/releases/latest" --jq .tag_name)
+          cat > notes.md <<NOTES
+          A pre-release of ${TAG%-rc.*}, for trying it on a server before it is published. Built from ${SHA}.
+          Changes since ${previous}: https://github.com/${GH_REPO}/compare/${previous}...${SHA}
+
+          Going back to ${previous} after this isn't supported, because it may run new migrations: move forward
+          to the next pre-release or to the release.
+
+          ## Images
+
+          | Image | Digest |
+          |---|---|
+          | \`${BASE}:${TAG}\` | \`${BASE_DIGEST}\` |
+          | \`${BASE}-gpu:${TAG}\` | \`${GPU_DIGEST}\` |
+          | \`${BASE}-postgres:${TAG}\` | \`${POSTGRES_DIGEST}\` |
+
+          All are linux/amd64, also tagged \`sha-${SHA}\`, with provenance and an SBOM. The \`latest\` and X.Y
+          image tags still point at ${previous}.
+          NOTES
+          gh release create "v${TAG}" --target "$SHA" --title "v${TAG}" --notes-file notes.md \
+            --prerelease --latest=false

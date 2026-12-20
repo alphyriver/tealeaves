@@ -69,7 +69,7 @@ Some changes ship switched off until they've been checked on the server, and the
 gh workflow run prerelease.yml -f tag=0.7.0-rc.1
 ```
 
-The workflow (`.github/workflows/prerelease.yml`) builds the three images from the open release pull request's branch, which is main with the next version filled in, and pushes them as `0.7.0-rc.1` and `sha-<commit>`. The tag has to be that branch's version with `-rc.N` added, or the run stops. It never moves `latest` or the `0.7` tag, and it makes no git tag and no GitHub release, so release-please and the published releases are left alone. Run it again with `-rc.2` after more changes merge. Set `TEALEAVES_TAG` to the pre-release tag on the server, as in the previous section.
+The workflow (`.github/workflows/prerelease.yml`) builds the three images from the open release pull request's branch, which is main with the next version filled in, and pushes them as `0.7.0-rc.1` and `sha-<commit>`. The tag has to be that branch's version with `-rc.N` added, or the run stops. It then creates the GitHub release `v0.7.0-rc.1` on that commit, marked as a pre-release and never as latest, with the image digests; it stops rather than replace a release that exists. It never moves the `latest` or `0.7` image tags, so release-please and the published releases are left alone. Run it again with `-rc.2` after more changes merge. Set `TEALEAVES_TAG` to the pre-release tag on the server, as in the previous section.
 
 A pre-release may run new migrations, so going back to the previous release afterwards isn't supported: move forward to the next pre-release or the release itself.
 
