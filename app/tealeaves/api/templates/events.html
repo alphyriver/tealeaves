@@ -2,8 +2,7 @@
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 <p class="lede">Things that happened in your life or someone else's: a move, a new job, a trip, a loss. They mark
-the figures so a change has a reason beside it. Once a side-by-side check shows it helps, summaries and profiles near
-an event will take it into account too.</p>
+the figures so a change has a reason beside it.</p>
 
 <h2>Where they show up</h2>
 <p class="key">On a person's page, each event is a mark along the top of the years strip, and clicking a
@@ -24,8 +23,8 @@ The Grafana dashboards mark them too.</p>
 {{ fields(today, '', person) }}
 <button class="primary">Add event</button>
 </form>
-<p class="key">Only the date and a few words are needed. For now an event marks the figures only; summaries start
-using events once a side-by-side check shows they help.</p>
+<p class="key">Only the date and a few words are needed. For now an event marks the figures only. Summaries and
+profiles will take events into account once testing shows it makes them more accurate.</p>
 
 <h2 id="events">All events</h2>
 {% set editing = request.query_params.get('edit', '')|int %}
@@ -60,6 +59,4 @@ else's.{% if older %} Years before {{ oldest_open }} fold away.{% endif %}</p>
 {% else %}
 {% call notice("No life events yet.", "Add a move, a new job or a trip, yours or someone else's. Each one marks the figures for that time.", 'calm') %}<a href="#add">Add an event</a>{% endcall %}
 {% endif %}
-<p class="key">Notes the importer writes for itself, like "import finished", are not life events and are not counted
-here.</p>
 {% endblock %}

@@ -4,7 +4,7 @@
 {% macro keep() %}{% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}{% if show != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}{% if open %}<input type="hidden" name="open" value="{{ open }}">{% endif %}{% endmacro %}
 
 <p class="lede">Connected as {{ account.phone_hint or account.display_name or 'your account' }} since {{ account.logged_in_at.astimezone(tz).strftime('%-d %B') }}.
-tealeaves reads your chats the way a second device would; the people you talk to are not told.</p>
+tealeaves reads your chats the way a second device would.</p>
 
 <dl class="trio" data-key="pulls">
 <div><dt>Now</dt>

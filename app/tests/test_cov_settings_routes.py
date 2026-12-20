@@ -117,7 +117,7 @@ def test_each_section_sums_itself_up_in_one_line():
         "Pulls on the schedule 0 */6 * * *; summaries only 01:00 to 07:00"
     assert s("schedule", {"import": {"schedule": "0 3 * * *"}, "analysis": {"llm_hours": None}}) == \
         "Pulls at 03:00; summaries whenever there's work"
-    assert s("analysis", {"analysis": {"tracked_only_llm": False}}) == "Summaries for everyone; life events off until the check"
+    assert s("analysis", {"analysis": {"tracked_only_llm": False}}) == "Summaries for everyone; life events in summaries not available yet"
     assert s("privacy", {"analysis": {"claude": {"enabled": False}, "own_model_reads": "stand_ins"}}) == \
         "Nothing sent to Claude; your own model reads stand-ins"
     assert s("privacy", {"analysis": {"claude": {"enabled": True}, "routes": {"topics": "claude", "open_loops": "claude"}}},

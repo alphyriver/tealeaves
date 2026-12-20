@@ -356,7 +356,7 @@ def test_pulled_count_in_each_mode(conn):
 @needs_db
 def test_refreshing_the_chat_list_from_telegram(conn):
     from telethon.tl.types import Channel, User
-    with pytest.raises(tg.LoginError, match="log in to Telegram first"):
+    with pytest.raises(tg.LoginError, match="Log in to Telegram first"):
         run(tg.refresh_dialogs(conn, lambda s: Client()))
 
     tg.DbStore(conn).save(session_enc=tg.encrypt("live"))

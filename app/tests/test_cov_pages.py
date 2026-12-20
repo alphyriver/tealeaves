@@ -222,7 +222,7 @@ def test_pull_now_and_resume_need_a_login_then_ask_the_importer(conn):
     client = _client()
     for url in ("/telegram/pull", "/imports/resume"):
         _, q = _loc(client.post(url, follow_redirects=False))
-        assert q == {"error": "log in to Telegram first"}
+        assert q == {"error": "Log in to Telegram first."}
     assert cfg.get_state(conn, "telegram_pull_requested_at") is None
     tg.DbStore(conn).save(session_enc=b"session")
     conn.commit()

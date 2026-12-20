@@ -57,7 +57,7 @@ what it starts as. Changes apply from the next run.</p>
 {%- if r.id == 'tg_chats' -%}
 <p>New chats: {{ new_chats }}.</p><a href="/telegram#chats">Choose which chats to pull</a>
 {%- elif r.id == 'events' -%}
-<label class="tick off"><input type="checkbox" disabled> Available after the check</label>
+<label class="tick off"><input type="checkbox" disabled> Not available yet</label>
 {%- elif r.id == 'routes' -%}
 <table class="routes"><tbody>{% for f in r.fields %}<tr><th scope="row">{{ f.label }}</th><td>{{ control(f) }}</td></tr>{% endfor %}</tbody></table>
 {% if not claude_on %}<p class="default">Sending to Claude is No, so every job runs on your own model.</p>{% endif %}

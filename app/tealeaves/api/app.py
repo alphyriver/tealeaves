@@ -602,7 +602,7 @@ async def telegram_refresh():
 def telegram_pull():
     with db.tx() as conn:
         if not tg.DbStore(conn).load().get("session_enc"):
-            return _telegram_redirect(error="log in to Telegram first")
+            return _telegram_redirect(error="Log in to Telegram first.")
         from ..importer_service import request_pull
         request_pull(conn, "pull_now")
     return _telegram_redirect(msg="Pull queued: the importer starts it within a minute.")
@@ -614,7 +614,7 @@ def resume_pull():
     message each chat stored."""
     with db.tx() as conn:
         if not tg.DbStore(conn).load().get("session_enc"):
-            return _telegram_redirect(error="log in to Telegram first")
+            return _telegram_redirect(error="Log in to Telegram first.")
         from ..importer_service import request_pull
         request_pull(conn, "resume")
     return RedirectResponse("/", status_code=303)
@@ -751,7 +751,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
 TRAIT_NAMES = {
     "openness": "Open to new ideas", "conscientiousness": "Conscientious", "extraversion": "Outgoing",
     "agreeableness": "Agreeable", "emotional_stability": "Even-keeled",
-    "directness": "Direct", "warmth": "Warm", "formality": "Formal", "verbosity": "Wordy",
+    "directness": "Direct", "warmth": "Warm", "formality": "Formal", "verbosity": "Writes at length",
     "humour_frequency": "Jokes often", "question_asking": "Asks questions",
     "responsiveness": "Responsive", "politeness": "Polite", "self_disclosure": "Shares about themselves",
 }

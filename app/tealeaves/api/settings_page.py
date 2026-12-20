@@ -113,8 +113,8 @@ SECTIONS = [
             [Field("analysis.tracked_only_llm", "choice", "Who gets summaries",
                    choices=((True, "Tracked people"), (False, "Everyone")))]),
         Row("events", "Life events in summaries",
-            "Summaries and profiles near an event take it into account. This stays off until a side-by-side "
-            "check shows that summaries with events read truer than those without.",
+            "Summaries and profiles near an event take it into account. It stays off until testing shows "
+            "that summaries written with events are more accurate than those without.",
             "Default: off"),
         Row("gap", "Conversation gap",
             "A pause longer than this starts a new conversation.",
@@ -325,7 +325,7 @@ def summary(section: Section, c: cfg.Config, approved: int) -> str:
             ("; summaries only " + hours.replace("-", " to ") if hours else "; summaries whenever there's work")
     if section.id == "analysis":
         who = "tracked people" if c.get("analysis.tracked_only_llm", True) else "everyone"
-        return f"Summaries for {who}; life events off until the check"
+        return f"Summaries for {who}; life events in summaries not available yet"
     if section.id == "privacy":
         reads = "; your own model reads " + ("stand-ins" if c.get("analysis.own_model_reads") == "stand_ins"
                                              else "real names")

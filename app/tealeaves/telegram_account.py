@@ -48,8 +48,8 @@ def decrypt(token: bytes | memoryview | None) -> str | None:
     try:
         return fernet().decrypt(bytes(token)).decode()
     except InvalidToken as e:
-        raise LoginError("the stored Telegram login can't be read with the current session key; "
-                         "log in again") from e
+        raise LoginError("The stored Telegram login can't be read with the current session key. "
+                         "Log in again.") from e
 
 
 def api_credentials() -> tuple[int, str] | None:
@@ -71,7 +71,7 @@ def mask_phone(phone: str) -> str:
 def normalise_phone(phone: str) -> str:
     p = re.sub(r"[\s().-]", "", phone or "")
     if not re.fullmatch(r"\+?\d{6,15}", p):
-        raise LoginError("enter the phone number with its country code, for example +65 9123 4567")
+        raise LoginError("Enter the phone number with its country code, for example +65 9123 4567.")
     return p if p.startswith("+") else "+" + p
 
 
@@ -122,7 +122,7 @@ def telethon_client(session: str):
 
     creds = api_credentials()
     if creds is None:
-        raise LoginError("telegram_api_id and telegram_api_hash are not set (see the README)")
+        raise LoginError("The secrets telegram_api_id and telegram_api_hash are not set. See the README.")
     return TelegramClient(StringSession(session), creds[0], creds[1])
 
 
@@ -150,9 +150,9 @@ async def start_login(store: Store, client_factory: ClientFactory, phone: str) -
         sent = await client.send_code_request(phone)
     except Exception as e:
         if _name(e) in ("PhoneNumberInvalidError", "PhoneNumberBannedError", "PhoneNumberUnoccupiedError"):
-            raise LoginError("Telegram didn't accept that phone number") from e
+            raise LoginError("Telegram didn't accept that phone number.") from e
         if _name(e) == "FloodWaitError":
-            raise LoginError(f"Telegram asks to wait {getattr(e, 'seconds', '?')} seconds before trying again") from e
+            raise LoginError(f"Telegram asks to wait {getattr(e, 'seconds', '?')} seconds before trying again.") from e
         raise
     finally:
         session = client.session.save()
@@ -173,7 +173,7 @@ async def _finish(store: Store, client, phone: str) -> str:
 
 async def submit_code(store: Store, client_factory: ClientFactory, code: str) -> str:
     if state(store) != "code":
-        raise LoginError("that login has lapsed; start again with your phone number")
+        raise LoginError("That login has lapsed. Start again with your phone number.")
     s = store.load()
     phone = decrypt(s["pending_phone_enc"])
     client = client_factory(decrypt(s["pending_session_enc"]))
@@ -188,10 +188,10 @@ async def submit_code(store: Store, client_factory: ClientFactory, code: str) ->
                            pending_at=datetime.now(timezone.utc))
                 return "password"
             if _name(e) == "PhoneCodeInvalidError":
-                raise LoginError("that code isn't right; check the latest message from Telegram") from e
+                raise LoginError("That code isn't right. Check the latest message from Telegram.") from e
             if _name(e) == "PhoneCodeExpiredError":
                 store.save(**CLEAR_PENDING)
-                raise LoginError("that code has expired; start again with your phone number") from e
+                raise LoginError("That code has expired. Start again with your phone number.") from e
             raise
         return await _finish(store, client, phone)
     finally:
@@ -200,7 +200,7 @@ async def submit_code(store: Store, client_factory: ClientFactory, code: str) ->
 
 async def submit_password(store: Store, client_factory: ClientFactory, password: str) -> str:
     if state(store) != "password":
-        raise LoginError("that login has lapsed; start again with your phone number")
+        raise LoginError("That login has lapsed. Start again with your phone number.")
     s = store.load()
     phone = decrypt(s["pending_phone_enc"])
     client = client_factory(decrypt(s["pending_session_enc"]))
@@ -210,7 +210,7 @@ async def submit_password(store: Store, client_factory: ClientFactory, password:
             await client.sign_in(password=password)
         except Exception as e:
             if _name(e) == "PasswordHashInvalidError":
-                raise LoginError("that password isn't right") from e
+                raise LoginError("That password isn't right.") from e
             raise
         return await _finish(store, client, phone)
     finally:
@@ -339,7 +339,7 @@ async def refresh_dialogs(conn, client_factory: ClientFactory) -> int:
 
     session = logged_in_session(conn)
     if not session:
-        raise LoginError("log in to Telegram first")
+        raise LoginError("Log in to Telegram first.")
     client = client_factory(session)
     await client.connect()
     n = 0

@@ -59,7 +59,7 @@ metrics, always as stand-ins such as Person_001. Real names never leave this ser
 <td class="acts muted">Retire it on the server</td>
 </tr>{% endif %}
 </table>
-{% if server_token %}<p class="muted">The server token is the one MetaMCP was set up with by hand. Once MetaMCP uses a token made here, remove secrets/mcp_token and restart the MCP server, and it stops working.</p>{% endif %}
+{% if server_token %}<p class="muted">The server token is read from secrets/mcp_token. Once every app uses a token made here, delete that file and restart the MCP server to retire it.</p>{% endif %}
 {% else %}
 <p class="key">No tokens yet. Make one for each app or computer that should reach tealeaves, so you can stop one without touching the others.</p>
 {% endif %}
@@ -86,10 +86,10 @@ a new one.</p>
 <p class="key">The web and phone apps.</p>
 <table class="register token-table">
 <tr><th>App</th><th>State</th><th>What it needs</th></tr>
-<tr><td class="name">Claude</td><td>Not available yet</td><td>A custom connector reaches the server from the internet, so it waits until tealeaves has a sign-in of its own.</td></tr>
-<tr><td class="name">ChatGPT</td><td>Not available yet</td><td>A connector that reaches the server from the internet, so it also waits until tealeaves has a sign-in of its own.</td></tr>
+<tr><td class="name">Claude</td><td>Not available yet</td><td>A custom connector reaches the server over the internet, so it needs tealeaves to have a sign-in of its own first.</td></tr>
+<tr><td class="name">ChatGPT</td><td>Not available yet</td><td>A connector reaches the server over the internet, so it needs tealeaves to have a sign-in of its own first.</td></tr>
 </table>
-<p class="muted">Until then, MetaMCP on your network can pass tealeaves on to any app that reaches it, with a token made here.</p>
+<p class="muted">Until then, an MCP proxy on your network, such as MetaMCP, can pass tealeaves on to other apps using a token made here.</p>
 </section>
 
 <section class="integration">
