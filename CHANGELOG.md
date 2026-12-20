@@ -2,6 +2,25 @@
 
 Release notes for each version, newest first. The release pull request adds each entry from the conventional commit messages merged since the last release (see [docs/releasing.md](docs/releasing.md)). Dated notes on the design docs are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
 
+## [0.6.1](https://github.com/alphyriver/tealeaves/compare/v0.6.0...v0.6.1) (2026-12-20)
+
+
+### Fixes
+
+* life event labels no longer overlap, and lines of one kind look alike ([#112](https://github.com/alphyriver/tealeaves/issues/112)) ([8fdcbc6](https://github.com/alphyriver/tealeaves/commit/8fdcbc6723e852cc839f7556ac2f99f36849babe))
+* plurals, the Import page's link to every import, and the Forget box ([#99](https://github.com/alphyriver/tealeaves/issues/99)) ([69228b9](https://github.com/alphyriver/tealeaves/commit/69228b946611ef3af89fec3ec730ba166c38cf76))
+* professional wording across the pages ([#98](https://github.com/alphyriver/tealeaves/issues/98)) ([74d62f8](https://github.com/alphyriver/tealeaves/commit/74d62f8bd37f873ea6e3688f5fa5814575403d46))
+* the bugs the coverage tests found ([#110](https://github.com/alphyriver/tealeaves/issues/110)) ([224e70c](https://github.com/alphyriver/tealeaves/commit/224e70c0cbd9db13a54767f2072fd6cff70066b3))
+* the database upgrades from Postgres 16 to 19 by itself on first start ([#114](https://github.com/alphyriver/tealeaves/issues/114)) ([cc2e20d](https://github.com/alphyriver/tealeaves/commit/cc2e20d37ca1e4b98fd5f631b0a37ec0c9412793))
+* the Privacy opening follows the settings, and the MCP link says it reloads ([#102](https://github.com/alphyriver/tealeaves/issues/102)) ([a62f109](https://github.com/alphyriver/tealeaves/commit/a62f109de9640a986f6b25333abbe656b063469d))
+* **worker:** take back every job a stopped worker left running, at the next start ([#79](https://github.com/alphyriver/tealeaves/issues/79)) ([9feea73](https://github.com/alphyriver/tealeaves/commit/9feea73a398af779253612e21dcd6fbc7615a247))
+* your messages from before your account was known become yours ([#116](https://github.com/alphyriver/tealeaves/issues/116)) ([594a630](https://github.com/alphyriver/tealeaves/commit/594a6304a48522e40e5322c82913ef89a19cd6a3))
+
+
+### Dependencies
+
+* Postgres 19, with a checked upgrade from Postgres 16 ([#106](https://github.com/alphyriver/tealeaves/issues/106)) ([570b111](https://github.com/alphyriver/tealeaves/commit/570b111065ab32871ed8f960ccf2e593e2c5d167))
+
 ## [0.6.0](https://github.com/alphyriver/tealeaves/compare/v0.5.0...v0.6.0) (2026-12-20)
 
 
