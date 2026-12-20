@@ -8,11 +8,11 @@
 <thead><tr><th scope="col">Person</th><th scope="col">Messages you sent</th><th scope="col">Words a message</th><th scope="col">Emoji per 100 words</th><th scope="col">Style matching</th><th scope="col">Your typical reply</th></tr></thead>
 <tbody>{% for r in rows %}<tr>
 <td class="name"><a href="/people/{{ r.id }}">{{ r.name }}</a></td>
-<td>{{ '{:,}'.format(r.messages_sent|int) }}</td>
-<td>{% if r.msg_length is not none %}{{ '%.1f'|format(r.msg_length) }}{% if r.msg_length_diff is not none %} <span class="muted">({{ '%+.1f'|format((r.msg_length_diff|round(1)) + 0) }})</span>{% endif %}{% endif %}</td>
-<td>{% if r.emoji_rate_diff is not none %}{{ '%+.1f'|format((r.emoji_rate_diff|round(1)) + 0) }}{% endif %}</td>
-<td>{% if r.style_matching_diff is not none %}{{ '%+.2f'|format((r.style_matching_diff|round(2)) + 0) }}{% endif %}</td>
-<td>{{ r.reply }}</td>
+<td data-label="Messages you sent">{{ '{:,}'.format(r.messages_sent|int) }}</td>
+<td data-label="Words a message">{% if r.msg_length is not none %}{{ '%.1f'|format(r.msg_length) }}{% if r.msg_length_diff is not none %} <span class="muted">({{ '%+.1f'|format((r.msg_length_diff|round(1)) + 0) }})</span>{% endif %}{% endif %}</td>
+<td data-label="Emoji per 100 words">{% if r.emoji_rate_diff is not none %}{{ '%+.1f'|format((r.emoji_rate_diff|round(1)) + 0) }}{% endif %}</td>
+<td data-label="Style matching">{% if r.style_matching_diff is not none %}{{ '%+.2f'|format((r.style_matching_diff|round(2)) + 0) }}{% endif %}</td>
+<td data-label="Your typical reply">{{ r.reply }}</td>
 </tr>{% else %}<tr><td colspan=6 class="muted">No one yet: this needs at least five messages you sent one to one.</td></tr>{% endfor %}</tbody>
 </table>
 {% else %}

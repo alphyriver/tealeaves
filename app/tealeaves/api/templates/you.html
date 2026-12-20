@@ -18,7 +18,7 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 <p class="key">How you write across your chats, as the local model read it from your own messages and the conversation summaries. It describes your writing, not who you are, and you write differently for different readers.</p>
 {% if big_five %}
 <h3>Five traits</h3>
-<div class="traitgrid">
+<div class="traitgrid mine">
 {% for t in big_five %}<div>
 <div class="head"><span>{{ t.name }}</span><small>{{ '%g'|format(t.score|round(1)) }} of 5</small></div>
 <div class="scale" aria-hidden="true"><i style="left:{{ ((t.score - 1) * 25)|round(1) }}%"></i></div>
@@ -27,7 +27,7 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 {% endif %}
 {% if traits %}
 <h3>How you write</h3>
-<div class="traitgrid">
+<div class="traitgrid mine">
 {% for t in traits %}<div>
 <div class="head"><span>{{ t.name }}</span><small>{{ t.score }} of 5</small></div>
 <div class="scale" aria-hidden="true"><i style="left:{{ (t.score - 1) * 25 }}%"></i></div>
@@ -55,11 +55,11 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 <thead><tr><th scope="col">Person</th><th scope="col">Messages you sent</th><th scope="col">Words a message</th><th scope="col">Emoji per 100 words</th><th scope="col">Style matching</th><th scope="col">Your typical reply</th></tr></thead>
 <tbody>{% for r in style %}<tr>
 <td class="name"><a href="/people/{{ r.id }}">{{ r.name }}</a></td>
-<td>{{ '{:,}'.format(r.messages_sent|int) }}</td>
-<td>{% if r.msg_length is not none %}{{ '%.1f'|format(r.msg_length) }}{% if r.msg_length_diff is not none %} <span class="muted">({{ '%+.1f'|format((r.msg_length_diff|round(1)) + 0) }})</span>{% endif %}{% endif %}</td>
-<td>{% if r.emoji_rate_diff is not none %}{{ '%+.1f'|format((r.emoji_rate_diff|round(1)) + 0) }}{% endif %}</td>
-<td>{% if r.style_matching_diff is not none %}{{ '%+.2f'|format((r.style_matching_diff|round(2)) + 0) }}{% endif %}</td>
-<td>{{ r.reply }}</td>
+<td data-label="Messages you sent">{{ '{:,}'.format(r.messages_sent|int) }}</td>
+<td data-label="Words a message">{% if r.msg_length is not none %}{{ '%.1f'|format(r.msg_length) }}{% if r.msg_length_diff is not none %} <span class="muted">({{ '%+.1f'|format((r.msg_length_diff|round(1)) + 0) }})</span>{% endif %}{% endif %}</td>
+<td data-label="Emoji per 100 words">{% if r.emoji_rate_diff is not none %}{{ '%+.1f'|format((r.emoji_rate_diff|round(1)) + 0) }}{% endif %}</td>
+<td data-label="Style matching">{% if r.style_matching_diff is not none %}{{ '%+.2f'|format((r.style_matching_diff|round(2)) + 0) }}{% endif %}</td>
+<td data-label="Your typical reply">{{ r.reply }}</td>
 </tr>{% endfor %}</tbody>
 </table>
 <p class="key">Figures in brackets, and the emoji and style matching columns, are the difference from your own average: above 0 is more than you usually do with others.{% if style_total > style|length %} <a href="/you/style">See all {{ '{:,}'.format(style_total) }} people</a>, 50 to a page.{% endif %}</p>

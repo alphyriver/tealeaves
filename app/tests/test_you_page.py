@@ -55,6 +55,8 @@ def test_the_profile_counts_and_style_table(conn):
     assert "You&#39;ve sent <b>" in html or "You've sent <b>" in html
     assert "one to one with 2 people" in html  # the excluded person isn't counted
     assert "Open to new ideas" in html and "4 of 5" in html and "3.5 of 5" in html
+    assert '<div class="traitgrid mine">' in html  # the reading of you is drawn green
+    assert '<td data-label="Your typical reply">' in html  # each figure carries its label for the phone stack
     assert "<q>see you soon</q>" in html and "Interests: food." in html
     assert "as the local model read it: family" in html
     assert "<b>Person 0</b>: Longer messages." in html
