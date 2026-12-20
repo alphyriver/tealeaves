@@ -67,13 +67,14 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
-      packages: write   # push to ghcr.io/<owner>/tealeaves and tealeaves-gpu
+      packages: write   # push to ghcr.io/<owner>/tealeaves, tealeaves-gpu and tealeaves-postgres
     env:
       VERSION: ${{ needs.release-please.outputs.version }}
       RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
     outputs:
       base-digest: ${{ steps.base.outputs.digest }}
       gpu-digest: ${{ steps.gpu.outputs.digest }}
+      postgres-digest: ${{ steps.postgres.outputs.digest }}
     steps:
       - name: Free disk space for the CUDA image
         # The GPU image carries PyTorch with CUDA libraries, several GB that the runner's free space can't hold.
@@ -103,6 +104,7 @@ jobs:
           image="ghcr.io/${GITHUB_REPOSITORY,,}"
           echo "base=${image}" >> "$GITHUB_OUTPUT"
           echo "gpu=${image}-gpu" >> "$GITHUB_OUTPUT"
+          echo "postgres=${image}-postgres" >> "$GITHUB_OUTPUT"
 
       - name: Base image tags and labels
         id: base-meta
@@ -134,6 +136,22 @@ jobs:
           labels: |
             org.opencontainers.image.title=tealeaves-gpu
             org.opencontainers.image.description=Self-hosted analysis of your own chat history, with PyTorch for the GPU worker
+            org.opencontainers.image.version=${{ env.VERSION }}
+
+      - name: Postgres image tags and labels
+        id: postgres-meta
+        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
+        with:
+          images: ${{ steps.names.outputs.postgres }}
+          flavor: latest=false
+          tags: |
+            type=semver,pattern={{version}},value=v${{ env.VERSION }}
+            type=semver,pattern={{major}}.{{minor}},value=v${{ env.VERSION }}
+            type=raw,value=sha-${{ env.RELEASE_SHA }}
+            type=raw,value=latest
+          labels: |
+            org.opencontainers.image.title=tealeaves-postgres
+            org.opencontainers.image.description=Postgres 19 with pgvector for tealeaves, which upgrades Postgres 16 data by itself on first start
             org.opencontainers.image.version=${{ env.VERSION }}
 
       # No build cache: a release is built from scratch, with fresh base images and packages.
@@ -170,17 +188,34 @@ jobs:
           provenance: mode=max
           sbom: true
 
+      - name: Build and push the Postgres image
+        id: postgres
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app/postgres
+          platforms: linux/amd64
+          pull: true
+          push: true
+          tags: ${{ steps.postgres-meta.outputs.tags }}
+          labels: ${{ steps.postgres-meta.outputs.labels }}
+          annotations: ${{ steps.postgres-meta.outputs.annotations }}
+          provenance: mode=max
+          sbom: true
+
       - name: Summary
         env:
           BASE: ${{ steps.names.outputs.base }}
           GPU: ${{ steps.names.outputs.gpu }}
           BASE_DIGEST: ${{ steps.base.outputs.digest }}
           GPU_DIGEST: ${{ steps.gpu.outputs.digest }}
+          POSTGRES: ${{ steps.names.outputs.postgres }}
+          POSTGRES_DIGEST: ${{ steps.postgres.outputs.digest }}
         run: |
           {
             echo "### Images for v${VERSION}"
             echo "- \`${BASE}:${VERSION}\` (\`${BASE_DIGEST}\`)"
             echo "- \`${GPU}:${VERSION}\` (\`${GPU_DIGEST}\`)"
+            echo "- \`${POSTGRES}:${VERSION}\` (\`${POSTGRES_DIGEST}\`)"
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
@@ -197,6 +232,7 @@ jobs:
       RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
       BASE_DIGEST: ${{ needs.images.outputs.base-digest }}
       GPU_DIGEST: ${{ needs.images.outputs.gpu-digest }}
+      POSTGRES_DIGEST: ${{ needs.images.outputs.postgres-digest }}
       GH_TOKEN: ${{ github.token }}
     steps:
       - name: Add the image digests to the notes and publish
@@ -214,9 +250,10 @@ jobs:
           |---|---|
           | \`${image}:${VERSION}\` | \`${BASE_DIGEST}\` |
           | \`${image}-gpu:${VERSION}\` | \`${GPU_DIGEST}\` |
+          | \`${image}-postgres:${VERSION}\` | \`${POSTGRES_DIGEST}\` |
 
-          Both are linux/amd64, built from ${RELEASE_SHA} with that commit baked in, and carry provenance and an
-          SBOM. To run them, see [running a release](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/releasing.md#running-a-release-on-the-server).
+          All are linux/amd64, built from ${RELEASE_SHA} (the app images with that commit baked in), and carry
+          provenance and an SBOM. To run them, see [running a release](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/releasing.md#running-a-release-on-the-server).
           NOTES
           fi
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \

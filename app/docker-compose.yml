@@ -25,10 +25,13 @@ x-app: &app
 
 services:
   postgres:
-    # Postgres 19. Data made by Postgres 16 (the pgdata volume) is copied over once with tools/upgrade_postgres.sh
-    # (docs/upgrading-postgres.md); pgdata is kept, untouched, for rolling back.
-    image: pgvector/pgvector:0.8.7-pg19
+    # Postgres 19 with pgvector (postgres/Dockerfile). On its first start with an empty pgdata19, it upgrades the
+    # Postgres 16 data in pgdata by itself, so moving to 0.6.1 needs no step of your own; pgdata is kept, unchanged,
+    # for rolling back (docs/upgrading-postgres.md). A new install starts with an empty database as before.
+    build: { context: ./postgres }
+    image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.6.0}  # x-release-please-version
     restart: unless-stopped
+    stop_grace_period: 1m   # a clean stop, so the data never needs recovery before an upgrade
     group_add: ["10001"]
     environment:
       POSTGRES_DB: tealeaves
@@ -36,12 +39,15 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password
     volumes:
       - pgdata19:/var/lib/postgresql   # Postgres 18 and later keep their files in <version>/docker under this folder
+      - pgdata:/var/lib/postgresql-16  # Postgres 16 data from before 0.6.1, read once by the upgrade
       - ./secrets:/run/secrets/tealeaves:ro
     ports: ["127.0.0.1:5433:5432"]   # for Grafana on the host; change to your LAN IP if Grafana runs elsewhere
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U tealeaves -d tealeaves"]
+      # Over TCP: during a first start the image runs a socket-only server, which isn't ready for the app.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tealeaves -d tealeaves"]
       interval: 5s
       retries: 30
+      start_period: 1h   # an upgrade of a large database takes a while; the app waits for it
 
   importer:
     <<: *app
@@ -146,7 +152,7 @@ services:
     ports: ["127.0.0.1:3000:3000"]
 
 volumes:
-  pgdata:     # Postgres 16 data from before 0.6.1, kept for rolling back
+  pgdata:     # Postgres 16 data from before 0.6.1: upgraded once into pgdata19, then kept for rolling back
   pgdata19:
   ollama:
   models:

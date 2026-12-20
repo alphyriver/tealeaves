@@ -1,13 +1,14 @@
 # Releasing
 
-A release is a version number, a git tag `vX.Y.Z` on main, a GitHub release, and two images in GitHub's container registry:
+A release is a version number, a git tag `vX.Y.Z` on main, a GitHub release, and three images in GitHub's container registry:
 
 | Image | What it is |
 |---|---|
 | `ghcr.io/alphyriver/tealeaves` | The `base` target: importer, API, MCP server |
 | `ghcr.io/alphyriver/tealeaves-gpu` | The `gpu` target: the worker, with PyTorch for CUDA 12.8 |
+| `ghcr.io/alphyriver/tealeaves-postgres` | Postgres 19 with pgvector, which upgrades Postgres 16 data by itself on its first start (`app/postgres`, [upgrading Postgres](upgrading-postgres.md)) |
 
-Each image has the commit it was built from baked in as `TEALEAVES_COMMIT`, so every analysis run records exactly which code produced it.
+Each app image has the commit it was built from baked in as `TEALEAVES_COMMIT`, so every analysis run records exactly which code produced it.
 
 ## How it works
 
@@ -17,7 +18,7 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 2. After each merge, the **Release** workflow runs the CI checks on main and then release-please, which keeps one **release pull request** open, titled `chore(main): release X.Y.Z`. It picks the next version from the commit types since the last release, bumps the version in `app/pyproject.toml`, `app/tealeaves/__init__.py` and `app/docker-compose.yml`, and adds the release notes to [CHANGELOG.md](../CHANGELOG.md). Each later merge updates it.
 3. When you want to release, merge the release pull request. The workflow then:
    - tags the commit `vX.Y.Z` and creates a draft GitHub release with those notes,
-   - builds both images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
+   - builds the three images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
    - adds the image digests to the notes and publishes the release.
 
 Nothing is released until you merge the release pull request, so you choose when. The release stays a draft until the images are pushed. If a run fails partway, re-run its failed jobs from the Actions tab; release-please won't make the release twice.

@@ -148,8 +148,8 @@ say "Done"
 cat <<EOF
 Postgres 19 now holds a checked copy at $NEW_DATA. The data in $OLD_DATA is as it was.
 
-Next: point the postgres service at $NEW_IMAGE with $NEW_DATA mounted at /var/lib/postgresql
-(the docker-compose.yml in this folder already does), then: docker compose up -d
+Next: point the postgres service at Postgres 19 ($NEW_IMAGE, or the tealeaves-postgres image) with $NEW_DATA
+mounted at /var/lib/postgresql (the docker-compose.yml in this folder already does), then: docker compose up -d
 The app's own migrations run at start, as after any upgrade.
 
 To roll back: point the postgres service at $OLD_IMAGE with $OLD_DATA mounted at /var/lib/postgresql/data again

@@ -1,8 +1,13 @@
 #!/usr/bin/env bash
-# End-to-end check of tools/upgrade_postgres.sh on synthetic data, for CI and for trying it before a real upgrade:
-# fills a Postgres 16 volume (migrations, a synthetic export, embeddings for the hnsw index), runs the upgrade,
-# then starts Postgres 19 on the copy and checks that the app connects with its password, finds nothing left to
-# migrate, and sees the same data. Needs docker and the app installed (pip install ".[test]"). Run from the app folder.
+# End-to-end check of both ways from Postgres 16 to 19 on synthetic data, for CI and for trying it before a real
+# upgrade. Fills a Postgres 16 volume (migrations, a synthetic export, embeddings for the hnsw index), then:
+#   1. runs tools/upgrade_postgres.sh and starts Postgres 19 on the copy;
+#   2. starts the tealeaves Postgres image (postgres/Dockerfile) with the old volume mounted, as the compose file
+#      does, so it upgrades by itself; then restarts it (nothing to do the second time) and starts it once more
+#      with no old data, as a new install would.
+# Each time it checks that the app connects with its password, finds nothing left to migrate and sees the same
+# data; at the end, Postgres 16 still opens the old volume with the same data. Needs docker and the app installed (pip install ".[test]").
+# Run from the app folder. PG_IMAGE skips the build and uses that image for step 2.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -10,10 +15,13 @@ RUN=tlcheck$$
 WORK=$(mktemp -d)
 OLD_VOL=${RUN}_pgdata
 NEW_VOL=${RUN}_pgdata19
+AUTO_VOL=${RUN}_pgdata19auto
+FRESH_VOL=${RUN}_pgdata19fresh
+EMPTY_VOL=${RUN}_pgdataempty
 PORT=${PORT:-55432}
 cleanup() {
-  docker rm -f "$RUN-old" "$RUN-new" >/dev/null 2>&1 || true
-  docker volume rm -f "$OLD_VOL" "$NEW_VOL" >/dev/null 2>&1 || true
+  docker rm -f "$RUN-old" "$RUN-new" "$RUN-auto" "$RUN-fresh" >/dev/null 2>&1 || true
+  docker volume rm -f "$OLD_VOL" "$NEW_VOL" "$AUTO_VOL" "$FRESH_VOL" "$EMPTY_VOL" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -24,7 +32,22 @@ chmod 644 "$WORK/secrets/postgres_password"
 PW=$(cat "$WORK/secrets/postgres_password")
 export DATABASE_URL="postgresql://tealeaves:$PW@127.0.0.1:$PORT/tealeaves"
 
-wait_ready() { for _ in $(seq 1 90); do docker exec "$1" pg_isready -h 127.0.0.1 -U tealeaves -d tealeaves -q 2>/dev/null && return; sleep 1; done; exit 1; }  # TCP: see upgrade_postgres.sh
+wait_ready() {  # TCP: see upgrade_postgres.sh
+  for _ in $(seq 1 180); do docker exec "$1" pg_isready -h 127.0.0.1 -U tealeaves -d tealeaves -q 2>/dev/null && return; sleep 1; done
+  docker logs "$1" | tail -40; exit 1
+}
+checks() {  # $1: the container
+  python3 -m tealeaves migrate
+  AFTER=$(counts); echo "$AFTER"
+  [ "$BEFORE" = "$AFTER" ] || { echo "data differs after the upgrade"; exit 1; }
+  [ "$(docker exec "$1" psql -U tealeaves -d tealeaves -XAtc "SELECT count(*) FROM pg_roles WHERE rolname = 'grafana_ro'")" = 1 ] \
+    || { echo "the grafana_ro role is missing"; exit 1; }
+  [ "$(docker exec "$1" psql -U tealeaves -d tealeaves -XAtc "SHOW server_version_num" | cut -c1-2)" = 19 ]
+  # The hnsw index answers a nearest-neighbour search.
+  docker exec "$1" psql -U tealeaves -d tealeaves -XAtc "SET enable_seqscan = off;
+    SELECT id FROM embeddings ORDER BY vector <=> (SELECT vector FROM embeddings LIMIT 1) LIMIT 1" | grep -q . \
+    || { echo "the vector index gave no answer"; exit 1; }
+}
 counts() { python3 - <<'EOF'
 from tealeaves import db
 with db.connect() as c:
@@ -62,10 +85,44 @@ docker run -d --name "$RUN-new" -p "127.0.0.1:$PORT:5432" -e POSTGRES_DB=tealeav
   -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password -v "$NEW_VOL:/var/lib/postgresql" \
   -v "$WORK/secrets:/run/secrets/tealeaves:ro" pgvector/pgvector:0.8.7-pg19 >/dev/null
 wait_ready "$RUN-new"
+checks "$RUN-new"
+docker rm -f "$RUN-new" >/dev/null
+echo "Script upgrade passed."
+
+echo "== The tealeaves Postgres image upgrades by itself"
+if [ -z "${PG_IMAGE:-}" ]; then PG_IMAGE=tealeaves-postgres:check; docker build -q -t "$PG_IMAGE" postgres >/dev/null; fi
+auto_run() {  # $1: container name, $2: data volume, $3: volume mounted as the Postgres 16 data
+  docker run -d --name "$1" -p "127.0.0.1:$PORT:5432" -e POSTGRES_DB=tealeaves -e POSTGRES_USER=tealeaves \
+    -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password -v "$2:/var/lib/postgresql" \
+    -v "$3:/var/lib/postgresql-16" -v "$WORK/secrets:/run/secrets/tealeaves:ro" "$PG_IMAGE" >/dev/null
+}
+auto_run "$RUN-auto" "$AUTO_VOL" "$OLD_VOL"
+wait_ready "$RUN-auto"
+docker logs "$RUN-auto" 2>&1 | grep -q "Upgrade done" || { docker logs "$RUN-auto"; echo "no upgrade in the log"; exit 1; }
+docker logs "$RUN-auto" 2>&1 | grep "tealeaves postgres:"
+docker exec "$RUN-auto" test -s /var/lib/postgresql/19/docker/upgraded_from_postgres_16
+checks "$RUN-auto"
+
+echo "== A restart has nothing to upgrade"
+docker restart "$RUN-auto" >/dev/null
+wait_ready "$RUN-auto"
+[ "$(docker logs "$RUN-auto" 2>&1 | grep -c "Upgrade done")" = 1 ] || { echo "upgraded twice"; exit 1; }
+checks "$RUN-auto"
+docker rm -f "$RUN-auto" >/dev/null
+
+echo "== A new install: nothing in the Postgres 16 volume"
+docker volume create "$EMPTY_VOL" >/dev/null
+auto_run "$RUN-fresh" "$FRESH_VOL" "$EMPTY_VOL"
+wait_ready "$RUN-fresh"
 python3 -m tealeaves migrate
-AFTER=$(counts); echo "$AFTER"
-[ "$BEFORE" = "$AFTER" ] || { echo "data differs after the upgrade"; exit 1; }
-[ "$(docker exec "$RUN-new" psql -U tealeaves -d tealeaves -XAtc "SELECT count(*) FROM pg_roles WHERE rolname = 'grafana_ro'")" = 1 ] \
-  || { echo "the grafana_ro role is missing"; exit 1; }
-[ "$(docker exec "$RUN-new" psql -U tealeaves -d tealeaves -XAtc "SHOW server_version_num" | cut -c1-2)" = 19 ]
-echo "Upgrade check passed: same data on Postgres 19, the app connects and migrations are up to date."
+[ "$(docker exec "$RUN-fresh" psql -U tealeaves -d tealeaves -XAtc "SELECT count(*) FROM messages")" = 0 ]
+! docker logs "$RUN-fresh" 2>&1 | grep -q "upgrading" || { echo "a new install tried to upgrade"; exit 1; }
+docker rm -f "$RUN-fresh" >/dev/null
+echo "== Postgres 16 still opens the old data"
+docker run -d --name "$RUN-old" -p "127.0.0.1:$PORT:5432" -e POSTGRES_PASSWORD="$PW" \
+  -v "$OLD_VOL:/var/lib/postgresql/data" pgvector/pgvector:0.8.7-pg16 >/dev/null
+wait_ready "$RUN-old"
+[ "$(counts)" = "$BEFORE" ] || { echo "the Postgres 16 data changed"; exit 1; }
+echo "Upgrade check passed: the script and the image each give the same data on Postgres 19, the app connects,"
+echo "migrations are up to date, a restart upgrades nothing, a new install starts empty, and Postgres 16 still"
+echo "opens the old data unchanged."
