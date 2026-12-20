@@ -88,7 +88,7 @@ DEFAULTS: dict[str, Any] = {
         "push_after_import": True,
         "min_messages_for_series": 20,
     },
-    "mcp": {"enabled": True, "rate_limit_per_minute": 60},
+    "mcp": {"enabled": True, "rate_limit_per_minute": 60, "public_url": ""},
 }
 
 # Keys the web UI may change (stored in the settings table with source='ui'). The settings page

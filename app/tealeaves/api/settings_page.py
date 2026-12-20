@@ -354,8 +354,9 @@ def server_rows(c: cfg.Config) -> list[tuple[str, str, str]]:
         ("Model gateway", c.get("llm.base_url") or "", "llm.base_url"),
         ("Model server", f"{ms.get('kind')}" + (f", {ms.get('url')}" if ms.get("url") else ""), "llm.model_server"),
         ("Server for connected apps",
-         (f"On, {c.get('mcp.rate_limit_per_minute')} calls a minute" if c.get("mcp.enabled", True) else "Off"),
-         "mcp.enabled, mcp.rate_limit_per_minute"),
+         (f"On, {c.get('mcp.rate_limit_per_minute')} calls a minute for each token" if c.get("mcp.enabled", True)
+          else "Off") + (f", at {c.get('mcp.public_url')}" if c.get("mcp.public_url") else ""),
+         "mcp.enabled, mcp.rate_limit_per_minute, mcp.public_url"),
     ]
 
 

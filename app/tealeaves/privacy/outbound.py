@@ -104,14 +104,15 @@ def month_tokens(conn) -> int:
     ).fetchone()[0]
 
 
-def _log(conn, destination: str, clean: CleanPayload, job_id, approved_by, preview_shown, tokens=None):
-    conn.execute(
+def _log(conn, destination: str, clean: CleanPayload, job_id, approved_by, preview_shown, tokens=None,
+         token_id=None) -> int:
+    return conn.execute(
         """INSERT INTO outbound_log (destination, purpose, job_id, payload_hash, token_count, replacements,
-                                     approved_by, preview_shown, what, size_bytes)
-           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
+                                     approved_by, preview_shown, what, size_bytes, token_id)
+           VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
         (destination, clean.purpose, job_id, clean.hash(), tokens, len(clean.replacements), approved_by,
-         preview_shown, describe(clean.purpose, clean.payload), len(clean.json().encode())),
-    )
+         preview_shown, describe(clean.purpose, clean.payload), len(clean.json().encode()), token_id),
+    ).fetchone()[0]
 
 
 def send_to_claude(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: CleanPayload,
@@ -163,7 +164,8 @@ def send_to_claude(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: 
     return llm.complete_json(job_type, messages, schema, route="claude", gate=GATE)
 
 
-def log_mcp(conn, clean: CleanPayload, tool: str) -> None:
+def log_mcp(conn, clean: CleanPayload, tool: str, token_id: int | None = None) -> int:
+    """Record an MCP response, with the token that asked for it (None: the server token). Returns the row id."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("MCP results must be pseudonymised")
-    _log(conn, "mcp", clean, None, "mcp_token", False, len(clean.json()) // 4)
+    return _log(conn, "mcp", clean, None, "mcp_token", False, len(clean.json()) // 4, token_id)

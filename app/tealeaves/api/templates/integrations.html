@@ -1,0 +1,116 @@
+{% extends "base.html" %}{% block title %}Integrations{% endblock %}{% block body %}
+{% set msg = request.query_params.get('msg') %}{% set qerror = request.query_params.get('error') %}
+{% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error or qerror %}<p class="bad">{{ error or qerror }}</p>{% endif %}
+<p class="lede">Let other apps ask tealeaves questions. Each app gets its own token, which you can limit, rotate or
+revoke here. Every call is recorded with the token that made it, and what it returned is listed with everything
+else that has left this server.</p>
+
+<section class="integration">
+<div class="headline"><h2 id="claude-code">Claude Code</h2>
+<p class="state">{% if not mcp_on %}<span class="bad">Off: mcp.enabled is false in config.yaml.</span>{% elif mcp_down %}<span class="bad">Not answering.</span>{% elif last_call %}Last call {{ last_call }}.{% else %}No calls yet.{% endif %}</p></div>
+{% if mcp_down %}<div class="asknew" role="alert"><p><b>The MCP server isn't answering.</b> Connected apps can't reach tealeaves until it is back.
+{% if mcp_beat %}Last answer: {{ mcp_beat }}.{% else %}It hasn't answered since it was last started.{% endif %}</p>
+<a class="button-link" href="/integrations">Check again now</a></div>{% endif %}
+<p class="key">Through the MCP server on your network. Claude Code can list people, read profiles, open loops and
+metrics, always as stand-ins such as Person_001. Real names never leave this server, whatever the token.</p>
+
+<label class="field" for="mcp-address">Server address</label>
+<div class="copyrow"><input id="mcp-address" type="text" readonly value="{{ address }}"><button type="button" data-copy="mcp-address">Copy</button></div>
+{% if guessed %}<p class="muted">Worked out from this page's address and the MCP port. If apps reach the server another way, set <code>mcp.public_url</code> in config.yaml and it shows here.</p>{% endif %}
+
+{% macro snippet(value) -%}
+{"mcpServers": {"tealeaves": {
+  "type": "http",
+  "url": "{{ address }}",
+  "headers": {"Authorization": "Bearer {{ value }}"}
+}}}
+{%- endmacro %}
+<details class="config"><summary>Config for .mcp.json</summary>
+<pre>{{ snippet('YOUR_TOKEN') }}</pre>
+<p class="muted">Or from a terminal: <code>claude mcp add --transport http tealeaves {{ address }} --header "Authorization: Bearer YOUR_TOKEN"</code></p>
+</details>
+
+<h3 id="tokens">Tokens</h3>
+{% if created %}
+<div class="created" role="status">
+<p><b>Token "{{ created.name }}" {{ 'rotated' if created.rotated else 'created' }}.</b> Copy it now: it won't be shown again.{% if created.rotated %} The old value keeps working for 10 minutes, so you have time to update the app.{% endif %}</p>
+<div class="copyrow"><input id="new-token" type="text" readonly value="{{ created.value }}" aria-label="The new token"><button type="button" data-copy="new-token">Copy</button></div>
+<details><summary>Config for .mcp.json with this token</summary><pre id="new-config">{{ snippet(created.value) }}</pre>
+<button type="button" data-copy="new-config">Copy config</button></details>
+</div>
+{% endif %}
+{% if tokens or server_token %}
+<table class="register token-table">
+<tr><th>Name</th><th>Last used</th><th>Can use</th><th><span class="visually-hidden">Change, rotate or revoke</span></th></tr>
+{% for t in tokens %}<tr>
+<td class="name">{{ t.name }}<br><span class="muted">Ends in {{ t.last4 }}. Created {{ t.created.strftime('%-d %b') }}.{% if t.expired %} <span class="bad">Stopped working on {{ t.expires.strftime('%-d %b') }}.</span>{% elif t.expires %} Stops working on {{ t.expires.strftime('%-d %b %Y') }}.{% endif %}{% if t.grace %} The old value works until {{ t.grace.strftime('%H:%M') }}.{% endif %}</span></td>
+<td>{{ t.used }}</td>
+<td>{{ t.can }}
+<details class="scope"><summary>Change</summary>
+<form method="post" action="/integrations/tokens/{{ t.id }}/scope"><input type="hidden" name="preset" value="custom">
+{% for name, label in tools.items() %}<label><input type="checkbox" name="tool" value="{{ name }}"{% if name in t.scope %} checked{% endif %}> {{ label }}</label>{% endfor %}
+<button>Save</button></form></details></td>
+<td class="acts"><form class="inline" method="post" action="/integrations/tokens/{{ t.id }}/rotate"><button>Rotate</button></form>
+<form class="inline" method="post" action="/integrations/tokens/{{ t.id }}/revoke"><button class="danger">Revoke</button></form></td>
+</tr>{% endfor %}
+{% if server_token %}<tr>
+<td class="name">The server token<br><span class="muted">Set in secrets/mcp_token on the server.</span></td>
+<td>{{ server_used }}</td><td>All read tools</td>
+<td class="acts muted">Retire it on the server</td>
+</tr>{% endif %}
+</table>
+{% if server_token %}<p class="muted">The server token is the one MetaMCP was set up with by hand. Once MetaMCP uses a token made here, remove secrets/mcp_token and restart the MCP server, and it stops working.</p>{% endif %}
+{% else %}
+<p class="key">No tokens yet. Make one for each app or computer that should reach tealeaves, so you can stop one without touching the others.</p>
+{% endif %}
+
+<form class="newtoken" method="post" action="/integrations/tokens">
+<label class="field">Name<input type="text" name="name" maxlength="40" placeholder="e.g. laptop" value="{{ form.name or '' }}" required></label>
+<label class="field">Can use<select name="preset">
+{% for key, (label, _) in presets.items() %}<option value="{{ key }}"{% if form.preset == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+<option value="custom"{% if form.preset == 'custom' %} selected{% endif %}>The tools ticked below</option></select></label>
+<label class="field">Stops working<select name="expires">
+{% for key, label in expiry.items() %}<option value="{{ key }}"{% if (form.expires or '') == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<button class="primary">New token</button>
+<details class="scope pick"><summary>Pick tools one by one</summary>
+{% for name, label in tools.items() %}<label><input type="checkbox" name="tool" value="{{ name }}" checked> {{ label }}</label>{% endfor %}
+<p class="muted">Used when "Can use" is set to the tools ticked below.</p></details>
+</form>
+<p class="muted">Rotating makes a new value and stops the old one after 10 minutes. Revoking stops it at once.
+tealeaves keeps only a fingerprint of each token, never the token itself, so a lost token can't be shown again: make
+a new one.</p>
+</section>
+
+<section class="integration">
+<h2 id="apps">Claude and ChatGPT</h2>
+<p class="key">The web and phone apps.</p>
+<table class="register token-table">
+<tr><th>App</th><th>State</th><th>What it needs</th></tr>
+<tr><td class="name">Claude</td><td>Not available yet</td><td>A custom connector reaches the server from the internet, so it waits until tealeaves has a sign-in of its own.</td></tr>
+<tr><td class="name">ChatGPT</td><td>Not available yet</td><td>A connector that reaches the server from the internet, so it also waits until tealeaves has a sign-in of its own.</td></tr>
+</table>
+<p class="muted">Until then, MetaMCP on your network can pass tealeaves on to any app that reaches it, with a token made here.</p>
+</section>
+
+<section class="integration">
+<h2 id="calls">Recent calls</h2>
+{% if calls %}
+<p class="key">The last {{ calls|length }}, newest first. What each call asked for is shown as the app sent it: stand-ins and numbers, never names.</p>
+<table class="register token-table calls">
+<tr><th>When</th><th>Token</th><th>Asked for</th><th>Result</th></tr>
+{% for r in calls %}<tr><td>{{ r.when }}</td><td>{{ r.token }}</td><td>{{ r.asked }}</td><td{% if r.status != 'ok' %} class="bad"{% endif %}>{{ r.result }}</td></tr>{% endfor %}
+</table>
+{% if calls_total > calls|length %}<p><a href="/integrations/calls">See all {{ "{:,}".format(calls_total) }} calls</a></p>{% endif %}
+{% else %}
+<p class="key">No calls yet. Each call from a connected app is listed here with the token that made it.</p>
+{% endif %}
+</section>
+<script>
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-copy]'); if (!b) return;
+  const el = document.getElementById(b.dataset.copy);
+  navigator.clipboard.writeText(el.value ?? el.textContent).then(() => {
+    const was = b.textContent; b.textContent = 'Copied'; setTimeout(() => b.textContent = was, 1500); });
+});
+</script>
+{% endblock %}

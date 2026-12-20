@@ -316,6 +316,28 @@ p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(
 .sample dd { margin: 0; font: 1.1rem/1.55 var(--serif); }
 #try-text { width: 100%; max-width: var(--measure); }
 
+/* Integrations (#44): the MCP address, tokens made here, and the calls they made. */
+.integration { border-top: 1px solid var(--ink); margin-top: 3.25rem; padding-top: 1.25rem; max-width: var(--page); }
+.integration h2 { margin-top: 0; }
+.integration .headline { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 0.5rem 1rem; }
+.integration .state { margin: 0; color: var(--sencha); font-size: 0.9rem; }
+.integration .field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
+.integration .field input, .integration .field select { color: var(--ink); }
+.copyrow { display: flex; gap: 0.5rem; max-width: 40rem; margin: 0.25rem 0 0.5rem; }
+.copyrow input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
+.integration details.config { margin: 0.75rem 0 0; max-width: 40rem; }
+.integration details > summary { cursor: pointer; color: var(--sencha); }
+.created { background: var(--paper-deep); border-left: 3px solid var(--sencha); padding: 0.9rem 1.1rem; margin: 0 0 1rem; max-width: 44rem; }
+.created p { margin: 0 0 0.5rem; }
+.created b { font-weight: 600; }
+.token-table .acts { text-align: right; white-space: nowrap; }
+.token-table .scope { margin-top: 0.3rem; font-size: 0.85rem; }
+.token-table .scope form, .newtoken .pick { display: grid; gap: 0.2rem; margin-top: 0.4rem; }
+.token-table .scope form button { justify-self: start; margin-top: 0.3rem; }
+.newtoken { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: end; margin: 1rem 0 0.75rem; }
+.newtoken .pick { flex-basis: 100%; font-size: 0.9rem; }
+.newtoken .pick label { color: var(--ink); }
+
 /* Life events */
 .eventform { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.75rem 1rem; align-items: end; max-width: 54rem; margin: 0 0 0.6rem; }
 .eventform .field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }

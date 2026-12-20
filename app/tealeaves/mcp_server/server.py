@@ -2,12 +2,16 @@
 
 Claude sees pseudonyms (Person_017) and Self, never names. Every response passes pseudonymise() and is
 written to outbound_log. Excluded people return nothing and are never listed. No tool writes anything
-except the outbound log. The POC tools never return message text.
+except the outbound log and the call record. The POC tools never return message text.
+
+Each app has its own token, made on the Integrations page (tokens.py): a token lists and calls only the tools
+in its scope, and every call is recorded in mcp_calls with the token that made it, refused and failed calls too.
+The token in secrets/mcp_token still works as the server token, with every tool, until it is removed.
 """
 from __future__ import annotations
 
 import contextlib
-import hmac
+import contextvars
 import json
 import logging
 import os
@@ -15,9 +19,11 @@ import time
 from collections import deque
 from datetime import date, datetime, timedelta, timezone
 
+import anyio
+import anyio.to_thread
 from mcp.server.mcpserver import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from starlette.applications import Starlette
-from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
@@ -25,6 +31,7 @@ from .. import config as cfg
 from .. import db
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
+from . import tokens
 
 log = logging.getLogger(__name__)
 
@@ -32,7 +39,51 @@ INSTRUCTIONS = """Read-only access to the owner's personal chat analysis. People
 Person_017; the owner is Self. Tokens are stable across conversations. Ratings are model guesses from text with
 evidence and confidence, not measurements; compare a person with their own past rather than with others."""
 
-server = MCPServer("tealeaves", instructions=INSTRUCTIONS)
+# What the tool running now has sent back: {"outbound_id": ..., "size": ...}, filled in by _respond.
+_CALL: contextvars.ContextVar[dict | None] = contextvars.ContextVar("tealeaves_mcp_call", default=None)
+
+
+def _allowed(name: str) -> bool:
+    caller = tokens.CURRENT.get()
+    return caller is not None and name in caller.scope
+
+
+class ScopedServer(MCPServer):
+    """Lists and runs only the tools the calling token may use, and records every call."""
+
+    async def list_tools(self):
+        return [t for t in await super().list_tools() if _allowed(t.name)]
+
+    async def call_tool(self, name, arguments, context=None):
+        caller = tokens.CURRENT.get()
+        args = dict(arguments or {})
+        if not _allowed(name):
+            if caller is not None and name in tokens.TOOLS:
+                await anyio.to_thread.run_sync(_record, caller, name, args, "refused", "not in this token's scope")
+            raise ToolError(f"This token may not use {name}. Its scope is set on the Integrations page.")
+        state: dict = {}
+        mark = _CALL.set(state)
+        try:
+            result = await super().call_tool(name, arguments, context)
+        except Exception as exc:
+            await anyio.to_thread.run_sync(_record, caller, name, args, "failed", type(exc).__name__)
+            raise
+        finally:
+            _CALL.reset(mark)
+        await anyio.to_thread.run_sync(_record, caller, name, args, "ok", None, state.get("size"),
+                                       state.get("outbound_id"))
+        return result
+
+
+def _record(caller, name, args, status, detail=None, size=None, outbound_id=None) -> None:
+    try:
+        with db.tx() as conn:
+            tokens.record_call(conn, caller, name, args, status, detail, size, outbound_id)
+    except Exception:  # a call must not fail because its record couldn't be written; the log says so
+        log.exception("could not record an MCP call to %s", name)
+
+
+server = ScopedServer("tealeaves", instructions=INSTRUCTIONS)
 
 # Weekly counts that add up across weeks; every ratio in a summary is rebuilt from these.
 SUM_METRICS = ("messages.sent", "messages.received", "words.sent", "words.received", "sessions",
@@ -95,11 +146,15 @@ def _combine(rows) -> dict:
 
 
 def _respond(tool: str, payload) -> dict:
+    caller = tokens.CURRENT.get()
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         anon = Anonymiser(conn, c, llm=_sweep_llm(c, conn))
         clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}")
-        outbound.log_mcp(conn, clean, tool)
+        oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None)
+    state = _CALL.get()
+    if state is not None:
+        state.update(outbound_id=oid, size=len(clean.json().encode()))
     return clean.payload
 
 
@@ -412,33 +467,69 @@ def open_loops(person: str = "all", owner: str = "any", status: str = "open") ->
     return _respond("open_loops", {"loops": loops})
 
 
-class AuthAndRateLimit(BaseHTTPMiddleware):
-    def __init__(self, app, token: str, per_minute: int):
-        super().__init__(app)
-        self.token = token
-        self.per_minute = per_minute
-        self.calls: deque[float] = deque()
+class TokenAuth:
+    """ASGI middleware: a bearer token made on the Integrations page, or the server token from secrets.
+    Each token has its own rate limit. The caller is known to the tools for the length of the request."""
 
-    async def dispatch(self, request, call_next):
-        if request.url.path == "/healthz":
-            return await call_next(request)
-        auth = request.headers.get("authorization", "")
-        if not self.token or not hmac.compare_digest(auth, f"Bearer {self.token}"):
-            return JSONResponse({"error": "unauthorised"}, status_code=401)
+    def __init__(self, app, server_token: str | None, per_minute: int):
+        self.app = app
+        self.server_token = server_token
+        self.per_minute = per_minute
+        self.calls: dict[object, deque[float]] = {}
+
+    def _who(self, value: str) -> tokens.Caller | None:
+        if tokens.server_token_matches(value, self.server_token):
+            return tokens.Caller(None, tokens.SERVER_TOKEN, tuple(tokens.TOOLS))
+        if not value.startswith(tokens.PREFIX):
+            return None
+        with db.tx() as conn:
+            return tokens.lookup(conn, value)
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or scope.get("path") == "/healthz":
+            return await self.app(scope, receive, send)
+        auth = dict(scope.get("headers") or []).get(b"authorization", b"").decode("latin-1")
+        value = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
+        caller = await anyio.to_thread.run_sync(self._who, value) if value else None
+        if caller is None:
+            return await JSONResponse({"error": "unauthorised"}, status_code=401)(scope, receive, send)
         now = time.time()
-        while self.calls and now - self.calls[0] > 60:
-            self.calls.popleft()
-        if len(self.calls) >= self.per_minute:
-            return JSONResponse({"error": "rate limited"}, status_code=429)
-        self.calls.append(now)
-        return await call_next(request)
+        recent = self.calls.setdefault(caller.id, deque())
+        while recent and now - recent[0] > 60:
+            recent.popleft()
+        if len(recent) >= self.per_minute:
+            return await JSONResponse({"error": "rate limited"}, status_code=429)(scope, receive, send)
+        recent.append(now)
+        mark = tokens.CURRENT.set(caller)
+        try:
+            await self.app(scope, receive, send)
+        finally:
+            tokens.CURRENT.reset(mark)
+
+
+HEARTBEAT_SECONDS = 30
+
+
+def beat() -> None:
+    """Note that the MCP server is up, so the Integrations page can tell when it isn't."""
+    with db.tx() as conn:
+        cfg.set_state(conn, "mcp_heartbeat", datetime.now(timezone.utc).isoformat())
+
+
+async def _heartbeat() -> None:
+    while True:
+        try:
+            await anyio.to_thread.run_sync(beat)
+        except Exception:
+            log.exception("could not note the MCP server's heartbeat")
+        await anyio.sleep(HEARTBEAT_SECONDS)
 
 
 def build_app():
     from mcp.server.transport_security import TransportSecuritySettings
 
     c = cfg.Config.load()
-    token = cfg.read_secret("mcp_token")
+    token = cfg.read_secret("mcp_token", required=False)  # optional once apps use tokens from the page
     allowed = [h.strip() for h in os.environ.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
     security = TransportSecuritySettings(enable_dns_rebinding_protection=bool(allowed),
                                          allowed_hosts=allowed, allowed_origins=[])
@@ -447,14 +538,16 @@ def build_app():
 
     @contextlib.asynccontextmanager
     async def lifespan(app):
-        async with mcp_app.router.lifespan_context(mcp_app):
+        async with mcp_app.router.lifespan_context(mcp_app), anyio.create_task_group() as tg:
+            tg.start_soon(_heartbeat)
             yield
+            tg.cancel_scope.cancel()
 
     async def healthz(request):
         return JSONResponse({"ok": True})
 
     app = Starlette(routes=[Route("/healthz", healthz), Mount("/", app=mcp_app)], lifespan=lifespan)
-    app.add_middleware(AuthAndRateLimit, token=token, per_minute=int(c.get("mcp.rate_limit_per_minute") or 60))
+    app.add_middleware(TokenAuth, server_token=token, per_minute=int(c.get("mcp.rate_limit_per_minute") or 60))
     return app
 
 

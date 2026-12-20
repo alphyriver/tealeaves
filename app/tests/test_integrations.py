@@ -1,0 +1,190 @@
+"""The Integrations page and MCP tokens (#44): a token's value is shown once and only its hash is kept; rotating
+keeps the old value for 10 minutes; revoking and expiry stop a token at once; each token lists and calls only
+the tools in its scope; every call is recorded with its token, and what it returned is on Privacy.
+Needs DATABASE_URL (see conftest.py)."""
+import os
+import re
+
+import pytest
+
+pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+MCP_HEADERS = {"Accept": "application/json, text/event-stream", "Content-Type": "application/json",
+               "MCP-Protocol-Version": "2025-06-18"}
+
+
+@pytest.fixture
+def secrets(tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    return tmp_path
+
+
+def _client():
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    return TestClient(app)
+
+
+def _flat(page):
+    return " ".join(re.sub(r"<[^>]+>", " ", page).split())
+
+
+def _new(client, name="laptop", **form):
+    r = client.post("/integrations/tokens", data={"name": name, "preset": "all", **form})
+    assert r.status_code == 200
+    m = re.search(r'id="new-token" type="text" readonly value="(tl_[^"]+)"', r.text)
+    return r, (m.group(1) if m else None)
+
+
+def test_value_shown_once_and_only_a_hash_kept(conn, secrets):
+    from tealeaves.mcp_server import tokens
+    c = _client()
+    r, value = _new(c)
+    assert value and value.startswith("tl_") and len(value) > 40
+    assert 'Token "laptop" created.' in _flat(r.text)
+    assert r.headers["cache-control"] == "no-store"
+    assert value in r.text  # in the ready-made config too
+    stored = conn.execute("SELECT token_hash, last4, scope FROM mcp_tokens").fetchone()
+    assert stored[0] == tokens.hash_value(value) and stored[1] == value[-4:]
+    assert stored[2] == list(tokens.TOOLS)
+    dump = " ".join(str(v) for row in conn.execute("SELECT * FROM mcp_tokens").fetchall() for v in row)
+    assert value not in dump
+    page = c.get("/integrations").text
+    assert value not in page
+    assert f"Ends in {value[-4:]}" in _flat(page) and "All read tools" in page
+
+
+def test_names_are_needed_and_unique(conn, secrets):
+    c = _client()
+    _new(c, "laptop")
+    r, value = _new(c, "Laptop")
+    assert value is None and "already exists" in r.text
+    r, value = _new(c, "  ")
+    assert value is None and "Give the token a name" in r.text
+    r = c.post("/integrations/tokens", data={"name": "picky", "preset": "custom"})
+    assert "Tick at least one tool" in r.text
+
+
+def test_rotate_keeps_the_old_value_ten_minutes(conn, secrets):
+    from tealeaves.mcp_server import tokens
+    c = _client()
+    _r, old = _new(c)
+    tid = conn.execute("SELECT id FROM mcp_tokens").fetchone()[0]
+    r = c.post(f"/integrations/tokens/{tid}/rotate")
+    new = re.search(r'id="new-token" type="text" readonly value="(tl_[^"]+)"', r.text).group(1)
+    assert new != old and "rotated" in r.text and "10 minutes" in r.text
+    assert tokens.lookup(conn, new).id == tid
+    assert tokens.lookup(conn, old).id == tid  # still in its grace period
+    conn.execute("UPDATE mcp_tokens SET prev_valid_until = now() - interval '1 second'")
+    assert tokens.lookup(conn, old) is None
+    assert tokens.lookup(conn, new).id == tid
+
+
+def test_revoke_and_expiry_stop_a_token_at_once(conn, secrets):
+    from tealeaves.mcp_server import tokens
+    c = _client()
+    _r, old = _new(c)
+    tid = conn.execute("SELECT id FROM mcp_tokens").fetchone()[0]
+    new = tokens.rotate(conn, tid)
+    conn.commit()
+    r = c.post(f"/integrations/tokens/{tid}/revoke", follow_redirects=False)
+    assert r.status_code == 303 and "revoked" in r.headers["location"]
+    assert tokens.lookup(conn, new) is None and tokens.lookup(conn, old) is None
+    assert "laptop" not in _flat(c.get("/integrations").text).split("Claude and ChatGPT")[0].split("Tokens")[1]
+    # the name is free again once revoked
+    _r, again = _new(c, "laptop", expires="30")
+    t = tokens.lookup(conn, again)
+    assert t and t.name == "laptop"
+    conn.execute("UPDATE mcp_tokens SET expires_at = now() - interval '1 minute' WHERE id = %s", (t.id,))
+    assert tokens.lookup(conn, again) is None
+
+
+def test_scope_change_on_the_page(conn, secrets):
+    from tealeaves.mcp_server import tokens
+    c = _client()
+    _new(c)
+    tid = conn.execute("SELECT id FROM mcp_tokens").fetchone()[0]
+    r = c.post(f"/integrations/tokens/{tid}/scope", data={"preset": "custom", "tool": ["get_metrics", "nope"]},
+               follow_redirects=False)
+    assert r.status_code == 303
+    assert conn.execute("SELECT scope FROM mcp_tokens").fetchone()[0] == ["get_metrics"]
+    assert tokens.scope_label(["get_metrics"]) == "Metrics only"
+    assert tokens.scope_label(["open_loops", "list_people"]) == "List people (as stand-ins), Open loops"
+
+
+def test_tool_list_matches_the_server():
+    from tealeaves.mcp_server import server, tokens
+    assert sorted(tokens.TOOLS) == sorted(t.name for t in server.server._tool_manager.list_tools())
+
+
+def _rpc(client, value, method, params=None):
+    return client.post("/mcp", headers={**MCP_HEADERS, "Authorization": f"Bearer {value}"},
+                       json={"jsonrpc": "2.0", "id": 1, "method": method, **({"params": params} if params else {})})
+
+
+def test_tokens_scope_and_call_record_through_the_server(conn, secrets):
+    from starlette.testclient import TestClient
+    from tealeaves.mcp_server import server, tokens
+    (secrets / "mcp_token").write_text("server-secret")
+    full, full_value = tokens.create(conn, "laptop", list(tokens.TOOLS))
+    narrow, narrow_value = tokens.create(conn, "phone", ["get_metrics"])
+    conn.commit()
+    with TestClient(server.build_app()) as mcp:
+        assert _rpc(mcp, "tl_not-a-token", "tools/list").status_code == 401
+        assert _rpc(mcp, "", "tools/list").status_code == 401
+        listed = _rpc(mcp, narrow_value, "tools/list").json()["result"]["tools"]
+        assert [t["name"] for t in listed] == ["get_metrics"]
+        refused = _rpc(mcp, narrow_value, "tools/call", {"name": "list_people", "arguments": {"limit": 3}}).json()
+        assert refused["result"]["isError"] and "may not use list_people" in refused["result"]["content"][0]["text"]
+        ok = _rpc(mcp, full_value, "tools/call", {"name": "open_loops", "arguments": {"person": "all"}}).json()
+        assert not ok["result"]["isError"]
+        assert len(_rpc(mcp, "server-secret", "tools/list").json()["result"]["tools"]) == len(tokens.TOOLS)
+        _rpc(mcp, "server-secret", "tools/call", {"name": "list_people", "arguments": {}})
+    calls = conn.execute("SELECT token_id, tool, args, status, outbound_id FROM mcp_calls ORDER BY id").fetchall()
+    assert calls[0][:4] == (narrow, "list_people", {"limit": 3}, "refused") and calls[0][4] is None
+    assert calls[1][:4] == (full, "open_loops", {"person": "all"}, "ok") and calls[1][4]
+    assert calls[2][0] is None and calls[2][3] == "ok"
+    assert conn.execute("SELECT token_id FROM outbound_log WHERE id = %s", (calls[1][4],)).fetchone()[0] == full
+    used = dict(conn.execute("SELECT name, last_used_at IS NOT NULL FROM mcp_tokens").fetchall())
+    assert used == {"laptop": True, "phone": True}
+
+    c = _client()
+    page = _flat(c.get("/integrations").text)
+    assert "open_loops, person all" in page and "Refused: this token may not use that tool" in page
+    assert "the server token" in page and "The server token" in page
+    assert 'An app connected over MCP, with the token laptop' in _flat(c.get("/privacy").text)
+    assert "Every call" in c.get("/integrations/calls").text
+
+
+def test_page_says_when_the_mcp_server_is_not_answering(conn, secrets):
+    from datetime import datetime, timedelta, timezone
+    from tealeaves import config as cfg
+    from tealeaves.mcp_server import server
+    page = _flat(_client().get("/integrations").text)
+    assert "The MCP server isn't answering." in page and "It hasn't answered since it was last started." in page
+    server.beat()
+    page = _flat(_client().get("/integrations").text)
+    assert "isn't answering" not in page and "No calls yet." in page
+    cfg.set_state(conn, "mcp_heartbeat", (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat())
+    conn.commit()
+    page = _flat(_client().get("/integrations").text)
+    assert re.search(r"The MCP server isn't answering\. Connected apps can't reach tealeaves until it is back\. "
+                     r"Last answer: \d\d:\d\d\.", page.replace("&#39;", "'"))
+
+
+def test_the_mcp_server_notes_it_is_up(conn, secrets):
+    from starlette.testclient import TestClient
+    from tealeaves import config as cfg
+    from tealeaves.mcp_server import server
+    with TestClient(server.build_app()) as mcp:
+        assert mcp.get("/healthz").json() == {"ok": True}
+    assert cfg.get_state(conn, "mcp_heartbeat")
+
+
+def test_page_when_nothing_is_set_up(conn, secrets):
+    page = _flat(_client().get("/integrations").text)
+    assert "No tokens yet" in page and "No calls yet" in page
+    assert "Not available yet" in page and ":8081/mcp" in page
+    assert "Integrations" in page.split("Settings")[0]  # in the contents

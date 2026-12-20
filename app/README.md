@@ -166,11 +166,17 @@ back to names on the server.
 
 ## Connect Claude through MCP
 
-The MCP endpoint is `http://<server>:8081/mcp` (streamable HTTP) with the header
-`Authorization: Bearer <contents of secrets/mcp_token>`. To reach it from elsewhere, set
-`MCP_BIND` and `MCP_ALLOWED_HOSTS` (for example `tealeaves-mcp.example.home:443`) in `.env` and put it
-behind your reverse proxy. Everything it returns uses pseudonyms, and each call is logged on the
-Outbound page. For Claude Code: `claude mcp add --transport http tealeaves http://<server>:8081/mcp --header "Authorization: Bearer <token>"`.
+The MCP endpoint is `http://<server>:8081/mcp` (streamable HTTP). Make a token for each app on the
+Integrations page: it shows the value once, keeps only a hash, and lets you limit the token to some tools,
+rotate it (the old value works for 10 more minutes) or revoke it. Send it as `Authorization: Bearer <token>`.
+The token in `secrets/mcp_token`, if present, still works with every tool as "the server token"; once MetaMCP
+uses a token made on the page, remove that file and restart the MCP server.
+
+To reach the server from elsewhere, set `MCP_BIND` and `MCP_ALLOWED_HOSTS` (for example
+`tealeaves-mcp.example.home:443`) in `.env`, put it behind your reverse proxy, and set `mcp.public_url` in
+config.yaml so the Integrations page shows that address. Everything it returns uses pseudonyms, for every
+token. Each call is recorded on the Integrations page with its token, and what it returned is listed on the
+Privacy page. For Claude Code: `claude mcp add --transport http tealeaves http://<server>:8081/mcp --header "Authorization: Bearer <token>"`.
 
 ## Optional: pull straight from Telegram
 
