@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 from datetime import datetime
 
 from .. import config as cfg
-from .. import db, jobs
+from .. import db, jobs, people_merge
 from ..privacy.forget import forgotten_ids, suppression_key
 
 log = logging.getLogger(__name__)
@@ -77,6 +77,8 @@ class PersonResolver:
         self.me_person_id = me_person_id
         self.cache: dict[str, int] = {}
         if me_platform_id:
+            # An earlier import may have made your id someone else's; that person was you.
+            people_merge.claim_own_handle(conn, platform, me_platform_id, me_person_id)
             self._link(me_platform_id, me_person_id, None)
 
     def _link(self, platform_user_id: str, person_id: int, username: str | None) -> None:

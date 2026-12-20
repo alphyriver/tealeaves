@@ -192,8 +192,9 @@ def test_an_html_group_without_your_name_is_imported_with_no_owner(conn, tmp_pat
     (root / "messages2.html").write_text(_page("Book club", _msg(310, "Ana Lee", "see you")))
     res = th.import_dir(conn, root, cfg.Config.load(conn))
     assert res["owner_known"] and res["messages_new"] == 1
-    # from now on Ana's messages are yours; the ones stored before the setting are left as they were
-    assert [r[0] for r in conn.execute("SELECT platform_message_id FROM messages WHERE is_me")] == ["310"]
+    # Ana Lee is you: the messages stored before the setting become yours too (people_merge.claim_own_handle)
+    assert sorted(r[0] for r in conn.execute("SELECT platform_message_id FROM messages WHERE is_me")) == \
+        ["301", "304", "310"]
 
 
 @needs_db

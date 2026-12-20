@@ -12,7 +12,12 @@ to delete, after commit.
 """
 from __future__ import annotations
 
+import logging
+import re
+
 from . import db, jobs
+
+log = logging.getLogger(__name__)
 
 # Findings worked out over all of one person's summaries: deleted for the person who goes, then made again
 # for the person kept. Summaries belong to one conversation each and simply move.
@@ -118,3 +123,71 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
             jobs.enqueue(conn, t, {"person_id": keep}, priority=60)
     jobs.enqueue(conn, "rollups", {}, priority=30)
     return {"kept": keep, "gone": gone, "messages": moved, "name": kept_name, "rebuild": tracked}
+
+
+def claim_own_handle(conn, platform: str, platform_user_id: str, me: int) -> dict | None:
+    """Your own account id, once known, belongs to you. If an earlier import made it someone else (an export
+    without the owner's id, before me.telegram_user_id was set), that person was you all along: their messages
+    become yours (is_me), their handles, names and life events move to you, and the person is deleted.
+
+    The conversations those messages sit in had you as someone else, so their summaries are deleted and the
+    chats are queued to be grouped and summarised again; the counted figures are rebuilt. Returns what moved,
+    or None when there was nothing to claim (no such handle, already yours, or a forgotten person's)."""
+    row = conn.execute("SELECT person_id FROM handles WHERE platform = %s AND platform_user_id = %s",
+                       (platform, platform_user_id)).fetchone()
+    if row is None or row[0] == me:
+        return None
+    gone = row[0]
+    g = _person(conn, gone)
+    if g is None or g[7] is not None:  # a forgotten person's handle stays theirs: nothing of it may come back
+        log.warning("your account id belongs to a forgotten person; left as it is")
+        return None
+    p = {"me": me, "g": gone}
+
+    chat_ids = [r[0] for r in conn.execute(
+        "SELECT DISTINCT chat_id FROM messages WHERE sender_person_id = %(g)s ORDER BY chat_id", p).fetchall()]
+    # Conversations with a message from them: summarised with you as someone else, so written again.
+    session_ids = [r[0] for r in conn.execute(
+        """SELECT DISTINCT s.id FROM sessions s JOIN messages m ON m.chat_id = s.chat_id
+           WHERE m.sender_person_id = %(g)s AND m.sent_at BETWEEN s.started_at AND s.ended_at""", p).fetchall()]
+    if session_ids:
+        conn.execute("DELETE FROM findings WHERE kind = 'summary' AND session_id = ANY(%s)", (session_ids,))
+        conn.execute("DELETE FROM embeddings WHERE scope = 'session' AND ref_id = ANY(%s)", (session_ids,))
+
+    moved = conn.execute(
+        "UPDATE messages SET sender_person_id = %(me)s, is_me = true WHERE sender_person_id = %(g)s", p).rowcount
+    conn.execute(
+        """INSERT INTO chat_members (chat_id, person_id, first_seen, last_seen)
+           SELECT chat_id, %(me)s, first_seen, last_seen FROM chat_members WHERE person_id = %(g)s
+           ON CONFLICT (chat_id, person_id) DO UPDATE SET
+               first_seen = LEAST(chat_members.first_seen, EXCLUDED.first_seen),
+               last_seen = GREATEST(chat_members.last_seen, EXCLUDED.last_seen)""", p)
+    conn.execute("DELETE FROM findings WHERE person_id = %(g)s AND kind = ANY(%(r)s)", p | {"r": list(_REBUILT)})
+    for sql in ("UPDATE handles SET person_id = %(me)s WHERE person_id = %(g)s",
+                "UPDATE chats SET counterpart_person_id = %(me)s WHERE counterpart_person_id = %(g)s",
+                "DELETE FROM chat_members WHERE person_id = %(g)s",
+                """UPDATE sessions SET initiator_person_id = %(me)s, initiator_is_me = true
+                   WHERE initiator_person_id = %(g)s""",
+                "UPDATE findings SET person_id = %(me)s WHERE person_id = %(g)s",
+                "UPDATE reactions SET person_id = %(me)s WHERE person_id = %(g)s",
+                "UPDATE annotations SET person_id = NULL WHERE person_id = %(g)s",  # no person: your own events
+                "DELETE FROM pseudonyms WHERE person_id = %(g)s",  # you are Self, not their stand-in
+                "DELETE FROM metric_rollups WHERE person_id = %(g)s",
+                "DELETE FROM metric_rollups_history WHERE person_id = %(g)s",
+                "DELETE FROM edges WHERE person_a = %(g)s OR person_b = %(g)s",
+                """DELETE FROM jobs WHERE scope->>'person_id' = %(gs)s
+                     AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'failed')"""):
+        conn.execute(sql, p | {"gs": str(gone)})
+
+    # Their names were your names: kept as your nicknames so the anonymiser replaces them with Self. A
+    # placeholder like "Unknown 123" is no name.
+    mine = conn.execute("SELECT nicknames FROM persons WHERE id = %s", (me,)).fetchone()[0] or []
+    names = [n for n in (g[1], *(g[2] or [])) if n and not re.fullmatch(r"unknown(?:\s+\S+)?", n.strip(), re.I)]
+    conn.execute("UPDATE persons SET nicknames = %s WHERE id = %s", (list(dict.fromkeys([*mine, *names])), me))
+    conn.execute("DELETE FROM persons WHERE id = %s", (gone,))
+
+    if chat_ids:
+        jobs.enqueue(conn, "post_import", {"chat_ids": chat_ids, "reason": "own_handle"}, priority=35)
+    jobs.enqueue(conn, "rollups", {}, priority=30)
+    log.info("your account id was person %s: %s messages in %s chats are now yours", gone, moved, len(chat_ids))
+    return {"gone": gone, "messages": moved, "chats": len(chat_ids), "sessions": len(session_ids)}
