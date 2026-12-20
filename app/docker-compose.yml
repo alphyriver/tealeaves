@@ -25,7 +25,9 @@ x-app: &app
 
 services:
   postgres:
-    image: pgvector/pgvector:pg16
+    # Postgres 19. Data made by Postgres 16 (the pgdata volume) is copied over once with tools/upgrade_postgres.sh
+    # (docs/upgrading-postgres.md); pgdata is kept, untouched, for rolling back.
+    image: pgvector/pgvector:0.8.7-pg19
     restart: unless-stopped
     group_add: ["10001"]
     environment:
@@ -33,7 +35,7 @@ services:
       POSTGRES_USER: tealeaves
       POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password
     volumes:
-      - pgdata:/var/lib/postgresql/data
+      - pgdata19:/var/lib/postgresql   # Postgres 18 and later keep their files in <version>/docker under this folder
       - ./secrets:/run/secrets/tealeaves:ro
     ports: ["127.0.0.1:5433:5432"]   # for Grafana on the host; change to your LAN IP if Grafana runs elsewhere
     healthcheck:
@@ -144,7 +146,8 @@ services:
     ports: ["127.0.0.1:3000:3000"]
 
 volumes:
-  pgdata:
+  pgdata:     # Postgres 16 data from before 0.6.1, kept for rolling back
+  pgdata19:
   ollama:
   models:
   vmdata:

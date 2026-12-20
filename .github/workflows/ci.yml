@@ -30,10 +30,10 @@ jobs:
       run:
         working-directory: app
     # Tests that need a database (test_chat_delete.py) use this one; they skip without DATABASE_URL.
-    # Postgres 16 with pgvector, as in app/docker-compose.yml.
+    # Postgres 19 with pgvector, as in app/docker-compose.yml.
     services:
       postgres:
-        image: pgvector/pgvector:0.8.7-pg16
+        image: pgvector/pgvector:0.8.7-pg19
         env:
           POSTGRES_USER: tealeaves
           POSTGRES_PASSWORD: tealeaves
@@ -68,6 +68,30 @@ jobs:
       - name: Compose file is valid
         # Interpolation only; nothing is pulled or started.
         run: docker compose config --quiet
+
+  postgres-upgrade:
+    name: Postgres 16 to 19 upgrade
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    defaults:
+      run:
+        working-directory: app
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the package
+        run: python -m pip install .
+
+      - name: Upgrade synthetic data from Postgres 16 to 19 and check it
+        run: bash tools/check_postgres_upgrade.sh
 
   image:
     name: Base image builds
