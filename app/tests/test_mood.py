@@ -85,7 +85,6 @@ def test_contents_and_status_ask_until_today_is_done(conn):
 
 
 def test_a_day_or_everything_can_be_deleted(conn):
-    from tealeaves import mood
     c = _client()
     c.post("/mood", data={"day": "today", "valence": "50", **{k: "3" for k in ALL}})
     c.post("/mood", data={"day": "yesterday", "valence": "50", **{k: "3" for k in ALL}})

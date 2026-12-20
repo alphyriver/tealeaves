@@ -28,10 +28,20 @@ class MemoryStore:
 
 
 # Telethon's errors are matched by class name, so the fakes only need the right names.
-class SessionPasswordNeededError(Exception): pass
-class PhoneCodeInvalidError(Exception): pass
-class PhoneCodeExpiredError(Exception): pass
-class PasswordHashInvalidError(Exception): pass
+class SessionPasswordNeededError(Exception):
+    pass
+
+
+class PhoneCodeInvalidError(Exception):
+    pass
+
+
+class PhoneCodeExpiredError(Exception):
+    pass
+
+
+class PasswordHashInvalidError(Exception):
+    pass
 
 
 class FakeTelegram:

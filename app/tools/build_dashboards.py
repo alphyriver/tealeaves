@@ -224,7 +224,7 @@ def compare():
              legend="{{person}}", unit="percentunit", minv=0, maxv=1),
         prom("Style matching", [f'tealeaves_style_matching{{{s},period="week"}}'], 12, 16, legend="{{person}}",
              minv=0, maxv=1),
-        echarts("Big Five style ratings side by side", f"""
+        echarts("Big Five style ratings side by side", """
 SELECT p.display_name AS who, t.key AS trait, (t.value->>'score')::float AS score
 FROM findings f JOIN persons p ON p.id = f.person_id, jsonb_each(f.payload->'big_five') t
 WHERE f.kind = 'label' AND f.superseded_by IS NULL AND jsonb_typeof(t.value) = 'object'
@@ -244,7 +244,7 @@ def self_dash():
              legend="you", minv=-1, maxv=1),
         prom("How fast you reply (weekly median)", [f'tealeaves_reply_latency_median_seconds{{{s},period="week"}}'],
              12, 2, unit="s", legend="you"),
-        prom("People you talked to", [f'tealeaves_active_contacts{{scope="all",person="all",period="month"}}'], 0, 10,
+        prom("People you talked to", ['tealeaves_active_contacts{scope="all",person="all",period="month"}'], 0, 10,
              interval="30d", legend="per month"),
         prom("Emoji per message", [f'tealeaves_emoji_rate{{{s},period="week"}}'], 12, 10, legend="you"),
         echarts("Your style ratings (1 to 5)", """

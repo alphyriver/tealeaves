@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import logging
 import time
-from datetime import date, datetime, time as dtime, timezone
+from datetime import date, datetime, time as dtime
 from zoneinfo import ZoneInfo
 
 import httpx

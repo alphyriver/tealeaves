@@ -26,7 +26,7 @@ def test_postgres_service_runs_the_tealeaves_image_with_both_volumes():
 
 
 def test_the_image_line_follows_each_release():
-    line = next(l for l in (APP / "docker-compose.yml").read_text().splitlines() if "-postgres:${TEALEAVES_TAG" in l)
+    line = next(ln for ln in (APP / "docker-compose.yml").read_text().splitlines() if "-postgres:${TEALEAVES_TAG" in ln)
     assert line.rstrip().endswith("# x-release-please-version")
 
 
