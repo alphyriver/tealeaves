@@ -128,12 +128,61 @@ def test_budget_over_two_models_is_the_smaller_window(monkeypatch, tmp_path):
 def test_tokens_from_the_servers_tokenizer_else_the_estimate(monkeypatch, tmp_path):
     llm = _llm(monkeypatch, tmp_path, routes={"/tokenize": {"tokens": [1, 2, 3, 4, 5]}})
     assert llm.count_tokens("hello there") == 5
-    assert llm.server_calls[-1] == ("POST", "http://gpu:8080/tokenize", {"content": "hello there"})
+    assert llm.server_calls[-1] == ("POST", "http://gpu:8080/tokenize",
+                                    {"content": "hello there", "model": "local-reader"})
     assert llm.count_tokens("x" * 300, "claude") == 100  # Claude: estimated
     down = _llm(monkeypatch, tmp_path, routes={"/tokenize": httpx.ConnectError("no")})
     assert down.count_tokens("abcdef") == 2 and down.count_tokens("abcdef") == 2
-    assert len(down.server_calls) == 1  # no /tokenize here: estimated from then on
+    assert len([c for c in down.server_calls if c[1].endswith("/tokenize")]) == 1  # then estimated for a while
+    missing = _llm(monkeypatch, tmp_path)  # every path 404s: no /tokenize on this server
+    assert missing.count_tokens("abcdef") == 2 and missing._tokenize is False
     assert _llm(monkeypatch, tmp_path, server="none", url="").count_tokens("abc") == 1
+
+
+def _router(monkeypatch, tmp_path, answers):
+    """A router-mode llama-server (#186): /tokenize answers 400 without a model and counts with the named model's
+    tokenizer, here one token per character for the reader and one per two for the alt model."""
+    from tealeaves import llm as llm_mod
+    llm = _llm(monkeypatch, tmp_path, routes={"/model/info": {"data": [
+        {"model_name": "local-reader", "litellm_params": {"model": "openai/tealeaves-reader"}},
+        {"model_name": "local-reader-alt", "litellm_params": {"model": "openai/tealeaves-reader-alt"}}]}})
+    asked = []
+
+    def post(address, json=None, **kw):
+        asked.append(json)
+        req = httpx.Request("POST", address)
+        if answers:
+            return answers.pop(0)
+        if "model" not in json:
+            return httpx.Response(400, json={"error": {"code": 400, "message": "model name is missing from the request"}},
+                                  request=req)
+        per = {"tealeaves-reader": 1, "tealeaves-reader-alt": 2}[json["model"]]
+        return httpx.Response(200, json={"tokens": list(range(len(json["content"]) // per))}, request=req)
+    monkeypatch.setattr(llm_mod.httpx, "post", post)
+    return llm, asked
+
+
+def test_a_router_counts_with_the_jobs_own_model(monkeypatch, tmp_path):
+    llm, asked = _router(monkeypatch, tmp_path, [])
+    assert llm.count_tokens("x" * 30) == 30  # the reader's tokenizer, not the estimate of 10
+    assert llm.count_tokens("x" * 30, model="local-reader-alt") == 15
+    assert [a["model"] for a in asked] == ["tealeaves-reader", "tealeaves-reader-alt"]
+    from tealeaves.analysis import budget as tb
+    both = tb.Budget(llm, "local", "session_summary", "s" * 40, models=("local-reader-alt", "local-reader"))
+    assert both.system == 20 and asked[-1]["model"] == "tealeaves-reader-alt"  # the first model counts
+
+
+def test_a_failed_count_is_estimated_for_a_while_then_asked_again(monkeypatch, tmp_path):
+    from tealeaves import llm as llm_mod
+    now = [1000.0]
+    monkeypatch.setattr(llm_mod.time, "monotonic", lambda: now[0])
+    bad = httpx.Response(500, json={}, request=httpx.Request("POST", "http://gpu:8080/tokenize"))
+    llm, asked = _router(monkeypatch, tmp_path, [bad])
+    assert llm.count_tokens("x" * 30) == 10 and len(asked) == 1  # the server failed: the estimate
+    assert llm.count_tokens("x" * 30) == 10 and len(asked) == 1  # still estimating, not asked again
+    now[0] += llm_mod.TOKENIZE_RETRY_SECONDS
+    assert llm.count_tokens("x" * 30) == 30 and len(asked) == 2  # a minute on: exact again
+    assert llm._tokenize is True
 
 
 # ---------------------------------------------------------------- the budget and packing

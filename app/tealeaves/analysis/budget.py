@@ -33,9 +33,12 @@ class Budget:
 
     def __init__(self, llm, route: str, job_type: str, system: str, models: tuple[str, ...] | None = None):
         """models: the aliases the prompt will go to, when not just the route's usual model; the budget is the
-        smallest of their windows, so each reads the same input (the bake-off's two models, #187)."""
+        smallest of their windows, so each reads the same input (the bake-off's two models, #187). Text is counted
+        with the first of them: counting with each in turn would make a GPU that holds one model at a time swap
+        models on every count, and the margin covers the difference between their tokenizers (#186)."""
         self.llm, self.route, self.job_type = llm, route, job_type
         self._cache: dict[str, int] = {}
+        self.model = models[0] if models else None  # counted with the route's usual model when None
         # A client without these (a stand-in in tests, an older client) gets the default window and the estimate.
         context = getattr(llm, "context_tokens", None)
         if context and models:
@@ -51,7 +54,12 @@ class Budget:
     def count(self, text: str) -> int:
         key = hashlib.sha1(text.encode()).hexdigest()
         if key not in self._cache:
-            self._cache[key] = self._counter(text, self.route) if self._counter else estimate_tokens(text)
+            if not self._counter:
+                self._cache[key] = estimate_tokens(text)
+            elif self.model:
+                self._cache[key] = self._counter(text, self.route, self.model)
+            else:
+                self._cache[key] = self._counter(text, self.route)
         return self._cache[key]
 
     def fits(self, text: str) -> bool:

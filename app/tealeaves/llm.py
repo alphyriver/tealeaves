@@ -18,6 +18,7 @@ import jsonschema
 from . import config as cfg
 
 log = logging.getLogger(__name__)
+TOKENIZE_RETRY_SECONDS = 60  # after a failed /tokenize, estimate this long before asking again (#186)
 
 
 class LLMError(RuntimeError):
@@ -71,6 +72,7 @@ class LLM:
         self._server_ids: dict[str, str | None] = {}
         self._litellm: list | None = None
         self._tokenize: bool | None = None  # None: not tried yet; False: the server has no /tokenize
+        self._tokenize_after = 0.0          # after a failed count, estimate until then (#186)
 
     # ---------------------------------------------------------------- context size and token counts (#81)
 
@@ -186,22 +188,35 @@ class LLM:
             self._contexts[alias] = found or int(self.c.get("analysis.context_tokens") or DEFAULT_CONTEXT_TOKENS)
         return self._contexts[alias]
 
-    def count_tokens(self, text: str, route: str = "local") -> int:
+    def count_tokens(self, text: str, route: str = "local", model: str | None = None) -> int:
         """Tokens in text: the model server's own tokenizer where it has one (llama-server /tokenize), else a
-        conservative estimate. Claude is always estimated."""
-        if route == "local" and self._tokenize is not False:
+        conservative estimate. Claude is always estimated. The count is the model's own (an alias; the reader by
+        default): its server id goes with the request, which a router-mode llama-server needs to pick the tokenizer
+        (#186). A server without /tokenize (404) is estimated from then on; any other failure is estimated for a
+        minute, then asked again, so one bad answer doesn't turn exact counts off for good."""
+        if route == "local" and self._tokenize is not False and time.monotonic() >= self._tokenize_after:
             root = self._server_root()
             if root:
                 from . import config as cfg_mod
                 key = cfg_mod.read_secret("model_server_api_key", required=False)
+                body = {"content": text}
+                server_model = self.server_id(model or self.local_alias)
+                if server_model:
+                    body["model"] = server_model
                 try:
-                    r = httpx.post(root + "/tokenize", json={"content": text}, timeout=10,
+                    r = httpx.post(root + "/tokenize", json=body, timeout=10,
                                    headers={"Authorization": f"Bearer {key}"} if key else {})
+                    if r.status_code == 404:
+                        self._tokenize = False  # not this server: estimate from here on
+                        return estimate_tokens(text)
                     r.raise_for_status()
+                    n = len(r.json()["tokens"])
                     self._tokenize = True
-                    return len(r.json()["tokens"])
-                except Exception:
-                    self._tokenize = False  # not this server: estimate from here on
+                    return n
+                except Exception as e:
+                    self._tokenize_after = time.monotonic() + TOKENIZE_RETRY_SECONDS
+                    log.info("the model server didn't count tokens (%s); estimating for %d s",
+                             type(e).__name__, TOKENIZE_RETRY_SECONDS)
         return estimate_tokens(text)
 
     def _usage(self, route, model, job_type, usage, valid: bool | None = None, seconds: float | None = None):
