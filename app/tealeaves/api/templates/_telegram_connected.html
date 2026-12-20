@@ -73,7 +73,7 @@ Pull {{ 'them' if waiting|length != 1 else 'it' }} from now on?</p>
 <td class="wide">{{ day(x.last) }}</td>
 <td class="wide" style="text-align:right">{{ "{:,}".format(x.stored) }}</td>
 <td>{{ x.state }}</td>
-{% if g.key != 'other' %}<td>{% if x.pullable %}<form class="inline" action="/telegram/chats/pull" method="post">{{ keep() }}<input type="hidden" name="pid" value="{{ x.pid }}"><input type="hidden" name="on" value="{{ '0' if x.on else '1' }}">
+{% if g.key != 'other' %}<td class="acts">{% if x.pullable %}<form class="inline" action="/telegram/chats/pull" method="post">{{ keep() }}<input type="hidden" name="pid" value="{{ x.pid }}"><input type="hidden" name="on" value="{{ '0' if x.on else '1' }}">
 <button aria-pressed="{{ 'true' if x.on else 'false' }}" aria-label="Pull {{ x.title }}">{{ 'Pulled' if x.on else 'Pull' }}</button></form>
 {% else %}<span class="muted">Over {{ group_limit }} members</span>{% endif %}</td>{% endif %}
 </tr>{% endfor %}</table>
