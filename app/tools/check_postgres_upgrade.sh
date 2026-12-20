@@ -44,8 +44,8 @@ checks() {  # $1: the container
     || { echo "the grafana_ro role is missing"; exit 1; }
   [ "$(docker exec "$1" psql -U tealeaves -d tealeaves -XAtc "SHOW server_version_num" | cut -c1-2)" = 19 ]
   # The hnsw index answers a nearest-neighbour search.
-  docker exec "$1" psql -U tealeaves -d tealeaves -XAtc "SET enable_seqscan = off;
-    SELECT id FROM embeddings ORDER BY vector <=> (SELECT vector FROM embeddings LIMIT 1) LIMIT 1" | grep -q . \
+  [ -n "$(docker exec "$1" psql -U tealeaves -d tealeaves -XAtc "SET enable_seqscan = off;
+    SELECT id FROM embeddings ORDER BY vector <=> (SELECT vector FROM embeddings LIMIT 1) LIMIT 1")" ] \
     || { echo "the vector index gave no answer"; exit 1; }
 }
 counts() { python3 - <<'EOF'
@@ -98,7 +98,10 @@ auto_run() {  # $1: container name, $2: data volume, $3: volume mounted as the P
 }
 auto_run "$RUN-auto" "$AUTO_VOL" "$OLD_VOL"
 wait_ready "$RUN-auto"
-docker logs "$RUN-auto" 2>&1 | grep -q "Upgrade done" || { docker logs "$RUN-auto"; echo "no upgrade in the log"; exit 1; }
+# Read the whole log before searching it: with pipefail, `docker logs | grep -q` fails whenever grep stops reading
+# early while docker logs is still writing (SIGPIPE), which made this check fail at random.
+AUTO_LOG=$(docker logs "$RUN-auto" 2>&1)
+grep -q "Upgrade done" <<<"$AUTO_LOG" || { printf '%s\n' "$AUTO_LOG"; echo "no upgrade in the log"; exit 1; }
 docker logs "$RUN-auto" 2>&1 | grep "tealeaves postgres:"
 docker exec "$RUN-auto" test -s /var/lib/postgresql/19/docker/upgraded_from_postgres_16
 checks "$RUN-auto"
@@ -116,7 +119,8 @@ auto_run "$RUN-fresh" "$FRESH_VOL" "$EMPTY_VOL"
 wait_ready "$RUN-fresh"
 python3 -m tealeaves migrate
 [ "$(docker exec "$RUN-fresh" psql -U tealeaves -d tealeaves -XAtc "SELECT count(*) FROM messages")" = 0 ]
-! docker logs "$RUN-fresh" 2>&1 | grep -q "upgrading" || { echo "a new install tried to upgrade"; exit 1; }
+FRESH_LOG=$(docker logs "$RUN-fresh" 2>&1)
+! grep -q "upgrading" <<<"$FRESH_LOG" || { echo "a new install tried to upgrade"; exit 1; }
 docker rm -f "$RUN-fresh" >/dev/null
 echo "== Postgres 16 still opens the old data"
 docker run -d --name "$RUN-old" -p "127.0.0.1:$PORT:5432" -e POSTGRES_PASSWORD="$PW" \

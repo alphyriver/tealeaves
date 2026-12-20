@@ -45,8 +45,10 @@ upgrade() {
 
   # The same settings as the image's own first start (UTF8, en_US.utf8), and data checksums only if the old server
   # has them: Postgres 18 and later turn them on by default, and pg_upgrade needs both servers to agree.
-  local checksums=--no-data-checksums
-  if gosu postgres "$OLD_BIN/pg_controldata" "$OLD_DATA" | grep -Eq '^Data page checksum version:[[:space:]]+[1-9]'; then
+  local checksums=--no-data-checksums controldata
+  # Read it whole first: with pipefail, a grep -q that stops reading early can make the pipe fail (SIGPIPE).
+  controldata=$(gosu postgres "$OLD_BIN/pg_controldata" "$OLD_DATA")
+  if grep -Eq '^Data page checksum version:[[:space:]]+[1-9]' <<<"$controldata"; then
     checksums=--data-checksums
   fi
   gosu postgres "$NEW_BIN/initdb" -D "$NEW_DATA" --username="$DB_USER" --pwfile="$pwfile" "$checksums" \

@@ -68,3 +68,13 @@ def test_ci_checks_both_upgrades():
     assert "bash tools/upgrade_postgres.sh" in sh
     assert "docker build -q -t \"$PG_IMAGE\" postgres" in sh
     assert "A restart has nothing to upgrade" in sh and "A new install" in sh
+
+
+def test_no_grep_q_reads_from_a_pipe():
+    """With pipefail, `cmd | grep -q` fails at random when grep stops reading before cmd has finished writing
+    (SIGPIPE): main's upgrade check failed this way after #117. Output is read whole, then searched."""
+    import re
+    for path in (APP / "postgres" / "entrypoint.sh", APP / "tools" / "check_postgres_upgrade.sh",
+                 APP / "tools" / "upgrade_postgres.sh"):
+        code = "\n".join(line for line in path.read_text().splitlines() if not line.lstrip().startswith("#"))
+        assert not re.search(r"\|\s*grep\s+-[A-Za-z]*q", code), path.name
