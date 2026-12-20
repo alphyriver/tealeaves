@@ -339,6 +339,15 @@ def summary(section: Section, c: cfg.Config, approved: int) -> str:
     return ""
 
 
+def _sampling(c: cfg.Config) -> str:
+    from ..llm import _number
+    thinking = str(c.get("llm.thinking") or "").lower() in ("off", "false", "no")
+    return (f"temperature {_number(c.get('llm.temperature'), 0.2):g}, ratings "
+            f"{_number(c.get('llm.rating_temperature'), 0.0):g}; JSON schema "
+            f"{'on' if c.get('llm.json_schema') else 'off'}, prompt cache {'on' if c.get('llm.cache_prompt') else 'off'}"
+            f", thinking {'off' if thinking else 'as the model does'}")
+
+
 def server_rows(c: cfg.Config) -> list[tuple[str, str, str]]:
     """Settings the server reads when it starts: (what, now, config.yaml keys)."""
     ms = c.get("llm.model_server") or {}
@@ -353,6 +362,8 @@ def server_rows(c: cfg.Config) -> list[tuple[str, str, str]]:
          "analysis.classifier"),
         ("Model gateway", c.get("llm.base_url") or "", "llm.base_url"),
         ("Model server", f"{ms.get('kind')}" + (f", {ms.get('url')}" if ms.get("url") else ""), "llm.model_server"),
+        ("How the model answers", _sampling(c),
+         "llm.temperature, llm.rating_temperature, llm.json_schema, llm.cache_prompt, llm.thinking"),
         ("Server for connected apps",
          (f"On, {c.get('mcp.rate_limit_per_minute')} calls a minute for each token" if c.get("mcp.enabled", True)
           else "Off") + (f", at {c.get('mcp.public_url')}" if c.get("mcp.public_url") else ""),

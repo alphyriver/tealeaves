@@ -269,3 +269,38 @@ def test_unreachable_wording_check():
     assert llm_mod._unreachable(500, "httpx.CONNECTERROR")
     assert not llm_mod._unreachable(500, "ValueError")
     assert not llm_mod._unreachable(429, "rate limited")
+
+
+# ---------- settings that come with the model switch (#82) ----------
+
+def test_ratings_run_at_their_own_temperature(make):
+    gw = Gateway(*[_reply('{"mood": "warm"}') for _ in range(3)])
+    client = make(gw)
+    client.complete_json("person_labels", [], SCHEMA)
+    client.complete_json("self_profile", [], SCHEMA)
+    client.complete_json("session_summary", [], SCHEMA)
+    assert [b["temperature"] for b in gw.bodies()] == [0.0, 0.0, 0.2]
+    assert all(b["response_format"] == {"type": "json_object"} for b in gw.bodies())
+    assert not any("cache_prompt" in b or "chat_template_kwargs" in b for b in gw.bodies())
+
+
+def test_schema_prompt_cache_and_thinking_go_to_the_local_model_only(make):
+    gw = Gateway(*[_reply('{"mood": "warm"}') for _ in range(3)])
+    client = make(gw, llm={"json_schema": True, "cache_prompt": True, "thinking": "off", "temperature": 0,
+                           "rating_temperature": "0.1"})
+    client.complete_json("session_summary", [], SCHEMA)
+    local = gw.bodies()[0]
+    assert local["response_format"] == {"type": "json_schema", "json_schema": {"name": "answer", "schema": SCHEMA}}
+    assert local["cache_prompt"] is True and local["chat_template_kwargs"] == {"enable_thinking": False}
+    assert local["temperature"] == 0
+    client.complete_json("person_labels", [], SCHEMA, route="claude", gate=outbound.GATE)
+    claude = gw.bodies()[1]
+    assert claude["response_format"] == {"type": "json_object"} and claude["temperature"] == 0.1
+    assert "cache_prompt" not in claude and "chat_template_kwargs" not in claude
+    client.chat("local-reader", [], json_mode=False)
+    assert "response_format" not in gw.bodies()[2]
+
+
+def test_bad_temperature_settings_fall_back():
+    assert llm_mod._number(None, 0.2) == 0.2 and llm_mod._number(True, 0.2) == 0.2
+    assert llm_mod._number("x", 0.0) == 0.0 and llm_mod._number("0.5", 0.0) == 0.5

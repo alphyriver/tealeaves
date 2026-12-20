@@ -45,6 +45,12 @@ llm:
   model_server:                     # where the local models run; read on each LLM run to record which weights were used
     kind: ollama                    # ollama (bundled, --profile ollama) | openai (llama.cpp, vLLM, any OpenAI-compatible server) | none
     url: http://ollama:11434        # your own server, e.g. http://192.168.1.20:8080; its key, if any, in secrets/model_server_api_key
+  # temperature: 0.2                # every model call but ratings
+  # rating_temperature: 0           # person labels and your profile
+  # With the model switch (#82), on llama-server; each should leave the output the same at temperature 0:
+  # json_schema: true               # send each job's JSON schema, so the server keeps the answer to it
+  # cache_prompt: true              # reuse the shared start of a job's prompts
+  # thinking: off                   # for a model that thinks by default, such as Qwen4
 
 metrics:
   victoriametrics_url: http://victoriametrics:8428   # your existing VM, e.g. http://192.168.1.10:8428

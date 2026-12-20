@@ -61,6 +61,12 @@ class LLM:
         self.claude_alias = c.get("analysis.models.claude") or "claude-reader"
         self.embed_alias = c.get("analysis.models.embed") or "local-embed"
         self.run_id: int | None = None  # the analysis run the calls belong to; the worker sets it (#86)
+        # sampling and server settings (#82); see llm in config.DEFAULTS
+        self.temperature = _number(c.get("llm.temperature"), 0.2)
+        self.rating_temperature = _number(c.get("llm.rating_temperature"), 0.0)
+        self.json_schema = bool(c.get("llm.json_schema"))
+        self.cache_prompt = bool(c.get("llm.cache_prompt"))
+        self.thinking_off = str(c.get("llm.thinking") or "").lower() in ("off", "false", "no")
         self._context: int | None = None
         self._tokenize: bool | None = None  # None: not tried yet; False: the server has no /tokenize
 
@@ -145,11 +151,23 @@ class LLM:
              round(seconds, 3) if seconds is not None else None),
         )
 
-    def chat(self, alias: str, messages: list[dict], json_mode: bool = True, temperature: float = 0.2) -> tuple[str, dict]:
-        body = {"model": alias, "messages": messages, "temperature": temperature}
-        if json_mode:
-            body["response_format"] = {"type": "json_object"}
+    def chat(self, alias: str, messages: list[dict], json_mode: bool = True, temperature: float | None = None,
+             schema: dict | None = None) -> tuple[str, dict]:
+        """One chat call. temperature defaults to llm.temperature. On the local route, schema goes into
+        response_format when llm.json_schema is on, and llm.cache_prompt and llm.thinking are passed on."""
         local = alias != self.claude_alias
+        body: dict = {"model": alias, "messages": messages,
+                      "temperature": self.temperature if temperature is None else temperature}
+        if json_mode:
+            if local and schema is not None and self.json_schema:
+                body["response_format"] = {"type": "json_schema",
+                                           "json_schema": {"name": "answer", "schema": schema}}
+            else:
+                body["response_format"] = {"type": "json_object"}
+        if local and self.cache_prompt:
+            body["cache_prompt"] = True
+        if local and self.thinking_off:
+            body["chat_template_kwargs"] = {"enable_thinking": False}
         for attempt in range(3):
             try:
                 r = self.http.post("/chat/completions", json=body)
@@ -183,7 +201,8 @@ class LLM:
         last_err = None
         for attempt in range(2):  # validate, retry once with the error
             t0 = time.monotonic()
-            text, usage = self.chat(alias, msgs)
+            text, usage = self.chat(alias, msgs, schema=schema,
+                                    temperature=self.rating_temperature if job_type in RATING_JOBS else None)
             seconds = time.monotonic() - t0
             try:
                 data = json.loads(_strip_fences(text))
@@ -211,6 +230,16 @@ class LLM:
         data = r.json()
         self._usage("local", self.embed_alias, "embed", data.get("usage"), None, time.monotonic() - t0)
         return [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]
+
+
+RATING_JOBS = ("person_labels", "self_profile")  # scores on a scale: run at llm.rating_temperature (#82)
+
+
+def _number(v, default: float) -> float:
+    try:
+        return default if v is None or isinstance(v, bool) else float(v)
+    except (TypeError, ValueError):
+        return default
 
 
 def _strip_fences(text: str) -> str:

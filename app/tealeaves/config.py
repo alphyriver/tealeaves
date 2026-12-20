@@ -82,8 +82,14 @@ DEFAULTS: dict[str, Any] = {
     # model_server: where the local models run, read on each LLM run to record which weights were used.
     # kind: ollama (the bundled one), openai (any OpenAI-compatible server) or none. ollama_url is the
     # older name for the Ollama URL, used when model_server.url is not set.
+    # temperature: every call but ratings; rating_temperature: person labels and your profile (ratings
+    # use 0). json_schema, cache_prompt and thinking come with the model switch (#82) and act on the local
+    # route only: the job's JSON schema in response_format, so the server keeps the answer to it; llama-server's
+    # prompt cache; thinking "off" for a model that thinks by default (Qwen4).
     "llm": {"base_url": "http://litellm:4000/v1", "model_server": {"kind": "ollama", "url": None},
-            "ollama_url": "http://ollama:11434", "timeout_seconds": 600},
+            "ollama_url": "http://ollama:11434", "timeout_seconds": 600,
+            "temperature": 0.2, "rating_temperature": 0.0, "json_schema": False, "cache_prompt": False,
+            "thinking": None},
     "metrics": {
         "victoriametrics_url": "http://victoriametrics:8428",
         "push_after_import": True,
