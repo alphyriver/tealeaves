@@ -62,6 +62,7 @@ def test_the_profile_counts_and_style_table(conn):
     assert html.index(">Person 0</a>") < html.index(">Person 1</a>")  # more messages first
     assert ">Person 2</a>" not in html
     assert "See all" not in html  # two people: no full table needed
+    assert "(-0.0)" not in html and ">-0.0<" not in html  # a difference that rounds to nothing shows as +0.0
 
 
 @needs_db
