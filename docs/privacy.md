@@ -6,7 +6,7 @@ tealeaves holds years of private conversations, most of them half written by oth
 
 | Path | What leaves | Default |
 |---|---|---|
-| Grafana | Numbers and findings shown on your LAN; people appear by name. The `grafana_ro` database role cannot read message text, pseudonyms, embeddings or payloads waiting for approval | On (LAN only) |
+| Grafana | Numbers and findings shown on your LAN; people appear by name. The `grafana_ro` database role cannot read message text, pseudonyms, embeddings, payloads waiting for approval, mood check-ins, hand labels or your ratings of people | On (LAN only) |
 | MCP server (Claude) | Metrics, labels, open loops and summaries, with every name and identifier replaced by a token; each call is written to the outbound log | On, bound to 127.0.0.1 until you change `MCP_BIND` |
 | Claude as an analysis route | Pseudonymised payloads for a job type you routed to Claude, held for your approval the first time | Off for every job |
 | Anything else | Nothing. No telemetry, no live bridges, no logins to WhatsApp or Instagram | |

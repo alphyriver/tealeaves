@@ -34,3 +34,10 @@
 </div>
 {% endfor %}</div>
 {%- endmacro %}
+
+{# One pair of the Inclusion of Other in the Self scale (Aron et al. 1992): 1 is two circles apart, 7 almost one.
+   Green is you, brown the other person. #}
+{% macro ios(k, size="") -%}
+{%- set d = 24 - (k - 1) * 20 / 6 %}{% set cx = 24 - d / 2 -%}
+<svg class="ios-pair {{ size }}" viewBox="0 0 48 26" aria-hidden="true" focusable="false"><circle class="you" cx="{{ cx|round(2) }}" cy="13" r="11"/><circle class="them" cx="{{ (cx + d)|round(2) }}" cy="13" r="11"/></svg>
+{%- endmacro %}

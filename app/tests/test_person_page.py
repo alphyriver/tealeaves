@@ -13,14 +13,15 @@ def test_traits_names_and_order():
               "communication_style": {"warmth": r(5, quote="see you soon")},
               "responsiveness": r(3), "politeness": "not a rating", "values": [{"value": "benevolence"}]}
     out = _traits(labels)
-    assert [t["name"] for t in out] == ["Open to new ideas", "Outgoing", "Warm", "Responsive"]
-    assert out[2]["quote"] == "see you soon"
+    # The Big Five are left out: "How you see them" shows them next to your own ratings (#54).
+    assert [t["name"] for t in out] == ["Warm", "Responsive"]
+    assert out[0]["quote"] == "see you soon"
 
 
 def test_traits_clamp_and_skip_bad_scores():
-    out = _traits({"big_five": {"openness": r(7.4), "agreeableness": r(0.2), "extraversion": {"score": "high"},
-                                "new_trait": r(3)}})
-    assert [(t["name"], t["score"]) for t in out] == [("Open to new ideas", 5), ("Agreeable", 1), ("New trait", 3)]
+    out = _traits({"communication_style": {"warmth": r(7.4), "directness": r(0.2), "formality": {"score": "high"},
+                                           "new_trait": r(3)}})
+    assert [(t["name"], t["score"]) for t in out] == [("Warm", 5), ("Direct", 1), ("New trait", 3)]
 
 
 def test_traits_empty():

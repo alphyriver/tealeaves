@@ -58,4 +58,4 @@ Ports bind to `127.0.0.1` by default. Setup is in `app/README.md`.
 
 ## Planned additions for research use
 
-Built: an `analysis_runs` table that every rollup and finding points to, and `metric_rollups_history` for earlier rollups (`runs.py`, migration 003). Still planned: ground-truth tables for questionnaires, closeness ratings, hand labels and mood check-ins, and read-only notebook access.
+Built: an `analysis_runs` table that every rollup and finding points to, and `metric_rollups_history` for earlier rollups (`runs.py`, migration 003). Ground truth built since: mood check-ins (`mood_entries`, migration 009), hand labels (`check_items`, migration 014) and your closeness and TIPI ratings of people (`ratings`, migration 016). Still planned: the IPIP-NEO-120 for yourself (#162, same table) and read-only notebook access.

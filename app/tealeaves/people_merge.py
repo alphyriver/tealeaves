@@ -99,6 +99,7 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
                 "UPDATE reactions SET person_id = %(k)s WHERE person_id = %(g)s",
                 "UPDATE annotations SET person_id = %(k)s WHERE person_id = %(g)s",
                 "UPDATE pseudonyms SET person_id = %(k)s WHERE person_id = %(g)s",
+                "UPDATE ratings SET person_id = %(k)s WHERE person_id = %(g)s",  # your ratings, history kept (#54)
                 "DELETE FROM metric_rollups WHERE person_id IN (%(k)s, %(g)s)",
                 "DELETE FROM metric_rollups_history WHERE person_id = %(g)s",
                 "DELETE FROM edges WHERE person_a = %(g)s OR person_b = %(g)s",
@@ -172,6 +173,7 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int) -> dic
                 "UPDATE reactions SET person_id = %(me)s WHERE person_id = %(g)s",
                 "UPDATE annotations SET person_id = NULL WHERE person_id = %(g)s",  # no person: your own events
                 "DELETE FROM pseudonyms WHERE person_id = %(g)s",  # you are Self, not their stand-in
+                "DELETE FROM ratings WHERE person_id = %(g)s",  # ratings of someone else, not of you (#54)
                 "DELETE FROM metric_rollups WHERE person_id = %(g)s",
                 "DELETE FROM metric_rollups_history WHERE person_id = %(g)s",
                 "DELETE FROM edges WHERE person_a = %(g)s OR person_b = %(g)s",

@@ -1,5 +1,5 @@
 """The demo seed for screenshots: the synthetic export (invented people only), three tracked people with summaries,
-topics, open loops and ratings, the analysis runs that made them (one pinned, with a regression check against it), life events, mood check-ins, the Telegram chat list, a connected-app token and a
+topics, open loops and the app's ratings, your own ratings of six people (#54), the analysis runs that made them (one pinned, with a regression check against it), life events, mood check-ins, the Telegram chat list, a connected-app token and a
 few sends. Nothing here is real.
 
     DATABASE_URL=... python -m e2e.seed        # from the app folder; empties the database first
@@ -19,8 +19,29 @@ from tealeaves.importers import telegram_desktop
 from tealeaves.mcp_server import tokens
 
 TRACKED = ("Mei Ling Tan", "Darren Koh", "Priya Nair")
+# The app's Big Five per person (1-5) and your ratings (#54): TIPI answers in item order and closeness as
+# (days ago, 1-7). Invented, varied enough that the ranks by you and by the app differ.
+MODEL_BIG_FIVE = {
+    "Mei Ling Tan": (4, 3, 4, 5, 3), "Darren Koh": (2, 4, 2, 3, 4), "Priya Nair": (4, 4, 3, 4, 3),
+    "Wei Jie Lim": (3, 2, 5, 4, 3), "Siew Hua Ong": (3, 4, 2, 4, 4), "Marcus Teo": (3, 5, 3, 2, 4),
+    "Aisyah Rahman": (5, 3, 4, 5, 2),
+}
+RATED = {
+    "Darren Koh": ([3, 3, 6, 2, 4, 6, 5, 2, 6, 4], [(130, 3), (12, 5)]),
+    "Priya Nair": ([5, 2, 6, 3, 6, 3, 6, 2, 5, 2], [(100, 6)]),
+    "Wei Jie Lim": ([7, 3, 3, 3, 5, 1, 5, 5, 4, 3], [(12, 4)]),
+    "Siew Hua Ong": ([3, 2, 5, 4, 4, 5, 6, 3, 4, 4], [(12, 5)]),
+    "Marcus Teo": ([4, 4, 7, 3, 4, 4, 3, 1, 5, 5], [(12, 2)]),
+    "Aisyah Rahman": ([6, 1, 4, 5, 6, 2, 7, 4, 3, 2], [(12, 6)]),
+}
 DEMO_SENTIMENT = "cardiffnlp/twitter-xlm-roberta-base-sentiment@demo"
 DEMO_ROUTES = [{"alias": "local-reader", "model": "openai/qwen2.5-14b-instruct"}]  # what LiteLLM would report
+
+
+def _big_five(name, rating) -> dict:
+    o, c, e, a, s = MODEL_BIG_FIVE[name]
+    return {"openness": rating(o), "conscientiousness": rating(c), "extraversion": rating(e),
+            "agreeableness": rating(a, "happy to help anytime"), "emotional_stability": rating(s)}
 
 
 def _empty(conn) -> None:
@@ -103,7 +124,7 @@ def seed(today: date | None = None) -> dict:
             rating = lambda s, q=None: {"score": s, "confidence": 0.8, **({"quote": q} if q else {})}  # noqa: E731
             run = llm_run("person_labels", {"person_id": pid})
             finding("label", pid, chat_id, {
-                "big_five": {"openness": rating(4), "agreeableness": rating(4, "happy to help anytime")},
+                "big_five": _big_five(name, rating),
                 "communication_style": {"directness": rating(3), "warmth": rating(4, "see you soon!"),
                                         "verbosity": rating(2), "humour_frequency": rating(3)},
                 "responsiveness": rating(4), "interests": ["food", "travel"],
@@ -113,6 +134,29 @@ def seed(today: date | None = None) -> dict:
             conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', %s)",
                          (datetime.combine(today - timedelta(days=150), datetime.min.time(), timezone.utc), pid,
                           f"{name.split()[0]} starts a new job"))
+        # Your ratings (#54): four more people with the app's reading, six rated by you (Mei Ling Tan is not, so her
+        # page shows the questions), enough for ranks; Darren Koh's closeness rated twice.
+        for name in RATED:
+            if name in people:
+                continue
+            pid, chat_id = conn.execute(
+                """SELECT p.id, ch.id FROM persons p JOIN chats ch ON ch.counterpart_person_id = p.id
+                   WHERE p.display_name = %s AND ch.kind = 'direct'""", (name,)).fetchone()
+            people[name] = (pid, chat_id)
+            run = llm_run("person_labels", {"person_id": pid})
+            finding("label", pid, chat_id, {"big_five": _big_five(name, lambda s, q=None: {"score": s, "confidence": 0.7}),
+                                            "words_in_window": 1800, "confidence": 0.6}, run=run)
+            end_run(run)
+        for name, (tipi, closeness) in RATED.items():
+            pid = people[name][0]
+            at = datetime.combine(today - timedelta(days=12), datetime.min.time(), timezone.utc)
+            conn.execute("INSERT INTO ratings (person_id, instrument, items, created_at) VALUES (%s, 'tipi', %s, %s)",
+                         (pid, tipi, at))
+            for days, value in closeness:
+                conn.execute("""INSERT INTO ratings (person_id, instrument, items, created_at)
+                                VALUES (%s, 'ios', %s, %s)""",
+                             (pid, [value], datetime.combine(today - timedelta(days=days), datetime.min.time(),
+                                                             timezone.utc)))
         conn.execute("INSERT INTO annotations (at, kind, text) VALUES (%s, 'life_event', 'Moved to Tampines')",
                      (datetime.combine(today - timedelta(days=300), datetime.min.time(), timezone.utc),))
         conn.execute("INSERT INTO annotations (at, kind, text) VALUES (%s, 'life_event', 'Trip to Kyoto')",

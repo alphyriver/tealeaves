@@ -167,6 +167,39 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .events { height: calc(0.3rem + var(--rows-wide, 1) * 1.9rem); }
 .events span { position: absolute; bottom: 0; height: calc(1.9rem + var(--row-wide, 0) * 1.9rem); border-left: 1px solid var(--ink); padding: 0 0 0.25rem 0.4rem;
   font: italic 0.9rem/1.2 var(--serif); white-space: nowrap; }
+/* How you see them (#54): closeness circles, the TIPI form and your rating against the app's */
+.ratings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 1rem 3rem; align-items: start; }
+.ratings h3 { font-size: 1.2rem; margin: 0 0 0.5rem; }
+.ios-pair { display: block; width: 48px; height: 26px; }
+.ios-pair.large { width: 112px; height: 61px; flex: none; }
+.ios-pair circle { stroke-width: 1.5; }
+.ios-pair .you { stroke: var(--sencha); fill: color-mix(in srgb, var(--sencha) 20%, transparent); }
+.ios-pair .them { stroke: var(--hojicha); fill: color-mix(in srgb, var(--hojicha) 15%, transparent); }
+.ios { display: flex; flex-wrap: wrap; gap: 0.1rem; }
+.ios .ios-pair { width: 40px; height: 22px; }
+.ios label { display: flex; flex-direction: column; align-items: center; gap: 0.2rem; min-width: 44px; padding: 0.4rem 0.15rem;
+  border: 1px solid transparent; border-radius: 4px; cursor: pointer; font: 0.8rem var(--sans); color: var(--ink-soft); }
+.ios label:has(input:checked) { border-color: var(--sencha); background: var(--paper-deep); color: var(--ink); }
+.ios label:has(input:focus-visible), .seven label:has(input:focus-visible) { outline: 2px solid var(--sencha); outline-offset: 1px; }
+.ios-picked { display: flex; align-items: center; gap: 1rem; }
+.ios-picked p { margin: 0; }
+.tipi-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0 1rem;
+  border-bottom: 1px solid var(--vein); font: 1.02rem/1.3 var(--serif); }
+.seven { display: grid; grid-template-columns: repeat(7, 40px); }
+.seven label { display: inline-flex; align-items: center; justify-content: center; min-height: 44px; cursor: pointer; }
+.seven label span { display: inline-flex; align-items: center; justify-content: center; width: 28px; height: 28px; border-radius: 50%;
+  border: 1px solid var(--vein); font: 0.8rem var(--sans); color: var(--ink-soft); }
+.seven label:has(input:checked) span { background: var(--sencha); border-color: var(--sencha); color: var(--paper); }
+.cmpgrid > div { padding: 0.6rem 0; border-top: 1px dotted var(--vein); }
+.cmpgrid .head { display: flex; justify-content: space-between; gap: 0.75rem; font: 1.05rem/1.3 var(--serif); }
+.cmpgrid .head small { font: 0.8rem var(--sans); color: var(--ink-soft); white-space: nowrap; }
+.seven-line i.you { background: var(--sencha); }
+.seven-line i.app { top: -0.15rem; width: 1.05rem; height: 1.05rem; margin-left: -0.525rem; background: transparent; border: 2px solid var(--hojicha); box-sizing: border-box; }
+.cmpgrid .rank { margin: 0; font: 0.85rem var(--sans); color: var(--ink-soft); }
+#ratings .ask { margin: 0.25rem 0 0.4rem; font: 1.1rem/1.4 var(--serif); }
+#ratings details { margin: 0.75rem 0 0; }
+#ratings details > summary { cursor: pointer; color: var(--sencha); }
+
 @media (max-width: 1199px) {
   .events { height: calc(0.3rem + var(--rows-mid, 1) * 1.9rem); }
   .events span { height: calc(1.9rem + var(--row-mid, 0) * 1.9rem); }
@@ -430,6 +463,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .server-table tbody th { font: 1rem var(--serif); }
 
 @media (max-width: 760px) {
+  .ratings { grid-template-columns: minmax(0, 1fr); }
   .events { height: calc(0.3rem + var(--rows-narrow, 1) * 1.9rem); }
   .events span { height: calc(1.9rem + var(--row-narrow, 0) * 1.9rem); }
   .settings .sections { flex: 1 1 100%; padding: 0; border: 0; }
@@ -476,6 +510,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
    a short stack, the name, then a fact or two, with the action on the right where it stays in view. Other tables
    keep scrolling sideways. Buttons are at least 44px tall, the size a finger can hit (WCAG 2.5.5, Apple's HIG). */
 @media (max-width: 640px) {
+  .tipi-item { grid-template-columns: minmax(0, 1fr); padding-top: 0.5rem; }
   table:has(td.acts) { display: block; overflow: visible; margin-top: 0.25rem; border-top: 1px solid var(--ink); }
   table:has(td.acts) > tbody, table:has(td.acts) > thead { display: block; }
   table:has(td.acts) tr:has(> th) { display: none; }

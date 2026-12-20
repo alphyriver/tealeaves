@@ -105,6 +105,79 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 </div>
 {% endif %}
 
+{% if not p.excluded %}{% set r = p.rated %}
+<section class="wide" id="ratings">
+<h2>How you see them</h2>
+{% set rating_error = request.query_params.get('rating_error') %}{% set rated_now = request.query_params.get('rated') %}
+{% if rating_error %}<p class="bad" role="alert">{{ rating_error }}</p>{% endif %}
+{% if rated_now %}<p class="ok" role="status">Saved. Earlier ratings stay, so changes over time show.</p>{% endif %}
+<p class="key">Your own view of {{ p.name }}, for setting the app's reading against. It stays on this server: never sent out, not shared with connected apps, and deleted if you forget {{ p.name }}.</p>
+<div class="ratings">
+<div class="closeness">
+<h3>Closeness</h3>
+{% macro closeness_form(selected) -%}
+<form method="post" action="/people/{{ p.id }}/closeness" class="ios-form">
+<div class="ios" role="radiogroup" aria-labelledby="ios-ask">
+{% for k in range(1, 8) %}<label><input type="radio" name="closeness" value="{{ k }}" class="visually-hidden" aria-label="{{ k }} of 7{{ ': apart' if k == 1 }}{{ ': almost one' if k == 7 }}"{% if selected == k %} checked{% endif %} required>{{ fig.ios(k) }}<span>{{ k }}</span></label>{% endfor %}
+</div>
+<p class="actions"><button class="primary">Save closeness</button></p>
+</form>
+{%- endmacro %}
+{% if r.closeness and not r.closeness_due %}
+<div class="ios-picked">{{ fig.ios(r.closeness, 'large') }}<p><b>{{ r.closeness }} of 7</b>, rated {{ r.closeness_at.strftime('%-d %b %Y') }}. Asked again after 3 months.{% if r.closeness_before %} Before: {% for v, at in r.closeness_before %}{{ v }} in {{ at.strftime('%b %Y') }}{{ ', ' if not loop.last else '.' }}{% endfor %}{% endif %}</p></div>
+<details><summary>Rate closeness again</summary>
+<p class="ask" id="ios-ask">Which pair of circles best describes your relationship with {{ p.name }}?</p>
+{{ closeness_form(r.closeness) }}</details>
+{% else %}
+<p class="ask" id="ios-ask">{% if r.closeness_due %}It's been 3 months since you rated closeness ({{ r.closeness }} of 7, {{ r.closeness_at.strftime('%-d %b %Y') }}). Which pair fits now?{% else %}Which pair of circles best describes your relationship with {{ p.name }}?{% endif %}</p>
+<p class="key">The green circle is you, the brown one is {{ p.name }}. From apart (1) to almost one (7). It takes a few seconds and is asked again every 3 months.</p>
+{{ closeness_form(none) }}
+{% endif %}
+</div>
+
+<div class="tipi">
+<h3>Five traits</h3>
+{% macro tipi_form(selected) -%}
+<form method="post" action="/people/{{ p.id }}/traits" class="tipi-form">
+{% for item in tipi_items %}{% set i = loop.index %}<div class="tipi-item" role="radiogroup" aria-labelledby="tipi{{ i }}-l">
+<span id="tipi{{ i }}-l">{{ item }}</span>
+<span class="seven">{% for n in range(1, 8) %}<label><input type="radio" name="tipi{{ i }}" value="{{ n }}" class="visually-hidden" aria-label="{{ item }}: {{ n }}"{% if selected and selected[i - 1] == n %} checked{% endif %} required><span>{{ n }}</span></label>{% endfor %}</span>
+</div>
+{% endfor %}
+<p class="actions"><button class="primary">Save the five traits</button></p>
+</form>
+{%- endmacro %}
+{% macro trait_rows(rows, show_you) -%}
+<div class="cmpgrid">
+{% for row in rows %}<div>
+<div class="head"><span>{{ row.name }}</span><small>{% if show_you %}you {{ '%g'|format(row.you) }}{% if row.app is not none %}, the app {{ '%g'|format(row.app|round(1)) }}{% endif %}{% else %}the app {{ '%g'|format(row.app|round(1)) }}{% endif %} of 7</small></div>
+<div class="scale seven-line" aria-hidden="true">{% if show_you %}<i class="you" style="left:{{ ((row.you - 1) / 6 * 100)|round(1) }}%"></i>{% endif %}{% if row.app is not none %}<i class="app" style="left:{{ ((row.app - 1) / 6 * 100)|round(1) }}%"></i>{% endif %}</div>
+{% if show_you and row.rank %}<p class="rank">{{ row.rank.you }} of {{ row.rank.n }} by you, {{ row.rank.app }} by the app</p>{% endif %}
+</div>
+{% endfor %}</div>
+{%- endmacro %}
+{% if r.tipi %}
+{{ trait_rows(r.rows, true) }}
+<p class="key">The filled green dot is your rating, from the Ten-Item Personality Inventory. {% if r.has_model %}The brown ring is the app's reading of how {{ p.name }} writes to you, moved from its 1 to 5 scale onto 1 to 7 (score × 1.5 − 0.5). Personality read from text agrees only modestly with the people who know someone (about r = 0.3 in large studies), so a gap is a question rather than an answer.{% else %}The app hasn't read {{ p.name }}'s traits yet.{% endif %}</p>
+{% if r.has_model and not (r.rows|selectattr('rank')|list) %}<p class="key">Once {{ r.ranks_from }} people have both your rating and the app's, each trait shows where {{ p.name }} ranks among them, by you and by the app. {{ r.compared }} so far.</p>{% endif %}
+<p class="muted">Rated {{ r.tipi_at.strftime('%-d %b %Y') }}{% if r.tipi_times > 1 %}; {{ r.tipi_times - 1 }} earlier rating{{ 's' if r.tipi_times > 2 }} kept{% endif %}. These figures describe; they haven't been checked against your labels yet.</p>
+<details><summary>Rate the five traits again</summary>
+<p class="ask">I see {{ p.name }} as:</p>
+{{ tipi_form(r.tipi) }}</details>
+{% else %}
+<p class="ask">I see {{ p.name }} as:</p>
+<p class="key">For each pair of words, 1 is disagree strongly and 7 is agree strongly. Rate the pair as a whole, even if one word fits better than the other. About a minute.</p>
+{{ tipi_form(none) }}
+{% if r.has_model %}<details class="folded"><summary>Show the app's reading of these traits</summary>
+{{ trait_rows(r.rows, false) }}
+<p class="key">The app's reading of how {{ p.name }} writes to you, on its 1 to 5 scale moved onto 1 to 7 (score × 1.5 − 0.5).</p></details>
+<p class="key">The app's reading stays folded until you've answered, so its numbers don't shape yours.</p>{% endif %}
+{% endif %}
+</div>
+</div>
+</section>
+{% endif %}
+
 {% if p.traits %}
 <section class="wide">
 <h2>How they come across</h2>

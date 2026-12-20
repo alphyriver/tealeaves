@@ -30,7 +30,7 @@ from .. import chats as chat_store
 from .. import people_merge
 from ..privacy import forget as forget_store
 from .. import checks as check_store
-from .. import db, health, jobs, mood, rebuild, regression, runs
+from .. import db, health, jobs, mood, ratings, rebuild, regression, runs
 from ..analysis import tiny
 from ..mcp_server import tokens
 from ..metrics import push
@@ -70,6 +70,7 @@ def asset(path: str) -> str:
 app.mount("/static", Assets(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals["asset"] = asset
+templates.env.globals["tipi_items"] = ratings.TIPI_ITEMS
 
 
 def highlight(text: str) -> Markup:
@@ -906,9 +907,10 @@ TRAIT_NAMES = {
 
 
 def _traits(labels: dict) -> list[dict]:
-    """Flatten the label payload into named 1-5 ratings, in reading order."""
+    """Flatten the label payload's writing-style ratings into named 1-5 ratings, in reading order. The Big Five
+    are left out: the "How you see them" section shows them next to your own ratings (ratings.section)."""
     out = []
-    groups = [labels.get("big_five") or {}, labels.get("communication_style") or {},
+    groups = [labels.get("communication_style") or {},
               {k: labels[k] for k in ("responsiveness", "politeness", "self_disclosure") if isinstance(labels.get(k), dict)}]
     for group in groups:
         for key, r in group.items():
@@ -980,6 +982,7 @@ def person(request: Request, pid: int):
         topics = figures.topic_months(conn, topics, today)
         split = figures.session_split(conn, [r[3] for r in recent])
         made = runs.person_provenance(conn, pid, [r[3] for r in recent], tz)
+        rated = ratings.section(conn, pid, label[0] if label else None, today)
     now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
     total, theirs, first, last = stats
     profile = {
@@ -991,9 +994,36 @@ def person(request: Request, pid: int):
         "label_made": label[2] if label else None,
         "traits": _traits(label[0]) if label else [],
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
-        "split": split, "today": today, "made": made,
+        "split": split, "today": today, "made": made, "rated": rated,
     }
     return render(request, "person.html", p=profile)
+
+
+@app.post("/people/{pid}/closeness")
+def rate_closeness(pid: int, closeness: str = Form("")):
+    with db.tx() as conn:
+        try:
+            ratings.save_closeness(conn, pid, closeness)
+        except ratings.RatingError as e:
+            conn.rollback()
+            return RedirectResponse(f"/people/{pid}?rating_error={quote_plus(str(e))}#ratings", status_code=303)
+        except LookupError:
+            return RedirectResponse("/people?error=No+such+person.", status_code=303)
+    return RedirectResponse(f"/people/{pid}?rated=closeness#ratings", status_code=303)
+
+
+@app.post("/people/{pid}/traits")
+async def rate_traits(request: Request, pid: int):
+    form = await request.form()
+    with db.tx() as conn:
+        try:
+            ratings.save_tipi(conn, pid, [form.get(f"tipi{i}") for i in range(1, len(ratings.TIPI_ITEMS) + 1)])
+        except ratings.RatingError as e:
+            conn.rollback()
+            return RedirectResponse(f"/people/{pid}?rating_error={quote_plus(str(e))}#ratings", status_code=303)
+        except LookupError:
+            return RedirectResponse("/people?error=No+such+person.", status_code=303)
+    return RedirectResponse(f"/people/{pid}?rated=traits#ratings", status_code=303)
 
 
 @app.post("/people/{pid}/toggle", response_class=HTMLResponse)

@@ -6,7 +6,7 @@ What goes:
 - their messages in group chats, with those messages' scores, reactions and embeddings, and the group
   conversations' summaries and embeddings (they read those messages); the group's conversations are
   rebuilt from what is left;
-- their findings, rollups, pseudonyms, annotations, graph edges and chat memberships, and waiting jobs
+- their findings, rollups, pseudonyms, annotations, graph edges, chat memberships, your ratings of them, and waiting jobs
   about them.
 
 What stays: a tombstone person row ("Forgotten person", excluded, forgotten_at set) and their handles,
@@ -68,6 +68,7 @@ def forget(conn, pid: int) -> dict:
 
     for sql in ("DELETE FROM findings WHERE person_id = %(p)s",
                 "DELETE FROM check_items WHERE %(p)s = ANY(person_ids)",  # pairs and labels that show them (#50)
+                "DELETE FROM ratings WHERE person_id = %(p)s",  # your closeness and trait ratings (#54)
                 "DELETE FROM metric_rollups WHERE person_id = %(p)s",
                 "DELETE FROM metric_rollups_history WHERE person_id = %(p)s",
                 "DELETE FROM pseudonyms WHERE person_id = %(p)s",
