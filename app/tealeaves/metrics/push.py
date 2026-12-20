@@ -37,6 +37,12 @@ SERIES = {
     "style_matching": ("tealeaves_style_matching", ("week",)),
     "active_contacts": ("tealeaves_active_contacts", ("day", "week", "month")),
     "self_disclosure_rate": ("tealeaves_self_disclosure_rate", ("month",)),
+    # How your messaging is spread (#91): per person, and for you the top 5, 15 and 50 and group chats.
+    "share_of_my_words": ("tealeaves_share_of_my_words", ("month",)),
+    "top5_share": ("tealeaves_top5_share", ("month",)),
+    "top15_share": ("tealeaves_top15_share", ("month",)),
+    "top50_share": ("tealeaves_top50_share", ("month",)),
+    "group_share": ("tealeaves_group_share", ("month",)),
 }
 
 

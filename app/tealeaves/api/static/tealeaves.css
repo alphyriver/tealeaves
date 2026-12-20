@@ -199,6 +199,23 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 #ratings .ask { margin: 0.25rem 0 0.4rem; font: 1.1rem/1.4 var(--serif); }
 #ratings details { margin: 0.75rem 0 0; }
 #ratings details > summary { cursor: pointer; color: var(--sencha); }
+/* How your messaging is spread (#91): one bar of where your words went, Dunbar's figures as ticks above it */
+.spread { max-width: 42rem; margin: 1.25rem 0 0.75rem; }
+.spread .ticks { position: relative; height: 1.3rem; }
+.spread .ticks span { position: absolute; transform: translateX(-50%); font: 0.75rem var(--sans); color: var(--ink-soft); }
+.spread .bar { position: relative; display: flex; height: 1.5rem; border-radius: 2px; overflow: visible; background: var(--track); }
+.spread .bar i { display: block; height: 100%; }
+.spread .bar i + i { border-left: 2px solid var(--paper); }
+.spread .bar b { position: absolute; top: -0.2rem; bottom: -0.2rem; width: 0; border-left: 1.5px dashed var(--ink); }
+.spread .c0 { background: var(--sencha); }
+.spread .c1 { background: color-mix(in srgb, var(--sencha) 62%, var(--paper)); }
+.spread .c2 { background: color-mix(in srgb, var(--sencha) 35%, var(--paper)); }
+.spread .c3 { background: var(--track); }
+.spread .parts { display: flex; flex-wrap: wrap; gap: 0.35rem 1.5rem; list-style: none; padding: 0; margin: 0.75rem 0 0; font: 0.9rem var(--sans); color: var(--ink-soft); }
+.spread .parts li { display: flex; align-items: center; gap: 0.4rem; }
+.spread .parts li i { width: 0.8rem; height: 0.8rem; border-radius: 2px; }
+.spread .parts span { color: var(--ink); font-weight: 600; }
+.everyone-table .circle { white-space: nowrap; padding-right: 1rem; color: var(--ink-soft); font-size: 0.9rem; }
 
 @media (max-width: 1199px) {
   .events { height: calc(0.3rem + var(--rows-mid, 1) * 1.9rem); }

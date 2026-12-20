@@ -448,3 +448,72 @@ def coverage(conn, today: date, months: int = 48, chats: int = 6) -> dict:
     labels = [{"label": m.strftime("%b %Y"), "left": round(i / (months - 1) * 100, 1)}
               for i, m in enumerate(starts) if m.month == 1]
     return {"rows": out, "starts": starts, "labels": labels}
+
+
+CIRCLES = (5, 15, 50, 150)  # Dunbar's layers: the people you write most to, closest first
+DUNBAR = ((5, 0.40), (15, 0.60))  # Dunbar 2020: share of social effort held by the closest 5 and 15
+
+
+def _circle(rank: int) -> int | None:
+    return next((c for c in CIRCLES if rank <= c), None)
+
+
+def _segments(shares: list[float]) -> list[dict]:
+    """The bar of where your words went: your closest 5, the next 10, the next 35 and everyone after, left to
+    right, each with its share; parts with nobody in them are left out."""
+    out, prev, lo = [], 0.0, 1
+    for i, hi in enumerate((5, 15, 50, None)):
+        if lo > len(shares):
+            break
+        upto = shares[(min(hi, len(shares)) if hi else len(shares)) - 1]
+        label = (f"Closest {hi}" if lo == 1 else f"Next {hi - lo + 1}") if hi else "Everyone else"
+        out.append({"label": label, "share": upto - prev, "width": round(100 * (upto - prev), 2), "cls": f"c{i}"})
+        prev, lo = upto, (hi or 0) + 1
+    return out
+
+
+def spread(conn, today: date, quarters: int = 8) -> dict | None:
+    """How your messaging is spread across people (#91), over the last 12 months, for the top of People.
+
+    People are ranked by the words you sent them in direct chats. Returns the share your top 5, 15 and 50 got,
+    the share that went to group chats, the bar of where your words went (closest 5, next 10, next 35, everyone
+    else), each person's circle (5, 15, 50, 150 or none) and rank, and sparklines of the top 5 and
+    top 15 shares by quarter. None when you sent nothing one to one in those months.
+    """
+    since = months_back(today)[0]
+    per_person = dict(conn.execute(
+        """SELECT r.person_id, sum(r.value) FROM metric_rollups r JOIN persons p ON p.id = r.person_id
+           WHERE r.scope = 'person' AND r.period = 'month' AND r.metric = 'words.sent' AND r.period_start >= %s
+             AND p.forgotten_at IS NULL AND NOT p.excluded
+           GROUP BY r.person_id HAVING sum(r.value) > 0""", (since,)).fetchall())
+    total = sum(per_person.values())
+    if not total:
+        return None
+    mine = conn.execute(
+        """SELECT coalesce(sum(value), 0) FROM metric_rollups
+           WHERE scope = 'self' AND period = 'month' AND metric = 'words.sent' AND period_start >= %s""",
+        (since,)).fetchone()[0]
+    ranked = sorted(per_person.items(), key=lambda kv: (-kv[1], kv[0]))
+    cum, shares = 0.0, []
+    for _pid, w in ranked:
+        cum += w
+        shares.append(cum / total)
+    top = {n: shares[min(n, len(shares)) - 1] for n in (5, 15, 50)}
+    qrows = conn.execute(
+        """SELECT period_start, metric, value FROM metric_rollups
+           WHERE scope = 'self' AND period = 'quarter' AND metric IN ('top5_share', 'top15_share')
+           ORDER BY period_start""").fetchall()
+    by_q: dict[date, dict] = defaultdict(dict)
+    for start, metric, value in qrows:
+        by_q[start][metric] = value
+    recent = sorted(by_q)[-quarters:]
+    return {
+        "people": len(ranked), "top": top,
+        "groups": max(0.0, mine - total) / mine if mine else 0.0,
+        "segments": _segments(shares),
+        "dunbar": [{"n": n, "share": s, "left": round(100 * s, 2)} for n, s in DUNBAR],
+        "circles": {pid: {"rank": i + 1, "circle": _circle(i + 1)} for i, (pid, _w) in enumerate(ranked)},
+        "spark5": spark_points([by_q[q].get("top5_share") for q in recent]),
+        "spark15": spark_points([by_q[q].get("top15_share") for q in recent]),
+        "quarters": len(recent),
+    }

@@ -21,7 +21,7 @@ Two rules follow from the research below and are already in the design: compare 
 | Session length median | Median messages per session | None directly | Exact | |
 | Hour-of-day and weekday profile | Computed on query | Descriptive | Exact | |
 | Gap since last contact | Days since last message | Recency is a tie-strength cue (Gilbert and Karahalios 2009) | Exact; moderate as a closeness proxy | IOS ratings |
-| Share of your messaging per person (planned) | Not built | Dunbar 2020: personal networks form layers of about 5, 15, 50 and 150; the closest 5 get about 40% of social effort and the closest 15 about 60% | Moderate (many datasets; layer sizes vary by person) | Map each person's share to a layer and compare with your own closeness ratings |
+| Share of your messaging per person (built, #91) | Each person's share of the words and messages you sent one to one, per month and quarter (`share_of_my_words`, `share_of_my_messages`); for you, the share held by your top 5, 15 and 50 (`top5_share` ...) and the share of all your words that went to group chats (`group_share`), in `analysis/stats.py`. People shows the last 12 months as a curve with Dunbar's figures as a reference, and each person's circle (5, 15, 50, 150) | Dunbar 2020: personal networks form layers of about 5, 15, 50 and 150; the closest 5 get about 40% of social effort and the closest 15 about 60% | Moderate (many datasets; layer sizes vary by person) | Map each person's share to a layer and compare with your own closeness ratings |
 
 ## Balance and responsiveness
 

@@ -99,7 +99,7 @@ def test_counts_turns_and_reply_times_for_a_direct_chat(conn):
     res, r = _rollups(conn)
     ana = ids["ana"][1]
     w = lambda m: r.get(("person", ana, "week", WEEK, m))  # noqa: E731
-    assert res["chats"] == 4 and res["rows"] == len(r) and res["stats_version"] == "2"
+    assert res["chats"] == 4 and res["rows"] == len(r) and res["stats_version"] == "3"
     assert (w("messages.sent"), w("messages.received")) == (5, 3)
     assert (w("questions.sent"), w("questions.received")) == (2, 1)
     assert w("question_ratio.sent") == pytest.approx(0.4) and w("question_ratio.received") == pytest.approx(1 / 3)

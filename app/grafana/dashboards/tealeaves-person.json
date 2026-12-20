@@ -561,6 +561,57 @@
     "showHeader": true,
     "cellHeight": "sm"
    }
+  },
+  {
+   "type": "timeseries",
+   "title": "Their share of the words you sent one to one (monthly)",
+   "description": "Of all the words you sent in direct chats that month, the share that went to this person. Descriptive until checked against your closeness ratings.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_share_of_my_words{person=\"$person\",period=\"month\"}",
+     "refId": "A",
+     "legendFormat": "Share of your words"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 59,
+    "w": 24,
+    "h": 7
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "min": 0,
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 8,
+      "spanNulls": true,
+      "showPoints": "auto"
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "id": 22
   }
  ],
  "links": [

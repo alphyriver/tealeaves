@@ -479,6 +479,96 @@
     "showHeader": true,
     "cellHeight": "sm"
    }
+  },
+  {
+   "type": "timeseries",
+   "title": "How your messaging is spread (share of the words you sent one to one, monthly)",
+   "description": "The share of the words you sent in direct chats that went to the 5 and 15 people you wrote most to that month, and the share of all your words that went to group chats. Dashed lines: Dunbar 2020 found the closest 5 get about 40% of social effort and the closest 15 about 60%; a reference, not a target. Descriptive until checked against your closeness ratings.",
+   "datasource": {
+    "type": "prometheus",
+    "uid": "tealeaves-vm"
+   },
+   "targets": [
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_top5_share{person=\"self\",period=\"month\"}",
+     "refId": "A",
+     "legendFormat": "Closest 5"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_top15_share{person=\"self\",period=\"month\"}",
+     "refId": "B",
+     "legendFormat": "Closest 15"
+    },
+    {
+     "datasource": {
+      "type": "prometheus",
+      "uid": "tealeaves-vm"
+     },
+     "expr": "tealeaves_group_share{person=\"self\",period=\"month\"}",
+     "refId": "C",
+     "legendFormat": "Group chats"
+    }
+   ],
+   "gridPos": {
+    "x": 0,
+    "y": 30,
+    "w": 24,
+    "h": 8
+   },
+   "interval": "1d",
+   "fieldConfig": {
+    "defaults": {
+     "unit": "percentunit",
+     "min": 0,
+     "max": 1,
+     "thresholds": {
+      "mode": "absolute",
+      "steps": [
+       {
+        "color": "transparent",
+        "value": null
+       },
+       {
+        "color": "#8a8a7a",
+        "value": 0.4
+       },
+       {
+        "color": "#8a8a7a",
+        "value": 0.6
+       }
+      ]
+     },
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "spanNulls": true,
+      "showPoints": "auto",
+      "thresholdsStyle": {
+       "mode": "dashed"
+      }
+     }
+    },
+    "overrides": []
+   },
+   "options": {
+    "legend": {
+     "displayMode": "list",
+     "placement": "bottom"
+    },
+    "tooltip": {
+     "mode": "multi"
+    }
+   },
+   "id": 11
   }
  ],
  "links": [

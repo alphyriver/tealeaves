@@ -56,7 +56,7 @@ FORMAL = {"please", "kindly", "regards", "thank", "would", "could", "appreciate"
 
 # Bump when a metric's definition changes, so runs before and after can be told apart (analysis_runs.versions).
 # 2: Chinese multi-character function words (我们, 但是, 没有...) are matched as one word.
-STATS_VERSION = "2"
+STATS_VERSION = "3"  # 3: share of your messaging per person and in your top 5, 15 and 50 (#91)
 
 TOKENIZER = Tokenizer([w for vocab in FUNCTION_WORDS.values() for w in vocab] + sorted(INFORMAL | FORMAL))
 
@@ -114,6 +114,45 @@ class Acc:
 
     def push(self, key: tuple, v: float):
         self.lists[key].append(v)
+
+
+SHARE_TOPS = (5, 15, 50)
+
+
+def share_rollups(sums: dict, me_pid: int) -> list[tuple]:
+    """How your messaging is spread across people (#91), per month and quarter, from the summed counts.
+
+    - person: share_of_my_words and share_of_my_messages, that person's share of everything you sent in direct
+      chats in the period;
+    - self: top5_share, top15_share and top50_share, the share of your direct-chat words that went to the 5, 15
+      and 50 people you wrote most to that period (all of it when there are fewer), and group_share, the share of
+      all the words you sent that went to group chats, counted apart from the direct ones.
+    Dunbar 2020 finds the closest 5 get about 40% of social effort and the closest 15 about 60%.
+    """
+    direct: dict[tuple, dict[int, list[float]]] = defaultdict(dict)
+    for (scope, pid, per, start, metric), v in sums.items():
+        if scope == "person" and per in ("month", "quarter") and metric in ("words.sent", "messages.sent"):
+            direct[(per, start)].setdefault(pid, [0.0, 0.0])[0 if metric == "words.sent" else 1] += v
+    periods = set(direct) | {(per, start) for (scope, _p, per, start, metric) in sums
+                             if scope == "self" and per in ("month", "quarter") and metric == "words.sent"}
+    out = []
+    for per, start in sorted(periods):
+        people = direct.get((per, start), {})
+        words = sum(w for w, _ in people.values())
+        msgs = sum(m for _, m in people.values())
+        for pid, (w, m) in sorted(people.items()):
+            if words:
+                out.append(("person", pid, per, start, "share_of_my_words", w / words))
+            if msgs:
+                out.append(("person", pid, per, start, "share_of_my_messages", m / msgs))
+        if words:
+            ranked = sorted((w for w, _ in people.values()), reverse=True)
+            for n in SHARE_TOPS:
+                out.append(("self", me_pid, per, start, f"top{n}_share", sum(ranked[:n]) / words))
+        mine = sums.get(("self", me_pid, per, start, "words.sent"), 0.0)
+        if mine:
+            out.append(("self", me_pid, per, start, "group_share", max(0.0, mine - words) / mine))
+    return out
 
 
 def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
@@ -316,6 +355,8 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
         total_words = g("words.sent") + g("words.received")
         if total_words:
             emit(*k, "word_share", g("words.sent") / total_words)
+    for row in share_rollups(sums, me_pid):
+        emit(*row)
     for k, days in active_days.items():
         emit(*k, "active_days", len(days))
     for (per, start), people in active_contacts.items():

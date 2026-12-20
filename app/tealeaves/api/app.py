@@ -774,7 +774,8 @@ def resume_pull():
 PEOPLE_PAGE = 50
 TRACKED_FIRST_ROWS = 6
 PEOPLE_WHO = {"all": "Everyone", "direct": "One to one", "groups": "Only in groups", "excluded": "Excluded"}
-PEOPLE_SORTS = {"messages": "Most messages", "recent": "Talked most recently", "name": "Name"}
+PEOPLE_SORTS = {"messages": "Most messages", "circle": "Closest circle first", "recent": "Talked most recently",
+                "name": "Name"}
 
 
 def _rhythm(active_weeks: int) -> str:
@@ -849,10 +850,16 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
         now = datetime.now(tz)
         rows = _people_rows(conn, me, tz)
         everyone = figures.everyone_quieter(conn, now.date(), tzname)
+        spread = figures.spread(conn, now.date())
+        circles = spread["circles"] if spread else {}
+        for r in rows:
+            r["circle"] = (circles.get(r["id"]) or {}).get("circle")
+            r["rank"] = (circles.get(r["id"]) or {}).get("rank")
         followed = [r for r in rows if r["tracked"] and not r["excluded"]]
         seen = {r["id"] for r in followed}
         followed += [{"id": pid, "name": name, "tracked": True, "excluded": False, "nicknames": nick or [],
-                      "theirs": 0, "mine": 0, "messages": 0, "last": None, "direct": False, "groups": [], "chats": 0}
+                      "theirs": 0, "mine": 0, "messages": 0, "last": None, "direct": False, "groups": [], "chats": 0,
+                      "circle": None, "rank": None}
                      for pid, name, nick in conn.execute(
                          f"SELECT id, display_name, nicknames FROM persons p WHERE id IN ({TRACKED_PEOPLE.replace('count(*)', 'id')})"
                      ).fetchall() if pid not in seen]
@@ -879,6 +886,8 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
         pool = [r for r in pool if ql in r["name"].casefold() or any(ql in n.casefold() for n in r["nicknames"])]
     if sort == "recent":
         pool.sort(key=lambda r: (r["last"] is None, -(r["last"].timestamp() if r["last"] else 0), r["name"].casefold()))
+    elif sort == "circle":
+        pool.sort(key=lambda r: (r["rank"] is None, r["rank"] or 0, -r["messages"], r["name"].casefold()))
     elif sort == "name":
         pool.sort(key=lambda r: r["name"].casefold())
     else:
@@ -891,7 +900,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
         r["when"] = _when(r["last"], now)
         r["bar_mine"], r["bar_theirs"] = 100 * r["mine"] / peak, 100 * r["theirs"] / peak
     return render(request, "people.html", tracked_rows=followed if tracked == "all" else followed[:TRACKED_FIRST_ROWS],
-                  tracked_total=len(followed), all_tracked=tracked == "all", everyone=everyone,
+                  tracked_total=len(followed), all_tracked=tracked == "all", everyone=everyone, spread=spread,
                   with_messages=len(rows) - counts["excluded"], people=shown, total=len(pool), page=page,
                   pages=pages, first=(page - 1) * PEOPLE_PAGE + 1, last=(page - 1) * PEOPLE_PAGE + len(shown),
                   q=q, who=who, sort=sort, whos=PEOPLE_WHO, sorts=PEOPLE_SORTS, counts=counts)
