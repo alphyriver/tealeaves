@@ -35,6 +35,8 @@ SERIES = {
     "reply_latency_median": ("tealeaves_reply_latency_median_seconds", ("week",)),
     "word_share": ("tealeaves_word_share", ("week",)),
     "style_matching": ("tealeaves_style_matching", ("week",)),
+    # turn by turn (#93), with direction sent (your replies matching them) and received (theirs matching you)
+    "style_matching_turn": ("tealeaves_style_matching_turn", ("week",)),
     "active_contacts": ("tealeaves_active_contacts", ("day", "week", "month")),
     "self_disclosure_rate": ("tealeaves_self_disclosure_rate", ("month",)),
     # How your messaging is spread (#91): per person, and for you the top 5, 15 and 50 and group chats.

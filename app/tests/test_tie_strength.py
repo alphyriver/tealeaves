@@ -119,7 +119,7 @@ def test_rebuild_writes_the_score_and_cues(conn):
     assert scores["Person 0"] == max(scores.values())  # most words exchanged
     assert _value(conn, ids["Person 0"], "tie_words_all") > _value(conn, ids["Person 3"], "tie_words_all")
     assert _value(conn, ids["Person 0"], "tie_disclosure_share") is None  # no summaries
-    assert stats.STATS_VERSION == "4"
+    assert int(stats.STATS_VERSION) >= 4  # 4 added tie strength
 
 
 @needs_db
