@@ -28,6 +28,18 @@ docker compose -f docker-compose.yml -f docker-compose.pg16.yml up -d   # stops 
 
 The next `docker compose up -d`, without the second file, starts on Postgres 19 as usual.
 
+### If it started without the second file
+
+An install on 0.6.0 or older that starts once without `docker-compose.pg16.yml` gets a new, empty database in `pgdata19`, and the app runs on it. The Postgres 16 data is safe in `pgdata`, but the image upgrades only into an empty data folder, so adding the file now does nothing. To recover, from the `app` folder:
+
+```sh
+docker compose down                     # stops everything; volumes are kept
+docker volume rm app_pgdata19           # <project>_pgdata19: only the empty database made by that start
+docker compose -f docker-compose.yml -f docker-compose.pg16.yml up -d   # upgrades pgdata into a new pgdata19
+```
+
+Check the volume's name with `docker volume ls` first, and never remove `<project>_pgdata`, which holds your data.
+
 The upgrade works in a hardened container too: with every capability dropped but `CHOWN`, `SETUID`, `SETGID` and `DAC_OVERRIDE`, and `no-new-privileges`, it needs no `FOWNER` (#16).
 
 `docker compose up -d` stops the old postgres container before it starts the new one, with a minute to stop cleanly (`stop_grace_period`). Pulling released images: the token that pulls `tealeaves` from GitHub's registry also needs read access to `tealeaves-postgres` (a classic token with `read:packages` has it).
@@ -86,11 +98,11 @@ docker volume ls | grep pgdata          # the old one is <project>_pgdata, for e
 docker volume rm app_pgdata
 ```
 
-After that, rolling back to Postgres 16 is no longer possible except from a backup (`docs/backups.md`).
+After that, there is no way back to Postgres 16 but a dump that Postgres 16 made, such as the one `tools/upgrade_postgres.sh` writes before it upgrades. The nightly backups (`docs/backups.md`) are made by Postgres 19 and restore into Postgres 19 only.
 
 ## Rolling back
 
-While the old volume is still there, point the postgres container at `pgvector/pgvector:0.8.7-pg16` with the old data mounted at `/var/lib/postgresql/data`, as before, and start it. Anything written after the upgrade is not in the old data. The backup in `./backups` is a second way back: `pg_restore` it into an empty Postgres 16.
+While the old volume is still there, point the postgres container at `pgvector/pgvector:0.8.7-pg16` with the old data mounted at `/var/lib/postgresql/data`, as before, and start it. Anything written after the upgrade is not in the old data. If you upgraded with `tools/upgrade_postgres.sh`, the dump it wrote to `./backups` before the upgrade is a second way back: Postgres 16 made it, so `pg_restore` it into an empty Postgres 16. The nightly backups are made by Postgres 19: they restore into Postgres 19, not 16, so the old volume is the only other way back.
 
 ## Trying it first
 
