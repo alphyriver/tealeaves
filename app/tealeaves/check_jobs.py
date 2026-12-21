@@ -155,6 +155,17 @@ def _names(conn, person_ids: list[int], me: int) -> list[str]:
             if n and n.strip() and not re.fullmatch(r"unknown(?:\s+\S+)?", n.strip(), re.IGNORECASE)]
 
 
+def _strings(v) -> list[str]:
+    """Every string in a payload, at any depth."""
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        return [s for x in v.values() for s in _strings(x)]
+    if isinstance(v, list):
+        return [s for x in v for s in _strings(x)]
+    return []
+
+
 def name_left(text: str, names: list[str]) -> bool:
     """Whether any of names is still in text, matched as the anonymiser matches a known name."""
     for name in names:
@@ -216,6 +227,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3) -> dict:
     limit = max(1, min(int(limit), MAX_TASKS))
     tasks: list[dict] = []
     notes: list[str] = []
+    caps = 0  # capitalised words replaced with [NAME] in the tasks sent (#60)
     for batch in open_batches(ctx.conn, ctx.c):
         if batch_id is not None and batch["id"] != batch_id:
             continue
@@ -228,11 +240,18 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3) -> dict:
         checks.finish_if_done(ctx.conn, bid)
         for item, look in _open_items(ctx.conn, bid, job):
             if len(tasks) >= limit:
-                return {"tasks": tasks, "notes": notes}
+                return {"tasks": tasks, "notes": notes + ([_caps_note(caps)] if caps else [])}
             # conversation text: swept by the local model where anonymiser.llm_sweep is on, as anything sent to Claude
             clean = ctx.anon.pseudonymise(_raw_task(ctx, job, item, look), purpose="mcp:check_next",
-                                          sweep=bool(ctx.c.get("anonymiser.llm_sweep")), keep=FIXED_FIELDS)
-            if name_left(clean.json(), _names(ctx.conn, item[2], ctx.me)):
+                                          sweep=bool(ctx.c.get("anonymiser.llm_sweep")), keep=FIXED_FIELDS,
+                                          caps=True)
+            # The last check: no name of the people in it or yours, and no name the app knows at all in the
+            # conversation and summaries (#60); the fixed text is the app's own and may hold ordinary words that are
+            # also part of someone's name.
+            # Each string on its own, so a name at the start of a line isn't hidden behind JSON's "\n".
+            names = _names(ctx.conn, item[2], ctx.me)
+            said = [s for k, v in clean.payload.items() if k not in FIXED_FIELDS for s in _strings(v)]
+            if any(name_left(s, names) for s in _strings(clean.payload)) or any(map(ctx.anon.known_left, said)):
                 _leave_out(ctx.conn, bid, item[0], "name_left")
                 notes.append("A task was left out: a name was still in it after the stand-ins.")
                 continue
@@ -243,11 +262,20 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3) -> dict:
             if held == "held":
                 notes.append(f"The next {KIND_WORDS[job]} task waits for approval in tealeaves. Ask again once it "
                              "is approved.")
-                return {"tasks": tasks, "notes": notes}
+                return {"tasks": tasks, "notes": notes + ([_caps_note(caps)] if caps else [])}
             tasks.append(clean.payload)
+            caps += sum(1 for r in clean.replacements if r.get("source") == "caps")
+    if caps:
+        notes.append(_caps_note(caps))
     if not tasks and not notes:
         notes.append("Nothing to label right now.")
     return {"tasks": tasks, "notes": notes}
+
+
+def _caps_note(n: int) -> str:
+    words = "word that isn't" if n == 1 else "words that aren't"
+    return (f"{n} capitalised {words} a known ordinary word became [NAME] before sending, in case it was the name of "
+            "someone who isn't a contact.")
 
 
 def _leave_out(conn, bid: int, iid: int, why: str) -> None:
