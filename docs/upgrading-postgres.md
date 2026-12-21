@@ -1,10 +1,12 @@
 # Upgrading Postgres 16 to 19
 
-From 0.6.1, tealeaves runs on Postgres 19. A Postgres 19 server can't open a Postgres 16 data folder, so the data is upgraded once. With this repository's `docker-compose.yml` that happens by itself: there is nothing to run.
+From 0.6.1, tealeaves runs on Postgres 19. A Postgres 19 server can't open a Postgres 16 data folder, so the data is upgraded once. The tealeaves Postgres image does that by itself when it finds the old data mounted.
+
+From 0.8.0 the compose file no longer mounts the old data (#16). An install already on 0.6.1 or later has been upgraded and needs nothing. An install still on 0.6.0 or older adds `docker-compose.pg16.yml` for the one start that upgrades it, as below.
 
 ## The automatic upgrade
 
-The postgres service runs the tealeaves Postgres image (`app/postgres`, released as `ghcr.io/alphyriver/tealeaves/app-postgres`): Postgres 19 with pgvector, plus the Postgres 16 server files. The compose file mounts the new `pgdata19` volume as its data and the old `pgdata` volume at `/var/lib/postgresql-16`.
+The postgres service runs the tealeaves Postgres image (`app/postgres`, released as `ghcr.io/alphyriver/tealeaves/app-postgres`): Postgres 19 with pgvector, plus the Postgres 16 server files. The compose file mounts the `pgdata19` volume as its data. `docker-compose.pg16.yml` adds the old `pgdata` volume at `/var/lib/postgresql-16`, read only by the upgrade.
 
 On a start with an empty `pgdata19` and Postgres 16 data in `pgdata`, the image upgrades before the server starts:
 
@@ -17,18 +19,34 @@ If any step fails, the new folder is emptied again, so the next start tries agai
 
 A start with data already in `pgdata19` upgrades nothing, and a new install (nothing in `pgdata`) starts with an empty database as before.
 
-Moving to 0.6.1 is then the usual update:
+From 0.6.0 or older, the update is then:
 
 ```sh
 docker compose pull      # or build, if you build the images on the server
-docker compose up -d     # stops Postgres 16, starts the new image, which upgrades once
+docker compose -f docker-compose.yml -f docker-compose.pg16.yml up -d   # stops Postgres 16, starts the new image, which upgrades once
 ```
+
+The next `docker compose up -d`, without the second file, starts on Postgres 19 as usual.
+
+### If it started without the second file
+
+An install on 0.6.0 or older that starts once without `docker-compose.pg16.yml` gets a new, empty database in `pgdata19`, and the app runs on it. The Postgres 16 data is safe in `pgdata`, but the image upgrades only into an empty data folder, so adding the file now does nothing. To recover, from the `app` folder:
+
+```sh
+docker compose down                     # stops everything; volumes are kept
+docker volume rm app_pgdata19           # <project>_pgdata19: only the empty database made by that start
+docker compose -f docker-compose.yml -f docker-compose.pg16.yml up -d   # upgrades pgdata into a new pgdata19
+```
+
+Check the volume's name with `docker volume ls` first, and never remove `<project>_pgdata`, which holds your data.
+
+The upgrade works in a hardened container too: with every capability dropped but `CHOWN`, `SETUID`, `SETGID` and `DAC_OVERRIDE`, and `no-new-privileges`, it needs no `FOWNER` (#16).
 
 `docker compose up -d` stops the old postgres container before it starts the new one, with a minute to stop cleanly (`stop_grace_period`). Pulling released images: the token that pulls `tealeaves` from GitHub's registry also needs read access to `tealeaves-postgres` (a classic token with `read:packages` has it).
 
 ### With a compose file of your own
 
-Use the `tealeaves-postgres` image for the postgres service, with the new data mounted at `/var/lib/postgresql` (not `/var/lib/postgresql/data`: from Postgres 18 the images keep their files in `19/docker` under that folder) and the old Postgres 16 data at `/var/lib/postgresql-16`. `TEALEAVES_PG16_DATA` changes where the image looks for it. Give the healthcheck `pg_isready -h 127.0.0.1` (over TCP) and a long `start_period`.
+Use the `tealeaves-postgres` image for the postgres service, with the new data mounted at `/var/lib/postgresql` (not `/var/lib/postgresql/data`: from Postgres 18 the images keep their files in `19/docker` under that folder) and, for the one start that upgrades, the old Postgres 16 data at `/var/lib/postgresql-16`. `TEALEAVES_PG16_DATA` changes where the image looks for it. Give the healthcheck `pg_isready -h 127.0.0.1` (over TCP) and a long `start_period`.
 
 ## Upgrading by hand with the script
 
@@ -71,10 +89,21 @@ Then change the postgres container to the Postgres 19 image with the new data mo
 
 Stop the import before you upgrade: the script refuses to run while a container still uses the old data.
 
+## Deleting the Postgres 16 data
+
+Once the server has run well on Postgres 19, the old volume is only a way back, and it can go. With this repository's compose file, from the `app` folder:
+
+```sh
+docker volume ls | grep pgdata          # the old one is <project>_pgdata, for example app_pgdata; keep <project>_pgdata19
+docker volume rm app_pgdata
+```
+
+After that, there is no way back to Postgres 16 but a dump that Postgres 16 made, such as the one `tools/upgrade_postgres.sh` writes before it upgrades. The nightly backups (`docs/backups.md`) are made by Postgres 19 and restore into Postgres 19 only.
+
 ## Rolling back
 
-Point the postgres container at `pgvector/pgvector:0.8.7-pg16` with the old data mounted at `/var/lib/postgresql/data`, as before, and start it. Anything written after the upgrade is not in the old data. The backup in `./backups` is a second way back: `pg_restore` it into an empty Postgres 16.
+While the old volume is still there, point the postgres container at `pgvector/pgvector:0.8.7-pg16` with the old data mounted at `/var/lib/postgresql/data`, as before, and start it. Anything written after the upgrade is not in the old data. If you upgraded with `tools/upgrade_postgres.sh`, the dump it wrote to `./backups` before the upgrade is a second way back: Postgres 16 made it, so `pg_restore` it into an empty Postgres 16. The nightly backups are made by Postgres 19: they restore into Postgres 19, not 16, so the old volume is the only other way back.
 
 ## Trying it first
 
-`app/tools/check_postgres_upgrade.sh` runs both upgrades on synthetic data in throwaway volumes: it fills Postgres 16, upgrades it with the script and with the image, and each time checks that the app connects with its password, finds no migration left to run, sees the same data and gets answers from the vector index. It also checks that a restart upgrades nothing, that a new install starts empty, and that Postgres 16 still opens the old data with the same rows. CI runs it on every pull request.
+`app/tools/check_postgres_upgrade.sh` runs both upgrades on synthetic data in throwaway volumes: it fills Postgres 16, upgrades it with the script and with the image, and each time checks that the app connects with its password, finds no migration left to run, sees the same data and gets answers from the vector index. The image runs with the hardened flags above. It also checks that a restart upgrades nothing, that a new install starts empty, and that Postgres 16 still opens the old data with the same rows. CI runs it on every pull request.

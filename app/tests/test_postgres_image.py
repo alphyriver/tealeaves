@@ -16,13 +16,17 @@ def _compose():
     return yaml.safe_load((APP / "docker-compose.yml").read_text())
 
 
-def test_postgres_service_runs_the_tealeaves_image_with_both_volumes():
+def test_postgres_service_runs_the_tealeaves_image_and_the_old_data_only_for_an_upgrade():
     pg = _compose()["services"]["postgres"]
     assert pg["build"] == {"context": "./postgres"}
     assert pg["image"] == "${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-%s}" % (
         re.search(r'__version__ = "([^"]+)"', (APP / "tealeaves" / "__init__.py").read_text()).group(1))
     assert "pgdata19:/var/lib/postgresql" in pg["volumes"]
-    assert "pgdata:/var/lib/postgresql-16" in pg["volumes"]
+    # The Postgres 16 data is no longer mounted (#16); docker-compose.pg16.yml adds it for an install on 0.6.0 or older.
+    assert not any("postgresql-16" in v for v in pg["volumes"]) and "pgdata" not in _compose()["volumes"]
+    override = yaml.safe_load((APP / "docker-compose.pg16.yml").read_text())
+    assert override == {"services": {"postgres": {"volumes": ["pgdata:/var/lib/postgresql-16"]}},
+                        "volumes": {"pgdata": None}}
 
 
 def test_the_image_line_follows_each_release():
@@ -54,6 +58,24 @@ def test_entrypoint_upgrades_only_once_and_safely():
     assert "--copy --check" in sh and sh.count("--copy") == 2  # the old files are read, never linked or moved
     assert 'find "$NEW_DATA" -mindepth 1 -delete' in sh  # a failure leaves no half-made database behind
     assert sh.rstrip().endswith('exec docker-entrypoint.sh "$@"')
+
+
+def test_entrypoint_needs_no_fowner():
+    """Root may chmod a file it owns, but one already chown'd to postgres only with CAP_FOWNER, which a hardened
+    container drops (#16): every chmod comes before the chown of the same path."""
+    lines = (APP / "postgres" / "entrypoint.sh").read_text().splitlines()
+    for i, line in enumerate(lines):
+        m = re.match(r'\s*chmod \d+ (\S+)', line)
+        if m:
+            path = m.group(1)
+            assert not any(re.match(rf'\s*chown postgres:postgres {re.escape(path)}$', l) for l in lines[:i]), line
+
+
+def test_ci_runs_the_image_upgrade_hardened():
+    sh = (APP / "tools" / "check_postgres_upgrade.sh").read_text()
+    assert ('HARDENED=(--cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE\n'
+            '          --security-opt no-new-privileges:true)') in sh
+    assert 'docker run -d --name "$1" "${HARDENED[@]}"' in sh
 
 
 def test_release_pushes_the_postgres_image():

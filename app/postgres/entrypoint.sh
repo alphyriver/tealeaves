@@ -28,9 +28,11 @@ upgrade() {
   else password=${POSTGRES_PASSWORD:-}; fi
   [ -n "$password" ] || { say "Stopped: no POSTGRES_PASSWORD_FILE or POSTGRES_PASSWORD to set on the new server."; exit 1; }
 
+  # chmod before chown, as the stock entry point does: once a file is the postgres user's, root may change its mode
+  # only with CAP_FOWNER, which a hardened container drops (#16).
   mkdir -p "$NEW_DATA"
-  chown postgres:postgres "$NEW_DATA"
   chmod 700 "$NEW_DATA"
+  chown postgres:postgres "$NEW_DATA"
   # From here on, a failure empties the new folder again, so the next start tries again from the start instead
   # of serving an empty database. Only pg_upgrade opens the old folder, to read it.
   trap 'status=$?; say "Upgrade failed (exit $status). The Postgres 16 data is unchanged; the new folder was emptied. pg_upgrade logs, if any, are above."; find "$NEW_DATA" -mindepth 1 -delete; exit $status' ERR
@@ -40,8 +42,8 @@ upgrade() {
   chown postgres:postgres "$work"
   pwfile="$work/pw"
   printf '%s' "$password" > "$pwfile"
-  chown postgres:postgres "$pwfile"
   chmod 600 "$pwfile"
+  chown postgres:postgres "$pwfile"
 
   # The same settings as the image's own first start (UTF8, en_US.utf8), and data checksums only if the old server
   # has them: Postgres 18 and later turn them on by default, and pg_upgrade needs both servers to agree.
