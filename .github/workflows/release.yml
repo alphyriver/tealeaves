@@ -154,17 +154,21 @@ jobs:
             org.opencontainers.image.description=Postgres 19 with pgvector for tealeaves, which upgrades Postgres 16 data by itself on first start
             org.opencontainers.image.version=${{ env.VERSION }}
 
-      # No build cache: a release is built from scratch, with fresh base images and packages.
+      # No build cache: a release is built from scratch, with fresh base images and packages. The build is
+      # reproducible instead (SOURCE_DATE_EPOCH, rewrite-timestamp), so a layer with the same files as the last
+      # release's keeps its digest and the server doesn't download it again (#58).
       # TEALEAVES_COMMIT is baked in so every analysis run records the exact commit.
       - name: Build and push the base image
         id: base
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: "1735689600"   # fixed, so a layer with the same files gets the same digest (#58)
         with:
           context: app
           target: base
           platforms: linux/amd64
           pull: true
-          push: true
+          outputs: type=registry,rewrite-timestamp=true
           build-args: TEALEAVES_COMMIT=${{ env.RELEASE_SHA }}
           tags: ${{ steps.base-meta.outputs.tags }}
           labels: ${{ steps.base-meta.outputs.labels }}
@@ -172,15 +176,17 @@ jobs:
           provenance: mode=max
           sbom: true
 
-      # Built second so it reuses the base stage just built on this runner.
+      # Built second so it reuses the Python stage just built on this runner; PyTorch sits right on top of it.
       - name: Build and push the GPU image
         id: gpu
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: "1735689600"   # fixed, so a layer with the same files gets the same digest (#58)
         with:
           context: app
           target: gpu
           platforms: linux/amd64
-          push: true
+          outputs: type=registry,rewrite-timestamp=true
           build-args: TEALEAVES_COMMIT=${{ env.RELEASE_SHA }}
           tags: ${{ steps.gpu-meta.outputs.tags }}
           labels: ${{ steps.gpu-meta.outputs.labels }}
