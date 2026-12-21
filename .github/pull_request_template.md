@@ -30,7 +30,7 @@ Delete this section if no page changed.
 ## Checklist
 - [ ] One issue, one PR, branched from main
 - [ ] Full suite passes locally with `DATABASE_URL` set; coverage stays above 90%
-- [ ] Page changes: before and after screenshots above; merged only after the owner's OK and green CI
+- [ ] Page changes: before and after screenshots above; the reviewing agent merges once CI is green and they are verified
 - [ ] No real names or message content in the code, tests, screenshots or this description
 - [ ] Wording on pages stays professional and gender-neutral about other people
 - [ ] Docs updated where behaviour or setup changed

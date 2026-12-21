@@ -23,8 +23,10 @@ exports planned). The app is in `app/`, the design and research docs in `docs/`.
   (`feat:`, `fix:`, `docs:` ...; `docs/releasing.md` says which types reach the release notes).
 - Keep the milestone's tracker ticked as PRs merge, and add decisions to its log.
 - File any bug you find as an issue, and ask the owner whether it goes in the current release.
-- A PR that changes a page gets before and after screenshots in its description. It merges only after the owner
-  says OK in their own words and CI is green.
+- A PR that changes a page gets before and after screenshots in its description.
+- Agents build each change and send the PR to the reviewing agent. It checks code style, consistency with the
+  existing code and best practice, and squash-merges once CI is green, all tests pass, coverage is OK and the
+  screenshots are verified. The agent that built a PR never merges it.
 - Release PRs (`chore(main): release X.Y.Z`, opened by release-please) are the owner's to merge. Deploying to the
   home server is the owner's too, and agents can't reach it. While a release PR is open, every merge to main goes
   into that release.
