@@ -29,7 +29,7 @@ Status key: **Done** (built and tested here), **Untested** (built, not yet run w
 | Grafana: six POC dashboards | Partial | 49 panel queries run; radar and calendar panels need the plugin, untested; topics stream graph left out |
 | Full `docker compose up` with NVIDIA runtime | Done | Running on the home server since the 0.6.1 deploy (2026-12-20) |
 | Encrypted nightly backups (pg_dump with age) | Missing | In the design's security section, not built |
-| Automated test suite | Done | Updated 2026-12-20: 66 test files in `app/tests`, many against a real Postgres 19 with pgvector. CI runs them on every pull request, with coverage at about 99.8% and a 90% minimum (#103); it also checks the Postgres 16 to 19 upgrade and takes screenshots of every page on the demo seed |
+| Automated test suite | Done | Updated 2026-12-20: 66 test files in `app/tests`, many against a real Postgres 19 with pgvector. CI runs them on every pull request, with coverage at about 99.8% and a 90% minimum (archived issue 103); it also checks the Postgres 16 to 19 upgrade and takes screenshots of every page on the demo seed |
 
 Whether each of the eight POC acceptance checks in the design doc passes isn't recorded here yet.
 
@@ -44,14 +44,14 @@ Whether each of the eight POC acceptance checks in the design doc passes isn't r
 | Social graph | Missing; `edges` table is a placeholder |
 | Relationship tagging, Clocktower videos | Missing (research tracks) |
 
-## What a research use needs that the design did not cover
+## What checking the metrics needs that the design did not cover
 
 The design treats the metrics as outputs to look at. To learn anything about yourself from them, they need to be checked. Only the run records exist so far:
 
 | Gap | Why it matters |
 |---|---|
 | **Ground truth you supply** (questionnaires, closeness ratings, hand labels, mood check-ins) | Without it there is no way to tell whether a rating is right |
-| ~~Analysis-run records~~ (built) | `analysis_runs` records the commit, settings, models, the model server's model list (Ollama digests, or llama.cpp ids with their preset's model source), LiteLLM routes and prompt and metric versions for every rollups rebuild and LLM job; rollups and findings carry the run id, and the last 20 rollups runs (plus pinned runs) are kept in `metric_rollups_history`. Runs are listed on Status and `/runs` with Pin and a note; pinned runs keep their findings too, and person pages name the run behind each section (#55). Untested against a live database with the full stack |
+| ~~Analysis-run records~~ (built) | `analysis_runs` records the commit, settings, models, the model server's model list (Ollama digests, or llama.cpp ids with their preset's model source), LiteLLM routes and prompt and metric versions for every rollups rebuild and LLM job; rollups and findings carry the run id, and the last 20 rollups runs (plus pinned runs) are kept in `metric_rollups_history`. Runs are listed on Status and `/runs` with Pin and a note; pinned runs keep their findings too, and person pages name the run behind each section (archived issue 55). Untested against a live database with the full stack |
 | **Evaluation reports** (agreement of the classifier and LLM with your labels) | Turns "moderate support in the literature" into "this is how well it works on my chats" |
 | **Notebook access** | A read-only way to pull rollups and findings into Python for analysis |
 

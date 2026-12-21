@@ -25,13 +25,13 @@ A short map of how tealeaves fits together. The full design, with every table, m
 
 | Service | Role |
 |---|---|
-| postgres | The one store: messages, sessions, scores, rollups, findings, pseudonyms (encrypted), settings |
+| postgres | The one store: messages, sessions, scores, rollups, findings, pseudonyms (encrypted), settings, the job queue and the Checks labels |
 | importer | Watches `data/inbox` for exports; optional nightly Telegram pull |
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metric push. Needs the GPU |
-| ollama | Local models (two ~14B candidates plus `bge-m3` embeddings). Optional (`--profile ollama`): any OpenAI-compatible model server can take its place |
+| ollama | Local models and `bge-m3` embeddings. Optional (`--profile ollama`): any OpenAI-compatible model server, such as llama-server, can take its place |
 | litellm | One endpoint for local models and, only if you opt in, Claude |
 | api | FastAPI and HTMX settings page |
-| mcp | Read-only MCP server with five tools |
+| mcp | MCP server for Claude: five read tools, and three check tools that read conversations with stand-ins and save Claude's labels. Each token, made on the Integrations page, may call only the tools in its scope |
 | victoriametrics, grafana | Optional (`--profile obs`) if you don't already run them |
 
 Ports bind to `127.0.0.1` by default. Setup is in `app/README.md`.
@@ -56,6 +56,6 @@ Ports bind to `127.0.0.1` by default. Setup is in `app/README.md`.
 | `runs.py` | Analysis-run records: code version, settings hash, models, prompt and metric versions |
 | `migrations/` | Postgres schema, the read-only Grafana role and the run-record tables |
 
-## Planned additions for research use
+## Run records and ground truth
 
-Built: an `analysis_runs` table that every rollup and finding points to, and `metric_rollups_history` for earlier rollups (`runs.py`, migration 003). Ground truth built since: mood check-ins (`mood_entries`, migration 009), hand labels (`check_items`, migration 014; by default Claude labels them through the MCP server's check tools, with stand-ins, each answer marked with who gave it, `check_jobs.py`, migration 017) and your closeness and TIPI ratings of people (`ratings`, migration 016). Still planned: the IPIP-NEO-120 for yourself (#162, same table) and read-only notebook access.
+Built: an `analysis_runs` table that every rollup and finding points to, and `metric_rollups_history` for earlier rollups (`runs.py`, migration 003). Ground truth built since: mood check-ins (`mood_entries`, migration 009), hand labels (`check_items`, migration 014; by default Claude labels them through the MCP server's check tools, with stand-ins, each answer marked with who gave it, `check_jobs.py`, migration 017) and your closeness and TIPI ratings of people (`ratings`, migration 016). Still planned: read-only notebook access.
