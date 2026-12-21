@@ -320,6 +320,7 @@ def test_chat_sends_max_tokens_only_when_given_and_keeps_the_finish_reason(make)
     assert "max_tokens" not in gw.bodies()[0] and client.last_finish_reason is None
     client.chat("local-reader", [], max_tokens=512)
     assert gw.bodies()[1]["max_tokens"] == 512 and client.last_finish_reason == "length"
+    assert client.last_text == '{"mood": ' and client.last_usage == {}  # kept for counts in a job's error (#59)
 
 
 def test_local_answers_are_capped_at_the_jobs_answer_room(make):
@@ -380,11 +381,22 @@ def test_a_cut_off_answer_that_still_parses_is_kept(make):
     assert len(gw.requests) == 1
 
 
-def test_the_topics_schema_allows_at_most_fifteen_topics():
+def test_the_topics_schema_bounds_topics_positions_and_sessions():
+    """At most 15 topics, at most 3 positions (0 to 14) a session, and at most the batch's sessions (#59)."""
     import jsonschema
 
-    from tealeaves.analysis.llm_jobs import SCHEMAS
-    many = {"topics": [{"name": f"topic {i}"} for i in range(16)]}
+    from tealeaves.analysis.llm_jobs import SCHEMAS, topics_schema
+    ok = {"topics": [f"topic {i}" for i in range(15)], "sessions": [{"ref": "S1", "topics": [0, 7, 14]}]}
+    jsonschema.validate(ok, SCHEMAS["topics"])
+    jsonschema.validate(ok, topics_schema(1))
+    bad = [{**ok, "topics": ok["topics"] + ["one more"]},
+           {**ok, "sessions": [{"ref": "S1", "topics": [0, 1, 2, 3]}]},
+           {**ok, "sessions": [{"ref": "S1", "topics": [15]}]},
+           {**ok, "topics": ["x" * 41]},
+           {"topics": ok["topics"]}]
+    for answer in bad:
+        with pytest.raises(jsonschema.ValidationError):
+            jsonschema.validate(answer, SCHEMAS["topics"])
     with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate(many, SCHEMAS["topics"])
-    jsonschema.validate({"topics": many["topics"][:15]}, SCHEMAS["topics"])
+        jsonschema.validate({**ok, "sessions": ok["sessions"] * 2}, topics_schema(1))
+    assert "maxItems" not in SCHEMAS["topics"]["properties"]["sessions"]  # topics_schema copies, never changes it

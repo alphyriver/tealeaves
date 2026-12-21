@@ -366,22 +366,23 @@ def test_fit_words():
 
 @pytest.mark.parametrize("llm, indent", [(CharLLM(16_384), None), (object(), 2)])
 def test_the_largest_topics_answer_fits_the_answer_room(llm, indent):
-    """A full batch of summaries, each listed under the most topics the prompt allows, with the longest refs and
-    topic names: the answer fits the room the budget keeps, compact or pretty-printed (#48)."""
+    """A full batch of summaries, the most and longest topic names the schema allows, and every summary listed
+    under the most topics it allows, with the longest positions: the largest valid answer fits the room the budget
+    keeps, compact or pretty-printed, and validates against the batch's schema (#48, #59)."""
     import json
+    import jsonschema
     from tealeaves.analysis import budget, llm_jobs
     b = budget.Budget(llm, "local", "topics", "system prompt")
     texts = [f"S{i} (2026-12): A summary of about this length, with a few words about the plans. [topics: plans]"
              for i in range(1, 2001)]
     batches = budget.pack(texts, b, sep="\n", max_blocks=llm_jobs.topics_per_call(b, "S2000"))
     assert len(batches) > 1 and sum(map(len, batches)) == 2000
+    names = ["x" * llm_jobs.TOPIC_NAME_CHARS] * llm_jobs.MAX_TOPICS
     for idx in batches:
-        refs = [f"S{i + 1}" for i in idx]
-        k = llm_jobs.TOPICS_PER_SESSION
-        topics = [{"name": "longest topic name", "session_refs": refs[t::llm_jobs.MAX_TOPICS] * k}
-                  for t in range(llm_jobs.MAX_TOPICS)]
-        assert sum(len(t["session_refs"]) for t in topics) == len(refs) * k
-        assert b.count(json.dumps({"topics": topics}, indent=indent)) <= b.answer
+        top = [llm_jobs.MAX_TOPICS - 1] * llm_jobs.TOPICS_PER_SESSION
+        answer = {"topics": names, "sessions": [{"ref": f"S{i + 1}", "topics": top} for i in idx]}
+        jsonschema.validate(answer, llm_jobs.topics_schema(len(idx)))
+        assert b.count(json.dumps(answer, indent=indent)) <= b.answer
         assert b.fits("\n".join(texts[i] for i in idx))
 
 
