@@ -52,6 +52,50 @@ COMMON_WORDS = {
     "sky", "sun", "kim", "ben", "dan", "the", "and", "can", "lee", "tan", "lim", "ong", "ng", "goh", "teo",
     "chan", "wong", "ho", "chua", "koh", "low", "yeo", "sim", "toh", "boon", "ah",
 }  # surnames and everyday words are only matched as part of a full name, never alone
+# English function words and chat particles. A Presidio or sweep find that is one of these (spaCy sometimes tags
+# "for" as a person) is never saved, so it can't replace that word in every later text (#51).
+STOPWORDS = frozenset("""
+a about above after again against all also am an and any are as at be the can because been before being below between both
+but by could did do does doing down during each even few for from further get got had has have having he her here
+hers herself him himself his how i if in into is it its itself just me more most my myself no nor not now of off on
+once only or other our ours ourselves out over own same she should so some such than that their theirs them
+themselves then there these they this those through to too under until up very was we were what when where which
+while who whom why with would you your yours yourself yourselves ok okay yes yeah still lah leh lor meh sia hor eh
+wah lol haha
+""".split())
+# The app's own wording, which goes out with every MCP answer: check tool titles and instructions name Claude and
+# tealeaves, notes name pages. A Presidio or sweep find that is one of these isn't saved, and a saved find never
+# matches inside one, so "Claude's labels" stays as written (#51). Contacts' names are still matched everywhere.
+APP_WORDS = frozenset({
+    "claude", "anthropic", "tealeaves", "telegram", "mcp", "people", "checks", "status", "settings", "privacy",
+    "integrations", "import", "chats", "life events", "mood", "you page",
+})
+_CJK = re.compile(r"[\u3400-\u9fff]")
+
+
+def _phrases(words) -> re.Pattern:
+    """Any of the phrases as whole words, case-insensitive, with any run of spaces between their words."""
+    alts = sorted((re.escape(w).replace(r"\ ", r"\s+") for w in words), key=len, reverse=True)
+    return re.compile(r"(?<![\w@])(?:" + "|".join(alts) + r")(?!\w)", re.IGNORECASE)
+
+
+PLACE_RE = _phrases(SG_TOWNS | COUNTRIES)
+APP_RE = _phrases(APP_WORDS)
+
+
+def refused_find(surface: str) -> bool:
+    """A Presidio or sweep find that is never saved or matched: a single letter (two-letter names such as "Jo" still
+    count), a stopword or a run of them, a surname or everyday word, a town or country on the allow-list, or the
+    app's own wording (#51)."""
+    s = " ".join(surface.split()).lower()
+    if len(s) < 2 and not _CJK.search(s):
+        return True
+    return (s in COMMON_WORDS or s in SG_TOWNS or s in COUNTRIES or s in APP_WORDS
+            or all(w in STOPWORDS for w in s.split()))
+
+
+def _inside(s: int, e: int, spans: list[tuple[int, int]]) -> bool:
+    return any(ps <= s and e <= pe for ps, pe in spans)
 
 PATTERNS: list[tuple[str, re.Pattern]] = [
     ("EMAIL", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")),
@@ -260,17 +304,23 @@ class Anonymiser:
             entries.append(("@" + username.lstrip("@"), tok))
             entries.append((username.lstrip("@"), tok))
         # Saved finds from earlier Presidio and LLM sweeps.
+        # A find refused now (a stopword, the app's own wording) stays in pseudonyms but is never matched again, so
+        # rows saved before #51 stop replacing ordinary words without a migration that would need the key.
+        saved: list[tuple[str, str]] = []
         for kind, enc, tok in self.conn.execute(
                 "SELECT kind, real_value_enc, token FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep')"):
             try:
-                entries.append((self.keys.dec(enc), tok))
+                value = self.keys.dec(enc)
             except Exception:
                 continue
-        known = {e[0].lower() for e in entries}
+            if not refused_find(value):
+                saved.append((value, tok))
+        known = {e[0].lower() for e in entries + saved}
         entries += [(w, "[NAME]") for w in exact if w.lower() not in known]
+        entries = [(f, tok, "known") for f, tok in entries] + [(f, tok, "saved") for f, tok in saved]
         entries.sort(key=lambda e: -len(e[0]))
         out = []
-        for surface, tok in entries:
+        for surface, tok, src in entries:
             if CJK := re.search(r"[\u3400-\u9fff]", surface):
                 _ = CJK
                 pat = re.compile(re.escape(surface))
@@ -278,7 +328,7 @@ class Anonymiser:
                 pat = re.compile(r"(?<![\w@])" + re.escape(surface) + r"(?!\w)")  # case-sensitive
             else:
                 pat = re.compile(r"(?<![\w@])" + re.escape(surface) + r"(?!\w)", re.IGNORECASE)
-            out.append((pat, tok, "known"))
+            out.append((pat, tok, src))
         self._names = out
         return out
 
@@ -295,13 +345,18 @@ class Anonymiser:
         """(start, end, kind, replacement, source) for every detection, overlaps not yet resolved."""
         spans = []
         protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
+        # No saved, Presidio or sweep find counts wholly inside a town or country name (the last word of a two-word
+        # town) or the app's own wording; one that reaches beyond it (a park named after the town) still counts (#51).
+        # Contacts' names, usernames and nicknames are matched everywhere, inside a town name too: over-matching is the
+        # safe side.
+        guarded = [(m.start(), m.end()) for r in (PLACE_RE, APP_RE) for m in r.finditer(text)]
 
         def free(s, e):
             return not any(s < pe and e > ps for ps, pe in protected)
 
         for pat, tok, src in self._known_names():
             for m in pat.finditer(text):
-                if free(m.start(), m.end()):
+                if free(m.start(), m.end()) and not (src == "saved" and _inside(m.start(), m.end(), guarded)):
                     spans.append((m.start(), m.end(), "person", tok, src))
         for kind, pat in PATTERNS:
             if kind == "DATE" and self.c.get("anonymiser.dates") != "relative":
@@ -324,13 +379,12 @@ class Anonymiser:
                 surface = text[s:e]
                 if not free(s, e) or r.score < 0.5:
                     continue
+                named = r.entity_type in ("PERSON", "LOCATION", "ORGANIZATION")
+                if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface) or _inside(s, e, guarded)):
+                    continue  # checked before token_for, so a refused find is never saved
                 if r.entity_type == "PERSON":
-                    if TOKEN_RE.fullmatch(surface) or surface.lower() in COMMON_WORDS:
-                        continue
                     spans.append((s, e, "person", self.token_for("person", surface, "presidio"), "presidio"))
                 elif r.entity_type == "LOCATION":
-                    if surface.lower() in SG_TOWNS or surface.lower() in COUNTRIES:
-                        continue
                     spans.append((s, e, "place", self.token_for("place", surface, "presidio"), "presidio"))
                 elif r.entity_type == "ORGANIZATION":
                     spans.append((s, e, "org", self.token_for("org", surface, "presidio"), "presidio"))
@@ -345,7 +399,7 @@ class Anonymiser:
     @staticmethod
     def _apply(text: str, spans) -> tuple[str, list[Replacement]]:
         # Earlier passes win; then longer spans; overlapping later spans are dropped.
-        order = {"known": 0, "regex": 1, "presidio": 2, "llm_sweep": 3}
+        order = {"known": 0, "saved": 0, "regex": 1, "presidio": 2, "llm_sweep": 3}
         spans = sorted(spans, key=lambda s: (order.get(s[4], 9), -(s[1] - s[0]), s[0]))
         chosen = []
         for s in spans:
@@ -374,16 +428,20 @@ class Anonymiser:
         finds = _sweep_cached(self.llm, text)
         spans = []
         protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
+        inside = [(m.start(), m.end()) for r in (PLACE_RE, APP_RE) for m in r.finditer(text)]
         for item in finds:
             surface = (item.get("text") or "").strip()
             kind = item.get("kind", "other")
-            if len(surface) < 2 or TOKEN_RE.fullmatch(surface) or surface.lower() in SG_TOWNS | COUNTRIES:
+            if TOKEN_RE.fullmatch(surface) or refused_find(surface):
                 continue
+            hits = [m for m in re.finditer(re.escape(surface), text)
+                    if not any(m.start() < pe and m.end() > ps for ps, pe in protected)
+                    and not _inside(m.start(), m.end(), inside)]
+            if not hits:
+                continue  # only ever seen inside a town name or the app's wording: not saved
             kind = kind if kind in ("person", "place", "org", "handle") else "other"
             tok = self.token_for(kind, surface, "llm_sweep")
-            for m in re.finditer(re.escape(surface), text):
-                if not any(m.start() < pe and m.end() > ps for ps, pe in protected):
-                    spans.append((m.start(), m.end(), kind, tok, "llm_sweep"))
+            spans += [(m.start(), m.end(), kind, tok, "llm_sweep") for m in hits]
         self._names = None  # include the new finds in pass 1 next time
         return spans
 
