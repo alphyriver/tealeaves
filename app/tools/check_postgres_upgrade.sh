@@ -7,8 +7,8 @@
 #      (nothing to do the second time) and starts it once more with no old data, as a new install would. Each of
 #      these runs with every capability dropped but CHOWN, SETUID, SETGID and DAC_OVERRIDE, and no-new-privileges.
 # Each time it checks that the app connects with its password, finds nothing left to migrate and sees the same
-# data; at the end, Postgres 16 still opens the old volume with the same data. Needs docker and the app installed (pip install ".[test]").
-# Run from the app folder. PG_IMAGE skips the build and uses that image for step 2.
+# data; at the end, Postgres 16 still opens the old volume with the same data. Needs docker and the app installed
+# (pip install ".[test]"). Run from the app folder. PG_IMAGE skips the build and uses that image for step 2.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 

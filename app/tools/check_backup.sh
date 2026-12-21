@@ -2,8 +2,9 @@
 # The backup and restore drill (#4, docs/backups.md) on synthetic data, for CI and for trying before relying on the
 # backups. Starts the tealeaves Postgres image with a synthetic export and embeddings, runs the backup service's
 # `once` with a key made here, decrypts the backup, restores it into a new database on the same server and checks
-# the row counts and the vector index; checks that old copies are pruned; then checks that a night without a key is recorded as failed and writes no
-# file. Needs docker and the app installed (pip install ".[test]"). Run from the app folder. PG_IMAGE skips the build.
+# the row counts and the vector index; checks that old copies are pruned; then checks that a night without a key is
+# recorded as failed and writes no file. Needs docker and the app installed (pip install ".[test]"). Run from the app
+# folder. PG_IMAGE skips the build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
