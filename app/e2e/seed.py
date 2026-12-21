@@ -267,6 +267,12 @@ def seed(today: date | None = None) -> dict:
 
         # Questions about the chats (#68): one answered from Mei Ling Tan's summaries, citing two of the four it read,
         # and one still waiting for the model.
+        # Every summary is indexed for search, as the worker's embedding job leaves them (made-up vectors).
+        for i, (sid,) in enumerate(conn.execute("SELECT session_id FROM findings WHERE kind = 'summary'").fetchall()):
+            vector = [0.0] * 1024
+            vector[i % 1024] = 1.0
+            conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'local-embed', %s)",
+                         (sid, json.dumps(vector)))
         mei, mei_chat = people["Mei Ling Tan"]
         read = [r[0] for r in conn.execute(
             """SELECT f.session_id FROM findings f JOIN sessions s ON s.id = f.session_id
