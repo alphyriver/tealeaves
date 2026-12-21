@@ -1,0 +1,61 @@
+# Checks that two builds of the base image whose commits differ only in app code share every layer but the last few
+# (#58), the way the release and pre-release workflows build them: no cache, SOURCE_DATE_EPOCH fixed and timestamps
+# rewritten. If a dependency layer comes out with other bytes each time, every deploy downloads it again.
+# Runs on pull requests that touch the Dockerfile, the dependencies or the release workflows, and by hand.
+name: Image layers
+
+on:
+  pull_request:
+    paths:
+      - app/Dockerfile
+      - app/pyproject.toml
+      - .github/workflows/image-layers.yml
+      - .github/workflows/release.yml
+      - .github/workflows/prerelease.yml
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: image-layers-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  layers:
+    name: Base image layers are shared between commits
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    env:
+      SOURCE_DATE_EPOCH: "1735689600"   # the same fixed value as the release workflows
+      APP_LAYERS: "4"                   # pyproject.toml, the test set, the code, the app's own install
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      - name: Build the base image for one commit, then again for another with a code change
+        run: |
+          docker buildx build app --target base --no-cache --pull --build-arg TEALEAVES_COMMIT=first \
+            --output type=docker,name=layers:first,rewrite-timestamp=true
+          echo "# a code change between the two builds" >> app/tealeaves/__init__.py
+          docker buildx build app --target base --no-cache --pull --build-arg TEALEAVES_COMMIT=second \
+            --output type=docker,name=layers:second,rewrite-timestamp=true
+
+      - name: Every layer but the app's own is the same
+        run: |
+          first=$(docker image inspect --format '{{json .RootFS.Layers}}' layers:first)
+          second=$(docker image inspect --format '{{json .RootFS.Layers}}' layers:second)
+          python3 - "$first" "$second" <<'PY'
+          import json, os, sys
+          a, b = json.loads(sys.argv[1]), json.loads(sys.argv[2])
+          shared = next((i for i, (x, y) in enumerate(zip(a, b)) if x != y), min(len(a), len(b)))
+          allowed = int(os.environ["APP_LAYERS"])
+          print(f"{len(a)} and {len(b)} layers, the first {shared} shared")
+          if len(a) != len(b) or shared < len(a) - allowed:
+              print(f"::error::Only {shared} of {len(a)} layers are shared; at most the last {allowed} may differ.")
+              sys.exit(1)
+          PY

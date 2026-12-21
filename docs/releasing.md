@@ -19,6 +19,7 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 3. When you want to release, merge the release pull request. The workflow then:
    - tags the commit `vX.Y.Z` and creates a draft GitHub release with those notes,
    - builds the three images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
+   - builds them reproducibly (`SOURCE_DATE_EPOCH` fixed at 2025-01-01, timestamps rewritten), so a layer whose files didn't change keeps its digest and the server pulls only what changed: usually the app's code, a few MB, not the 7 GB PyTorch layer. The images' own creation date therefore reads 2025-01-01; the `org.opencontainers.image.created` label has the real time,
    - adds the image digests to the notes and publishes the release.
 
 Nothing is released until you merge the release pull request, so you choose when. The release stays a draft until the images are pushed. If a run fails partway, re-run its failed jobs from the Actions tab; release-please won't make the release twice.
@@ -91,5 +92,5 @@ Dependabot opens a weekly pull request when any of the pinned GitHub Actions has
 - **Actions are pinned to full commit SHAs**, with the version in a comment for Dependabot, and every job starts with no permissions and asks only for what it needs. Checkouts don't keep the token.
 - **Release builds use no cache**, so a release is built from fresh base images and packages rather than from layers a pull request could have written.
 - **No signed attestations from GitHub.** `actions/attest-build-provenance` needs GitHub Enterprise Cloud for private repositories; the images carry BuildKit's own SBOM and provenance instead.
-- **Python packages aren't locked.** The Dockerfile installs the newest versions that match `pyproject.toml`, so two builds of the same commit can differ. Each image's SBOM lists what it got. A lock file would make builds repeatable and is worth adding before results are compared across releases.
+- **Python packages aren't locked.** The Dockerfile installs the newest versions that match `pyproject.toml`, so two builds of the same commit can differ. A dependency that publishes a new version in between also gives its layer new bytes, so that release downloads it again. Each image's SBOM lists what it got. A lock file would make builds repeatable and is worth adding before results are compared across releases.
 - **amd64 only**, for the home server.

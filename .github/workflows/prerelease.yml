@@ -91,12 +91,14 @@ jobs:
       - name: Build and push the base image
         id: base
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: "1735689600"   # fixed, so a layer with the same files gets the same digest (#58)
         with:
           context: app
           target: base
           platforms: linux/amd64
           pull: true
-          push: true
+          outputs: type=registry,rewrite-timestamp=true
           build-args: TEALEAVES_COMMIT=${{ steps.commit.outputs.sha }}
           tags: ${{ steps.names.outputs.base-tags }}
           labels: |
@@ -109,11 +111,13 @@ jobs:
       - name: Build and push the GPU image
         id: gpu
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        env:
+          SOURCE_DATE_EPOCH: "1735689600"   # fixed, so a layer with the same files gets the same digest (#58)
         with:
           context: app
           target: gpu
           platforms: linux/amd64
-          push: true
+          outputs: type=registry,rewrite-timestamp=true
           build-args: TEALEAVES_COMMIT=${{ steps.commit.outputs.sha }}
           tags: ${{ steps.names.outputs.gpu-tags }}
           labels: |
