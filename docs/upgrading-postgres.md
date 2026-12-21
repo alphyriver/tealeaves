@@ -4,7 +4,7 @@ From 0.6.1, tealeaves runs on Postgres 19. A Postgres 19 server can't open a Pos
 
 ## The automatic upgrade
 
-The postgres service runs the tealeaves Postgres image (`app/postgres`, released as `ghcr.io/alphyriver/tealeaves-postgres`): Postgres 19 with pgvector, plus the Postgres 16 server files. The compose file mounts the new `pgdata19` volume as its data and the old `pgdata` volume at `/var/lib/postgresql-16`.
+The postgres service runs the tealeaves Postgres image (`app/postgres`, released as `ghcr.io/alphyriver/tealeaves/app-postgres`): Postgres 19 with pgvector, plus the Postgres 16 server files. The compose file mounts the new `pgdata19` volume as its data and the old `pgdata` volume at `/var/lib/postgresql-16`.
 
 On a start with an empty `pgdata19` and Postgres 16 data in `pgdata`, the image upgrades before the server starts:
 

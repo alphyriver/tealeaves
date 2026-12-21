@@ -4,9 +4,9 @@ A release is a version number, a git tag `vX.Y.Z` on main, a GitHub release, and
 
 | Image | What it is |
 |---|---|
-| `ghcr.io/alphyriver/tealeaves` | The `base` target: importer, API, MCP server |
-| `ghcr.io/alphyriver/tealeaves-gpu` | The `gpu` target: the worker, with PyTorch for CUDA 12.8 |
-| `ghcr.io/alphyriver/tealeaves-postgres` | Postgres 19 with pgvector, which upgrades Postgres 16 data by itself on its first start (`app/postgres`, [upgrading Postgres](upgrading-postgres.md)) |
+| `ghcr.io/alphyriver/tealeaves/app` | The `base` target: importer, API, MCP server |
+| `ghcr.io/alphyriver/tealeaves/app-gpu` | The `gpu` target: the worker, with PyTorch for CUDA 12.8 |
+| `ghcr.io/alphyriver/tealeaves/app-postgres` | Postgres 19 with pgvector, which upgrades Postgres 16 data by itself on its first start (`app/postgres`, [upgrading Postgres](upgrading-postgres.md)) |
 
 Each app image has the commit it was built from baked in as `TEALEAVES_COMMIT`, so every analysis run records exactly which code produced it.
 
@@ -45,15 +45,14 @@ To release a specific version, put `Release-As: 0.3.0` in the body of a commit o
 
 ## Running a release on the server
 
-The images are private, like the repository, so the server needs to log in once. Make a classic personal access token with only the `read:packages` scope, then on the server:
+The images are public, so pulling them needs no login. Releases up to 0.7.0-rc.3 were published under the earlier names `ghcr.io/alphyriver/tealeaves`, `-gpu` and `-postgres`, which are private: to run one of those, log in once with a classic personal access token that has only the `read:packages` scope (`echo "<token>" | docker login ghcr.io -u alphyriver --password-stdin`) and set `TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves`. On the server:
 
 ```bash
-echo "<token>" | docker login ghcr.io -u alphyriver --password-stdin
-cd tealeaves && git fetch --tags && git checkout v0.2.0   # the compose file and config example that match the images
+cd tealeaves && git fetch --tags && git checkout vX.Y.Z   # the compose file and config example that match the images
 cd app
 cat >> .env <<'ENV'
-TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves
-TEALEAVES_TAG=0.2.0
+TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves/app
+TEALEAVES_TAG=X.Y.Z
 ENV
 docker compose pull
 docker compose --profile ollama up -d --no-build
