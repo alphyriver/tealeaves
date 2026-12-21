@@ -1,4 +1,5 @@
-/* Keeps a page current while it is open, without reloading it (used by the Status page).
+/* Keeps a page current while it is open, without reloading it (used by the Status page, and by a question's page
+   until its answer comes: data-live-every="off" stops it).
 
    Every few seconds (data-live-every on .live-note: 10 while the worker is busy, 60 when it is idle) it
    fetches the page again and brings this copy in line with it, keeping every element whose shape is
@@ -98,6 +99,7 @@
 
   function schedule() {
     clearTimeout(timer);
+    if (note()?.dataset.liveEvery === "off") return; // the page has what it was waiting for (an answer, #68)
     const every = Number(note()?.dataset.liveEvery || 60);
     timer = setTimeout(tick, (failedAt ? Math.max(every, 30) : every) * 1000);
   }

@@ -202,7 +202,7 @@ RUN_KINDS = {
     "open_loops": "Finding open loops", "person_labels": "Describing how someone writes",
     "self_profile": "Your own profile", "embed_sessions": "Indexing conversations for search",
     "check_labels": "Claude labelling conversations", "check_short": "Claude labelling short conversations",
-    "check_pairs": "Claude judging summary pairs",
+    "check_pairs": "Claude judging summary pairs", "ask": "Answering a question",
 }
 RUN_PAGES = {"self_profile": "/you"}
 STATUS_WORDS = {"running": "Running", "done": "Finished", "failed": "Failed", "held": "Held"}

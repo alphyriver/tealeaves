@@ -30,7 +30,7 @@ A short map of how tealeaves fits together. The full design, with every table, m
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metric push. Needs the GPU |
 | ollama | Local models and `bge-m3` embeddings. Optional (`--profile ollama`): any OpenAI-compatible model server, such as llama-server, can take its place |
 | litellm | One endpoint for local models and, only if you opt in, Claude |
-| api | FastAPI and HTMX settings page |
+| api | FastAPI and HTMX web UI, including the Ask page, where your own model answers questions about your chats from the conversation summaries (`ask.py`, the `ask` job) |
 | mcp | MCP server for Claude: five read tools, and three check tools that read conversations with stand-ins and save Claude's labels. Each token, made on the Integrations page, may call only the tools in its scope |
 | victoriametrics, grafana | Optional (`--profile obs`) if you don't already run them |
 

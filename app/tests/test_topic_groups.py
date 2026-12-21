@@ -173,7 +173,7 @@ def test_names_that_cant_be_embedded_stay_ungrouped_and_a_model_server_that_is_d
     chat_id, pid = _seed(conn, sessions=5)
     _summarise(conn, chat_id)
     c = _cfg(analysis__topics_max=3)
-    reply = LLMError('embeddings 500: {"error": "could not embed food, travel"}')
+    reply = LLMError('embeddings 500: {"error": "could not embed food, travel"}', status=500)
     out = llm_jobs.job_topics(_ctx(conn, llm=GroupingLLM(embed_error=reply), c=c), {"person_id": pid})
     assert out["topics"] == 6 and out["grouped"] == "6 topics left ungrouped: the topic names couldn't be embedded " \
                                                     "(the model gateway answered 500)"   # the status, never the reply
