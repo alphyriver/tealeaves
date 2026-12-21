@@ -35,6 +35,12 @@ from .analysis import budget as tb
 from .analysis import llm_jobs
 from .analysis.sessions import session_messages
 from .privacy import outbound
+from .privacy.anonymiser import SELF_TOKEN
+
+# A task's and the answer's fields that are the app's own fixed text, with no names: they go out exactly as written,
+# so a saved find that is an everyday word ("number", "integer") can't alter the instructions or make the schema
+# invalid (#56). Only the conversation and the summaries are pseudonymised; the name check still reads it all.
+FIXED_FIELDS = frozenset({"task", "kind", "instructions", "answer_schema", "notes"})
 
 JOB_FOR_KIND = {kind: job for job, kind in cfg.CHECK_JOB_TYPES.items()}
 KIND_WORDS = {"check_labels": "conversation labels", "check_short": "short conversation",
@@ -175,7 +181,7 @@ def _raw_task(ctx, job: str, item: tuple, look: int | None) -> dict:
     """One task from the fixed list: never the subject line, the person ids or a name."""
     iid, sid, _person_ids, text_a, text_b, a_first = item
     _version, template = llm_jobs.load_prompt(job)
-    instructions = llm_jobs.fill(template, owner=ctx.me_name)
+    instructions = llm_jobs.fill(template, owner=SELF_TOKEN)  # fixed text: never your name, never pseudonymised
     task = {"task": f"C{iid}" + (f".{look}" if look else ""), "kind": KIND_WORDS[job],
             "instructions": instructions, "answer_schema": SCHEMAS[job]}
     if job == "check_pairs":
@@ -225,7 +231,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3) -> dict:
                 return {"tasks": tasks, "notes": notes}
             # conversation text: swept by the local model where anonymiser.llm_sweep is on, as anything sent to Claude
             clean = ctx.anon.pseudonymise(_raw_task(ctx, job, item, look), purpose="mcp:check_next",
-                                          sweep=bool(ctx.c.get("anonymiser.llm_sweep")))
+                                          sweep=bool(ctx.c.get("anonymiser.llm_sweep")), keep=FIXED_FIELDS)
             if name_left(clean.json(), _names(ctx.conn, item[2], ctx.me)):
                 _leave_out(ctx.conn, bid, item[0], "name_left")
                 notes.append("A task was left out: a name was still in it after the stand-ins.")

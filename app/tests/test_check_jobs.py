@@ -345,14 +345,44 @@ def test_a_task_you_declined_or_one_with_a_name_left_is_left_out(conn, keys, mon
     batch = next(b for b in checks.batches(conn) if b["claude"])
     assert batch["total"] == 2 and batch["rule"]["left_out_declined"] == 1 and "waits" in out["notes"][0]
     real = Anonymiser.pseudonymise
-    monkeypatch.setattr(Anonymiser, "pseudonymise", lambda self, payload, purpose, sweep=None: (
+    monkeypatch.setattr(Anonymiser, "pseudonymise", lambda self, payload, purpose, sweep=None, keep=frozenset(): (
         CleanPayload(payload, [], purpose, _minted=True) if purpose == "mcp:check_next"
-        else real(self, payload, purpose, sweep)))
+        else real(self, payload, purpose, sweep, keep)))
     out = _as(caller, server.check_next)
     assert out["tasks"] == [] and out["notes"][0].startswith("A task was left out: a name was still in it")
     batch = checks.get_batch(conn, batch["id"])
     assert batch["total"] == 0 or batch["rule"]["left_out_name_left"] >= 1
     assert not any(s.lower() in json.dumps(out).lower() for s in SECRETS)
+
+
+@needs_db
+def test_instructions_and_answer_schema_go_out_exactly_as_written(conn, keys, monkeypatch):
+    """#56: saved Presidio finds that are words of the instructions or of the schema ("integer", "archive") must not
+    change a task's fixed text: only the conversation and the summaries are pseudonymised."""
+    from tealeaves import check_jobs, config as cfg
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.mcp_server import server
+    from tealeaves.privacy import anonymiser as an
+    monkeypatch.setattr(an, "COMMON_ENGLISH", frozenset())  # so these words count as finds, as on a server before #56
+    arch = _archive(conn)
+    _model_pairs(conn, arch)
+    check_jobs.start(conn, _cfg())
+    anon = an.Anonymiser(conn, cfg.Config.load(conn))
+    for kind, word in (("person", "integer"), ("org", "boolean"), ("person", "archive"), ("place", "string"),
+                       ("person", "disagreement")):
+        anon.token_for(kind, word, "presidio")
+    assert an.Anonymiser(conn, cfg.Config.load(conn)).clean_text("an integer, the archive", False)[0] != \
+        "an integer, the archive"  # the saved finds still match ordinary text
+    conn.commit()
+    tasks = [t for out in _label_all(_caller(conn)) for t in out["tasks"]]
+    assert {t["kind"] for t in tasks} == set(check_jobs.KIND_WORDS.values())
+    for task in tasks:
+        job = {v: k for k, v in check_jobs.KIND_WORDS.items()}[task["kind"]]
+        assert task["instructions"] == llm_jobs.fill(llm_jobs.load_prompt(job)[1], owner="Self")
+        assert json.dumps(task["answer_schema"], sort_keys=True) == json.dumps(check_jobs.SCHEMAS[job], sort_keys=True)
+        assert "Person_" in task["conversation"] or "Self" in task["conversation"]
+    text = json.dumps(tasks, ensure_ascii=False).lower()
+    assert not any(s.lower() in text for s in SECRETS)
 
 
 @needs_db

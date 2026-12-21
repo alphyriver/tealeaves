@@ -153,12 +153,13 @@ def _combine(rows) -> dict:
     return out
 
 
-def _respond(tool: str, payload) -> dict:
+def _respond(tool: str, payload, keep: frozenset[str] = frozenset()) -> dict:
+    """keep: fields of the app's own fixed text that go out unchanged (Anonymiser.pseudonymise)."""
     caller = tokens.CURRENT.get()
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         anon = Anonymiser(conn, c, llm=_sweep_llm(c, conn))
-        clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}")
+        clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep)
         oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None)
     state = _CALL.get()
     if state is not None:
@@ -506,7 +507,7 @@ def check_next(batch: int | None = None, limit: int = 3) -> dict:
         finally:
             if llm is not None:
                 llm.http.close()
-    return _respond("check_next", out)
+    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS)
 
 
 @server.tool(description="Save the answer to one task from check_next. task: its task value. answer: JSON that "

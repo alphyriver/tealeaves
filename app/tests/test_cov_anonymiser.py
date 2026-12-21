@@ -316,7 +316,8 @@ def test_the_sweep_ignores_tokens_local_places_and_scraps(conn, keyring):
     assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0
 
 
-def test_the_sweep_does_not_rewrite_inside_a_token(conn, keyring):
+def test_the_sweep_does_not_rewrite_inside_a_token(conn, keyring, monkeypatch):
+    monkeypatch.setattr(an, "COMMON_ENGLISH", frozenset())  # "person" is a common word, refused since #56
     model = SweepModel([{"text": "Person", "kind": "person"}])
     out, _ = _anon(conn, keyring, llm=model).clean_text("Person_003 met a Person", True)
     assert out == "Person_003 met a Person_001"
@@ -503,3 +504,31 @@ def test_the_sweep_saves_no_stopword_and_nothing_seen_only_inside_a_town(conn, k
 ])
 def test_which_finds_are_refused(surface, refused):
     assert an.refused_find(surface) is refused
+
+
+# ---------- common English words and fixed text (#56) ----------
+
+def test_common_english_words_are_refused_but_names_and_name_words_are_not():
+    assert len(an.COMMON_ENGLISH) > 3000
+    for word in ("integer", "number", "type", "time", "true", "object", "string"):
+        assert an.refused_find(word), word
+    for name in ("Darren", "Jo", "Grant", "Summer", "Bill"):  # names, and words that are common names
+        assert not an.refused_find(name), name
+
+
+def test_a_presidio_find_that_is_a_common_word_is_never_saved(conn, keyring, monkeypatch):
+    _with_engine(monkeypatch, FakeEngine([("Number", "PERSON", 0.9), ("Darren", "PERSON", 0.9)]))
+    out, _ = _anon(conn, keyring, presidio=True).clean_text("Number of times Darren asked", False)
+    assert out == "Number of times Person_001 asked"
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 1
+
+
+def test_kept_fields_pass_through_unchanged_and_the_rest_is_cleaned(conn, keyring, monkeypatch):
+    monkeypatch.setattr(an, "COMMON_ENGLISH", frozenset())
+    a = _anon(conn, keyring)
+    a.token_for("person", "archive", "presidio")
+    payload = {"instructions": "Self is the archive's owner", "schema": {"type": "archive"},
+               "conversation": "the archive, call 9123 4567", "items": [{"instructions": "archive"}]}
+    clean = a.pseudonymise(payload, "mcp:check_next", sweep=False, keep=frozenset({"instructions", "schema"}))
+    assert clean.payload == {"instructions": "Self is the archive's owner", "schema": {"type": "archive"},
+                             "conversation": "the Person_001, call [PHONE]", "items": [{"instructions": "archive"}]}

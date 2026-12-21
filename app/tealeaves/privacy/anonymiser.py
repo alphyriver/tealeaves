@@ -68,8 +68,18 @@ wah lol haha
 # matches inside one, so "Claude's labels" stays as written (#51). Contacts' names are still matched everywhere.
 APP_WORDS = frozenset({
     "claude", "anthropic", "tealeaves", "telegram", "mcp", "people", "checks", "status", "settings", "privacy",
-    "integrations", "import", "chats", "life events", "mood", "you page",
+    "integrations", "import", "chats", "life events", "mood", "you page", "json", "schema", "boolean", "array", "enum",
 })
+
+
+def _common_english() -> frozenset[str]:
+    """The most common English words (common_words.txt, from SCOWL, without the words people are named after)."""
+    from importlib import resources
+    text = resources.files("tealeaves.privacy").joinpath("common_words.txt").read_text(encoding="utf-8")
+    return frozenset(w for w in text.split("\n") if w and not w.startswith("#"))
+
+
+COMMON_ENGLISH = _common_english()
 _CJK = re.compile(r"[\u3400-\u9fff]")
 
 
@@ -85,12 +95,12 @@ APP_RE = _phrases(APP_WORDS)
 
 def refused_find(surface: str) -> bool:
     """A Presidio or sweep find that is never saved or matched: a single letter (two-letter names such as "Jo" still
-    count), a stopword or a run of them, a surname or everyday word, a town or country on the allow-list, or the
-    app's own wording (#51)."""
+    count), a stopword or a run of them, one of the most common English words (#56), a surname or everyday word, a
+    town or country on the allow-list, or the app's own wording (#51)."""
     s = " ".join(surface.split()).lower()
     if len(s) < 2 and not _CJK.search(s):
         return True
-    return (s in COMMON_WORDS or s in SG_TOWNS or s in COUNTRIES or s in APP_WORDS
+    return (s in COMMON_WORDS or s in COMMON_ENGLISH or s in SG_TOWNS or s in COUNTRIES or s in APP_WORDS
             or all(w in STOPWORDS for w in s.split()))
 
 
@@ -445,7 +455,11 @@ class Anonymiser:
         self._names = None  # include the new finds in pass 1 next time
         return spans
 
-    def pseudonymise(self, payload, purpose: str, sweep: bool | None = None) -> CleanPayload:
+    def pseudonymise(self, payload, purpose: str, sweep: bool | None = None,
+                     keep: frozenset[str] = frozenset()) -> CleanPayload:
+        """Every string in payload with stand-ins. keep: dict keys, at any depth, whose values are the app's own fixed
+        text with no names in it (instructions, an answer schema) and pass through unchanged, so a find that is an
+        everyday word can't alter them (#56). The caller checks those values hold no names."""
         if sweep is None:
             sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
                                     else "anonymiser.llm_sweep"))
@@ -457,7 +471,7 @@ class Anonymiser:
                 reps.extend(r)
                 return t
             if isinstance(v, dict):
-                return {k: walk(x) for k, x in v.items()}
+                return {k: x if k in keep else walk(x) for k, x in v.items()}
             if isinstance(v, (list, tuple)):
                 return [walk(x) for x in v]
             return v
