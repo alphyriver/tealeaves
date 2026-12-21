@@ -1,6 +1,6 @@
 [project]
 name = "tealeaves"
-version = "0.6.1"
+version = "0.7.0"
 description = "Self-hosted analysis of your own chat history (Telegram proof of concept)"
 requires-python = ">=3.11"
 dependencies = [
