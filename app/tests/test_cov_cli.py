@@ -176,6 +176,55 @@ def test_anonymiser_eval_fails_below_the_minimum(conn, secrets, testset, capsys)
     assert e.value.code == 1
 
 
+def _archive_with_names(conn):
+    """You, a contact whose first name and nickname turn up in messages, and a placeholder person."""
+    from tealeaves import config as cfg
+    me = conn.execute("INSERT INTO persons (display_name) VALUES ('Ah Boy') RETURNING id").fetchone()[0]
+    cfg.set_state(conn, "me_person_id", me)
+    pid = conn.execute("INSERT INTO persons (display_name, nicknames) VALUES ('Esperanza Villalobos', %s) "
+                       "RETURNING id", (["Espie", "Joy"],)).fetchone()[0]
+    conn.execute("INSERT INTO persons (display_name) VALUES ('Unknown 4242')")
+    chat = conn.execute("INSERT INTO chats (platform, platform_chat_id, kind, counterpart_person_id) "
+                        "VALUES ('telegram', 'e', 'direct', %s) RETURNING id", (pid,)).fetchone()[0]
+    for k, body in enumerate(["Esperanza is here", "see you later, espie and Espie", "nothing to see",
+                              "Joy to the world", "ping @espie"]):
+        conn.execute("INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, body, "
+                     "word_count) VALUES (%s, %s, %s, false, now(), %s, 3)", (chat, str(k), pid, body))
+    conn.commit()
+
+
+def test_anonymiser_eval_on_the_archive_counts_misses_of_names_treated_as_unknown(conn, secrets, capsys):
+    """#60: contacts' first names and nicknames stand in for unknown names; only counts are printed or kept."""
+    from tealeaves import config as cfg
+    _archive_with_names(conn)
+    with pytest.raises(SystemExit) as e:
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--min", "0.5")
+    assert e.value.code == 0
+    out = capsys.readouterr().out
+    assert out.splitlines() == [
+        "3 mentions of 2 contacts' first names and nicknames in 2 messages, treated as unknown names",
+        "  Presidio and the sweep: 0 caught (0.0%), 3 missed (2 of them capitalised)",
+        "  with the capitalised-word pass (Claude's label tasks): 2 caught (66.7%), 1 missed"]
+    assert "sperant" not in out.lower() and "espie" not in out.lower()
+    state = cfg.get_state(conn, "anonymiser_archive_recall")
+    assert (state["mentions"], state["missed"], state["missed_with_caps"], state["sweep"]) == (3, 3, 1, False)
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0
+    with pytest.raises(SystemExit) as e:
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--min", "0.9")
+    assert e.value.code == 1
+
+
+def test_anonymiser_eval_on_an_archive_with_no_names_says_so(conn, secrets, capsys):
+    from tealeaves import config as cfg
+    me = conn.execute("INSERT INTO persons (display_name) VALUES ('Ah Boy') RETURNING id").fetchone()[0]
+    cfg.set_state(conn, "me_person_id", me)
+    conn.commit()
+    with pytest.raises(SystemExit) as e:
+        _run("anonymiser-eval", "--archive", "--no-sweep")
+    assert e.value.code == 0
+    assert capsys.readouterr().out == "no message mentions any of 0 contacts' first names or nicknames\n"
+
+
 def test_anonymiser_eval_with_the_model_sweep(conn, secrets, testset, monkeypatch, capsys):
     import tealeaves.llm
     from tealeaves import config as cfg

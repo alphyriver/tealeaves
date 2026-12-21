@@ -9,6 +9,7 @@
   push-metrics              push rollups and pipeline metrics to VictoriaMetrics now
   telegram-login            log in for the Telegram API pull from a terminal (the web UI's Telegram page does the same)
   anonymiser-eval [FILE]    measure how much the anonymiser catches on a labelled test set
+  anonymiser-eval --archive measure it on your own chats, with your contacts' names standing in for unknown names
   model-bakeoff             summarise the same conversations with two local models, for the Checks page
   sentiment-check           compare the mood model at full and half precision before turning half on
   rescore                   score every message's mood again, then count again
@@ -85,6 +86,54 @@ def _recall(anon, rows) -> tuple[float, list[dict]]:
     return (caught / total if total else 1.0), misses
 
 
+def _archive_recall(conn, c, llm, n: int, seed: int = 7) -> dict:
+    """#60: how many names the anonymiser would miss if they weren't contacts. Your contacts' first names and nicknames
+    stand in for the names of people who aren't: messages that mention one are cleaned with the contacts' pass and
+    the saved finds left out, so only Presidio, the local-model sweep and the capitalised-word pass can catch them.
+    Only counts come back; no text or name leaves this function."""
+    import re
+
+    from .db import me_person_id
+    from .privacy import anonymiser as an
+
+    me = me_person_id(conn)
+    names: set[str] = set()
+    for pid, display, nicks in conn.execute("SELECT id, display_name, nicknames FROM persons").fetchall():
+        if pid == me or re.fullmatch(r"unknown(?:\s+\S+)?", (display or "").strip(), re.IGNORECASE):
+            continue
+        for w in (display or "").split()[:1] + list(nicks or []):
+            low = w.lower()
+            if re.fullmatch(r"[A-Za-z][A-Za-z'-]{2,}", w) and low not in an.COMMON_WORDS \
+                    and low not in an.ORDINARY_ENGLISH and low not in an.STOPWORDS:
+                names.add(low)
+    out = {"names": len(names), "messages": 0, "mentions": 0, "capitalised": 0, "missed": 0,
+           "missed_capitalised": 0, "missed_with_caps": 0}
+    if not names:
+        return out
+    pattern = re.compile(r"(?<![\w@])(?:" + "|".join(re.escape(x) for x in sorted(names, key=len, reverse=True))
+                         + r")(?!\w)", re.IGNORECASE)
+    rows = conn.execute(
+        """SELECT body FROM messages WHERE body ~* %s ORDER BY md5(id::text || %s) LIMIT %s""",
+        (r"\m(" + "|".join(re.escape(x) for x in names) + r")\M", str(seed), n)).fetchall()
+    anon = an.Anonymiser(conn, c, llm=llm)
+    anon._names = []  # neither contacts nor saved finds: as if nobody here were known
+    sweep = bool(c.get("anonymiser.llm_sweep")) and llm is not None
+    for (body,) in rows:
+        found = [m.group(0) for m in pattern.finditer(body)]
+        if not found:
+            continue
+        out["messages"] += 1
+        out["mentions"] += len(found)
+        out["capitalised"] += sum(1 for f in found if f[:1].isupper())
+        cleaned, _ = anon.clean_text(body, sweep)
+        left = [m.group(0) for m in pattern.finditer(cleaned)]
+        out["missed"] += len(left)
+        out["missed_capitalised"] += sum(1 for f in left if f[:1].isupper())
+        capped, _ = anon._apply(cleaned, an._caps_spans(cleaned))
+        out["missed_with_caps"] += len(pattern.findall(capped))
+    return out
+
+
 def cmd_anonymiser_eval(a):
     """Recall = share of the labelled identifying strings that no longer appear after anonymising."""
     from . import config as cfg
@@ -92,6 +141,27 @@ def cmd_anonymiser_eval(a):
     from .llm import LLM
     from .privacy.anonymiser import Anonymiser
 
+    if a.archive:
+        with db.connect() as conn:
+            c = cfg.Config.load(conn)
+            if a.no_sweep:
+                c.data.setdefault("anonymiser", {})["llm_sweep"] = False
+            r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n)
+            conn.rollback()  # nothing found here is kept
+            with db.tx() as c2:
+                cfg.set_state(c2, "anonymiser_archive_recall", {**r, "at": time.time(), "sweep": not a.no_sweep})
+        if not r["mentions"]:
+            print(f"no message mentions any of {r['names']} contacts' first names or nicknames")
+            sys.exit(0)
+        rec = 1 - r["missed"] / r["mentions"]
+        rec_caps = 1 - r["missed_with_caps"] / r["mentions"]
+        print(f"{r['mentions']} mentions of {r['names']} contacts' first names and nicknames in {r['messages']} "
+              f"messages, treated as unknown names")
+        print(f"  Presidio and the sweep: {r['mentions'] - r['missed']} caught ({rec:.1%}), {r['missed']} missed "
+              f"({r['missed_capitalised']} of them capitalised)")
+        print(f"  with the capitalised-word pass (Claude's label tasks): {r['mentions'] - r['missed_with_caps']} "
+              f"caught ({rec_caps:.1%}), {r['missed_with_caps']} missed")
+        sys.exit(0 if rec_caps >= a.min else 1)
     path = Path(a.file or Path(__file__).resolve().parent.parent / "tests" / "anonymiser_testset.jsonl")
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     with db.connect() as conn:
@@ -479,6 +549,9 @@ def main(argv=None):
     s.add_argument("file", nargs="?")
     s.add_argument("--no-sweep", action="store_true", help="test passes 1 and 2 only, without the local LLM")
     s.add_argument("--min", type=float, default=0.0, help="exit 1 if recall is below this (0 to 1)")
+    s.add_argument("--archive", action="store_true",
+                   help="measure on your own chats: contacts' first names stand in for unknown names, counts only")
+    s.add_argument("-n", type=int, default=300, help="messages to check with --archive (default 300)")
     s.set_defaults(fn=cmd_anonymiser_eval)
     s = sub.add_parser("model-bakeoff")
     s.add_argument("--model-a", default="local-reader")

@@ -72,14 +72,15 @@ APP_WORDS = frozenset({
 })
 
 
-def _common_english() -> frozenset[str]:
-    """The most common English words (common_words.txt, from SCOWL, without the words people are named after)."""
+def _word_list(name: str) -> frozenset[str]:
+    """A word list from SCOWL, without the words people are named after (built by tools/build_common_words.py)."""
     from importlib import resources
-    text = resources.files("tealeaves.privacy").joinpath("common_words.txt").read_text(encoding="utf-8")
+    text = resources.files("tealeaves.privacy").joinpath(name).read_text(encoding="utf-8")
     return frozenset(w for w in text.split("\n") if w and not w.startswith("#"))
 
 
-COMMON_ENGLISH = _common_english()
+COMMON_ENGLISH = _word_list("common_words.txt")  # about 3,900 words: finds that are one of these are refused (#56)
+ORDINARY_ENGLISH = _word_list("ordinary_words.txt")  # about 10,600: the capitalised-word pass keeps these (#60)
 _CJK = re.compile(r"[\u3400-\u9fff]")
 
 
@@ -102,6 +103,41 @@ def refused_find(surface: str) -> bool:
         return True
     return (s in COMMON_WORDS or s in COMMON_ENGLISH or s in SG_TOWNS or s in COUNTRIES or s in APP_WORDS
             or all(w in STOPWORDS for w in s.split()))
+
+
+# The capitalised-word pass (#60), for conversation text that goes to Claude: a capitalised word that isn't known
+# to be an ordinary word may be the name of someone who isn't a contact, so it becomes [NAME]. Recall matters more
+# than precision here: an ordinary word replaced costs a label little, a name sent out can't be taken back.
+CAPS_RE = re.compile(r"(?<![\w@#/\[<])([A-Z][a-z]+(?:[A-Z][a-z]+)*)(?:['’][a-z]{1,2})?(?![\w\]>'’])")
+# Kept: days, months, chat words, family words, titles and a few brands.
+CAPS_ALLOW = frozenset("""
+monday tuesday wednesday thursday friday saturday sunday mon tue tues wed thu thur thurs fri sat
+january february march april may june july august september october november december
+jan feb mar apr jul aug sep sept oct nov dec day
+lol haha hahaha hehe omg ok okay alright yup yep yeah yea ya yah nope nah hmm hmmm thx thanks bye
+wah lah leh lor meh hor ah eh aiyo aiya walao sian shiok ugh oops wow nice cool sure bruh dude damn shit fuck
+unknown media photo video sticker voice
+don won isn aren wasn weren doesn didn hasn haven hadn shouldn wouldn couldn ain let
+mum mom mummy mommy dad daddy papa mama pa bro sis grandma grandpa granny auntie aunty uncle
+chinese english malay malaysian indian japanese korean singaporean tamil hokkien cantonese mandarin teochew
+american british filipino thai vietnamese indonesian taiwanese european
+christmas easter deepavali diwali raya ramadan halloween cny
+google netflix whatsapp instagram facebook youtube spotify shopee lazada amazon ikea covid zoom uber gojek tiktok
+iphone android microsoft
+mr mrs ms mdm dr prof sir madam miss
+hi hey hii heyy yo nvm idk tbh ikr omw btw brb jk np pls plz ty fyi asap imo smh wth wtf ttyl cya tmr tmrw
+gonna wanna gotta kinda sorta dunno alrighty congrats um uh erm huh
+""".split())
+# Laughter and drawn-out chat words (Hahaha, Hehe, Awww, Ohhh, Hmmm, Okok, Lmao, Kk): kept whatever their length.
+# Two-letter surnames (Hu, Ye) are not chat words.
+CHAT_WORD_RE = re.compile(r"(?:h[aeiu]){2,}h?|a+w+|o+h+|h+m+|e+h+|(?:ok)+|k+|lo+l|lm+f?a+o+|ro+fl|ye+a+h*|ye+h+|no+"
+                          r"|so+o")
+# Function words that COMMON_WORDS lists as name parts: at the start of a sentence they are just words.
+CAPS_WORDS_KEPT = frozenset({"the", "and", "can"})
+# Short words for a day, a month or a chat particle that are also surnames or given names: replaced when capitalised.
+CAPS_NAME_WORDS = frozenset({"sun", "jun", "sia", "ma"})
+# The app's own line headers in conversation text ("[Day 3 Sun 18:00]"), whose day stays as written.
+LINE_HEADER_RE = re.compile(r"\[[^\[\]\n]{0,40}\b\d{1,2}:\d{2}\]")
 
 
 def _inside(s: int, e: int, spans: list[tuple[int, int]]) -> bool:
@@ -213,6 +249,28 @@ def shared_presidio():
         if "engine" not in _PRESIDIO:
             _PRESIDIO["engine"] = _build_presidio()
         return _PRESIDIO["engine"]
+
+
+def _caps_spans(text: str) -> list[tuple]:
+    """[NAME] for each capitalised word that isn't a stand-in, a known ordinary word (the common-words list,
+    stopwords, the app's own wording, a town or country, a day, a month or a chat word) or part of a town name. A
+    word that is also a common name (COMMON_WORDS: Grace, Mark, Will) is replaced even so. A word with 's or 't
+    goes by the word before the apostrophe, and the whole of it is replaced (#60)."""
+    protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
+    guarded = [(m.start(), m.end()) for r in (PLACE_RE, APP_RE) for m in r.finditer(text)]
+    spans = []
+    for m in CAPS_RE.finditer(text):
+        s, e = m.start(), m.end()
+        w = m.group(1).lower()
+        if any(s < pe and e > ps for ps, pe in protected) or _inside(s, e, guarded) or w in CAPS_ALLOW \
+                or w in CAPS_WORDS_KEPT or CHAT_WORD_RE.fullmatch(w):
+            continue
+        name_like = w in COMMON_WORDS or w in CAPS_NAME_WORDS
+        if not name_like and (w in ORDINARY_ENGLISH or w in STOPWORDS or w in APP_WORDS or w in SG_TOWNS
+                              or w in COUNTRIES):
+            continue
+        spans.append((s, e, "name", "[NAME]", "caps"))
+    return spans
 
 
 class Anonymiser:
@@ -425,10 +483,15 @@ class Anonymiser:
         out.append(text[pos:])
         return "".join(out), reps
 
-    def clean_text(self, text: str, sweep: bool) -> tuple[str, list[Replacement]]:
+    def clean_text(self, text: str, sweep: bool, caps: bool = False) -> tuple[str, list[Replacement]]:
         cleaned, reps = self._apply(text, self._spans(text))
         if sweep and self.llm is not None and cleaned.strip():
             extra = self._llm_sweep(cleaned)
+            if extra:
+                cleaned, more = self._apply(cleaned, extra)
+                reps += more
+        if caps:
+            extra = _caps_spans(cleaned)
             if extra:
                 cleaned, more = self._apply(cleaned, extra)
                 reps += more
@@ -456,10 +519,11 @@ class Anonymiser:
         return spans
 
     def pseudonymise(self, payload, purpose: str, sweep: bool | None = None,
-                     keep: frozenset[str] = frozenset()) -> CleanPayload:
+                     keep: frozenset[str] = frozenset(), caps: bool = False) -> CleanPayload:
         """Every string in payload with stand-ins. keep: dict keys, at any depth, whose values are the app's own fixed
         text with no names in it (instructions, an answer schema) and pass through unchanged, so a find that is an
-        everyday word can't alter them (#56). The caller checks those values hold no names."""
+        everyday word can't alter them (#56). The caller checks those values hold no names. caps: also replace
+        capitalised words that aren't known ordinary words with [NAME] (#60), for conversation text."""
         if sweep is None:
             sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
                                     else "anonymiser.llm_sweep"))
@@ -467,7 +531,7 @@ class Anonymiser:
 
         def walk(v):
             if isinstance(v, str):
-                t, r = self.clean_text(v, sweep)
+                t, r = self.clean_text(v, sweep, caps)
                 reps.extend(r)
                 return t
             if isinstance(v, dict):
@@ -480,6 +544,18 @@ class Anonymiser:
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, _minted=True)
 
     # ---------- local display ----------
+    def known_left(self, text: str) -> bool:
+        """Whether any name the app knows (a contact's name, its parts and runs, a nickname or username, or a saved
+        Presidio or sweep find) is in text outside a stand-in: the last check before a task goes out (#60)."""
+        protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
+        guarded = [(m.start(), m.end()) for r in (PLACE_RE, APP_RE) for m in r.finditer(text)]
+        for pat, _tok, src in self._known_names():
+            for m in pat.finditer(text):
+                if not any(m.start() < pe and m.end() > ps for ps, pe in protected) \
+                        and not (src == "saved" and _inside(m.start(), m.end(), guarded)):
+                    return True
+        return False
+
     def detokenise(self, text: str) -> str:
         """Swap tokens back to real names, for showing a Claude answer to you locally."""
         from ..db import me_person_id

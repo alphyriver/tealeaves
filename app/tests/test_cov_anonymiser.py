@@ -532,3 +532,46 @@ def test_kept_fields_pass_through_unchanged_and_the_rest_is_cleaned(conn, keyrin
     clean = a.pseudonymise(payload, "mcp:check_next", sweep=False, keep=frozenset({"instructions", "schema"}))
     assert clean.payload == {"instructions": "Self is the archive's owner", "schema": {"type": "archive"},
                              "conversation": "the Person_001, call [PHONE]", "items": [{"instructions": "archive"}]}
+
+
+# ---------- capitalised words that aren't known (#60) ----------
+
+def _caps(text):
+    return [text[s:e] for s, e, *_ in an._caps_spans(text)]
+
+
+def test_a_capitalised_word_that_is_not_an_ordinary_word_is_taken_for_a_name():
+    text = ("Going to the mall later with Esperanza. Sorry I'm late! Don't worry, Ottoline's bag is here. "
+            "Hahaha Okay Hmmm Awww. Mum says Grace and Will can come Saturday in December. MacAllister and "
+            "O'Rourke too. Person_002 told Self, [NAME] agreed. Hi Jun, Sun and Sia: dinner at Toa Payoh?\n"
+            "[Day 3 Sun 18:00] Self: ok Hu and Ye, yeah")
+    assert _caps(text) == ["Esperanza", "Ottoline's", "Grace", "Will", "MacAllister", "Rourke", "Jun", "Sun", "Sia",
+                           "Hu", "Ye"]
+    assert not _caps("Claude's labels: Telegram chats in Checks, Japan and Bedok")  # app words, places
+    assert not _caps("lowercase esperanza and ALLCAPS OTTOLINE")  # not this pass's to catch
+    assert len(an.ORDINARY_ENGLISH) > 10000 and "birthday" in an.ORDINARY_ENGLISH
+    assert "frank" not in an.ORDINARY_ENGLISH and "summer" not in an.ORDINARY_ENGLISH
+
+
+def test_the_capitalised_word_pass_runs_only_when_asked(conn, keyring):
+    a = _anon(conn, keyring)
+    text = "Lunch with Esperanza tomorrow? Sure, 9123 4567"
+    assert a.clean_text(text, False)[0] == "Lunch with Esperanza tomorrow? Sure, [PHONE]"
+    out, reps = a.clean_text(text, False, caps=True)
+    assert out == "Lunch with [NAME] tomorrow? Sure, [PHONE]"
+    assert [(r.kind, r.token, r.source) for r in reps] == [("phone", "[PHONE]", "regex"), ("name", "[NAME]", "caps")]
+    clean = a.pseudonymise({"conversation": text, "instructions": "Tell Esperanza"}, "mcp:check_next", sweep=False,
+                           keep=frozenset({"instructions"}), caps=True)
+    assert clean.payload == {"conversation": "Lunch with [NAME] tomorrow? Sure, [PHONE]",
+                             "instructions": "Tell Esperanza"}
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0  # [NAME] is never saved
+
+
+def test_known_left_finds_any_name_the_app_knows_outside_a_stand_in(conn, keyring):
+    _person(conn, "Ah Boy", me=True)
+    _person(conn, "Ottoline Brackenbury", nicknames=["Otto"])
+    a = _anon(conn, keyring)
+    a.token_for("person", "Gwendolyn", "presidio")
+    a.token_for("person", "payoh", "llm_sweep")
+    assert a.known_left("lunch with otto") and a.known_left("Brackenbury said") and a.known_left("ask gwendolyn")
+    assert not a.known_left("lunch with Person_001 at toa payoh, [NAME] too")

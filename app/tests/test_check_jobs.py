@@ -345,7 +345,8 @@ def test_a_task_you_declined_or_one_with_a_name_left_is_left_out(conn, keys, mon
     batch = next(b for b in checks.batches(conn) if b["claude"])
     assert batch["total"] == 2 and batch["rule"]["left_out_declined"] == 1 and "waits" in out["notes"][0]
     real = Anonymiser.pseudonymise
-    monkeypatch.setattr(Anonymiser, "pseudonymise", lambda self, payload, purpose, sweep=None, keep=frozenset(): (
+    monkeypatch.setattr(Anonymiser, "pseudonymise", lambda self, payload, purpose, sweep=None, keep=frozenset(),
+                        caps=False: (
         CleanPayload(payload, [], purpose, _minted=True) if purpose == "mcp:check_next"
         else real(self, payload, purpose, sweep, keep)))
     out = _as(caller, server.check_next)
@@ -353,6 +354,56 @@ def test_a_task_you_declined_or_one_with_a_name_left_is_left_out(conn, keys, mon
     batch = checks.get_batch(conn, batch["id"])
     assert batch["total"] == 0 or batch["rule"]["left_out_name_left"] >= 1
     assert not any(s.lower() in json.dumps(out).lower() for s in SECRETS)
+
+
+@needs_db
+def test_a_name_of_someone_who_is_not_a_contact_never_reaches_claude(conn, keys):
+    """#60: a first name of someone who isn't a contact, at the start of a sentence and in the middle of one, goes
+    out as [NAME]; ordinary words, towns and the stand-ins stay as they are, and the notes say how many went."""
+    from tealeaves import check_jobs
+    from tealeaves.mcp_server import server
+    arch = _archive(conn, short=0)
+    first = conn.execute("SELECT first_message_id FROM sessions WHERE id = %s", (arch["sessions"][0],)).fetchone()[0]
+    conn.execute("UPDATE messages SET body = %s WHERE id = %s",
+                 ("Esperanza says hi! Lunch with Esperanza and Gwendolyn at toa payoh on Friday? Haha", first))
+    check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none", "check_short": "none"}))
+    conn.commit()
+    out = _as(_caller(conn), server.check_next, limit=5)
+    assert len(out["tasks"]) == 3
+    text = json.dumps(out, ensure_ascii=False)
+    assert "Esperanza" not in text and "Gwendolyn" not in text
+    assert "[NAME] says hi! Lunch with [NAME] and [NAME] at toa payoh on Friday? Haha" in text
+    assert out["notes"] == ["3 capitalised words that aren't a known ordinary word became [NAME] before sending, in "
+                            "case it was the name of someone who isn't a contact."]
+    assert check_jobs._caps_note(1).startswith("1 capitalised word that isn't a known")
+    logged = " ".join(w for (w,) in conn.execute("SELECT what FROM outbound_log"))
+    assert "Esperanza" not in logged and "Gwendolyn" not in logged
+
+
+@needs_db
+def test_a_task_with_any_name_the_app_knows_left_in_it_is_left_out(conn, keys, monkeypatch):
+    """#60: the last check before a task goes covers every name the app knows, not only the people in it."""
+    from tealeaves import check_jobs, checks
+    from tealeaves.mcp_server import server
+    from tealeaves.privacy.anonymiser import Anonymiser
+    arch = _archive(conn, short=0)
+    conn.execute("INSERT INTO persons (display_name) VALUES ('Ottoline Brackenbury')")
+    first = conn.execute("SELECT first_message_id FROM sessions WHERE id = %s", (arch["sessions"][0],)).fetchone()[0]
+    conn.execute("UPDATE messages SET body = 'brackenbury says hi' WHERE id = %s", (first,))
+    check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none", "check_short": "none"}))
+    conn.commit()
+    real = Anonymiser.clean_text
+
+    def misses_others(self, text, sweep, caps=False):  # a pass that only knows the people in the conversation
+        out, reps = real(self, text, sweep, caps)
+        return out.replace("Person_002 says hi", "brackenbury says hi"), reps
+
+    monkeypatch.setattr(Anonymiser, "clean_text", misses_others)
+    out = _as(_caller(conn), server.check_next, limit=5)
+    assert len(out["tasks"]) == 2 and out["notes"][0].startswith("A task was left out: a name was still in it")
+    assert "brackenbury" not in json.dumps(out).lower()
+    batch = next(b for b in checks.batches(conn) if b["claude"])
+    assert checks.get_batch(conn, batch["id"])["rule"]["left_out_name_left"] == 1
 
 
 @needs_db
