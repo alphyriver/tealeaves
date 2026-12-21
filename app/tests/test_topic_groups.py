@@ -3,6 +3,8 @@ and the topics job with it, against a real Postgres with a stand-in model. Topic
 
 The database tests need DATABASE_URL (see conftest.py) and are skipped without it.
 """
+import re
+
 import pytest
 
 from test_cov_llm_jobs import FakeLLM, _cfg, _ctx, _seed, _summarise, needs_db
@@ -124,8 +126,10 @@ def test_more_topics_than_the_cap_are_grouped_by_meaning_and_named_once_a_group(
     version, ref = conn.execute("SELECT prompt_version, input_ref FROM findings WHERE kind = 'topic' LIMIT 1").fetchone()
     assert version == llm_jobs.load_prompt("topics")[0] + "+" + llm_jobs.load_prompt("topic_group")[0]
     assert ref["fit"] == {"batches": 1, "grouped_from": 6, "group_prompt": llm_jobs.load_prompt("topic_group")[0]}
-    system = llm.calls[-1]["messages"][0]["content"]
-    assert "Me and Ana" in system and '{"name"' in system
+    # the naming calls read topic names only: neither your name nor theirs is in the prompt
+    naming = [call["messages"] for call in llm.calls if "schema" in call]
+    assert len(naming) == 2 and all('{"name"' in m[0]["content"] for m in naming)
+    assert not any(re.search(r"\b(Me|Ana)\b", m[0]["content"] + m[1]["content"]) for m in naming)
 
 
 @needs_db
@@ -169,10 +173,13 @@ def test_names_that_cant_be_embedded_stay_ungrouped_and_a_model_server_that_is_d
     chat_id, pid = _seed(conn, sessions=5)
     _summarise(conn, chat_id)
     c = _cfg(analysis__topics_max=3)
-    out = llm_jobs.job_topics(_ctx(conn, llm=GroupingLLM(embed_error=LLMError("embeddings 500: oops")), c=c),
-                              {"person_id": pid})
+    reply = LLMError('embeddings 500: {"error": "could not embed food, travel"}')
+    out = llm_jobs.job_topics(_ctx(conn, llm=GroupingLLM(embed_error=reply), c=c), {"person_id": pid})
     assert out["topics"] == 6 and out["grouped"] == "6 topics left ungrouped: the topic names couldn't be embedded " \
-                                                    "(embeddings 500: oops)"
+                                                    "(the model gateway answered 500)"   # the status, never the reply
+    out = llm_jobs.job_topics(_ctx(conn, llm=GroupingLLM(embed_error=LLMError("something else")), c=c),
+                              {"person_id": pid})
+    assert out["grouped"].endswith("(the embedding call failed)")
     ref, version = conn.execute(
         "SELECT input_ref, prompt_version FROM findings WHERE kind = 'topic' AND superseded_by IS NULL LIMIT 1").fetchone()
     assert ref["fit"] == {"batches": 1, "grouping_failed": 6} and "+" not in version   # no error text is stored

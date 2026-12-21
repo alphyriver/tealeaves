@@ -468,7 +468,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     grouped: dict = {}
     not_grouped = ""
     if len(merged) > topic_groups.max_topics(ctx.c):
-        merged, grouped, not_grouped = _group_topics(ctx, merged, pid, other)
+        merged, grouped, not_grouped = _group_topics(ctx, merged, pid)
         fit |= grouped
     started_of = {sid: started for sid, started, _ in sessions}
     row_version = f"{version}+{grouped['group_prompt']}" if grouped.get("group_prompt") else version
@@ -492,11 +492,10 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     return out
 
 
-def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int,
-                  other: str) -> tuple[dict[str, set[int]], dict, str]:
+def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict[str, set[int]], dict, str]:
     """Group a person's topics when there are more than analysis.topics_max (#69): embed the names, cluster them
     (topic_groups.cluster), and name each group of two or more with one call that reads only the group's topic
-    names. Each conversation keeps at most TOPICS_PER_SESSION groups, the largest. Returns the grouped topics and
+    names: no one's name is in the prompt. Each conversation keeps at most TOPICS_PER_SESSION groups, the largest. Returns the grouped topics and
     what to record in the fit note: how many topics there were, and how many group names the model couldn't give
     (those groups take their largest topic's name), and why the topics weren't grouped, if they weren't: when the
     names can't be embedded the topics stay as they were, and the fit note says so in counts only."""
@@ -508,11 +507,13 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int,
     except LLMError as e:
         if isinstance(e, ModelServerDown):
             raise
-        return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
+        # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
+        status = re.match(r"embeddings (\d{3})", str(e))
+        return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (
+            f"the model gateway answered {status.group(1)})" if status else "the embedding call failed)")
     cap = topic_groups.max_topics(ctx.c)
     groups = topic_groups.cluster(vectors, topic_groups.max_distance(ctx.c), cap)
-    version, template = load_prompt("topic_group")
-    system = fill(template, owner=ctx.me_name, other=other)
+    version, system = load_prompt("topic_group")
     bud = ctx.budget("topics", system, "topic_group")
     named: dict[str, set[int]] = {}
     unnamed = 0
@@ -520,7 +521,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int,
         members = [names[i] for i in group]  # already largest first
         name = members[0]
         if len(members) > 1:
-            listed = [members[0][:TOPIC_NAME_CHARS]]
+            listed = [members[0]]  # every topic name is already within TOPIC_NAME_CHARS
             for m in members[1:]:  # as many of the group's names as fit, largest first
                 if not bud.fits("\n".join(listed + [m])):
                     break
