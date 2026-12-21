@@ -389,7 +389,8 @@ def test_a_task_with_any_name_the_app_knows_left_in_it_is_left_out(conn, keys, m
     arch = _archive(conn, short=0)
     conn.execute("INSERT INTO persons (display_name) VALUES ('Ottoline Brackenbury')")
     first = conn.execute("SELECT first_message_id FROM sessions WHERE id = %s", (arch["sessions"][0],)).fetchone()[0]
-    conn.execute("UPDATE messages SET body = 'brackenbury says hi' WHERE id = %s", (first,))
+    # at the start of a line inside a message, where JSON would put the name right after "\n"
+    conn.execute("UPDATE messages SET body = %s WHERE id = %s", ("hello\nbrackenbury says hi", first))
     check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none", "check_short": "none"}))
     conn.commit()
     real = Anonymiser.clean_text

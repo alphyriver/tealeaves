@@ -24,7 +24,6 @@ Routes: analysis.routes.check_labels, check_short and check_pairs are mcp or non
 """
 from __future__ import annotations
 
-import json
 import re
 
 import jsonschema
@@ -156,6 +155,17 @@ def _names(conn, person_ids: list[int], me: int) -> list[str]:
             if n and n.strip() and not re.fullmatch(r"unknown(?:\s+\S+)?", n.strip(), re.IGNORECASE)]
 
 
+def _strings(v) -> list[str]:
+    """Every string in a payload, at any depth."""
+    if isinstance(v, str):
+        return [v]
+    if isinstance(v, dict):
+        return [s for x in v.values() for s in _strings(x)]
+    if isinstance(v, list):
+        return [s for x in v for s in _strings(x)]
+    return []
+
+
 def name_left(text: str, names: list[str]) -> bool:
     """Whether any of names is still in text, matched as the anonymiser matches a known name."""
     for name in names:
@@ -238,8 +248,10 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3) -> dict:
             # The last check: no name of the people in it or yours, and no name the app knows at all in the
             # conversation and summaries (#60); the fixed text is the app's own and may hold ordinary words that are
             # also part of someone's name.
-            said = json.dumps({k: v for k, v in clean.payload.items() if k not in FIXED_FIELDS}, ensure_ascii=False)
-            if name_left(clean.json(), _names(ctx.conn, item[2], ctx.me)) or ctx.anon.known_left(said):
+            # Each string on its own, so a name at the start of a line isn't hidden behind JSON's "\n".
+            names = _names(ctx.conn, item[2], ctx.me)
+            said = [s for k, v in clean.payload.items() if k not in FIXED_FIELDS for s in _strings(v)]
+            if any(name_left(s, names) for s in _strings(clean.payload)) or any(map(ctx.anon.known_left, said)):
                 _leave_out(ctx.conn, bid, item[0], "name_left")
                 notes.append("A task was left out: a name was still in it after the stand-ins.")
                 continue

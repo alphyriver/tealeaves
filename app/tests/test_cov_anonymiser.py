@@ -544,9 +544,11 @@ def test_a_capitalised_word_that_is_not_an_ordinary_word_is_taken_for_a_name():
     text = ("Going to the mall later with Esperanza. Sorry I'm late! Don't worry, Ottoline's bag is here. "
             "Hahaha Okay Hmmm Awww. Mum says Grace and Will can come Saturday in December. MacAllister and "
             "O'Rourke too. Person_002 told Self, [NAME] agreed. Hi Jun, Sun and Sia: dinner at Toa Payoh?\n"
-            "[Day 3 Sun 18:00] Self: ok Hu and Ye, yeah")
+            "[Day 3 Sun 18:00] Self: ok Hu and Ye, yeah\n"
+            "[2026-11-01 Sun 18:00] Self: [Leopoldine at 18:00] Zoë, José")
     assert _caps(text) == ["Esperanza", "Ottoline's", "Grace", "Will", "MacAllister", "Rourke", "Jun", "Sun", "Sia",
-                           "Hu", "Ye"]
+                           "Hu", "Ye", "Leopoldine", "Zoë", "José"]
+    assert not _caps("美玲 iPhone USA <photo> @Esperanza")
     assert not _caps("Claude's labels: Telegram chats in Checks, Japan and Bedok")  # app words, places
     assert not _caps("lowercase esperanza and ALLCAPS OTTOLINE")  # not this pass's to catch
     assert len(an.ORDINARY_ENGLISH) > 10000 and "birthday" in an.ORDINARY_ENGLISH

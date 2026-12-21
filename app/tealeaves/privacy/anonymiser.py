@@ -108,7 +108,8 @@ def refused_find(surface: str) -> bool:
 # The capitalised-word pass (#60), for conversation text that goes to Claude: a capitalised word that isn't known
 # to be an ordinary word may be the name of someone who isn't a contact, so it becomes [NAME]. Recall matters more
 # than precision here: an ordinary word replaced costs a label little, a name sent out can't be taken back.
-CAPS_RE = re.compile(r"(?<![\w@#/\[<])([A-Z][a-z]+(?:[A-Z][a-z]+)*)(?:['’][a-z]{1,2})?(?![\w\]>'’])")
+# Any letters, accented ones too (Zoë, José); _caps_spans keeps those that start upper case and aren't all capitals.
+CAPS_RE = re.compile(r"(?<![\w@#/])([^\W\d_]{2,})(?:['’][^\W\d_]{1,2})?(?!['’]|[^\W\d_])")
 # Kept: days, months, chat words, family words, titles and a few brands.
 CAPS_ALLOW = frozenset("""
 monday tuesday wednesday thursday friday saturday sunday mon tue tues wed thu thur thurs fri sat
@@ -137,7 +138,7 @@ CAPS_WORDS_KEPT = frozenset({"the", "and", "can"})
 # Short words for a day, a month or a chat particle that are also surnames or given names: replaced when capitalised.
 CAPS_NAME_WORDS = frozenset({"sun", "jun", "sia", "ma"})
 # The app's own line headers in conversation text ("[Day 3 Sun 18:00]"), whose day stays as written.
-LINE_HEADER_RE = re.compile(r"\[[^\[\]\n]{0,40}\b\d{1,2}:\d{2}\]")
+LINE_HEADER_RE = re.compile(r"^\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
 
 
 def _inside(s: int, e: int, spans: list[tuple[int, int]]) -> bool:
@@ -261,7 +262,10 @@ def _caps_spans(text: str) -> list[tuple]:
     spans = []
     for m in CAPS_RE.finditer(text):
         s, e = m.start(), m.end()
-        w = m.group(1).lower()
+        word = m.group(1)
+        if not word[0].isupper() or not any(ch.islower() for ch in word[1:]):
+            continue  # lower case, all capitals or a script without case: left to the other passes
+        w = word.lower()
         if any(s < pe and e > ps for ps, pe in protected) or _inside(s, e, guarded) or w in CAPS_ALLOW \
                 or w in CAPS_WORDS_KEPT or CHAT_WORD_RE.fullmatch(w):
             continue

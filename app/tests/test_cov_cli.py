@@ -214,6 +214,34 @@ def test_anonymiser_eval_on_the_archive_counts_misses_of_names_treated_as_unknow
     assert e.value.code == 1
 
 
+def test_anonymiser_eval_on_the_archive_keeps_contacts_unknown_after_a_sweep_find(conn, secrets, monkeypatch, capsys):
+    """A sweep that saves a find resets the anonymiser's name list; contacts must still not be matched after it."""
+    import tealeaves.llm
+    from tealeaves import config as cfg
+    _archive_with_names(conn)
+
+    class SweepModel:
+        def __init__(self, c, conn=None):
+            pass
+
+        def complete_json(self, job_type, messages, schema=None, route=None):
+            text = messages[-1]["content"]
+            return {"items": [{"text": "Esperanza", "kind": "person"}] if "Esperanza is" in text else []}
+
+    chat = conn.execute("SELECT id FROM chats").fetchone()[0]
+    for k in range(3):
+        conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body, word_count) "
+                     "VALUES (%s, %s, true, now(), 'espie says hi', 3)", (chat, f"x{k}"))
+    conn.commit()
+    monkeypatch.setattr(tealeaves.llm, "LLM", SweepModel)
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive")
+    state = cfg.get_state(conn, "anonymiser_archive_recall")
+    # the sweep catches the one "Esperanza"; every other mention, before or after it, is still missed
+    assert (state["mentions"], state["missed"], state["sweep"]) == (6, 5, True)
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0
+
+
 def test_anonymiser_eval_on_an_archive_with_no_names_says_so(conn, secrets, capsys):
     from tealeaves import config as cfg
     me = conn.execute("INSERT INTO persons (display_name) VALUES ('Ah Boy') RETURNING id").fetchone()[0]

@@ -116,7 +116,9 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7) -> dict:
         """SELECT body FROM messages WHERE body ~* %s ORDER BY md5(id::text || %s) LIMIT %s""",
         (r"\m(" + "|".join(re.escape(x) for x in names) + r")\M", str(seed), n)).fetchall()
     anon = an.Anonymiser(conn, c, llm=llm)
-    anon._names = []  # neither contacts nor saved finds: as if nobody here were known
+    # Neither contacts nor saved finds, as if nobody here were known. The sweep resets the cached list after each
+    # find it saves, so the method itself is replaced on this instance rather than the cache emptied once.
+    anon._known_names = lambda: []
     sweep = bool(c.get("anonymiser.llm_sweep")) and llm is not None
     for (body,) in rows:
         found = [m.group(0) for m in pattern.finditer(body)]
