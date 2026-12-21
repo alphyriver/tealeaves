@@ -3,6 +3,8 @@ secrets/
 **/secrets/
 data/
 **/data/
+backups/
+**/backups/
 config/config.yaml
 **/config/config.yaml
 .env

@@ -140,6 +140,50 @@ def _problems(conn, tz) -> list[dict]:
     return out
 
 
+BACKUP_STALE_DAYS = 2      # a backup older than this is a warning on Status (#4)
+BACKUP_STUCK_HOURS = 6     # a backup still marked running after this was stopped before it finished
+
+
+def _size(n: int) -> str:
+    """Bytes as the Status page says them: 1.2 GB, 340 MB, 12 KB."""
+    for unit, size in (("GB", 1024 ** 3), ("MB", 1024 ** 2)):
+        if n >= size:
+            return f"{n / size:.1f} {unit}" if n < 10 * size else f"{n / size:,.0f} {unit}"
+    return f"{max(1, round(n / 1024)):,} KB"
+
+
+def _backup(conn, tz) -> dict:
+    """Where the nightly backups stand (#4): the newest good one, and whether the newest try failed or it is too old.
+    kind is none (no backup has ever been tried), ok, failed or stale."""
+    rows = conn.execute(
+        """SELECT status, started_at, finished_at, bytes, error,
+                  status = 'running' AND started_at < now() - make_interval(hours => %s)
+           FROM backups ORDER BY started_at DESC, id DESC LIMIT 50""", (BACKUP_STUCK_HOURS,)).fetchall()
+    if not rows:
+        return {"kind": "none"}
+    now = datetime.now(tz)
+    good = next((r for r in rows if r[0] == "done"), None)
+    out = {"last_ok": _day_and_time(good[2].astimezone(tz), now) if good else None,
+           "size": _size(good[3] or 0) if good else None}
+    newest = next((r for r in rows if r[0] != "running" or r[5]), None)  # a try that has ended
+    if newest and newest is not good and (good is None or newest[1] > good[1]):
+        error = "it stopped before it finished" if newest[5] else (newest[4] or "no reason was recorded")
+        return {**out, "kind": "failed", "error": error}
+    if good is None:
+        return {**out, "kind": "running"}
+    days = (now - good[2].astimezone(tz)).days
+    if days >= BACKUP_STALE_DAYS:
+        return {**out, "kind": "stale", "days": days}
+    return {**out, "kind": "ok"}
+
+
+def _day_and_time(then: datetime, now: datetime) -> str:
+    """today at 02:30, yesterday at 02:30, or 18 Dec at 02:30."""
+    days = (now.date() - then.date()).days
+    day = "today" if days == 0 else "yesterday" if days == 1 else f"{then:%-d %b}"
+    return f"{day} at {then:%H:%M}"
+
+
 def _since_day(then: datetime, now: datetime) -> str:
     """A time today as 20:31, an earlier one as 18 Dec, 20:31."""
     return f"{then:%H:%M}" if then.date() == now.date() else f"{then:%-d %b, %H:%M}"
@@ -181,11 +225,12 @@ def home(request: Request):
         creds = tg.api_credentials() is not None
         recent_runs = runs.status_runs(conn, tz)
         runs_total = conn.execute("SELECT count(*) FROM analysis_runs").fetchone()[0]
+        backup = _backup(conn, tz)
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
                  "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "home.html", imports=imports, imports_total=imports_total, queues=q, failed=problems,
                   counts=counts, steps=steps, cover=cover, last_pull=last_pull, pull_waiting=pull_waiting,
-                  paused=paused, creds=creds, runs=recent_runs, runs_total=runs_total)
+                  paused=paused, creds=creds, runs=recent_runs, runs_total=runs_total, backup=backup)
 
 
 def _local_back(back: str | None, default: str) -> str:

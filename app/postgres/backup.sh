@@ -1,0 +1,90 @@
+#!/usr/bin/env bash
+# Nightly encrypted backups of the tealeaves database (#4), for the backup service in docker-compose.yml.
+#
+#   tealeaves-backup.sh run     every night at BACKUP_AT (24-hour, in TZ), back up once; runs until stopped
+#   tealeaves-backup.sh once    back up now, once
+#
+# A backup is `pg_dump -Fc` (zstd inside) piped through age to the public key in BACKUP_RECIPIENT_FILE, written to
+# BACKUP_DIR/daily. The private key never comes near the server: only the public key is here, so a backup can be made
+# but not read back on this machine. One backup a week is also kept in BACKUP_DIR/weekly, as a hard link to the
+# daily file, so it costs no extra writes. The newest BACKUP_KEEP_DAILY daily and BACKUP_KEEP_WEEKLY weekly files are
+# kept and older ones deleted. Each backup is a row in the backups table (start, end, size, or why it failed) for the
+# Status page. docs/backups.md says how to make the key and how to restore.
+set -Eeuo pipefail
+
+BACKUP_DIR=${BACKUP_DIR:-/backups}
+AT=${BACKUP_AT:-02:30}
+KEEP_DAILY=${BACKUP_KEEP_DAILY:-7}
+KEEP_WEEKLY=${BACKUP_KEEP_WEEKLY:-4}
+RECIPIENT=${BACKUP_RECIPIENT_FILE:-/run/secrets/tealeaves/backup_age_recipient}
+export PGHOST=${PGHOST:-postgres} PGPORT=${PGPORT:-5432} PGUSER=${PGUSER:-tealeaves} PGDATABASE=${PGDATABASE:-tealeaves}
+if [ -n "${POSTGRES_PASSWORD_FILE:-}" ]; then PGPASSWORD=$(cat "$POSTGRES_PASSWORD_FILE"); export PGPASSWORD; fi
+
+say() { echo "tealeaves backup: $*" >&2; }
+sql() { psql -XAtq -v ON_ERROR_STOP=1 "$@"; }
+
+# The row for this backup; none if the table isn't there yet (the app's first start creates it).
+start_row() { sql -c "INSERT INTO backups (status) VALUES ('running') RETURNING id" 2>/dev/null || true; }
+finish_row() {  # $1 row, $2 status, $3 file, $4 bytes, $5 error
+  [ -n "$1" ] || return 0
+  sql -v id="$1" -v status="$2" -v file="$3" -v bytes="${4:-0}" -v error="$5" <<'SQL' || say "could not record the backup"
+UPDATE backups SET status = :'status', finished_at = now(), file = NULLIF(:'file', ''),
+       bytes = NULLIF(:'bytes', '0')::bigint, error = NULLIF(:'error', '') WHERE id = :'id';
+SQL
+}
+
+prune() {  # $1 folder, $2 how many to keep
+  local old
+  mapfile -t old < <(find "$1" -maxdepth 1 -name 'tealeaves-*.dump.age' -printf '%f\n' | sort -r | tail -n "+$(($2 + 1))")
+  for f in "${old[@]}"; do rm -f -- "$1/$f"; done
+}
+
+once() {
+  umask 077
+  mkdir -p "$BACKUP_DIR/daily" "$BACKUP_DIR/weekly"
+  local row name part status=0 bytes
+  row=$(start_row)
+  if [ ! -s "$RECIPIENT" ]; then
+    say "no age public key in $RECIPIENT, so nothing was backed up (docs/backups.md says how to make one)"
+    finish_row "$row" failed "" 0 "no age public key in $RECIPIENT"
+    return 1
+  fi
+  name="tealeaves-$(date +%Y-%m-%d-%H%M%S).dump.age"
+  part="$BACKUP_DIR/daily/.$name.part"
+  pg_dump -Fc --compress=zstd:3 | age -R "$RECIPIENT" -o "$part" || status=$?
+  if [ "$status" != 0 ] || [ ! -s "$part" ]; then
+    rm -f -- "$part"
+    say "the backup failed (exit $status)"
+    finish_row "$row" failed "" 0 "pg_dump or age stopped with exit $status"
+    return 1
+  fi
+  mv -- "$part" "$BACKUP_DIR/daily/$name"
+  # A weekly copy when the newest one is six days old or more (Sunday's, unless that night failed).
+  if [ -z "$(find "$BACKUP_DIR/weekly" -maxdepth 1 -name 'tealeaves-*.dump.age' -mtime -6 -print -quit)" ]; then
+    ln -f -- "$BACKUP_DIR/daily/$name" "$BACKUP_DIR/weekly/$name"
+  fi
+  prune "$BACKUP_DIR/daily" "$KEEP_DAILY"
+  prune "$BACKUP_DIR/weekly" "$KEEP_WEEKLY"
+  bytes=$(stat -c %s "$BACKUP_DIR/daily/$name")
+  finish_row "$row" done "$name" "$bytes" ""
+  say "backed up to $name ($bytes bytes)"
+}
+
+run() {
+  [[ "$AT" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { say "BACKUP_AT must be HH:MM, not $AT"; exit 1; }
+  say "backing up every night at $AT ($(date +%Z))"
+  while true; do
+    local now next
+    now=$(date +%s)
+    next=$(date -d "today $AT" +%s)
+    [ "$next" -gt "$now" ] || next=$(date -d "tomorrow $AT" +%s)
+    sleep $((next - now))
+    once || true   # a failed night is recorded; the next night tries again
+  done
+}
+
+case "${1:-run}" in
+  run) run ;;
+  once) once ;;
+  *) say "usage: tealeaves-backup.sh [run|once]"; exit 2 ;;
+esac

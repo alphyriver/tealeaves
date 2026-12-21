@@ -36,7 +36,7 @@ People become stable tokens (`Person_017`), you are always `Self`, organisations
 | Secrets as files with tight permissions, mounted read-only | Built (`tools/make_secrets.sh`) |
 | Web UI only reachable through the sign-in proxy (`API_TRUSTED_PROXIES`, `API_AUTH_HEADER`) | Built; off until you set them |
 | Telegram login session encrypted | Built (only if you turn on the API pull) |
-| Nightly `pg_dump` backups encrypted with age | Planned in the design, not built yet |
+| Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them (`docs/backups.md`) | Built; each night fails, and Status says so, until `secrets/backup_age_recipient` holds the public key |
 
 Back up `secrets/pseudonym.key` and `secrets/session.key` separately. Without them the pseudonym table and the Telegram login can't be read.
 

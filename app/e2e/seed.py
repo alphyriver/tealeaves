@@ -265,6 +265,11 @@ def seed(today: date | None = None) -> dict:
                 "self_disclosure_them": them_share, "disagreement": disagree},
                 "claude-opus-5-5", "check_labels.v1", None)
 
+        # Last night's backup (#4), as the backup service records it.
+        conn.execute("""INSERT INTO backups (status, started_at, finished_at, file, bytes)
+                        VALUES ('done', now() - interval '6 hours 4 minutes', now() - interval '6 hours',
+                                'tealeaves-demo.dump.age', 1288490189)""")
+
         from tealeaves import regression  # the second count checked against the pinned first, as a speed-up would be
         regression.save(conn, regression.check(conn, "1", "2"))
         conn.commit()
