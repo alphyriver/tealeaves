@@ -65,14 +65,18 @@ def build_sessions(conn, chat_id: int, gap_hours: float) -> dict:
             "removed": len(stale)}
 
 
-def session_messages(conn, session_id: int, limit: int | None = None) -> list[tuple]:
-    """(message id, sent_at, sender_person_id, is_me, body, display_name) for a session, in order."""
-    q = """SELECT m.id, m.sent_at, m.sender_person_id, m.is_me, m.body, p.display_name, m.media_type
-           FROM sessions s JOIN messages m ON m.chat_id = s.chat_id
+# A session's messages: the chat's messages between its first and last, without service messages. Every reader of a
+# conversation's messages uses this, so they agree on what a conversation holds.
+SESSION_MESSAGES = """FROM sessions s JOIN messages m ON m.chat_id = s.chat_id
                 AND m.sent_at BETWEEN s.started_at AND s.ended_at
            LEFT JOIN persons p ON p.id = m.sender_person_id
-           WHERE s.id = %s AND coalesce(m.media_type, '') <> 'service'
-           ORDER BY m.sent_at, m.id"""
+           WHERE s.id = %s AND coalesce(m.media_type, '') <> 'service'"""
+
+
+def session_messages(conn, session_id: int, limit: int | None = None) -> list[tuple]:
+    """(message id, sent_at, sender_person_id, is_me, body, display_name) for a session, in order."""
+    q = ("SELECT m.id, m.sent_at, m.sender_person_id, m.is_me, m.body, p.display_name, m.media_type "
+         + SESSION_MESSAGES + " ORDER BY m.sent_at, m.id")
     rows = conn.execute(q, (session_id,)).fetchall()
     if limit and len(rows) > limit:
         # Keep the start and the end of very long sessions.

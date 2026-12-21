@@ -22,7 +22,13 @@ def test_the_backup_service_runs_the_postgres_image_with_the_secrets_and_a_folde
     b = services["backup"]
     assert b["image"] == services["postgres"]["image"] and b["build"] == {"context": "./postgres"}
     assert b["entrypoint"] == ["tealeaves-backup.sh"] and b["command"] == ["run"]
-    assert "${BACKUP_DIR:-./backups}:/backups" in b["volumes"] and "./secrets:/run/secrets/tealeaves:ro" in b["volumes"]
+    assert "${BACKUP_DIR:-./backups}:/backups" in b["volumes"]
+    # only its two secrets, read-only, never the whole folder with pseudonym.key and session.key; and not as root
+    mounts = [v for v in b["volumes"] if isinstance(v, dict)]
+    assert sorted(m["target"].rsplit("/", 1)[1] for m in mounts) == ["backup_age_recipient", "postgres_password"]
+    assert all(m["read_only"] and m["bind"]["create_host_path"] is False for m in mounts)
+    assert not any(isinstance(v, str) and "secrets" in v for v in b["volumes"])
+    assert b["user"] == "999:999" and b["group_add"] == ["10001"]
     assert b["environment"]["BACKUP_AT"] == "${BACKUP_AT:-02:30}" and b["environment"]["PGHOST"] == "postgres"
     assert b["depends_on"] == {"postgres": {"condition": "service_healthy"}}
     line = next(l for l in (APP / "docker-compose.yml").read_text().splitlines()
@@ -42,6 +48,14 @@ def test_the_image_has_age_and_the_backup_script():
     assert 'pg_dump -Fc --compress=zstd:3 | age -R "$RECIPIENT"' in text
     assert "KEEP_DAILY=${BACKUP_KEEP_DAILY:-7}" in text and "KEEP_WEEKLY=${BACKUP_KEEP_WEEKLY:-4}" in text
     assert "ln -f --" in text and "umask 077" in text
+    assert "flock -n 9" in text and "-name '.tealeaves-*.dump.age.part' -delete" in text   # one at a time, no leftovers
+    assert "Sunday" not in text
+
+
+def test_make_secrets_prepares_the_key_file_and_the_folder():
+    sh = (APP / "tools" / "make_secrets.sh").read_text()
+    assert "[ -e secrets/backup_age_recipient ] || : > secrets/backup_age_recipient" in sh
+    assert "chown 999:999 backups" in sh
 
 
 def test_the_drill_runs_in_ci_and_the_backups_folder_is_never_committed():

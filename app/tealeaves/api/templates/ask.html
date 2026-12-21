@@ -1,0 +1,42 @@
+{% extends "base.html" %}{% from "_notice.html" import notice %}{% block title %}Ask{% endblock %}
+{% macro state(r) -%}
+{%- if r.state == 'answered' %}Answered{% elif r.state == 'answering' %}Being answered{% elif r.state == 'waiting' %}Waiting for the model{% else %}Not answered{% endif -%}
+{%- endmacro %}
+{% block body %}
+{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+{% if deleted %}<p class="ok" role="status">{% if deleted.startswith('all-') %}Deleted every question ({{ deleted[4:] }}).{% elif deleted == '1' %}Deleted the question and its answer.{% else %}That question was already deleted.{% endif %}</p>{% endif %}
+<p class="lede">Ask about your chats in your own words. Your own model answers on this server from the conversation
+summaries, and names the conversations it used. Nothing is sent to Claude.</p>
+
+<h2 id="ask">Ask a question</h2>
+<form class="eventform askform" method="post" action="/ask">
+<label class="field span-all">Your question<textarea name="question" rows="2" maxlength="500" required
+{%- if not form.q %} placeholder="When did we last talk about moving?"{% endif %}>{{ form.q }}</textarea></label>
+<label class="field">Conversations with<select name="person">
+<option value="">Anyone</option>
+{% for pid, name in people %}<option value="{{ pid }}"{{ ' selected' if form.person == pid|string }}>{{ name }}</option>{% endfor %}
+</select></label>
+<label class="field">From<input type="date" name="date_from" value="{{ form.date_from }}"></label>
+<label class="field">To<input type="date" name="date_to" value="{{ form.date_to }}"></label>
+<button class="primary">Ask</button>
+</form>
+<p class="key" data-key="reach">{% if summarised %}{{ "{:,}".format(reachable) }} of {{ "{:,}".format(summarised) }} summarised conversation{{ 's' if summarised != 1 }} can be searched so far{% if reachable < summarised %}; the rest are searchable once the worker has indexed them{% endif %}.{% else %}No conversation has a summary yet, so there is nothing to answer from. Summaries are written for the people you track.{% endif %}
+Questions go ahead of the model's background work, so an answer comes once the job it is doing now ends. A person narrows the search to your chat with them and the group chats you share; dates narrow it to conversations that started between them.</p>
+
+<h2 id="questions">Your questions</h2>
+{% if rows %}
+<ul class="lifelog asked">
+{% for r in rows %}<li>
+<span class="mon">{{ r.asked.strftime('%-d %b %Y') }}</span>
+<span class="what"><a href="/ask/{{ r.id }}">{{ r.question }}</a>{% if r.person %} <span class="theirs">{{ r.person }}</span>{% endif %}</span>
+<span class="state {{ r.state }}">{{ state(r) }}</span>
+</li>{% endfor %}
+</ul>
+{% if total > rows|length %}<p class="key"><a href="/ask/all">See all {{ "{:,}".format(total) }} questions</a>, 50 to a page.</p>{% endif %}
+<form method="post" action="/ask/delete-all" class="inline-form" onsubmit="return confirm('Delete every question and its answer? This can\'t be undone.')">
+<button class="danger">Delete every question</button></form>
+<p class="key">Questions and answers stay on this server, with the conversations each answer read. Forgetting a person or deleting a chat deletes the answers that read their conversations.</p>
+{% else %}
+{{ notice("No questions yet.", "Ask one above. Each answer lists the conversations it came from, so you can open them and check.", 'calm') }}
+{% endif %}
+{% endblock %}

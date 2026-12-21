@@ -6,8 +6,9 @@
 #
 # A backup is `pg_dump -Fc` (zstd inside) piped through age to the public key in BACKUP_RECIPIENT_FILE, written to
 # BACKUP_DIR/daily. The private key never comes near the server: only the public key is here, so a backup can be made
-# but not read back on this machine. One backup a week is also kept in BACKUP_DIR/weekly, as a hard link to the
-# daily file, so it costs no extra writes. The newest BACKUP_KEEP_DAILY daily and BACKUP_KEEP_WEEKLY weekly files are
+# but not read back on this machine. One backup every seven days is also kept in BACKUP_DIR/weekly, as a hard link to
+# the daily file, so it costs no extra writes. Two backups never run at once (a lock in BACKUP_DIR), and a run that
+# was stopped halfway leaves a .part file that the next run deletes. The newest BACKUP_KEEP_DAILY daily and BACKUP_KEEP_WEEKLY weekly files are
 # kept and older ones deleted. Each backup is a row in the backups table (start, end, size, or why it failed) for the
 # Status page. docs/backups.md says how to make the key and how to restore.
 set -Eeuo pipefail
@@ -42,6 +43,9 @@ prune() {  # $1 folder, $2 how many to keep
 once() {
   umask 077
   mkdir -p "$BACKUP_DIR/daily" "$BACKUP_DIR/weekly"
+  exec 9>"$BACKUP_DIR/.lock"
+  flock -n 9 || { say "another backup is running, so this one doesn't"; return 1; }
+  find "$BACKUP_DIR/daily" -maxdepth 1 -name '.tealeaves-*.dump.age.part' -delete   # left by a run that was stopped
   local row name part status=0 bytes
   row=$(start_row)
   if [ ! -s "$RECIPIENT" ]; then
@@ -59,7 +63,7 @@ once() {
     return 1
   fi
   mv -- "$part" "$BACKUP_DIR/daily/$name"
-  # A weekly copy when the newest one is six days old or more (Sunday's, unless that night failed).
+  # A weekly copy when the newest one is six days old or more: one every seven days, counted from the first.
   if [ -z "$(find "$BACKUP_DIR/weekly" -maxdepth 1 -name 'tealeaves-*.dump.age' -mtime -6 -print -quit)" ]; then
     ln -f -- "$BACKUP_DIR/daily/$name" "$BACKUP_DIR/weekly/$name"
   fi

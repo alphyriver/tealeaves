@@ -1,0 +1,18 @@
+{% extends "base.html" %}{% from "_pager.html" import pager %}
+{% block title %}{{ 'In ' if conv.group else 'With ' }}{{ conv.who }}, {{ conv.started.strftime('%-d %b %Y') }}{% endblock %}
+{% block crumb %}<p class="crumb">{% if conv.person_id %}<a href="/people/{{ conv.person_id }}">{{ conv.who }}</a>{% else %}<a href="/chats">Chats</a>{% endif %}</p>{% endblock %}
+{% block body %}
+<p class="lede">{{ conv.summary or 'This conversation has no summary yet.' }}</p>
+<p class="key">{{ conv.messages }} message{{ 's' if conv.messages != 1 }}, starting {{ conv.started.strftime('%A %-d %b %Y at %H:%M') }}.{% if conv.summary %} The summary above was written by your own model.{% endif %}</p>
+<h2>Messages</h2>
+{% if conv.lines %}
+<ol class="transcript">
+{% for m in conv.lines %}<li class="{{ 'me' if m.me }}"><span class="at">{{ m.at.strftime('%H:%M') }}</span>
+<span class="who">{{ 'You' if m.me else (m.who or 'Unknown') }}</span>
+<span class="text">{% if m.text %}{{ m.text }}{% else %}<span class="muted">{{ m.media or 'media' }}</span>{% endif %}</span></li>{% endfor %}
+</ol>
+{{ pager(request.url.path, conv.page, conv.pages, conv.first, conv.last, conv.total) }}
+{% else %}
+<p class="key">No messages are left in this conversation.</p>
+{% endif %}
+{% endblock %}

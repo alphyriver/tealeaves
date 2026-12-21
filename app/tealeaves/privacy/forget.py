@@ -6,6 +6,7 @@ What goes:
 - their messages in group chats, with those messages' scores, reactions and embeddings, and the group
   conversations' summaries and embeddings (they read those messages); the group's conversations are
   rebuilt from what is left;
+- questions asked about them, and questions whose answers read a conversation they were in;
 - their findings, rollups, pseudonyms, annotations, graph edges, chat memberships, your ratings of them, and waiting jobs
   about them.
 
@@ -18,7 +19,7 @@ from __future__ import annotations
 
 import hashlib
 
-from .. import chats, db, jobs
+from .. import ask, chats, db, jobs
 
 PREFIX = "forgotten:"
 
@@ -43,6 +44,11 @@ def forget(conn, pid: int) -> dict:
 
     direct = [r[0] for r in conn.execute(
         "SELECT id FROM chats WHERE counterpart_person_id = %s AND deleted_at IS NULL", (pid,))]
+    # The conversations they were in, for the questions whose answers read them (#68), deleted below.
+    their_sessions = [r[0] for r in conn.execute(
+        """SELECT s.id FROM sessions s WHERE s.chat_id = ANY(%s) OR EXISTS (
+             SELECT 1 FROM messages m WHERE m.chat_id = s.chat_id AND m.sender_person_id = %s
+               AND m.sent_at BETWEEN s.started_at AND s.ended_at)""", (direct, pid))]
     deleted_messages = 0
     for chat_id in direct:
         deleted_messages += chats.delete(conn, chat_id, keep_out=True, delete_people=False,
@@ -94,5 +100,8 @@ def forget(conn, pid: int) -> dict:
         """UPDATE persons SET display_name = 'Forgotten person', nicknames = '{}', notes = NULL,
                   relationship_tag = NULL, tracked = false, excluded = true, forgotten_at = now()
            WHERE id = %s""", (pid,))
+    # Questions about them, and those whose answers read conversations they were in (#68). Last, so an answer that a
+    # running job saves meanwhile (it locks the summaries it read) is found too.
+    ask.forget_person(conn, pid, their_sessions)
     jobs.enqueue(conn, "rollups", {}, priority=30)
     return {"chats": len(direct), "messages": deleted_messages, "groups": len(groups)}

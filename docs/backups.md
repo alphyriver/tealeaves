@@ -8,13 +8,15 @@ At `BACKUP_AT` (02:30 by default, in `TZ`), `postgres/backup.sh`:
 
 1. runs `pg_dump -Fc` with zstd compression, from the same Postgres image as the server, so the versions match;
 2. encrypts the dump with [age](https://age-encryption.org) to the public key in `secrets/backup_age_recipient`, and writes it to `backups/daily/tealeaves-YYYY-MM-DD-HHMMSS.dump.age`;
-3. keeps one copy a week in `backups/weekly`, as a hard link to that night's file, so it costs no extra disk writes;
+3. keeps one copy every seven days in `backups/weekly`, as a hard link to that night's file, so it costs no extra disk writes;
 4. deletes all but the newest 7 daily and 4 weekly copies (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY`);
 5. records the backup's start, end and size, or why it failed, in the `backups` table.
 
 The Status page shows when the last backup finished and how large it was. It warns when the last try failed, or when the newest good backup is 2 days old or more. A backup still marked as running after 6 hours counts as failed.
 
 Only the public key is on the server. A backup can be written there but not read there, so someone with the server's disk can't open the backups either.
+
+The service runs as the image's `postgres` user (uid 999), not root, and reads only two secrets: `postgres_password` and `backup_age_recipient`. It can't read `pseudonym.key` or `session.key`. Two backups never run at once, and a backup stopped halfway leaves a `.part` file that the next one deletes.
 
 ## Setting it up
 
@@ -25,16 +27,17 @@ age-keygen -o tealeaves-backup-key.txt      # the private key: keep it safe, nev
 age-keygen -y tealeaves-backup-key.txt      # prints the public key, age1...
 ```
 
-On the server, put the public key where the service reads it, and start the service:
+On the server, put the public key where the service reads it, and start the service. `tools/make_secrets.sh` makes the empty key file and a `backups` folder that uid 999 can write; run it again on an install made before 0.8.0 (it keeps the files that are there):
 
 ```bash
+sudo bash tools/make_secrets.sh
 printf '%s\n' 'age1...' | sudo tee app/secrets/backup_age_recipient >/dev/null
 sudo chgrp 10001 app/secrets/backup_age_recipient && sudo chmod 640 app/secrets/backup_age_recipient
 docker compose up -d backup
 docker compose exec backup tealeaves-backup.sh once   # a first backup now, rather than tonight
 ```
 
-`BACKUP_DIR` puts the backups somewhere other than `app/backups`, such as a disk that the host's own backups cover.
+`BACKUP_DIR` puts the backups somewhere other than `app/backups`, such as a disk that the host's own backups cover. Make that folder writable by uid 999: `sudo chown 999:999 /path/to/backups`.
 
 The backups hold the database only. Back up `secrets/pseudonym.key` and `secrets/session.key` once, separately: without them the pseudonym table and the Telegram login can't be read. Keep them apart from the backup key.
 
@@ -67,9 +70,10 @@ On a new server, start the postgres service once, so the database and the `grafa
 `app/tools/check_backup.sh` runs a whole backup and restore on synthetic data, in throwaway containers. CI runs it on every pull request. It:
 
 1. starts the Postgres image, applies the migrations, and imports a synthetic export with embeddings;
-2. runs the backup service's `once` with a key it has just made, and checks the daily and weekly files and the `done` row;
+2. runs the backup service's `once` as uid 999 with only its two secrets and a key it has just made, and checks the daily and weekly files, that only uid 999 can read them, and the `done` row;
 3. decrypts the file, restores it into a new database, and checks the row counts and the vector index against the original;
 4. adds old copies and backs up again, and checks that only the newest 7 daily and 4 weekly are left;
-5. runs `once` without a key, and checks that the try is recorded as failed and no file is written.
+5. leaves a half-written `.part` file and backs up again, and checks that it is gone;
+6. runs `once` without a key, and checks that the try is recorded as failed and no file is written.
 
 Run it from `app/` with docker and the app installed: `bash tools/check_backup.sh`.

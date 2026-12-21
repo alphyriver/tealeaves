@@ -22,7 +22,12 @@ TOKENIZE_RETRY_SECONDS = 60  # after a failed /tokenize, estimate this long befo
 
 
 class LLMError(RuntimeError):
-    pass
+    """A model call that failed. status is the gateway's HTTP status when it answered with one, so a caller can say
+    what happened without quoting the gateway's reply (#64)."""
+
+    def __init__(self, *args, status: int | None = None):
+        super().__init__(*args)
+        self.status = status
 
 
 class ModelServerDown(LLMError):
@@ -43,6 +48,12 @@ CLAUDE_CONTEXT_TOKENS = 200_000
 _CJK = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U0002ffff]")
 
 
+def embed_alias(c: cfg.Config) -> str:
+    """The LiteLLM alias of the embedding model (analysis.models.embed): what the embeddings are stored under and
+    searched by, so every reader of the embeddings table asks for the same one."""
+    return c.get("analysis.models.embed") or "local-embed"
+
+
 def estimate_tokens(text: str) -> int:
     """A conservative token count without a tokenizer: one per Chinese, Japanese or Korean character, one per
     three other characters, and one per line for the chat format. Real tokenizers give fewer for both."""
@@ -60,7 +71,7 @@ class LLM:
                                  headers={"Authorization": f"Bearer {key}"})
         self.local_alias = c.get("analysis.models.local") or "local-reader"
         self.claude_alias = c.get("analysis.models.claude") or "claude-reader"
-        self.embed_alias = c.get("analysis.models.embed") or "local-embed"
+        self.embed_alias = embed_alias(c)
         self.run_id: int | None = None  # the analysis run the calls belong to; the worker sets it (#86)
         # sampling and server settings (#82); see llm in config.DEFAULTS
         self.temperature = _number(c.get("llm.temperature"), 0.2)
@@ -328,7 +339,7 @@ class LLM:
         if r.status_code != 200 and _unreachable(r.status_code, r.text):
             raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
         if r.status_code != 200:
-            raise LLMError(f"embeddings {r.status_code}: {r.text[:300]}")
+            raise LLMError(f"embeddings {r.status_code}: {r.text[:300]}", status=r.status_code)
         data = r.json()
         self._usage("local", self.embed_alias, "embed", data.get("usage"), None, time.monotonic() - t0)
         return [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]

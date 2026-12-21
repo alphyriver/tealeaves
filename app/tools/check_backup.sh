@@ -31,8 +31,9 @@ docker run -d --name "$RUN-db" --network "$RUN" --network-alias postgres -p "127
   -v "$WORK/secrets:/run/secrets/tealeaves:ro" "$PG_IMAGE" >/dev/null
 for _ in $(seq 1 120); do docker exec "$RUN-db" pg_isready -h 127.0.0.1 -U tealeaves -d tealeaves -q 2>/dev/null && break; sleep 1; done
 psql_db() { docker exec "$RUN-db" psql -U tealeaves -d "$1" -XAtc "$2"; }
-# The backups are written by root with umask 077, as the service writes them, so look at them from a container too.
+# The service writes as the image's postgres user (uid 999) with umask 077, so look at the backups from a container.
 in_backups() { docker run --rm -v "$WORK/backups:/backups" --entrypoint sh "$PG_IMAGE" -c "$1"; }
+in_backups "chown 999:999 /backups"   # as tools/make_secrets.sh leaves the folder
 
 echo "== Synthetic data"
 python3 -m tealeaves migrate
@@ -54,10 +55,11 @@ counts() {  # $1: database
 BEFORE=$(counts tealeaves); echo "$BEFORE"
 
 backup() {  # runs the backup service's `once`, as the compose file does
-  docker run --rm --network "$RUN" -e PGHOST=postgres -e TZ=Asia/Singapore \
+  docker run --rm --network "$RUN" --user 999:999 --group-add 10001 -e PGHOST=postgres -e TZ=Asia/Singapore \
     -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
-    -v "$WORK/secrets:/run/secrets/tealeaves:ro" -v "$WORK/backups:/backups" --entrypoint tealeaves-backup.sh \
-    "$PG_IMAGE" once
+    -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" \
+    -v "$WORK/secrets/backup_age_recipient:/run/secrets/tealeaves/backup_age_recipient:ro" \
+    -v "$WORK/backups:/backups" --entrypoint tealeaves-backup.sh "$PG_IMAGE" once
 }
 
 echo "== A backup with a key"
@@ -68,8 +70,8 @@ FILE=$(psql_db tealeaves "SELECT file FROM backups WHERE status = 'done' ORDER B
 [ -n "$FILE" ] || { echo "no backup recorded as done"; exit 1; }
 in_backups "[ -s /backups/daily/$FILE ] && [ -s /backups/weekly/$FILE ]" || { echo "the daily or weekly file is missing"; exit 1; }
 [ "$(psql_db tealeaves "SELECT bytes FROM backups WHERE file = '$FILE'")" = "$(in_backups "stat -c %s /backups/daily/$FILE")" ]
-[ "$(in_backups "stat -c %a /backups/daily /backups/daily/$FILE" | tr '\n' ' ')" = "700 600 " ] \
-  || { echo "the backups can be read by others"; exit 1; }
+[ "$(in_backups "stat -c '%a %u' /backups/daily /backups/daily/$FILE" | tr '\n' ' ')" = "700 999 600 999 " ] \
+  || { echo "the backups can be read by others, or aren't the postgres user's"; exit 1; }
 HEAD=$(in_backups "head -c 2000 /backups/daily/$FILE" | tr -d '\0')
 ! grep -aq "PGDMP" <<<"$HEAD" || { echo "the backup isn't encrypted"; exit 1; }
 
@@ -93,13 +95,18 @@ backup
 [ "$(in_backups "find /backups/weekly -type f | wc -l")" = 4 ] || { echo "weekly copies weren't pruned to 4"; exit 1; }
 in_backups "[ ! -e /backups/daily/tealeaves-2026-01-02-0230.dump.age ]" || { echo "an old daily copy was kept"; exit 1; }
 
+echo "== A run stopped halfway leaves nothing behind"
+in_backups "su postgres -s /bin/sh -c 'umask 077; echo partial > /backups/daily/.tealeaves-2026-01-09-023000.dump.age.part'"
+backup
+in_backups "[ -z \"\$(find /backups/daily -name '*.part')\" ]" || { echo "a leftover .part file was kept"; exit 1; }
+
 echo "== A night without a key"
-rm "$WORK/secrets/backup_age_recipient"
+: > "$WORK/secrets/backup_age_recipient"   # empty, as tools/make_secrets.sh leaves it
 FILES=$(in_backups "find /backups -type f | wc -l")
 ! backup 2>/dev/null || { echo "a backup without a key reported success"; exit 1; }
 [ "$(psql_db tealeaves "SELECT status FROM backups ORDER BY id DESC LIMIT 1")" = failed ]
 [ "$(in_backups "find /backups -type f | wc -l")" = "$FILES" ] || { echo "a file was written without a key"; exit 1; }
 
-echo "Backup check passed: the backup is encrypted, kept daily and weekly, recorded with its size, restores to the"
-echo "same data with a working vector index, old copies are pruned to 7 daily and 4 weekly, and a night without a key"
-echo "is recorded as failed with no file written."
+echo "Backup check passed: the backup is encrypted and only the postgres user's, kept daily and weekly, recorded with"
+echo "its size, restores to the same data with a working vector index, old copies are pruned to 7 daily and 4 weekly,"
+echo "a run stopped halfway leaves nothing behind, and a night without a key is recorded as failed with no file."

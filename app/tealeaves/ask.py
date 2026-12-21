@@ -1,0 +1,178 @@
+"""Questions about your chats (#68): what you asked, with its filters, and where its answer stands.
+
+Asking queues an `ask` job on the GPU queue, ahead of the background model jobs (PRIORITY); the job (analysis.llm_jobs.job_ask)
+finds the conversation summaries closest to the question and has your own model answer from them. The answer is a
+finding of kind 'answer'. Nothing here is sent out: the job runs on the local route only.
+"""
+from __future__ import annotations
+
+from datetime import date
+
+from . import jobs
+from .analysis.sessions import SESSION_MESSAGES
+
+MAX_QUESTION = 500     # characters in a question
+FIRST_ROWS = 8         # questions listed under the form before "See all"
+PAGE = 50              # questions to a page in the full list
+PRIORITY = 25          # ahead of summaries (40), topics (60) and the other background model jobs: someone is waiting
+
+
+class QuestionError(ValueError):
+    """A question that can't be asked as written; the message says what to change."""
+
+
+def _day(value: str | date | None, what: str) -> date | None:
+    if value in (None, ""):
+        return None
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(value)
+    except ValueError:
+        raise QuestionError(f"The {what} date isn't a date. Pick it again.") from None
+
+
+def ask(conn, question: str, person_id: str | int | None = None, date_from: str | date | None = None,
+        date_to: str | date | None = None) -> int:
+    """Store a question and queue its job. Returns the question's id. Raises QuestionError for a question that is
+    empty or too long, a person who can't be asked about, or dates out of order."""
+    text = " ".join((question or "").split())
+    if not text:
+        raise QuestionError("Type a question first.")
+    if len(text) > MAX_QUESTION:
+        raise QuestionError(f"Keep the question under {MAX_QUESTION} characters; it is {len(text):,}.")
+    pid = None
+    if person_id not in (None, ""):
+        try:
+            pid = int(person_id)
+        except (TypeError, ValueError):
+            raise QuestionError("Pick the person again.") from None
+        row = conn.execute("SELECT excluded OR forgotten_at IS NOT NULL FROM persons WHERE id = %s", (pid,)).fetchone()
+        if row is None or row[0]:
+            raise QuestionError("That person is excluded or forgotten, so their conversations can't be asked about.")
+    start, end = _day(date_from, "from"), _day(date_to, "to")
+    if start and end and start > end:
+        raise QuestionError("The from date is after the to date. Swap them, or leave one empty.")
+    qid = conn.execute(
+        """INSERT INTO questions (question, person_id, date_from, date_to) VALUES (%s, %s, %s, %s) RETURNING id""",
+        (text, pid, start, end)).fetchone()[0]
+    job_id = jobs.enqueue(conn, "ask", {"question_id": qid}, priority=PRIORITY)
+    conn.execute("UPDATE questions SET job_id = %s WHERE id = %s", (job_id, qid))
+    return qid
+
+
+_SELECT = """SELECT q.id, q.question, q.person_id, p.display_name, q.date_from, q.date_to, q.asked_at,
+                    j.status, j.last_error, j.attempts, f.payload, f.model, f.prompt_version, f.run_id, f.created_at,
+                    f.input_ref, q.read_session_ids, q.job_id
+             FROM questions q LEFT JOIN persons p ON p.id = q.person_id
+             LEFT JOIN jobs j ON j.id = q.job_id LEFT JOIN findings f ON f.id = q.finding_id"""
+
+
+def _row(r) -> dict:
+    (qid, text, pid, name, start, end, asked, job_status, error, attempts, payload, model, version, run_id,
+     answered, ref, read, job_id) = r
+    if payload is not None:
+        state = "answered"
+    elif job_status in ("pending", "running"):
+        state = "waiting" if job_status == "pending" else "answering"
+    else:
+        state = "failed"  # the job failed, or is gone without an answer
+    return {"id": qid, "question": text, "person_id": pid, "person": name, "date_from": start, "date_to": end,
+            "asked": asked, "state": state, "error": error if state == "failed" else None, "attempts": attempts,
+            "answer": (payload or {}).get("answer"), "cited": (payload or {}).get("cited", []),
+            "model": model, "prompt_version": version, "run_id": run_id, "answered": answered,
+            "fit": (ref or {}).get("fit", {}), "read": list(read or []), "job_id": job_id}
+
+
+def get(conn, qid: int) -> dict | None:
+    row = conn.execute(_SELECT + " WHERE q.id = %s", (qid,)).fetchone()
+    return _row(row) if row else None
+
+
+def recent(conn, limit: int = FIRST_ROWS, offset: int = 0) -> list[dict]:
+    return [_row(r) for r in conn.execute(_SELECT + " ORDER BY q.asked_at DESC, q.id DESC LIMIT %s OFFSET %s",
+                                          (limit, offset))]
+
+
+def count(conn) -> int:
+    return conn.execute("SELECT count(*) FROM questions").fetchone()[0]
+
+
+def jobs_ahead(conn, job_id: int | None) -> int:
+    """Jobs on the GPU queue that run before this one: running ones, and pending ones ahead of it in the queue."""
+    if job_id is None:
+        return 0
+    return conn.execute(
+        """SELECT count(*) FROM jobs o, jobs j WHERE j.id = %s AND o.queue = 'gpu' AND o.id <> j.id
+             AND (o.status = 'running' OR (o.status = 'pending' AND (o.priority, o.id) < (j.priority, j.id)))""",
+        (job_id,)).fetchone()[0]
+
+
+def delete(conn, qid: int) -> bool:
+    """Delete a question with its answer and, if it hasn't run yet, its job. Returns whether it existed."""
+    return bool(_delete(conn, "WHERE id = %s", (qid,)))
+
+
+def delete_all(conn) -> int:
+    return _delete(conn, "", ())
+
+
+def forget_sessions(conn, session_ids: list[int]) -> int:
+    """Delete the questions whose answers read any of these conversations, for a forgotten person or a deleted
+    chat: an answer can repeat what those conversations said. Returns how many went."""
+    if not session_ids:
+        return 0
+    return _delete(conn, "WHERE read_session_ids && %s::bigint[]", (list(session_ids),))
+
+
+def forget_person(conn, pid: int, session_ids: list[int]) -> int:
+    """Delete the questions about a forgotten person, and those whose answers read their conversations."""
+    return _delete(conn, "WHERE person_id = %s OR read_session_ids && %s::bigint[]", (pid, list(session_ids)))
+
+
+def _delete(conn, where: str, params: tuple) -> int:
+    rows = conn.execute(f"DELETE FROM questions {where} RETURNING finding_id, job_id", params).fetchall()
+    findings = [f for f, _j in rows if f is not None]
+    waiting = [j for _f, j in rows if j is not None]
+    if findings:
+        conn.execute("DELETE FROM findings WHERE id = ANY(%s) AND kind = 'answer'", (findings,))
+    if waiting:
+        conn.execute("DELETE FROM jobs WHERE id = ANY(%s) AND status = 'pending'", (waiting,))
+    return len(rows)
+
+
+# ---------------------------------------------------------------- the conversations an answer cites
+
+def conversations(conn, session_ids: list[int]) -> dict[int, dict]:
+    """What a page shows of each conversation: when it started, who it was with, its message count and current
+    summary. Conversations rebuilt or deleted since are missing from the result."""
+    if not session_ids:
+        return {}
+    rows = conn.execute(
+        """SELECT s.id, s.started_at, s.message_count, coalesce(p.display_name, ch.title, 'a chat'), ch.kind,
+                  ch.counterpart_person_id, f.payload
+           FROM sessions s JOIN chats ch ON ch.id = s.chat_id AND ch.deleted_at IS NULL
+           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+           WHERE s.id = ANY(%s)""", (list(session_ids),)).fetchall()
+    return {sid: {"id": sid, "started": started, "messages": n, "who": who, "group": kind != "direct",
+                  "person_id": pid, "summary": (payload or {}).get("summary")}
+            for sid, started, n, who, kind, pid, payload in rows}
+
+
+def conversation(conn, session_id: int, page: int, per_page: int = PAGE) -> dict | None:
+    """One conversation with a page of its messages, oldest first; None if it no longer exists."""
+    info = conversations(conn, [session_id]).get(session_id)
+    if info is None:
+        return None
+    base = SESSION_MESSAGES
+    total = conn.execute("SELECT count(*) " + base, (session_id,)).fetchone()[0]
+    pages = max(1, -(-total // per_page))
+    page = min(max(page, 1), pages)
+    rows = conn.execute(
+        "SELECT m.sent_at, m.is_me, p.display_name, m.body, m.media_type " + base +
+        " ORDER BY m.sent_at, m.id LIMIT %s OFFSET %s", (session_id, per_page, (page - 1) * per_page)).fetchall()
+    return {**info, "total": total, "page": page, "pages": pages, "first": (page - 1) * per_page + 1 if total else 0,
+            "last": min(page * per_page, total),
+            "lines": [{"at": at, "me": me, "who": name, "text": body, "media": media}
+                      for at, me, name, body, media in rows]}

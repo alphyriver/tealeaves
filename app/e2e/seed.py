@@ -265,6 +265,37 @@ def seed(today: date | None = None) -> dict:
                 "self_disclosure_them": them_share, "disagreement": disagree},
                 "claude-opus-5-5", "check_labels.v1", None)
 
+        # Questions about the chats (#68): one answered from Mei Ling Tan's summaries, citing two of the four it read,
+        # and one still waiting for the model.
+        # Every summary is indexed for search, as the worker's embedding job leaves them (made-up vectors).
+        for i, (sid,) in enumerate(conn.execute("SELECT session_id FROM findings WHERE kind = 'summary'").fetchall()):
+            vector = [0.0] * 1024
+            vector[i % 1024] = 1.0
+            conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'local-embed', %s)",
+                         (sid, json.dumps(vector)))
+        mei, mei_chat = people["Mei Ling Tan"]
+        read = [r[0] for r in conn.execute(
+            """SELECT f.session_id FROM findings f JOIN sessions s ON s.id = f.session_id
+               WHERE f.kind = 'summary' AND f.person_id = %s ORDER BY s.started_at DESC LIMIT 4""", (mei,))]
+        run = llm_run("ask", {"question_id": 1})
+        answer = conn.execute(
+            """INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, input_ref, payload, run_id)
+               VALUES ('answer', 'ask|question:1|once|local-reader|ask.v1', %s, 'local', 'local-reader', 'ask.v1',
+                       %s::jsonb, %s::jsonb, %s) RETURNING id""",
+            (mei, json.dumps({"question_id": 1, "session_ids": read, "fit": {"closest": 4, "read": 4}}),
+             json.dumps({"answer": "You last talked about the weekend plans in your two most recent conversations: "
+                                   "a walk on Saturday morning, then lunch nearby.", "cited": read[:2]}), run)).fetchone()[0]
+        end_run(run)
+        conn.execute(
+            """INSERT INTO questions (question, person_id, finding_id, read_session_ids, asked_at)
+               VALUES ('When did we last make weekend plans?', %s, %s, %s, now() - interval '3 minutes')""",
+            (mei, answer, read))
+        waiting = conn.execute(
+            """INSERT INTO jobs (queue, type, scope, dedupe_key, priority) VALUES ('gpu', 'ask', '{"question_id": 2}',
+               'ask|{"question_id": 2}', 25) RETURNING id""").fetchone()[0]
+        conn.execute("INSERT INTO questions (question, job_id) VALUES ('Who recommended a recipe this year?', %s)",
+                     (waiting,))
+
         # Last night's backup (#4), as the backup service records it.
         conn.execute("""INSERT INTO backups (status, started_at, finished_at, file, bytes)
                         VALUES ('done', now() - interval '6 hours 4 minutes', now() - interval '6 hours',
@@ -276,6 +307,7 @@ def seed(today: date | None = None) -> dict:
         return {"people": {n: p for n, (p, _) in people.items()},
                 "chat": people["Mei Ling Tan"][1],
                 "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
+                "conversation": read[0],
                 "checks": {"sentiment": sent, "sessions": sess, "events": events, "model": model, "short": short,
                            "claude": claude}}
 

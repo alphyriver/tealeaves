@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% from "_pager.html" import pager %}{% block title %}All questions{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/ask">Ask</a></p>{% endblock %}
+{% block body %}
+<p class="lede">Every question you have asked, newest first.</p>
+{% if rows %}
+<table class="register privacy-table">
+<tr><th>Asked</th><th class="wide">Question</th><th>About</th><th>Answer</th></tr>
+{% for r in rows %}<tr><td>{{ r.asked.strftime('%-d %b %Y %H:%M') }}</td><td class="wide"><a href="/ask/{{ r.id }}">{{ r.question }}</a></td>
+<td>{{ r.person or 'Anyone' }}</td>
+<td>{% if r.state == 'answered' %}Answered{% elif r.state == 'answering' %}Being answered{% elif r.state == 'waiting' %}Waiting{% else %}Not answered{% endif %}</td></tr>{% endfor %}
+</table>
+{{ pager('/ask/all', page, pages, first, last, total) }}
+{% else %}
+<p class="key">No questions yet. <a href="/ask">Ask a question</a></p>
+{% endif %}
+{% endblock %}

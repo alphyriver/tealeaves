@@ -57,7 +57,8 @@ services:
     build: { context: ./postgres }
     image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.7.0}  # x-release-please-version
     restart: unless-stopped
-    group_add: ["10001"]
+    user: "999:999"         # the image's postgres user, not root; ${BACKUP_DIR} must be writable by it
+    group_add: ["10001"]    # to read the two secrets below
     entrypoint: ["tealeaves-backup.sh"]
     command: ["run"]
     environment:
@@ -67,7 +68,11 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password
     volumes:
       - ${BACKUP_DIR:-./backups}:/backups
-      - ./secrets:/run/secrets/tealeaves:ro
+      # Only the two secrets it needs, never pseudonym.key or session.key, which are kept apart from the backups.
+      - { type: bind, source: ./secrets/postgres_password, target: /run/secrets/tealeaves/postgres_password,
+          read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: ./secrets/backup_age_recipient, target: /run/secrets/tealeaves/backup_age_recipient,
+          read_only: true, bind: { create_host_path: false } }
     depends_on:
       postgres: { condition: service_healthy }
 
