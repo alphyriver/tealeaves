@@ -84,10 +84,11 @@ APP_RE = _phrases(APP_WORDS)
 
 
 def refused_find(surface: str) -> bool:
-    """A Presidio or sweep find that is never saved or matched: too short (except Chinese), a stopword or a run of
-    them, a surname or everyday word, a town or country on the allow-list, or the app's own wording (#51)."""
+    """A Presidio or sweep find that is never saved or matched: a single letter (two-letter names such as "Jo" still
+    count), a stopword or a run of them, a surname or everyday word, a town or country on the allow-list, or the
+    app's own wording (#51)."""
     s = " ".join(surface.split()).lower()
-    if not s or (len(s) < 3 and not _CJK.search(s)):
+    if len(s) < 2 and not _CJK.search(s):
         return True
     return (s in COMMON_WORDS or s in SG_TOWNS or s in COUNTRIES or s in APP_WORDS
             or all(w in STOPWORDS for w in s.split()))
@@ -344,17 +345,18 @@ class Anonymiser:
         """(start, end, kind, replacement, source) for every detection, overlaps not yet resolved."""
         spans = []
         protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
-        # Nothing is found wholly inside a town or country name ("ris" in "pasir ris"), and no saved or new find inside
-        # the app's own wording; a find that reaches beyond one ("456 Pasir Ris Drive 3") still counts (#51).
-        places = [(m.start(), m.end()) for m in PLACE_RE.finditer(text)]
-        app = [(m.start(), m.end()) for m in APP_RE.finditer(text)]
+        # No saved, Presidio or sweep find counts wholly inside a town or country name (the last word of a two-word
+        # town) or the app's own wording; one that reaches beyond it (a park named after the town) still counts (#51).
+        # Contacts' names, usernames and nicknames are matched everywhere, inside a town name too: over-matching is the
+        # safe side.
+        guarded = [(m.start(), m.end()) for r in (PLACE_RE, APP_RE) for m in r.finditer(text)]
 
         def free(s, e):
-            return not any(s < pe and e > ps for ps, pe in protected) and not _inside(s, e, places)
+            return not any(s < pe and e > ps for ps, pe in protected)
 
         for pat, tok, src in self._known_names():
             for m in pat.finditer(text):
-                if free(m.start(), m.end()) and not (src == "saved" and _inside(m.start(), m.end(), app)):
+                if free(m.start(), m.end()) and not (src == "saved" and _inside(m.start(), m.end(), guarded)):
                     spans.append((m.start(), m.end(), "person", tok, src))
         for kind, pat in PATTERNS:
             if kind == "DATE" and self.c.get("anonymiser.dates") != "relative":
@@ -378,7 +380,7 @@ class Anonymiser:
                 if not free(s, e) or r.score < 0.5:
                     continue
                 named = r.entity_type in ("PERSON", "LOCATION", "ORGANIZATION")
-                if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface) or _inside(s, e, app)):
+                if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface) or _inside(s, e, guarded)):
                     continue  # checked before token_for, so a refused find is never saved
                 if r.entity_type == "PERSON":
                     spans.append((s, e, "person", self.token_for("person", surface, "presidio"), "presidio"))

@@ -466,37 +466,40 @@ def test_saved_finds_refused_now_no_longer_replace_words(conn, keyring):
 
 
 def test_part_of_a_town_name_is_never_a_person(conn, keyring, monkeypatch):
-    _anon(conn, keyring).token_for("person", "ris", "llm_sweep")  # a saved find that is also part of "Pasir Ris"
-    engine = FakeEngine([("ris", "PERSON", 0.8), ("Darren", "PERSON", 0.9), ("Pasir Ris Park", "LOCATION", 0.8)])
+    _anon(conn, keyring).token_for("person", "payoh", "llm_sweep")  # a saved find that is also part of a town name
+    engine = FakeEngine([("payoh", "PERSON", 0.8), ("Darren", "PERSON", 0.9), ("Toa Payoh Park", "LOCATION", 0.8)])
     _with_engine(monkeypatch, engine)
     a = _anon(conn, keyring, presidio=True)
-    out, _ = a.clean_text("the flat at pasir ris seems quite expensive Darren", False)
-    assert out == "the flat at pasir ris seems quite expensive Person_002"
+    out, _ = a.clean_text("Darren said the toa payoh market opens late", False)
+    assert out == "Person_002 said the toa payoh market opens late"
     # spacing and case don't matter, a find that reaches beyond the town still counts, and the word alone matches
-    assert a.clean_text("Pasir  Ris is far, ris said", False)[0] == "Pasir  Ris is far, Person_001 said"
-    assert a.clean_text("456 Pasir Ris Drive 3", False)[0] == "[ADDRESS]"
-    assert a.clean_text("see you at Pasir Ris Park", False)[0] == "see you at Place_001"
+    assert a.clean_text("Toa  Payoh is far, payoh said", False)[0] == "Toa  Payoh is far, Person_001 said"
+    assert a.clean_text("456 Toa Payoh Drive 3", False)[0] == "[ADDRESS]"
+    assert a.clean_text("see you at Toa Payoh Park", False)[0] == "see you at Place_001"
     assert {r[0] for r in conn.execute("SELECT token FROM pseudonyms")} == {"Person_001", "Person_002", "Place_001"}
 
 
-def test_a_contact_named_like_a_town_part_or_app_word_is_still_caught_elsewhere(conn, keyring):
+def test_a_contact_named_like_a_town_part_town_or_app_word_is_caught_everywhere(conn, keyring):
+    """Contacts' names never go out in the clear, even inside a town name: over-matching is the safe side."""
     _person(conn, "Ah Boy", me=True)
-    tok = an.Anonymiser(conn, _cfg(), keyring=keyring).person_token(_person(conn, "Claude Seah", nicknames=["Ris"]))
-    out, _ = _anon(conn, keyring).clean_text("claude and ris went to pasir ris", False)
-    assert out == f"{tok} and {tok} went to pasir ris"
+    a = an.Anonymiser(conn, _cfg(), keyring=keyring)
+    tok = a.person_token(_person(conn, "Claude Seah", nicknames=["Payoh"]))
+    lay = a.person_token(_person(conn, "Wei Jie Ong", nicknames=["Boon Lay"]))
+    out, _ = _anon(conn, keyring).clean_text("claude and payoh went to toa payoh, then boon lay came", False)
+    assert out == f"{tok} and {tok} went to toa {tok}, then {lay} came"
 
 
 def test_the_sweep_saves_no_stopword_and_nothing_seen_only_inside_a_town(conn, keyring):
-    model = SweepModel([{"text": "for", "kind": "person"}, {"text": "ris", "kind": "person"},
+    model = SweepModel([{"text": "for", "kind": "person"}, {"text": "payoh", "kind": "person"},
                         {"text": "Uncle Lim", "kind": "person"}])
-    out, _ = _anon(conn, keyring, llm=model).clean_text("waiting for Uncle Lim at pasir ris", True)
-    assert out == "waiting for Person_001 at pasir ris"
+    out, _ = _anon(conn, keyring, llm=model).clean_text("waiting for Uncle Lim at toa payoh", True)
+    assert out == "waiting for Person_001 at toa payoh"
     assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 1
 
 
 @pytest.mark.parametrize("surface, refused", [
-    ("for", True), ("For the", True), ("ok", True), ("Al", True), ("李伟", False), ("Claude", True),
-    ("pasir ris", True), ("Pasir  Ris", True), ("Tan", True), ("Darren", False), ("ris", False), ("", True),
+    ("for", True), ("For the", True), ("ok", True), ("Al", False), ("J", True), ("李", False), ("Claude", True),
+    ("toa payoh", True), ("Toa  Payoh", True), ("Tan", True), ("Darren", False), ("payoh", False), ("", True),
 ])
 def test_which_finds_are_refused(surface, refused):
     assert an.refused_find(surface) is refused
