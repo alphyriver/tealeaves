@@ -4,6 +4,8 @@
 |---|---|---|---|---|
 | status | `/` | desktop | status-desktop.png |  |
 | status | `/` | phone | status-phone.png |  |
+| status-backup-failed | `/` | desktop | status-backup-failed-desktop.png |  |
+| status-backup-failed | `/` | phone | status-backup-failed-phone.png |  |
 | people | `/people` | desktop | people-desktop.png |  |
 | people | `/people` | phone | people-phone.png |  |
 | person | `/people/2` | desktop | person-desktop.png |  |
@@ -18,6 +20,16 @@
 | person-merge | `/people/2/merge` | phone | person-merge-phone.png |  |
 | events | `/events` | desktop | events-desktop.png |  |
 | events | `/events` | phone | events-phone.png |  |
+| ask | `/ask` | desktop | ask-desktop.png |  |
+| ask | `/ask` | phone | ask-phone.png |  |
+| ask-answered | `/ask/1` | desktop | ask-answered-desktop.png |  |
+| ask-answered | `/ask/1` | phone | ask-answered-phone.png |  |
+| ask-waiting | `/ask/2` | desktop | ask-waiting-desktop.png |  |
+| ask-waiting | `/ask/2` | phone | ask-waiting-phone.png |  |
+| ask-all | `/ask/all` | desktop | ask-all-desktop.png |  |
+| ask-all | `/ask/all` | phone | ask-all-phone.png |  |
+| conversation | `/conversations/127` | desktop | conversation-desktop.png |  |
+| conversation | `/conversations/127` | phone | conversation-phone.png |  |
 | mood | `/mood` | desktop | mood-desktop.png |  |
 | mood | `/mood` | phone | mood-phone.png |  |
 | chats | `/chats` | desktop | chats-desktop.png |  |
