@@ -1,0 +1,112 @@
+#!/usr/bin/env bash
+# The backup and restore drill (#4, docs/backups.md) on synthetic data, for CI and for trying before relying on the
+# backups. Starts the tealeaves Postgres image with a synthetic export and embeddings, runs the backup service's
+# `once` with a key made here, decrypts the backup, restores it into a new database on the same server and checks
+# the row counts and the vector index; checks that old copies are pruned; then checks that a night without a key is recorded as failed and writes no
+# file. Needs docker and the app installed (pip install ".[test]"). Run from the app folder. PG_IMAGE skips the build.
+set -euo pipefail
+cd "$(dirname "$0")/.."
+
+RUN=tlbackup$$
+WORK=$(mktemp -d)
+PORT=${PORT:-55433}
+cleanup() {
+  docker rm -f "$RUN-db" >/dev/null 2>&1 || true
+  docker network rm "$RUN" >/dev/null 2>&1 || true
+  docker run --rm -v "$WORK:/work" --entrypoint rm "$PG_IMAGE" -rf /work/backups /work/key.txt >/dev/null 2>&1 || true
+  rm -rf "$WORK"
+}
+trap cleanup EXIT
+
+if [ -z "${PG_IMAGE:-}" ]; then PG_IMAGE=tealeaves-postgres:check; docker build -q -t "$PG_IMAGE" postgres >/dev/null; fi
+mkdir -p "$WORK/secrets" "$WORK/backups"
+python3 -c "import secrets; print(secrets.token_urlsafe(24), end='')" > "$WORK/secrets/postgres_password"
+chmod 644 "$WORK/secrets/postgres_password"
+PW=$(cat "$WORK/secrets/postgres_password")
+export DATABASE_URL="postgresql://tealeaves:$PW@127.0.0.1:$PORT/tealeaves"
+
+docker network create "$RUN" >/dev/null
+docker run -d --name "$RUN-db" --network "$RUN" --network-alias postgres -p "127.0.0.1:$PORT:5432" \
+  -e POSTGRES_DB=tealeaves -e POSTGRES_USER=tealeaves -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
+  -v "$WORK/secrets:/run/secrets/tealeaves:ro" "$PG_IMAGE" >/dev/null
+for _ in $(seq 1 120); do docker exec "$RUN-db" pg_isready -h 127.0.0.1 -U tealeaves -d tealeaves -q 2>/dev/null && break; sleep 1; done
+psql_db() { docker exec "$RUN-db" psql -U tealeaves -d "$1" -XAtc "$2"; }
+# The service writes as the image's postgres user (uid 999) with umask 077, so look at the backups from a container.
+in_backups() { docker run --rm -v "$WORK/backups:/backups" --entrypoint sh "$PG_IMAGE" -c "$1"; }
+in_backups "chown 999:999 /backups"   # as tools/make_secrets.sh leaves the folder
+
+echo "== Synthetic data"
+python3 -m tealeaves migrate
+python3 -m tealeaves synth --out "$WORK/synthetic.json" >/dev/null
+python3 -m tealeaves import-file "$WORK/synthetic.json" >/dev/null
+python3 - <<'PY'
+import random
+from tealeaves import db
+with db.connect() as c:
+    for (i,) in c.execute("SELECT id FROM messages ORDER BY id LIMIT 200").fetchall():
+        vec = "[" + ",".join(f"{random.random():.4f}" for _ in range(1024)) + "]"
+        c.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('message', %s, 'check', %s)", (i, vec))
+    c.commit()
+PY
+counts() {  # $1: database
+  psql_db "$1" "SELECT (SELECT count(*) FROM persons), (SELECT count(*) FROM chats), (SELECT count(*) FROM messages),
+                       (SELECT count(*) FROM embeddings), (SELECT count(*) FROM schema_migrations)"
+}
+BEFORE=$(counts tealeaves); echo "$BEFORE"
+
+backup() {  # runs the backup service's `once`, as the compose file does
+  docker run --rm --network "$RUN" --user 999:999 --group-add 10001 -e PGHOST=postgres -e TZ=Asia/Singapore \
+    -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
+    -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" \
+    -v "$WORK/secrets/backup_age_recipient:/run/secrets/tealeaves/backup_age_recipient:ro" \
+    -v "$WORK/backups:/backups" --entrypoint tealeaves-backup.sh "$PG_IMAGE" once
+}
+
+echo "== A backup with a key"
+docker run --rm -v "$WORK:/work" --entrypoint age-keygen "$PG_IMAGE" -o /work/key.txt 2>/dev/null
+docker run --rm -v "$WORK:/work" --entrypoint age-keygen "$PG_IMAGE" -y /work/key.txt > "$WORK/secrets/backup_age_recipient"
+backup
+FILE=$(psql_db tealeaves "SELECT file FROM backups WHERE status = 'done' ORDER BY id DESC LIMIT 1")
+[ -n "$FILE" ] || { echo "no backup recorded as done"; exit 1; }
+in_backups "[ -s /backups/daily/$FILE ] && [ -s /backups/weekly/$FILE ]" || { echo "the daily or weekly file is missing"; exit 1; }
+[ "$(psql_db tealeaves "SELECT bytes FROM backups WHERE file = '$FILE'")" = "$(in_backups "stat -c %s /backups/daily/$FILE")" ]
+[ "$(in_backups "stat -c '%a %u' /backups/daily /backups/daily/$FILE" | tr '\n' ' ')" = "700 999 600 999 " ] \
+  || { echo "the backups can be read by others, or aren't the postgres user's"; exit 1; }
+HEAD=$(in_backups "head -c 2000 /backups/daily/$FILE" | tr -d '\0')
+! grep -aq "PGDMP" <<<"$HEAD" || { echo "the backup isn't encrypted"; exit 1; }
+
+echo "== Restore into a new database"
+docker exec "$RUN-db" createdb -U tealeaves tealeaves_restore
+docker run --rm -v "$WORK:/work" --entrypoint age "$PG_IMAGE" -d -i /work/key.txt "/work/backups/daily/$FILE" \
+  | docker exec -i "$RUN-db" pg_restore -U tealeaves -d tealeaves_restore --exit-on-error
+AFTER=$(counts tealeaves_restore); echo "$AFTER"
+[ "$BEFORE" = "$AFTER" ] || { echo "the restored data differs"; exit 1; }
+[ -n "$(psql_db tealeaves_restore "SET enable_seqscan = off;
+  SELECT id FROM embeddings ORDER BY vector <=> (SELECT vector FROM embeddings LIMIT 1) LIMIT 1")" ] \
+  || { echo "the vector index gave no answer after the restore"; exit 1; }
+
+echo "== Only the newest 7 daily and 4 weekly copies stay"
+in_backups '
+  for d in 01 02 03 04 05 06 07 08; do touch -d "2026-01-$d" "/backups/daily/tealeaves-2026-01-$d-0230.dump.age"; done
+  for d in 01 08 15 22 29; do touch -d "2026-01-$d" "/backups/weekly/tealeaves-2026-01-$d-0230.dump.age"; done
+  touch -d "2026-02-01" /backups/weekly/*'
+backup
+[ "$(in_backups "find /backups/daily -type f | wc -l")" = 7 ] || { echo "daily copies weren't pruned to 7"; exit 1; }
+[ "$(in_backups "find /backups/weekly -type f | wc -l")" = 4 ] || { echo "weekly copies weren't pruned to 4"; exit 1; }
+in_backups "[ ! -e /backups/daily/tealeaves-2026-01-02-0230.dump.age ]" || { echo "an old daily copy was kept"; exit 1; }
+
+echo "== A run stopped halfway leaves nothing behind"
+in_backups "su postgres -s /bin/sh -c 'umask 077; echo partial > /backups/daily/.tealeaves-2026-01-09-023000.dump.age.part'"
+backup
+in_backups "[ -z \"\$(find /backups/daily -name '*.part')\" ]" || { echo "a leftover .part file was kept"; exit 1; }
+
+echo "== A night without a key"
+: > "$WORK/secrets/backup_age_recipient"   # empty, as tools/make_secrets.sh leaves it
+FILES=$(in_backups "find /backups -type f | wc -l")
+! backup 2>/dev/null || { echo "a backup without a key reported success"; exit 1; }
+[ "$(psql_db tealeaves "SELECT status FROM backups ORDER BY id DESC LIMIT 1")" = failed ]
+[ "$(in_backups "find /backups -type f | wc -l")" = "$FILES" ] || { echo "a file was written without a key"; exit 1; }
+
+echo "Backup check passed: the backup is encrypted and only the postgres user's, kept daily and weekly, recorded with"
+echo "its size, restores to the same data with a working vector index, old copies are pruned to 7 daily and 4 weekly,"
+echo "a run stopped halfway leaves nothing behind, and a night without a key is recorded as failed with no file."

@@ -49,6 +49,33 @@ services:
       retries: 30
       start_period: 1h   # an upgrade of a large database takes a while; the app waits for it
 
+  backup:
+    # An encrypted copy of the database every night (#4): pg_dump through age to your public key, into ./backups,
+    # keeping 7 nightly and 4 weekly copies. Uses the Postgres image above, so pg_dump matches the server. Until
+    # secrets/backup_age_recipient holds a public key, each night is recorded as failed and Status says so.
+    # docs/backups.md has the key, the schedule and the restore drill.
+    build: { context: ./postgres }
+    image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.7.0}  # x-release-please-version
+    restart: unless-stopped
+    user: "999:999"         # the image's postgres user, not root; ${BACKUP_DIR} must be writable by it
+    group_add: ["10001"]    # to read the two secrets below
+    entrypoint: ["tealeaves-backup.sh"]
+    command: ["run"]
+    environment:
+      TZ: ${TZ:-Asia/Singapore}           # the time zone BACKUP_AT is in
+      BACKUP_AT: ${BACKUP_AT:-02:30}
+      PGHOST: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+      # Only the two secrets it needs, never pseudonym.key or session.key, which are kept apart from the backups.
+      - { type: bind, source: ./secrets/postgres_password, target: /run/secrets/tealeaves/postgres_password,
+          read_only: true, bind: { create_host_path: false } }
+      - { type: bind, source: ./secrets/backup_age_recipient, target: /run/secrets/tealeaves/backup_age_recipient,
+          read_only: true, bind: { create_host_path: false } }
+    depends_on:
+      postgres: { condition: service_healthy }
+
   importer:
     <<: *app
     command: ["python", "-m", "tealeaves", "importer"]

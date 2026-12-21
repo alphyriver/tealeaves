@@ -72,7 +72,7 @@ jobs:
   postgres-upgrade:
     name: Postgres 16 to 19 upgrade
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 20   # the upgrade check, then the backup and restore drill (#4)
     permissions:
       contents: read
     defaults:
@@ -92,6 +92,9 @@ jobs:
 
       - name: Upgrade synthetic data from Postgres 16 to 19, with the script and with the image, and check it
         run: bash tools/check_postgres_upgrade.sh
+
+      - name: Back up synthetic data, restore it into a new database, and check it
+        run: bash tools/check_backup.sh
 
   image:
     name: Base image builds

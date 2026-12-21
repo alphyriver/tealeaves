@@ -69,11 +69,23 @@ def _heartbeat(minutes_ago: float) -> None:
         cfg.set_state(conn, "mcp_heartbeat", (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat())
 
 
+def _backup(state: str) -> None:
+    """The newest backup try: "ok" (last night's, from the seed) or "failed" (a try after it that failed, #4)."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM backups WHERE status = 'failed'")
+        if state == "failed":
+            conn.execute("""INSERT INTO backups (status, started_at, finished_at, error)
+                            VALUES ('failed', now() - interval '20 minutes', now() - interval '19 minutes',
+                                    'pg_dump or age stopped with exit 1')""")
+
+
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
     return [
         ("status", "/", {}),
+        ("status-backup-failed", "/", {"backup": "failed"}),
         ("people", "/people", {}),
         ("person", f"/people/{mei}", {}),
         ("person-rated", f"/people/{seeded['people']['Darren Koh']}", {}),
@@ -144,6 +156,7 @@ def main(argv=None) -> int:
                 continue
             TELEGRAM["state"] = setup.get("telegram", "logged_in")
             _heartbeat(setup.get("heartbeat", 0.2))
+            _backup(setup.get("backup", "ok"))
             for width_name, (w, h) in WIDTHS.items():
                 page = browser.new_page(viewport={"width": w, "height": h})
                 errors = []

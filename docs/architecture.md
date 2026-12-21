@@ -32,6 +32,7 @@ A short map of how tealeaves fits together. The full design, with every table, m
 | litellm | One endpoint for local models and, only if you opt in, Claude |
 | api | FastAPI and HTMX web UI, including the Ask page, where your own model answers questions about your chats from the conversation summaries (`ask.py`, the `ask` job) |
 | mcp | MCP server for Claude: five read tools, and three check tools that read conversations with stand-ins and save Claude's labels. Each token, made on the Integrations page, may call only the tools in its scope |
+| backup | An encrypted copy of the database every night (`pg_dump` through age to your public key), kept 7 nightly and 4 weekly; Status shows the last one. `docs/backups.md` |
 | victoriametrics, grafana | Optional (`--profile obs`) if you don't already run them |
 
 Ports bind to `127.0.0.1` by default. Setup is in `app/README.md`.

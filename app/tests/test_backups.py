@@ -1,0 +1,146 @@
+"""Nightly encrypted backups (#4): the backup service in the compose file and the Postgres image, and what the
+Status page says about the newest backup. The backup and restore themselves run end to end in tools/check_backup.sh
+(CI job "Postgres 16 to 19 upgrade"); these tests read the files and the page.
+"""
+import os
+import re
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+import yaml
+
+APP = Path(__file__).resolve().parents[1]
+REPO = APP.parent
+needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+
+def test_the_backup_service_runs_the_postgres_image_with_the_secrets_and_a_folder():
+    services = yaml.safe_load((APP / "docker-compose.yml").read_text())["services"]
+    b = services["backup"]
+    assert b["image"] == services["postgres"]["image"] and b["build"] == {"context": "./postgres"}
+    assert b["entrypoint"] == ["tealeaves-backup.sh"] and b["command"] == ["run"]
+    assert "${BACKUP_DIR:-./backups}:/backups" in b["volumes"]
+    # only its two secrets, read-only, never the whole folder with pseudonym.key and session.key; and not as root
+    mounts = [v for v in b["volumes"] if isinstance(v, dict)]
+    assert sorted(m["target"].rsplit("/", 1)[1] for m in mounts) == ["backup_age_recipient", "postgres_password"]
+    assert all(m["read_only"] and m["bind"]["create_host_path"] is False for m in mounts)
+    assert not any(isinstance(v, str) and "secrets" in v for v in b["volumes"])
+    assert b["user"] == "999:999" and b["group_add"] == ["10001"]
+    assert b["environment"]["BACKUP_AT"] == "${BACKUP_AT:-02:30}" and b["environment"]["PGHOST"] == "postgres"
+    assert b["depends_on"] == {"postgres": {"condition": "service_healthy"}}
+    line = next(l for l in (APP / "docker-compose.yml").read_text().splitlines()
+                if "-postgres:${TEALEAVES_TAG" in l and "backup" not in l and l.strip().startswith("image"))
+    assert line.rstrip().endswith("# x-release-please-version")
+
+
+def test_the_image_has_age_and_the_backup_script():
+    dockerfile = (APP / "postgres" / "Dockerfile").read_text()
+    assert "apt-get install -y --no-install-recommends age" in dockerfile
+    assert "COPY backup.sh /usr/local/bin/tealeaves-backup.sh" in dockerfile
+    script = APP / "postgres" / "backup.sh"
+    assert os.access(script, os.X_OK)
+    subprocess.run(["bash", "-n", str(script)], check=True)
+    text = script.read_text()
+    # encrypted to a public key only, kept 7 nightly and 4 weekly, weekly copies as hard links
+    assert 'pg_dump -Fc --compress=zstd:3 | age -R "$RECIPIENT"' in text
+    assert "KEEP_DAILY=${BACKUP_KEEP_DAILY:-7}" in text and "KEEP_WEEKLY=${BACKUP_KEEP_WEEKLY:-4}" in text
+    assert "ln -f --" in text and "umask 077" in text
+    assert "flock -n 9" in text and "-name '.tealeaves-*.dump.age.part' -delete" in text   # one at a time, no leftovers
+    assert "Sunday" not in text
+
+
+def test_make_secrets_prepares_the_key_file_and_the_folder():
+    sh = (APP / "tools" / "make_secrets.sh").read_text()
+    assert "[ -e secrets/backup_age_recipient ] || : > secrets/backup_age_recipient" in sh
+    assert "chown 999:999 backups" in sh
+
+
+def test_the_drill_runs_in_ci_and_the_backups_folder_is_never_committed():
+    ci = (REPO / ".github" / "workflows" / "ci.yml").read_text()
+    assert "run: bash tools/check_backup.sh" in ci
+    subprocess.run(["bash", "-n", str(APP / "tools" / "check_backup.sh")], check=True)
+    assert "**/backups/" in (REPO / ".gitignore").read_text()
+    assert "tools/check_backup.sh" in (REPO / "docs" / "backups.md").read_text()
+
+
+def test_sizes_read_as_people_say_them():
+    from tealeaves.api.app import _size
+    assert [_size(n) for n in (0, 2048, 5 * 1024 ** 2, 1288490189, 12 * 1024 ** 3)] == \
+        ["1 KB", "2 KB", "5.0 MB", "1.2 GB", "12 GB"]
+
+
+def _row(conn, status, ago, bytes_=None, error=None, finished=True):
+    started = datetime.now(timezone.utc) - ago
+    conn.execute("INSERT INTO backups (status, started_at, finished_at, bytes, error) VALUES (%s, %s, %s, %s, %s)",
+                 (status, started, started + timedelta(minutes=4) if finished else None, bytes_, error))
+
+
+def _status(conn):
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    from tealeaves.importers.common import ParsedChat, ParsedMessage
+    from test_chat_delete import _import
+    if not conn.execute("SELECT 1 FROM messages LIMIT 1").fetchone():  # Status says nothing about backups when empty
+        _import(conn, "api", [ParsedChat(platform_chat_id="1", kind="direct", title="Ana", member_count=2,
+                                         member_count_source="api", counterpart_platform_id="u1", counterpart_name="Ana",
+                                         messages=[ParsedMessage(platform_message_id="1",
+                                                                 sent_at=datetime.now(timezone.utc),
+                                                                 sender_platform_id="u1", sender_name="Ana",
+                                                                 body="hello")])])
+    conn.commit()
+    return TestClient(app).get("/").text
+
+
+@needs_db
+def test_before_any_backup_status_says_how_they_start(conn):
+    page = _status(conn)
+    assert "No backup has run yet." in page and 'data-key="backup"' in page
+
+
+@needs_db
+def test_a_recent_backup_is_one_quiet_line(conn):
+    _row(conn, "failed", timedelta(days=3), error="no age public key in /run/secrets/tealeaves/backup_age_recipient")
+    _row(conn, "done", timedelta(hours=1), 1288490189)
+    page = _status(conn)
+    assert re.search(r"Last backup: (today|yesterday) at \d\d:\d\d, 1\.2 GB, encrypted\.", page)
+    assert "failed" not in page.split("Last backup")[0][-400:]
+
+
+@needs_db
+def test_a_failed_last_try_is_a_warning_with_the_last_good_one(conn):
+    _row(conn, "done", timedelta(days=1, hours=1), 5 * 1024 ** 2)
+    _row(conn, "failed", timedelta(hours=1), error="pg_dump or age stopped with exit 1")
+    page = _status(conn)
+    assert "The last backup failed: pg_dump or age stopped with exit 1." in page
+    assert re.search(r"The newest good backup is from (yesterday|\d+ \w+) at \d\d:\d\d, 5\.0 MB\.", page)
+    assert 'data-key="backup" role="alert"' in page and "Last backup:" not in page
+
+
+@needs_db
+def test_no_good_backup_at_all_and_one_stopped_halfway(conn):
+    _row(conn, "running", timedelta(hours=7), finished=False)
+    page = _status(conn)
+    assert "The last backup failed: it stopped before it finished." in page and "There is no good backup yet." in page
+
+
+@needs_db
+def test_the_first_backup_running_and_an_old_one_that_is_stale(conn):
+    _row(conn, "running", timedelta(minutes=2), finished=False)
+    assert "The first backup is running now." in _status(conn)
+    conn.execute("DELETE FROM backups")
+    _row(conn, "done", timedelta(days=3, hours=2), 2048)
+    _row(conn, "running", timedelta(minutes=1), finished=False)   # tonight's, still going: the old one still counts
+    page = _status(conn)
+    assert "The newest backup is 3 days old." in page and "2 KB" in page
+
+
+def test_day_and_time():
+    from tealeaves.api.app import _day_and_time
+    tz = ZoneInfo("Asia/Singapore")
+    now = datetime(2026, 12, 22, 9, 0, tzinfo=tz)
+    assert _day_and_time(now.replace(hour=2, minute=30), now) == "today at 02:30"
+    assert _day_and_time(now - timedelta(days=1), now) == "yesterday at 09:00"
+    assert _day_and_time(now - timedelta(days=4), now) == "18 Dec at 09:00"

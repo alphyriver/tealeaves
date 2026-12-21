@@ -14,6 +14,7 @@ doc (snapshots in `../docs/`).
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metrics push (GPU) | none |
 | api | Settings, tracking, exclusions, approvals, outbound log, anonymiser preview | 127.0.0.1:8080 |
 | mcp | MCP server for Claude: list_people, person_profile, self_profile, get_metrics, open_loops | 127.0.0.1:8081 |
+| backup | An encrypted copy of the database every night into `backups/`, kept 7 nightly and 4 weekly ([backups](../docs/backups.md)) | none |
 | ollama | Local models on a local GPU. Only with `--profile ollama`; skip if you run your own model server | internal |
 | litellm | One endpoint for local models and, only if you opt in, Claude | internal |
 | victoriametrics, grafana | Only with `--profile obs`; skip if you use your own | 8428, 3000 |
@@ -78,6 +79,9 @@ should list the card.
    API_AUTH_HEADER=X-Authentik-Username     # or X-Forwarded-User, Remote-User, ...
    ```
    Anything else then gets 403. Health checks from inside the container still work.
+8. Nightly backups: make an age key pair on another computer, keep the private key off the server, and put the
+   public key in `secrets/backup_age_recipient` ([backups](../docs/backups.md) has the commands and the restore
+   drill). Until then each night is recorded as failed and the Status page says so.
 
 ## Your own model server
 
