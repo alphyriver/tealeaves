@@ -108,6 +108,12 @@ services:
     environment:
       <<: *appenv
       HF_HUB_OFFLINE: "1"
+    healthcheck:   # healthy once a model is loaded and /find can answer
+      test: ["CMD", "python", "-c", "import httpx, sys; sys.exit(0 if httpx.get('http://127.0.0.1:8082/health').json()['ok'] else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 2m
     volumes:
       - ./config:/config:ro
       - ./secrets:/run/secrets/tealeaves:ro

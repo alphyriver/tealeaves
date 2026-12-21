@@ -197,6 +197,20 @@ class TrainedDetector:
         return [to_words(t, _merge(s)) for t, s in zip(texts, found)]
 
 
+def _batches(texts: list[str]) -> list[list[str]]:
+    """texts in order, in requests of at most MAX_TEXTS texts and MAX_CHARS characters. A single text longer than
+    MAX_CHARS goes alone, and the service refuses it."""
+    out: list[list[str]] = []
+    chars = 0
+    for t in texts:
+        if not out or len(out[-1]) >= MAX_TEXTS or (out[-1] and chars + len(t) > MAX_CHARS):
+            out.append([])
+            chars = 0
+        out[-1].append(t)
+        chars += len(t)
+    return out
+
+
 class RemoteDetector:
     """The names service, asked over HTTP. Raises NameModelUnavailable when it doesn't answer properly; the error
     never holds any of the text."""
@@ -212,8 +226,7 @@ class RemoteDetector:
         import httpx
 
         out: list[list[tuple[int, int, float]]] = []
-        for g in range(0, len(texts), MAX_TEXTS):
-            group = texts[g:g + MAX_TEXTS]
+        for group in _batches(texts):
             try:
                 r = httpx.post(self.url + "/find", json={"texts": group}, timeout=self.timeout)
                 r.raise_for_status()

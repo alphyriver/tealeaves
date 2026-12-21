@@ -661,3 +661,25 @@ def test_the_name_model_answers_are_kept_for_a_while_in_long_runs(conn, keyring)
     a.clean_text("toviq here", False)
     a.clean_text("toviq here", False)
     assert sum(1 for c in model.calls if c == ["toviq here"]) == 1
+
+
+def test_a_name_model_that_fails_while_a_payload_is_cleaned_still_stops_it(conn, keyring):
+    """The second check: if cleaning asks the model about a string the first request didn't cover, and that fails,
+    the payload doesn't go out (the review of #74)."""
+    _person(conn, "Ah Boy", me=True)
+    model = _NameModel(["ysolde"], down=True)
+    a = _anon(conn, keyring, name_detector=model)
+    ask = a._ask_name_model
+    asked = []
+
+    def first_request_skipped(texts):
+        asked.append(list(texts))
+        if len(asked) > 1:
+            ask(texts)
+
+    a._ask_name_model = first_request_skipped
+    with pytest.raises(names.NameModelUnavailable, match="didn't answer"):
+        a.pseudonymise({"x": "ask ysolde"}, purpose="mcp:check_next", sweep=False)
+    assert len(asked) == 2 and model.calls == [["ask ysolde"]]  # asked once more while cleaning, and failed
+    asked.clear()
+    assert a.pseudonymise({"x": "ask ysolde"}, purpose="preview", sweep=False).payload == {"x": "ask ysolde"}

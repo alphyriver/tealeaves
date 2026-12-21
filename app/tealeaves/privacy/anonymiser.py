@@ -570,8 +570,9 @@ class Anonymiser:
         capitalised words that aren't known ordinary words with [NAME] (#60), for conversation text.
 
         With the name model switched on (#67), every string is first read by it in one request. If it doesn't
-        answer, a payload that would leave the server (an MCP answer, a Claude job) raises NameModelUnavailable
-        rather than go out without it; local uses (the Preview page, your own model) go on without it."""
+        answer, before or while the payload is cleaned, a payload that would leave the server (an MCP answer, a Claude
+        job) raises NameModelUnavailable rather than go out without it; local uses (the Preview page, your own model)
+        go on without it."""
         if sweep is None:
             sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
                                     else "anonymiser.llm_sweep"))
@@ -605,6 +606,10 @@ class Anonymiser:
             raise name_model.NameModelUnavailable(self.name_model_down)
         cleaned = walk(payload)
         self._found.clear()
+        # Again after cleaning: if anything asked the model while cleaning and it failed, those strings were cleaned
+        # without it, so the payload doesn't go out.
+        if self.name_model_down and purpose.startswith(name_model.LEAVES_SERVER):
+            raise name_model.NameModelUnavailable(self.name_model_down)
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, _minted=True)
 
     # ---------- local display ----------

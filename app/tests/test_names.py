@@ -324,6 +324,14 @@ class _Resp:
         return self.payload
 
 
+def test_batches_keep_to_the_services_limits_on_texts_and_characters(monkeypatch):
+    monkeypatch.setattr(names, "MAX_TEXTS", 3)
+    monkeypatch.setattr(names, "MAX_CHARS", 10)
+    texts = ["aaaa", "bbbb", "cc", "d", "eeeeeeeeeeee", "f", "g", "h", "i"]
+    assert names._batches(texts) == [["aaaa", "bbbb", "cc"], ["d"], ["eeeeeeeeeeee"], ["f", "g", "h"], ["i"]]
+    assert names._batches([]) == []
+
+
 def test_remote_detector_asks_the_service_in_batches(monkeypatch):
     import httpx
     sent = []
