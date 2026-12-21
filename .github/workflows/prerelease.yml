@@ -2,7 +2,7 @@
 #
 # Run it from the Actions tab, or: gh workflow run prerelease.yml -f tag=0.7.0-rc.1
 # It builds the three images from the open release pull request's branch, which is main with the next version
-# filled in, and pushes them as ghcr.io/<owner>/tealeaves:<tag> (and -gpu, -postgres) plus sha-<commit>.
+# filled in, and pushes them as ghcr.io/<owner>/<repo>/app:<tag> (and app-gpu, app-postgres) plus sha-<commit>.
 # Then it creates the GitHub release v<tag> on that commit, marked as a pre-release and never as latest.
 # It never moves the `latest` image or the X.Y tag, and never replaces a release that exists, so
 # release-please and the published releases are unaffected. Details: docs/releasing.md.
@@ -34,7 +34,7 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: write   # create the pre-release and its tag
-      packages: write   # push to ghcr.io/<owner>/tealeaves, tealeaves-gpu and tealeaves-postgres
+      packages: write   # push to ghcr.io/<owner>/<repo>/app, app-gpu and app-postgres
     env:
       TAG: ${{ inputs.tag }}
     steps:
@@ -81,7 +81,7 @@ jobs:
         env:
           SHA: ${{ steps.commit.outputs.sha }}
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/app"
           for name in base gpu postgres; do
             case $name in base) ref="$image" ;; *) ref="$image-$name" ;; esac
             echo "$name=$ref" >> "$GITHUB_OUTPUT"

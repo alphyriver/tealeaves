@@ -3,7 +3,7 @@
 #   docker compose up -d                      core stack with a model server of your own (see litellm/config.openai-compatible.yaml)
 #   add --profile obs                         to also start a VictoriaMetrics and Grafana of its own
 # Secrets live in ./secrets (see tools/make_secrets.sh). Nothing listens outside the LAN unless you publish it.
-# Released images: TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves TEALEAVES_TAG=X.Y.Z docker compose pull, then
+# Released images: TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves/app TEALEAVES_TAG=X.Y.Z docker compose pull, then
 # up -d --no-build (docs/releasing.md). Left unset, the images are built here as tealeaves(-gpu):<version>.
 # The default tag follows each release: the release pull request updates the lines marked x-release-please-version.
 

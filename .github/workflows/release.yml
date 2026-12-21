@@ -67,7 +67,7 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: read
-      packages: write   # push to ghcr.io/<owner>/tealeaves, tealeaves-gpu and tealeaves-postgres
+      packages: write   # push to ghcr.io/<owner>/<repo>/app, app-gpu and app-postgres
     env:
       VERSION: ${{ needs.release-please.outputs.version }}
       RELEASE_SHA: ${{ needs.release-please.outputs.sha }}
@@ -101,7 +101,7 @@ jobs:
         id: names
         # Registry names must be lower case; the repository's owner may not be.
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/app"
           echo "base=${image}" >> "$GITHUB_OUTPUT"
           echo "gpu=${image}-gpu" >> "$GITHUB_OUTPUT"
           echo "postgres=${image}-postgres" >> "$GITHUB_OUTPUT"
@@ -237,7 +237,7 @@ jobs:
     steps:
       - name: Add the image digests to the notes and publish
         run: |
-          image="ghcr.io/${GITHUB_REPOSITORY,,}"
+          image="ghcr.io/${GITHUB_REPOSITORY,,}/app"
           gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq .body > notes.md
           if grep -q '^## Images$' notes.md; then
             echo "The notes already list the images."
