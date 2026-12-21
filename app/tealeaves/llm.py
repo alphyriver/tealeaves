@@ -306,10 +306,11 @@ class LLM:
                 return data
             except (json.JSONDecodeError, jsonschema.ValidationError) as e:
                 self._usage(route, alias, job_type, usage, False, seconds)
-                last_err = e
+                last_err = _failure(e) + _counts(usage, getattr(self, "last_finish_reason", None))
                 if cut_off:
                     room = f"{cap:,} tokens" if cap else "the room left for it"
-                    last_err = LLMError(f"the answer ran past {room} and was cut off")
+                    last_err = f"the answer ran past {room} and was cut off" + _counts(
+                        usage, getattr(self, "last_finish_reason", None))
                     msgs = _with_note(messages, f"Your last answer ran past {room} and was cut off. "
                                                 "Answer again, briefly, with only the JSON.")
                 else:
@@ -331,6 +332,27 @@ class LLM:
         data = r.json()
         self._usage("local", self.embed_alias, "embed", data.get("usage"), None, time.monotonic() - t0)
         return [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]
+
+
+def _failure(e: Exception) -> str:
+    """What was wrong with an answer, with nothing of the answer in it (#63): jsonschema's own message quotes the
+    instance it rejected, which can be the whole answer, made from the chats, so only its rule and place are kept."""
+    if isinstance(e, jsonschema.ValidationError):
+        where = "/".join(str(p) for p in e.absolute_path) or "the top"
+        return f"failed '{e.validator}' at {where}"
+    if isinstance(e, json.JSONDecodeError):
+        return f"not valid JSON ({e.msg} at character {e.pos:,})"
+    return type(e).__name__
+
+
+def _counts(usage: dict | None, finish: str | None) -> str:
+    """The answer's size and why it stopped, as counts."""
+    parts = []
+    if (usage or {}).get("completion_tokens") is not None:
+        parts.append(f"answer {usage['completion_tokens']:,} tokens")
+    if finish:
+        parts.append(f"finish {finish}")
+    return f" ({', '.join(parts)})" if parts else ""
 
 
 def _with_note(messages: list[dict], note: str) -> list[dict]:

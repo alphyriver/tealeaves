@@ -229,6 +229,27 @@ def test_complete_json_gives_up_after_the_retry(make):
     assert len(gw.requests) == 2
 
 
+@pytest.mark.parametrize("bad, kind", [
+    ('{"mood": ["Wilhelmina Quaresma said so"]}', "failed 'type' at mood"),
+    ('{"feeling": "Wilhelmina Quaresma"}', "failed 'required' at the top"),
+    ('Wilhelmina Quaresma said so', "not valid JSON (Expecting value at character 0)"),
+])
+def test_a_failed_answer_s_error_names_the_rule_and_counts_but_quotes_nothing(make, bad, kind):
+    """#63: jsonschema's message quotes the rejected answer, which is made from the chats; the error keeps only
+    the rule, the place and counts."""
+    gw = Gateway(_reply(bad, {"completion_tokens": 12}), _reply(bad, {"completion_tokens": 12}))
+    with pytest.raises(llm_mod.LLMError) as e:
+        make(gw).complete_json("session_summary", [], SCHEMA)
+    assert str(e.value).startswith(f"session_summary: output did not match schema after retry: {kind}")
+    assert str(e.value).endswith("(answer 12 tokens)")
+    assert "Wilhelmina" not in str(e.value) and "Quaresma" not in str(e.value)
+
+
+def test_failure_names_any_other_error_by_its_kind():
+    assert llm_mod._failure(ValueError("Wilhelmina")) == "ValueError"
+    assert llm_mod._counts(None, None) == ""
+
+
 def test_the_claude_route_needs_the_outbound_gate(make):
     gw = Gateway(_reply('{"mood": "ok"}', {"prompt_tokens": 1, "completion_tokens": 1}))
     conn = Conn()

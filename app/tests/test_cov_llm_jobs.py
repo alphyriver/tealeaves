@@ -488,7 +488,7 @@ def test_topics_keep_the_batches_that_worked_and_say_why_one_failed_in_counts(co
     assert out["topics"] == 1 and out["failed_calls"] == 1 and out["fit"] == "2 calls"
     err = out["errors"][0]
     assert err.startswith("call 2 of 2: topics: output did not match schema after retry: cut off")
-    assert err.endswith("(answer 4,096 tokens, finish length, 2 topics, 3 sessions listed, 2 distinct)")
+    assert err.endswith("(2 topics, 3 sessions listed, 2 distinct)")
     assert "secret" not in err  # counts only, never the answer's text
     ref = conn.execute("SELECT input_ref FROM findings WHERE kind = 'topic'").fetchone()[0]
     assert ref["fit"] == {"batches": 2, "failed": 1}
@@ -504,7 +504,7 @@ def test_topics_fail_when_no_call_gave_topics_and_stop_when_the_server_is_down(c
     from tealeaves.llm import LLMError, ModelServerDown
     chat_id, pid = _seed(conn, sessions=3)
     _summarise(conn, chat_id)
-    with pytest.raises(LLMError, match=r"topics: no call gave topics; call 1 of 1: cut off \(answer 4,096 tokens"):
+    with pytest.raises(LLMError, match=r"topics: no call gave topics; call 1 of 1: cut off \(2 topics"):
         llm_jobs.job_topics(_ctx(conn, llm=TopicsLLM(12_000, [LLMError("cut off")])), {"person_id": pid})
     with pytest.raises(ModelServerDown):
         llm_jobs.job_topics(_ctx(conn, llm=TopicsLLM(12_000, [ModelServerDown("down")])), {"person_id": pid})
