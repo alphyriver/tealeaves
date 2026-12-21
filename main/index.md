@@ -4,6 +4,8 @@
 |---|---|---|---|---|
 | status | `/` | desktop | status-desktop.png |  |
 | status | `/` | phone | status-phone.png |  |
+| status-backup-failed | `/` | desktop | status-backup-failed-desktop.png |  |
+| status-backup-failed | `/` | phone | status-backup-failed-phone.png |  |
 | people | `/people` | desktop | people-desktop.png |  |
 | people | `/people` | phone | people-phone.png |  |
 | person | `/people/2` | desktop | person-desktop.png |  |
