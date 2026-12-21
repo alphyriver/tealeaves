@@ -31,6 +31,7 @@ from .. import people_merge
 from ..privacy import forget as forget_store
 from .. import checks as check_store
 from .. import ask as ask_store
+from .. import llm as llm_client
 from .. import db, health, jobs, mood, ratings, rebuild, regression, runs
 from ..analysis import tiny
 from ..mcp_server import tokens
@@ -551,7 +552,7 @@ def _ask_people(conn) -> list[tuple[int, str]]:
 
 def _ask_coverage(conn) -> tuple[int, int]:
     """(conversations a question can reach, conversations with a summary): a summary is reachable once embedded."""
-    embed = cfg.Config.load(conn).get("analysis.models.embed") or "local-embed"
+    embed = llm_client.embed_alias(cfg.Config.load(conn))
     return conn.execute(
         """SELECT count(e.id), count(*) FROM findings f
            LEFT JOIN embeddings e ON e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s

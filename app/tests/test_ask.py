@@ -68,7 +68,7 @@ def chat(conn):
 
 # ---------------------------------------------------------------- storing a question
 
-def test_a_question_is_stored_with_its_filters_and_queued_behind_other_work(conn, chat):
+def test_a_question_is_stored_with_its_filters_and_queued_ahead_of_background_work(conn, chat):
     from tealeaves import ask, jobs
     _chat_id, pid, _sids = chat
     qid = ask.ask(conn, "  when did we   plan lunch? ", str(pid), "2026-01-01", date(2026, 12, 1))
@@ -77,7 +77,9 @@ def test_a_question_is_stored_with_its_filters_and_queued_behind_other_work(conn
     assert (q["date_from"], q["date_to"]) == (date(2026, 1, 1), date(2026, 12, 1))
     queue, kind, scope, priority = conn.execute(
         "SELECT queue, type, scope, priority FROM jobs WHERE id = %s", (q["job_id"],)).fetchone()
-    assert (queue, kind, scope, priority) == ("gpu", "ask", {"question_id": qid}, 100) and "ask" in jobs.MODEL_TYPES
+    assert (queue, kind, scope, priority) == ("gpu", "ask", {"question_id": qid}, ask.PRIORITY) and "ask" in jobs.MODEL_TYPES
+    # someone is waiting for it: ahead of the summaries (40 and 45), topics, open loops and labels (60) (owner, #75)
+    assert ask.PRIORITY < 40
     assert ask.ask(conn, "anything?") != qid and ask.count(conn) == 2
 
 
@@ -107,7 +109,8 @@ def test_an_excluded_person_cant_be_asked_about(conn, chat):
 def test_jobs_ahead_counts_running_jobs_and_pending_ones_that_go_first(conn):
     from tealeaves import ask, jobs
     assert ask.jobs_ahead(conn, None) == 0
-    jobs.enqueue(conn, "topics", {"person_id": 1}, priority=60)        # goes first: lower priority number
+    jobs.enqueue(conn, "classify", {}, priority=20)                    # goes first: lower priority number
+    jobs.enqueue(conn, "topics", {"person_id": 1}, priority=60)        # goes after: questions come first
     jobs.enqueue(conn, "rollups", {})                                   # cpu queue: doesn't count
     running = jobs.enqueue(conn, "open_loops", {"person_id": 1}, priority=200)
     conn.execute("UPDATE jobs SET status = 'running' WHERE id = %s", (running,))
@@ -319,13 +322,14 @@ def test_a_long_list_of_questions_shows_eight_and_pages_the_rest(conn):
 
 def test_a_waiting_question_says_where_it_is_in_line_and_keeps_itself_current(conn, chat):
     from tealeaves import ask, jobs
-    jobs.enqueue(conn, "topics", {"person_id": 1}, priority=60)
+    jobs.enqueue(conn, "classify", {}, priority=20)
+    jobs.enqueue(conn, "session_summary", {"chat_id": 1}, priority=40)   # behind the question: not counted
     qid = ask.ask(conn, "about 1", None, "2026-01-01", "2026-06-30")
     conn.commit()
     page = _client().get(f"/ask/{qid}").text
     assert "1 job ahead of this question" in page and 'data-live-every="5"' in page
     assert "about all your conversations from 1 Jan 2026 to 30 Jun 2026." in page
-    conn.execute("DELETE FROM jobs WHERE type = 'topics'")
+    conn.execute("DELETE FROM jobs WHERE type = 'classify'")
     from tealeaves import config as cfg
     cfg.set_ui_setting(conn, "analysis.llm_hours", "01:00-07:00")
     conn.commit()
@@ -442,3 +446,83 @@ def test_the_nav_and_the_privacy_page_name_the_ask_page(conn):
 
 def test_the_dashboards_role_cant_read_questions(conn):
     assert conn.execute("SELECT has_table_privilege('grafana_ro', 'questions', 'SELECT')").fetchone()[0] is False
+
+
+# ---------------------------------------------------------------- review of #75
+
+def test_a_narrowed_question_reads_its_full_share_even_when_the_index_is_used(conn, chat):
+    """A person filter is applied before the nearest are taken, not after: with the HNSW index, pgvector's few dozen
+    nearest overall would hold almost none of one person's conversations. Many other conversations sit closer to
+    the question than Ana's, and sequential scans are off, as on a large live table."""
+    from tealeaves import ask
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.analysis.sessions import build_sessions
+    chat_id, pid, sids = chat
+    other_chat, other = _seed(conn, sessions=2, name="Bo")
+    other_session = _sessions(conn, other_chat)[0]
+    for i in range(300):  # 300 of Bo's summaries, each right next to the question
+        conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'other', %s)",
+                     (other_session + 1000 + i, json.dumps(_axis(10, lean=0.001 * i))))
+    conn.execute("UPDATE embeddings SET model = 'local-embed' WHERE model = 'other'")
+    conn.execute("SET LOCAL enable_seqscan = off")
+    qid = ask.ask(conn, "about 5", pid)
+    llm_jobs.job_ask(_ctx(conn, llm=AskLLM(), c=_cfg(analysis__ask_sessions=3)), {"question_id": qid})
+    assert len(ask.get(conn, qid)["read"]) == 3 and set(ask.get(conn, qid)["read"]) <= set(sids)
+    plan = "\n".join(r[0] for r in conn.execute("EXPLAIN SELECT id FROM embeddings ORDER BY vector <=> %s::vector "
+                                                 "LIMIT 3", (json.dumps(_axis(10)),)))
+    assert "embeddings_hnsw" in plan   # the index would be used, were the search through it
+
+
+def test_a_question_deleted_while_it_is_answered_leaves_no_answer(conn, chat):
+    from tealeaves import ask
+    from tealeaves.analysis import llm_jobs
+    qid = ask.ask(conn, "about 1")
+
+    def delete_meanwhile(user):
+        ask.delete(conn, qid)
+        return {"answer": "Lunch.", "refs": ["S1"]}
+    out = llm_jobs.job_ask(_ctx(conn, llm=AskLLM(delete_meanwhile)), {"question_id": qid})
+    assert out == {"skipped": "the question was deleted while it was being answered"}
+    assert conn.execute("SELECT count(*) FROM findings WHERE kind = 'answer'").fetchone()[0] == 0
+
+
+@pytest.mark.parametrize("how", ["chat", "summary"])
+def test_a_conversation_gone_while_it_is_answered_asks_again_and_saves_nothing(conn, chat, how):
+    from tealeaves import ask, chats
+    from tealeaves.analysis import llm_jobs
+    chat_id, _pid, sids = chat
+    qid = ask.ask(conn, "about 1")
+    first_job = ask.get(conn, qid)["job_id"]
+    conn.execute("UPDATE jobs SET status = 'running' WHERE id = %s", (first_job,))   # as the worker has it
+
+    def change_meanwhile(user):
+        if how == "chat":
+            chats.delete(conn, chat_id, keep_out=True)   # as when a person is forgotten: their chats go
+        else:
+            conn.execute("UPDATE findings SET superseded_by = id WHERE kind = 'summary' AND session_id = %s", (sids[0],))
+        return {"answer": "Lunch.", "refs": ["S1"]}
+    out = llm_jobs.job_ask(_ctx(conn, llm=AskLLM(change_meanwhile)), {"question_id": qid})
+    assert out == {"skipped": "a conversation it read changed while it was being answered; asked again"}
+    assert conn.execute("SELECT count(*) FROM findings WHERE kind = 'answer'").fetchone()[0] == 0
+    q = ask.get(conn, qid)
+    assert q["state"] == "waiting" and q["job_id"] != first_job and q["read"] == []
+    assert conn.execute("SELECT priority FROM jobs WHERE id = %s", (q["job_id"],)).fetchone()[0] == ask.PRIORITY
+
+
+def test_deleting_a_chat_finds_an_answer_saved_while_it_ran(conn, chat):
+    """The answers that read a chat are looked for after its conversations are deleted, so one that a job saved
+    between the start of the delete and that point is found too."""
+    from tealeaves import ask, chats
+    chat_id, _pid, _sids = chat
+    qid = _answered(conn)
+    chats.delete(conn, chat_id, keep_out=False)
+    assert ask.get(conn, qid) is None
+
+
+def test_the_ask_page_and_the_job_count_the_same_embedding_model(conn, chat, monkeypatch):
+    from tealeaves import llm
+    assert llm.embed_alias(_cfg()) == "local-embed" == llm.LLM(_cfg()).embed_alias
+    assert llm.embed_alias(_cfg(analysis__models__embed="other-embed")) == "other-embed"
+    assert "4 of 4 summarised conversations" in _client().get("/ask").text
+    monkeypatch.setattr(llm, "embed_alias", lambda c: "other-embed")   # the page asks the same function the job does
+    assert "0 of 4 summarised conversations" in _client().get("/ask").text

@@ -1,6 +1,6 @@
 """Questions about your chats (#68): what you asked, with its filters, and where its answer stands.
 
-Asking queues an `ask` job on the GPU queue, behind the jobs already waiting; the job (analysis.llm_jobs.job_ask)
+Asking queues an `ask` job on the GPU queue, ahead of the background model jobs (PRIORITY); the job (analysis.llm_jobs.job_ask)
 finds the conversation summaries closest to the question and has your own model answer from them. The answer is a
 finding of kind 'answer'. Nothing here is sent out: the job runs on the local route only.
 """
@@ -9,10 +9,12 @@ from __future__ import annotations
 from datetime import date
 
 from . import jobs
+from .analysis.sessions import SESSION_MESSAGES
 
 MAX_QUESTION = 500     # characters in a question
 FIRST_ROWS = 8         # questions listed under the form before "See all"
 PAGE = 50              # questions to a page in the full list
+PRIORITY = 25          # ahead of summaries (40), topics (60) and the other background model jobs: someone is waiting
 
 
 class QuestionError(ValueError):
@@ -54,7 +56,7 @@ def ask(conn, question: str, person_id: str | int | None = None, date_from: str 
     qid = conn.execute(
         """INSERT INTO questions (question, person_id, date_from, date_to) VALUES (%s, %s, %s, %s) RETURNING id""",
         (text, pid, start, end)).fetchone()[0]
-    job_id = jobs.enqueue(conn, "ask", {"question_id": qid})
+    job_id = jobs.enqueue(conn, "ask", {"question_id": qid}, priority=PRIORITY)
     conn.execute("UPDATE questions SET job_id = %s WHERE id = %s", (job_id, qid))
     return qid
 
@@ -163,9 +165,7 @@ def conversation(conn, session_id: int, page: int, per_page: int = PAGE) -> dict
     info = conversations(conn, [session_id]).get(session_id)
     if info is None:
         return None
-    base = """FROM sessions s JOIN messages m ON m.chat_id = s.chat_id AND m.sent_at BETWEEN s.started_at AND s.ended_at
-              LEFT JOIN persons p ON p.id = m.sender_person_id
-              WHERE s.id = %s AND coalesce(m.media_type, '') <> 'service'"""
+    base = SESSION_MESSAGES
     total = conn.execute("SELECT count(*) " + base, (session_id,)).fetchone()[0]
     pages = max(1, -(-total // per_page))
     page = min(max(page, 1), pages)

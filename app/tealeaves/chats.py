@@ -68,8 +68,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         "SELECT DISTINCT import_id FROM messages WHERE chat_id = %s AND import_id IS NOT NULL", (chat_id,))]
     messages = conn.execute("SELECT count(*) FROM messages WHERE chat_id = %s", (chat_id,)).fetchone()[0]
 
-    # Answers to your questions that read this chat's conversations go with it (#68): they can repeat what it said.
-    ask.forget_sessions(conn, [r[0] for r in conn.execute("SELECT id FROM sessions WHERE chat_id = %s", (chat_id,))])
+    sessions = [r[0] for r in conn.execute("SELECT id FROM sessions WHERE chat_id = %s", (chat_id,))]
     # Embeddings point at messages and sessions by id, without a foreign key, so nothing cascades to them.
     conn.execute(
         """DELETE FROM embeddings
@@ -113,5 +112,8 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
                WHERE i.id = ANY(%s) AND i.status = 'done'
                  AND NOT EXISTS (SELECT 1 FROM messages m WHERE m.import_id = i.id)""", (import_ids,))
 
+    # Answers to your questions that read this chat's conversations go with it (#68): they can repeat what it said.
+    # Last, so an answer that a running job saves meanwhile (it locks the summaries it read) is found too.
+    ask.forget_sessions(conn, sessions)
     jobs.enqueue(conn, "rollups", {}, priority=30)
     return {"messages": messages, "people": people, "kept_out": keep_out}

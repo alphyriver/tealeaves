@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from psycopg.types.json import Jsonb
 
 from .. import config as cfg
+from .. import ask as ask_store
 from .. import db, jobs
 from ..llm import LLMError, ModelServerDown
 from ..privacy import outbound
@@ -500,9 +501,10 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
     """Group a person's topics when there are more than analysis.topics_max (#69): embed the names, cluster them
     (topic_groups.cluster), and name each group of two or more with one call that reads only the group's topic
     names: no one's name is in the prompt. Each conversation keeps at most TOPICS_PER_SESSION groups, the largest.
-    Returns the grouped topics and what to record in the fit note: how many topics there were, and how many group names the model couldn't give
-    (those groups take their largest topic's name), and why the topics weren't grouped, if they weren't: when the
-    names can't be embedded the topics stay as they were, and the fit note says so in counts only."""
+    Returns the grouped topics and what to record in the fit note: how many topics there were, and how many group
+    names the model couldn't give (those groups take their largest topic's name), and why the topics weren't grouped,
+    if they weren't: when the names can't be embedded the topics stay as they were, and the fit note says so in
+    counts only."""
     names = sorted(merged, key=lambda n: (-len(merged[n]), n))  # largest first, then by name: the same order each time
     try:
         vectors = []
@@ -873,21 +875,28 @@ def ask_sessions(c) -> int:
 def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, limit: int) -> list[tuple]:
     """The summarised conversations closest to the question, closest first: (session id, started, chat name,
     payload). Excluded and deleted chats, excluded or forgotten people and superseded summaries are left out. With a
-    person, only their direct chat and group chats they are in; with dates, only conversations started in them."""
+    person, only their direct chat and group chats they are in; with dates, only conversations started in them.
+
+    The distances are worked out for every conversation that passes the filters, and only then sorted (an exact
+    search). Through the HNSW index, pgvector would take its few dozen nearest candidates overall and filter them
+    afterwards, so a question narrowed to one person or a few weeks would read only the handful of those that are
+    theirs. The table holds one vector per conversation, so the exact search stays quick."""
     return ctx.conn.execute(
-        """SELECT s.id, s.started_at, coalesce(p.display_name, ch.title, 'a chat'), f.payload
-           FROM embeddings e
-           JOIN sessions s ON s.id = e.ref_id
-           JOIN chats ch ON ch.id = s.chat_id AND NOT ch.excluded AND ch.deleted_at IS NULL
-           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-           JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
-           WHERE e.scope = 'session' AND e.model = %(model)s
-             AND (p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))
-             AND (%(pid)s::bigint IS NULL OR ch.counterpart_person_id = %(pid)s OR EXISTS (
-                  SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(pid)s))
-             AND (%(start)s::date IS NULL OR s.started_at >= %(start)s::date::timestamp AT TIME ZONE %(tz)s)
-             AND (%(end)s::date IS NULL OR s.started_at < (%(end)s::date + 1)::timestamp AT TIME ZONE %(tz)s)
-           ORDER BY e.vector <=> %(v)s::vector, s.id LIMIT %(n)s""",
+        """WITH candidates AS MATERIALIZED (
+               SELECT s.id, s.started_at, coalesce(p.display_name, ch.title, 'a chat') AS who, f.payload,
+                      e.vector <=> %(v)s::vector AS distance
+               FROM embeddings e
+               JOIN sessions s ON s.id = e.ref_id
+               JOIN chats ch ON ch.id = s.chat_id AND NOT ch.excluded AND ch.deleted_at IS NULL
+               LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+               JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+               WHERE e.scope = 'session' AND e.model = %(model)s
+                 AND (p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))
+                 AND (%(pid)s::bigint IS NULL OR ch.counterpart_person_id = %(pid)s OR EXISTS (
+                      SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(pid)s))
+                 AND (%(start)s::date IS NULL OR s.started_at >= %(start)s::date::timestamp AT TIME ZONE %(tz)s)
+                 AND (%(end)s::date IS NULL OR s.started_at < (%(end)s::date + 1)::timestamp AT TIME ZONE %(tz)s))
+           SELECT id, started_at, who, payload FROM candidates ORDER BY distance, id LIMIT %(n)s""",
         {"model": ctx.llm.embed_alias, "pid": person_id, "start": start, "end": end, "tz": str(ctx.tz),
          "v": json.dumps(vector), "n": limit}).fetchall()
 
@@ -925,6 +934,22 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
         payload = {"answer": str(res.get("answer", "")).strip(), "cited": cited,
                    "made_up_refs": sum(1 for r in res.get("refs", []) if r not in ref_map)}
     read = [r[0] for r in kept]
+    # The model took a while. Store nothing if, meanwhile, the question was deleted, or a conversation it read was
+    # deleted or summarised again (a person forgotten, a chat deleted): the answer could repeat what is gone. The
+    # question row and the summaries are locked until this commits, so a delete that starts now waits and then sees
+    # the conversations this answer read.
+    if ctx.conn.execute("SELECT 1 FROM questions WHERE id = %s FOR UPDATE",
+                        (scope["question_id"],)).fetchone() is None:
+        return {"skipped": "the question was deleted while it was being answered"}
+    still = ctx.conn.execute(
+        """SELECT f.session_id FROM findings f JOIN sessions s ON s.id = f.session_id
+           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND f.session_id = ANY(%s) FOR SHARE""",
+        (read,)).fetchall()
+    if len({r[0] for r in still}) < len(read):
+        job = jobs.enqueue(ctx.conn, "ask", {"question_id": scope["question_id"]}, priority=ask_store.PRIORITY,
+                           delay_seconds=5)
+        ctx.conn.execute("UPDATE questions SET job_id = %s WHERE id = %s", (job, scope["question_id"]))
+        return {"skipped": "a conversation it read changed while it was being answered; asked again"}
     fit = {"closest": len(found), "read": len(read)}
     ids = _store(ctx, kind="answer", job_key=_job_key("ask", f"question:{scope['question_id']}", "once", model,
                                                        version),

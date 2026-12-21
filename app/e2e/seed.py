@@ -291,8 +291,8 @@ def seed(today: date | None = None) -> dict:
                VALUES ('When did we last make weekend plans?', %s, %s, %s, now() - interval '3 minutes')""",
             (mei, answer, read))
         waiting = conn.execute(
-            """INSERT INTO jobs (queue, type, scope, dedupe_key) VALUES ('gpu', 'ask', '{"question_id": 2}',
-               'ask|{"question_id": 2}') RETURNING id""").fetchone()[0]
+            """INSERT INTO jobs (queue, type, scope, dedupe_key, priority) VALUES ('gpu', 'ask', '{"question_id": 2}',
+               'ask|{"question_id": 2}', 25) RETURNING id""").fetchone()[0]
         conn.execute("INSERT INTO questions (question, job_id) VALUES ('Who recommended a recipe this year?', %s)",
                      (waiting,))
 
