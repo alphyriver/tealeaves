@@ -4,6 +4,62 @@ Release notes for each version, newest first. The release pull request adds each
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 
+## [0.7.0](https://github.com/alphyriver/tealeaves/compare/v0.6.1...v0.7.0) (2026-12-21)
+
+
+### New features
+
+* a You page with the app's profile of you, your style with each person and what you owe ([#42](https://github.com/alphyriver/tealeaves/issues/42)) ([30480d3](https://github.com/alphyriver/tealeaves/commit/30480d3e5278f9c00c6cd9b0309915699d13f0d7))
+* Checks page for blind pairs and hand labels (archived PR 149) ([13f6533](https://github.com/alphyriver/tealeaves/commit/13f65331395008e0a2e6a67f18e082296e6e4d38))
+* Claude labels the Checks batches through the MCP server (archived PR 180) ([5e83996](https://github.com/alphyriver/tealeaves/commit/5e83996f30cdba2b5f93751028b68940eea21196))
+* fit every model call inside the model's context (archived PR 124) ([c0f3de0](https://github.com/alphyriver/tealeaves/commit/c0f3de06e664c41e9a226c293dc360e1661e84a8))
+* People checks your share of messaging against your closeness ratings (archived PR 199) ([84d44c3](https://github.com/alphyriver/tealeaves/commit/84d44c33aa4d3bccc64934a16a0e2d309d4b99a5))
+* pin analysis runs from Status and show which run made each number (archived PR 117) ([cd03225](https://github.com/alphyriver/tealeaves/commit/cd03225a623e44293bf1814f918ff53918cf7fbe))
+* politeness in English messages and values words, from published word lists (archived PR 196) ([6b72329](https://github.com/alphyriver/tealeaves/commit/6b7232915a28fffda5f7a89770e6846e33faa3a7))
+* ratings at temperature 0, and the model switch's server settings (archived PR 157) ([e72beac](https://github.com/alphyriver/tealeaves/commit/e72beac225e146e49cdae8f6e8e82bb328142956))
+* regression check comparing any run with a pinned baseline (archived PR 118) ([2c2a03a](https://github.com/alphyriver/tealeaves/commit/2c2a03a1e1428845fd4708e23578d5dc26a38873))
+* style matching turn by turn, in each direction (archived PR 195) ([8a6c10d](https://github.com/alphyriver/tealeaves/commit/8a6c10d757f439255dedaebaa66d386cd42ba71f))
+* the bake-off and the regression check score models against your labels (archived PR 156) ([fdcc68e](https://github.com/alphyriver/tealeaves/commit/fdcc68e8776e8305e843d8917cdd5aab89fae6f4))
+* tie strength per person, beside your closeness rating (archived PR 194) ([d052712](https://github.com/alphyriver/tealeaves/commit/d0527123abaa5d111bd3533d2811dc782629b605))
+* your closeness and trait ratings on a person's page (archived PR 169) ([bb09e07](https://github.com/alphyriver/tealeaves/commit/bb09e078f960340b22dea31ce3887b513f1bca8c))
+* your share of messaging per person, with Dunbar's layers (archived PR 172) ([5f19720](https://github.com/alphyriver/tealeaves/commit/5f19720db4f78d21814c2b50a552c87eac75cfd8))
+
+
+### Fixes
+
+* a model answer's error names the rule that failed and counts, never the answer ([#64](https://github.com/alphyriver/tealeaves/issues/64)) ([c5bbc5d](https://github.com/alphyriver/tealeaves/commit/c5bbc5dea383bdb66d0a04d217afdc3a26bfe6c1))
+* cap local answers at the job's answer room and retry cut-off answers fresh (archived PR 201) ([9d217ee](https://github.com/alphyriver/tealeaves/commit/9d217ee36828d4e72a9ae5e23c53dd846fc1f12f))
+* check tasks keep their instructions and answer schema as written, and common English words are never saved as names ([#57](https://github.com/alphyriver/tealeaves/issues/57)) ([235566d](https://github.com/alphyriver/tealeaves/commit/235566d8160b3147aee339c06e8e49f4168b61a9))
+* Claude takes over a batch of labels you made but never answered (archived PR 193) ([69de42c](https://github.com/alphyriver/tealeaves/commit/69de42c25b29551e678ea63440994ae144cc3234))
+* each job uses its own model's window on a shared llama-server router (archived PR 189) ([62361bc](https://github.com/alphyriver/tealeaves/commit/62361bc58bd5c49c19e56053a3eea9c8b67cb0d2))
+* no name that isn't a contact's reaches Claude in a label task ([#65](https://github.com/alphyriver/tealeaves/issues/65)) ([a8fc909](https://github.com/alphyriver/tealeaves/commit/a8fc909a59eae3776376fc12f4f4e8f96c25b671))
+* read output whole before grep -q in the Postgres upgrade and its check (archived PR 120) ([a0e6db8](https://github.com/alphyriver/tealeaves/commit/a0e6db891752652b6ed74cfec45bf81db4704737))
+* the anonymiser keeps common words, the app's own wording and town names whole ([#52](https://github.com/alphyriver/tealeaves/issues/52)) ([eb725ae](https://github.com/alphyriver/tealeaves/commit/eb725aec2cbab23aea8c6c358ab29282adbbbe13))
+* the bake-off sends the summary schema, as the summary job does (archived PR 158) ([71d3b6f](https://github.com/alphyriver/tealeaves/commit/71d3b6f5cd934bdc8c5ca9c973c986f1ae4156bb))
+* the model bake-off runs one model at a time (archived PR 178) ([b38d15a](https://github.com/alphyriver/tealeaves/commit/b38d15ae536fbd065df5c4dcfd7e1dfdd259f038))
+* the token budget counts with each job's model on a router-mode llama-server (archived PR 192) ([6dc3452](https://github.com/alphyriver/tealeaves/commit/6dc34528e02e8d68002cfdee09a2a009b9b0fc9c))
+* topics names its topics once and lists each conversation under at most 3, so the server bounds the answer ([#61](https://github.com/alphyriver/tealeaves/issues/61)) ([726fe2b](https://github.com/alphyriver/tealeaves/commit/726fe2b4042b6541677bcd908235158413786868))
+* topics reads only as many summaries a call as its answer has room to list ([#53](https://github.com/alphyriver/tealeaves/issues/53)) ([f7bc85a](https://github.com/alphyriver/tealeaves/commit/f7bc85a97f6e19622ad4401bdfa54d0693e3848e))
+
+
+### Performance
+
+* long jobs can read the closest and a spread of conversations (archived PR 166) ([fc61f77](https://github.com/alphyriver/tealeaves/commit/fc61f77b69bc08fa09a44a5d343638e834e6375d))
+* model jobs can run two at once, checked first with tealeaves slots-check (archived PR 164) ([3a98d2a](https://github.com/alphyriver/tealeaves/commit/3a98d2ae915c5d1c5c2f3ad4407d01393728c3d1))
+* score sentiment shortest first, with half precision behind a check (archived PR 159) ([155649d](https://github.com/alphyriver/tealeaves/commit/155649debb7a4087abf7291dc682a19bb8da85c1))
+* short conversations can go without a summary, checked first on the Checks page (archived PR 160) ([09abdd8](https://github.com/alphyriver/tealeaves/commit/09abdd8cf5afc711b3c8cfb7ffc773ec50576ce1))
+
+
+### Docs
+
+* a CLAUDE.md with the working rules (archived PR 148) ([4187af0](https://github.com/alphyriver/tealeaves/commit/4187af0e0b0c6b37258d9367578ed62975498cb3))
+* a README for new users, and a quick start on the demo data (archived PR 165) ([96c73ac](https://github.com/alphyriver/tealeaves/commit/96c73ac6bf8d03c0c63ec14e9fa9d9f0b93c4496))
+* changelog links from before the rebuild point at the rewritten commits ([#47](https://github.com/alphyriver/tealeaves/issues/47)) ([04cc2b9](https://github.com/alphyriver/tealeaves/commit/04cc2b97c1f5552f7c2a735530b2cece811f514b))
+* the architecture page lists the MCP check tools and token scopes, and docs drop pre-rebuild numbers ([#50](https://github.com/alphyriver/tealeaves/issues/50)) ([287f7b9](https://github.com/alphyriver/tealeaves/commit/287f7b976f1049c93fdfaa832294cdcd0f161d53))
+* the roadmap moves into milestones (archived PR 142) ([e1a3281](https://github.com/alphyriver/tealeaves/commit/e1a32816125a2e818b07c55fb97e026654e3ead5))
+* the stock-take is brought up to date (archived PR 168) ([a06a033](https://github.com/alphyriver/tealeaves/commit/a06a033660f6ed540e69211ba5acd556b8a4bc2c))
+* the test suite notes match CI (archived PR 125) ([f25dcb1](https://github.com/alphyriver/tealeaves/commit/f25dcb11ae08bb6a7004cd74c72fb11042c666a2))
+
 ## [0.6.1](https://github.com/alphyriver/tealeaves/compare/v0.6.0...v0.6.1) (2026-12-20)
 
 
