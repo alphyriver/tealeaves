@@ -406,16 +406,11 @@ _REF_RE = re.compile(r'"ref"\s*:\s*"([^"]*)"')
 
 
 def _answer_shape(llm) -> str:
-    """Counts that say why a topics answer failed, from the last answer the client kept: its tokens and why it
-    stopped, how many topics it named, and how many session entries (and distinct refs) it listed. Counts only:
-    nothing of the answer's text goes into the error (#59)."""
+    """Counts that say why a topics answer failed, from the last answer the client kept: how many topics it named,
+    and how many session entries (and distinct refs) it listed. Counts only: nothing of the answer's text goes into
+    the error (#59). The answer's tokens and why it stopped are in the client's own error (#63)."""
     text = getattr(llm, "last_text", None) or ""
-    usage = getattr(llm, "last_usage", None) or {}
     parts = []
-    if usage.get("completion_tokens") is not None:
-        parts.append(f"answer {usage['completion_tokens']:,} tokens")
-    if getattr(llm, "last_finish_reason", None):
-        parts.append(f"finish {llm.last_finish_reason}")
     if text:
         names = _NAMES_RE.search(text)
         if names:
