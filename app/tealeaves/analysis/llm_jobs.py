@@ -57,6 +57,10 @@ SCHEMAS = {
     # One name for a group of similar topics (#69), as long as a topic name may be.
     "topic_group": {"type": "object", "required": ["name"],
                     "properties": {"name": {"type": "string", "maxLength": 40}}},
+    # An answer from the conversation summaries, citing the S-refs it used (#68).
+    "ask": {"type": "object", "required": ["answer", "refs"], "properties": {
+        "answer": {"type": "string", "maxLength": 1500},
+        "refs": {"type": "array", "maxItems": 20, "items": {"type": "string", "maxLength": 8}}}},
     "person_labels": {"type": "object", "required": ["big_five"], "properties": {"big_five": {"type": "object"}}},
     "self_profile": {"type": "object", "required": ["big_five"], "properties": {"big_five": {"type": "object"}}},
     "period_notes": {"type": "object", "required": ["notes"], "properties": {"notes": {"type": "array", "items": {
@@ -495,8 +499,8 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
 def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict[str, set[int]], dict, str]:
     """Group a person's topics when there are more than analysis.topics_max (#69): embed the names, cluster them
     (topic_groups.cluster), and name each group of two or more with one call that reads only the group's topic
-    names: no one's name is in the prompt. Each conversation keeps at most TOPICS_PER_SESSION groups, the largest. Returns the grouped topics and
-    what to record in the fit note: how many topics there were, and how many group names the model couldn't give
+    names: no one's name is in the prompt. Each conversation keeps at most TOPICS_PER_SESSION groups, the largest.
+    Returns the grouped topics and what to record in the fit note: how many topics there were, and how many group names the model couldn't give
     (those groups take their largest topic's name), and why the topics weren't grouped, if they weren't: when the
     names can't be embedded the topics stay as they were, and the fit note says so in counts only."""
     names = sorted(merged, key=lambda n: (-len(merged[n]), n))  # largest first, then by name: the same order each time
@@ -508,9 +512,8 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
         if isinstance(e, ModelServerDown):
             raise
         # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
-        status = re.match(r"embeddings (\d{3})", str(e))
         return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (
-            f"the model gateway answered {status.group(1)})" if status else "the embedding call failed)")
+            f"the model gateway answered {e.status})" if e.status else "the embedding call failed)")
     cap = topic_groups.max_topics(ctx.c)
     groups = topic_groups.cluster(vectors, topic_groups.max_distance(ctx.c), cap)
     version, system = load_prompt("topic_group")
@@ -855,6 +858,92 @@ def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
     return {"embedded": n}
 
 
+# ---------------------------------------------------------------- questions (#68)
+
+ASK_SESSIONS = 12  # conversations an answer reads at most (analysis.ask_sessions); fewer when the budget is smaller
+
+
+def ask_sessions(c) -> int:
+    try:
+        return min(50, max(1, int(c.get("analysis.ask_sessions") or ASK_SESSIONS)))
+    except (TypeError, ValueError):
+        return ASK_SESSIONS
+
+
+def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, limit: int) -> list[tuple]:
+    """The summarised conversations closest to the question, closest first: (session id, started, chat name,
+    payload). Excluded and deleted chats, excluded or forgotten people and superseded summaries are left out. With a
+    person, only their direct chat and group chats they are in; with dates, only conversations started in them."""
+    return ctx.conn.execute(
+        """SELECT s.id, s.started_at, coalesce(p.display_name, ch.title, 'a chat'), f.payload
+           FROM embeddings e
+           JOIN sessions s ON s.id = e.ref_id
+           JOIN chats ch ON ch.id = s.chat_id AND NOT ch.excluded AND ch.deleted_at IS NULL
+           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+           WHERE e.scope = 'session' AND e.model = %(model)s
+             AND (p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))
+             AND (%(pid)s::bigint IS NULL OR ch.counterpart_person_id = %(pid)s OR EXISTS (
+                  SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(pid)s))
+             AND (%(start)s::date IS NULL OR s.started_at >= %(start)s::date::timestamp AT TIME ZONE %(tz)s)
+             AND (%(end)s::date IS NULL OR s.started_at < (%(end)s::date + 1)::timestamp AT TIME ZONE %(tz)s)
+           ORDER BY e.vector <=> %(v)s::vector, s.id LIMIT %(n)s""",
+        {"model": ctx.llm.embed_alias, "pid": person_id, "start": start, "end": end, "tz": str(ctx.tz),
+         "v": json.dumps(vector), "n": limit}).fetchall()
+
+
+def job_ask(ctx: Ctx, scope: dict) -> dict:
+    """Answer one question from the conversation summaries closest to it (#68), with your own model only. The
+    question is embedded, the closest summaries that fit the budget are read in date order, and the answer cites
+    the ones it used; a reference the model made up is dropped. The answer is stored as a finding of kind 'answer',
+    and the question records every conversation it read."""
+    q = ctx.conn.execute("SELECT question, person_id, date_from, date_to FROM questions WHERE id = %s",
+                         (scope["question_id"],)).fetchone()
+    if q is None:
+        return {"skipped": "the question was deleted"}
+    if ctx.route("ask") != "local":
+        raise ValueError("questions are answered by your own model only: set analysis.routes.ask to local")
+    question, pid, start, end = q
+    version, template = load_prompt("ask")
+    system = fill(template, owner=ctx.me_name)
+    bud = ctx.budget("ask", system)
+    found = _closest(ctx, ctx.llm.embed([question])[0], pid, start, end, ask_sessions(ctx.c))
+    head = f"Question: {question}\n\nConversations:\n"
+    kept = []
+    for row in found:  # closest first, as many as fit
+        trial = kept + [row]
+        trial.sort(key=lambda r: (r[1], r[0]))
+        if not bud.fits(head + _ask_lines(ctx, trial)):
+            break
+        kept = trial
+    model = ctx.model_for("local")
+    payload: dict = {"answer": None, "cited": []}
+    if kept:
+        res, _route, model = ctx.run("ask", system, head + _ask_lines(ctx, kept), [pid] if pid else [])
+        ref_map = {f"S{i}": r[0] for i, r in enumerate(kept, 1)}
+        cited = list(dict.fromkeys(ref_map[r] for r in res.get("refs", []) if r in ref_map))
+        payload = {"answer": str(res.get("answer", "")).strip(), "cited": cited,
+                   "made_up_refs": sum(1 for r in res.get("refs", []) if r not in ref_map)}
+    read = [r[0] for r in kept]
+    fit = {"closest": len(found), "read": len(read)}
+    ids = _store(ctx, kind="answer", job_key=_job_key("ask", f"question:{scope['question_id']}", "once", model,
+                                                       version),
+                 supersede_prefix=f"ask|question:{scope['question_id']}|",
+                 rows=[{"person_id": pid, "window_start": min((r[1] for r in kept), default=None),
+                        "window_end": max((r[1] for r in kept), default=None), "route": "local", "model": model,
+                        "prompt_version": version, "payload": payload,
+                        "input_ref": {"question_id": scope["question_id"], "session_ids": read, "fit": fit}}])
+    ctx.conn.execute("UPDATE questions SET finding_id = %s, read_session_ids = %s WHERE id = %s",
+                     (ids[0], read, scope["question_id"]))
+    return {"question_id": scope["question_id"], "read": len(read), "cited": len(payload["cited"])}
+
+
+def _ask_lines(ctx: Ctx, rows) -> str:
+    return "\n".join(f"S{i} ({started.astimezone(ctx.tz):%Y-%m-%d}, with {who}): {p.get('summary', '')}"
+                     + (f" [topics: {', '.join(map(str, p.get('topics', [])))}]" if p.get("topics") else "")
+                     for i, (_sid, started, who, p) in enumerate(rows, 1))
+
+
 HANDLERS = {
     "session_summary": job_session_summary,
     "open_loops": job_open_loops,
@@ -862,4 +951,5 @@ HANDLERS = {
     "person_labels": job_person_labels,
     "self_profile": job_self_profile,
     "embed_sessions": job_embed_sessions,
+    "ask": job_ask,
 }

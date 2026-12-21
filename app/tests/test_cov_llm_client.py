@@ -282,7 +282,8 @@ def test_embeddings_when_the_gateway_is_down_or_refuses(make):
         make(Gateway(httpx.Response(502, text="bad gateway"))).embed(["a"])
     with pytest.raises(llm_mod.LLMError, match="embeddings 400: wrong model") as e:
         make(Gateway(httpx.Response(400, text="wrong model"))).embed(["a"])
-    assert not isinstance(e.value, llm_mod.ModelServerDown)
+    assert not isinstance(e.value, llm_mod.ModelServerDown) and e.value.status == 400  # the status on its own (#69)
+    assert llm_mod.LLMError("no status").status is None
 
 
 def test_unreachable_wording_check():

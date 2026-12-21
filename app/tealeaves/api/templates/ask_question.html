@@ -1,0 +1,57 @@
+{% extends "base.html" %}{% block title %}Question{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/ask">Ask</a></p>{% endblock %}
+{% macro conv(c) -%}
+<div class="day">
+<div class="when">{{ c.started.strftime('%-d %b %Y') }}</div>
+<div><p class="what"><a href="/conversations/{{ c.id }}">{{ 'In ' if c.group else 'With ' }}{{ c.who }}</a>, {{ c.messages }} message{{ 's' if c.messages != 1 }}</p>
+<p class="topics">{{ c.summary or 'No summary.' }}</p></div>
+</div>
+{%- endmacro %}
+{% block body %}
+<p class="lede ask-q" data-key="question">{{ q.question }}</p>
+<p class="key" data-key="filters">Asked {{ q.asked.strftime('%-d %b %Y at %H:%M') }}, about {{ 'conversations with ' ~ q.person if q.person else 'all your conversations' }}{% if q.date_from and q.date_to %} from {{ q.date_from.strftime('%-d %b %Y') }} to {{ q.date_to.strftime('%-d %b %Y') }}{% elif q.date_from %} from {{ q.date_from.strftime('%-d %b %Y') }} on{% elif q.date_to %} up to {{ q.date_to.strftime('%-d %b %Y') }}{% endif %}.</p>
+
+{% if q.state in ('waiting', 'answering') %}
+<section data-key="pending">
+<h2>Answer</h2>
+<p class="prose">{% if q.state == 'answering' %}Your model is reading the closest conversation summaries now.{% elif ahead %}Waiting for the model: {{ ahead }} job{{ 's' if ahead != 1 }} ahead of this question.{% else %}Next in line for the model.{% endif %}
+{%- if llm_hours %} Model jobs run only between {{ llm_hours }}.{% endif %}</p>
+</section>
+<p class="key live-note" data-key="live-note" data-live-every="5">This page shows the answer when it is ready.</p>
+{% elif q.state == 'failed' %}
+<section data-key="failed">
+<h2>Answer</h2>
+<p class="bad">The question couldn't be answered{% if q.attempts %} after {{ q.attempts }} tr{{ 'y' if q.attempts == 1 else 'ies' }}{% endif %}.{% if q.error %} <span class="muted">{{ q.error }}</span>{% endif %}</p>
+<form method="post" action="/ask" class="inline-form">
+<input type="hidden" name="question" value="{{ q.question }}"><input type="hidden" name="person" value="{{ q.person_id or '' }}">
+<input type="hidden" name="date_from" value="{{ q.date_from or '' }}"><input type="hidden" name="date_to" value="{{ q.date_to or '' }}">
+<button class="primary">Ask again</button></form>
+</section>
+{% else %}
+<section data-key="answer">
+<h2>Answer</h2>
+{% if q.answer %}<p class="prose answer">{{ q.answer }}</p>
+{% elif q.read %}<p class="prose">Your model gave no answer.</p>
+{% else %}<p class="prose">No summarised conversation matches, so nothing was read. Widen the dates or pick someone else, or wait until more conversations are summarised.</p>{% endif %}
+<p class="key">Answered {{ q.answered.strftime('%-d %b %Y at %H:%M') }} by {{ q.model }} ({{ q.prompt_version }}){% if q.run_id %}, <a href="/runs/{{ q.run_id }}">run {{ q.run_id }}</a>{% endif %}. The answer comes from summaries your model wrote, not from the messages themselves, so open a conversation to check it.</p>
+</section>
+{% if cited %}
+<section class="wide" data-key="cited">
+<h2>From these conversations</h2>
+<div class="timeline">{% for c in cited %}{{ conv(c) }}{% endfor %}</div>
+</section>
+{% elif q.read and q.answer %}
+<p class="key" data-key="uncited">The answer names none of the conversations it read, so treat it as unsupported.</p>
+{% endif %}
+{% if others %}
+<details class="folded" data-key="others"><summary>Show the other {{ others|length }} conversation{{ 's' if others|length != 1 }} it read</summary>
+<div class="timeline">{% for c in others %}{{ conv(c) }}{% endfor %}</div></details>
+{% endif %}
+{% if missing > 0 %}<p class="key" data-key="missing">{{ missing }} of the conversations it read {{ 'is' if missing == 1 else 'are' }} gone since: deleted, or regrouped after a later import.</p>{% endif %}
+<p class="key live-note" data-key="live-note" data-live-every="off" hidden></p>
+{% endif %}
+
+<form method="post" action="/ask/{{ q.id }}/delete" class="inline-form" data-key="delete" onsubmit="return confirm('Delete this question and its answer?')">
+<button class="danger">Delete this question</button></form>
+<script src="{{ asset('live.js') }}" defer data-key="live-script"></script>
+{% endblock %}

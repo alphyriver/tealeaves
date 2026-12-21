@@ -307,9 +307,9 @@ def test_pages_show_runs_and_pin_them(seeded):
     c = TestClient(app)
     base = seeded["pinned_run"]
     status = c.get("/").text
-    assert 'id="runs"' in status and "Before the model switch" in status and "See all 19 runs" in status
+    assert 'id="runs"' in status and "Before the model switch" in status and "See all 20 runs" in status
     assert f'<td class="acts"><form class="inline" method="post" action="/runs/{base}/pin">' in status
-    assert status.count('data-run="') == 7  # latest of six kinds, and the pinned count
+    assert status.count('data-run="') == 8  # latest of seven kinds (asking a question is one), and the pinned count
     assert '<a href="/you">Your own profile</a>' in status  # the run that made your profile links to it (#162)
     assert "Unpin" in status and "local-reader (qwen2.5-14b-instruct), prompt v1" in status
 

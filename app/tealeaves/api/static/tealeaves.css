@@ -594,3 +594,23 @@ table.regression tr.broken td:first-child { color: var(--ume); font-weight: 600;
 .checkcounts input[type=number] { width: 5rem; }
 .checkcounts fieldset { border: 0; padding: 0.5rem 0; margin: 0; }
 .checkresult { max-width: 30rem; }
+/* Ask (#68): the question form, the list of questions, and a conversation's messages. */
+.askform .span-all { grid-column: 1 / -1; }
+.askform textarea { width: 100%; font: inherit; color: var(--ink); resize: vertical; }
+.asked li { grid-template-columns: 6.5rem minmax(0, 1fr) auto; }
+.asked .state { font-size: 0.85rem; color: var(--ink-soft); white-space: nowrap; }
+.asked .state.failed { color: var(--ume); }
+.ask-q { font-style: italic; }
+.answer { max-width: 45rem; }
+.transcript { list-style: none; margin: 0 0 1rem; padding: 0; border-top: 1px solid var(--ink); }
+.transcript li { display: grid; grid-template-columns: 3.5rem 8rem minmax(0, 1fr); gap: 0.25rem 1rem; padding: 0.45rem 0; border-bottom: 1px solid var(--vein); align-items: baseline; }
+.transcript .at { font-size: 0.85rem; color: var(--ink-soft); }
+.transcript .who { font-size: 0.9rem; color: var(--hojicha); overflow-wrap: anywhere; }
+.transcript .me .who { color: var(--sencha); }
+.transcript .text { font: 1rem/1.5 var(--serif); overflow-wrap: anywhere; white-space: pre-wrap; }
+@media (max-width: 760px) {
+  .askform .span2 { grid-column: auto; }
+  .asked li { grid-template-columns: minmax(0, 1fr); }
+  .transcript li { grid-template-columns: 3rem minmax(0, 1fr); }
+  .transcript .text { grid-column: 1 / -1; }
+}
