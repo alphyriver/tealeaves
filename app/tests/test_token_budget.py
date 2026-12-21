@@ -202,7 +202,7 @@ class CharLLM:
 
 def test_budget_leaves_room_for_the_system_prompt_answer_and_margin():
     from tealeaves.analysis import budget
-    b = budget.Budget(CharLLM(10_000), "local", "topics", "s" * 500)
+    b = budget.Budget(CharLLM(10_000), "local", "open_loops", "s" * 500)
     assert b.tokens == 10_000 - 500 - 2048 - 1000 - 64
     assert b.check("x" * b.tokens) == b.tokens
     with pytest.raises(budget.PromptTooLong, match="it was not sent"):
@@ -211,13 +211,13 @@ def test_budget_leaves_room_for_the_system_prompt_answer_and_margin():
     with pytest.raises(budget.PromptTooLong, match="only 0 fit"):
         tiny.check("")
     assert budget.Budget(CharLLM(5000), "local", "something_else", "").answer == budget.DEFAULT_ANSWER
-    plain = budget.Budget(object(), "claude", "topics", "abc")  # a client that can't count: the defaults
+    plain = budget.Budget(object(), "claude", "open_loops", "abc")  # a client that can't count: the defaults
     assert plain.context == 200_000 and plain.system == 1
 
 
 def test_keep_ends_newest_pack_and_shorten():
     from tealeaves.analysis import budget
-    b = budget.Budget(CharLLM(3200), "local", "topics", "")  # 3200 - 2048 - 320 - 64 = 768
+    b = budget.Budget(CharLLM(3200), "local", "open_loops", "")  # 3200 - 2048 - 320 - 64 = 768
     items = [f"{i:03d}" + "x" * 46 for i in range(40)]      # 50 characters each
     join = "\n".join
     kept, text = budget.keep_ends(items, join, b)
@@ -362,3 +362,31 @@ def test_fit_words():
         "150 of 200 summaries, 60 of 150 sample messages"
     assert llm_jobs._fit_words({"summaries": [200, 200], "samples": [0, 150], "period_notes": 9, "notes_kept": 7}) == \
         "7 notes made from 200 summaries, 0 of 150 sample messages"
+
+
+@pytest.mark.parametrize("llm, indent", [(CharLLM(16_384), None), (object(), 2)])
+def test_the_largest_topics_answer_fits_the_answer_room(llm, indent):
+    """A full batch of summaries, each listed under the most topics the prompt allows, with the longest refs and
+    topic names: the answer fits the room the budget keeps, compact or pretty-printed (#48)."""
+    import json
+    from tealeaves.analysis import budget, llm_jobs
+    b = budget.Budget(llm, "local", "topics", "system prompt")
+    texts = [f"S{i} (2026-12): A summary of about this length, with a few words about the plans. [topics: plans]"
+             for i in range(1, 2001)]
+    batches = budget.pack(texts, b, sep="\n", max_blocks=llm_jobs.topics_per_call(b, "S2000"))
+    assert len(batches) > 1 and sum(map(len, batches)) == 2000
+    for idx in batches:
+        refs = [f"S{i + 1}" for i in idx]
+        k = llm_jobs.TOPICS_PER_SESSION
+        topics = [{"name": "longest topic name", "session_refs": refs[t::llm_jobs.MAX_TOPICS] * k}
+                  for t in range(llm_jobs.MAX_TOPICS)]
+        assert sum(len(t["session_refs"]) for t in topics) == len(refs) * k
+        assert b.count(json.dumps({"topics": topics}, indent=indent)) <= b.answer
+        assert b.fits("\n".join(texts[i] for i in idx))
+
+
+def test_pack_keeps_to_at_most_max_blocks_a_chunk():
+    from tealeaves.analysis import budget
+    b = budget.Budget(CharLLM(100_000), "local", "open_loops", "")
+    assert budget.pack(["ab"] * 7, b, sep="\n", max_blocks=3) == [[0, 1, 2], [3, 4, 5], [6]]
+    assert budget.pack(["ab"] * 7, b, sep="\n") == [list(range(7))]

@@ -3,8 +3,8 @@
 A call's budget is the route's context size (llm.LLM.context_tokens) minus the system prompt, minus the room the
 answer needs, minus a 10% margin and a little for the chat template. Jobs pack what they send into that budget:
 session transcripts lose middle messages, open-loop transcripts are chunked by tokens, topics batch summaries by
-tokens, and profiles drop sample messages first, then the oldest summaries, and past that read period notes made
-from the summaries in chunks. What was left out is recorded as counts on the finding and on the run.
+tokens and by how many the answer has room to list (#48), and profiles drop sample messages first, then the oldest
+summaries, and past that read period notes made from the summaries in chunks. What was left out is recorded as counts on the finding and on the run.
 
 Ctx.run checks every prompt against its budget before it is sent, and raises PromptTooLong instead of sending one
 that would overflow.
@@ -18,7 +18,7 @@ from ..llm import CLAUDE_CONTEXT_TOKENS, DEFAULT_CONTEXT_TOKENS, estimate_tokens
 MARGIN = 0.10            # of the context, kept free for tokenizer differences and stand-ins
 TEMPLATE_TOKENS = 64     # the chat template's own tokens around the two messages
 ANSWER_TOKENS = {        # room kept for each job's answer
-    "session_summary": 1024, "open_loops": 2048, "topics": 2048, "person_labels": 3072, "self_profile": 3072,
+    "session_summary": 1024, "open_loops": 2048, "topics": 4096, "person_labels": 3072, "self_profile": 3072,
     "period_notes": 2048,
 }
 DEFAULT_ANSWER = 2048
@@ -115,13 +115,15 @@ def keep_newest(items: list, render, budget: Budget, floor: int = 0) -> tuple[li
     return best
 
 
-def pack(blocks: list[str], budget: Budget, sep: str = "\n\n") -> list[list[int]]:
-    """Group blocks, in order, into chunks that each fit the budget. Returns the block indexes of each chunk.
+def pack(blocks: list[str], budget: Budget, sep: str = "\n\n", max_blocks: int | None = None) -> list[list[int]]:
+    """Group blocks, in order, into chunks that each fit the budget and hold at most max_blocks blocks (for a job
+    whose answer grows with each block it reads). Returns the block indexes of each chunk.
     A block that doesn't fit even alone is a chunk of its own; the caller must shorten it."""
     chunks: list[list[int]] = []
     cur: list[int] = []
     for i, b in enumerate(blocks):
-        if cur and not budget.fits(sep.join([blocks[j] for j in cur] + [b])):
+        if cur and ((max_blocks and len(cur) >= max_blocks)
+                    or not budget.fits(sep.join([blocks[j] for j in cur] + [b]))):
             chunks.append(cur)
             cur = []
         cur.append(i)

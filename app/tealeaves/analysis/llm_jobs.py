@@ -366,6 +366,21 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
 
 # ---------------------------------------------------------------- topics
 
+TOPICS_PER_SESSION = 3   # the prompt's limit on how many topics one session may be listed under (#48)
+MAX_TOPICS = 15          # the schema's limit on topics per answer
+
+
+def topics_per_call(bud: tb.Budget, last_ref: str) -> int:
+    """How many summaries one topics call may read so that its largest valid answer fits the answer room (#48).
+    Every session can be listed under TOPICS_PER_SESSION topics, so the answer grows with the batch: each listing
+    costs a ref's tokens, counted with the model, and at least one token a character plus six for the quotes, the
+    comma and the spaces or line break a model may put around it: tokenizers that split numbers into single digits
+    need that much. The topic names, at their longest allowed (3 words), come off the room first."""
+    ref = max(bud.count(f'"{last_ref}", '), len(last_ref) + 6)
+    names = bud.count(json.dumps({"topics": [{"name": "longest topic name", "session_refs": []}] * MAX_TOPICS}))
+    return max(1, (bud.answer - names) // (ref * TOPICS_PER_SESSION))
+
+
 def job_topics(ctx: Ctx, scope: dict) -> dict:
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
@@ -384,7 +399,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     bud = ctx.budget("topics", system)
     texts = [tb.shorten(f"{ref} ({started.astimezone(ctx.tz):%Y-%m}): {p.get('summary', '')} "
                         f"[topics: {', '.join(p.get('topics', []))}]", bud) for ref, started, p in lines]
-    batches = tb.pack(texts, bud, sep="\n")
+    batches = tb.pack(texts, bud, sep="\n", max_blocks=topics_per_call(bud, lines[-1][0]))
     for idx in batches:
         body = "\n".join(texts[i] for i in idx)
         res, route, model = ctx.run("topics", system, body, [pid])

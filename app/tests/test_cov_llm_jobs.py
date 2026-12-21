@@ -443,13 +443,15 @@ def test_topics_from_several_batches_are_merged_by_name(conn):
     _summarise(conn, chat_id)
     answers = iter([{"topics": [{"name": "Food", "session_refs": ["S1"]}]},
                     {"topics": [{"name": "food", "session_refs": ["S151", "S1"]}]}])
-    ctx = _ctx(conn, llm=SmallLLM(5000, {"topics": lambda user: next(answers)}))
+    ctx = _ctx(conn, llm=SmallLLM(12_000, {"topics": lambda user: next(answers)}))
     assert llm_jobs.job_topics(ctx, {"person_id": pid})["topics"] == 1
     payload = conn.execute("SELECT payload FROM findings WHERE kind = 'topic'").fetchone()[0]
     sids = [r[0] for r in conn.execute("SELECT id FROM sessions WHERE chat_id = %s ORDER BY started_at", (chat_id,))]
     assert payload["name"] == "food" and payload["session_ids"] == sorted([sids[0], sids[150]])
     lines = [c["messages"][1]["content"].count("\n") + 1 for c in ctx.llm.calls]
-    assert len(lines) == 2 and sum(lines) == 151
+    # the window holds all 151, but each call reads only as many as its largest answer has room for (#48)
+    assert len(lines) == 2 and sum(lines) == 151 and lines[0] == llm_jobs.topics_per_call(
+        ctx.budget("topics", llm_jobs.fill(llm_jobs.load_prompt("topics")[1], owner="Me", other="Ana")), "S151")
 
 
 # ---------------------------------------------------------------- labels and the Self profile

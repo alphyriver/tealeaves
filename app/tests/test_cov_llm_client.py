@@ -345,7 +345,7 @@ def test_a_cut_off_answer_is_asked_again_without_sending_it_back(make):
     gw = Gateway(_cut('{"mood": "a long and winding', {"prompt_tokens": 9, "completion_tokens": 2048}),
                  _reply('{"mood": "brief"}', {"prompt_tokens": 9, "completion_tokens": 5}))
     msgs = [{"role": "system", "content": "sys"}, {"role": "user", "content": "the transcript"}]
-    assert make(gw, conn).complete_json("topics", msgs, SCHEMA) == {"mood": "brief"}
+    assert make(gw, conn).complete_json("open_loops", msgs, SCHEMA) == {"mood": "brief"}
     second = gw.bodies()[1]["messages"]
     assert len(second) == 2 and all(m["role"] != "assistant" for m in second)
     assert second[1]["content"].startswith("the transcript\n\nYour last answer ran past 2,048 tokens")
@@ -362,8 +362,8 @@ def test_a_note_is_added_as_its_own_message_when_the_last_is_not_the_users():
 
 def test_two_cut_off_answers_fail_with_a_clear_error(make):
     gw = Gateway(_cut('{"mood": "on and'), _cut('{"mood": "on and on'))
-    with pytest.raises(llm_mod.LLMError, match="topics: .*the answer ran past 2,048 tokens and was cut off"):
-        make(gw).complete_json("topics", [{"role": "user", "content": "x"}], SCHEMA)
+    with pytest.raises(llm_mod.LLMError, match="open_loops: .*the answer ran past 2,048 tokens and was cut off"):
+        make(gw).complete_json("open_loops", [{"role": "user", "content": "x"}], SCHEMA)
     assert len(gw.requests) == 2
 
 
