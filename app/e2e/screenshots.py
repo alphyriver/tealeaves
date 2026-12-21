@@ -77,6 +77,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people", "/people", {}),
         ("person", f"/people/{mei}", {}),
         ("person-rated", f"/people/{seeded['people']['Darren Koh']}", {}),
+        ("you", "/you", {}),
+        ("you-style", "/you/style", {}),
         ("person-merge", f"/people/{mei}/merge", {}),
         ("events", "/events", {}),
         ("mood", "/mood", {}),

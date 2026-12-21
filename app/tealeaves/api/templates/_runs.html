@@ -4,7 +4,7 @@
 <table class="runs"><tr><th>Run</th><th>What it did</th><th>Made with</th><th></th></tr>
 {% for r in runs %}<tr data-run="{{ r.id }}" data-status="{{ r.status }}"{% if r.pinned %} data-pinned{% endif %}>
 <td><a href="/runs/{{ r.id }}">Run {{ r.id }}</a><br><span class="muted" style="white-space:nowrap">{{ r.started.strftime('%-d %b, %H:%M') if r.started }}</span></td>
-<td>{{ r.what }}{% if r.who %} <span class="muted">for {{ r.who }}</span>{% endif %}
+<td>{% if r.href %}<a href="{{ r.href }}">{{ r.what }}</a>{% else %}{{ r.what }}{% endif %}{% if r.who %} <span class="muted">for {{ r.who }}</span>{% endif %}
 <br><span class="{{ 'bad' if r.status == 'failed' else 'muted' }}">{{ r.status_word }}{% if r.took %} in {{ r.took }}{% endif %}{% if r.pinned %}. Pinned{% endif %}</span>
 {%- if r.note %}<br><span class="runnote">{{ r.note }}</span>{% endif %}
 {%- if r.check %}<br><a href="/regression/{{ r.check.id }}" class="{{ 'bad' if not r.check.passed }}">{{ 'Same as' if r.check.passed else 'Differs from' }} {{ 'runs' if '-' in r.check.baseline or ',' in r.check.baseline else 'run' }} {{ r.check.baseline }}</a>{% endif %}</td>

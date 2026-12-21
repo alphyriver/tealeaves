@@ -629,3 +629,58 @@ def wording(conn, pid: int) -> dict | None:
     from .. import config as cfg
     return {"them": side["received"], "you": side["sent"], "strategies": used[:6], "more": max(0, len(used) - 6),
             "value_rows": values, "values_error": cfg.get_state(conn, "values_dictionary_error")}
+
+
+YOU_ROWS = 8      # rows a section of the You page shows before its link to the full table
+YOU_PAGE = 50     # rows a page of a full table shows
+STYLE_COLUMNS = ("messages_sent", "msg_length", "msg_length_diff", "emoji_rate_diff", "formality_diff",
+                 "style_matching_diff", "reply_latency_median")
+
+
+def self_style(conn, limit: int = YOU_ROWS, offset: int = 0) -> tuple[list[dict], int]:
+    """How you write to each person against your own average (#162, the design doc's "style shift by contact"),
+    from the self_by_person rollups over all time: people you sent at least five messages to one to one, the most
+    messages first. Excluded and forgotten people are left out. Returns a page of rows and how many there are."""
+    rows = conn.execute(
+        """SELECT r.person_id, p.display_name, r.metric, r.value FROM metric_rollups r
+           JOIN persons p ON p.id = r.person_id
+           WHERE r.scope = 'self_by_person' AND r.period = 'all' AND r.metric = ANY(%s)
+             AND NOT p.excluded AND p.forgotten_at IS NULL""", (list(STYLE_COLUMNS),)).fetchall()
+    people: dict[int, dict] = {}
+    for pid, name, metric, value in rows:
+        people.setdefault(pid, {"id": pid, "name": name, **dict.fromkeys(STYLE_COLUMNS)})[metric] = value
+    ranked = sorted((p for p in people.values() if p.get("messages_sent")),
+                    key=lambda p: (-p["messages_sent"], p["name"], p["id"]))
+    for p in ranked:
+        p["reply"] = duration(p.get("reply_latency_median"))
+    return ranked[offset:offset + limit], len(ranked)
+
+
+def owed(conn, limit: int = YOU_ROWS, offset: int = 0) -> tuple[list[dict], int]:
+    """Open loops that are yours to follow up (the design doc's "what you owe"), newest conversation first, with
+    the person each is with. Excluded and forgotten people are left out."""
+    where = """FROM findings f JOIN persons p ON p.id = f.person_id LEFT JOIN sessions s ON s.id = f.session_id
+               WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.payload->>'owner' = 'me'
+                 AND coalesce(f.payload->>'status', 'open') = 'open' AND NOT p.excluded AND p.forgotten_at IS NULL"""
+    total = conn.execute(f"SELECT count(*) {where}").fetchone()[0]
+    rows = conn.execute(
+        f"""SELECT f.payload->>'text', p.id, p.display_name, s.started_at {where}
+            ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
+    return [{"text": t, "pid": pid, "name": name, "at": at} for t, pid, name, at in rows], total
+
+
+def self_summary(conn, me: int, today: date) -> dict:
+    """The You page's opening line: what you sent one to one and in groups, to how many people, since when,
+    and a sparkline of the words you sent per month over the last 12 months."""
+    sent, people, first = conn.execute(
+        """SELECT count(*), count(DISTINCT ch.counterpart_person_id) FILTER (WHERE ch.kind = 'direct'), min(m.sent_at)
+           FROM messages m JOIN chats ch ON ch.id = m.chat_id
+           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE m.is_me AND NOT ch.excluded AND ch.deleted_at IS NULL AND coalesce(p.excluded, false) = false
+             AND coalesce(m.media_type, '') <> 'service'""").fetchone()
+    months = months_back(today)
+    monthly = dict(conn.execute(
+        """SELECT period_start, value FROM metric_rollups WHERE scope = 'self' AND period = 'month'
+             AND metric = 'words.sent' AND period_start >= %s""", (months[0],)).fetchall())
+    return {"sent": sent, "people": people, "first": first,
+            "spark": spark_points([monthly.get(m) for m in months]) if monthly else None}

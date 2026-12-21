@@ -204,6 +204,7 @@ RUN_KINDS = {
     "check_labels": "Claude labelling conversations", "check_short": "Claude labelling short conversations",
     "check_pairs": "Claude judging summary pairs",
 }
+RUN_PAGES = {"self_profile": "/you"}
 STATUS_WORDS = {"running": "Running", "done": "Finished", "failed": "Failed", "held": "Held"}
 NOTE_MAX = 200
 STATUS_RUNS = 8   # rows of the runs table on Status; the rest are on /runs
@@ -335,6 +336,7 @@ def describe(conn, row, tz) -> dict:
         "made_with": made_with(kind, models, versions), "models": models or {}, "versions": versions or {},
         "result": result, "code_version": code, "config_hash": chash,
         "check": check,  # the newest regression check of this run against a baseline (#86)
+        "href": RUN_PAGES.get(kind),  # the page that shows what it made, where one does (#162)
     }
 
 

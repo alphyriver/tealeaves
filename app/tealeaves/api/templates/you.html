@@ -1,0 +1,79 @@
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import made_by %}{% block title %}You{% endblock %}
+{% block body %}
+{% set s = summary %}
+<article class="profile">
+<p class="standfirst">
+{%- if s and s.sent -%}
+You've sent <b>{{ '{:,}'.format(s.sent) }} message{{ 's' if s.sent != 1 }}</b>{% if s.spark %} {{ fig.spark(s.spark, 'you', 'Words you sent per month over the last 12 months') }}{% endif %} since {{ s.first.strftime('%B %Y') }}, in group chats and one to one{% if s.people %} with {{ '{:,}'.format(s.people) }} {{ 'person' if s.people == 1 else 'people' }}{% endif %}.
+{%- else -%}
+Nothing you've sent has been read yet. Your page fills in once a chat is imported.
+{%- endif -%}
+</p>
+{% if s and s.spark %}<p class="key">The small line is the words you sent each month over the last 12 months.</p>{% endif %}
+</article>
+
+<section class="wide" id="profile">
+<h2>How you come across</h2>
+{% if labels %}
+<p class="key">How you write across your chats, as the local model read it from your own messages and the conversation summaries. It describes your writing, not who you are, and you write differently for different readers.</p>
+{% if big_five %}
+<h3>Five traits</h3>
+<div class="traitgrid mine">
+{% for t in big_five %}<div>
+<div class="head"><span>{{ t.name }}</span><small>{{ '%g'|format(t.score|round(1)) }} of 5</small></div>
+<div class="scale" aria-hidden="true"><i style="left:{{ ((t.score - 1) * 25)|round(1) }}%"></i></div>
+</div>{% endfor %}</div>
+<p class="key">Personality read from text agrees only modestly with what people report about themselves: about r = 0.3 across large studies, and for language models given no training too. You also know your own inner states better than anyone reading your messages does. So take these as a reading of how your writing comes across, and watch how they change over time rather than any one score.</p>
+{% endif %}
+{% if traits %}
+<h3>How you write</h3>
+<div class="traitgrid mine">
+{% for t in traits %}<div>
+<div class="head"><span>{{ t.name }}</span><small>{{ t.score }} of 5</small></div>
+<div class="scale" aria-hidden="true"><i style="left:{{ (t.score - 1) * 25 }}%"></i></div>
+{% if t.quote %}<q>{{ t.quote }}</q>{% endif %}
+</div>{% endfor %}</div>
+{% endif %}
+{% if labels.interests %}<p class="prose" style="margin-top: 1rem">Interests: {{ labels.interests|join(', ') }}.</p>{% endif %}
+{% if labels.get('values') %}<p class="prose">What seems to matter to you, as the local model read it: {{ labels.get('values')|map(attribute='value')|join(', ') }}.</p>{% endif %}
+{% if by_contact %}
+<h3>How you write differently to some people</h3>
+<ul class="loops">{% for x in by_contact %}<li><b>{{ x.person }}</b>: {{ x.note }}</li>{% endfor %}</ul>
+{% endif %}
+<p class="muted">{% if labels.words_in_window %}Read from {{ '{:,}'.format(labels.words_in_window) }} words you wrote{% else %}Read from your messages{% endif %}{% if made_at and not made %}, on {{ made_at.strftime('%-d %B %Y') }}{% endif %}{% if confidence is not none %}; overall confidence {{ (confidence * 100)|round|int }}%{% endif %}. These figures describe; they haven't been checked against your labels yet.</p>
+{{ made_by(made) }}
+{% else %}
+<p class="key">The local model hasn't written your profile yet. It does so after your conversations are summarised, once it has at least a couple of thousand words of yours to read.</p>
+{% endif %}
+</section>
+
+{% if style %}
+<section class="wide" id="style">
+<h2>Your style with each person</h2>
+<p class="key">How you write to each person you've sent at least five messages to one to one, set against your own average across everyone. More messages first.</p>
+<table class="you-style">
+<thead><tr><th scope="col">Person</th><th scope="col">Messages you sent</th><th scope="col">Words a message</th><th scope="col">Emoji per 100 words</th><th scope="col">Style matching</th><th scope="col">Your typical reply</th></tr></thead>
+<tbody>{% for r in style %}<tr>
+<td class="name"><a href="/people/{{ r.id }}">{{ r.name }}</a></td>
+<td data-label="Messages you sent">{{ '{:,}'.format(r.messages_sent|int) }}</td>
+<td data-label="Words a message">{% if r.msg_length is not none %}{{ '%.1f'|format(r.msg_length) }}{% if r.msg_length_diff is not none %} <span class="muted">({{ '%+.1f'|format((r.msg_length_diff|round(1)) + 0) }})</span>{% endif %}{% endif %}</td>
+<td data-label="Emoji per 100 words">{% if r.emoji_rate_diff is not none %}{{ '%+.1f'|format((r.emoji_rate_diff|round(1)) + 0) }}{% endif %}</td>
+<td data-label="Style matching">{% if r.style_matching_diff is not none %}{{ '%+.2f'|format((r.style_matching_diff|round(2)) + 0) }}{% endif %}</td>
+<td data-label="Your typical reply">{{ r.reply }}</td>
+</tr>{% endfor %}</tbody>
+</table>
+<p class="key">Figures in brackets, and the emoji and style matching columns, are the difference from your own average: above 0 is more than you usually do with others.{% if style_total > style|length %} <a href="/you/style">See all {{ '{:,}'.format(style_total) }} people</a>, 50 to a page.{% endif %}</p>
+</section>
+{% endif %}
+
+{% if owe %}
+<section class="wide" id="owed">
+<h2>What you owe</h2>
+<p class="key">Open loops that are yours to follow up, newest conversation first, as the local model found them in the conversation summaries.</p>
+<ul class="loops">
+{% for o in owe %}<li>{{ o.text }} <span class="muted" style="display:block">To <a href="/people/{{ o.pid }}">{{ o.name }}</a>{% if o.at %}, from {{ o.at.strftime('%-d %b %Y') }}{% endif %}</span></li>
+{% endfor %}</ul>
+{% if owe_total > owe|length %}<p class="key"><a href="/you/owed">See all {{ '{:,}'.format(owe_total) }} things you owe</a>, 50 to a page.</p>{% endif %}
+</section>
+{% endif %}
+{% endblock %}

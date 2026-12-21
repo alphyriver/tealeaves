@@ -1,0 +1,27 @@
+{% extends "base.html" %}{% from "_pager.html" import pager %}
+{% block title %}{{ 'Your style with each person' if which == 'style' else 'What you owe' }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/you">You</a> / {{ 'Your style with each person' if which == 'style' else 'What you owe' }}</p>{% endblock %}
+{% block body %}
+{% if which == 'style' %}
+<p class="key">How you write to each person you've sent at least five messages to one to one, set against your own average across everyone. More messages first. Figures in brackets, and the emoji and style matching columns, are the difference from your own average.</p>
+<table class="you-style">
+<thead><tr><th scope="col">Person</th><th scope="col">Messages you sent</th><th scope="col">Words a message</th><th scope="col">Emoji per 100 words</th><th scope="col">Style matching</th><th scope="col">Your typical reply</th></tr></thead>
+<tbody>{% for r in rows %}<tr>
+<td class="name"><a href="/people/{{ r.id }}">{{ r.name }}</a></td>
+<td data-label="Messages you sent">{{ '{:,}'.format(r.messages_sent|int) }}</td>
+<td data-label="Words a message">{% if r.msg_length is not none %}{{ '%.1f'|format(r.msg_length) }}{% if r.msg_length_diff is not none %} <span class="muted">({{ '%+.1f'|format((r.msg_length_diff|round(1)) + 0) }})</span>{% endif %}{% endif %}</td>
+<td data-label="Emoji per 100 words">{% if r.emoji_rate_diff is not none %}{{ '%+.1f'|format((r.emoji_rate_diff|round(1)) + 0) }}{% endif %}</td>
+<td data-label="Style matching">{% if r.style_matching_diff is not none %}{{ '%+.2f'|format((r.style_matching_diff|round(2)) + 0) }}{% endif %}</td>
+<td data-label="Your typical reply">{{ r.reply }}</td>
+</tr>{% else %}<tr><td colspan=6 class="muted">No one yet: this needs at least five messages you sent one to one.</td></tr>{% endfor %}</tbody>
+</table>
+{% else %}
+<p class="key">Open loops that are yours to follow up, newest conversation first, as the local model found them in the conversation summaries.</p>
+<table>
+<thead><tr><th scope="col">What</th><th scope="col">To</th><th scope="col">From</th></tr></thead>
+<tbody>{% for o in rows %}<tr><td>{{ o.text }}</td><td class="name"><a href="/people/{{ o.pid }}">{{ o.name }}</a></td><td>{{ o.at.strftime('%-d %b %Y') if o.at else '' }}</td></tr>
+{% else %}<tr><td colspan=3 class="muted">Nothing is waiting on you.</td></tr>{% endfor %}</tbody>
+</table>
+{% endif %}
+{% if total %}{{ pager('/you/' ~ which, page, pages, first, last, total) }}{% endif %}
+{% endblock %}
