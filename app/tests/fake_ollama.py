@@ -33,9 +33,9 @@ def _answer(system: str, user: str) -> dict:
                            "session_ref": refs[0], "status": "open"},
                           {"text": "confirm Saturday plan", "owner": "them", "kind": "plan",
                            "session_ref": refs[-1], "status": "open"}]}
-    if "topic" in s and "session_refs" in s:
-        return {"topics": [{"name": "weekend plans", "session_refs": refs},
-                           {"name": "food", "session_refs": refs[:1]}]}
+    if "topic" in s and '"sessions"' in s:
+        return {"topics": ["weekend plans", "food"],
+                "sessions": [{"ref": ref, "topics": [0, 1] if i == 0 else [0]} for i, ref in enumerate(refs)]}
     if "big_five" in s:
         out = {"big_five": {k: r(v) for k, v in zip(
             ["openness", "conscientiousness", "extraversion", "agreeableness", "emotional_stability"],

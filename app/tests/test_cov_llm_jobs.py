@@ -62,9 +62,9 @@ class FakeLLM:
                                "kind": "plan", "status": "done"},
                               {"text": "made up", "owner": "me", "session_ref": "S999"}]}
         if job_type == "topics":
-            return {"topics": [{"name": " Weekend Plans ", "session_refs": refs[:2]},
-                               {"name": "", "session_refs": refs},
-                               {"name": "ghost", "session_refs": ["S999"]}]}
+            return {"topics": [" Weekend Plans ", "", "ghost"],
+                    "sessions": [{"ref": r, "topics": [0, 1, 9]} for r in refs[:2]]   # "" and position 9: ignored
+                                + [{"ref": "S999", "topics": [2]}]}                    # not a session it read
         if job_type in ("person_labels", "self_profile"):
             r = lambda s, q="": {"score": s, "confidence": 0.95, "evidence": refs[:2], "quote": q}  # noqa: E731
             return {"big_five": {"openness": r(4, "we can meet at the station"), "extraversion": r(9),
@@ -441,8 +441,8 @@ def test_topics_from_several_batches_are_merged_by_name(conn):
     from tealeaves.analysis import llm_jobs
     chat_id, pid = _seed(conn, sessions=151)  # summaries go to the model in batches that fit its window
     _summarise(conn, chat_id)
-    answers = iter([{"topics": [{"name": "Food", "session_refs": ["S1"]}]},
-                    {"topics": [{"name": "food", "session_refs": ["S151", "S1"]}]}])
+    answers = iter([{"topics": ["Food"], "sessions": [{"ref": "S1", "topics": [0]}]},
+                    {"topics": ["food"], "sessions": [{"ref": "S151", "topics": [0]}, {"ref": "S1", "topics": [0]}]}])
     ctx = _ctx(conn, llm=SmallLLM(12_000, {"topics": lambda user: next(answers)}))
     assert llm_jobs.job_topics(ctx, {"person_id": pid})["topics"] == 1
     payload = conn.execute("SELECT payload FROM findings WHERE kind = 'topic'").fetchone()[0]
@@ -452,6 +452,68 @@ def test_topics_from_several_batches_are_merged_by_name(conn):
     # the window holds all 151, but each call reads only as many as its largest answer has room for (#48)
     assert len(lines) == 2 and sum(lines) == 151 and lines[0] == llm_jobs.topics_per_call(
         ctx.budget("topics", llm_jobs.fill(llm_jobs.load_prompt("topics")[1], owner="Me", other="Ana")), "S151")
+
+
+class TopicsLLM(SmallLLM):
+    """Answers topics calls in turn from `steps`: a dict is the answer; an exception is raised after setting the
+    last answer's text, usage and finish reason, as the real client keeps them (#59). Records each call's schema."""
+
+    def __init__(self, context, steps):
+        super().__init__(context)
+        self.steps, self.schemas = iter(steps), []
+
+    def complete_json(self, job_type, messages, schema, route="local", gate=None):
+        if job_type != "topics":
+            return super().complete_json(job_type, messages, schema, route, gate)
+        self.calls.append({"job_type": job_type, "route": route, "messages": messages})
+        self.schemas.append(schema)
+        step = next(self.steps)
+        if isinstance(step, Exception):
+            self.last_text = ('{"topics": ["a secret topic", "b"], "sessions": [{"ref": "S1", "topics": [0, 1]}, '
+                              '{"ref": "S2", "topics": [0]}, {"ref": "S1", "topics": [1')
+            self.last_usage, self.last_finish_reason = {"completion_tokens": 4096}, "length"
+            raise step
+        return step
+
+
+@needs_db
+def test_topics_keep_the_batches_that_worked_and_say_why_one_failed_in_counts(conn):
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.llm import LLMError
+    chat_id, pid = _seed(conn, sessions=151)
+    _summarise(conn, chat_id)
+    llm = TopicsLLM(12_000, [{"topics": ["food"], "sessions": [{"ref": "S1", "topics": [0]}]},
+                             LLMError("topics: output did not match schema after retry: cut off")])
+    out = llm_jobs.job_topics(_ctx(conn, llm=llm), {"person_id": pid})
+    assert out["topics"] == 1 and out["failed_calls"] == 1 and out["fit"] == "2 calls"
+    err = out["errors"][0]
+    assert err.startswith("call 2 of 2: topics: output did not match schema after retry: cut off")
+    assert err.endswith("(answer 4,096 tokens, finish length, 2 topics, 3 sessions listed, 2 distinct)")
+    assert "secret" not in err  # counts only, never the answer's text
+    ref = conn.execute("SELECT input_ref FROM findings WHERE kind = 'topic'").fetchone()[0]
+    assert ref["fit"] == {"batches": 2, "failed": 1}
+    first, second = llm.schemas  # each call's schema allows only as many sessions as it read
+    lines = [c["messages"][1]["content"].count("\n") + 1 for c in llm.calls]
+    assert first["properties"]["sessions"]["maxItems"] == lines[0]
+    assert second["properties"]["sessions"]["maxItems"] == lines[1] == 151 - lines[0]
+
+
+@needs_db
+def test_topics_fail_when_no_call_gave_topics_and_stop_when_the_server_is_down(conn):
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.llm import LLMError, ModelServerDown
+    chat_id, pid = _seed(conn, sessions=3)
+    _summarise(conn, chat_id)
+    with pytest.raises(LLMError, match=r"topics: no call gave topics; call 1 of 1: cut off \(answer 4,096 tokens"):
+        llm_jobs.job_topics(_ctx(conn, llm=TopicsLLM(12_000, [LLMError("cut off")])), {"person_id": pid})
+    with pytest.raises(ModelServerDown):
+        llm_jobs.job_topics(_ctx(conn, llm=TopicsLLM(12_000, [ModelServerDown("down")])), {"person_id": pid})
+    assert conn.execute("SELECT count(*) FROM findings WHERE kind = 'topic'").fetchone()[0] == 0
+
+
+def test_answer_shape_says_nothing_without_a_kept_answer():
+    from tealeaves.analysis import llm_jobs
+    assert llm_jobs._answer_shape(object()) == ""
 
 
 # ---------------------------------------------------------------- labels and the Self profile

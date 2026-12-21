@@ -234,13 +234,14 @@ class LLM:
         """One chat call. temperature defaults to llm.temperature. On the local route, schema goes into
         response_format when llm.json_schema is on, and llm.cache_prompt and llm.thinking are passed on.
         max_tokens caps the answer (#200); why the answer stopped is kept in last_finish_reason ("length" when
-        the cap or the context cut it off)."""
+        the cap or the context cut it off), and the answer and its usage in last_text and last_usage, so a job
+        can say in counts why an answer failed (#59)."""
         local = alias != self.claude_alias
         body: dict = {"model": alias, "messages": messages,
                       "temperature": self.temperature if temperature is None else temperature}
         if max_tokens:
             body["max_tokens"] = int(max_tokens)
-        self.last_finish_reason = None
+        self.last_finish_reason = self.last_text = self.last_usage = None
         if json_mode:
             if local and schema is not None and self.json_schema:
                 body["response_format"] = {"type": "json_schema",
@@ -268,7 +269,9 @@ class LLM:
                 raise LLMError(f"LiteLLM {r.status_code}: {r.text[:500]}")
             data = r.json()
             self.last_finish_reason = data["choices"][0].get("finish_reason")
-            return data["choices"][0]["message"]["content"] or "", data.get("usage") or {}
+            self.last_text = data["choices"][0]["message"]["content"] or ""
+            self.last_usage = data.get("usage") or {}
+            return self.last_text, self.last_usage
         raise LLMError("LiteLLM failed after retries")
 
     def complete_json(self, job_type: str, messages: list[dict], schema: dict, route: str = "local",

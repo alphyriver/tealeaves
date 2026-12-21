@@ -19,6 +19,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import db, jobs
+from ..llm import LLMError, ModelServerDown
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
 from . import budget as tb
@@ -43,9 +44,15 @@ SCHEMAS = {
         "type": "object", "required": ["text", "owner"],
         "properties": {"text": {"type": "string"}, "owner": {"type": "string"}, "kind": {"type": "string"},
                        "session_ref": {"type": "string"}, "status": {"type": "string"}}}}}},
-    "topics": {"type": "object", "required": ["topics"], "properties": {"topics": {"type": "array", "maxItems": 15, "items": {
-        "type": "object", "required": ["name"],
-        "properties": {"name": {"type": "string"}, "session_refs": {"type": "array"}}}}}},
+    # Topics are named once and each session lists at most 3 of them by position, so the server's grammar bounds
+    # the answer (#59); topics_schema() adds the batch size as the most sessions.
+    "topics": {"type": "object", "required": ["topics", "sessions"], "properties": {
+        "topics": {"type": "array", "maxItems": 15, "items": {"type": "string", "maxLength": 40}},
+        "sessions": {"type": "array", "items": {
+            "type": "object", "required": ["ref", "topics"],
+            "properties": {"ref": {"type": "string"},
+                           "topics": {"type": "array", "maxItems": 3,
+                                      "items": {"type": "integer", "minimum": 0, "maximum": 14}}}}}}},
     "person_labels": {"type": "object", "required": ["big_five"], "properties": {"big_five": {"type": "object"}}},
     "self_profile": {"type": "object", "required": ["big_five"], "properties": {"big_five": {"type": "object"}}},
     "period_notes": {"type": "object", "required": ["notes"], "properties": {"notes": {"type": "array", "items": {
@@ -120,13 +127,14 @@ class Ctx:
         return tb.Budget(self.llm, self.route(job_type), kind or job_type, system)
 
     def run(self, job_type: str, system: str, user: str, person_ids: list[int],
-            schema: str | None = None) -> tuple[dict, str, str]:
+            schema: str | None = None, answer_schema: dict | None = None) -> tuple[dict, str, str]:
         """Run one LLM call on the configured route. Returns (result, route, model). A prompt over the token
         budget is never sent: PromptTooLong. schema names a call other than the job's main one (period notes),
-        which still runs on the job's route."""
+        which still runs on the job's route. answer_schema replaces the named schema for this one call (topics
+        sets the batch size in it, #59)."""
         route = self.route(job_type)
         self.budget(job_type, system, schema).check(user)
-        schema = SCHEMAS[schema or job_type]
+        schema = answer_schema or SCHEMAS[schema or job_type]
         if route == "claude":
             clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"claude:{job_type}")
             msgs = [{"role": "system", "content": clean.payload["system"]},
@@ -366,19 +374,55 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
 
 # ---------------------------------------------------------------- topics
 
-TOPICS_PER_SESSION = 3   # the prompt's limit on how many topics one session may be listed under (#48)
+TOPICS_PER_SESSION = 3   # the schema's limit on how many topics one session lists (#48, #59)
 MAX_TOPICS = 15          # the schema's limit on topics per answer
+TOPIC_NAME_CHARS = 40    # the schema's limit on a topic name's length
+
+
+def topics_schema(batch: int) -> dict:
+    """The topics schema for a call that reads `batch` summaries: at most that many sessions, each with at most
+    TOPICS_PER_SESSION topic positions. With llm.json_schema on the model server enforces it as a grammar, so the
+    answer can't grow past what topics_per_call sized the batch for (#59)."""
+    s = json.loads(json.dumps(SCHEMAS["topics"]))
+    s["properties"]["sessions"]["maxItems"] = batch
+    return s
 
 
 def topics_per_call(bud: tb.Budget, last_ref: str) -> int:
     """How many summaries one topics call may read so that its largest valid answer fits the answer room (#48).
-    Every session can be listed under TOPICS_PER_SESSION topics, so the answer grows with the batch: each listing
-    costs a ref's tokens, counted with the model, and at least one token a character plus six for the quotes, the
-    comma and the spaces or line break a model may put around it: tokenizers that split numbers into single digits
-    need that much. The topic names, at their longest allowed (3 words), come off the room first."""
-    ref = max(bud.count(f'"{last_ref}", '), len(last_ref) + 6)
-    names = bud.count(json.dumps({"topics": [{"name": "longest topic name", "session_refs": []}] * MAX_TOPICS}))
-    return max(1, (bud.answer - names) // (ref * TOPICS_PER_SESSION))
+    The answer names at most MAX_TOPICS topics of TOPIC_NAME_CHARS each, then one entry a session with at most
+    TOPICS_PER_SESSION positions (#59). An entry costs its tokens counted with the model, and at least one token a
+    character of its compact form, which also covers tokenizers that split numbers into single digits and a model
+    that indents its JSON."""
+    entry = json.dumps({"ref": last_ref, "topics": [MAX_TOPICS - 1] * TOPICS_PER_SESSION}) + ", "
+    cost = max(bud.count(entry), len(entry))
+    names = bud.count(json.dumps({"topics": ["x" * TOPIC_NAME_CHARS] * MAX_TOPICS, "sessions": []}))
+    return max(1, (bud.answer - names) // cost)
+
+
+_NAMES_RE = re.compile(r'"topics"\s*:\s*\[(.*?)\]', re.S)   # the first topics array: the names
+_QUOTED_RE = re.compile(r'"(?:[^"\\]|\\.)*"')
+_REF_RE = re.compile(r'"ref"\s*:\s*"([^"]*)"')
+
+
+def _answer_shape(llm) -> str:
+    """Counts that say why a topics answer failed, from the last answer the client kept: its tokens and why it
+    stopped, how many topics it named, and how many session entries (and distinct refs) it listed. Counts only:
+    nothing of the answer's text goes into the error (#59)."""
+    text = getattr(llm, "last_text", None) or ""
+    usage = getattr(llm, "last_usage", None) or {}
+    parts = []
+    if usage.get("completion_tokens") is not None:
+        parts.append(f"answer {usage['completion_tokens']:,} tokens")
+    if getattr(llm, "last_finish_reason", None):
+        parts.append(f"finish {llm.last_finish_reason}")
+    if text:
+        names = _NAMES_RE.search(text)
+        if names:
+            parts.append(f"{len(_QUOTED_RE.findall(names.group(1)))} topics")
+        refs = _REF_RE.findall(text)
+        parts.append(f"{len(refs)} sessions listed, {len(set(refs))} distinct")
+    return f" ({', '.join(parts)})" if parts else ""
 
 
 def job_topics(ctx: Ctx, scope: dict) -> dict:
@@ -400,28 +444,43 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     texts = [tb.shorten(f"{ref} ({started.astimezone(ctx.tz):%Y-%m}): {p.get('summary', '')} "
                         f"[topics: {', '.join(p.get('topics', []))}]", bud) for ref, started, p in lines]
     batches = tb.pack(texts, bud, sep="\n", max_blocks=topics_per_call(bud, lines[-1][0]))
-    for idx in batches:
+    failed: list[str] = []
+    for n, idx in enumerate(batches, 1):
         body = "\n".join(texts[i] for i in idx)
-        res, route, model = ctx.run("topics", system, body, [pid])
-        for t in res.get("topics", []):
-            name = str(t.get("name", "")).strip().lower()
-            if not name:
+        try:
+            res, route, model = ctx.run("topics", system, body, [pid], answer_schema=topics_schema(len(idx)))
+        except LLMError as e:
+            if isinstance(e, ModelServerDown):
+                raise
+            # The batches that worked are kept (#59); this one is counted and said why, in counts only.
+            failed.append(f"call {n} of {len(batches)}: {e}{_answer_shape(ctx.llm)}")
+            continue
+        names = [str(t).strip().lower() for t in res.get("topics", [])][:MAX_TOPICS]
+        for entry in res.get("sessions", []):
+            sid = ref_map.get(entry.get("ref")) if isinstance(entry, dict) else None
+            if sid is None:
                 continue
-            sids = {ref_map[r] for r in t.get("session_refs", []) if r in ref_map}
-            if sids:
-                merged.setdefault(name, set()).update(sids)
+            for i in entry.get("topics", [])[:TOPICS_PER_SESSION]:
+                if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(names) and names[i]:
+                    merged.setdefault(names[i], set()).add(sid)
+    if failed and not merged:
+        raise LLMError("topics: no call gave topics; " + "; ".join(failed))
     started_of = {sid: started for sid, started, _ in sessions}
     rows = []
     for name, sids in merged.items():
         times = sorted(started_of[s] for s in sids)
         rows.append({"person_id": pid, "route": route, "model": model, "prompt_version": version,
                      "window_start": times[0], "window_end": times[-1],
-                     "input_ref": {"session_ids": sorted(sids), "fit": {"batches": len(batches)}},
+                     "input_ref": {"session_ids": sorted(sids),
+                                   "fit": {"batches": len(batches), **({"failed": len(failed)} if failed else {})}},
                      "payload": {"name": name, "session_ids": sorted(sids), "count": len(sids),
                                  "first_seen": times[0].isoformat(), "last_seen": times[-1].isoformat()}})
     _store(ctx, kind="topic", job_key=_job_key("topics", f"person:{pid}", "all", model, version),
            supersede_prefix=f"topics|person:{pid}|", rows=rows)
-    return {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
+    out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
+    if failed:
+        out |= {"failed_calls": len(failed), "errors": failed}
+    return out
 
 
 # ---------------------------------------------------------------- labels
