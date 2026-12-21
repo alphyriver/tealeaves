@@ -36,6 +36,8 @@ def _answer(system: str, user: str) -> dict:
     if "topic" in s and '"sessions"' in s:
         return {"topics": ["weekend plans", "food"],
                 "sessions": [{"ref": ref, "topics": [0, 1] if i == 0 else [0]} for i, ref in enumerate(refs)]}
+    if "topic" in s and '"name"' in s:
+        return {"name": "plans and food"}
     if "big_five" in s:
         out = {"big_five": {k: r(v) for k, v in zip(
             ["openness", "conscientiousness", "extraversion", "agreeableness", "emotional_stability"],

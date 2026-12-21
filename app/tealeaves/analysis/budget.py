@@ -19,7 +19,7 @@ MARGIN = 0.10            # of the context, kept free for tokenizer differences a
 TEMPLATE_TOKENS = 64     # the chat template's own tokens around the two messages
 ANSWER_TOKENS = {        # room kept for each job's answer
     "session_summary": 1024, "open_loops": 2048, "topics": 4096, "person_labels": 3072, "self_profile": 3072,
-    "period_notes": 2048,
+    "period_notes": 2048, "topic_group": 256,
 }
 DEFAULT_ANSWER = 2048
 

@@ -27,6 +27,8 @@ analysis:
   #                                     # downloaded from the authors' study materials; unset = values aren't scored (#94)
   # retrieval: true               # long jobs read the closest and a spread of conversations, not the newest (#87)
   # retrieval_sessions: 200
+  # topics_max: 15               # more topics than this for one person are grouped by meaning, to at most this many (#69)
+  # topics_group_distance: 0.2   # topics closer than this cosine distance (bge-m3) always merge
   # model_slots: 2               # model jobs at once; match llama-server --parallel, after `tealeaves slots-check`
   # summary_min_messages: 4     # shorter conversations get no summary (#89); check them on the Checks page first
   classifier:
