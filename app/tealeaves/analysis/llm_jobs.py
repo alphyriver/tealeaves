@@ -25,6 +25,7 @@ from ..privacy.anonymiser import Anonymiser
 from . import budget as tb
 from . import retrieval
 from . import tiny
+from . import topic_groups
 from .sessions import session_messages
 
 log = logging.getLogger(__name__)
@@ -53,6 +54,9 @@ SCHEMAS = {
             "properties": {"ref": {"type": "string"},
                            "topics": {"type": "array", "maxItems": 3,
                                       "items": {"type": "integer", "minimum": 0, "maximum": 14}}}}}}},
+    # One name for a group of similar topics (#69), as long as a topic name may be.
+    "topic_group": {"type": "object", "required": ["name"],
+                    "properties": {"name": {"type": "string", "maxLength": 40}}},
     "person_labels": {"type": "object", "required": ["big_five"], "properties": {"big_five": {"type": "object"}}},
     "self_profile": {"type": "object", "required": ["big_five"], "properties": {"big_five": {"type": "object"}}},
     "period_notes": {"type": "object", "required": ["notes"], "properties": {"notes": {"type": "array", "items": {
@@ -460,22 +464,94 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
                     merged.setdefault(names[i], set()).add(sid)
     if failed and not merged:
         raise LLMError("topics: no call gave topics; " + "; ".join(failed))
+    fit: dict = {"batches": len(batches), **({"failed": len(failed)} if failed else {})}
+    grouped: dict = {}
+    not_grouped = ""
+    if len(merged) > topic_groups.max_topics(ctx.c):
+        merged, grouped, not_grouped = _group_topics(ctx, merged, pid)
+        fit |= grouped
     started_of = {sid: started for sid, started, _ in sessions}
+    row_version = f"{version}+{grouped['group_prompt']}" if grouped.get("group_prompt") else version
     rows = []
     for name, sids in merged.items():
         times = sorted(started_of[s] for s in sids)
-        rows.append({"person_id": pid, "route": route, "model": model, "prompt_version": version,
+        rows.append({"person_id": pid, "route": route, "model": model, "prompt_version": row_version,
                      "window_start": times[0], "window_end": times[-1],
-                     "input_ref": {"session_ids": sorted(sids),
-                                   "fit": {"batches": len(batches), **({"failed": len(failed)} if failed else {})}},
+                     "input_ref": {"session_ids": sorted(sids), "fit": fit},
                      "payload": {"name": name, "session_ids": sorted(sids), "count": len(sids),
                                  "first_seen": times[0].isoformat(), "last_seen": times[-1].isoformat()}})
     _store(ctx, kind="topic", job_key=_job_key("topics", f"person:{pid}", "all", model, version),
            supersede_prefix=f"topics|person:{pid}|", rows=rows)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
+    if not_grouped:
+        out["grouped"] = f"{len(rows)} topics left ungrouped: {not_grouped}"
+    elif grouped:
+        out["grouped"] = f"{grouped['grouped_from']} topics grouped into {len(rows)}"
     if failed:
         out |= {"failed_calls": len(failed), "errors": failed}
     return out
+
+
+def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict[str, set[int]], dict, str]:
+    """Group a person's topics when there are more than analysis.topics_max (#69): embed the names, cluster them
+    (topic_groups.cluster), and name each group of two or more with one call that reads only the group's topic
+    names: no one's name is in the prompt. Each conversation keeps at most TOPICS_PER_SESSION groups, the largest. Returns the grouped topics and
+    what to record in the fit note: how many topics there were, and how many group names the model couldn't give
+    (those groups take their largest topic's name), and why the topics weren't grouped, if they weren't: when the
+    names can't be embedded the topics stay as they were, and the fit note says so in counts only."""
+    names = sorted(merged, key=lambda n: (-len(merged[n]), n))  # largest first, then by name: the same order each time
+    try:
+        vectors = []
+        for i in range(0, len(names), 32):
+            vectors += ctx.llm.embed(names[i:i + 32])
+    except LLMError as e:
+        if isinstance(e, ModelServerDown):
+            raise
+        # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
+        status = re.match(r"embeddings (\d{3})", str(e))
+        return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (
+            f"the model gateway answered {status.group(1)})" if status else "the embedding call failed)")
+    cap = topic_groups.max_topics(ctx.c)
+    groups = topic_groups.cluster(vectors, topic_groups.max_distance(ctx.c), cap)
+    version, system = load_prompt("topic_group")
+    bud = ctx.budget("topics", system, "topic_group")
+    named: dict[str, set[int]] = {}
+    unnamed = 0
+    for group in groups:
+        members = [names[i] for i in group]  # already largest first
+        name = members[0]
+        if len(members) > 1:
+            listed = [members[0]]  # every topic name is already within TOPIC_NAME_CHARS
+            for m in members[1:]:  # as many of the group's names as fit, largest first
+                if not bud.fits("\n".join(listed + [m])):
+                    break
+                listed.append(m)
+            try:
+                res, _route, _model = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group")
+                given = str(res.get("name", "")).strip().lower()[:TOPIC_NAME_CHARS]
+            except LLMError as e:
+                if isinstance(e, ModelServerDown):
+                    raise
+                given = ""
+            if given:
+                name = given
+            else:
+                unnamed += 1
+        named.setdefault(name, set()).update(*(merged[m] for m in members))
+    # A conversation that now sits in more groups than one session may list keeps the largest ones.
+    size = {name: len(sids) for name, sids in named.items()}
+    by_session: dict[int, list[str]] = {}
+    for name, sids in named.items():
+        for sid in sids:
+            by_session.setdefault(sid, []).append(name)
+    out: dict[str, set[int]] = {}
+    for sid, in_groups in by_session.items():
+        for name in sorted(in_groups, key=lambda n: (-size[n], n))[:TOPICS_PER_SESSION]:
+            out.setdefault(name, set()).add(sid)
+    note = {"grouped_from": len(merged), "group_prompt": version}
+    if unnamed:
+        note["names_failed"] = unnamed
+    return out, note, ""
 
 
 # ---------------------------------------------------------------- labels

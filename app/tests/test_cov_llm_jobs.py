@@ -619,5 +619,5 @@ def test_embed_sessions_refuses_vectors_of_the_wrong_size(conn):
 def test_every_llm_job_type_has_a_handler_and_a_schema():
     from tealeaves import jobs
     from tealeaves.analysis import llm_jobs
-    assert set(llm_jobs.HANDLERS) - {"embed_sessions"} == set(llm_jobs.SCHEMAS) - {"period_notes"}
+    assert set(llm_jobs.HANDLERS) - {"embed_sessions"} == set(llm_jobs.SCHEMAS) - {"period_notes", "topic_group"}
     assert set(llm_jobs.HANDLERS) <= jobs.MODEL_TYPES

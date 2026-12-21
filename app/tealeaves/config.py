@@ -50,6 +50,8 @@ DEFAULTS: dict[str, Any] = {
         "llm_hours": None,           # e.g. "01:00-07:00": model jobs wait outside these hours; None = any time
         "retrieval": False,  # #87: long jobs read the closest and a spread of conversations, not the newest
         "retrieval_sessions": 200,
+        "topics_max": 15,  # #69: a person with more topics than this gets them grouped by meaning, to at most this many
+        "topics_group_distance": 0.2,  # #69: topics closer than this cosine distance always merge
         "model_slots": 1,  # model jobs the worker runs at once (#90); match llama-server's --parallel
         "summary_min_messages": 1,  # conversations shorter than this get no summary (#89); 1 summarises all
         "own_model_reads": "names",  # names or stand_ins: what your own model reads (anything sent out: stand-ins)
