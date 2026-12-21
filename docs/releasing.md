@@ -43,6 +43,8 @@ Use **feat** for new features, new metrics, a database migration, or anything th
 
 To release a specific version, put `Release-As: 0.3.0` in the body of a commit on main. To reword the notes, edit them in the release pull request's description just before you merge it, and in `CHANGELOG.md` on its branch to match. The GitHub release takes its notes from the description, and release-please rewrites both whenever another merge updates the pull request.
 
+The 0.7.0 notes need one such edit. Most of their entries were merged before the repository was rebuilt on 2026-12-21, so their `(#N)` numbers are from the earlier, private repository and link to nothing or the wrong item here. Just before merging the 0.7.0 release pull request, run `python3 app/tools/fix_changelog_links.py CHANGELOG.md` on its branch, and pass its description through the same script with `-` to read standard input. The script turns those numbers into "archived PR N" and leaves later ones as they are, and running it again changes nothing. Releases after 0.7.0 don't need it.
+
 ## Running a release on the server
 
 The images are public, so pulling them needs no login. Releases up to 0.7.0-rc.3 were published under the earlier names `ghcr.io/alphyriver/tealeaves`, `-gpu` and `-postgres`, which are private: to run one of those, log in once with a classic personal access token that has only the `read:packages` scope (`echo "<token>" | docker login ghcr.io -u alphyriver --password-stdin`) and set `TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves`. On the server:
