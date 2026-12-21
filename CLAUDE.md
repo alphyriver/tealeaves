@@ -28,7 +28,8 @@ exports planned). The app is in `app/`, the design and research docs in `docs/`.
   existing code and best practice, and squash-merges once CI is green, all tests pass, coverage is OK and the
   screenshots are verified. The agent that built a PR never merges it.
 - Release PRs (`chore(main): release X.Y.Z`, opened by release-please) are the owner's to merge. Deploying to the
-  home server is the owner's too, and agents can't reach it. While a release PR is open, every merge to main goes
+  home server goes through the deploy repo, by the reviewing agent and only with the owner's OK; cloud agents can't
+  reach the server. While a release PR is open, every merge to main goes
   into that release.
 
 ## Privacy

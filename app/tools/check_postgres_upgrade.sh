@@ -2,9 +2,10 @@
 # End-to-end check of both ways from Postgres 16 to 19 on synthetic data, for CI and for trying it before a real
 # upgrade. Fills a Postgres 16 volume (migrations, a synthetic export, embeddings for the hnsw index), then:
 #   1. runs tools/upgrade_postgres.sh and starts Postgres 19 on the copy;
-#   2. starts the tealeaves Postgres image (postgres/Dockerfile) with the old volume mounted, as the compose file
-#      does, so it upgrades by itself; then restarts it (nothing to do the second time) and starts it once more
-#      with no old data, as a new install would.
+#   2. starts the tealeaves Postgres image (postgres/Dockerfile) with the old volume mounted, as an install still on
+#      0.6.0 or older does for one start (docs/upgrading-postgres.md), so it upgrades by itself; then restarts it
+#      (nothing to do the second time) and starts it once more with no old data, as a new install would. Each of
+#      these runs with every capability dropped but CHOWN, SETUID, SETGID and DAC_OVERRIDE, and no-new-privileges.
 # Each time it checks that the app connects with its password, finds nothing left to migrate and sees the same
 # data; at the end, Postgres 16 still opens the old volume with the same data. Needs docker and the app installed (pip install ".[test]").
 # Run from the app folder. PG_IMAGE skips the build and uses that image for step 2.
@@ -91,8 +92,12 @@ echo "Script upgrade passed."
 
 echo "== The tealeaves Postgres image upgrades by itself"
 if [ -z "${PG_IMAGE:-}" ]; then PG_IMAGE=tealeaves-postgres:check; docker build -q -t "$PG_IMAGE" postgres >/dev/null; fi
+# As a hardened deploy runs it (#16): every capability dropped but the four a Postgres container needs, so the upgrade
+# must work without CAP_FOWNER.
+HARDENED=(--cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE
+          --security-opt no-new-privileges:true)
 auto_run() {  # $1: container name, $2: data volume, $3: volume mounted as the Postgres 16 data
-  docker run -d --name "$1" -p "127.0.0.1:$PORT:5432" -e POSTGRES_DB=tealeaves -e POSTGRES_USER=tealeaves \
+  docker run -d --name "$1" "${HARDENED[@]}" -p "127.0.0.1:$PORT:5432" -e POSTGRES_DB=tealeaves -e POSTGRES_USER=tealeaves \
     -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password -v "$2:/var/lib/postgresql" \
     -v "$3:/var/lib/postgresql-16" -v "$WORK/secrets:/run/secrets/tealeaves:ro" "$PG_IMAGE" >/dev/null
 }
@@ -127,6 +132,6 @@ docker run -d --name "$RUN-old" -p "127.0.0.1:$PORT:5432" -e POSTGRES_PASSWORD="
   -v "$OLD_VOL:/var/lib/postgresql/data" pgvector/pgvector:0.8.7-pg16 >/dev/null
 wait_ready "$RUN-old"
 [ "$(counts)" = "$BEFORE" ] || { echo "the Postgres 16 data changed"; exit 1; }
-echo "Upgrade check passed: the script and the image each give the same data on Postgres 19, the app connects,"
-echo "migrations are up to date, a restart upgrades nothing, a new install starts empty, and Postgres 16 still"
-echo "opens the old data unchanged."
+echo "Upgrade check passed: the script and the image (with hardened container flags) each give the same data on"
+echo "Postgres 19, the app connects, migrations are up to date, a restart upgrades nothing, a new install starts"
+echo "empty, and Postgres 16 still opens the old data unchanged."

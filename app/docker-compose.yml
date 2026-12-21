@@ -25,9 +25,9 @@ x-app: &app
 
 services:
   postgres:
-    # Postgres 19 with pgvector (postgres/Dockerfile). On its first start with an empty pgdata19, it upgrades the
-    # Postgres 16 data in pgdata by itself, so moving to 0.6.1 needs no step of your own; pgdata is kept, unchanged,
-    # for rolling back (docs/upgrading-postgres.md). A new install starts with an empty database as before.
+    # Postgres 19 with pgvector (postgres/Dockerfile). The Postgres 16 data from before 0.6.1 is no longer mounted
+    # (#16): an install still on 0.6.0 or older adds docker-compose.pg16.yml for the one start that upgrades it, and
+    # once the server runs well on Postgres 19 the old pgdata volume can be deleted (docs/upgrading-postgres.md).
     build: { context: ./postgres }
     image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.7.0}  # x-release-please-version
     restart: unless-stopped
@@ -39,7 +39,6 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password
     volumes:
       - pgdata19:/var/lib/postgresql   # Postgres 18 and later keep their files in <version>/docker under this folder
-      - pgdata:/var/lib/postgresql-16  # Postgres 16 data from before 0.6.1, read once by the upgrade
       - ./secrets:/run/secrets/tealeaves:ro
     ports: ["127.0.0.1:5433:5432"]   # for Grafana on the host; change to your LAN IP if Grafana runs elsewhere
     healthcheck:
@@ -152,7 +151,6 @@ services:
     ports: ["127.0.0.1:3000:3000"]
 
 volumes:
-  pgdata:     # Postgres 16 data from before 0.6.1: upgraded once into pgdata19, then kept for rolling back
   pgdata19:
   ollama:
   models:
