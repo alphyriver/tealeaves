@@ -47,7 +47,7 @@ def test_help_lists_every_command(capsys):
     assert e.value.code == 0
     out = capsys.readouterr().out
     for cmd in ("migrate", "import-file", "importer", "worker", "api", "mcp", "push-metrics", "telegram-login",
-                "anonymiser-eval", "model-bakeoff", "synth"):
+                "anonymiser-eval", "names", "names-train", "model-bakeoff", "synth"):
         assert cmd in out
 
 
@@ -96,6 +96,7 @@ def test_import_file_then_a_later_export_then_the_same_file_again(conn, tmp_path
     (["worker", "--once"], "tealeaves.worker", {"once": True}),
     (["api"], "tealeaves.api.app", {}),
     (["mcp"], "tealeaves.mcp_server.server", {}),
+    (["names"], "tealeaves.privacy.names", {}),
 ])
 def test_service_commands_start_the_right_service(monkeypatch, argv, module, expected):
     import importlib
@@ -251,6 +252,146 @@ def test_anonymiser_eval_on_an_archive_with_no_names_says_so(conn, secrets, caps
         _run("anonymiser-eval", "--archive", "--no-sweep")
     assert e.value.code == 0
     assert capsys.readouterr().out == "no message mentions any of 0 contacts' first names or nicknames\n"
+
+
+class _NameModel:
+    """A name-detection model (#67) that finds each of words, in any case."""
+    kind = "gliner"
+    name = "test/gliner"
+
+    def __init__(self, words, meta=None):
+        self.words, self.meta = words, meta
+
+    def find(self, texts):
+        out = []
+        for t in texts:
+            low, spans = t.lower(), []
+            for w in self.words:
+                i = low.find(w)
+                while i >= 0:
+                    spans.append((i, i + len(w), 0.9))
+                    i = low.find(w, i + 1)
+            out.append(spans)
+        return out
+
+
+def test_anonymiser_eval_on_the_archive_measures_a_name_model(conn, secrets, monkeypatch, capsys):
+    """#67: the model on its own and with the other passes, by lower case, on people a trained model never saw, and
+    by the ordinary words it replaces in random messages; counts only."""
+    from tealeaves import config as cfg
+    from tealeaves.privacy import names, names_train
+    _archive_with_names(conn)
+    chat = conn.execute("SELECT id FROM chats").fetchone()[0]
+    conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body, word_count) "
+                 "VALUES (%s, 'h', true, now(), 'the house is big', 4)", (chat,))
+    conn.commit()
+    pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Esperanza Villalobos'").fetchone()[0]
+    model = _NameModel(["espie", "house"])
+    asked = []
+    monkeypatch.setattr(names, "load", lambda c, kind: asked.append(kind) or model)
+    with pytest.raises(SystemExit) as e:
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "gliner", "--min", "0.6")
+    assert e.value.code == 0 and asked == ["gliner"]
+    out = capsys.readouterr().out
+    held = names_train.held_out(pid, 7, 0.2)
+    assert out.splitlines()[3:] == [
+        "  the name model alone (gliner, test/gliner): 2 caught (66.7%); written in lower case 1 of 1 (100.0%)",
+        "  with the name model, Presidio and the sweep: 2 caught (66.7%), 1 missed (1 of them capitalised)",
+        "  with the name model and the capitalised-word pass (Claude's label tasks): 3 caught (100.0%); written in "
+        "lower case 1 of 1 (100.0%)",
+        f"  people a trained model never saw: {'3 of 3 (100.0%)' if held else 'none'} mentions caught by everything "
+        f"together",
+        "  in 6 random messages the name model replaced 1 ordinary English words (45.5 per 1,000 words)"]
+    assert "espie" not in out.lower() and "house" not in out.lower()
+    state = cfg.get_state(conn, "anonymiser_archive_recall")
+    assert state["name_model"] == "gliner test/gliner" and state["model_caught"] == 2
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0  # nothing found here is kept
+    with pytest.raises(SystemExit) as e:
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "gliner", "--min", "1.01")
+    assert e.value.code == 1
+
+
+def test_anonymiser_eval_uses_a_trained_models_own_split_and_waits_for_the_gpu(conn, secrets, monkeypatch, capsys):
+    from tealeaves.privacy import names, names_train
+    _archive_with_names(conn)
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.name_model.device', '\"cuda\"', 'ui')")
+    conn.commit()
+    pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Esperanza Villalobos'").fetchone()[0]
+    seed = next(s for s in range(100) if names_train.held_out(pid, s, 0.5))
+    model = _NameModel(["espie"], meta={"settings": {"seed": seed, "test_share": 0.5}})
+    model.kind, model.name = "trained", "v1"
+    monkeypatch.setattr(names, "load", lambda c, kind: model)
+    waited = []
+    monkeypatch.setattr(names_train, "gpu_free", lambda conn, wait: waited.append(wait))
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "trained", "--no-wait")
+    assert waited == [False]
+    assert "  people a trained model never saw: 3 of 3 (100.0%) mentions caught by everything together" in \
+        capsys.readouterr().out
+
+
+def test_anonymiser_eval_asks_the_names_service_when_it_is_switched_on(conn, secrets, monkeypatch, capsys):
+    from tealeaves.privacy import names
+    _archive_with_names(conn)
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.name_model.enabled', 'true', 'ui')")
+    conn.commit()
+    urls = []
+
+    class Remote(_NameModel):
+        kind = "service"
+
+        def __init__(self, url, timeout):
+            urls.append((url, timeout))
+            super().__init__(["espie"])
+            self.name = url
+
+    monkeypatch.setattr(names, "RemoteDetector", Remote)
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive", "--no-sweep")
+    assert ("http://names:8082", 60.0) in urls
+    assert "the name model alone (service, http://names:8082)" in capsys.readouterr().out
+    # --name-model none measures without it, as before
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "none")
+    assert len(capsys.readouterr().out.splitlines()) == 3
+
+
+def test_anonymiser_eval_without_the_libraries_or_the_weights_says_so(conn, secrets, monkeypatch):
+    from tealeaves.privacy import names
+    _archive_with_names(conn)
+
+    def no_torch(c, kind):
+        raise ImportError("torch")
+
+    monkeypatch.setattr(names, "load", no_torch)
+    with pytest.raises(SystemExit, match="needs the GPU image"):
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "gliner")
+    monkeypatch.undo()
+    with pytest.raises(SystemExit, match="no trained name model at /models/names/v1"):
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "trained")
+
+
+def test_names_train_waits_for_the_gpu_then_trains_into_the_configured_folder(conn, secrets, monkeypatch):
+    from tealeaves.privacy import names_train
+    runs, waited = [], []
+    monkeypatch.setattr(names_train, "gpu_free", lambda conn, wait: waited.append(wait))
+    monkeypatch.setattr(names_train, "run", lambda conn, c, st, out, replace: runs.append((st, out, replace)))
+    _run("names-train", "--epochs", "2", "--seed", "3", "--test-share", "0.25", "--max-messages", "500")
+    st, out, replace = runs[-1]
+    assert waited == [True] and out == "/models/names/v1" and replace is False
+    assert (st.epochs, st.seed, st.test_share, st.max_messages, st.base, st.device) == (2, 3, 0.25, 500,
+                                                                                        "xlm-roberta-base", "auto")
+    _run("names-train", "--device", "cpu", "--out", "/models/names/v2", "--replace", "--no-wait")
+    assert waited == [True] and runs[-1][1:] == ("/models/names/v2", True)  # on the CPU it doesn't wait
+    _run("names-train", "--no-wait")
+    assert waited == [True, False]
+
+    def no_torch(conn, c, st, out, replace):
+        raise ImportError("torch")
+
+    monkeypatch.setattr(names_train, "run", no_torch)
+    with pytest.raises(SystemExit, match="needs the GPU image"):
+        _run("names-train", "--device", "cpu")
 
 
 def test_anonymiser_eval_with_the_model_sweep(conn, secrets, testset, monkeypatch, capsys):

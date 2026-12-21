@@ -10,6 +10,8 @@
   telegram-login            log in for the Telegram API pull from a terminal (the web UI's Telegram page does the same)
   anonymiser-eval [FILE]    measure how much the anonymiser catches on a labelled test set
   anonymiser-eval --archive measure it on your own chats, with your contacts' names standing in for unknown names
+  names                     run the name-detection model service the anonymiser asks
+  names-train               train the name-detection model on your archive, once (a one-off job, not the worker)
   model-bakeoff             summarise the same conversations with two local models, for the Checks page
   sentiment-check           compare the mood model at full and half precision before turning half on
   rescore                   score every message's mood again, then count again
@@ -86,18 +88,22 @@ def _recall(anon, rows) -> tuple[float, list[dict]]:
     return (caught / total if total else 1.0), misses
 
 
-def _archive_recall(conn, c, llm, n: int, seed: int = 7) -> dict:
+def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=None) -> dict:
     """#60: how many names the anonymiser would miss if they weren't contacts. Your contacts' first names and nicknames
     stand in for the names of people who aren't: messages that mention one are cleaned with the contacts' pass and
     the saved finds left out, so only Presidio, the local-model sweep and the capitalised-word pass can catch them.
-    Only counts come back; no text or name leaves this function."""
+    With a name-detection model (#67, detector), it is measured on its own and with the other passes, by mentions
+    written in lower case, on held-out people (split: person id -> bool, the people a trained model never saw), and
+    by the ordinary English words it replaces in n random messages. Only counts come back; no text or name leaves
+    this function."""
     import re
 
     from .db import me_person_id
     from .privacy import anonymiser as an
+    from .privacy import names_train
 
     me = me_person_id(conn)
-    names: set[str] = set()
+    owners: dict[str, set[int]] = {}
     for pid, display, nicks in conn.execute("SELECT id, display_name, nicknames FROM persons").fetchall():
         if pid == me or re.fullmatch(r"unknown(?:\s+\S+)?", (display or "").strip(), re.IGNORECASE):
             continue
@@ -105,9 +111,15 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7) -> dict:
             low = w.lower()
             if re.fullmatch(r"[A-Za-z][A-Za-z'-]{2,}", w) and low not in an.COMMON_WORDS \
                     and low not in an.ORDINARY_ENGLISH and low not in an.STOPWORDS:
-                names.add(low)
+                owners.setdefault(low, set()).add(pid)
+    names = set(owners)
     out = {"names": len(names), "messages": 0, "mentions": 0, "capitalised": 0, "missed": 0,
            "missed_capitalised": 0, "missed_with_caps": 0}
+    if detector is not None:
+        out.update({k: 0 for k in ("model_caught", "model_caught_lower", "missed_with_model",
+                                   "missed_with_model_capitalised", "missed_with_model_caps",
+                                   "missed_with_model_caps_lower", "held_out_mentions", "held_out_missed",
+                                   "random_messages", "random_words", "ordinary_replaced")})
     if not names:
         return out
     pattern = re.compile(r"(?<![\w@])(?:" + "|".join(re.escape(x) for x in sorted(names, key=len, reverse=True))
@@ -115,25 +127,90 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7) -> dict:
     rows = conn.execute(
         """SELECT body FROM messages WHERE body ~* %s ORDER BY md5(id::text || %s) LIMIT %s""",
         (r"\m(" + "|".join(re.escape(x) for x in names) + r")\M", str(seed), n)).fetchall()
-    anon = an.Anonymiser(conn, c, llm=llm)
+    anon = an.Anonymiser(conn, c, llm=llm, name_detector=None)
     # Neither contacts nor saved finds, as if nobody here were known. The sweep resets the cached list after each
     # find it saves, so the method itself is replaced on this instance rather than the cache emptied once.
     anon._known_names = lambda: []
+    with_model = None
+    if detector is not None:
+        with_model = an.Anonymiser(conn, c, llm=llm, name_detector=detector)
+        with_model._known_names = lambda: []
+
+    def held(f: str) -> bool:
+        return bool(split) and any(split(p) for p in owners[f.lower()])
+
     sweep = bool(c.get("anonymiser.llm_sweep")) and llm is not None
     for (body,) in rows:
-        found = [m.group(0) for m in pattern.finditer(body)]
+        found = [(m.start(), m.end(), m.group(0)) for m in pattern.finditer(body)]
         if not found:
             continue
         out["messages"] += 1
         out["mentions"] += len(found)
-        out["capitalised"] += sum(1 for f in found if f[:1].isupper())
+        out["capitalised"] += sum(1 for _s, _e, f in found if f[:1].isupper())
         cleaned, _ = anon.clean_text(body, sweep)
         left = [m.group(0) for m in pattern.finditer(cleaned)]
         out["missed"] += len(left)
         out["missed_capitalised"] += sum(1 for f in left if f[:1].isupper())
         capped, _ = anon._apply(cleaned, an._caps_spans(cleaned))
         out["missed_with_caps"] += len(pattern.findall(capped))
+        if with_model is None:
+            continue
+        cleaned, _ = with_model.clean_text(body, sweep)
+        left = [m.group(0) for m in pattern.finditer(cleaned)]
+        out["missed_with_model"] += len(left)
+        out["missed_with_model_capitalised"] += sum(1 for f in left if f[:1].isupper())
+        capped, _ = with_model._apply(cleaned, an._caps_spans(cleaned))
+        left = pattern.findall(capped)
+        out["missed_with_model_caps"] += len(left)
+        out["missed_with_model_caps_lower"] += sum(1 for f in left if not f[:1].isupper())
+        out["held_out_mentions"] += sum(1 for _s, _e, f in found if held(f))
+        out["held_out_missed"] += sum(1 for f in left if held(f))
+        spans = with_model._name_model_spans(body)
+        for s, e, f in found:
+            if names_train._covered(body, s, e, spans):
+                out["model_caught"] += 1
+                out["model_caught_lower"] += not f[:1].isupper()
+    if detector is not None:
+        texts = [b for (b,) in conn.execute(
+            """SELECT body FROM messages WHERE body IS NOT NULL AND coalesce(media_type, '') <> 'service'
+               ORDER BY md5(id::text || %s) LIMIT %s""", (str(seed + 1), n)).fetchall()]
+        for text, spans in zip(texts, detector.find(texts) if texts else []):
+            out["random_messages"] += 1
+            out["random_words"] += len(text.split())
+            for s, e, _p in spans:
+                out["ordinary_replaced"] += sum(1 for w in re.findall(r"[^\W\d_]+", text[s:e].lower())
+                                                if w in an.ORDINARY_ENGLISH or w in an.COMMON_ENGLISH)
     return out
+
+
+def _name_detector(conn, c, kind: str | None, wait: bool):
+    """(detector, split) for anonymiser-eval --archive: the names service, or a model loaded here (on the GPU only
+    once its queue is empty), and which people count as held out (a trained model's own split, else the default)."""
+    from .privacy import names, names_train
+
+    if kind is None:
+        kind = "service" if c.get("anonymiser.name_model.enabled") else "none"
+    if kind == "none":
+        return None, None
+    st = names_train.Settings()
+    if kind == "service":
+        detector = names.for_anonymiser(c) or names.RemoteDetector(
+            c.get("anonymiser.name_model.url") or "http://names:8082",
+            float(c.get("anonymiser.name_model.timeout_seconds") or 60))
+    else:
+        if str(c.get("anonymiser.name_model.device") or "cpu") != "cpu":
+            names_train.gpu_free(conn, wait=wait)
+        try:
+            detector = names.load(c, kind)
+        except ImportError:
+            sys.exit("anonymiser-eval: a name model loaded here needs the GPU image (PyTorch, transformers, GLiNER)")
+        except FileNotFoundError as e:
+            sys.exit(f"anonymiser-eval: {e}")
+        if kind == "trained":
+            saved = (getattr(detector, "meta", None) or {}).get("settings") or {}
+            st = names_train.Settings(seed=int(saved.get("seed", st.seed)),
+                                      test_share=float(saved.get("test_share", st.test_share)))
+    return detector, (lambda pid: names_train.held_out(pid, st.seed, st.test_share))
 
 
 def cmd_anonymiser_eval(a):
@@ -148,22 +225,49 @@ def cmd_anonymiser_eval(a):
             c = cfg.Config.load(conn)
             if a.no_sweep:
                 c.data.setdefault("anonymiser", {})["llm_sweep"] = False
-            r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n)
+            detector, split = _name_detector(conn, c, a.name_model, not a.no_wait)
+            r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector, split=split)
             conn.rollback()  # nothing found here is kept
             with db.tx() as c2:
-                cfg.set_state(c2, "anonymiser_archive_recall", {**r, "at": time.time(), "sweep": not a.no_sweep})
+                cfg.set_state(c2, "anonymiser_archive_recall",
+                              {**r, "at": time.time(), "sweep": not a.no_sweep,
+                               "name_model": f"{detector.kind} {detector.name}" if detector else None})
         if not r["mentions"]:
             print(f"no message mentions any of {r['names']} contacts' first names or nicknames")
             sys.exit(0)
+
+        def share(caught: int, total: int) -> str:
+            return f"{caught} of {total} ({caught / total:.1%})" if total else "none"
+
         rec = 1 - r["missed"] / r["mentions"]
         rec_caps = 1 - r["missed_with_caps"] / r["mentions"]
+        lower = r["mentions"] - r["capitalised"]
         print(f"{r['mentions']} mentions of {r['names']} contacts' first names and nicknames in {r['messages']} "
               f"messages, treated as unknown names")
         print(f"  Presidio and the sweep: {r['mentions'] - r['missed']} caught ({rec:.1%}), {r['missed']} missed "
               f"({r['missed_capitalised']} of them capitalised)")
         print(f"  with the capitalised-word pass (Claude's label tasks): {r['mentions'] - r['missed_with_caps']} "
               f"caught ({rec_caps:.1%}), {r['missed_with_caps']} missed")
-        sys.exit(0 if rec_caps >= a.min else 1)
+        if detector is None:
+            sys.exit(0 if rec_caps >= a.min else 1)
+        rec_model = 1 - r["missed_with_model"] / r["mentions"]
+        rec_all = 1 - r["missed_with_model_caps"] / r["mentions"]
+        print(f"  the name model alone ({detector.kind}, {detector.name}): {r['model_caught']} caught "
+              f"({r['model_caught'] / r['mentions']:.1%}); written in lower case "
+              f"{share(r['model_caught_lower'], lower)}")
+        print(f"  with the name model, Presidio and the sweep: {r['mentions'] - r['missed_with_model']} caught "
+              f"({rec_model:.1%}), {r['missed_with_model']} missed ({r['missed_with_model_capitalised']} of them "
+              f"capitalised)")
+        print(f"  with the name model and the capitalised-word pass (Claude's label tasks): "
+              f"{r['mentions'] - r['missed_with_model_caps']} caught ({rec_all:.1%}); written in lower case "
+              f"{share(lower - r['missed_with_model_caps_lower'], lower)}")
+        print(f"  people a trained model never saw: "
+              f"{share(r['held_out_mentions'] - r['held_out_missed'], r['held_out_mentions'])} mentions caught by "
+              f"everything together")
+        per = 1000 * r["ordinary_replaced"] / r["random_words"] if r["random_words"] else 0.0
+        print(f"  in {r['random_messages']} random messages the name model replaced {r['ordinary_replaced']} ordinary "
+              f"English words ({per:.1f} per 1,000 words)")
+        sys.exit(0 if rec_all >= a.min else 1)
     path = Path(a.file or Path(__file__).resolve().parent.parent / "tests" / "anonymiser_testset.jsonl")
     rows = [json.loads(line) for line in path.read_text(encoding="utf-8").splitlines() if line.strip()]
     with db.connect() as conn:
@@ -181,6 +285,24 @@ def cmd_anonymiser_eval(a):
     for m in misses:
         print(f"  missed {m['left']!r} in {m['text']!r} -> {m['output']!r}")
     sys.exit(0 if recall >= a.min else 1)
+
+
+def cmd_names_train(a):
+    """#67: fine-tune the name-detection model on your archive and write its weights once (names_train.py)."""
+    from . import config as cfg
+    from . import db
+    from .privacy import names_train
+
+    st = names_train.Settings(base=a.base, device=a.device, seed=a.seed, test_share=a.test_share, epochs=a.epochs,
+                              batch_size=a.batch_size, learning_rate=a.learning_rate, max_messages=a.max_messages)
+    with db.connect() as conn:
+        c = cfg.Config.load(conn)
+        if a.device != "cpu":
+            names_train.gpu_free(conn, wait=not a.no_wait)
+        try:
+            names_train.run(conn, c, st, a.out or c.get("anonymiser.name_model.path"), replace=a.replace)
+        except ImportError:
+            sys.exit("names-train needs the GPU image (PyTorch and transformers)")
 
 
 def cmd_model_bakeoff(a):
@@ -554,7 +676,27 @@ def main(argv=None):
     s.add_argument("--archive", action="store_true",
                    help="measure on your own chats: contacts' first names stand in for unknown names, counts only")
     s.add_argument("-n", type=int, default=300, help="messages to check with --archive (default 300)")
+    s.add_argument("--name-model", choices=["service", "trained", "gliner", "none"],
+                   help="with --archive: the name-detection model to measure (#67): the names service (the default "
+                        "when anonymiser.name_model.enabled is on), the trained weights or GLiNER loaded here, or none")
+    s.add_argument("--no-wait", action="store_true",
+                   help="with a model loaded here on the GPU: stop if the GPU queue isn't empty, instead of waiting")
     s.set_defaults(fn=cmd_anonymiser_eval)
+    s = sub.add_parser("names", help="run the name-detection model service (#67)")
+    s.set_defaults(fn=lambda a: __import__("tealeaves.privacy.names", fromlist=["main"]).main())
+    s = sub.add_parser("names-train", help="train the name-detection model on your archive, once (#67)")
+    s.add_argument("--out", help="folder for the weights (default anonymiser.name_model.path); written once")
+    s.add_argument("--replace", action="store_true", help="replace weights already in that folder")
+    s.add_argument("--base", default="xlm-roberta-base", help="the model to fine-tune (default xlm-roberta-base)")
+    s.add_argument("--device", default="auto", help="auto, cpu or cuda (default auto)")
+    s.add_argument("--epochs", type=int, default=3)
+    s.add_argument("--batch-size", type=int, default=16)
+    s.add_argument("--learning-rate", type=float, default=3e-5)
+    s.add_argument("--test-share", type=float, default=0.2, help="share of people held out to test on (default 0.2)")
+    s.add_argument("--seed", type=int, default=7)
+    s.add_argument("--max-messages", type=int, default=60_000, help="messages with names to read (default 60000)")
+    s.add_argument("--no-wait", action="store_true", help="stop if the GPU queue isn't empty, instead of waiting")
+    s.set_defaults(fn=cmd_names_train)
     s = sub.add_parser("model-bakeoff")
     s.add_argument("--model-a", default="local-reader")
     s.add_argument("--model-b", default="local-reader-alt")

@@ -4,6 +4,8 @@ Passes, in order:
 1. Known names: every person's display name (and its parts), Telegram usernames and saved nicknames.
 2. Pattern and NER pass: Singapore recognisers (phone numbers, NRIC/FIN, postal codes, block and unit
    numbers), emails, URLs, then Presidio with spaCy for names, places and organisations when installed.
+   With anonymiser.name_model.enabled on, the name-detection model (names.py, #67) reads the text too, and every
+   name it finds is replaced, lower case included.
 3. Local LLM sweep: the local reader model lists anything still identifying; its finds are saved so
    pass 1 catches them next time.
 
@@ -26,6 +28,7 @@ from collections import OrderedDict
 from cryptography.fernet import Fernet
 
 from .. import config as cfg
+from . import names as name_model
 
 log = logging.getLogger(__name__)
 
@@ -277,12 +280,20 @@ def _caps_spans(text: str) -> list[tuple]:
     return spans
 
 
+_FROM_CONFIG = object()
+
+
 class Anonymiser:
-    def __init__(self, conn, c: cfg.Config, keyring: Keyring | None = None, llm=None):
+    def __init__(self, conn, c: cfg.Config, keyring: Keyring | None = None, llm=None, name_detector=_FROM_CONFIG):
+        """name_detector: the name-detection model to ask (#67), or None for none; by default the names service
+        when anonymiser.name_model.enabled is on."""
         self.conn = conn
         self.c = c
         self.keys = keyring or Keyring.load()
         self.llm = llm
+        self.name_detector = name_model.for_anonymiser(c) if name_detector is _FROM_CONFIG else name_detector
+        self.name_model_down: str | None = None  # why the name model didn't answer, once it hasn't
+        self._found: dict[str, list[tuple[int, int, float]]] = {}  # the name model's spans per text, this payload
         self._names: list[tuple[re.Pattern, str, str]] | None = None
         self._presidio = None
         self._presidio_tried = False
@@ -380,7 +391,8 @@ class Anonymiser:
         # rows saved before #51 stop replacing ordinary words without a migration that would need the key.
         saved: list[tuple[str, str]] = []
         for kind, enc, tok in self.conn.execute(
-                "SELECT kind, real_value_enc, token FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep')"):
+                "SELECT kind, real_value_enc, token FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
+                "'name_model')"):
             try:
                 value = self.keys.dec(enc)
             except Exception:
@@ -411,6 +423,27 @@ class Anonymiser:
         self._presidio_tried = True
         self._presidio = shared_presidio() if self.c.get("anonymiser.presidio", True) else None
         return self._presidio
+
+    # ---------- the name-detection model (#67) ----------
+    def _ask_name_model(self, texts: list[str]) -> None:
+        """The name model's spans for texts not asked about yet, in one request. When it doesn't answer, the reason
+        is kept: pseudonymise() then refuses a payload that would leave the server, and anything local goes on
+        without it."""
+        todo = list(dict.fromkeys(t for t in texts if t.strip() and t not in self._found))
+        if self.name_detector is None or not todo or self.name_model_down:
+            return
+        if len(self._found) > 1000:  # a long run of clean_text calls, as in anonymiser-eval
+            self._found.clear()
+        try:
+            for t, spans in zip(todo, self.name_detector.find(todo)):
+                self._found[t] = spans
+        except Exception as e:
+            self.name_model_down = str(e) if isinstance(e, name_model.NameModelUnavailable) else type(e).__name__
+            log.warning("the name model didn't answer: %s", self.name_model_down)
+
+    def _name_model_spans(self, text: str) -> list[tuple[int, int, float]]:
+        self._ask_name_model([text])
+        return self._found.get(text, [])
 
     # ---------- core ----------
     def _spans(self, text: str) -> list[tuple[int, int, str, str, str]]:
@@ -466,12 +499,19 @@ class Anonymiser:
                     spans.append((s, e, "phone", "[PHONE]", "presidio"))
                 elif r.entity_type == "URL":
                     spans.append((s, e, "url", "[URL]", "presidio"))
+        # Every name the model finds is replaced and saved like a Presidio find, written in lower case too; the same
+        # words are refused (a stopword, a common English word, a town, the app's own wording).
+        for s, e, _score in self._name_model_spans(text):
+            surface = text[s:e]
+            if not free(s, e) or TOKEN_RE.fullmatch(surface) or refused_find(surface) or _inside(s, e, guarded):
+                continue
+            spans.append((s, e, "person", self.token_for("person", surface, "name_model"), "name_model"))
         return spans
 
     @staticmethod
     def _apply(text: str, spans) -> tuple[str, list[Replacement]]:
         # Earlier passes win; then longer spans; overlapping later spans are dropped.
-        order = {"known": 0, "saved": 0, "regex": 1, "presidio": 2, "llm_sweep": 3}
+        order = {"known": 0, "saved": 0, "regex": 1, "presidio": 2, "name_model": 2, "llm_sweep": 3}
         spans = sorted(spans, key=lambda s: (order.get(s[4], 9), -(s[1] - s[0]), s[0]))
         chosen = []
         for s in spans:
@@ -527,11 +567,26 @@ class Anonymiser:
         """Every string in payload with stand-ins. keep: dict keys, at any depth, whose values are the app's own fixed
         text with no names in it (instructions, an answer schema) and pass through unchanged, so a find that is an
         everyday word can't alter them (#56). The caller checks those values hold no names. caps: also replace
-        capitalised words that aren't known ordinary words with [NAME] (#60), for conversation text."""
+        capitalised words that aren't known ordinary words with [NAME] (#60), for conversation text.
+
+        With the name model switched on (#67), every string is first read by it in one request. If it doesn't
+        answer, a payload that would leave the server (an MCP answer, a Claude job) raises NameModelUnavailable
+        rather than go out without it; local uses (the Preview page, your own model) go on without it."""
         if sweep is None:
             sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
                                     else "anonymiser.llm_sweep"))
         reps: list[Replacement] = []
+
+        def strings(v):
+            if isinstance(v, str):
+                yield v
+            elif isinstance(v, dict):
+                for k, x in v.items():
+                    if k not in keep:
+                        yield from strings(x)
+            elif isinstance(v, (list, tuple)):
+                for x in v:
+                    yield from strings(x)
 
         def walk(v):
             if isinstance(v, str):
@@ -544,7 +599,12 @@ class Anonymiser:
                 return [walk(x) for x in v]
             return v
 
+        self.name_model_down = None  # each payload tries the name model again
+        self._ask_name_model(list(strings(payload)))
+        if self.name_model_down and purpose.startswith(name_model.LEAVES_SERVER):
+            raise name_model.NameModelUnavailable(self.name_model_down)
         cleaned = walk(payload)
+        self._found.clear()
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, _minted=True)
 
     # ---------- local display ----------

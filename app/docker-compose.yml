@@ -96,6 +96,46 @@ services:
       - ./data:/data
       - models:/models
 
+  # The name-detection model (#67), asked by the anonymiser over the compose network: offsets in, never text out.
+  # Starts only with --profile names, once the weights exist (names-job below). On the CPU by default, so the GPU
+  # stays with the local language model; reads the models volume read-only and never downloads anything.
+  names:
+    <<: *app
+    profiles: [names]
+    build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
+    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.7.0}  # x-release-please-version
+    command: ["python", "-m", "tealeaves", "names"]
+    environment:
+      <<: *appenv
+      HF_HUB_OFFLINE: "1"
+    volumes:
+      - ./config:/config:ro
+      - ./secrets:/run/secrets/tealeaves:ro
+      - models:/models:ro
+
+  # One-off jobs for the name model, with a memory limit of their own instead of the worker's (#67):
+  #   docker compose --profile train run --rm names-job                     train once, write the weights
+  #   docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model gliner
+  # Each waits for the GPU queue to be empty before it uses the GPU.
+  names-job:
+    <<: *app
+    profiles: [train]
+    build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
+    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.7.0}  # x-release-please-version
+    restart: "no"
+    entrypoint: ["python", "-m", "tealeaves"]
+    command: ["names-train"]
+    mem_limit: ${NAMES_JOB_MEMORY:-10g}
+    runtime: nvidia
+    environment:
+      <<: *appenv
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - ./config:/config:ro
+      - ./secrets:/run/secrets/tealeaves:ro
+      - models:/models
+
   api:
     <<: *app
     command: ["python", "-m", "tealeaves", "api"]

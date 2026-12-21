@@ -1,0 +1,400 @@
+"""Training the name model on the archive (tealeaves.privacy.names_train, #67), against a real Postgres.
+
+Covers which names are learned from, the split by person (no held-out name in the training data), the cap per
+name and the messages without names, the labels per token, the training loop through stand-ins for torch and
+transformers (test_names_real.py runs it for real where they are installed), the counts on the test side, waiting
+for the GPU queue, and writing the weights once. All names are invented.
+
+Needs DATABASE_URL (see conftest.py); skipped without it.
+"""
+import json
+import os
+import sys
+import types
+from datetime import datetime, timezone
+
+import pytest
+
+from tealeaves import config as cfg
+from tealeaves import jobs
+from tealeaves.privacy import names, names_train
+
+pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+
+def _person(conn, name, nicknames=(), username=None, forgotten=False):
+    pid = conn.execute("INSERT INTO persons (display_name, nicknames, forgotten_at) VALUES (%s, %s, %s) RETURNING id",
+                       (name, list(nicknames), datetime.now(timezone.utc) if forgotten else None)).fetchone()[0]
+    if username:
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id, username) "
+                     "VALUES (%s, 'telegram', %s, %s)", (pid, f"u{pid}", username))
+    return pid
+
+
+def _chat(conn, key, excluded=False):
+    return conn.execute("INSERT INTO chats (platform, platform_chat_id, kind, excluded) VALUES ('telegram', %s, "
+                        "'direct', %s) RETURNING id", (key, excluded)).fetchone()[0]
+
+
+def _messages(conn, chat, bodies, media=None):
+    n = conn.execute("SELECT count(*) FROM messages").fetchone()[0]
+    for k, body in enumerate(bodies):
+        conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body, word_count, "
+                     "media_type) VALUES (%s, %s, true, now(), %s, 3, %s)", (chat, f"m{n + k}", body, media))
+
+
+def test_held_out_is_the_same_everywhere_and_close_to_the_share():
+    picks = [names_train.held_out(i, 7, 0.2) for i in range(2000)]
+    assert picks == [names_train.held_out(i, 7, 0.2) for i in range(2000)]
+    assert 0.17 < sum(picks) / 2000 < 0.23
+    assert picks != [names_train.held_out(i, 8, 0.2) for i in range(2000)]
+    assert not any(names_train.held_out(i, 7, 0.0) for i in range(100))
+
+
+def test_names_come_from_contacts_without_ordinary_words_placeholders_or_forgotten_people(conn):
+    a = _person(conn, "Zorblax Quintessa Vey", nicknames=["Zozo", "joy"], username="@zq_vey")
+    b = _person(conn, "Joy Lim")  # every part an ordinary word or surname: nothing to learn from
+    c = _person(conn, "陈小明")
+    _person(conn, "Unknown 4242")
+    _person(conn, "Mirelda Toviq", forgotten=True, username="mirelda_t")
+    d = _person(conn, "Zozo Brannoch")
+    forms = names_train.name_forms(conn)
+    assert forms == {"zorblax quintessa vey": {a}, "zorblax": {a}, "quintessa": {a}, "vey": {a},
+                     "zorblax quintessa": {a}, "quintessa vey": {a}, "zozo": {a, d}, "zq_vey": {a},
+                     "陈小明": {c}, "zozo brannoch": {d}, "brannoch": {d}}
+    assert b not in set().union(*forms.values())
+
+
+def test_the_pattern_finds_names_as_whole_words_with_usernames_and_chinese():
+    pat = names_train._pattern({"zorblax": {1}, "mei ling": {2}, "陈小明": {3}, "zq_vey": {1}})
+    text = "ZORBLAX said mei   ling met 陈小明说 and @zq_vey, not zorblaxes or x@zorblax"
+    assert [m.group(0) for m in pat.finditer(text)] == ["ZORBLAX", "mei   ling", "陈小明", "@zq_vey"]
+    assert names_train._form("@ZQ_Vey") == "zq_vey" and names_train._form("Mei   Ling") == "mei ling"
+    assert names_train._pattern({"陈小明": {1}}).search("陈小明")
+    assert names_train._pattern({"abc": {1}}).search("abc")
+
+
+def _two_sides(conn):
+    """Contacts until one is held out and one isn't (seed 7, half held out), each with messages naming them."""
+    people = {}
+    for k, name in enumerate(["Zorblax", "Quintessa", "Mirelda", "Toviq", "Brannoch", "Ysolde", "Kadrimo"]):
+        pid = _person(conn, name)
+        people.setdefault(names_train.held_out(pid, 7, 0.5), []).append((pid, name.lower()))
+    assert people[True] and people[False]
+    return people
+
+
+def test_collect_splits_by_person_caps_each_name_and_keeps_some_messages_without_names(conn):
+    people = _two_sides(conn)
+    held_name, kept_name = people[True][0][1], people[False][0][1]
+    chat = _chat(conn, "a")
+    _messages(conn, chat, [f"see you later {kept_name}" for _ in range(6)]
+              + [f"{held_name} and {kept_name} are coming" for _ in range(2)]
+              + [f"ask {held_name} lah" for _ in range(3)] + [f"filler {i}" for i in range(40)])
+    _messages(conn, chat, [f"{kept_name} joined"], media="service")
+    _messages(conn, _chat(conn, "b", excluded=True), [f"{kept_name} in an excluded chat"] * 5)
+    conn.commit()
+    st = names_train.Settings(test_share=0.5, per_form=4, negatives=0.5)
+    train, test, counts = names_train.collect(conn, names_train.name_forms(conn), st)
+    train_named = [e for e in train if e.spans]
+    test_named = [e for e in test if e.spans]
+    # nothing a held-out person is called is in the training data, named or unnamed
+    assert not any(held_name in e.text.lower() for e in train)
+    assert all(held_name in e.text.lower() for e in test_named)
+    # the kept name is capped at 4 messages, counting the test side's; a message that also names someone under the
+    # cap is still kept
+    assert sum(kept_name in e.text.lower() and held_name not in e.text.lower() for e in train_named + test_named) <= 4
+    assert sum(held_name in e.text.lower() for e in test_named) == 4
+    for e in test_named:
+        for s, t, held in e.spans:
+            assert held == (e.text[s:t].lower() == held_name)
+    assert counts["train_messages"] == len(train_named) and counts["test_messages"] == len(test_named)
+    assert counts["train_without_names"] == len(train) - len(train_named) <= len(train_named) // 2 + 1
+    assert counts["people"] == 7 and counts["people_held_out"] == len(people[True])
+    assert counts["names"] == 7 and counts["names_held_out"] == len(people[True])
+    assert "joined" not in " ".join(e.text for e in train + test)
+    assert "excluded" not in " ".join(e.text for e in train + test)
+
+
+def test_collect_stops_at_max_messages_and_reads_at_most_max_chars(conn):
+    people = _two_sides(conn)
+    name = people[False][0][1]
+    _messages(conn, _chat(conn, "a"), [f"{name} " + "x" * 50 for _ in range(10)] + ["no names"])
+    conn.commit()
+    st = names_train.Settings(test_share=0.5, max_messages=3, max_chars=20, negatives=0.0)
+    train, test, counts = names_train.collect(conn, names_train.name_forms(conn), st)
+    assert counts["train_messages"] + counts["test_messages"] == 3
+    assert all(len(e.text) <= 20 for e in train + test)
+    assert counts["test_without_names"] == 0  # no message on the test side: none without names either
+
+
+class _WordTokenizer:
+    """One token per word, special tokens at both ends, cut at max_length."""
+
+    def __call__(self, texts, truncation=True, max_length=512, return_offsets_mapping=True):
+        import re
+        ids, masks, offs = [], [], []
+        for t in texts:
+            words = [(m.start(), m.end()) for m in re.finditer(r"\S+", t)][:max_length - 2]
+            offs.append([(0, 0)] + words + [(0, 0)])
+            ids.append(list(range(len(words) + 2)))
+            masks.append([1] * (len(words) + 2))
+        return {"input_ids": ids, "attention_mask": masks, "offset_mapping": offs}
+
+
+def test_encode_labels_the_first_token_of_each_name_b_and_the_rest_i():
+    ex = names_train.Example("ask mei ling and zorblax", [(4, 12, False), (17, 24, True)])
+    (f,) = names_train.encode(_WordTokenizer(), [ex], 16)
+    assert f["labels"] == [-100, 0, 1, 2, 0, 1, -100]
+    assert f["input_ids"] == list(range(7)) and f["attention_mask"] == [1] * 7
+    (f,) = names_train.encode(_WordTokenizer(), [names_train.Example("no names here")], 16)
+    assert f["labels"] == [-100, 0, 0, 0, -100]
+
+
+# ---------- training, through stand-ins ----------
+
+class _T(list):
+    def to(self, device):
+        return self
+
+
+def _fake_training(monkeypatch, cuda=False, bf16=True):
+    torch = types.ModuleType("torch")
+    log = {"steps": 0, "lr": [], "autocast": 0, "seed": None, "clipped": 0}
+    torch.manual_seed = lambda s: log.__setitem__("seed", s)
+    torch.cuda = types.SimpleNamespace(is_available=lambda: cuda, is_bf16_supported=lambda: bf16)
+    torch.bfloat16 = "bf16"
+
+    class Autocast:
+        def __init__(self, device, dtype):
+            assert (device, dtype) == ("cuda", "bf16")
+
+        def __enter__(self):
+            log["autocast"] += 1
+
+        def __exit__(self, *a):
+            return False
+
+    torch.autocast = Autocast
+
+    class AdamW:
+        def __init__(self, params, lr, weight_decay):
+            self.lr = lr
+
+        def step(self):
+            log["steps"] += 1
+
+        def zero_grad(self):
+            pass
+
+    class LambdaLR:
+        def __init__(self, opt, fn):
+            self.fn, self.k = fn, 0
+            log["lr"].append(fn(0))
+
+        def step(self):
+            self.k += 1
+            log["lr"].append(self.fn(self.k))
+
+    torch.optim = types.SimpleNamespace(AdamW=AdamW, lr_scheduler=types.SimpleNamespace(LambdaLR=LambdaLR))
+    torch.nn = types.SimpleNamespace(utils=types.SimpleNamespace(
+        clip_grad_norm_=lambda params, norm: log.__setitem__("clipped", log["clipped"] + 1)))
+
+    class Loss:
+        def backward(self):
+            pass
+
+        def item(self):
+            return 0.5
+
+    class Model:
+        def __init__(self, **kw):
+            self.kw = kw
+
+        def to(self, device):
+            log["device"] = device
+
+        def train(self):
+            log["mode"] = "train"
+
+        def eval(self):
+            log["mode"] = "eval"
+
+        def parameters(self):
+            return []
+
+        def __call__(self, **batch):
+            assert set(batch) == {"input_ids", "attention_mask", "labels"}
+            log.setdefault("batches", []).append(len(batch["labels"]))
+            return types.SimpleNamespace(loss=Loss())
+
+    tf = types.ModuleType("transformers")
+    tf.AutoTokenizer = types.SimpleNamespace(from_pretrained=lambda base: _WordTokenizer())
+
+    def model_from(base, num_labels, id2label, label2id):
+        log["labels"] = (num_labels, id2label, label2id)
+        return Model()
+
+    tf.AutoModelForTokenClassification = types.SimpleNamespace(from_pretrained=model_from)
+
+    def collator(tokenizer):
+        return lambda feats: {k: _T([f[k] for f in feats]) for k in feats[0]}
+
+    tf.DataCollatorForTokenClassification = collator
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    monkeypatch.setitem(sys.modules, "transformers", tf)
+    return log
+
+
+def _ex(n):
+    return [names_train.Example(f"ask zorblax {i}", [(4, 11, False)]) for i in range(n)]
+
+
+def test_train_runs_every_batch_for_every_epoch_with_warm_up_and_decay(monkeypatch):
+    log = _fake_training(monkeypatch)
+    st = names_train.Settings(base="base-x", device="auto", epochs=2, batch_size=4, seed=11)
+    model, tok = names_train.train(_ex(10), st)
+    assert log["seed"] == 11 and log["device"] == "cpu" and log["mode"] == "eval"
+    assert log["labels"] == (3, {0: "O", 1: "B-PER", 2: "I-PER"}, {"O": 0, "B-PER": 1, "I-PER": 2})
+    assert log["batches"] == [4, 4, 2] * 2 and log["steps"] == 6 and log["clipped"] == 6
+    assert log["autocast"] == 0  # no GPU
+    assert log["lr"][0] == 1.0 and log["lr"][-1] == 0.0 and max(log["lr"]) == 1.0
+    assert isinstance(tok, _WordTokenizer)
+
+
+@pytest.mark.parametrize("bf16,expected", [(True, 3), (False, 0)])
+def test_train_uses_bfloat16_on_a_gpu_that_has_it(monkeypatch, bf16, expected):
+    log = _fake_training(monkeypatch, cuda=True, bf16=bf16)
+    names_train.train(_ex(3), names_train.Settings(epochs=3, batch_size=4))
+    assert log["device"] == "cuda" and log["autocast"] == expected
+
+
+def test_covered_needs_every_letter_of_a_name():
+    text = "ask mei ling now"
+    assert names_train._covered(text, 4, 12, [(4, 7, 0.9), (8, 12, 0.8)])
+    assert not names_train._covered(text, 4, 12, [(4, 7, 0.9)])
+    assert names_train._covered(text, 4, 12, [(0, 16, 0.9)])
+
+
+class _Finder:
+    def __init__(self, words):
+        self.words = words
+
+    def find(self, texts):
+        out = []
+        for t in texts:
+            spans = []
+            for w in self.words:
+                i = t.find(w)
+                if i >= 0:
+                    spans.append((i, i + len(w), 0.9))
+            out.append(spans)
+        return out
+
+
+def test_evaluate_counts_held_out_names_by_case_and_ordinary_words_replaced():
+    examples = [
+        names_train.Example("ask zorblax lah", [(4, 11, True)]),
+        names_train.Example("Quintessa said ok", [(0, 9, True)]),
+        names_train.Example("mirelda and toviq", [(0, 7, True), (12, 17, False)]),
+        names_train.Example("the house was nice"),
+        names_train.Example("nothing here"),
+    ]
+    r = names_train.evaluate(_Finder(["zorblax", "Quintessa", "house was"]), examples)
+    assert r == {"mentions": 3, "mentions_lower": 2, "mentions_capitalised": 1, "caught": 2, "caught_lower": 1,
+                 "caught_capitalised": 1, "words_without_names": 6, "ordinary_replaced": 2}
+    assert names_train.evaluate(_Finder([]), []) == {}
+    assert names_train.recall_line(r) == (
+        "names of held-out people found: 2 of 3 (66.7%); written in lower case 1 of 2 (50.0%); "
+        "capitalised 1 of 1 (100.0%)")
+    assert names_train.recall_line({}) == (
+        "names of held-out people found: none; written in lower case none; capitalised none")
+
+
+def test_gpu_free_waits_for_the_gpu_queue_or_stops(conn):
+    names_train.gpu_free(conn, wait=False)  # nothing queued: returns
+    jid = jobs.enqueue(conn, "classify", {})
+    jobs.enqueue(conn, "rollups", {})  # the cpu queue doesn't count
+    conn.commit()
+    with pytest.raises(SystemExit, match="1 jobs are waiting for the GPU"):
+        names_train.gpu_free(conn, wait=False)
+    slept = []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        conn.execute("UPDATE jobs SET status = 'done' WHERE id = %s", (jid,))
+        conn.commit()
+
+    names_train.gpu_free(conn, wait=True, poll_seconds=5, sleep=sleep)
+    assert slept == [5]
+
+
+# ---------- writing the weights once ----------
+
+class _Saved:
+    def __init__(self, files):
+        self.files = files
+
+    def save_pretrained(self, path):
+        os.makedirs(path, exist_ok=True)
+        for f in self.files:
+            (path / f).write_text("{}")
+
+
+def _archive(conn):
+    people = _two_sides(conn)
+    held, kept = people[True][0][1], people[False][0][1]
+    _messages(conn, _chat(conn, "a"), [f"see {kept} later"] * 3 + [f"ask {held} lah"] * 2 + ["no names"] * 4)
+    conn.commit()
+    return held
+
+
+def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeypatch):
+    held = _archive(conn)
+    trained = []
+    monkeypatch.setattr(names_train, "train", lambda ex, st: trained.append(len(ex)) or
+                        (_Saved(["config.json", "model.safetensors"]), _Saved(["tokenizer.json"])))
+    loaded = []
+
+    class Det(_Finder):
+        def __init__(self, path, threshold, device):
+            loaded.append((os.path.basename(path), threshold, device))
+            super().__init__([held])
+
+    monkeypatch.setattr(names, "TrainedDetector", Det)
+    monkeypatch.setenv("TEALEAVES_COMMIT", "abc123")
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"name_model": {"threshold": 0.4}}}))
+    out = tmp_path / "names" / "v1"
+    out.parent.mkdir()
+    printed = []
+    st = names_train.Settings(test_share=0.5, device="cpu")
+    meta = names_train.run(conn, c, st, str(out), printer=printed.append)
+    assert loaded == [("v1.partial", 0.4, "cpu")]  # measured from what was written, before the rename
+    assert sorted(p.name for p in out.iterdir()) == ["config.json", "model.safetensors", names.META_FILE,
+                                                       "tokenizer.json"]
+    assert not (tmp_path / "names" / "v1.partial").exists()
+    kept = json.loads((out / names.META_FILE).read_text())
+    assert kept == meta and kept["name"] == "v1" and kept["commit"] == "abc123" and kept["base"] == "xlm-roberta-base"
+    assert kept["settings"]["test_share"] == 0.5 and kept["held_out"]["mentions"] == 2
+    assert kept["held_out"]["caught"] == 2 and kept["train_messages"] == 3 and kept["test_messages"] == 2
+    assert trained == [3 + kept["train_without_names"]]
+    text = "\n".join(printed)
+    assert "held out to test on" in text and "names of held-out people found: 2 of 2 (100.0%)" in text
+    assert f"weights written to {out}" in text and held not in text.replace(str(out), "")
+    # written once: a second run stops before reading anything, unless told to replace them
+    with pytest.raises(SystemExit, match="written once"):
+        names_train.run(conn, c, st, str(out), printer=printed.append)
+    assert trained == [trained[0]]
+    names_train.run(conn, c, st, str(out), replace=True, printer=printed.append)
+    assert len(trained) == 2 and (out / names.META_FILE).exists()
+
+
+def test_run_needs_names_and_messages_on_both_sides(conn, tmp_path):
+    c = cfg.Config(cfg.DEFAULTS)
+    st = names_train.Settings(test_share=0.5)
+    with pytest.raises(SystemExit, match="no contact has a name"):
+        names_train.run(conn, c, st, str(tmp_path / "v1"))
+    _two_sides(conn)
+    conn.commit()
+    with pytest.raises(SystemExit, match=r"too few messages .* \(0 to train on, 0 to test on\)"):
+        names_train.run(conn, c, st, str(tmp_path / "v1"))

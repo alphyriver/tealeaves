@@ -1,0 +1,376 @@
+"""The name-detection model (tealeaves.privacy.names, #67), without PyTorch.
+
+Covers the span helpers (joining, windows over long texts, widening to whole words, reading a token classifier's
+output), the GLiNER and trained detectors through stand-ins for torch, transformers and gliner (they aren't
+installed in CI; test_names_real.py runs the trained one for real where they are), the names service over HTTP, its
+client in the anonymiser's containers, and choosing a detector from the settings. All names are invented.
+"""
+import json
+import sys
+import types
+
+import pytest
+from fastapi.testclient import TestClient
+
+from tealeaves import config as cfg
+from tealeaves.privacy import names
+
+
+def _cfg(**model):
+    return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"name_model": model}}))
+
+
+# ---------- span helpers ----------
+
+def test_merge_joins_overlapping_and_touching_spans_with_the_highest_score():
+    assert names._merge([(10, 14, 0.6), (0, 4, 0.9), (3, 6, 0.7), (6, 8, 0.5), (20, 22, 0.8)]) == [
+        (0, 8, 0.9), (10, 14, 0.6), (20, 22, 0.8)]
+    assert names._merge([]) == []
+
+
+def test_windows_cover_a_long_text_in_overlapping_pieces_cut_at_spaces():
+    assert names.windows("short text") == [(0, "short text")]
+    text = " ".join(f"word{i:03d}" for i in range(300))  # 2,399 characters
+    pieces = names.windows(text, size=200, overlap=50)
+    assert all(len(p) <= 200 and text[off:off + len(p)] == p for off, p in pieces)
+    assert pieces[0][0] == 0 and pieces[-1][0] + len(pieces[-1][1]) == len(text)
+    for (o1, p1), (o2, _p2) in zip(pieces, pieces[1:]):
+        assert o2 < o1 + len(p1)  # each piece starts inside the one before: a name at a cut is read whole
+        assert text[o2 - 1] == " " and not p1.endswith("word")  # cut between words
+    # no spaces at all: plain cuts
+    solid = "x" * 450
+    assert [(o, len(p)) for o, p in names.windows(solid, size=200, overlap=50)] == [(0, 200), (200, 200), (400, 50)]
+
+
+def test_to_words_widens_a_span_to_whole_words_but_not_across_chinese():
+    text = "ask espie's mum, 陈小明说好"
+    assert names.to_words(text, [(5, 7, 0.8)]) == [(4, 9, 0.8)]  # "esp" -> "espie"
+    assert names.to_words(text, [(17, 20, 0.7)]) == [(17, 20, 0.7)]  # Chinese: as found
+    assert names.to_words("abc", [(0, 3, 0.5)]) == [(0, 3, 0.5)]
+
+
+def test_token_spans_join_tokens_likely_to_be_a_name_and_skip_special_tokens():
+    offsets = [(0, 0), (0, 3), (4, 7), (7, 9), (10, 13), (0, 0), (0, 0)]
+    probs = [[0.99, 0.0, 0.01], [0.9, 0.05, 0.05], [0.1, 0.8, 0.1], [0.2, 0.1, 0.7], [0.95, 0.0, 0.05],
+             [0.0, 0.9, 0.1], [1.0, 0.0, 0.0]]
+    assert names.token_spans(offsets, probs, 0.5) == [(4, 9, pytest.approx(0.9))]
+    # a name at the very end, and one just before a special token
+    assert names.token_spans([(0, 2), (3, 5)], [[0.9, 0.1, 0.0], [0.2, 0.8, 0.0]], 0.5) == [(3, 5, pytest.approx(0.8))]
+    assert names.token_spans([(0, 2), (0, 0)], [[0.1, 0.9, 0.0], [0.0, 1.0, 0.0]], 0.5) == [(0, 2, pytest.approx(0.9))]
+    # the outside label need not be the first
+    assert names.token_spans([(0, 2)], [[0.9, 0.1]], 0.5, outside=1) == [(0, 2, pytest.approx(0.9))]
+
+
+def test_read_meta(tmp_path):
+    assert names.read_meta(tmp_path) == {}
+    (tmp_path / names.META_FILE).write_text(json.dumps({"name": "v1"}))
+    assert names.read_meta(tmp_path) == {"name": "v1"}
+    (tmp_path / names.META_FILE).write_text("{not json")
+    assert names.read_meta(tmp_path) == {}
+
+
+@pytest.mark.parametrize("device,cuda,expected", [("auto", True, "cuda"), ("auto", False, "cpu"), ("cpu", True, "cpu"),
+                                                  ("cuda:0", False, "cuda:0"), ("", True, "cpu")])
+def test_device(device, cuda, expected):
+    torch = types.SimpleNamespace(cuda=types.SimpleNamespace(is_available=lambda: cuda))
+    assert names._device(torch, device) == expected
+
+
+# ---------- stand-ins for torch, transformers and gliner ----------
+
+class _List(list):
+    """A tensor stand-in: .tolist() and .to(device)."""
+
+    def tolist(self):
+        return list(self)
+
+    def to(self, device):
+        return self
+
+
+def _fake_torch(monkeypatch, cuda=False):
+    torch = types.ModuleType("torch")
+    torch.cuda = types.SimpleNamespace(is_available=lambda: cuda, is_bf16_supported=lambda: True)
+
+    class NoGrad:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    torch.no_grad = NoGrad
+    monkeypatch.setitem(sys.modules, "torch", torch)
+    return torch
+
+
+class FakeModule:
+    """Model stand-in with .to(), .eval() and .train()."""
+    moved = None
+
+    def to(self, device):
+        self.moved = device
+        return self
+
+    def eval(self):
+        self.mode = "eval"
+        return self
+
+    def train(self, on=True):
+        self.mode = "train"
+        return self
+
+
+def _fake_gliner(monkeypatch, answers):
+    """GLiNER that reports each word in answers (a set) as a person, with its score."""
+    mod = types.ModuleType("gliner")
+    built = []
+
+    class Model(FakeModule):
+        def predict_entities(self, text, labels, threshold=0.5):
+            assert labels == [names.LABEL]
+            out = []
+            for word, score in answers.items():
+                start = text.find(word)
+                while start >= 0:
+                    if score >= threshold:
+                        out.append({"start": start, "end": start + len(word), "score": score, "text": word})
+                    start = text.find(word, start + 1)
+            return out
+
+    class GLiNER:
+        @staticmethod
+        def from_pretrained(name):
+            built.append(name)
+            return Model()
+
+    mod.GLiNER = GLiNER
+    monkeypatch.setitem(sys.modules, "gliner", mod)
+    return built
+
+
+def test_gliner_detector_reads_long_texts_in_windows_and_widens_finds(monkeypatch):
+    _fake_torch(monkeypatch, cuda=True)
+    built = _fake_gliner(monkeypatch, {"zorbl": 0.9, "quint": 0.4})
+    det = names.GlinerDetector("some/gliner", threshold=0.5, device="auto")
+    assert built == ["some/gliner"] and det.device == "cuda" and det.model.moved == "cuda"
+    assert det.model.mode == "eval" and det.kind == "gliner" and det.name == "some/gliner"
+    long = "filler " * 200 + "ask zorblax lah"
+    out = det.find(["see zorblax and quint", long, "   "])
+    assert out[0] == [(4, 11, 0.9)]  # "zorbl" widened to "zorblax"; quint is below the threshold
+    s = long.index("zorblax")
+    assert out[1] == [(s, s + 7, 0.9)]  # found in the last window, at its place in the whole text
+    assert out[2] == []
+
+
+def _fake_transformers(monkeypatch, tmp_path, name_words=("zorblax",), labels=None):
+    """A tokenizer that splits on spaces (one token per word, windows of max_length - 2 words with special tokens at
+    both ends), and a classifier that gives each word in name_words B-PER."""
+    tf = types.ModuleType("transformers")
+    labels = labels or {"O": 0, "B-PER": 1, "I-PER": 2}
+
+    class Tok:
+        def __call__(self, texts, truncation=True, max_length=8, stride=0, return_overflowing_tokens=False,
+                     return_offsets_mapping=True, padding=False, return_tensors=None):
+            rows, sample, words_of = [], [], []
+            for i, t in enumerate(texts):
+                words = [(m.start(), m.end()) for m in __import__("re").finditer(r"\S+", t)]
+                size = max_length - 2
+                step = max(size - stride, 1)
+                starts = list(range(0, max(len(words) - stride, 1), step)) if return_overflowing_tokens else [0]
+                for st in starts:
+                    piece = words[st:st + size]
+                    rows.append([(0, 0)] + piece + [(0, 0)])
+                    words_of.append([None] + [t[a:b] for a, b in piece] + [None])
+                    sample.append(i)
+            width = max(map(len, rows))
+            rows = [r + [(0, 0)] * (width - len(r)) for r in rows]
+            words_of = [w + [None] * (width - len(w)) for w in words_of]
+            return {"input_ids": _List(words_of), "attention_mask": _List([[1] * width] * len(rows)),
+                    "offset_mapping": _List(rows), "overflow_to_sample_mapping": _List(sample)}
+
+    class Out:
+        def __init__(self, probs):
+            self.probs = probs
+
+        def softmax(self, dim):
+            return _List(self.probs)
+
+    class Model(FakeModule):
+        config = types.SimpleNamespace(label2id=labels)
+
+        def __call__(self, input_ids, attention_mask):
+            o, b = labels["O"], labels["B-PER"]
+            probs = []
+            for row in input_ids:
+                p = []
+                for w in row:
+                    v = [0.0] * len(labels)
+                    v[b if w in name_words else o] = 1.0
+                    p.append(v)
+                probs.append(p)
+            return types.SimpleNamespace(logits=Out(probs))
+
+    loaded = []
+
+    class Auto:
+        def __init__(self, factory):
+            self.factory = factory
+
+        def from_pretrained(self, path, local_files_only=False, **kw):
+            loaded.append((path, local_files_only))
+            return self.factory()
+
+    tf.AutoTokenizer = Auto(Tok)
+    tf.AutoModelForTokenClassification = Auto(Model)
+    monkeypatch.setitem(sys.modules, "transformers", tf)
+    (tmp_path / "config.json").write_text("{}")
+    return loaded
+
+
+def test_trained_detector_needs_its_weights(tmp_path):
+    with pytest.raises(FileNotFoundError, match="names-train"):
+        names.TrainedDetector(str(tmp_path / "missing"))
+
+
+def test_trained_detector_reads_texts_in_overlapping_pieces(tmp_path, monkeypatch):
+    _fake_torch(monkeypatch)
+    loaded = _fake_transformers(monkeypatch, tmp_path)
+    (tmp_path / names.META_FILE).write_text(json.dumps({"name": "v1"}))
+    det = names.TrainedDetector(str(tmp_path), threshold=0.5, device="auto", max_length=6, stride=1, batch_size=2)
+    assert loaded == [(str(tmp_path), True), (str(tmp_path), True)]  # read-only, never downloaded
+    assert det.name == "v1" and det.device == "cpu" and det.model.mode == "eval" and det.outside == 0
+    long = "a b c d e f g h zorblax i"
+    out = det.find(["hi zorblax", long, "nothing here", "zorblax"])
+    assert out[0] == [(3, 10, 1.0)]
+    s = long.index("zorblax")
+    assert out[1] == [(s, s + 7, 1.0)]
+    assert out[2] == [] and out[3] == [(0, 7, 1.0)]
+
+
+def test_trained_detector_without_meta_is_named_after_its_folder(tmp_path, monkeypatch):
+    _fake_torch(monkeypatch)
+    _fake_transformers(monkeypatch, tmp_path, labels={"B-PER": 0, "I-PER": 1, "O": 2})
+    det = names.TrainedDetector(str(tmp_path))
+    assert det.name == tmp_path.name and det.outside == 2
+    assert det.find(["ask zorblax"]) == [[(4, 11, 1.0)]]
+
+
+# ---------- the service and its client ----------
+
+class StubDetector:
+    kind = "trained"
+    name = "v1"
+
+    def __init__(self):
+        self.calls = []
+
+    def find(self, texts):
+        self.calls.append(list(texts))
+        return [[(t.find("zorblax"), t.find("zorblax") + 7, 0.91234)] if "zorblax" in t else [] for t in texts]
+
+
+def test_the_service_answers_with_offsets_only():
+    det = StubDetector()
+    client = TestClient(names.build_app(det))
+    assert client.get("/health").json() == {"ok": True, "kind": "trained", "model": "v1"}
+    r = client.post("/find", json={"texts": ["ask zorblax lah", "nothing"]})
+    assert r.status_code == 200 and r.json() == {"spans": [[[4, 11, 0.9123]], []]}
+    assert client.post("/find", json={"texts": ["x"] * (names.MAX_TEXTS + 1)}).status_code == 413
+    assert client.post("/find", json={"texts": ["x" * (names.MAX_CHARS + 1)]}).status_code == 413
+    assert client.post("/find", json={"nope": 1}).status_code == 422
+    assert client.get("/docs").status_code == 404
+
+
+def test_the_service_without_a_model_says_why_and_refuses():
+    client = TestClient(names.build_app(None, "FileNotFoundError: no trained name model"))
+    assert client.get("/health").json() == {"ok": False, "error": "FileNotFoundError: no trained name model"}
+    r = client.post("/find", json={"texts": ["a"]})
+    assert r.status_code == 503 and "no trained name model" in r.json()["detail"]
+    assert TestClient(names.build_app(None)).post("/find", json={"texts": ["a"]}).json()["detail"] == \
+        "no name model loaded"
+
+
+def test_main_serves_the_model_from_the_settings_or_says_why_not(monkeypatch):
+    import uvicorn
+    served = []
+    monkeypatch.setattr(uvicorn, "run", lambda app, host, port, log_level: served.append((app, host, port)))
+    monkeypatch.setenv("NAMES_PORT", "9099")
+    det = StubDetector()
+    monkeypatch.setattr(names, "load", lambda c: det)
+    names.main()
+    app, host, port = served[-1]
+    assert (host, port) == ("0.0.0.0", 9099)
+    assert TestClient(app).get("/health").json()["ok"] is True
+
+    def missing(c):
+        raise FileNotFoundError("no trained name model at /models/names/v1")
+
+    monkeypatch.setattr(names, "load", missing)
+    names.main()
+    assert TestClient(served[-1][0]).get("/health").json() == {
+        "ok": False, "error": "FileNotFoundError: no trained name model at /models/names/v1"}
+
+
+class _Resp:
+    def __init__(self, payload, status=200):
+        self.payload, self.status = payload, status
+
+    def raise_for_status(self):
+        if self.status >= 400:
+            raise RuntimeError(f"status {self.status}")
+
+    def json(self):
+        return self.payload
+
+
+def test_remote_detector_asks_the_service_in_batches(monkeypatch):
+    import httpx
+    sent = []
+
+    def post(url, json, timeout):
+        sent.append((url, len(json["texts"]), timeout))
+        return _Resp({"spans": [[[0, 3, 0.9]] for _ in json["texts"]]})
+
+    monkeypatch.setattr(httpx, "post", post)
+    det = names.RemoteDetector("http://names:8082/", timeout=5)
+    out = det.find(["abc"] * (names.MAX_TEXTS + 2))
+    assert len(out) == names.MAX_TEXTS + 2 and out[0] == [(0, 3, 0.9)]
+    assert sent == [("http://names:8082/find", names.MAX_TEXTS, 5), ("http://names:8082/find", 2, 5)]
+    assert det.kind == "service" and det.name == "http://names:8082"
+
+
+@pytest.mark.parametrize("answer", [
+    _Resp({"spans": [[[0, 3, 0.9]]]}),        # one answer for two texts
+    _Resp({"detail": "no name model"}, 503),  # the service has no model
+    _Resp({"wrong": []}),                     # not an answer at all
+    ConnectionError("refused"),               # not running
+])
+def test_remote_detector_raises_without_the_text_when_the_service_fails(monkeypatch, answer):
+    import httpx
+
+    def post(url, json, timeout):
+        if isinstance(answer, Exception):
+            raise answer
+        return answer
+
+    monkeypatch.setattr(httpx, "post", post)
+    with pytest.raises(names.NameModelUnavailable) as e:
+        names.RemoteDetector("http://names:8082").find(["ask zorblax", "two"])
+    assert "zorblax" not in str(e.value) and "http://names:8082" in str(e.value)
+
+
+def test_load_and_for_anonymiser_follow_the_settings(monkeypatch, tmp_path):
+    made = []
+    monkeypatch.setattr(names, "GlinerDetector", lambda m, t, d: made.append(("gliner", m, t, d)) or "g")
+    monkeypatch.setattr(names, "TrainedDetector", lambda p, t, d: made.append(("trained", p, t, d)) or "t")
+    c = _cfg(path=str(tmp_path), threshold=0.4, device="cuda")
+    assert names.load(c) == "t" and names.load(c, "gliner") == "g"
+    assert made == [("trained", str(tmp_path), 0.4, "cuda"), ("gliner", "urchade/gliner_multi-v2.1", 0.4, "cuda")]
+    assert names.load(_cfg(kind=None, threshold=None, device=None)) == "t"
+    assert made[-1][2:] == (0.5, "cpu")
+    with pytest.raises(ValueError, match="unknown name model kind"):
+        names.load(c, "spacy")
+    assert names.for_anonymiser(_cfg()) is None
+    remote = names.for_anonymiser(_cfg(enabled=True, url=None, timeout_seconds=None))
+    assert isinstance(remote, names.RemoteDetector) and remote.url == "http://names:8082" and remote.timeout == 60

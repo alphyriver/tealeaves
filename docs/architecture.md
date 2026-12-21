@@ -31,6 +31,7 @@ A short map of how tealeaves fits together. The full design, with every table, m
 | ollama | Local models and `bge-m3` embeddings. Optional (`--profile ollama`): any OpenAI-compatible model server, such as llama-server, can take its place |
 | litellm | One endpoint for local models and, only if you opt in, Claude |
 | api | FastAPI and HTMX web UI, including the Ask page, where your own model answers questions about your chats from the conversation summaries (`ask.py`, the `ask` job) |
+| names | The name-detection model the anonymiser asks (offsets back, never text). Optional (`--profile names`); its one-off training job is `names-job` (`--profile train`) |
 | mcp | MCP server for Claude: five read tools, and three check tools that read conversations with stand-ins and save Claude's labels. Each token, made on the Integrations page, may call only the tools in its scope |
 | backup | An encrypted copy of the database every night (`pg_dump` through age to your public key), kept 7 nightly and 4 weekly; Status shows the last one. `docs/backups.md` |
 | victoriametrics, grafana | Optional (`--profile obs`) if you don't already run them |
@@ -51,7 +52,7 @@ Ports bind to `127.0.0.1` by default. Setup is in `app/README.md`.
 | `importers/` | Telegram Desktop JSON and API importers, shared de-duplication |
 | `analysis/` | Sessions, sentiment classifier, SQL stats and rollups, politeness strategies and values words (`wording.py`), local LLM jobs, and the token budget (`budget.py`) that fits every model call inside the model's context: the window comes from llama-server (`/props`, or `ctx-size` in `/v1/models`) or `analysis.context_tokens` (16,384 if neither), tokens from its `/tokenize`, counted with the model the call goes to (a router-mode server needs its id), or a conservative estimate. Over budget, conversations keep their first and last messages, open loops and topics split into more calls (a long history's topics are then grouped by meaning, `topic_groups.py`), and profiles drop sample messages, then the oldest summaries, then read period notes made from the summaries. A prompt that still doesn't fit is never sent. |
 | `prompts/` | Versioned prompts for summaries, open loops, topics and topic group names, labels, the Self profile and period notes |
-| `privacy/` | Anonymiser and the outbound gate (approvals, logging, budget) |
+| `privacy/` | Anonymiser, the name-detection model and its training (`names.py`, `names_train.py`), and the outbound gate (approvals, logging, budget) |
 | `metrics/` | Push to VictoriaMetrics |
 | `api/`, `mcp_server/` | Web UI and MCP server |
 | `runs.py` | Analysis-run records: code version, settings hash, models, prompt and metric versions |
