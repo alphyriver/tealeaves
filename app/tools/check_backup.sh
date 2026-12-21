@@ -13,7 +13,7 @@ PORT=${PORT:-55433}
 cleanup() {
   docker rm -f "$RUN-db" >/dev/null 2>&1 || true
   docker network rm "$RUN" >/dev/null 2>&1 || true
-  docker run --rm -v "$WORK:/work" alpine:3 rm -rf /work/backups >/dev/null 2>&1 || true
+  docker run --rm -v "$WORK:/work" --entrypoint rm "$PG_IMAGE" -rf /work/backups /work/key.txt >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -31,6 +31,8 @@ docker run -d --name "$RUN-db" --network "$RUN" --network-alias postgres -p "127
   -v "$WORK/secrets:/run/secrets/tealeaves:ro" "$PG_IMAGE" >/dev/null
 for _ in $(seq 1 120); do docker exec "$RUN-db" pg_isready -h 127.0.0.1 -U tealeaves -d tealeaves -q 2>/dev/null && break; sleep 1; done
 psql_db() { docker exec "$RUN-db" psql -U tealeaves -d "$1" -XAtc "$2"; }
+# The backups are written by root with umask 077, as the service writes them, so look at them from a container too.
+in_backups() { docker run --rm -v "$WORK/backups:/backups" --entrypoint sh "$PG_IMAGE" -c "$1"; }
 
 echo "== Synthetic data"
 python3 -m tealeaves migrate
@@ -64,14 +66,17 @@ docker run --rm -v "$WORK:/work" --entrypoint age-keygen "$PG_IMAGE" -y /work/ke
 backup
 FILE=$(psql_db tealeaves "SELECT file FROM backups WHERE status = 'done' ORDER BY id DESC LIMIT 1")
 [ -n "$FILE" ] || { echo "no backup recorded as done"; exit 1; }
-[ -s "$WORK/backups/daily/$FILE" ] && [ -s "$WORK/backups/weekly/$FILE" ] || { echo "the daily or weekly file is missing"; exit 1; }
-[ "$(psql_db tealeaves "SELECT bytes FROM backups WHERE file = '$FILE'")" = "$(stat -c %s "$WORK/backups/daily/$FILE")" ]
-! head -c 2000 "$WORK/backups/daily/$FILE" | grep -aq "PGDMP" || { echo "the backup isn't encrypted"; exit 1; }
+in_backups "[ -s /backups/daily/$FILE ] && [ -s /backups/weekly/$FILE ]" || { echo "the daily or weekly file is missing"; exit 1; }
+[ "$(psql_db tealeaves "SELECT bytes FROM backups WHERE file = '$FILE'")" = "$(in_backups "stat -c %s /backups/daily/$FILE")" ]
+[ "$(in_backups "stat -c %a /backups/daily /backups/daily/$FILE" | tr '\n' ' ')" = "700 600 " ] \
+  || { echo "the backups can be read by others"; exit 1; }
+HEAD=$(in_backups "head -c 2000 /backups/daily/$FILE" | tr -d '\0')
+! grep -aq "PGDMP" <<<"$HEAD" || { echo "the backup isn't encrypted"; exit 1; }
 
 echo "== Restore into a new database"
-docker run --rm -v "$WORK:/work" --entrypoint age "$PG_IMAGE" -d -i /work/key.txt -o /work/tealeaves.dump "/work/backups/daily/$FILE"
 docker exec "$RUN-db" createdb -U tealeaves tealeaves_restore
-docker exec -i "$RUN-db" pg_restore -U tealeaves -d tealeaves_restore --exit-on-error < "$WORK/tealeaves.dump"
+docker run --rm -v "$WORK:/work" --entrypoint age "$PG_IMAGE" -d -i /work/key.txt "/work/backups/daily/$FILE" \
+  | docker exec -i "$RUN-db" pg_restore -U tealeaves -d tealeaves_restore --exit-on-error
 AFTER=$(counts tealeaves_restore); echo "$AFTER"
 [ "$BEFORE" = "$AFTER" ] || { echo "the restored data differs"; exit 1; }
 [ -n "$(psql_db tealeaves_restore "SET enable_seqscan = off;
@@ -79,21 +84,21 @@ AFTER=$(counts tealeaves_restore); echo "$AFTER"
   || { echo "the vector index gave no answer after the restore"; exit 1; }
 
 echo "== Only the newest 7 daily and 4 weekly copies stay"
-docker run --rm -v "$WORK/backups:/backups" --entrypoint sh "$PG_IMAGE" -c '
+in_backups '
   for d in 01 02 03 04 05 06 07 08; do touch -d "2026-01-$d" "/backups/daily/tealeaves-2026-01-$d-0230.dump.age"; done
   for d in 01 08 15 22 29; do touch -d "2026-01-$d" "/backups/weekly/tealeaves-2026-01-$d-0230.dump.age"; done
   touch -d "2026-02-01" /backups/weekly/*'
 backup
-[ "$(find "$WORK/backups/daily" -type f | wc -l)" = 7 ] || { echo "daily copies weren't pruned to 7"; exit 1; }
-[ "$(find "$WORK/backups/weekly" -type f | wc -l)" = 4 ] || { echo "weekly copies weren't pruned to 4"; exit 1; }
-[ ! -e "$WORK/backups/daily/tealeaves-2026-01-02-0230.dump.age" ] || { echo "an old daily copy was kept"; exit 1; }
+[ "$(in_backups "find /backups/daily -type f | wc -l")" = 7 ] || { echo "daily copies weren't pruned to 7"; exit 1; }
+[ "$(in_backups "find /backups/weekly -type f | wc -l")" = 4 ] || { echo "weekly copies weren't pruned to 4"; exit 1; }
+in_backups "[ ! -e /backups/daily/tealeaves-2026-01-02-0230.dump.age ]" || { echo "an old daily copy was kept"; exit 1; }
 
 echo "== A night without a key"
 rm "$WORK/secrets/backup_age_recipient"
-FILES=$(find "$WORK/backups" -type f | wc -l)
+FILES=$(in_backups "find /backups -type f | wc -l")
 ! backup 2>/dev/null || { echo "a backup without a key reported success"; exit 1; }
 [ "$(psql_db tealeaves "SELECT status FROM backups ORDER BY id DESC LIMIT 1")" = failed ]
-[ "$(find "$WORK/backups" -type f | wc -l)" = "$FILES" ] || { echo "a file was written without a key"; exit 1; }
+[ "$(in_backups "find /backups -type f | wc -l")" = "$FILES" ] || { echo "a file was written without a key"; exit 1; }
 
 echo "Backup check passed: the backup is encrypted, kept daily and weekly, recorded with its size, restores to the"
 echo "same data with a working vector index, old copies are pruned to 7 daily and 4 weekly, and a night without a key"
