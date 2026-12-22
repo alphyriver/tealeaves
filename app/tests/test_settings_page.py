@@ -176,6 +176,7 @@ def test_server_settings_keep_names_and_keys_whole(conn):
     css = (Path(__file__).resolve().parents[1] / "tealeaves" / "api" / "static" / "tealeaves.css").read_text()
     assert ".server-table tbody th { font: 1rem var(--serif); width: 10rem; overflow-wrap: normal; }" in css
     assert ".server-table code { white-space: nowrap; }" in css
+    assert ".server-table td:last-child { width: 14rem; }" in css
 
 
 def test_model_answer_settings_in_words():
