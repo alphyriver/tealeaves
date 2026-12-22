@@ -120,8 +120,8 @@ def healthz():
 
 
 def _problems(conn, tz) -> list[dict]:
-    """What has paused work and needs saying (#56): Telegram signed out, Telegram asking to wait, the model
-    server not answering."""
+    """What has paused work and needs saying (#56): Telegram signed out, Telegram asking to wait, a one-off job
+    holding the GPU (#78), the model server not answering."""
     out = []
     now = datetime.now(tz)
     if tg.signed_out_at(conn) and tg.state(tg.DbStore(conn)) != "logged_in":
@@ -135,6 +135,9 @@ def _problems(conn, tz) -> list[dict]:
         if until and until > now:
             out.append({"kind": "flood", "until": f"{until:%H:%M}",
                         "minutes": max(1, round((until - now).total_seconds() / 60))})
+    hold = jobs.gpu_hold(conn)
+    if hold:
+        out.append({"kind": "gpu_hold", "by": hold["by"], "until": _since_day(hold["until"].astimezone(tz), now)})
     ms = health.state(conn)
     if ms["down_since"]:
         out.append({"kind": "model", "since": ms["down_since"].astimezone(tz),

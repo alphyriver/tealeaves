@@ -329,6 +329,41 @@ def test_gpu_free_waits_for_the_gpu_queue_or_stops(conn):
     assert slept == [5]
 
 
+def test_holding_gpu_holds_the_queue_waits_for_a_started_job_and_lets_go_however_the_block_ends(conn, monkeypatch):
+    """#78: the worker claims no GPU job while training holds the queue."""
+    waited = []
+    monkeypatch.setattr(names_train, "gpu_free", lambda conn, wait, poll, sleep: waited.append(wait))
+    started = jobs.enqueue(conn, "classify", {})  # claimed by the worker just before the hold
+    conn.execute("UPDATE jobs SET status = 'running' WHERE id = %s", (started,))
+    conn.commit()
+    slept, held = [], []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        held.append(jobs.gpu_hold(conn))
+        conn.execute("UPDATE jobs SET status = 'done' WHERE id = %s", (started,))
+        conn.commit()
+
+    with names_train.holding_gpu(conn, "name model training", wait=False, poll_seconds=7, sleep=sleep) as keep:
+        assert waited == [False] and slept == [7] and held[0]["by"] == "name model training"
+        first = jobs.gpu_hold(conn)["until"]
+        keep()
+        assert jobs.gpu_hold(conn)["until"] >= first
+    assert jobs.gpu_hold(conn) is None
+    with pytest.raises(RuntimeError):
+        with names_train.holding_gpu(conn, "name model check", sleep=sleep):
+            assert jobs.gpu_hold(conn)["by"] == "name model check"
+            raise RuntimeError("training failed")
+    assert jobs.gpu_hold(conn) is None
+
+
+def test_train_calls_on_epoch_after_each_epoch(monkeypatch):
+    _fake_training(monkeypatch)
+    calls = []
+    names_train.train(_ex(3), names_train.Settings(epochs=3, batch_size=4), on_epoch=lambda: calls.append(1))
+    assert calls == [1, 1, 1]
+
+
 # ---------- writing the weights once ----------
 
 class _Saved:
@@ -352,7 +387,7 @@ def _archive(conn):
 def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeypatch):
     held = _archive(conn)
     trained = []
-    monkeypatch.setattr(names_train, "train", lambda ex, st: trained.append(len(ex)) or
+    monkeypatch.setattr(names_train, "train", lambda ex, st, on_epoch=None: trained.append(len(ex)) or
                         (_Saved(["config.json", "model.safetensors"]), _Saved(["tokenizer.json"])))
     loaded = []
 

@@ -10,7 +10,8 @@ goes to the test side, and the model never sees those names while it trains. The
 names of people it has never seen it finds, which is what matters for someone who isn't a contact.
 
 Runs as a one-off job with a memory limit of its own (`docker compose --profile train run --rm names-job`), never in
-the worker, and starts once the GPU queue is empty. The weights are written once, to a new folder, and loaded
+the worker. It starts once the GPU queue is empty and holds it until it ends, so the worker starts no GPU job
+meanwhile (#78). The weights are written once, to a new folder, and loaded
 read-only afterwards. Nothing from the chats is written anywhere else, and only counts are printed or kept.
 """
 from __future__ import annotations
@@ -30,6 +31,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .. import db, jobs
 from . import anonymiser as an
 from . import names
 
@@ -189,9 +191,9 @@ def encode(tokenizer, examples: list[Example], max_length: int) -> list[dict]:
     return out
 
 
-def train(examples: list[Example], st: Settings):
+def train(examples: list[Example], st: Settings, on_epoch=None):
     """The fine-tuned model and its tokenizer: AdamW with a linear warm-up and decay, a fixed seed, and bfloat16 on
-    a GPU that has it."""
+    a GPU that has it. on_epoch is called after each epoch (holding_gpu's keep pushes the hold on)."""
     import torch
     from transformers import AutoModelForTokenClassification, AutoTokenizer, DataCollatorForTokenClassification
 
@@ -229,6 +231,8 @@ def train(examples: list[Example], st: Settings):
             opt.zero_grad()
             total, n = total + loss.item(), n + 1
         log.info("epoch %d of %d: mean loss %.4f", epoch + 1, st.epochs, total / max(n, 1))
+        if on_epoch:
+            on_epoch()
     model.eval()
     return model, tokenizer
 
@@ -278,6 +282,33 @@ def gpu_free(conn, wait: bool = True, poll_seconds: int = 60, sleep=time.sleep) 
         sleep(poll_seconds)
 
 
+HOLD_HOURS = 3  # how long a hold lasts unless pushed on: a job that dies lets the worker go on by then
+
+
+@contextlib.contextmanager
+def holding_gpu(conn, by: str, wait: bool = True, poll_seconds: int = 60, sleep=time.sleep):
+    """Hold the GPU queue for the block (#78): wait for it to be empty (gpu_free), hold it so the worker claims no
+    GPU job, wait for any job the worker claimed just before the hold to finish, and let go at the end, however the
+    block ends. Yields keep(), which pushes the hold on by HOLD_HOURS; a long job calls it now and then."""
+    gpu_free(conn, wait, poll_seconds, sleep)
+
+    def keep():
+        with db.tx() as c:
+            jobs.hold_gpu(c, by, HOLD_HOURS)
+
+    keep()
+    try:
+        while (n := jobs.gpu_running(conn)):
+            conn.rollback()
+            log.info("waiting for %d GPU job%s the worker had started", n, "s" if n != 1 else "")
+            sleep(poll_seconds)
+        conn.rollback()
+        yield keep
+    finally:
+        with db.tx() as c:
+            jobs.release_gpu(c)
+
+
 def recall_line(r: dict) -> str:
     def share(a, b):
         return f"{r.get(a, 0)} of {r.get(b, 0)} ({r.get(a, 0) / r[b]:.1%})" if r.get(b) else "none"
@@ -286,7 +317,7 @@ def recall_line(r: dict) -> str:
             f"{share('caught_capitalised', 'mentions_capitalised')}")
 
 
-def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print) -> dict:
+def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, on_epoch=None) -> dict:
     """Build the data, train, write the weights once to out, measure them on the held-out people and keep the
     counts with the weights (names.META_FILE). Returns what was kept."""
     target = Path(out)
@@ -304,7 +335,7 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print) -
             f"({counts['names_held_out']} names) held out to test on")
     printer(f"{counts['train_messages']:,} messages with names to train on and {counts['train_without_names']:,} "
             f"without; {counts['test_messages']:,} and {counts['test_without_names']:,} to test on")
-    model, tokenizer = train(train_ex, st)
+    model, tokenizer = train(train_ex, st, on_epoch)
     partial = target.with_name(target.name + ".partial")  # beside it, so the move at the end is a rename
     shutil.rmtree(partial, ignore_errors=True)
     model.save_pretrained(partial)
