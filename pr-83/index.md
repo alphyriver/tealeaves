@@ -28,6 +28,10 @@
 | ask-answered | `/ask/1` | phone | ask-answered-phone.png |  |
 | ask-waiting | `/ask/2` | desktop | ask-waiting-desktop.png |  |
 | ask-waiting | `/ask/2` | phone | ask-waiting-phone.png |  |
+| ask-gpu-held | `/ask` | desktop | ask-gpu-held-desktop.png |  |
+| ask-gpu-held | `/ask` | phone | ask-gpu-held-phone.png |  |
+| ask-waiting-gpu-held | `/ask/2` | desktop | ask-waiting-gpu-held-desktop.png |  |
+| ask-waiting-gpu-held | `/ask/2` | phone | ask-waiting-gpu-held-phone.png |  |
 | ask-all | `/ask/all` | desktop | ask-all-desktop.png |  |
 | ask-all | `/ask/all` | phone | ask-all-phone.png |  |
 | conversation | `/conversations/127` | desktop | conversation-desktop.png |  |
