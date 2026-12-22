@@ -23,6 +23,11 @@ SECRETS = ("Wilhelmina", "Quaresma", "Okonkwo", NICK, "Test Owner", "a conversat
 BASE_YAML = "anonymiser:\n  presidio: false\n  llm_sweep: false\n"
 
 
+
+@pytest.fixture(autouse=True)
+def _gate(gate_open):
+    """Label tasks go out only while the privacy gate is open (#3); test_privacy_gate.py covers it shut."""
+
 def _cfg(**over):
     from tealeaves import config as cfg
     base = {"analysis": {"routes": {}}, "anonymiser": {"presidio": False, "llm_sweep": False}}

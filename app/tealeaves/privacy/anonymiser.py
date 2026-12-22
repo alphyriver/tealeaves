@@ -540,7 +540,7 @@ class Anonymiser:
 
     def clean_text(self, text: str, sweep: bool, caps: bool = False) -> tuple[str, list[Replacement]]:
         cleaned, reps = self._apply(text, self._spans(text))
-        if sweep and self.llm is not None and cleaned.strip():
+        if sweep and self.llm is not None and cleaned.strip() and not self._reader_outside():
             extra = self._llm_sweep(cleaned)
             if extra:
                 cleaned, more = self._apply(cleaned, extra)
@@ -551,6 +551,13 @@ class Anonymiser:
                 cleaned, more = self._apply(cleaned, extra)
                 reps += more
         return cleaned, reps
+
+    def _reader_outside(self) -> bool:
+        """The extra check never runs when your own model is at an outside address (#3): it would show that model
+        whatever the other passes missed."""
+        from . import gate
+
+        return gate.reader_outside(self.c)
 
     def _llm_sweep(self, text: str) -> list[tuple]:
         finds = _sweep_cached(self.llm, text)
@@ -670,6 +677,8 @@ distinctive events. Return JSON: {"items": [{"text": "<exact substring>", "kind"
 Return {"items": []} if nothing is left. Do not explain."""
 
 
+SWEEP_CHARS = 6000  # the extra check reads a long text in overlapping pieces of this size (#3)
+SWEEP_OVERLAP = 500
 SWEEP_CACHE_SIZE = 4096
 _SWEEP_CACHE: OrderedDict[tuple, str] = OrderedDict()
 _SWEEP_LOCK = threading.Lock()
@@ -689,6 +698,21 @@ def _sweep_cache_clear() -> None:
 
 
 def _sweep_cached(llm, text: str) -> list[dict]:
+    """The local model's finds in text. A text longer than SWEEP_CHARS is read in overlapping pieces, each asked
+    on its own, so nothing past the first piece goes unread (#3)."""
+    if len(text) <= SWEEP_CHARS:
+        return _sweep_piece(llm, text)
+    out, seen = [], set()
+    for _off, piece in name_model.windows(text, SWEEP_CHARS, SWEEP_OVERLAP):
+        for item in _sweep_piece(llm, piece):
+            key = json.dumps(item, sort_keys=True, default=str)
+            if key not in seen:  # a find in the overlap of two pieces comes back from both
+                seen.add(key)
+                out.append(item)
+    return out
+
+
+def _sweep_piece(llm, text: str) -> list[dict]:
     key = _sweep_key(llm, text)
     with _SWEEP_LOCK:
         raw = _SWEEP_CACHE.get(key)
@@ -698,7 +722,7 @@ def _sweep_cached(llm, text: str) -> list[dict]:
         try:
             res = llm.complete_json("anonymiser_sweep", [
                 {"role": "system", "content": SWEEP_PROMPT},
-                {"role": "user", "content": text[:6000]},
+                {"role": "user", "content": text},
             ], schema={"type": "object", "properties": {"items": {"type": "array"}}, "required": ["items"]},
                 route="local")
             raw = json.dumps(res.get("items", []))

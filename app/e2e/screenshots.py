@@ -69,6 +69,17 @@ def _heartbeat(minutes_ago: float) -> None:
         cfg.set_state(conn, "mcp_heartbeat", (datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)).isoformat())
 
 
+_REAL_READER_PLACE = []
+
+
+def _reader(place: str | None) -> None:
+    """Where your own model runs, as the privacy gate reads it (#3): as found (None), or the place given."""
+    from tealeaves.privacy import gate
+    if not _REAL_READER_PLACE:
+        _REAL_READER_PLACE.append(gate.reader_place)
+    gate.reader_place = _REAL_READER_PLACE[0] if place is None else (lambda c: place)
+
+
 def _backup(state: str) -> None:
     """The newest backup try: "ok" (last night's, from the seed) or "failed" (a try after it that failed, #4)."""
     from tealeaves import db
@@ -124,6 +135,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-analysis", "/settings/analysis", {}),
         ("settings-privacy", "/settings/privacy", {}),
         ("settings-server", "/settings/server", {}),
+        ("settings-server-outside", "/settings/server", {"reader": "outside"}),
         ("integrations", "/integrations", {"heartbeat": 0.2}),
         ("integrations-not-answering", "/integrations", {"heartbeat": 10}),
         ("integrations-calls", "/integrations/calls", {}),
@@ -170,6 +182,7 @@ def main(argv=None) -> int:
             _heartbeat(setup.get("heartbeat", 0.2))
             _backup(setup.get("backup", "ok"))
             _gpu_hold(setup.get("gpu_hold", False))
+            _reader(setup.get("reader"))
             for width_name, (w, h) in WIDTHS.items():
                 page = browser.new_page(viewport={"width": w, "height": h})
                 errors = []

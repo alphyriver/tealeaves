@@ -304,7 +304,8 @@ def test_anonymiser_eval_on_the_archive_measures_a_name_model(conn, secrets, mon
         "  in 6 random messages the name model replaced 1 ordinary English words (45.5 per 1,000 words)"]
     assert "espie" not in out.lower() and "house" not in out.lower()
     state = cfg.get_state(conn, "anonymiser_archive_recall")
-    assert state["name_model"] == "gliner test/gliner" and state["model_caught"] == 2
+    assert state["model"] == {"kind": "gliner", "model": "test/gliner", "threshold": None}
+    assert state["model_caught"] == 2
     assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0  # nothing found here is kept
     with pytest.raises(SystemExit) as e:
         _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "gliner", "--min", "1.01")
@@ -339,19 +340,37 @@ def test_anonymiser_eval_asks_the_names_service_when_it_is_switched_on(conn, sec
     conn.commit()
     urls = []
 
+    from tealeaves import config as cfg
+    from tealeaves.privacy import names_train
+    pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Esperanza Villalobos'").fetchone()[0]
+    seed = next(s for s in range(100) if names_train.held_out(pid, s, 0.5) and not names_train.held_out(pid, s, 0.2))
+    serving = {"kind": "trained", "model": "v1", "threshold": 0.5, "trained_at": "2026-12-20T00:00:00+00:00",
+               "seed": seed, "test_share": 0.5}
+    answer = {"ok": True, **serving}
+
     class Remote(_NameModel):
         kind = "service"
 
         def __init__(self, url, timeout):
             urls.append((url, timeout))
             super().__init__(["espie"])
-            self.name = url
+            self.name = self.url = url
+
+        def health(self):
+            return answer
 
     monkeypatch.setattr(names, "RemoteDetector", Remote)
     with pytest.raises(SystemExit):
         _run("anonymiser-eval", "--archive", "--no-sweep")
     assert ("http://names:8082", 60.0) in urls
-    assert "the name model alone (service, http://names:8082)" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "the name model alone (service, http://names:8082)" in out
+    # the people the served model held out of training count as held out, not the default split
+    assert "  people a trained model never saw: 3 of 3 (100.0%) mentions caught by everything together" in out
+    assert cfg.get_state(conn, "anonymiser_archive_recall")["model"] == serving  # what the service said it serves
+    answer = {"ok": False}
+    with pytest.raises(SystemExit, match="the names service at http://names:8082 isn't answering"):
+        _run("anonymiser-eval", "--archive", "--no-sweep")
     # --name-model none measures without it, as before
     with pytest.raises(SystemExit):
         _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "none")

@@ -94,6 +94,10 @@ DEFAULTS: dict[str, Any] = {
         "name_model": {"enabled": False, "url": "http://names:8082", "kind": "trained", "path": "/models/names/v1",
                        "gliner_model": "urchade/gliner_multi-v2.1", "threshold": 0.5, "device": "cpu",
                        "timeout_seconds": 60},
+        # The gate before free text leaves (#3, privacy/gate.py): the latest `anonymiser-eval --archive`, run with
+        # the extra check and the name model, must have read at least min_mentions names, caught min_recall of them
+        # and be at most max_age_days old. Set min_recall from the baseline measured first (#67).
+        "gate": {"min_recall": 0.95, "min_mentions": 100, "max_age_days": 30},
     },
     # model_server: where the local models run, read on each LLM run to record which weights were used.
     # kind: ollama (the bundled one), openai (any OpenAI-compatible server) or none. ollama_url is the

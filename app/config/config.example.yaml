@@ -63,6 +63,12 @@ anonymiser:
   #   path: /models/names/v1        # where names-train writes the weights, once
   #   threshold: 0.5                # lower finds more names and replaces more ordinary words
   #   device: cpu                   # cpu leaves the GPU to the local language model; cuda to use the GPU
+  # The gate before Claude's label tasks go out: the latest `anonymiser-eval --archive` with the extra check and
+  # the name model on must have caught min_recall of at least min_mentions names, in the last max_age_days.
+  # gate:
+  #   min_recall: 0.95              # set it from the baseline you measure first
+  #   min_mentions: 100
+  #   max_age_days: 30
 
 llm:
   base_url: http://litellm:4000/v1
