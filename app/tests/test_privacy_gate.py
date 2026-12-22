@@ -25,10 +25,21 @@ def _cfg(**anon):
     return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": anon}))
 
 
-def _routes(monkeypatch, routes):
+def _routes(monkeypatch, routes, key=True):
+    """LiteLLM's routes as this process would read them; key: whether it holds the gateway's key, as the worker
+    does and the web app and MCP server don't."""
     from tealeaves import runs
     calls = []
     monkeypatch.setattr(runs, "litellm_routes", lambda c: calls.append(1) or routes)
+    real = cfg.read_secret.__wrapped__ if hasattr(cfg.read_secret, "__wrapped__") else cfg.read_secret
+
+    def read_secret(name, required=True):
+        if name == "litellm_master_key":
+            return "sk-test" if key else None
+        return real(name, required)
+
+    read_secret.__wrapped__ = real
+    monkeypatch.setattr(cfg, "read_secret", read_secret)
     return calls
 
 
@@ -436,3 +447,18 @@ def test_a_database_error_reads_as_unknown(monkeypatch):
 
     monkeypatch.setattr(db, "tx", broken)
     assert gate.reader_place(_cfg()) == "unknown"
+
+
+
+def test_without_the_gateways_key_the_gateway_isnt_asked(conn, monkeypatch):
+    """#102 follow-up: the web app and MCP server hold no key for the gateway, so asking it only put a 401 in its
+    log every minute. They read the worker's record instead."""
+    calls = _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen"}], key=False)
+    c = _cfg()
+    cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": c.get("llm.base_url"), "alias": "local-reader",
+                                         "at": time.time()})
+    conn.commit()
+    assert gate.reader_place(c) == "lan" and calls == []
+    gate._forget_place()
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen"}], key=True)
+    assert gate.reader_place(c) == "lan"   # with the key, as in the worker, it asks the gateway
