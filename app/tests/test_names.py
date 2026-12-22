@@ -170,9 +170,6 @@ def test_gliner_detector_reads_long_texts_in_windows_and_widens_finds(monkeypatc
     assert out[2] == []
     assert det.model.calls == [(1 + len(list(names.windows(long))), 16)]  # every window of every text in one call
     assert det.find([]) == [] and det.find(["   "]) == [[]] and len(det.model.calls) == 1  # nothing to ask about
-    det.model.inference = None  # an older gliner: the same call under its older name
-    det.model.batch_predict_entities = lambda texts, labels, threshold, batch_size: [[] for _ in texts]
-    assert det.find(["ask zorblax"]) == [[]]
 
 
 def _fake_transformers(monkeypatch, tmp_path, name_words=("zorblax",), labels=None):

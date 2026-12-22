@@ -159,10 +159,8 @@ class GlinerDetector:
 
     def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
         pieces = [(i, off, piece) for i, text in enumerate(texts) for off, piece in windows(text) if piece.strip()]
-        # inference() since gliner 0.2.24; batch_predict_entities, its older name, still forwards to it
-        predict = getattr(self.model, "inference", None) or self.model.batch_predict_entities
-        found = predict([p for _i, _o, p in pieces], [LABEL], threshold=self.threshold,
-                        batch_size=self.batch_size) if pieces else []
+        found = self.model.inference([p for _i, _o, p in pieces], [LABEL], threshold=self.threshold,
+                                     batch_size=self.batch_size) if pieces else []
         spans: list[list] = [[] for _ in texts]
         for (i, off, _p), ents in zip(pieces, found):
             spans[i] += [(off + int(e["start"]), off + int(e["end"]), float(e["score"])) for e in ents]
