@@ -100,6 +100,9 @@ def _fake_torch(monkeypatch, cuda=False):
             return False
 
     torch.no_grad = NoGrad
+    torch.threads = 10  # what torch picks from the host's cores
+    torch.set_num_threads = lambda n: setattr(torch, "threads", n)
+    torch.get_num_threads = lambda: torch.threads
     monkeypatch.setitem(sys.modules, "torch", torch)
     return torch
 
@@ -157,10 +160,12 @@ def _fake_gliner(monkeypatch, answers):
 
 
 def test_gliner_detector_reads_long_texts_in_windows_and_widens_finds(monkeypatch):
-    _fake_torch(monkeypatch, cuda=True)
+    torch = _fake_torch(monkeypatch, cuda=True)
+    monkeypatch.setattr(names, "cpu_limit", lambda: 2)
     built = _fake_gliner(monkeypatch, {"zorbl": 0.9, "quint": 0.4})
     det = names.GlinerDetector("some/gliner", threshold=0.5, device="auto")
     assert built == ["some/gliner"] and det.device == "cuda" and det.model.moved == "cuda"
+    assert torch.threads == 10  # on the GPU, torch's own thread count is left alone
     assert det.model.mode == "eval" and det.kind == "gliner" and det.name == "some/gliner"
     long = "filler " * 200 + "ask zorblax lah"
     out = det.find(["see zorblax and quint", long, "   "])
@@ -243,12 +248,14 @@ def test_trained_detector_needs_its_weights(tmp_path):
 
 
 def test_trained_detector_reads_texts_in_overlapping_pieces(tmp_path, monkeypatch):
-    _fake_torch(monkeypatch)
+    torch = _fake_torch(monkeypatch)
+    monkeypatch.setattr(names, "cpu_limit", lambda: 2)
     loaded = _fake_transformers(monkeypatch, tmp_path)
     (tmp_path / names.META_FILE).write_text(json.dumps({"name": "v1"}))
     det = names.TrainedDetector(str(tmp_path), threshold=0.5, device="auto", max_length=6, stride=1, batch_size=2)
     assert loaded == [(str(tmp_path), True), (str(tmp_path), True)]  # read-only, never downloaded
     assert det.name == "v1" and det.device == "cpu" and det.model.mode == "eval" and det.outside == 0
+    assert torch.threads == 2  # on the CPU, as many threads as the container may use (#101)
     long = "a b c d e f g h zorblax i"
     out = det.find(["hi zorblax", long, "nothing here", "zorblax"])
     assert out[0] == [(3, 10, 1.0)]
@@ -336,9 +343,11 @@ class _Resp:
         return self.payload
 
 
-def test_batches_keep_to_the_services_limits_on_texts_and_characters(monkeypatch):
-    monkeypatch.setattr(names, "MAX_TEXTS", 3)
-    monkeypatch.setattr(names, "MAX_CHARS", 10)
+def test_batches_are_small_enough_to_answer_inside_the_timeout(monkeypatch):
+    assert names.SEND_TEXTS <= names.MAX_TEXTS and names.SEND_CHARS <= names.MAX_CHARS
+    assert names.SEND_TEXTS <= 64   # a 500-text request outlasted the 60 s timeout on a 2-CPU server (#101)
+    monkeypatch.setattr(names, "SEND_TEXTS", 3)
+    monkeypatch.setattr(names, "SEND_CHARS", 10)
     texts = ["aaaa", "bbbb", "cc", "d", "eeeeeeeeeeee", "f", "g", "h", "i"]
     assert names._batches(texts) == [["aaaa", "bbbb", "cc"], ["d"], ["eeeeeeeeeeee"], ["f", "g", "h"], ["i"]]
     assert names._batches([]) == []
@@ -354,9 +363,9 @@ def test_remote_detector_asks_the_service_in_batches(monkeypatch):
 
     monkeypatch.setattr(httpx, "post", post)
     det = names.RemoteDetector("http://names:8082/", timeout=5)
-    out = det.find(["abc"] * (names.MAX_TEXTS + 2))
-    assert len(out) == names.MAX_TEXTS + 2 and out[0] == [(0, 3, 0.9)]
-    assert sent == [("http://names:8082/find", names.MAX_TEXTS, 5), ("http://names:8082/find", 2, 5)]
+    out = det.find(["abc"] * (names.SEND_TEXTS + 2))
+    assert len(out) == names.SEND_TEXTS + 2 and out[0] == [(0, 3, 0.9)]
+    assert sent == [("http://names:8082/find", names.SEND_TEXTS, 5), ("http://names:8082/find", 2, 5)]
     assert det.kind == "service" and det.name == "http://names:8082"
 
 
@@ -396,3 +405,27 @@ def test_load_and_for_anonymiser_follow_the_settings(monkeypatch, tmp_path):
     assert names.for_anonymiser(_cfg()) is None
     remote = names.for_anonymiser(_cfg(enabled=True, url=None, timeout_seconds=None))
     assert isinstance(remote, names.RemoteDetector) and remote.url == "http://names:8082" and remote.timeout == 60
+
+
+@pytest.mark.parametrize("files, expected", [
+    ({"cpu.max": "200000 100000\n"}, 2),                    # cgroup v2, a 2-CPU limit
+    ({"cpu.max": "150000 100000\n"}, 2),                    # 1.5 CPUs rounds up
+    ({"cpu.max": "max 100000\n"}, 8),                       # no limit: the CPUs it may run on
+    ({"cpu/cpu.cfs_quota_us": "100000", "cpu/cpu.cfs_period_us": "100000"}, 1),   # cgroup v1
+    ({"cpu/cpu.cfs_quota_us": "-1", "cpu/cpu.cfs_period_us": "100000"}, 8),       # v1, no limit
+    ({"cpu.max": "1600000 100000\n"}, 8),                   # a quota above the CPUs it may run on
+    ({"cpu.max": "nonsense"}, 8),
+    ({}, 8),                                                # no cgroup files at all
+])
+def test_cpu_limit_reads_the_containers_quota(tmp_path, monkeypatch, files, expected):
+    monkeypatch.setattr(names.os, "sched_getaffinity", lambda pid: set(range(8)), raising=False)
+    for name, text in files.items():
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text(text)
+    assert names.cpu_limit(tmp_path) == expected
+
+
+def test_cpu_limit_without_affinity_counts_the_cpus(tmp_path, monkeypatch):
+    monkeypatch.delattr(names.os, "sched_getaffinity", raising=False)
+    monkeypatch.setattr(names.os, "cpu_count", lambda: None)
+    assert names.cpu_limit(tmp_path) == 1
