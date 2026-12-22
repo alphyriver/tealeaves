@@ -383,8 +383,8 @@ def test_names_train_waits_for_the_gpu_then_trains_into_the_configured_folder(co
                                                                                         "xlm-roberta-base", "auto")
     _run("names-train", "--device", "cpu", "--out", "/models/names/v2", "--replace", "--no-wait")
     assert waited == [True] and runs[-1][1:] == ("/models/names/v2", True)  # on the CPU it doesn't wait
-    _run("names-train", "--no-wait")
-    assert waited == [True, False]
+    _run("names-train", "--no-wait", "--flag-with-gliner")
+    assert waited == [True, False] and runs[-1][0].flag_with_gliner and not runs[0][0].flag_with_gliner
 
     def no_torch(conn, c, st, out, replace):
         raise ImportError("torch")

@@ -5,6 +5,11 @@ context, so nothing is labelled by hand. A small multilingual encoder (XLM-R bas
 those spans, and so learns what a name looks like in these chats, lower case and Singlish included, instead of
 relying on word lists.
 
+Only contacts' names are known, so a name of someone who isn't a contact would be taught as "not a name", the
+opposite of what the model is for (#66). Tokens that the other detectors read as a name (Presidio, the
+capitalised-word pass and, if asked, GLiNER) are therefore left out of the loss instead, and a message without a
+contact's name is used as an example of no names only when none of them finds one there (#77).
+
 The split is by person, not by message: some contacts are held out, every message that mentions one of their names
 goes to the test side, and the model never sees those names while it trains. The test side then says how many
 names of people it has never seen it finds, which is what matters for someone who isn't a contact.
@@ -37,7 +42,7 @@ log = logging.getLogger(__name__)
 
 BASE_MODEL = "xlm-roberta-base"
 LABELS = ("O", "B-PER", "I-PER")
-VERSION = "1"  # of how the training data is built; kept with the weights
+VERSION = "2"  # of how the training data is built; kept with the weights. 2: other detectors' names ignored (#77)
 # Words a name is never learned from: a contact called Joy or Will would teach the model that every "joy" and
 # "will" is a name.
 ORDINARY = (an.COMMON_WORDS | an.COMMON_ENGLISH | an.ORDINARY_ENGLISH | an.STOPWORDS | an.SG_TOWNS | an.COUNTRIES
@@ -60,12 +65,14 @@ class Settings:
     negatives: float = 0.3       # messages with no contact's name, as a share of those with one
     max_messages: int = 60_000   # messages with a name, both sides together
     max_chars: int = 1000        # characters of a message read
+    flag_with_gliner: bool = False  # GLiNER also flags names to leave out of the loss (slow on the CPU)
 
 
 @dataclass
 class Example:
     text: str
     spans: list[tuple[int, int, bool]] = field(default_factory=list)  # (start, end, the name is a held-out person's)
+    ignore: list[tuple[int, int]] = field(default_factory=list)  # names the other detectors found: not learned from
 
 
 def held_out(key: int, seed: int, share: float) -> bool:
@@ -124,17 +131,49 @@ def _form(found: str) -> str:
     return " ".join(found.lstrip("@").split()).lower()
 
 
-def collect(conn, forms: dict[str, set[int]], st: Settings) -> tuple[list[Example], list[Example], dict]:
+class Flagger:
+    """Where the other detectors read a name in a text: Presidio's people (when it is installed), the capitalised-word
+    pass and, when given, a name model such as GLiNER. Their finds that are a refused word (a stopword, a common
+    word, a town, the app's own wording) don't count, as in the anonymiser."""
+
+    def __init__(self, presidio=True, model=None):
+        self.engine = an.shared_presidio() if presidio else None
+        self.model = model
+
+    def spans(self, text: str) -> list[tuple[int, int]]:
+        out = [(s, e) for s, e, *_rest in an._caps_spans(text)]
+        if self.engine is not None and text.strip():
+            lang = "zh" if _CJK.search(text) and "zh" in self.engine.supported_languages else "en"
+            try:
+                found = self.engine.analyze(text=text, language=lang, entities=["PERSON"])
+            except Exception as e:
+                log.warning("presidio failed: %s", type(e).__name__)
+                found = []
+            out += [(r.start, r.end) for r in found if r.score >= 0.5]
+        if self.model is not None:
+            out += [(s, e) for s, e, _p in self.model.find([text])[0]]
+        return [(s, e) for s, e in out if not an.refused_find(text[s:e])]
+
+
+def _overlaps(s: int, e: int, spans) -> bool:
+    return any(s < b and e > a for a, b, *_rest in spans)
+
+
+def collect(conn, forms: dict[str, set[int]], st: Settings,
+            flagger: Flagger | None = None) -> tuple[list[Example], list[Example], dict]:
     """(train, test, counts) from the archive, read in a fixed random order. A message that names a held-out person
     goes to the test side only; a message is kept while one of its names is in fewer than st.per_form kept messages,
-    so a few people don't fill the data. Messages with no contact's name
-    teach the model what isn't a name, and on the test side count the ordinary words it would replace."""
+    so a few people don't fill the data. Messages with no contact's name teach the model what isn't a name, and on
+    the test side count the ordinary words it would replace; one in which flagger finds a name is set aside. In a
+    message with a contact's name, flagger's other finds are kept as spans to leave out of the loss."""
+    flagger = flagger or Flagger()
     test_forms = {f for f, owners in forms.items() if any(held_out(p, st.seed, st.test_share) for p in owners)}
     pat = _pattern(forms)
     per: Counter = Counter()
     pos = {False: [], True: []}
     neg = {False: [], True: []}
     neg_cap = int(st.negatives * st.max_messages)
+    set_aside = ignored = 0
     with conn.cursor(name="names_train") as cur:  # on the server's side: the archive is never read at once
         cur.itersize = 2000
         cur.execute(
@@ -148,14 +187,20 @@ def collect(conn, forms: dict[str, set[int]], st: Settings) -> tuple[list[Exampl
             if not hits:
                 side = held_out(mid, st.seed, st.test_share)
                 if sum(map(len, neg.values())) < neg_cap:
-                    neg[side].append(Example(text))
+                    if flagger.spans(text):
+                        set_aside += 1
+                    else:
+                        neg[side].append(Example(text))
                 continue
             names_here = {f for _s, _e, f in hits}
             if all(per[f] >= st.per_form for f in names_here):
                 continue
             side = bool(names_here & test_forms)
             per.update(names_here)
-            pos[side].append(Example(text, [(s, e, f in test_forms) for s, e, f in hits]))
+            spans = [(s, e, f in test_forms) for s, e, f in hits]
+            others = sorted({(s, e) for s, e in flagger.spans(text) if not _overlaps(s, e, spans)})
+            ignored += len(others)
+            pos[side].append(Example(text, spans, others))
             if len(pos[False]) + len(pos[True]) >= st.max_messages:
                 break
         conn.rollback()
@@ -166,13 +211,14 @@ def collect(conn, forms: dict[str, set[int]], st: Settings) -> tuple[list[Exampl
               "people_held_out": sum(1 for p in people if held_out(p, st.seed, st.test_share)),
               "names": len(forms), "names_held_out": len(test_forms),
               "train_messages": len(pos[False]), "train_without_names": len(neg[False]),
-              "test_messages": len(pos[True]), "test_without_names": len(neg[True])}
+              "test_messages": len(pos[True]), "test_without_names": len(neg[True]),
+              "other_names_ignored": ignored, "without_names_set_aside": set_aside}
     return pos[False] + neg[False], pos[True] + neg[True], counts
 
 
 def encode(tokenizer, examples: list[Example], max_length: int) -> list[dict]:
     """Token ids and a label per token: B-PER for the first token of a name, I-PER for the rest, O otherwise, and
-    -100 (ignored) for special tokens."""
+    -100 (left out of the loss) for special tokens and for names the other detectors found."""
     enc = tokenizer([e.text for e in examples], truncation=True, max_length=max_length, return_offsets_mapping=True)
     out = []
     for i, ex in enumerate(examples):
@@ -183,7 +229,10 @@ def encode(tokenizer, examples: list[Example], max_length: int) -> list[dict]:
                 prev = None
                 continue
             span = next((k for k, (a, b, _h) in enumerate(ex.spans) if s < b and e > a), None)
-            labels.append(0 if span is None else 2 if span == prev else 1)
+            if span is None and _overlaps(s, e, ex.ignore):
+                labels.append(-100)
+            else:
+                labels.append(0 if span is None else 2 if span == prev else 1)
             prev = span
         out.append({"input_ids": enc["input_ids"][i], "attention_mask": enc["attention_mask"][i], "labels": labels})
     return out
@@ -296,7 +345,8 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print) -
     forms = name_forms(conn)
     if not forms:
         raise SystemExit("no contact has a name the model could learn from")
-    train_ex, test_ex, counts = collect(conn, forms, st)
+    flagger = Flagger(model=names.load(c, "gliner") if st.flag_with_gliner else None)
+    train_ex, test_ex, counts = collect(conn, forms, st, flagger)
     if not counts["train_messages"] or not counts["test_messages"]:
         raise SystemExit(f"too few messages mention contacts' names to train and test on "
                          f"({counts['train_messages']} to train on, {counts['test_messages']} to test on)")
@@ -304,6 +354,8 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print) -
             f"({counts['names_held_out']} names) held out to test on")
     printer(f"{counts['train_messages']:,} messages with names to train on and {counts['train_without_names']:,} "
             f"without; {counts['test_messages']:,} and {counts['test_without_names']:,} to test on")
+    printer(f"{counts['other_names_ignored']:,} names the other detectors found left out of the loss; "
+            f"{counts['without_names_set_aside']:,} messages without contacts' names set aside, as they found one")
     model, tokenizer = train(train_ex, st)
     partial = target.with_name(target.name + ".partial")  # beside it, so the move at the end is a rename
     shutil.rmtree(partial, ignore_errors=True)

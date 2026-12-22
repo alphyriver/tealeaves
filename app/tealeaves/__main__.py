@@ -294,7 +294,8 @@ def cmd_names_train(a):
     from .privacy import names_train
 
     st = names_train.Settings(base=a.base, device=a.device, seed=a.seed, test_share=a.test_share, epochs=a.epochs,
-                              batch_size=a.batch_size, learning_rate=a.learning_rate, max_messages=a.max_messages)
+                              batch_size=a.batch_size, learning_rate=a.learning_rate, max_messages=a.max_messages,
+                              flag_with_gliner=a.flag_with_gliner)
     with db.connect() as conn:
         c = cfg.Config.load(conn)
         if a.device != "cpu":
@@ -695,6 +696,8 @@ def main(argv=None):
     s.add_argument("--test-share", type=float, default=0.2, help="share of people held out to test on (default 0.2)")
     s.add_argument("--seed", type=int, default=7)
     s.add_argument("--max-messages", type=int, default=60_000, help="messages with names to read (default 60000)")
+    s.add_argument("--flag-with-gliner", action="store_true",
+                   help="leave names GLiNER finds out of the loss too, beside Presidio and the capitalised-word pass")
     s.add_argument("--no-wait", action="store_true", help="stop if the GPU queue isn't empty, instead of waiting")
     s.set_defaults(fn=cmd_names_train)
     s = sub.add_parser("model-bakeoff")

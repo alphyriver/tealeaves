@@ -128,6 +128,71 @@ def test_collect_stops_at_max_messages_and_reads_at_most_max_chars(conn):
     assert counts["test_without_names"] == 0  # no message on the test side: none without names either
 
 
+class _Presidio:
+    """Presidio stand-in: every word in people is a PERSON (score 0.9), "Lowscore" scores 0.3."""
+    supported_languages = ["en", "zh"]
+
+    def __init__(self, people, fail=False):
+        self.people, self.fail, self.langs = people, fail, []
+
+    def analyze(self, text, language, entities):
+        assert entities == ["PERSON"]
+        self.langs.append(language)
+        if self.fail:
+            raise RuntimeError("model missing")
+        out = []
+        for w, score in [(w, 0.9) for w in self.people] + [("Lowscore", 0.3)]:
+            i = text.find(w)
+            if i >= 0:
+                out.append(types.SimpleNamespace(start=i, end=i + len(w), score=score))
+        return out
+
+
+def test_the_flagger_unites_presidio_the_capitalised_word_pass_and_a_model_without_refused_words(monkeypatch):
+    from tealeaves.privacy import anonymiser as an
+    monkeypatch.setattr(an, "shared_presidio", lambda: _Presidio(["quintessa", "the"]))
+    model = _Finder(["mirelda"])
+    f = names_train.Flagger(model=model)
+    text = "ask quintessa and mirelda about Ysolde and Lowscore, the bus"
+    assert sorted(f.spans(text)) == [(4, 13), (18, 25), (32, 38), (43, 51)]  # "the" is refused; Lowscore is caps only
+    assert f.engine.langs == ["en"]
+    f.spans("陈小明说好")
+    assert f.engine.langs[-1] == "zh"
+    assert f.spans("   ") == []
+    monkeypatch.setattr(an, "shared_presidio", lambda: _Presidio(["quintessa"], fail=True))
+    assert names_train.Flagger().spans("ask quintessa") == []  # Presidio failing is not a find
+    assert names_train.Flagger(presidio=False).engine is None
+
+
+class _Flags:
+    """A flagger that reports each of words where it occurs."""
+
+    def __init__(self, words):
+        self.words = words
+
+    def spans(self, text):
+        return [(s, e) for s, e, _p in _Finder(self.words).find([text])[0]]
+
+
+def test_names_other_detectors_find_are_left_out_of_the_loss_and_out_of_the_negatives(conn):
+    """#77: a name that isn't a contact's must not be taught as "not a name"."""
+    people = _two_sides(conn)
+    kept = people[False][0][1]
+    _messages(conn, _chat(conn, "a"), [f"{kept} met brannochzz at noon", "brannochzz said hi"]
+              + [f"filler {i}" for i in range(6)])
+    conn.commit()
+    st = names_train.Settings(test_share=0.0, negatives=1.0)
+    train, test, counts = names_train.collect(conn, names_train.name_forms(conn), st,
+                                              _Flags(["brannochzz", kept, "noon"]))
+    (named,) = [e for e in train if e.spans]
+    assert named.ignore == [(named.text.index("brannochzz"), named.text.index("brannochzz") + 10),
+                            (named.text.index("noon"), named.text.index("noon") + 4)]  # the contact's own name isn't
+    assert not any("brannochzz" in e.text for e in train if not e.spans)  # set aside as an example of no names
+    assert counts["other_names_ignored"] == 2 and counts["without_names_set_aside"] == 1
+    (f,) = names_train.encode(_WordTokenizer(), [named], 16)
+    assert f["labels"] == [-100, 1, 0, -100, 0, -100, -100]
+
+
 class _WordTokenizer:
     """One token per word, special tokens at both ends, cut at max_length."""
 
@@ -379,14 +444,18 @@ def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeyp
     assert kept["held_out"]["caught"] == 2 and kept["train_messages"] == 3 and kept["test_messages"] == 2
     assert trained == [3 + kept["train_without_names"]]
     text = "\n".join(printed)
-    assert "held out to test on" in text and "names of held-out people found: 2 of 2 (100.0%)" in text
+    assert "left out of the loss" in text and "held out to test on" in text and "names of held-out people found: 2 of 2 (100.0%)" in text
     assert f"weights written to {out}" in text and held not in text.replace(str(out), "")
     # written once: a second run stops before reading anything, unless told to replace them
     with pytest.raises(SystemExit, match="written once"):
         names_train.run(conn, c, st, str(out), printer=printed.append)
     assert trained == [trained[0]]
+    gliners = []
+    monkeypatch.setattr(names, "load", lambda c, kind: gliners.append(kind) or _Finder([]))
+    st.flag_with_gliner = True
     names_train.run(conn, c, st, str(out), replace=True, printer=printed.append)
-    assert len(trained) == 2 and (out / names.META_FILE).exists()
+    assert len(trained) == 2 and (out / names.META_FILE).exists() and gliners == ["gliner"]
+    assert json.loads((out / names.META_FILE).read_text())["version"] == "2"
 
 
 def test_run_needs_names_and_messages_on_both_sides(conn, tmp_path):
