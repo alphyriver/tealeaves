@@ -36,7 +36,7 @@ from .. import db, health, jobs, mood, ratings, rebuild, regression, runs
 from ..analysis import tiny
 from ..mcp_server import tokens
 from ..metrics import push
-from ..privacy import outbound
+from ..privacy import gate, outbound
 from ..privacy.anonymiser import TOKEN_RE, Anonymiser
 from . import figures, guard, settings_page
 from .. import telegram_account as tg
@@ -1762,6 +1762,49 @@ def _budget_wait(conn, c, tz) -> dict | None:
             "budget": int(c.get("analysis.claude.monthly_token_budget") or 0), "used": outbound.month_tokens(conn)}
 
 
+def _gate_rows(st: dict, tz) -> list[dict]:
+    """The privacy gate's checks (#3) in words: {"ok", "what", "detail"} each, with no names from the chats."""
+    rows = []
+    for ch in st["checks"]:
+        key, state = ch["key"], ch["state"]
+        if key == "recall":
+            what = "Names caught on your own chats"
+            if state == "not_measured":
+                detail = ("Not measured yet with the extra check and the name model on. On the server, run "
+                          "anonymiser-eval --archive with both on.")
+            else:
+                when = ch["at"].astimezone(tz).strftime("%-d %b")
+                lower = (f", {ch['lower_recall']:.1%} of those written in lower case"
+                         if ch.get("lower_recall") is not None else "")
+                detail = (f"{ch['recall']:.1%} of {ch['mentions']:,} names{lower}, measured {when}. "
+                          f"Needs {ch['need']:.0%}.")
+                if state == "too_few":
+                    detail += f" The measurement needs at least {ch['least']:,} names; run it with a larger -n."
+                elif state == "old":
+                    detail += f" It is older than {ch['days']} days; run it again."
+        elif key == "name_model":
+            what = "Name model"
+            detail = {"off": "Off. Train it, start the names service and turn on anonymiser.name_model in "
+                             "config.yaml.",
+                      "down": "On, but the names service isn't answering.",
+                      "ok": f"On and answering ({ch.get('model')})."}[state]
+        elif key == "extra_check":
+            what = "Extra check"
+            detail = {"off": "Off in Settings, under Checks before sending.",
+                      "outside": "Off: your own model is at an outside address, so it never reads what the other "
+                                 "passes missed.",
+                      "down": "Off: your model isn't answering.",
+                      "ok": "On: your own model reads each payload after the replacements."}[state]
+        else:
+            what = "Your own model"
+            detail = {"lan": "On this network.",
+                      "outside": "At an outside address, so it is treated as outside: it reads stand-ins only "
+                                 "and the extra check doesn't run.",
+                      "unknown": "Where it runs couldn't be checked: the model gateway didn't answer."}[state]
+        rows.append({"ok": ch["ok"], "what": what, "detail": detail})
+    return rows
+
+
 @app.get("/privacy", response_class=HTMLResponse)
 def privacy(request: Request, text: str = ""):
     """What's waiting for your OK, what has left this server, and what an outside model sees."""
@@ -1777,6 +1820,7 @@ def privacy(request: Request, text: str = ""):
         sent = _sent_rows(conn, tz, PRIVACY_FIRST_ROWS)
         sample = _sample(conn, c, text)
         budget = _budget_wait(conn, c, tz)
+        gate_st = gate.status(conn, c)
         kept = conn.execute(
             """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
                ORDER BY forgotten_at DESC NULLS LAST, display_name""").fetchall()
@@ -1784,7 +1828,8 @@ def privacy(request: Request, text: str = ""):
     return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
                   sample=sample, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
                   mode=c.get("analysis.claude.require_preview") or "per_job_type", budget=budget,
-                  claude_on=cfg.claude_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names")
+                  claude_on=cfg.claude_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
+                  gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, tz))
 
 
 @app.get("/privacy/sent", response_class=HTMLResponse)

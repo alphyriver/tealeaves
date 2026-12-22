@@ -222,6 +222,18 @@ class RemoteDetector:
         self.name = self.url
         self.timeout = timeout
 
+    def health(self) -> dict:
+        """The service's /health answer ({"ok": ..., "kind", "model"}), or {"ok": False} when it doesn't answer."""
+        import httpx
+
+        try:
+            r = httpx.get(self.url + "/health", timeout=min(self.timeout, 3.0))
+            r.raise_for_status()
+            got = r.json()
+            return got if isinstance(got, dict) else {"ok": False}
+        except Exception:
+            return {"ok": False}
+
     def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
         import httpx
 

@@ -34,7 +34,7 @@ from . import config as cfg
 from .analysis import budget as tb
 from .analysis import llm_jobs
 from .analysis.sessions import session_messages
-from .privacy import outbound
+from .privacy import gate, outbound
 from .privacy.anonymiser import SELF_TOKEN
 
 # A task's and the answer's fields that are the app's own fixed text, with no names: they go out exactly as written,
@@ -225,6 +225,11 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3) -> dict:
     """Up to `limit` tasks from Claude's open batches (or one batch), each pseudonymised and checked for names. Stops
     at a task whose kind waits for your approval. ctx is an llm_jobs.Ctx; its anonymiser does the stand-ins."""
     limit = max(1, min(int(limit), MAX_TASKS))
+    # A conversation is free text: it goes out only while the privacy gate is open (#3).
+    st = gate.status(ctx.conn, ctx.c)
+    if not st["open"]:
+        return {"tasks": [], "notes": ["Label tasks wait until the privacy checks in tealeaves pass: "
+                                       + "; ".join(gate.reasons(st)) + ". The Privacy page lists them."]}
     tasks: list[dict] = []
     notes: list[str] = []
     caps = 0  # capitalised words replaced with [NAME] in the tasks sent (#60)

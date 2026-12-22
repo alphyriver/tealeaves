@@ -75,13 +75,22 @@ def cmd_telegram_login(a):
     asyncio.run(telegram_api.interactive_login(Path(a.out) if a.out else None))
 
 
+def _left(s: str, out: str) -> bool:
+    """Whether s, or any word of it of three or more characters, is still in out as a whole word, in any case: a
+    name only re-cased ("Zed" to "zed") or half replaced isn't caught (#3)."""
+    import re
+
+    parts = [s] + [p for p in s.split() if len(p) >= 3]
+    return any(re.search(r"(?<!\w)" + re.escape(p) + r"(?!\w)", out, re.IGNORECASE) for p in parts)
+
+
 def _recall(anon, rows) -> tuple[float, list[dict]]:
     total, caught, misses = 0, 0, []
     for r in rows:
         out = anon.pseudonymise(r["text"], purpose="eval", sweep=None).payload
         for s in r["must_remove"]:
             total += 1
-            if s in out:
+            if _left(s, out):
                 misses.append({"text": r["text"], "left": s, "output": out})
             else:
                 caught += 1

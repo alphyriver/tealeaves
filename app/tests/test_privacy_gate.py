@@ -1,0 +1,333 @@
+"""The gate before free text leaves this server (tealeaves.privacy.gate, #3), against a real Postgres.
+
+Covers where local-reader runs (loopback, private and link-local addresses are on this network; anything else is
+outside), what an outside reader changes (stand-ins only, no extra check), each check and its reasons, Claude's
+label tasks waiting while the gate is shut, the extra check reading long texts in overlapping pieces, the test-set
+check that a re-cased or half-replaced name isn't caught, and the Privacy and Settings pages. All names invented.
+
+Needs DATABASE_URL (see conftest.py); skipped without it.
+"""
+import html
+import os
+import re
+import time
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+from tealeaves import config as cfg
+from tealeaves.privacy import gate, names
+
+pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+
+def _cfg(**anon):
+    return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": anon}))
+
+
+def _routes(monkeypatch, routes):
+    from tealeaves import runs
+    calls = []
+    monkeypatch.setattr(runs, "litellm_routes", lambda c: calls.append(1) or routes)
+    return calls
+
+
+# ---------- where your own model runs ----------
+
+@pytest.mark.parametrize("host,expected", [
+    ("127.0.0.1", "lan"), ("192.168.1.20", "lan"), ("10.0.0.5", "lan"), ("172.18.0.4", "lan"), ("::1", "lan"),
+    ("169.254.1.1", "lan"), ("8.8.8.8", "outside"), ("2606:4700::1111", "outside"), (None, "unknown"), ("", "unknown"),
+])
+def test_an_address_is_on_this_network_only_when_loopback_private_or_link_local(host, expected):
+    assert gate._host_place(host) == expected
+
+
+def test_a_hostname_goes_by_every_address_it_has(monkeypatch):
+    import socket
+    answers = {"ollama": ["172.18.0.3"], "mixed.example": ["10.0.0.1", "1.1.1.1"], "fe80.example": ["fe80::1%eth0"],
+               "odd.example": ["not-an-address"]}
+
+    def getaddrinfo(host, port):
+        if host not in answers:
+            raise socket.gaierror("no such host")
+        return [(None, None, None, None, (a, 0)) for a in answers[host]]
+
+    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
+    assert gate._host_place("ollama") == "lan"
+    assert gate._host_place("mixed.example") == "outside"
+    assert gate._host_place("fe80.example") == "lan"
+    assert gate._host_place("nowhere.invalid") == "unknown"
+    assert gate._host_place("odd.example") == "unknown"
+
+
+def test_a_route_without_an_address_is_local_only_for_ollama():
+    assert gate.route_place(None) == "unknown"
+    assert gate.route_place({"model": "ollama/qwen3:14b"}) == "lan"
+    assert gate.route_place({"model": "ollama_chat/qwen3:14b"}) == "lan"
+    assert gate.route_place({"model": "openai/gpt-x"}) == "outside"
+    assert gate.route_place({"model": "openai/x", "api_base": "http://192.168.1.20:8080/v1"}) == "lan"
+    assert gate.route_place({"model": "openai/x", "api_base": "10.1.2.3:8080/v1"}) == "lan"
+    assert gate.route_place({"model": "openai/x", "api_base": "https://8.8.8.8/v1"}) == "outside"
+
+
+def test_reader_place_reads_the_gateway_once_a_minute(monkeypatch):
+    c = _cfg()
+    calls = _routes(monkeypatch, [{"alias": "local-reader", "model": "openai/x", "api_base": "http://127.0.0.1:1"},
+                                  {"alias": "local-embed", "model": "openai/e", "api_base": "https://8.8.8.8"}])
+    assert gate.reader_place(c) == "lan" and gate.reader_place(c) == "lan" and len(calls) == 1
+    monkeypatch.setattr(gate, "PLACE_SECONDS", 0)
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "openai/x", "api_base": "http://127.0.0.1:1"},
+                          {"alias": "local-reader", "model": "anthropic/claude"}])
+    assert gate.reader_place(c) == "outside" and gate.reader_outside(c)  # any outside route makes it outside
+    _routes(monkeypatch, [{"alias": "local-embed", "model": "ollama/bge-m3"}])
+    assert gate.reader_place(c) == "unknown"  # no route for it
+    _routes(monkeypatch, None)
+    assert gate.reader_place(c) == "unknown" and not gate.reader_outside(c)  # the gateway didn't answer
+
+
+def test_an_outside_reader_reads_stand_ins_and_gets_no_extra_check(conn, monkeypatch):
+    from types import SimpleNamespace
+
+    from cryptography.fernet import Fernet
+
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.privacy import anonymiser as an
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "anthropic/claude-x"}])
+    c = _cfg(presidio=False)
+    ctx = SimpleNamespace(c=c)
+    assert llm_jobs.Ctx.stand_ins.fget(ctx) is True
+
+    class Sweep:
+        calls = 0
+
+        def complete_json(self, *a, **k):
+            Sweep.calls += 1
+            return {"items": [{"text": "quintessa", "kind": "person"}]}
+
+    a = an.Anonymiser(conn, c, keyring=an.Keyring(Fernet.generate_key().decode()), llm=Sweep(), name_detector=None)
+    assert a.clean_text("ask quintessa", True)[0] == "ask quintessa" and Sweep.calls == 0
+    gate._forget_place()
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen3:14b"}])
+    assert llm_jobs.Ctx.stand_ins.fget(ctx) is False
+    assert a.clean_text("ask quintessa", True)[0] == "ask Person_001" and Sweep.calls == 1
+
+
+# ---------- the checks ----------
+
+def _measured(conn, **over):
+    r = {"mentions": 400, "capitalised": 100, "missed_with_model_caps": 8, "missed_with_model_caps_lower": 6,
+         "sweep": True, "name_model": "trained v1", "at": time.time(), **over}
+    cfg.set_state(conn, "anonymiser_archive_recall", r)
+
+
+def _all_good(monkeypatch):
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen3:14b"}])
+    monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": True, "kind": "trained", "model": "v1"})
+    return _cfg(name_model={"enabled": True})
+
+
+def _by_key(st):
+    return {ch["key"]: ch for ch in st["checks"]}
+
+
+def test_the_gate_opens_when_every_check_passes(conn, monkeypatch):
+    c = _all_good(monkeypatch)
+    _measured(conn)
+    st = gate.status(conn, c)
+    assert st["open"] and gate.reasons(st) == []
+    rec = _by_key(st)["recall"]
+    assert rec["recall"] == pytest.approx(0.98) and rec["lower_recall"] == pytest.approx(0.98)
+    assert _by_key(st)["name_model"]["model"] == "trained, v1"
+
+
+@pytest.mark.parametrize("over,state,reason", [
+    ({"sweep": False}, "not_measured", "haven't been measured"),
+    ({"name_model": None}, "not_measured", "haven't been measured"),
+    ({"mentions": 50, "missed_with_model_caps": 0, "capitalised": 50}, "too_few", "read too few names"),
+    ({"at": time.time() - 40 * 86400}, "old", "out of date"),
+    ({"missed_with_model_caps": 40}, "low", "too few names were caught"),
+    ({"mentions": 0}, "too_few", "read too few names"),
+])
+def test_the_recall_check(conn, monkeypatch, over, state, reason):
+    c = _all_good(monkeypatch)
+    _measured(conn, **over)
+    st = gate.status(conn, c)
+    assert not st["open"] and _by_key(st)["recall"]["state"] == state and reason in gate.reasons(st)[0]
+
+
+def test_never_measured_is_shut(conn, monkeypatch):
+    st = gate.status(conn, _all_good(monkeypatch))
+    assert _by_key(st)["recall"]["state"] == "not_measured" and not st["open"]
+
+
+def test_the_name_model_extra_check_and_reader_checks(conn, monkeypatch):
+    from tealeaves import health
+    _measured(conn)
+    c = _all_good(monkeypatch)
+    st = gate.status(conn, _cfg())
+    assert _by_key(st)["name_model"]["state"] == "off" and gate.reasons(st) == ["the name model is off"]
+    monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": False})
+    assert _by_key(gate.status(conn, c))["name_model"]["state"] == "down"
+    _all_good(monkeypatch)
+    off = _cfg(name_model={"enabled": True}, llm_sweep=False)
+    assert gate.reasons(gate.status(conn, off)) == ["the extra check is off"]
+    health.mark_down(conn, "connection refused")
+    assert gate.reasons(gate.status(conn, c)) == ["your model isn't answering, so the extra check can't run"]
+    health.mark_ok(conn)
+    gate._forget_place()
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "anthropic/claude-x"}])
+    assert gate.reasons(gate.status(conn, c)) == [
+        "your own model is at an outside address, so the extra check doesn't run",
+        "your own model is at an outside address"]
+    gate._forget_place()
+    _routes(monkeypatch, None)
+    assert gate.reasons(gate.status(conn, c)) == ["where your own model runs couldn't be checked"]
+
+
+def test_remote_detector_health(monkeypatch):
+    import httpx
+
+    class R:
+        def __init__(self, payload, status=200):
+            self.payload, self.status = payload, status
+
+        def raise_for_status(self):
+            if self.status >= 400:
+                raise RuntimeError("bad")
+
+        def json(self):
+            return self.payload
+
+    det = names.RemoteDetector("http://names:8082", timeout=60)
+    seen = []
+    monkeypatch.setattr(httpx, "get", lambda url, timeout: seen.append((url, timeout)) or R({"ok": True}))
+    assert det.health() == {"ok": True} and seen == [("http://names:8082/health", 3.0)]
+    monkeypatch.setattr(httpx, "get", lambda url, timeout: R(["not", "a", "dict"]))
+    assert det.health() == {"ok": False}
+    monkeypatch.setattr(httpx, "get", lambda url, timeout: R({}, 503))
+    assert det.health() == {"ok": False}
+
+
+# ---------- Claude's label tasks wait while it is shut ----------
+
+def test_label_tasks_wait_while_the_gate_is_shut_and_nothing_goes_out(conn):
+    from types import SimpleNamespace
+
+    from tealeaves import check_jobs
+    ctx = SimpleNamespace(conn=conn, c=_cfg())
+    out = check_jobs.next_tasks(ctx)
+    assert out["tasks"] == []
+    assert out["notes"][0].startswith("Label tasks wait until the privacy checks in tealeaves pass: ")
+    assert "the name model is off" in out["notes"][0] and out["notes"][0].endswith("The Privacy page lists them.")
+    assert conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0
+
+
+# ---------- the extra check reads all of a long text ----------
+
+def test_the_extra_check_reads_a_long_text_in_overlapping_pieces(monkeypatch):
+    from tealeaves.privacy import anonymiser as an
+    an._sweep_cache_clear()
+    monkeypatch.setattr(an, "SWEEP_CHARS", 100)
+    monkeypatch.setattr(an, "SWEEP_OVERLAP", 20)
+    read = []
+
+    class Model:
+        def complete_json(self, job, messages, schema, route):
+            text = messages[1]["content"]
+            read.append(text)
+            return {"items": [{"text": "mirelda", "kind": "person"}] if "mirelda" in text else []}
+
+    text = ("filler words here " * 20) + "ask mirelda lah"
+    finds = an._sweep_cached(Model(), text)
+    assert len(read) > 2 and all(len(t) <= 100 for t in read)
+    assert finds == [{"text": "mirelda", "kind": "person"}]  # found past the first piece
+    assert an._sweep_cached(Model(), "short") == [] and read[-1] == "short"
+    an._sweep_cache_clear()
+
+
+# ---------- the test set doesn't count a re-cased or half-replaced name as caught ----------
+
+def test_a_name_left_in_another_case_or_by_half_is_a_miss():
+    from tealeaves.__main__ import _left
+    assert _left("Zed Quint", "said zed quint") and _left("Zed Quint", "said Person_001 quint")
+    assert _left("Zorblax", "ZORBLAX came")
+    assert not _left("Zed Quint", "said Person_001 later") and not _left("Zorblax", "zorblaxes came")
+    assert not _left("Jo Lee", "Person_001 said")  # parts shorter than three characters don't count alone
+
+
+# ---------- the pages ----------
+
+def _client():
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    return TestClient(app)
+
+
+def _flat(page):
+    return html.unescape(" ".join(re.sub(r"<[^>]+>", " ", page).split()))
+
+
+@pytest.fixture
+def secrets(tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+
+
+def test_privacy_lists_each_check_in_words(conn, secrets, monkeypatch):
+    _routes(monkeypatch, None)
+    conn.commit()
+    page = _flat(_client().get("/privacy").text)
+    assert "Checks before free text goes out" in page and "those tasks wait and nothing of them is sent" in page
+    assert "Names caught on your own chats Not yet. Not measured yet" in page
+    assert "Name model Not yet. Off. Train it" in page
+    assert "Your own model Not yet. Where it runs couldn't be checked" in page
+    _all_good(monkeypatch)
+    gate._forget_place()
+    monkeypatch.setattr("tealeaves.api.app.gate.status", lambda conn, c: {"open": True, "checks": [
+        {"key": "recall", "ok": True, "state": "ok", "recall": 0.981, "mentions": 412, "need": 0.95,
+         "lower_recall": 0.975, "at": datetime(2026, 12, 20, 2, 0, tzinfo=timezone.utc)},
+        {"key": "name_model", "ok": True, "state": "ok", "model": "trained, v1"},
+        {"key": "extra_check", "ok": True, "state": "ok"}, {"key": "reader", "ok": True, "state": "lan"}]})
+    page = _flat(_client().get("/privacy").text)
+    assert "They all pass." in page
+    assert ("Names caught on your own chats Passes. 98.1% of 412 names, 97.5% of those written in lower case, "
+            "measured 20 Dec. Needs 95%.") in page
+    assert "Name model Passes. On and answering (trained, v1)." in page
+    assert "Extra check Passes. On: your own model reads each payload" in page
+    assert "Your own model Passes. On this network." in page
+
+
+def test_gate_rows_say_each_state():
+    from zoneinfo import ZoneInfo
+
+    from tealeaves.api.app import _gate_rows
+    at = datetime.now(timezone.utc) - timedelta(days=1)
+    base = {"recall": 0.9, "mentions": 80, "need": 0.95, "lower_recall": None, "at": at}
+    rows = _gate_rows({"checks": [
+        {"key": "recall", "ok": False, "state": "too_few", "least": 100, **base},
+        {"key": "recall", "ok": False, "state": "old", "days": 30, **base},
+        {"key": "recall", "ok": False, "state": "low", **base},
+        {"key": "name_model", "ok": False, "state": "down"},
+        {"key": "extra_check", "ok": False, "state": "off"},
+        {"key": "extra_check", "ok": False, "state": "outside"},
+        {"key": "extra_check", "ok": False, "state": "down"},
+        {"key": "reader", "ok": False, "state": "outside"}]}, ZoneInfo("Asia/Singapore"))
+    details = [r["detail"] for r in rows]
+    assert details[0].startswith("90.0% of 80 names, measured ") and "at least 100 names" in details[0]
+    assert "older than 30 days" in details[1] and details[2].endswith("Needs 95%.")
+    assert details[3] == "On, but the names service isn't answering."
+    assert details[4] == "Off in Settings, under Checks before sending."
+    assert details[5].startswith("Off: your own model is at an outside address")
+    assert details[6] == "Off: your model isn't answering."
+    assert details[7].startswith("At an outside address, so it is treated as outside")
+
+
+def test_settings_say_why_an_outside_reader_reads_stand_ins(conn, monkeypatch):
+    from tealeaves.api.settings_page import server_rows
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "anthropic/claude-x"}])
+    (what, now, keys) = server_rows(_cfg())[1]
+    assert what == "Summary model" and "address outside your network, so it reads stand-ins only" in now
+    gate._forget_place()
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/q"}])
+    assert server_rows(_cfg())[1][1] == "local-reader, through the model gateway"
