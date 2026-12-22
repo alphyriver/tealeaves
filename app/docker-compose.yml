@@ -9,7 +9,7 @@
 
 x-app: &app
   build: { context: ., target: base, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-  image: ${TEALEAVES_IMAGE:-tealeaves}:${TEALEAVES_TAG:-0.7.0}  # x-release-please-version
+  image: ${TEALEAVES_IMAGE:-tealeaves}:${TEALEAVES_TAG:-0.8.0}  # x-release-please-version
   restart: unless-stopped
   group_add: ["10001"]
   environment: &appenv
@@ -29,7 +29,7 @@ services:
     # (#16): an install still on 0.6.0 or older adds docker-compose.pg16.yml for the one start that upgrades it, and
     # once the server runs well on Postgres 19 the old pgdata volume can be deleted (docs/upgrading-postgres.md).
     build: { context: ./postgres }
-    image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.7.0}  # x-release-please-version
+    image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.8.0}  # x-release-please-version
     restart: unless-stopped
     stop_grace_period: 1m   # a clean stop, so the data never needs recovery before an upgrade
     group_add: ["10001"]
@@ -54,7 +54,7 @@ services:
     # secrets/backup_age_recipient holds a public key, each night is recorded as failed and Status says so.
     # docs/backups.md has the key, the schedule and the restore drill.
     build: { context: ./postgres }
-    image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.7.0}  # x-release-please-version
+    image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.8.0}  # x-release-please-version
     restart: unless-stopped
     user: "999:999"         # the image's postgres user, not root; ${BACKUP_DIR} must be writable by it
     group_add: ["10001"]    # to read the two secrets below
@@ -82,7 +82,7 @@ services:
   worker:
     <<: *app
     build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.7.0}  # x-release-please-version
+    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.8.0}  # x-release-please-version
     command: ["python", "-m", "tealeaves", "worker"]
     # GPU through the NVIDIA runtime, not deploy.resources.reservations.devices (see ollama below for why).
     runtime: nvidia
@@ -103,7 +103,7 @@ services:
     <<: *app
     profiles: [names]
     build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.7.0}  # x-release-please-version
+    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.8.0}  # x-release-please-version
     command: ["python", "-m", "tealeaves", "names"]
     environment:
       <<: *appenv
@@ -127,7 +127,7 @@ services:
     <<: *app
     profiles: [train]
     build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.7.0}  # x-release-please-version
+    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.8.0}  # x-release-please-version
     restart: "no"
     entrypoint: ["python", "-m", "tealeaves"]
     command: ["names-train"]

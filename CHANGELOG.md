@@ -4,6 +4,30 @@ Release notes for each version, newest first. The release pull request adds each
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 
+## [0.8.0](https://github.com/alphyriver/tealeaves/compare/v0.7.0...v0.8.0) (2026-12-22)
+
+
+### New features
+
+* a name-detection model, trained on the archive, finds names written in lower case ([#74](https://github.com/alphyriver/tealeaves/issues/74)) ([ab0c56e](https://github.com/alphyriver/tealeaves/commit/ab0c56ec1468d8e6082be1e1ce3fd17617dff161))
+* a privacy gate holds Claude's label tasks until every automatic check passes ([#85](https://github.com/alphyriver/tealeaves/issues/85)) ([9fae1c1](https://github.com/alphyriver/tealeaves/commit/9fae1c169f5b502b0fe6633b0ca764870b6dae26))
+* ask a question about your chats, answered locally from conversation summaries ([#75](https://github.com/alphyriver/tealeaves/issues/75)) ([1c89ffa](https://github.com/alphyriver/tealeaves/commit/1c89ffa13aa5feb274739a625a1647b9557a0677))
+* encrypted nightly backups, with the last one on Status ([#76](https://github.com/alphyriver/tealeaves/issues/76)) ([1aaba35](https://github.com/alphyriver/tealeaves/commit/1aaba35a720c5bf447efafb88abf9df6137317fd))
+* group a long history's topics by meaning ([#72](https://github.com/alphyriver/tealeaves/issues/72)) ([7e6962f](https://github.com/alphyriver/tealeaves/commit/7e6962f61a4ba9c40db36dfa916324ab5bd106e5))
+* name model training holds the GPU queue while it runs, and Status says so ([#83](https://github.com/alphyriver/tealeaves/issues/83)) ([a71f414](https://github.com/alphyriver/tealeaves/commit/a71f4149bf70a0040e4911a444c13c22ac16f506))
+
+
+### Fixes
+
+* make the backup key with age-keygen -pq=false ([#88](https://github.com/alphyriver/tealeaves/issues/88)) ([2118e57](https://github.com/alphyriver/tealeaves/commit/2118e5704b45b7afb0d6bba26989f31f1aebad92))
+* name model training leaves names the other detectors find out of the loss ([#82](https://github.com/alphyriver/tealeaves/issues/82)) ([57e34ca](https://github.com/alphyriver/tealeaves/commit/57e34ca2aa221922c4a38a6bff3bef1ee83f11ec))
+* the Postgres upgrade needs no FOWNER, and the old Postgres 16 data is no longer mounted ([#79](https://github.com/alphyriver/tealeaves/issues/79)) ([26da75f](https://github.com/alphyriver/tealeaves/commit/26da75f8580333264e633a2f0494cd28ed6631eb))
+
+
+### Docs
+
+* CLAUDE.md states the reviewing agent's merge rule ([#71](https://github.com/alphyriver/tealeaves/issues/71)) ([e4b725b](https://github.com/alphyriver/tealeaves/commit/e4b725b0ef6497faa9c07c24a5f5f0afed016183))
+
 ## [0.7.0](https://github.com/alphyriver/tealeaves/compare/v0.6.1...v0.7.0) (2026-12-21)
 
 
