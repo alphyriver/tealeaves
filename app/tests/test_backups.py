@@ -52,6 +52,16 @@ def test_the_image_has_age_and_the_backup_script():
     assert "Sunday" not in text
 
 
+def test_a_post_quantum_key_is_named_as_the_reason_and_the_docs_make_the_kind_that_works():
+    # Debian 12's age (1.1.1) can't encrypt to the post-quantum keys that age 1.4 makes by default (#87).
+    text = (APP / "postgres" / "backup.sh").read_text()
+    assert "grep -q '^age1pq1' \"$RECIPIENT\"" in text
+    assert "the public key is a post-quantum one; make a new key with age-keygen -pq=false" in text
+    docs = (APP.parent / "docs" / "backups.md").read_text()
+    assert "age-keygen -pq=false -o tealeaves-backup-key.txt" in docs
+    assert "age-keygen -o" not in docs
+
+
 def test_make_secrets_prepares_the_key_file_and_the_folder():
     sh = (APP / "tools" / "make_secrets.sh").read_text()
     assert "[ -e secrets/backup_age_recipient ] || : > secrets/backup_age_recipient" in sh

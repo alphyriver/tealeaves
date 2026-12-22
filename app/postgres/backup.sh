@@ -58,6 +58,12 @@ once() {
   pg_dump -Fc --compress=zstd:3 | age -R "$RECIPIENT" -o "$part" || status=$?
   if [ "$status" != 0 ] || [ ! -s "$part" ]; then
     rm -f -- "$part"
+    if grep -q '^age1pq1' "$RECIPIENT"; then   # age 1.4 makes these by default; this image's age 1.1.1 can't use them
+      say "the public key in $RECIPIENT is a post-quantum one, which this image's age can't encrypt to: make a key" \
+        "with age-keygen -pq=false (docs/backups.md)"
+      finish_row "$row" failed "" 0 "the public key is a post-quantum one; make a new key with age-keygen -pq=false"
+      return 1
+    fi
     say "the backup failed (exit $status)"
     finish_row "$row" failed "" 0 "pg_dump or age stopped with exit $status"
     return 1
