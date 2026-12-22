@@ -84,7 +84,8 @@ what it starts as. Changes apply from the next run.</p>
 <p class="key">These change how the server itself runs, so they are read from config.yaml when tealeaves starts.
 Change them there and restart. Passwords and keys are files in the secrets folder and never show here.</p>
 <table class="server-table"><thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">Key in config.yaml</th></tr></thead>
-<tbody>{% for what, now, key in server %}<tr><th scope="row">{{ what }}</th><td>{{ now }}</td><td><code>{{ key }}</code></td></tr>{% endfor %}</tbody></table>
+<tbody>{% for what, now, keys in server %}<tr><th scope="row">{{ what }}</th><td>{{ now }}</td>
+<td>{% for k in keys %}<code>{{ k }}</code>{% if not loop.last %}, {% endif %}{% endfor %}</td></tr>{% endfor %}</tbody></table>
 {% endif %}
 </section>
 </div>

@@ -490,7 +490,8 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .server-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .server-table th, .server-table td { text-align: left; padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--vein); vertical-align: top; overflow-wrap: anywhere; }
 .server-table thead th { font-weight: 500; font-size: 0.82rem; color: var(--ink-soft); border-bottom-color: var(--ink); }
-.server-table tbody th { font: 1rem var(--serif); }
+.server-table tbody th { font: 1rem var(--serif); width: 10rem; overflow-wrap: normal; }  /* names break between words only */
+.server-table code { white-space: nowrap; }  /* each key whole; a cell with several wraps between them */
 
 @media (max-width: 760px) {
   .ratings { grid-template-columns: minmax(0, 1fr); }
@@ -509,6 +510,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   .server-table thead { display: none; }
   .server-table tr { display: grid; padding: 0.5rem 0; border-bottom: 1px solid var(--vein); }
   .server-table th, .server-table td { border: 0; padding: 0.1rem 0; }
+  .server-table tbody th { width: auto; }
   .eventform .span2 { grid-column: auto; }
   .lifelog li { grid-template-columns: 3.5rem minmax(0, 1fr) auto; gap: 0.3rem 0.75rem; }
   .sample { grid-template-columns: 1fr; }
