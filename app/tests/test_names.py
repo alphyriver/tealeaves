@@ -127,8 +127,15 @@ def _fake_gliner(monkeypatch, answers):
     built = []
 
     class Model(FakeModule):
-        def predict_entities(self, text, labels, threshold=0.5):
+        calls: list = []
+
+        def inference(self, texts, labels, threshold=0.5, batch_size=8):
             assert labels == [names.LABEL]
+            self.calls.append((len(texts), batch_size))
+            return [self._one(text, threshold) for text in texts]
+
+        @staticmethod
+        def _one(text, threshold):
             out = []
             for word, score in answers.items():
                 start = text.find(word)
@@ -161,6 +168,11 @@ def test_gliner_detector_reads_long_texts_in_windows_and_widens_finds(monkeypatc
     s = long.index("zorblax")
     assert out[1] == [(s, s + 7, 0.9)]  # found in the last window, at its place in the whole text
     assert out[2] == []
+    assert det.model.calls == [(1 + len(list(names.windows(long))), 16)]  # every window of every text in one call
+    assert det.find([]) == [] and det.find(["   "]) == [[]] and len(det.model.calls) == 1  # nothing to ask about
+    det.model.inference = None  # an older gliner: the same call under its older name
+    det.model.batch_predict_entities = lambda texts, labels, threshold, batch_size: [[] for _ in texts]
+    assert det.find(["ask zorblax"]) == [[]]
 
 
 def _fake_transformers(monkeypatch, tmp_path, name_words=("zorblax",), labels=None):
@@ -377,6 +389,8 @@ def test_load_and_for_anonymiser_follow_the_settings(monkeypatch, tmp_path):
     assert made == [("trained", str(tmp_path), 0.4, "cuda"), ("gliner", "urchade/gliner_multi-v2.1", 0.4, "cuda")]
     assert names.load(_cfg(kind=None, threshold=None, device=None)) == "t"
     assert made[-1][2:] == (0.5, "cpu")
+    names.load(c, "gliner", "cuda:1")  # the caller's device wins over the setting's
+    assert made[-1][3] == "cuda:1"
     with pytest.raises(ValueError, match="unknown name model kind"):
         names.load(c, "spacy")
     assert names.for_anonymiser(_cfg()) is None

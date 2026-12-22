@@ -174,8 +174,10 @@ are printed.
    (`NAMES_JOB_MEMORY`, 10 GB by default), not in the worker, and waits until no job is waiting for the GPU.
    Running it again stops, as the weights are written once; `--replace` trains again and replaces them.
    Names that aren't your contacts' are not taught as "not a name": words that Presidio or the capitalised-word
-   pass read as a name are left out of training, and so are messages without a contact's name in which they find
-   one. `--flag-with-gliner` adds GLiNER's finds to those (best on the GPU).
+   pass read as a name are left out of training, and so are training messages without a contact's name in which
+   they find one (the held-out messages keep them, so the count of ordinary words replaced stays honest).
+   `--flag-with-gliner` adds GLiNER's finds to those; it runs on the training device and is let go before
+   training starts.
 3. Compare it with the baseline:
    ```bash
    docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model trained

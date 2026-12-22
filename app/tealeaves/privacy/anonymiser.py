@@ -111,7 +111,7 @@ def refused_find(surface: str) -> bool:
 # The capitalised-word pass (#60), for conversation text that goes to Claude: a capitalised word that isn't known
 # to be an ordinary word may be the name of someone who isn't a contact, so it becomes [NAME]. Recall matters more
 # than precision here: an ordinary word replaced costs a label little, a name sent out can't be taken back.
-# Any letters, accented ones too (Zoë, José); _caps_spans keeps those that start upper case and aren't all capitals.
+# Any letters, accented ones too (Zoë, José); caps_spans keeps those that start upper case and aren't all capitals.
 CAPS_RE = re.compile(r"(?<![\w@#/])([^\W\d_]{2,})(?:['’][^\W\d_]{1,2})?(?!['’]|[^\W\d_])")
 # Kept: days, months, chat words, family words, titles and a few brands.
 CAPS_ALLOW = frozenset("""
@@ -255,7 +255,26 @@ def shared_presidio():
         return _PRESIDIO["engine"]
 
 
-def _caps_spans(text: str) -> list[tuple]:
+PRESIDIO_ENTITIES = ("PERSON", "LOCATION", "ORGANIZATION", "EMAIL_ADDRESS", "PHONE_NUMBER", "URL")
+PRESIDIO_MIN_SCORE = 0.5  # Presidio finds below this score are not counted
+
+
+def presidio_finds(engine, text: str, entities) -> list:
+    """Presidio's results for entities in text at or above PRESIDIO_MIN_SCORE, read as Chinese when the text has
+    Chinese and the engine reads it, else as English; [] when Presidio fails. Only the error's type is logged, as
+    its message could quote the text. The anonymiser and the name model's training (#77) both read Presidio here."""
+    if engine is None or not text.strip():
+        return []
+    lang = "zh" if _CJK.search(text) and "zh" in engine.supported_languages else "en"
+    try:
+        results = engine.analyze(text=text, language=lang, entities=list(entities))
+    except Exception as e:
+        log.warning("presidio failed: %s", type(e).__name__)
+        return []
+    return [r for r in results if r.score >= PRESIDIO_MIN_SCORE]
+
+
+def caps_spans(text: str) -> list[tuple]:
     """[NAME] for each capitalised word that isn't a stand-in, a known ordinary word (the common-words list,
     stopwords, the app's own wording, a town or country, a day, a month or a chat word) or part of a town name. A
     word that is also a common name (COMMON_WORDS: Grace, Mark, Will) is replaced even so. A word with 's or 't
@@ -470,19 +489,11 @@ class Anonymiser:
                 if free(m.start(), m.end()):
                     spans.append((m.start(), m.end(), kind.lower(), f"[{kind}]", "regex"))
         engine = self._presidio_engine()
-        if engine is not None and text.strip():
-            lang = "zh" if re.search(r"[\u3400-\u9fff]", text) and "zh" in engine.supported_languages else "en"
-            try:
-                results = engine.analyze(text=text, language=lang,
-                                         entities=["PERSON", "LOCATION", "ORGANIZATION", "EMAIL_ADDRESS",
-                                                   "PHONE_NUMBER", "URL"])
-            except Exception as e:
-                log.warning("presidio failed: %s", e)
-                results = []
-            for r in results:
+        if engine is not None:
+            for r in presidio_finds(engine, text, PRESIDIO_ENTITIES):
                 s, e = r.start, r.end
                 surface = text[s:e]
-                if not free(s, e) or r.score < 0.5:
+                if not free(s, e):
                     continue
                 named = r.entity_type in ("PERSON", "LOCATION", "ORGANIZATION")
                 if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface) or _inside(s, e, guarded)):
@@ -535,7 +546,7 @@ class Anonymiser:
                 cleaned, more = self._apply(cleaned, extra)
                 reps += more
         if caps:
-            extra = _caps_spans(cleaned)
+            extra = caps_spans(cleaned)
             if extra:
                 cleaned, more = self._apply(cleaned, extra)
                 reps += more

@@ -125,16 +125,18 @@ def read_meta(path) -> dict:
 
 
 class GlinerDetector:
-    """GLiNER, asked for people's names. A long text is read in overlapping windows."""
+    """GLiNER, asked for people's names. A long text is read in overlapping windows, and the windows of all the
+    texts asked about go to the model in batches of batch_size."""
 
     kind = "gliner"
 
-    def __init__(self, model: str, threshold: float = 0.5, device: str = "cpu"):
+    def __init__(self, model: str, threshold: float = 0.5, device: str = "cpu", batch_size: int = 16):
         import torch
         from gliner import GLiNER
 
         self.name = model
         self.threshold = threshold
+        self.batch_size = batch_size
         self.model = GLiNER.from_pretrained(model)
         self.device = _device(torch, device)
         self.model.to(self.device)
@@ -142,16 +144,15 @@ class GlinerDetector:
         log.info("name model: GLiNER %s on %s", model, self.device)
 
     def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
-        out = []
-        for text in texts:
-            spans = []
-            for off, piece in windows(text):
-                if not piece.strip():
-                    continue
-                for ent in self.model.predict_entities(piece, [LABEL], threshold=self.threshold):
-                    spans.append((off + int(ent["start"]), off + int(ent["end"]), float(ent["score"])))
-            out.append(to_words(text, _merge(spans)))
-        return out
+        pieces = [(i, off, piece) for i, text in enumerate(texts) for off, piece in windows(text) if piece.strip()]
+        # inference() since gliner 0.2.24; batch_predict_entities, its older name, still forwards to it
+        predict = getattr(self.model, "inference", None) or self.model.batch_predict_entities
+        found = predict([p for _i, _o, p in pieces], [LABEL], threshold=self.threshold,
+                        batch_size=self.batch_size) if pieces else []
+        spans: list[list] = [[] for _ in texts]
+        for (i, off, _p), ents in zip(pieces, found):
+            spans[i] += [(off + int(e["start"]), off + int(e["end"]), float(e["score"])) for e in ents]
+        return [to_words(text, _merge(s)) for text, s in zip(texts, spans)]
 
 
 class TrainedDetector:
@@ -240,11 +241,11 @@ class RemoteDetector:
         return out
 
 
-def load(c, kind: str | None = None):
-    """A detector in this process, from anonymiser.name_model (kind overrides its kind)."""
+def load(c, kind: str | None = None, device: str | None = None):
+    """A detector in this process, from anonymiser.name_model (kind and device override its own)."""
     kind = kind or c.get("anonymiser.name_model.kind") or "trained"
     threshold = float(c.get("anonymiser.name_model.threshold") or 0.5)
-    device = str(c.get("anonymiser.name_model.device") or "cpu")
+    device = device or str(c.get("anonymiser.name_model.device") or "cpu")
     if kind == "gliner":
         return GlinerDetector(c.get("anonymiser.name_model.gliner_model"), threshold, device)
     if kind == "trained":

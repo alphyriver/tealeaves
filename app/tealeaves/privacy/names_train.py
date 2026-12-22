@@ -132,31 +132,36 @@ def _form(found: str) -> str:
 
 
 class Flagger:
-    """Where the other detectors read a name in a text: Presidio's people (when it is installed), the capitalised-word
-    pass and, when given, a name model such as GLiNER. Their finds that are a refused word (a stopword, a common
-    word, a town, the app's own wording) don't count, as in the anonymiser."""
+    """Where the other detectors read a name in a text: Presidio's people (when it is installed, read as the
+    anonymiser reads them), the capitalised-word pass and, when given, a name model such as GLiNER. As in the
+    anonymiser, a find that is a refused word (a stopword, a common word, a town, the app's own wording) or lies
+    wholly inside a town name or the app's wording doesn't count."""
 
     def __init__(self, presidio=True, model=None):
         self.engine = an.shared_presidio() if presidio else None
         self.model = model
 
     def spans(self, text: str) -> list[tuple[int, int]]:
-        out = [(s, e) for s, e, *_rest in an._caps_spans(text)]
-        if self.engine is not None and text.strip():
-            lang = "zh" if _CJK.search(text) and "zh" in self.engine.supported_languages else "en"
-            try:
-                found = self.engine.analyze(text=text, language=lang, entities=["PERSON"])
-            except Exception as e:
-                log.warning("presidio failed: %s", type(e).__name__)
-                found = []
-            out += [(r.start, r.end) for r in found if r.score >= 0.5]
-        if self.model is not None:
-            out += [(s, e) for s, e, _p in self.model.find([text])[0]]
-        return [(s, e) for s, e in out if not an.refused_find(text[s:e])]
+        return self.spans_many([text])[0]
+
+    def spans_many(self, texts: list[str]) -> list[list[tuple[int, int]]]:
+        """spans() for each text; the model is asked about all of them at once, so it can batch them."""
+        found = self.model.find(texts) if self.model is not None and texts else [[] for _ in texts]
+        result = []
+        for text, by_model in zip(texts, found):
+            out = [(s, e) for s, e, *_rest in an.caps_spans(text)]
+            out += [(r.start, r.end) for r in an.presidio_finds(self.engine, text, ["PERSON"])]
+            out += [(s, e) for s, e, _p in by_model]
+            guarded = [(m.start(), m.end()) for r in (an.PLACE_RE, an.APP_RE) for m in r.finditer(text)]
+            result.append([(s, e) for s, e in out if not an.refused_find(text[s:e]) and not an._inside(s, e, guarded)])
+        return result
 
 
 def _overlaps(s: int, e: int, spans) -> bool:
     return any(s < b and e > a for a, b, *_rest in spans)
+
+
+FLAG_BATCH = 256  # messages handed to the flagger at once
 
 
 def collect(conn, forms: dict[str, set[int]], st: Settings,
@@ -164,8 +169,10 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
     """(train, test, counts) from the archive, read in a fixed random order. A message that names a held-out person
     goes to the test side only; a message is kept while one of its names is in fewer than st.per_form kept messages,
     so a few people don't fill the data. Messages with no contact's name teach the model what isn't a name, and on
-    the test side count the ordinary words it would replace; one in which flagger finds a name is set aside. In a
-    message with a contact's name, flagger's other finds are kept as spans to leave out of the loss."""
+    the test side count the ordinary words it would replace. On the training side, one in which flagger finds a
+    name is set aside; the test side keeps them, as they hold the hard cases for that count. In a message with a
+    contact's name, flagger's other finds are kept as spans to leave out of the loss. The flagger is asked about
+    FLAG_BATCH messages at a time."""
     flagger = flagger or Flagger()
     test_forms = {f for f, owners in forms.items() if any(held_out(p, st.seed, st.test_share) for p in owners)}
     pat = _pattern(forms)
@@ -174,6 +181,22 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
     neg = {False: [], True: []}
     neg_cap = int(st.negatives * st.max_messages)
     set_aside = ignored = 0
+    to_flag: list[Example] = []  # training messages without names, kept if the flagger finds nothing in them
+    named: list[Example] = []  # messages with names, whose other finds the flagger fills in
+
+    def flag() -> None:
+        nonlocal set_aside, ignored
+        for ex, found in zip(to_flag, flagger.spans_many([ex.text for ex in to_flag])):
+            if found:
+                set_aside += 1
+            else:
+                neg[False].append(ex)
+        for ex, found in zip(named, flagger.spans_many([ex.text for ex in named])):
+            ex.ignore = sorted({(s, e) for s, e in found if not _overlaps(s, e, ex.spans)})
+            ignored += len(ex.ignore)
+        to_flag.clear()
+        named.clear()
+
     with conn.cursor(name="names_train") as cur:  # on the server's side: the archive is never read at once
         cur.itersize = 2000
         cur.execute(
@@ -186,24 +209,25 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
             hits = [(m.start(), m.end(), _form(m.group(0))) for m in pat.finditer(text)]
             if not hits:
                 side = held_out(mid, st.seed, st.test_share)
-                if sum(map(len, neg.values())) < neg_cap:
-                    if flagger.spans(text):
-                        set_aside += 1
-                    else:
-                        neg[side].append(Example(text))
+                if sum(map(len, neg.values())) + len(to_flag) < neg_cap:
+                    (neg[True] if side else to_flag).append(Example(text))
+                if len(to_flag) >= FLAG_BATCH:
+                    flag()
                 continue
             names_here = {f for _s, _e, f in hits}
             if all(per[f] >= st.per_form for f in names_here):
                 continue
             side = bool(names_here & test_forms)
             per.update(names_here)
-            spans = [(s, e, f in test_forms) for s, e, f in hits]
-            others = sorted({(s, e) for s, e in flagger.spans(text) if not _overlaps(s, e, spans)})
-            ignored += len(others)
-            pos[side].append(Example(text, spans, others))
+            ex = Example(text, [(s, e, f in test_forms) for s, e, f in hits])
+            pos[side].append(ex)
+            named.append(ex)
+            if len(named) >= FLAG_BATCH:
+                flag()
             if len(pos[False]) + len(pos[True]) >= st.max_messages:
                 break
         conn.rollback()
+    flag()
     for side in (False, True):
         neg[side] = neg[side][:int(st.negatives * len(pos[side])) + 1] if pos[side] else []
     people = set().union(*forms.values()) if forms else set()
@@ -212,7 +236,7 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
               "names": len(forms), "names_held_out": len(test_forms),
               "train_messages": len(pos[False]), "train_without_names": len(neg[False]),
               "test_messages": len(pos[True]), "test_without_names": len(neg[True]),
-              "other_names_ignored": ignored, "without_names_set_aside": set_aside}
+              "other_names_ignored": ignored, "train_without_names_set_aside": set_aside}
     return pos[False] + neg[False], pos[True] + neg[True], counts
 
 
@@ -335,6 +359,20 @@ def recall_line(r: dict) -> str:
             f"{share('caught_capitalised', 'mentions_capitalised')}")
 
 
+def _free_gpu(device: str) -> None:
+    """Give back GPU memory held by models no longer referenced (GLiNER after flagging)."""
+    import gc
+
+    gc.collect()
+    if device != "cpu":
+        try:
+            import torch
+        except ImportError:
+            return
+        if torch.cuda.is_available():
+            torch.cuda.empty_cache()
+
+
 def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print) -> dict:
     """Build the data, train, write the weights once to out, measure them on the held-out people and keep the
     counts with the weights (names.META_FILE). Returns what was kept."""
@@ -345,8 +383,11 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print) -
     forms = name_forms(conn)
     if not forms:
         raise SystemExit("no contact has a name the model could learn from")
-    flagger = Flagger(model=names.load(c, "gliner") if st.flag_with_gliner else None)
+    # GLiNER flags on the training device, and is let go before training, so it never shares the GPU with it.
+    flagger = Flagger(model=names.load(c, "gliner", st.device) if st.flag_with_gliner else None)
     train_ex, test_ex, counts = collect(conn, forms, st, flagger)
+    del flagger
+    _free_gpu(st.device)
     if not counts["train_messages"] or not counts["test_messages"]:
         raise SystemExit(f"too few messages mention contacts' names to train and test on "
                          f"({counts['train_messages']} to train on, {counts['test_messages']} to test on)")
@@ -355,7 +396,8 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print) -
     printer(f"{counts['train_messages']:,} messages with names to train on and {counts['train_without_names']:,} "
             f"without; {counts['test_messages']:,} and {counts['test_without_names']:,} to test on")
     printer(f"{counts['other_names_ignored']:,} names the other detectors found left out of the loss; "
-            f"{counts['without_names_set_aside']:,} messages without contacts' names set aside, as they found one")
+            f"{counts['train_without_names_set_aside']:,} training messages without contacts' names set aside, "
+            f"as they found one")
     model, tokenizer = train(train_ex, st)
     partial = target.with_name(target.name + ".partial")  # beside it, so the move at the end is a rename
     shutil.rmtree(partial, ignore_errors=True)

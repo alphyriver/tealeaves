@@ -11,6 +11,7 @@ import json
 import os
 import sys
 import types
+import weakref
 from datetime import datetime, timezone
 
 import pytest
@@ -164,14 +165,23 @@ def test_the_flagger_unites_presidio_the_capitalised_word_pass_and_a_model_witho
     assert names_train.Flagger(presidio=False).engine is None
 
 
+def test_the_flagger_skips_finds_inside_a_town_name_as_the_anonymiser_does(monkeypatch):
+    from tealeaves.privacy import anonymiser as an
+    monkeypatch.setattr(an, "shared_presidio", lambda: _Presidio(["Kio"]))
+    f = names_train.Flagger(model=_Finder(["Mo"]))
+    text = "near Ang Mo Kio with Ysolde"
+    assert f.spans(text) == [(text.index("Ysolde"), len(text))]  # "Mo" and "Kio" lie inside the town's name
+
+
 class _Flags:
     """A flagger that reports each of words where it occurs."""
 
     def __init__(self, words):
-        self.words = words
+        self.words, self.batches = words, []
 
-    def spans(self, text):
-        return [(s, e) for s, e, _p in _Finder(self.words).find([text])[0]]
+    def spans_many(self, texts):
+        self.batches.append(len(texts))
+        return [[(s, e) for s, e, _p in found] for found in _Finder(self.words).find(texts)]
 
 
 def test_names_other_detectors_find_are_left_out_of_the_loss_and_out_of_the_negatives(conn):
@@ -188,9 +198,39 @@ def test_names_other_detectors_find_are_left_out_of_the_loss_and_out_of_the_nega
     assert named.ignore == [(named.text.index("brannochzz"), named.text.index("brannochzz") + 10),
                             (named.text.index("noon"), named.text.index("noon") + 4)]  # the contact's own name isn't
     assert not any("brannochzz" in e.text for e in train if not e.spans)  # set aside as an example of no names
-    assert counts["other_names_ignored"] == 2 and counts["without_names_set_aside"] == 1
+    assert counts["other_names_ignored"] == 2 and counts["train_without_names_set_aside"] == 1
     (f,) = names_train.encode(_WordTokenizer(), [named], 16)
     assert f["labels"] == [-100, 1, 0, -100, 0, -100, -100]
+
+
+def test_test_side_messages_without_names_keep_the_ones_other_detectors_flag(conn):
+    """#77: only training drops them; on the test side they are the hard cases for the ordinary-words count."""
+    people = _two_sides(conn)
+    held_name, kept_name = people[True][0][1], people[False][0][1]
+    _messages(conn, _chat(conn, "a"), [f"{held_name} and {kept_name} are coming" for _ in range(4)]
+              + [f"brannochzz said hi {i}" for i in range(40)])
+    conn.commit()
+    st = names_train.Settings(test_share=0.5, negatives=100.0, per_form=10)
+    train, test, counts = names_train.collect(conn, names_train.name_forms(conn), st, _Flags(["brannochzz"]))
+    assert not any("brannochzz" in e.text for e in train)
+    flagged_test = [e for e in test if not e.spans and "brannochzz" in e.text]
+    assert flagged_test and counts["test_without_names"] == len(flagged_test)
+    assert counts["train_without_names_set_aside"] == 40 - len(flagged_test)
+
+
+def test_collect_hands_the_flagger_messages_in_batches(conn, monkeypatch):
+    people = _two_sides(conn)
+    kept = people[False][0][1]
+    _messages(conn, _chat(conn, "a"), [f"{kept} met brannochzz {i}" for i in range(5)]
+              + [f"brannochzz said hi {i}" for i in range(7)] + [f"filler {i}" for i in range(7)])
+    conn.commit()
+    monkeypatch.setattr(names_train, "FLAG_BATCH", 3)
+    flags = _Flags(["brannochzz"])
+    st = names_train.Settings(test_share=0.0, negatives=100.0, per_form=10)
+    train, _test, counts = names_train.collect(conn, names_train.name_forms(conn), st, flags)
+    assert max(flags.batches) <= 3 and sum(flags.batches) == 5 + 14  # every message once, at most 3 at a time
+    assert counts["other_names_ignored"] == 5 and counts["train_without_names_set_aside"] == 7
+    assert all(e.ignore for e in train if e.spans) and counts["train_without_names"] == 7
 
 
 class _WordTokenizer:
@@ -444,17 +484,31 @@ def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeyp
     assert kept["held_out"]["caught"] == 2 and kept["train_messages"] == 3 and kept["test_messages"] == 2
     assert trained == [3 + kept["train_without_names"]]
     text = "\n".join(printed)
-    assert "left out of the loss" in text and "held out to test on" in text and "names of held-out people found: 2 of 2 (100.0%)" in text
+    assert "left out of the loss" in text and "held out to test on" in text
+    assert "names of held-out people found: 2 of 2 (100.0%)" in text
     assert f"weights written to {out}" in text and held not in text.replace(str(out), "")
     # written once: a second run stops before reading anything, unless told to replace them
     with pytest.raises(SystemExit, match="written once"):
         names_train.run(conn, c, st, str(out), printer=printed.append)
     assert trained == [trained[0]]
-    gliners = []
-    monkeypatch.setattr(names, "load", lambda c, kind: gliners.append(kind) or _Finder([]))
+    # GLiNER flags on the training device and is let go before training starts
+    gliners, alive, freed = [], [], []
+    monkeypatch.setattr(names, "load", lambda c, kind, device: gliners.append((kind, device)) or _Finder([]))
+    real_flagger = names_train.Flagger
+
+    def flagger(**kw):
+        f = real_flagger(**kw)
+        alive.append(weakref.ref(f.model))
+        return f
+
+    monkeypatch.setattr(names_train, "Flagger", flagger)
+    monkeypatch.setattr(names_train, "_free_gpu", freed.append)
+    monkeypatch.setattr(names_train, "train", lambda ex, st: trained.append(alive[0]() is None) or
+                        (_Saved(["config.json", "model.safetensors"]), _Saved(["tokenizer.json"])))
     st.flag_with_gliner = True
     names_train.run(conn, c, st, str(out), replace=True, printer=printed.append)
-    assert len(trained) == 2 and (out / names.META_FILE).exists() and gliners == ["gliner"]
+    assert trained[1] is True  # GLiNER was gone by the time training started
+    assert (out / names.META_FILE).exists() and gliners == [("gliner", "cpu")] and freed == ["cpu"]
     assert json.loads((out / names.META_FILE).read_text())["version"] == "2"
 
 
@@ -467,3 +521,18 @@ def test_run_needs_names_and_messages_on_both_sides(conn, tmp_path):
     conn.commit()
     with pytest.raises(SystemExit, match=r"too few messages .* \(0 to train on, 0 to test on\)"):
         names_train.run(conn, c, st, str(tmp_path / "v1"))
+
+
+def test_free_gpu_empties_the_cuda_cache_only_on_a_gpu(monkeypatch):
+    emptied = []
+    cuda = types.SimpleNamespace(is_available=lambda: True, empty_cache=lambda: emptied.append(1))
+    monkeypatch.setitem(sys.modules, "torch", types.SimpleNamespace(cuda=cuda))
+    names_train._free_gpu("cpu")
+    assert emptied == []
+    names_train._free_gpu("cuda")
+    assert emptied == [1]
+    cuda.is_available = lambda: False
+    names_train._free_gpu("cuda")
+    assert emptied == [1]
+    monkeypatch.setitem(sys.modules, "torch", None)  # torch not installed: nothing to free
+    names_train._free_gpu("cuda")

@@ -151,7 +151,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         left = [m.group(0) for m in pattern.finditer(cleaned)]
         out["missed"] += len(left)
         out["missed_capitalised"] += sum(1 for f in left if f[:1].isupper())
-        capped, _ = anon._apply(cleaned, an._caps_spans(cleaned))
+        capped, _ = anon._apply(cleaned, an.caps_spans(cleaned))
         out["missed_with_caps"] += len(pattern.findall(capped))
         if with_model is None:
             continue
@@ -159,7 +159,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         left = [m.group(0) for m in pattern.finditer(cleaned)]
         out["missed_with_model"] += len(left)
         out["missed_with_model_capitalised"] += sum(1 for f in left if f[:1].isupper())
-        capped, _ = with_model._apply(cleaned, an._caps_spans(cleaned))
+        capped, _ = with_model._apply(cleaned, an.caps_spans(cleaned))
         left = pattern.findall(capped)
         out["missed_with_model_caps"] += len(left)
         out["missed_with_model_caps_lower"] += sum(1 for f in left if not f[:1].isupper())
@@ -697,7 +697,8 @@ def main(argv=None):
     s.add_argument("--seed", type=int, default=7)
     s.add_argument("--max-messages", type=int, default=60_000, help="messages with names to read (default 60000)")
     s.add_argument("--flag-with-gliner", action="store_true",
-                   help="leave names GLiNER finds out of the loss too, beside Presidio and the capitalised-word pass")
+                   help="leave names GLiNER finds out of the loss too, beside Presidio and the capitalised-word "
+                        "pass (GLiNER runs on --device)")
     s.add_argument("--no-wait", action="store_true", help="stop if the GPU queue isn't empty, instead of waiting")
     s.set_defaults(fn=cmd_names_train)
     s = sub.add_parser("model-bakeoff")
