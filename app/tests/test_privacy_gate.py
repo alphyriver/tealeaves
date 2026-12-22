@@ -380,3 +380,59 @@ def test_settings_say_why_an_outside_reader_reads_stand_ins(conn, monkeypatch):
     gate._forget_place()
     _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/q"}])
     assert server_rows(_cfg())[1][1] == "local-reader, through the model gateway"
+
+
+# ---------- the worker's record of where your own model runs (#102) ----------
+
+def test_the_worker_records_the_place_only_when_it_changes_or_is_old(conn, monkeypatch):
+    c = _cfg()
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen"}])
+    writes = []
+    real_set = cfg.set_state
+    monkeypatch.setattr(cfg, "set_state", lambda cn, k, v: writes.append(k) or real_set(cn, k, v))
+    assert gate.record_place(conn, c) == "lan"
+    rec = cfg.get_state(conn, gate.PLACE_KEY)
+    assert rec["place"] == "lan" and rec["alias"] == "local-reader" and rec["base_url"] == c.get("llm.base_url")
+    assert gate.record_place(conn, c) == "lan" and len(writes) == 1   # unchanged: nothing written
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "openai/x", "api_base": "https://8.8.8.8/v1"}])
+    assert gate.record_place(conn, c) == "outside" and len(writes) == 2   # changed: written at once
+    cfg.set_state(conn, gate.PLACE_KEY, {**cfg.get_state(conn, gate.PLACE_KEY),
+                                         "at": time.time() - gate.RECORD_REFRESH_SECONDS})
+    writes.clear()
+    assert gate.record_place(conn, c) == "outside" and len(writes) == 1   # old: rewritten so readers see it's current
+    _routes(monkeypatch, None)
+    assert gate.record_place(conn, c) is None and len(writes) == 1   # the gateway didn't answer: left to age out
+
+
+def test_without_the_gateways_key_the_place_comes_from_the_workers_record(conn, monkeypatch):
+    c = _cfg()
+    _routes(monkeypatch, None)   # as in the web app and MCP server, which hold no key for the gateway
+    base = c.get("llm.base_url")
+    conn.commit()
+
+    def recorded(**rec):
+        gate._forget_place()
+        cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": base, "alias": "local-reader",
+                                             "at": time.time(), **rec})
+        conn.commit()
+        return gate.reader_place(c)
+
+    assert gate.reader_place(c) == "unknown"   # no record yet
+    assert recorded() == "lan"
+    assert recorded(place="outside") == "outside"
+    assert recorded(at=time.time() - gate.RECORD_MAX_SECONDS - 5) == "unknown"   # the worker stopped recording
+    assert recorded(at=time.time() + 3600) == "unknown"                          # a time in the future isn't current
+    assert recorded(alias="other-reader") == "unknown"                           # about another model
+    assert recorded(base_url="http://elsewhere:4000/v1") == "unknown"            # about another gateway
+    assert recorded(place="somewhere") == "unknown"
+
+
+def test_a_database_error_reads_as_unknown(monkeypatch):
+    from tealeaves import db
+    _routes(monkeypatch, None)
+
+    def broken():
+        raise RuntimeError("no database")
+
+    monkeypatch.setattr(db, "tx", broken)
+    assert gate.reader_place(_cfg()) == "unknown"
