@@ -1,0 +1,313 @@
+"""The name-detection model (#67): finds people's names in text where the word lists and Presidio miss them, above
+all names written in lower case, as most chats are typed.
+
+Two kinds of model, both run on this server only:
+- trained: a token-classification model fine-tuned on your own archive by `tealeaves names-train` (names_train.py),
+  loaded read-only from anonymiser.name_model.path.
+- gliner: GLiNER, an off-the-shelf model that finds names without training: the baseline to measure first.
+
+The anonymiser asks the names service (`tealeaves names`, a container of its own) over HTTP, because the MCP and
+web containers have no PyTorch and too little memory for a model. The service, the training job and
+`anonymiser-eval --archive --name-model` load a model in this process with load().
+
+A detector gets a list of texts and gives back, for each, the character spans it reads as a name, with a score. No
+text is kept or logged here, and the service answers with offsets only.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import re
+import threading
+from pathlib import Path
+
+from pydantic import BaseModel
+
+log = logging.getLogger(__name__)
+
+LABEL = "person"  # GLiNER's label for the names it is asked to find
+META_FILE = "tealeaves.json"  # written next to the trained weights: how they were trained, counts only
+WINDOW_CHARS = 600  # GLiNER reads at most 384 words, so a long text is read in overlapping windows
+OVERLAP_CHARS = 150
+MAX_TEXTS = 500  # per request to the service
+MAX_CHARS = 2_000_000
+_CJK = re.compile(r"[\u3400-\u9fff]")
+LEAVES_SERVER = ("mcp:", "claude:")  # payload purposes that leave the server: refused while the model can't answer
+
+
+class NameModelUnavailable(RuntimeError):
+    """The name model is switched on but didn't answer, so a payload that would leave the server isn't made."""
+
+
+def _merge(spans: list[tuple[int, int, float]]) -> list[tuple[int, int, float]]:
+    """Overlapping or touching spans joined into one, with the highest score: the union is the safe side."""
+    out: list[list] = []
+    for s, e, p in sorted(spans):
+        if out and s <= out[-1][1]:
+            out[-1][1] = max(out[-1][1], e)
+            out[-1][2] = max(out[-1][2], p)
+        else:
+            out.append([s, e, p])
+    return [(s, e, float(p)) for s, e, p in out]
+
+
+def windows(text: str, size: int = WINDOW_CHARS, overlap: int = OVERLAP_CHARS) -> list[tuple[int, str]]:
+    """(offset, piece) covering text in pieces of at most about size characters that overlap by about overlap, cut
+    at a space where there is one, so a name at a cut is read whole in at least one piece."""
+    if len(text) <= size:
+        return [(0, text)]
+    out, start = [], 0
+    while start < len(text):
+        end = min(start + size, len(text))
+        if end < len(text):
+            cut = text.rfind(" ", start + size // 2, end)
+            end = cut if cut > start else end
+        out.append((start, text[start:end]))
+        if end >= len(text):
+            break
+        back = text.find(" ", max(end - overlap, start + 1), end)
+        start = back + 1 if back > start else end
+    return out
+
+
+def to_words(text: str, spans: list[tuple[int, int, float]]) -> list[tuple[int, int, float]]:
+    """Each span widened to the whole words it touches, so a name never goes out half replaced ("espie's" from a
+    find of "esp"). Chinese has no spaces between words, so a span in Chinese text is left as found."""
+    out = []
+    for s, e, p in spans:
+        while s > 0 and text[s - 1].isalnum() and not _CJK.match(text[s - 1]):
+            s -= 1
+        while e < len(text) and text[e].isalnum() and not _CJK.match(text[e]):
+            e += 1
+        out.append((s, e, p))
+    return _merge(out)
+
+
+def token_spans(offsets: list, probs: list, threshold: float, outside: int = 0) -> list[tuple[int, int, float]]:
+    """Character spans from a token classifier's output for one sequence: each token whose chance of being part of
+    a name (1 - P(outside)) reaches threshold, with consecutive such tokens joined. Special and padding tokens have
+    an empty offset and are skipped."""
+    out: list[tuple[int, int, float]] = []
+    run: list | None = None
+    for (s, e), p in zip(offsets, probs):
+        if s >= e:
+            if run:
+                out.append(tuple(run))
+                run = None
+            continue
+        name = 1.0 - float(p[outside])
+        if name >= threshold:
+            if run:
+                run[1] = e
+                run[2] = max(run[2], name)
+            else:
+                run = [s, e, name]
+        elif run:
+            out.append(tuple(run))
+            run = None
+    if run:
+        out.append(tuple(run))
+    return out
+
+
+def _device(torch, device: str):
+    if device == "auto":
+        return "cuda" if torch.cuda.is_available() else "cpu"
+    return device or "cpu"
+
+
+def read_meta(path) -> dict:
+    """How the weights at path were trained (names_train.py writes it), or {} when there is no such file."""
+    try:
+        return json.loads((Path(path) / META_FILE).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+
+
+class GlinerDetector:
+    """GLiNER, asked for people's names. A long text is read in overlapping windows."""
+
+    kind = "gliner"
+
+    def __init__(self, model: str, threshold: float = 0.5, device: str = "cpu"):
+        import torch
+        from gliner import GLiNER
+
+        self.name = model
+        self.threshold = threshold
+        self.model = GLiNER.from_pretrained(model)
+        self.device = _device(torch, device)
+        self.model.to(self.device)
+        self.model.eval()
+        log.info("name model: GLiNER %s on %s", model, self.device)
+
+    def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
+        out = []
+        for text in texts:
+            spans = []
+            for off, piece in windows(text):
+                if not piece.strip():
+                    continue
+                for ent in self.model.predict_entities(piece, [LABEL], threshold=self.threshold):
+                    spans.append((off + int(ent["start"]), off + int(ent["end"]), float(ent["score"])))
+            out.append(to_words(text, _merge(spans)))
+        return out
+
+
+class TrainedDetector:
+    """The model `tealeaves names-train` fine-tuned on your archive, loaded read-only from its folder. A long text is
+    read in overlapping pieces of max_length tokens."""
+
+    kind = "trained"
+
+    def __init__(self, path: str, threshold: float = 0.5, device: str = "cpu", max_length: int = 256,
+                 stride: int = 32, batch_size: int = 16):
+        if not (Path(path) / "config.json").exists():
+            raise FileNotFoundError(f"no trained name model at {path}: run `tealeaves names-train` first")
+        import torch
+        from transformers import AutoModelForTokenClassification, AutoTokenizer
+
+        self.torch = torch
+        self.meta = read_meta(path)
+        self.name = self.meta.get("name") or Path(path).name
+        self.threshold = threshold
+        self.max_length, self.stride, self.batch_size = max_length, stride, batch_size
+        self.tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
+        self.model = AutoModelForTokenClassification.from_pretrained(path, local_files_only=True)
+        self.outside = int(self.model.config.label2id.get("O", 0))
+        self.device = _device(torch, device)
+        self.model.to(self.device)
+        self.model.eval()
+        log.info("name model: %s on %s", self.name, self.device)
+
+    def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
+        found: list[list] = [[] for _ in texts]
+        for g in range(0, len(texts), self.batch_size):
+            group = texts[g:g + self.batch_size]
+            enc = self.tokenizer(group, truncation=True, max_length=self.max_length, stride=self.stride,
+                                 return_overflowing_tokens=True, return_offsets_mapping=True, padding=True,
+                                 return_tensors="pt")
+            sample = enc.pop("overflow_to_sample_mapping").tolist()
+            offsets = enc.pop("offset_mapping").tolist()
+            inputs = {k: v.to(self.device) for k, v in enc.items()}
+            with self.torch.no_grad():
+                probs = self.model(**inputs).logits.softmax(-1).tolist()
+            for row, p in enumerate(probs):
+                found[g + sample[row]] += token_spans(offsets[row], p, self.threshold, self.outside)
+        return [to_words(t, _merge(s)) for t, s in zip(texts, found)]
+
+
+def _batches(texts: list[str]) -> list[list[str]]:
+    """texts in order, in requests of at most MAX_TEXTS texts and MAX_CHARS characters. A single text longer than
+    MAX_CHARS goes alone, and the service refuses it."""
+    out: list[list[str]] = []
+    chars = 0
+    for t in texts:
+        if not out or len(out[-1]) >= MAX_TEXTS or (out[-1] and chars + len(t) > MAX_CHARS):
+            out.append([])
+            chars = 0
+        out[-1].append(t)
+        chars += len(t)
+    return out
+
+
+class RemoteDetector:
+    """The names service, asked over HTTP. Raises NameModelUnavailable when it doesn't answer properly; the error
+    never holds any of the text."""
+
+    kind = "service"
+
+    def __init__(self, url: str, timeout: float = 60.0):
+        self.url = url.rstrip("/")
+        self.name = self.url
+        self.timeout = timeout
+
+    def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
+        import httpx
+
+        out: list[list[tuple[int, int, float]]] = []
+        for group in _batches(texts):
+            try:
+                r = httpx.post(self.url + "/find", json={"texts": group}, timeout=self.timeout)
+                r.raise_for_status()
+                spans = r.json()["spans"]
+                if len(spans) != len(group):
+                    raise ValueError("an answer for each text was expected")
+                got = [[(int(s), int(e), float(p)) for s, e, p in row] for row in spans]
+            except Exception as e:
+                raise NameModelUnavailable(f"the name model at {self.url} didn't answer ({type(e).__name__})") from None
+            out += got
+        return out
+
+
+def load(c, kind: str | None = None):
+    """A detector in this process, from anonymiser.name_model (kind overrides its kind)."""
+    kind = kind or c.get("anonymiser.name_model.kind") or "trained"
+    threshold = float(c.get("anonymiser.name_model.threshold") or 0.5)
+    device = str(c.get("anonymiser.name_model.device") or "cpu")
+    if kind == "gliner":
+        return GlinerDetector(c.get("anonymiser.name_model.gliner_model"), threshold, device)
+    if kind == "trained":
+        return TrainedDetector(c.get("anonymiser.name_model.path"), threshold, device)
+    raise ValueError(f"unknown name model kind {kind!r}: trained or gliner")
+
+
+def for_anonymiser(c):
+    """The names service, when anonymiser.name_model.enabled is on; otherwise None."""
+    if not c.get("anonymiser.name_model.enabled"):
+        return None
+    return RemoteDetector(c.get("anonymiser.name_model.url") or "http://names:8082",
+                          float(c.get("anonymiser.name_model.timeout_seconds") or 60))
+
+
+# ---------- the service ----------
+
+class Texts(BaseModel):
+    """A request to the names service."""
+    texts: list[str]
+
+
+def build_app(detector, error: str | None = None):
+    """The names service: POST /find {"texts": [...]} -> {"spans": [[[start, end, score], ...], ...]}, and GET
+    /health. With no detector (the weights aren't there yet), /find answers 503 and the anonymiser refuses anything
+    that would leave the server."""
+    from fastapi import FastAPI, HTTPException
+
+    app = FastAPI(title="tealeaves names", docs_url=None, redoc_url=None, openapi_url=None)
+    lock = threading.Lock()  # one request at a time on the model: memory stays bounded
+
+    @app.get("/health")
+    def health():
+        if detector is None:
+            return {"ok": False, "error": error}
+        return {"ok": True, "kind": detector.kind, "model": detector.name}
+
+    @app.post("/find")
+    def find(body: Texts):
+        if detector is None:
+            raise HTTPException(503, error or "no name model loaded")
+        if len(body.texts) > MAX_TEXTS or sum(map(len, body.texts)) > MAX_CHARS:
+            raise HTTPException(413, f"at most {MAX_TEXTS} texts and {MAX_CHARS:,} characters a request")
+        with lock:
+            spans = detector.find(body.texts)
+        return {"spans": [[[s, e, round(p, 4)] for s, e, p in row] for row in spans]}
+
+    return app
+
+
+def main() -> None:
+    import os
+
+    import uvicorn
+
+    from .. import config as cfg
+
+    c = cfg.Config.load()  # config.yaml only: the name model's settings aren't changed in the web UI
+    detector, error = None, None
+    try:
+        detector = load(c)
+    except Exception as e:  # weights not trained yet, or the model isn't in the cache
+        error = f"{type(e).__name__}: {e}"
+        log.warning("no name model loaded (%s); /find answers 503 until it is", error)
+    uvicorn.run(build_app(detector, error), host="0.0.0.0", port=int(os.environ.get("NAMES_PORT", "8082")),
+                log_level="info")

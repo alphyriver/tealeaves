@@ -2,9 +2,9 @@
 
 Covers pass 1 (known names: full names, their parts and runs, nicknames, Telegram usernames, surnames that are
 also everyday words, Chinese names), pass 2 (Singapore numbers, emails, URLs, IDs, addresses, postcodes, codes,
-and dates only when set to relative), Presidio through a fake engine (it isn't installed here), the local model
-sweep through a fake model, stand-ins that stay the same across calls, pseudonymise() over nested payloads, and
-detokenise() for showing answers locally. All names are invented.
+and dates only when set to relative), Presidio through a fake engine (it isn't installed here), the name-detection
+model (#67) through a fake detector, the local model sweep through a fake model, stand-ins that stay the same across
+calls, pseudonymise() over nested payloads, and detokenise() for showing answers locally. All names are invented.
 
 Needs DATABASE_URL (see conftest.py); skipped without it.
 """
@@ -18,6 +18,7 @@ from cryptography.fernet import Fernet
 
 from tealeaves import config as cfg
 from tealeaves.privacy import anonymiser as an
+from tealeaves.privacy import names
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
@@ -49,8 +50,8 @@ def _person(conn, name, nicknames=(), username=None, me=False):
     return pid
 
 
-def _anon(conn, keyring, llm=None, **anon):
-    return an.Anonymiser(conn, _cfg(**anon), keyring=keyring, llm=llm)
+def _anon(conn, keyring, llm=None, name_detector=None, **anon):
+    return an.Anonymiser(conn, _cfg(**anon), keyring=keyring, llm=llm, name_detector=name_detector)
 
 
 # ---------- pass 1: known names ----------
@@ -577,3 +578,108 @@ def test_known_left_finds_any_name_the_app_knows_outside_a_stand_in(conn, keyrin
     a.token_for("person", "payoh", "llm_sweep")
     assert a.known_left("lunch with otto") and a.known_left("Brackenbury said") and a.known_left("ask gwendolyn")
     assert not a.known_left("lunch with Person_001 at toa payoh, [NAME] too")
+
+
+# ---------- the name-detection model (#67) ----------
+
+class _NameModel:
+    """Finds each of words in a text, as the names service would; down=True answers like a service that isn't
+    running."""
+
+    def __init__(self, words, down=False, error=None):
+        self.words, self.down, self.error, self.calls = words, down, error, []
+
+    def find(self, texts):
+        self.calls.append(list(texts))
+        if self.down:
+            raise self.error or names.NameModelUnavailable("the name model at http://names:8082 didn't answer")
+        out = []
+        for t in texts:
+            spans = []
+            for w in self.words:
+                i = t.find(w)
+                while i >= 0:
+                    spans.append((i, i + len(w), 0.9))
+                    i = t.find(w, i + 1)
+            out.append(spans)
+        return out
+
+
+def test_names_the_model_finds_are_replaced_in_lower_case_and_saved(conn, keyring):
+    _person(conn, "Ah Boy", me=True)
+    model = _NameModel(["zorblax", "the", "bedok", "Person_001"])
+    a = _anon(conn, keyring, name_detector=model)
+    out, reps = a.clean_text("eh zorblax said the bus to bedok is late", False)
+    assert out == "eh Person_001 said the bus to bedok is late"  # a common word and a town are refused
+    assert [(r.kind, r.source) for r in reps] == [("person", "name_model")]
+    assert conn.execute("SELECT source FROM pseudonyms").fetchall() == [("name_model",)]
+    # saved: matched by pass 1 next time, with the model off
+    out, reps = _anon(conn, keyring, name_detector=None).clean_text("ZORBLAX again", False)
+    assert out == "Person_001 again" and reps[0].source == "saved"
+
+
+def test_the_name_model_reads_every_string_of_a_payload_in_one_request(conn, keyring):
+    _person(conn, "Ah Boy", me=True)
+    model = _NameModel(["quintessa"])
+    a = _anon(conn, keyring, name_detector=model)
+    clean = a.pseudonymise({"a": "quintessa is late", "b": ["ask quintessa", "quintessa is late", ""],
+                            "fixed": "quintessa stays"}, purpose="mcp:test", sweep=False, keep=frozenset({"fixed"}))
+    assert model.calls == [["quintessa is late", "ask quintessa"]]
+    assert clean.payload == {"a": "Person_001 is late", "b": ["ask Person_001", "Person_001 is late", ""],
+                             "fixed": "quintessa stays"}
+    assert a._found == {}  # nothing kept from one payload to the next
+
+
+def test_without_the_name_model_nothing_leaves_but_local_uses_go_on(conn, keyring):
+    _person(conn, "Ah Boy", me=True)
+    model = _NameModel(["mirelda"], down=True)
+    a = _anon(conn, keyring, name_detector=model)
+    for purpose in ("mcp:check_next", "claude:session_summary"):
+        with pytest.raises(names.NameModelUnavailable, match="didn't answer"):
+            a.pseudonymise("ask mirelda", purpose=purpose, sweep=False)
+    assert a.pseudonymise("ask mirelda", purpose="preview", sweep=False).payload == "ask mirelda"
+    model.down = False  # each payload tries again
+    assert a.pseudonymise("ask mirelda", purpose="mcp:check_next", sweep=False).payload == "ask Person_001"
+    other = _anon(conn, keyring, name_detector=_NameModel([], down=True, error=ValueError("bad json")))
+    with pytest.raises(names.NameModelUnavailable, match="ValueError"):
+        other.pseudonymise("hi", purpose="mcp:x", sweep=False)
+
+
+def test_the_name_model_is_the_names_service_when_switched_on(conn, keyring):
+    a = an.Anonymiser(conn, _cfg(name_model={"enabled": True, "url": "http://names:9000"}), keyring=keyring)
+    assert isinstance(a.name_detector, names.RemoteDetector) and a.name_detector.url == "http://names:9000"
+    assert an.Anonymiser(conn, _cfg(), keyring=keyring).name_detector is None
+
+
+def test_the_name_model_answers_are_kept_for_a_while_in_long_runs(conn, keyring):
+    _person(conn, "Ah Boy", me=True)
+    model = _NameModel(["toviq"])
+    a = _anon(conn, keyring, name_detector=model)
+    for i in range(1005):
+        a._ask_name_model([f"text {i}"])
+    assert len(a._found) <= 1001
+    a.clean_text("toviq here", False)
+    a.clean_text("toviq here", False)
+    assert sum(1 for c in model.calls if c == ["toviq here"]) == 1
+
+
+def test_a_name_model_that_fails_while_a_payload_is_cleaned_still_stops_it(conn, keyring):
+    """The second check: if cleaning asks the model about a string the first request didn't cover, and that fails,
+    the payload doesn't go out (the review of #74)."""
+    _person(conn, "Ah Boy", me=True)
+    model = _NameModel(["ysolde"], down=True)
+    a = _anon(conn, keyring, name_detector=model)
+    ask = a._ask_name_model
+    asked = []
+
+    def first_request_skipped(texts):
+        asked.append(list(texts))
+        if len(asked) > 1:
+            ask(texts)
+
+    a._ask_name_model = first_request_skipped
+    with pytest.raises(names.NameModelUnavailable, match="didn't answer"):
+        a.pseudonymise({"x": "ask ysolde"}, purpose="mcp:check_next", sweep=False)
+    assert len(asked) == 2 and model.calls == [["ask ysolde"]]  # asked once more while cleaning, and failed
+    asked.clear()
+    assert a.pseudonymise({"x": "ask ysolde"}, purpose="preview", sweep=False).payload == {"x": "ask ysolde"}

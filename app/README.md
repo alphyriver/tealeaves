@@ -15,6 +15,7 @@ doc (snapshots in `../docs/`).
 | api | Settings, tracking, exclusions, approvals, outbound log, anonymiser preview | 127.0.0.1:8080 |
 | mcp | MCP server for Claude: list_people, person_profile, self_profile, get_metrics, open_loops | 127.0.0.1:8081 |
 | backup | An encrypted copy of the database every night into `backups/`, kept 7 nightly and 4 weekly ([backups](../docs/backups.md)) | none |
+| names | The name-detection model the anonymiser asks. Only with `--profile names`, once trained (below) | none |
 | ollama | Local models on a local GPU. Only with `--profile ollama`; skip if you run your own model server | internal |
 | litellm | One endpoint for local models and, only if you opt in, Claude | internal |
 | victoriametrics, grafana | Only with `--profile obs`; skip if you use your own | 8428, 3000 |
@@ -149,6 +150,46 @@ prints the share caught; the result also shows on the Pipeline dashboard. Write 
 in the same format (`tests/anonymiser_testset.jsonl`) with real-looking lines from your chats to
 get an honest number; keep that file on the server. The Preview page shows exactly what a line
 would look like after pseudonymising.
+
+## Train the name-detection model
+
+Most chats are typed in lower case, and the word lists and Presidio miss most names written that way. The
+name-detection model learns what a name looks like in your own chats: your contacts' names, nicknames and usernames
+in your messages are its examples, so nothing is labelled by hand. Everything runs on the server, and only counts
+are printed.
+
+1. Measure the baseline first, GLiNER, an off-the-shelf model (downloaded once into the models volume):
+   ```bash
+   docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model gliner
+   ```
+   It prints how many of your contacts' names it finds, treated as unknown names: on its own, with the other
+   passes, written in lower case, and how many ordinary English words it replaces in random messages.
+2. Train once:
+   ```bash
+   docker compose --profile train run --rm names-job
+   ```
+   It holds 20% of your contacts out, trains on messages that name the others (fine-tuning XLM-R base on the GPU),
+   prints how many names of the held-out people it finds, and writes the weights once to
+   `/models/names/v1` in the models volume. It runs in a container of its own with its own memory limit
+   (`NAMES_JOB_MEMORY`, 10 GB by default), not in the worker, and waits until no job is waiting for the GPU.
+   Running it again stops, as the weights are written once; `--replace` trains again and replaces them.
+3. Compare it with the baseline:
+   ```bash
+   docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model trained
+   ```
+4. Start the names service with the model you choose, and turn it on in `config/config.yaml`:
+   ```yaml
+   anonymiser:
+     name_model:
+       enabled: true
+       kind: trained        # or gliner
+   ```
+   ```bash
+   docker compose --profile names up -d names
+   docker compose restart worker api mcp
+   ```
+   The service runs on the CPU and reads the models volume read-only. While it is on and the service doesn't
+   answer, MCP answers and Claude's label tasks are refused rather than sent without it.
 
 ## Faster mood scoring
 

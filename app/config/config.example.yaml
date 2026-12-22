@@ -53,6 +53,16 @@ analysis:
 anonymiser:
   dates: relative                   # relative ("3 days ago") or exact
   llm_sweep: true
+  # The name-detection model (#67): finds names written in lower case, which the word lists miss. Train it once
+  # with the names-job container, measure it with anonymiser-eval, then start the names container
+  # (--profile names) and turn this on. While it is on and doesn't answer, nothing that would leave the server
+  # is sent.
+  # name_model:
+  #   enabled: true
+  #   kind: trained                 # trained (weights from `tealeaves names-train`) or gliner (off-the-shelf baseline)
+  #   path: /models/names/v1        # where names-train writes the weights, once
+  #   threshold: 0.5                # lower finds more names and replaces more ordinary words
+  #   device: cpu                   # cpu leaves the GPU to the local language model; cuda to use the GPU
 
 llm:
   base_url: http://litellm:4000/v1
