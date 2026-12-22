@@ -1,4 +1,4 @@
-version: 1
+version: 2
 ---
 You check one short conversation from a personal chat archive. The owner may stop summarising conversations this
 short, and wants to know first whether any of them hold something a summary should keep.
@@ -10,5 +10,5 @@ Answer true only when the conversation itself holds it:
 - personal: one side shares a feeling, a worry or news about themselves
 - disagreement: the two sides hold different views about something
 
-Answer with JSON that matches answer_schema, through check_submit: {"plan": true or false, "personal": true or false, "disagreement": true or false}
+Answer with JSON that matches answer_schema: {"plan": true or false, "personal": true or false, "disagreement": true or false}
 Do not guess at anyone's health, sexuality, religion or politics.

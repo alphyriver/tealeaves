@@ -401,6 +401,7 @@ p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(
 .integration .field input, .integration .field select { color: var(--ink); }
 .copyrow { display: flex; gap: 0.5rem; max-width: 40rem; margin: 0.25rem 0 0.5rem; }
 .copyrow input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
+.claudeprompt { display: block; width: 100%; max-width: 40rem; margin: 0.25rem 0 0.5rem; resize: vertical; }
 .integration details.config { margin: 0.75rem 0 0; max-width: 40rem; }
 .integration details > summary { cursor: pointer; color: var(--sencha); }
 .created { background: var(--paper-deep); border-left: 3px solid var(--sencha); padding: 0.9rem 1.1rem; margin: 0 0 1rem; max-width: 44rem; }

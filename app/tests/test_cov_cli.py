@@ -507,7 +507,11 @@ def _seed_sessions(conn, n_sessions=2, per_session=6):
 def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkeypatch, capsys):
     import tealeaves.llm
     from tealeaves import checks
+    from tealeaves import config as cfg
     sids = _seed_sessions(conn, n_sessions=3)
+    for job in cfg.CHECK_JOB_TYPES:  # Claude's ratings and picks switched on, so Claude takes the pairs (#41)
+        cfg.set_ui_setting(conn, f"analysis.routes.{job}", "mcp")
+    conn.commit()
     seen = []
 
     class TwoModels:

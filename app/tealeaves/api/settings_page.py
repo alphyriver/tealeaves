@@ -50,6 +50,10 @@ ROUTE_ROWS = [("session_summary", "Summaries"), ("person_labels", "How someone c
               ("open_loops", "Open loops"), ("topics", "Topics"), ("self_profile", "Your own profile"),
               ("ask", "Questions you ask")]
 
+WORK_ROWS = [("check_labels", "Conversation labels"), ("check_short", "Short conversations"),
+             ("check_pairs", "Model comparison pairs")]
+WORK_CHOICES = (("none", "Off"), ("mcp", "On"))
+
 SECTIONS = [
     Section("you", "You", "How tealeaves recognises you in your chats.", [
         Row("names", "Your names",
@@ -180,6 +184,13 @@ SECTIONS = [
             [Field(f"analysis.routes.{j}", "choice", words, choices=(("local", "Own model"), ("claude", "Claude")))
              for j, words in ROUTE_ROWS],
             less=True, keys="analysis.routes"),
+        Row("work", "Ratings and picks by Claude",
+            "Claude, connected to the tealeaves MCP server with a token given Ratings and picks, labels the checks "
+            "titled Claude's labels on the Checks page. It reads each conversation with stand-ins in place of every "
+            "name, and the first one of each kind waits for your approval on the Privacy page. Nothing goes until "
+            "you switch a kind on here and ask Claude to do the work.",
+            "Default: off for every kind",
+            [Field(f"analysis.routes.{j}", "choice", words, choices=WORK_CHOICES) for j, words in WORK_ROWS]),
         Row("budget", "Monthly Claude budget",
             "Requests that would go over it wait until the next month.",
             "Default: 2,000,000 tokens",
@@ -255,6 +266,8 @@ def words(f: Field, value: Any) -> str:
 def current(c: cfg.Config, f: Field) -> Any:
     if f.key == "analysis.claude.enabled":
         return cfg.claude_enabled(c)
+    if f.key.removeprefix("analysis.routes.") in cfg.CHECK_JOB_TYPES:
+        return "mcp" if c.get(f.key) == "mcp" else "none"  # unset, or anything else, is off
     v = c.get(f.key)
     if f.key == "anonymiser.dates":
         return "relative" if v == "relative" else "exact"

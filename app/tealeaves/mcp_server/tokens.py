@@ -6,9 +6,10 @@ enough (a slow password hash protects guessable secrets, which these are not). R
 keeps the old hash working for ROTATE_GRACE, so the app using it can be updated. Revoking stops it at once.
 
 Each token may call only the tools in its scope. Every token sees stand-ins (Person_017) and never names: there
-is no option to send real names to any outside app (#46, 2026-12-19). The check tools (#176) read conversation text
-with stand-ins and save Claude's labels, so they are in no preset but their own ("Label checks"), and the server
-token doesn't get them: you give them to a token on purpose.
+is no option to send real names to any outside app (#46, 2026-12-19). The work tools (#41) read conversation text
+with stand-ins and save Claude's ratings and picks, so they are in no preset but their own ("Ratings and picks"),
+and the server token doesn't get them: you give them to a token on purpose. Tokens given the check tools before
+they were renamed keep them (migration 022).
 
 The token in secrets/mcp_token (TEALEAVES_MCP_TOKEN) still works, as "the server token", until it is removed.
 """
@@ -36,16 +37,16 @@ READ_TOOLS = {
     "get_metrics": "Metrics over time",
     "open_loops": "Open loops",
 }
-CHECK_TOOLS = {
-    "check_list": "Checks Claude labels",
-    "check_next": "Checks to label (conversation text with stand-ins)",
-    "check_submit": "Save Claude's labels",
+WORK_TOOLS = {
+    "work_list": "Work waiting for Claude",
+    "work_next": "Work to do (conversation text with stand-ins)",
+    "work_submit": "Save Claude's ratings and picks",
 }
-TOOLS = {**READ_TOOLS, **CHECK_TOOLS}
+TOOLS = {**READ_TOOLS, **WORK_TOOLS}
 # Ready-made scopes offered when making a token. "custom" lets you tick tools one by one.
 PRESETS = {
     "all": ("All read tools", tuple(READ_TOOLS)),
-    "checks": ("Label checks", tuple(CHECK_TOOLS)),
+    "work": ("Ratings and picks", tuple(WORK_TOOLS)),
     "metrics": ("Metrics only", ("get_metrics",)),
 }
 EXPIRY_CHOICES = {"": "Never", "30": "After 30 days", "90": "After 90 days", "365": "After a year"}

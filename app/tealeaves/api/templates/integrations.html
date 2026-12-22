@@ -13,9 +13,10 @@ else that has left this server.</p>
 <a class="button-link" href="/integrations">Reload to check again</a></div>{% endif %}
 <p class="key">Through the MCP server on your network. Claude Code can list people, read profiles, open loops and
 metrics, always as stand-ins such as Person_001. Real names never leave this server, whatever the token.</p>
-<p class="key" id="label-checks">A token that can label checks also lets Claude read the conversations on the Checks page,
-with stand-ins in place of every name, and save its labels there. You approve the first conversation of each kind
-before it goes. No other preset includes these tools.</p>
+<p class="key" id="ratings-and-picks">A token given Ratings and picks also lets Claude read the conversations of the checks
+titled Claude's labels, with stand-ins in place of every name, and save its answers there. Each kind of work is
+switched on in <a href="/settings/privacy#work">Settings</a>, and you approve the first conversation of each kind before
+it goes. No other preset includes these tools.</p>
 
 <label class="field" for="mcp-address">Server address</label>
 <div class="copyrow"><input id="mcp-address" type="text" readonly value="{{ address }}"><button type="button" data-copy="mcp-address">Copy</button></div>
@@ -108,12 +109,4 @@ a new one.</p>
 <p class="key">No calls yet. Each call from a connected app is listed here with the token that made it.</p>
 {% endif %}
 </section>
-<script>
-document.addEventListener('click', e => {
-  const b = e.target.closest('[data-copy]'); if (!b) return;
-  const el = document.getElementById(b.dataset.copy);
-  navigator.clipboard.writeText(el.value ?? el.textContent).then(() => {
-    const was = b.textContent; b.textContent = 'Copied'; setTimeout(() => b.textContent = was, 1500); });
-});
-</script>
 {% endblock %}

@@ -17,8 +17,11 @@ conversations, so tealeaves can check its models against you. Nothing here leave
 
 {% if batch.claude and not batch.finished %}
 <p class="key" data-key="claude-state">{% if claude_state == 'held' %}The first conversation of this kind waits for your approval, and nothing goes to Claude until you give it. <a href="/privacy#waiting">Review the waiting request</a>
-{% elif claude_state == 'off' %}Claude's labelling of these is off in config.yaml, or the MCP server is, so the rest wait and nothing is sent.
-{% else %}Waiting for Claude. Ask Claude, connected to the tealeaves MCP server with a token that can label checks, to label the tealeaves checks. This page shows each answer as it comes in. <a href="/integrations#label-checks">Make a token that can label checks</a>{% endif %}</p>
+{% elif claude_state == 'off' %}This kind of work is switched off, or the MCP server is, so the rest wait and nothing is sent. <a href="/settings/privacy#work">Switch it on in Settings</a>
+{% else %}Waiting for Claude: {{ claude_waiting }} {{ 'task waits' if claude_waiting == 1 else 'tasks wait' }} in the checks titled Claude's labels. tealeaves never starts Claude itself: open Claude, connected to the tealeaves MCP server with a token given Ratings and picks, and paste this in. This page shows each answer as it comes in. <a href="/integrations#ratings-and-picks">Make a token for Ratings and picks</a>{% endif %}</p>
+{% if claude_state == 'waiting' %}<label for="claude-prompt" class="notelabel">What to ask Claude</label>
+<textarea id="claude-prompt" class="claudeprompt" readonly rows="4">{{ claude_prompt }}</textarea>
+<button type="button" data-copy="claude-prompt">Copy</button>{% endif %}
 
 {% elif item and batch.kind == 'pairs' %}
 <h2>Pair {{ item.position }}: {{ item.subject }}</h2>

@@ -1,4 +1,4 @@
-version: 1
+version: 2
 ---
 You label one conversation from a personal chat archive, so a summarising model can be checked against your labels.
 {owner} is the archive's owner; the other speaker is the other side. Lines look like "[time] Speaker: text". Media
@@ -9,7 +9,7 @@ Count what you see, the same way a careful person labelling by hand would:
 - Sharing something personal is a feeling, a worry or news about oneself. Logistics and small talk are not.
 - A disagreement is the two sides holding different views about something, even briefly and politely.
 
-Answer with JSON that matches answer_schema, through check_submit:
+Answer with JSON that matches answer_schema:
 {
   "follow_up_questions_me": number of {owner}'s follow-up questions,
   "follow_up_questions_them": number of the other side's follow-up questions,

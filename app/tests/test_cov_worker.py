@@ -85,7 +85,7 @@ def test_post_import_builds_sessions_and_queues_summaries_for_tracked_direct_cha
     res = worker.h_post_import(conn, _cfg(), None, {"chat_ids": [chat_id]})
     assert res == {"chats": 1, "sessions_created": 3, "sessions_changed": 0}
     assert conn.execute("SELECT count(*) FROM sessions WHERE chat_id = %s", (chat_id,)).fetchone()[0] == 3
-    assert _types(conn) == ["check_start", "classify", "embed_sessions", "rollups", "session_summary"]
+    assert _types(conn) == ["classify", "embed_sessions", "rollups", "session_summary"]
     assert conn.execute("SELECT scope->>'chat_id' FROM jobs WHERE type = 'session_summary'").fetchone()[0] == str(chat_id)
 
 
@@ -94,11 +94,11 @@ def test_post_import_leaves_untracked_people_and_embeddings_when_turned_off(conn
     from tealeaves import worker
     chat_id, _ = _seed(conn, sessions=1, tracked=False)
     worker.h_post_import(conn, _cfg(analysis__embeddings=False), None, {"chat_ids": [chat_id]})
-    assert _types(conn) == ["check_start", "classify", "rollups"]
+    assert _types(conn) == ["classify", "rollups"]
     conn.execute("DELETE FROM jobs")
     worker.h_post_import(conn, _cfg(analysis__tracked_only_llm=False, analysis__embeddings=False), None,
                          {"chat_ids": [chat_id]})
-    assert _types(conn) == ["check_start", "classify", "rollups", "session_summary"]
+    assert _types(conn) == ["classify", "rollups", "session_summary"]
 
 
 def test_busier_chats_are_summarised_first(conn):
