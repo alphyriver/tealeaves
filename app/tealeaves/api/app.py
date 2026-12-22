@@ -2057,7 +2057,7 @@ def delete_annotation_moved(aid: int):
 INTEGRATION_CALLS_SHOWN = 5
 CALLS_PAGE = 50
 MCP_PORT = 8081
-MCP_SILENT = timedelta(minutes=3)
+MCP_SILENT = timedelta(minutes=11)  # two missed beats (one every 5 minutes, #104) and a minute to spare
 
 
 def _since_words(then: datetime | None, now: datetime) -> str:
@@ -2142,7 +2142,7 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
         beat = datetime.fromisoformat(beat).astimezone(tz) if beat else None
     except (TypeError, ValueError):
         beat = None
-    # The MCP server notes it is up every 30 seconds; three minutes without a note means it isn't answering.
+    # The MCP server notes it is up every 5 minutes; 11 minutes without a note means it isn't answering.
     down = bool(c.get("mcp.enabled", True)) and (beat is None or now - beat > MCP_SILENT)
     address, guessed = _mcp_address(request, c)
     response = render(request, "integrations.html", tokens=rows, calls=calls, calls_total=total,
