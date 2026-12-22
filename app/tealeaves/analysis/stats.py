@@ -619,8 +619,15 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
 
 
 ROLLUP_SCOPES = ["person", "all", "self", "self_by_person"]
-_SAME_KEY = """m.scope = t.scope AND coalesce(m.person_id, 0) = coalesce(t.person_id, 0) AND m.chat_id IS NULL
-               AND m.period = t.period AND m.period_start = t.period_start AND m.metric = t.metric"""
+_KEY_WHERE = """scope = %s AND coalesce(person_id, 0) = coalesce(%s, 0) AND coalesce(chat_id, 0) = coalesce(%s, 0)
+                AND period = %s AND period_start = %s AND metric = %s"""
+
+
+def _same(a, b) -> bool:
+    """Equal figures, as Postgres compares them: NULL is NULL, and NaN is NaN."""
+    if a is None or b is None:
+        return a is b
+    return a == b or (isinstance(a, float) and isinstance(b, float) and math.isnan(a) and math.isnan(b))
 
 
 def kept_runs(conn, c) -> list[int]:
@@ -649,39 +656,51 @@ def write_rollups(conn, c, out_rows: list[tuple], run_id: int | None) -> dict:
     """Make metric_rollups hold out_rows, writing only what changed (#103): rows whose value is the same stay as
     they are, with the run that wrote them; changed values are updated, new rows added and rows no longer worked
     out removed. A changed or removed row is first copied to the history, with this run as replaced_by, when a
-    kept run needs it. Every row used to be deleted, inserted and copied on every run."""
-    conn.execute("DROP TABLE IF EXISTS rollups_new")
-    conn.execute("""CREATE TEMP TABLE rollups_new (scope text, person_id bigint, period text, period_start date,
-                                                   metric text, value double precision) ON COMMIT DROP""")
-    with conn.cursor() as cur, cur.copy("COPY rollups_new FROM STDIN") as copy:
-        for row in out_rows:
-            copy.write_row(row)
-    conn.execute("ANALYZE rollups_new")
-    changed = f"""FROM metric_rollups m LEFT JOIN rollups_new t ON {_SAME_KEY}
-                  WHERE m.scope = ANY(%(scopes)s) AND (t.metric IS NULL OR m.value IS DISTINCT FROM t.value)"""
+    kept run needs it. The comparison is made here, from one read of the current rows, so no temp table is
+    written to disk (#121)."""
+    new = {(scope, pid, None, per, start): {} for scope, pid, per, start, _m, _v in out_rows}
+    for scope, pid, per, start, metric, value in out_rows:
+        new[(scope, pid, None, per, start)][metric] = value
+    old = {}
+    for scope, pid, chat, per, start, metric, value, rid, created in conn.execute(
+            """SELECT scope, person_id, chat_id, period, period_start, metric, value, run_id, created_at
+               FROM metric_rollups WHERE scope = ANY(%s)""", (ROLLUP_SCOPES,)):
+        old[(scope, pid, chat, per, start, metric)] = (value, rid, created)
+    changed, removed = [], []
+    for key, (value, rid, created) in old.items():
+        metrics = new.get(key[:5])
+        if metrics is None or key[5] not in metrics:
+            removed.append(key)
+        elif not _same(metrics[key[5]], value):
+            changed.append(key)
+    added = [(scope, pid, per, start, metric, value) for (scope, pid, _c, per, start), metrics in new.items()
+             for metric, value in metrics.items() if (scope, pid, None, per, start, metric) not in old]
     archived = 0
     kept = kept_runs(conn, c) if run_id is not None else []
     if kept:  # a figure is needed while a kept run falls between the run that wrote it and this one
-        archived = conn.execute(
-            f"""INSERT INTO metric_rollups_history (run_id, person_id, chat_id, scope, period, period_start, metric,
-                                                    value, created_at, replaced_by)
-                SELECT m.run_id, m.person_id, m.chat_id, m.scope, m.period, m.period_start, m.metric, m.value,
-                       m.created_at, %(run)s
-                {changed} AND m.run_id IS NOT NULL AND m.run_id <= %(newest)s""",
-            {"scopes": ROLLUP_SCOPES, "run": run_id, "newest": max(kept)}).rowcount
-    removed = conn.execute(
-        f"""DELETE FROM metric_rollups m WHERE m.scope = ANY(%(scopes)s)
-            AND NOT EXISTS (SELECT 1 FROM rollups_new t WHERE {_SAME_KEY})""", {"scopes": ROLLUP_SCOPES}).rowcount
-    updated = conn.execute(
-        f"""UPDATE metric_rollups m SET value = t.value, run_id = %(run)s, created_at = now()
-            FROM rollups_new t WHERE {_SAME_KEY} AND m.value IS DISTINCT FROM t.value""", {"run": run_id}).rowcount
-    added = conn.execute(
-        f"""INSERT INTO metric_rollups (scope, person_id, period, period_start, metric, value, run_id)
-            SELECT t.scope, t.person_id, t.period, t.period_start, t.metric, t.value, %(run)s FROM rollups_new t
-            WHERE NOT EXISTS (SELECT 1 FROM metric_rollups m WHERE {_SAME_KEY})""", {"run": run_id}).rowcount
+        newest = max(kept)
+        keep = [(old[k][1], k[1], k[2], k[0], k[3], k[4], k[5], old[k][0], old[k][2], run_id)
+                for k in changed + removed if old[k][1] is not None and old[k][1] <= newest]
+        with conn.cursor() as cur, cur.copy(
+                """COPY metric_rollups_history (run_id, person_id, chat_id, scope, period, period_start, metric,
+                                                value, created_at, replaced_by) FROM STDIN""") as copy:
+            for row in keep:
+                copy.write_row(row)
+        archived = len(keep)
+    with conn.cursor() as cur:
+        if removed:
+            cur.executemany(f"DELETE FROM metric_rollups WHERE {_KEY_WHERE}", removed)
+        if changed:
+            cur.executemany(f"UPDATE metric_rollups SET value = %s, run_id = %s, created_at = now() WHERE {_KEY_WHERE}",
+                            [(new[k[:5]][k[5]], run_id) + k for k in changed])
+        if added:
+            with cur.copy("COPY metric_rollups (scope, person_id, period, period_start, metric, value, run_id) "
+                          "FROM STDIN") as copy:
+                for row in added:
+                    copy.write_row(row + (run_id,))
     pruned = prune_history(conn, c) if run_id is not None else 0
-    conn.execute("DROP TABLE rollups_new")
-    return {"added": added, "updated": updated, "removed": removed, "archived": archived, "pruned": pruned}
+    return {"added": len(added), "updated": len(changed), "removed": len(removed), "archived": archived,
+            "pruned": pruned}
 
 
 def _disclosure_rollups(conn, me_pid: int, tz: ZoneInfo) -> list[tuple]:

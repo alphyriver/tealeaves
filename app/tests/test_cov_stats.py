@@ -329,3 +329,28 @@ def test_your_style_with_a_contact_needs_five_of_your_messages(conn):
     assert r[("person", pid, "week", WEEK, "messages.sent")] == 2
     assert [k for k in r if k[0] == "self_by_person" and k[1] == pid and k[4] != "reply_latency_median"] == []
     assert r[("self_by_person", ids["ana"][1], "all", date(1970, 1, 1), "messages_sent")] == 5
+
+
+def test_figures_compare_as_postgres_compares_them():
+    """#121: the comparison is made in Python now, so NULL equals NULL and NaN equals NaN, as with IS DISTINCT FROM."""
+    from tealeaves.analysis.stats import _same
+    nan = float("nan")
+    assert _same(None, None) and _same(nan, nan) and _same(1.5, 1.5) and _same(2, 2.0)
+    assert not _same(None, 0.0) and not _same(0.0, None) and not _same(nan, 1.0) and not _same(1.0, 1.0000001)
+
+
+@needs_db
+def test_a_rebuild_writes_no_temp_table(conn):
+    """#121: comparing through a temp table wrote a file on every rebuild; the comparison needs none now."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    from tealeaves.analysis import stats
+    _seed(conn)
+    c = cfg.Config(cfg.DEFAULTS)
+    stats.rebuild_rollups(conn, c, db.me_person_id(conn))
+    conn.execute("INSERT INTO metric_rollups (scope, person_id, chat_id, period, period_start, metric, value) "
+                 "VALUES ('all', NULL, (SELECT min(id) FROM chats), 'all', '2020-01-01', 'stray', 1)")
+    res = stats.rebuild_rollups(conn, c, db.me_person_id(conn))
+    assert (res["added"], res["updated"], res["removed"]) == (0, 0, 1)   # a row the rebuild no longer makes goes
+    assert conn.execute("SELECT count(*) FROM pg_class WHERE relpersistence = 't' AND relname = 'rollups_new'"
+                        ).fetchone()[0] == 0
