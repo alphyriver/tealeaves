@@ -59,8 +59,10 @@ jobs:
       - name: Version is the same everywhere
         run: python3 tools/release.py check
 
-      - name: Install the package with its test extras
-        run: python -m pip install ".[test]"
+      - name: Install the package and its test extras, at the versions and hashes in the lock file
+        run: |
+          python -m pip install --require-hashes -r requirements/test.txt
+          python -m pip install --no-deps .
 
       - name: Run the unit tests, with coverage
         run: python -m pytest tests -ra --cov --cov-report=term --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
@@ -68,6 +70,10 @@ jobs:
       - name: Compose file is valid
         # Interpolation only; nothing is pulled or started.
         run: docker compose config --quiet
+
+      - name: Lock files match pyproject.toml
+        # Last, since it installs pip-tools into the same Python as the tests (#33).
+        run: bash tools/lock.sh --check
 
   postgres-upgrade:
     name: Postgres 16 to 19 upgrade
@@ -87,8 +93,10 @@ jobs:
         with:
           python-version: "3.12"
 
-      - name: Install the package
-        run: python -m pip install .
+      - name: Install the package, at the versions and hashes in the lock file
+        run: |
+          python -m pip install --require-hashes -r requirements/test.txt
+          python -m pip install --no-deps .
 
       - name: Upgrade synthetic data from Postgres 16 to 19, with the script and with the image, and check it
         run: bash tools/check_postgres_upgrade.sh
