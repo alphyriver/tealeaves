@@ -58,6 +58,17 @@ def test_entrypoint_upgrades_only_once_and_safely():
     assert "--copy --check" in sh and sh.count("--copy") == 2  # the old files are read, never linked or moved
     assert 'find "$NEW_DATA" -mindepth 1 -delete' in sh  # a failure leaves no half-made database behind
     assert sh.rstrip().endswith('exec docker-entrypoint.sh "$@"')
+    # a database that is set up already starts as postgres, with no chmod as root (#105)
+    assert 'exec gosu postgres docker-entrypoint.sh "$@"' in sh and '[ -s "$NEW_DATA/PG_VERSION" ]' in sh
+
+
+def test_the_image_keeps_writes_low():
+    """#105: WAL compression on, checkpoints every 15 minutes, and the CI check reads both back."""
+    dockerfile = (APP / "postgres" / "Dockerfile").read_text()
+    assert ('CMD ["postgres", "-c", "wal_compression=zstd", "-c", "checkpoint_timeout=15min", '
+            '"-c", "log_checkpoints=off"]') in dockerfile
+    sh = (APP / "tools" / "check_postgres_upgrade.sh").read_text()
+    assert '= "zstd 15min " ]' in sh and '"Operation not permitted"' in sh
 
 
 def test_entrypoint_needs_no_fowner():

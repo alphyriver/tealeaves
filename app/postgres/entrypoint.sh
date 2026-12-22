@@ -90,4 +90,11 @@ if [ "$(id -u)" = 0 ] && [ ! -s "$NEW_DATA/PG_VERSION" ] && [ -s "$OLD_DATA/PG_V
   fi
 fi
 
+# On a database that is set up already, start as postgres straight away. The stock entry point would first chmod
+# the data and socket folders as root, which fails without CAP_FOWNER (#16) and logs two errors on every start,
+# though both are already the postgres user's with the right modes (#105).
+if [ "$(id -u)" = 0 ] && [ -s "$NEW_DATA/PG_VERSION" ] && [ "$(stat -c %U "$NEW_DATA")" = postgres ] \
+   && [ "$(stat -c %U /run/postgresql)" = postgres ]; then
+  exec gosu postgres docker-entrypoint.sh "$@"
+fi
 exec docker-entrypoint.sh "$@"
