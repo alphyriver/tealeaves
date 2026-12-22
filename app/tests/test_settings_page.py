@@ -4,6 +4,7 @@ Needs DATABASE_URL (see conftest.py); skipped without it, except the helpers at 
 """
 import os
 import re
+from pathlib import Path
 
 import pytest
 
@@ -163,6 +164,19 @@ def test_server_settings_are_listed_with_their_keys(conn):
     assert "Model timeout" in page and "llm.timeout_seconds" in page
     assert ("How the model answers temperature 0.2, ratings 0; JSON schema off, prompt cache off, thinking as the "
             "model does llm.temperature") in page
+
+
+@needs_db
+def test_server_settings_keep_names_and_keys_whole(conn):
+    # #86: names broke mid-word ("embeddin g") and a key list split inside a key, leaving a comma on its own line.
+    html = _client().get("/settings/server").text
+    assert ('<td><span class="cfgkey"><code>mcp.enabled</code>,</span> <span class="cfgkey"><code>mcp.rate_limit_per_minute'
+            '</code>,</span> <span class="cfgkey"><code>mcp.public_url</code></span></td>') in html
+    assert "<code>analysis.models.claude, " not in html
+    css = (Path(__file__).resolve().parents[1] / "tealeaves" / "api" / "static" / "tealeaves.css").read_text()
+    assert ".server-table tbody th { font: 1rem var(--serif); width: 10rem; overflow-wrap: normal; }" in css
+    assert ".server-table .cfgkey { white-space: nowrap; }" in css
+    assert ".server-table td:last-child { width: 14.5rem; }" in css
 
 
 def test_model_answer_settings_in_words():

@@ -365,27 +365,27 @@ def _outside(c: cfg.Config) -> str:
             "check doesn't run and Claude's label tasks wait")
 
 
-def server_rows(c: cfg.Config) -> list[tuple[str, str, str]]:
-    """Settings the server reads when it starts: (what, now, config.yaml keys)."""
+def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
+    """Settings the server reads when it starts: (what, now, its config.yaml keys)."""
     ms = c.get("llm.model_server") or {}
     clf = c.get("analysis.classifier") or {}
     return [
-        ("Time zone for every figure", c.get("timezone") or "Asia/Singapore", "timezone"),
+        ("Time zone for every figure", c.get("timezone") or "Asia/Singapore", ("timezone",)),
         ("Summary model", f"{c.get('analysis.models.local')}, through the model gateway" + _outside(c),
-         "analysis.models.local"),
+         ("analysis.models.local",)),
         ("Claude and embedding models", f"{c.get('analysis.models.claude')}, {c.get('analysis.models.embed')}",
-         "analysis.models.claude, analysis.models.embed"),
-        ("Embeddings", "on" if c.get("analysis.embeddings", True) else "off", "analysis.embeddings"),
+         ("analysis.models.claude", "analysis.models.embed")),
+        ("Embeddings", "on" if c.get("analysis.embeddings", True) else "off", ("analysis.embeddings",)),
         ("Mood scoring model", f"{clf.get('sentiment_model') or clf.get('backend')}, device {clf.get('device')}",
-         "analysis.classifier"),
-        ("Model gateway", c.get("llm.base_url") or "", "llm.base_url"),
-        ("Model server", f"{ms.get('kind')}" + (f", {ms.get('url')}" if ms.get("url") else ""), "llm.model_server"),
+         ("analysis.classifier",)),
+        ("Model gateway", c.get("llm.base_url") or "", ("llm.base_url",)),
+        ("Model server", f"{ms.get('kind')}" + (f", {ms.get('url')}" if ms.get("url") else ""), ("llm.model_server",)),
         ("How the model answers", _sampling(c),
-         "llm.temperature, llm.rating_temperature, llm.json_schema, llm.cache_prompt, llm.thinking"),
+         ("llm.temperature", "llm.rating_temperature", "llm.json_schema", "llm.cache_prompt", "llm.thinking")),
         ("Server for connected apps",
          (f"On, {c.get('mcp.rate_limit_per_minute')} calls a minute for each token" if c.get("mcp.enabled", True)
           else "Off") + (f", at {c.get('mcp.public_url')}" if c.get("mcp.public_url") else ""),
-         "mcp.enabled, mcp.rate_limit_per_minute, mcp.public_url"),
+         ("mcp.enabled", "mcp.rate_limit_per_minute", "mcp.public_url")),
     ]
 
 
