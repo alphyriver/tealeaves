@@ -176,12 +176,15 @@ def test_rollups_history_keeps_pinned_runs_even_with_history_off(conn):
     stats.rebuild_rollups(conn, off, me, run_id=base)
     runs.finish(conn, base, "done")
     runs.set_pin(conn, base, True, "baseline")
-    rows = conn.execute("SELECT count(*) FROM metric_rollups WHERE run_id = %s", (base,)).fetchone()[0]
+    from test_cov_stats import _nudge
+    _nudge(conn)
     later = runs.start(conn, "rollups", off)
-    assert stats.rebuild_rollups(conn, off, me, run_id=later)["archived"] == rows
+    rows = stats.rebuild_rollups(conn, off, me, run_id=later)["updated"]
+    assert rows and stats.kept_runs(conn, off) == [base]
     runs.finish(conn, later, "done")
+    _nudge(conn)
     third = runs.start(conn, "rollups", off)
-    assert stats.rebuild_rollups(conn, off, me, run_id=third)["archived"] == 0  # the later run wasn't pinned
+    assert stats.rebuild_rollups(conn, off, me, run_id=third)["archived"] == 0  # what changed was later's, not pinned
     hist = lambda rid: conn.execute(  # noqa: E731
         "SELECT count(*) FROM metric_rollups_history WHERE run_id = %s", (rid,)).fetchone()[0]
     assert (hist(base), hist(later)) == (rows, 0)
@@ -200,14 +203,16 @@ def test_unpinning_keeps_history_inside_the_limit(conn):
     _seed(conn)
     me = db.me_person_id(conn)
     c = _cfg(analysis={"rollup_history_runs": 5})
+    from test_cov_stats import _nudge
     ids = []
     for _ in range(2):
         rid = runs.start(conn, "rollups", c)
         stats.rebuild_rollups(conn, c, me, run_id=rid)
         runs.finish(conn, rid, "done")
         ids.append(rid)
+        _nudge(conn)   # so the second run changes some of the first one's figures
     runs.set_pin(conn, ids[0], True)
-    assert runs.set_pin(conn, ids[0], False)  # reads the history limit from the stored settings: 20
+    assert runs.set_pin(conn, ids[0], False)  # reads the history limit from the stored settings: 10
     assert conn.execute("SELECT count(*) FROM metric_rollups_history WHERE run_id = %s", (ids[0],)).fetchone()[0] > 0
 
 

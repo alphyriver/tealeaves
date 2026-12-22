@@ -46,7 +46,7 @@ DEFAULTS: dict[str, Any] = {
         "max_session_messages": 200,
         "context_tokens": None,      # the model's context per request when the server doesn't report it; None = 16,384
         "values_dictionary": None,   # path to the Personal Values Dictionary (.dic) you downloaded (#94); None = no values
-        "rollup_history_runs": 20,   # rollups runs kept in metric_rollups_history (pinned runs always kept); 0 = off
+        "rollup_history_runs": 10,   # rollups runs whose figures metric_rollups_history keeps (only what changed, #103; pinned runs always kept); 0 = off
         "llm_hours": None,           # e.g. "01:00-07:00": model jobs wait outside these hours; None = any time
         "retrieval": False,  # #87: long jobs read the closest and a spread of conversations, not the newest
         "retrieval_sessions": 200,

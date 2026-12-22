@@ -83,6 +83,10 @@ def seed(today: date | None = None) -> dict:
             runs.finish(conn, run, "done", res)
             if note:
                 runs.set_pin(conn, run, True, note)
+                # A few messages change before the second count (edited, here), so it changes some figures and the
+                # pinned run keeps the versions it replaced (#103).
+                conn.execute("""UPDATE messages SET body = body || ' and a little more', word_count = word_count + 4
+                                WHERE id IN (SELECT id FROM messages WHERE body IS NOT NULL ORDER BY id LIMIT 40)""")
 
         def llm_run(kind, scope):
             job = conn.execute(

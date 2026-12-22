@@ -218,30 +218,53 @@ def test_self_disclosure_and_follow_ups_come_from_session_summaries(conn):
 
 @needs_db
 def test_each_rebuild_keeps_the_last_runs_rows_and_pinned_runs(conn):
+    """#103: a rebuild writes only the figures that changed, and the history keeps only the old versions of those,
+    yet every kept run's figures can still be put back together."""
     from tealeaves import config as cfg
-    from tealeaves import runs
+    from tealeaves import regression, runs
     _seed(conn)
     c = cfg.Config(cfg.DEFAULTS)
 
     def run():
         rid = runs.start(conn, "rollups", c)
-        res, r = _rollups(conn, rid)
+        res, r = _rollups(conn, rid)   # rollup_history_runs 1
         runs.finish(conn, rid, "done")
         conn.commit()
-        return rid, res, len(r)
+        return rid, res, r
 
-    r1, res1, n = run()
-    assert res1["archived"] == 0
-    r2, res2, _ = run()
-    assert res2["archived"] == n
-    hist = lambda: dict(conn.execute("SELECT run_id, count(*) FROM metric_rollups_history GROUP BY 1").fetchall())  # noqa: E731
-    assert hist() == {r1: n}
+    def full(rid):
+        return {(k[0], k[1], k[3], k[4], k[5]): v for k, v in regression._rollup_rows(conn, rid).items()}
+
+    r1, res1, rows1 = run()
+    assert (res1["added"], res1["archived"]) == (len(rows1), 0)
+    versions = dict(conn.execute("SELECT metric || period || period_start || coalesce(person_id, 0) || scope, "
+                                 "xmin::text FROM metric_rollups").fetchall())
+    r2, res2, rows2 = run()   # nothing changed: nothing written at all
+    assert (res2["added"], res2["updated"], res2["removed"], res2["archived"]) == (0, 0, 0, 0) and rows2 == rows1
+    assert dict(conn.execute("SELECT metric || period || period_start || coalesce(person_id, 0) || scope, "
+                             "xmin::text FROM metric_rollups").fetchall()) == versions
+    assert conn.execute("SELECT count(*) FROM metric_rollups_history").fetchone()[0] == 0
+    assert full(r1) == full(r2) == rows1
+
+    _nudge(conn)
+    r3, res3, rows3 = run()
+    changed = {k for k in rows3 if rows1.get(k) != rows3[k]}
+    assert changed and res3["updated"] == len(changed) and res3["added"] == res3["removed"] == 0
+    assert res3["archived"] == len(changed)   # only the old versions of what changed, not a copy of everything
+    assert full(r2) == rows1 and full(r3) == rows3
     conn.execute("UPDATE analysis_runs SET pinned = true WHERE id = %s", (r1,))
-    r3, _, _ = run()
-    assert hist() == {r1: n, r2: n}  # history keeps one run (r2) plus the pinned r1
-    r4, _, _ = run()
-    assert hist() == {r1: n, r3: n}
-    assert conn.execute("SELECT count(DISTINCT run_id) FROM metric_rollups").fetchone()[0] == 1
+    _nudge(conn, by=0.2)
+    r4, res4, rows4 = run()
+    assert full(r1) == rows1 and full(r3) == rows3 and full(r4) == rows4   # pinned r1 and the last run, r3
+    assert full(r2) == rows1   # r2 isn't kept, but it changed nothing r1 had
+    hist = conn.execute("SELECT count(*) FROM metric_rollups_history").fetchone()[0]
+    assert hist < 3 * len(changed) < len(rows1)
+
+
+def _nudge(conn, by=0.1):
+    """A changed mood score, as after a model switch: some of Ana's figures change, most stay the same."""
+    conn.execute("UPDATE message_scores SET sentiment = sentiment + %s WHERE message_id = (SELECT min(message_id) "
+                 "FROM message_scores)", (by,))
 
 
 @needs_db
