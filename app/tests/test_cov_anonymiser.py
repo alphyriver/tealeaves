@@ -538,7 +538,7 @@ def test_kept_fields_pass_through_unchanged_and_the_rest_is_cleaned(conn, keyrin
 # ---------- capitalised words that aren't known (#60) ----------
 
 def _caps(text):
-    return [text[s:e] for s, e, *_ in an._caps_spans(text)]
+    return [text[s:e] for s, e, *_ in an.caps_spans(text)]
 
 
 def test_a_capitalised_word_that_is_not_an_ordinary_word_is_taken_for_a_name():
