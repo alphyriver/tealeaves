@@ -49,6 +49,10 @@ checks() {  # $1: the container
     SELECT id FROM embeddings ORDER BY vector <=> (SELECT vector FROM embeddings LIMIT 1) LIMIT 1")" ] \
     || { echo "the vector index gave no answer"; exit 1; }
 }
+write_settings() {  # $1: a container of the tealeaves image (#105)
+  [ "$(docker exec "$1" psql -U tealeaves -d tealeaves -XAtc "SHOW wal_compression; SHOW checkpoint_timeout" \
+       | tr '\n' ' ')" = "zstd 15min " ] || { echo "the image's write settings aren't on"; exit 1; }
+}
 counts() { python3 - <<'EOF'
 from tealeaves import db
 with db.connect() as c:
@@ -115,7 +119,10 @@ echo "== A restart has nothing to upgrade"
 docker restart "$RUN-auto" >/dev/null
 wait_ready "$RUN-auto"
 [ "$(docker logs "$RUN-auto" 2>&1 | grep -c "Upgrade done")" = 1 ] || { echo "upgraded twice"; exit 1; }
+AUTO_LOG=$(docker logs "$RUN-auto" 2>&1)
+! grep -q "Operation not permitted" <<<"$AUTO_LOG" || { echo "a chmod failed on start"; exit 1; }
 checks "$RUN-auto"
+write_settings "$RUN-auto"
 docker rm -f "$RUN-auto" >/dev/null
 
 echo "== A new install: nothing in the Postgres 16 volume"

@@ -17,6 +17,8 @@ from __future__ import annotations
 
 import json
 import logging
+import math
+import os
 import re
 import threading
 from pathlib import Path
@@ -29,8 +31,10 @@ LABEL = "person"  # GLiNER's label for the names it is asked to find
 META_FILE = "tealeaves.json"  # written next to the trained weights: how they were trained, counts only
 WINDOW_CHARS = 600  # GLiNER reads at most 384 words, so a long text is read in overlapping windows
 OVERLAP_CHARS = 150
-MAX_TEXTS = 500  # per request to the service
+MAX_TEXTS = 500  # the most the service takes in one request
 MAX_CHARS = 2_000_000
+SEND_TEXTS = 64  # what the anonymiser sends in one request, so each answers well inside its timeout on a CPU (#101)
+SEND_CHARS = 200_000
 _CJK = re.compile(r"[\u3400-\u9fff]")
 LEAVES_SERVER = ("mcp:", "claude:")  # payload purposes that leave the server: refused while the model can't answer
 
@@ -116,6 +120,30 @@ def _device(torch, device: str):
     return device or "cpu"
 
 
+def cpu_limit(cgroup: Path = Path("/sys/fs/cgroup")) -> int:
+    """How many CPUs this process may use: the container's CPU quota when one is set (cgroup v2 cpu.max, or v1
+    cpu.cfs_quota_us), rounded up, otherwise the CPUs it may run on. torch counts the host's cores instead, which
+    in a container limited to 2 CPUs on a 10-core host starts 10 threads that spend their time throttled (#101)."""
+    n = len(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else (os.cpu_count() or 1)
+    for quota_file, period_file in (("cpu.max", None), ("cpu/cpu.cfs_quota_us", "cpu/cpu.cfs_period_us")):
+        try:
+            if period_file is None:
+                quota, period = (cgroup / quota_file).read_text().split()[:2]
+            else:
+                quota, period = (cgroup / quota_file).read_text().strip(), (cgroup / period_file).read_text().strip()
+            if quota not in ("max", "-1") and int(period) > 0:
+                return max(1, min(n, math.ceil(int(quota) / int(period))))
+        except (OSError, ValueError):
+            continue
+    return max(1, n)
+
+
+def _threads(torch, device: str) -> None:
+    """On the CPU, as many torch threads as the container may use."""
+    if device == "cpu":
+        torch.set_num_threads(cpu_limit())
+
+
 IDENTITY_KEYS = ("kind", "model", "threshold", "trained_at")  # what tells one serving model from another
 
 
@@ -153,9 +181,10 @@ class GlinerDetector:
         self.batch_size = batch_size
         self.model = GLiNER.from_pretrained(model)
         self.device = _device(torch, device)
+        _threads(torch, self.device)
         self.model.to(self.device)
         self.model.eval()
-        log.info("name model: GLiNER %s on %s", model, self.device)
+        log.info("name model: GLiNER %s on %s, %d threads", model, self.device, torch.get_num_threads())
 
     def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
         pieces = [(i, off, piece) for i, text in enumerate(texts) for off, piece in windows(text) if piece.strip()]
@@ -189,9 +218,10 @@ class TrainedDetector:
         self.model = AutoModelForTokenClassification.from_pretrained(path, local_files_only=True)
         self.outside = int(self.model.config.label2id.get("O", 0))
         self.device = _device(torch, device)
+        _threads(torch, self.device)
         self.model.to(self.device)
         self.model.eval()
-        log.info("name model: %s on %s", self.name, self.device)
+        log.info("name model: %s on %s, %d threads", self.name, self.device, torch.get_num_threads())
 
     def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
         found: list[list] = [[] for _ in texts]
@@ -211,12 +241,13 @@ class TrainedDetector:
 
 
 def _batches(texts: list[str]) -> list[list[str]]:
-    """texts in order, in requests of at most MAX_TEXTS texts and MAX_CHARS characters. A single text longer than
-    MAX_CHARS goes alone, and the service refuses it."""
+    """texts in order, in requests of at most SEND_TEXTS texts and SEND_CHARS characters, well inside what the
+    service takes (MAX_TEXTS, MAX_CHARS). A single text longer than SEND_CHARS goes alone, and the service refuses
+    it if it's longer than MAX_CHARS."""
     out: list[list[str]] = []
     chars = 0
     for t in texts:
-        if not out or len(out[-1]) >= MAX_TEXTS or (out[-1] and chars + len(t) > MAX_CHARS):
+        if not out or len(out[-1]) >= SEND_TEXTS or (out[-1] and chars + len(t) > SEND_CHARS):
             out.append([])
             chars = 0
         out[-1].append(t)

@@ -14,4 +14,7 @@ COPY entrypoint.sh /usr/local/bin/tealeaves-postgres-entrypoint.sh
 RUN apt-get update && apt-get install -y --no-install-recommends age && rm -rf /var/lib/apt/lists/*
 COPY backup.sh /usr/local/bin/tealeaves-backup.sh
 ENTRYPOINT ["tealeaves-postgres-entrypoint.sh"]
-CMD ["postgres"]
+# Fewer writes for one person's analysis database on an SSD (#105): full-page images were most of the WAL bytes,
+# so they're compressed, and a checkpoint every 15 minutes rather than 5 makes fewer of them (a crash takes a
+# little longer to recover). Checkpoints aren't logged each time; Postgres still warns when they come too often.
+CMD ["postgres", "-c", "wal_compression=zstd", "-c", "checkpoint_timeout=15min", "-c", "log_checkpoints=off"]

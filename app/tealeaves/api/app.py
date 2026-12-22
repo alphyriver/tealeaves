@@ -133,7 +133,7 @@ def _problems(conn, tz) -> list[dict]:
         except (KeyError, TypeError, ValueError):
             until = None
         if until and until > now:
-            out.append({"kind": "flood", "until": f"{until:%H:%M}",
+            out.append({"kind": "flood", "until": _since_day(until, now),  # after midnight, with its date
                         "minutes": max(1, round((until - now).total_seconds() / 60))})
     hold = _gpu_paused(conn, tz)
     if hold:
@@ -198,7 +198,7 @@ def _day_and_time(then: datetime, now: datetime) -> str:
 
 
 def _since_day(then: datetime, now: datetime) -> str:
-    """A time today as 20:31, an earlier one as 18 Dec, 20:31."""
+    """A time today as 20:31, one on another day, earlier or later, as 18 Dec, 20:31."""
     return f"{then:%H:%M}" if then.date() == now.date() else f"{then:%-d %b, %H:%M}"
 
 
