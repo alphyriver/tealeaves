@@ -18,7 +18,7 @@ from . import check_jobs, db, health, jobs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelServerDown
 from .metrics import push
-from .privacy import outbound
+from .privacy import gate, outbound
 
 log = logging.getLogger(__name__)
 
@@ -174,6 +174,7 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
             budget_checked = time.time()
             if (n := outbound.release_budget_waits(conn, c)):
                 log.info("the Claude budget has room again: %s waiting requests queued", n)
+            gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
             conn.commit()
         # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
         leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
