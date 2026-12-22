@@ -564,7 +564,7 @@ class TokenAuth:
             tokens.CURRENT.reset(mark)
 
 
-HEARTBEAT_SECONDS = 30
+HEARTBEAT_SECONDS = 300  # every 5 minutes: each beat is a database write, so not every 30 seconds (#104)
 
 
 def beat() -> None:
