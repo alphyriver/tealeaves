@@ -23,9 +23,11 @@ The service runs as the image's `postgres` user (uid 999), not root, and reads o
 On a computer other than the server, make a key pair and keep the private half off the server, for example in your password manager:
 
 ```bash
-age-keygen -o tealeaves-backup-key.txt      # the private key: keep it safe, never on the server
-age-keygen -y tealeaves-backup-key.txt      # prints the public key, age1...
+age-keygen -pq=false -o tealeaves-backup-key.txt   # the private key: keep it safe, never on the server
+age-keygen -y tealeaves-backup-key.txt             # prints the public key, age1...
 ```
+
+The backup service encrypts with the age that Debian 12 packages (1.1.1), which can't use the post-quantum keys that age 1.4 and later make by default (their public keys start `age1pq1`). `-pq=false` makes the kind it can use. age 1.3 also takes the flag; age 1.2 and older don't know it and make only that kind, so leave it out there. With a post-quantum key every backup fails, and the Status page and the service's log say why.
 
 On the server, put the public key where the service reads it, and start the service. `tools/make_secrets.sh` makes the empty key file and a `backups` folder that uid 999 can write; run it again on an install made before 0.8.0 (it keeps the files that are there):
 

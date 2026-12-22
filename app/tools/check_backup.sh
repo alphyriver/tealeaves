@@ -2,9 +2,9 @@
 # The backup and restore drill (#4, docs/backups.md) on synthetic data, for CI and for trying before relying on the
 # backups. Starts the tealeaves Postgres image with a synthetic export and embeddings, runs the backup service's
 # `once` with a key made here, decrypts the backup, restores it into a new database on the same server and checks
-# the row counts and the vector index; checks that old copies are pruned; then checks that a night without a key is
-# recorded as failed and writes no file. Needs docker and the app installed (pip install ".[test]"). Run from the app
-# folder. PG_IMAGE skips the build.
+# the row counts and the vector index; checks that old copies are pruned; then checks that a night without a key, or
+# with a post-quantum key, is recorded as failed and writes no file. Needs docker and the app installed
+# (pip install ".[test]"). Run from the app folder. PG_IMAGE skips the build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -108,6 +108,15 @@ FILES=$(in_backups "find /backups -type f | wc -l")
 [ "$(psql_db tealeaves "SELECT status FROM backups ORDER BY id DESC LIMIT 1")" = failed ]
 [ "$(in_backups "find /backups -type f | wc -l")" = "$FILES" ] || { echo "a file was written without a key"; exit 1; }
 
+echo "== A post-quantum key"
+echo 'age1pq1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq' > "$WORK/secrets/backup_age_recipient"
+! backup 2>/dev/null || { echo "a backup to a post-quantum key reported success"; exit 1; }
+[ "$(psql_db tealeaves "SELECT error FROM backups ORDER BY id DESC LIMIT 1")" \
+  = "the public key is a post-quantum one; make a new key with age-keygen -pq=false" ] \
+  || { echo "a post-quantum key wasn't named as the reason"; exit 1; }
+[ "$(in_backups "find /backups -type f | wc -l")" = "$FILES" ] || { echo "a file was written to a post-quantum key"; exit 1; }
+
 echo "Backup check passed: the backup is encrypted and only the postgres user's, kept daily and weekly, recorded with"
 echo "its size, restores to the same data with a working vector index, old copies are pruned to 7 daily and 4 weekly,"
-echo "a run stopped halfway leaves nothing behind, and a night without a key is recorded as failed with no file."
+echo "a run stopped halfway leaves nothing behind, and a night without a key, or with a post-quantum key, is recorded"
+echo "as failed with no file."
