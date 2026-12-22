@@ -202,8 +202,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                                          body, word_count, reply_to_message_id, forwarded, media_type, import_id)
                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                    ON CONFLICT (chat_id, platform_message_id) DO UPDATE SET
-                       body = EXCLUDED.body, edited_at = EXCLUDED.edited_at, word_count = EXCLUDED.word_count,
-                       needs_rescore = true
+                       body = EXCLUDED.body, edited_at = EXCLUDED.edited_at, word_count = EXCLUDED.word_count
                    WHERE EXCLUDED.edited_at IS NOT NULL
                      AND (messages.edited_at IS NULL OR EXCLUDED.edited_at > messages.edited_at)
                    RETURNING (xmax = 0) AS inserted""",

@@ -209,7 +209,7 @@ def _scores(conn):
 
 
 def _needs(conn):
-    return {r[0] for r in conn.execute("SELECT id FROM messages WHERE needs_rescore")}
+    return {r[0] for r in conn.execute("SELECT message_id FROM message_rescore")}
 
 
 @needs_db
@@ -232,7 +232,7 @@ def test_classify_pending_works_in_batches_and_rescores_in_place(conn):
     assert classifier.classify_pending(conn, c, limit=1) == 1
     assert set(_scores(conn)) == {ids["happy"]}
     assert classifier.classify_pending(conn, c, limit=1) == 1
-    conn.execute("UPDATE messages SET body = 'so sad and angry', needs_rescore = true WHERE id = %s", (ids["happy"],))
+    conn.execute("UPDATE messages SET body = 'so sad and angry' WHERE id = %s", (ids["happy"],))  # queued by edit
     assert classifier.classify_pending(conn, c) == 1
     assert _scores(conn)[ids["happy"]][1] == "negative"
     assert conn.execute("SELECT count(*) FROM message_scores").fetchone()[0] == 2  # updated, not added
@@ -323,3 +323,40 @@ def test_rescore_queues_every_message_with_text_and_a_scoring_job(conn, capsys):
     assert "2 messages queued for scoring again." in capsys.readouterr().out  # the two scored; two still wait
     assert _needs(conn) == {ids["happy"], ids["sad"], ids["hidden"], ids["big"]}
     assert conn.execute("SELECT type FROM jobs").fetchall() == [("classify",)]
+
+
+
+@needs_db
+def test_a_rescore_never_writes_to_messages_and_unchanged_scores_are_left_alone(conn):
+    """#106: one rescore used to rewrite every message twice, flag set and flag cleared. Now messages keeps its row
+    versions, and a score that comes out the same isn't written again."""
+    ids = _seed(conn)
+    c = _cfg(backend="lexicon")
+    classifier.classify_pending(conn, c)
+    conn.commit()
+    msgs = dict(conn.execute("SELECT id, xmin::text FROM messages").fetchall())
+    scores = dict(conn.execute("SELECT message_id, xmin::text FROM message_scores").fetchall())
+    conn.execute("""INSERT INTO message_rescore (message_id) SELECT id FROM messages
+                    WHERE body IS NOT NULL AND coalesce(media_type, '') <> 'service' ON CONFLICT DO NOTHING""")
+    conn.commit()
+    assert classifier.classify_pending(conn, c) == 2
+    conn.commit()
+    assert dict(conn.execute("SELECT id, xmin::text FROM messages").fetchall()) == msgs
+    assert dict(conn.execute("SELECT message_id, xmin::text FROM message_scores").fetchall()) == scores
+    assert _needs(conn) == {ids["hidden"], ids["big"]}   # excluded and skipped chats still wait
+
+
+@needs_db
+def test_new_and_edited_messages_wait_for_a_score_and_text_less_ones_never_do(conn):
+    ids = _seed(conn)
+    assert {ids["happy"], ids["sad"]} <= _needs(conn)
+    assert not ({ids[k] for k in ids if k not in ("happy", "sad", "hidden", "big")} & _needs(conn))
+    classifier.classify_pending(conn, _cfg(backend="lexicon"))
+    conn.execute("UPDATE messages SET word_count = 9 WHERE id = %s", (ids["happy"],))   # not an edit of the text
+    assert ids["happy"] not in _needs(conn)
+    conn.execute("UPDATE messages SET body = body WHERE id = %s", (ids["happy"],))      # the same text again
+    assert ids["happy"] not in _needs(conn)
+    conn.execute("UPDATE messages SET body = 'edited' WHERE id = %s", (ids["happy"],))
+    assert ids["happy"] in _needs(conn)
+    conn.execute("DELETE FROM messages WHERE id = %s", (ids["happy"],))
+    assert ids["happy"] not in _needs(conn)   # gone with its message
