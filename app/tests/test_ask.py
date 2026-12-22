@@ -351,6 +351,8 @@ def test_a_waiting_question_says_when_a_one_off_job_holds_the_gpu(conn, chat):
     conn.commit()
     page = c.get("/ask").text
     assert "Questions are paused for name model training." in page and "waiting questions go first" in page
+    assert "Waiting for name model training to end" in page and "Waiting for the model" not in page
+    assert "or once name model training ends while it holds the GPU." in page
     page = c.get(f"/ask/{qid}").text
     assert "Waiting for name model training to end" in page and "This question goes first once it ends." in page
     conn.execute("UPDATE jobs SET status = 'running' WHERE type = 'ask'")  # taken just before the hold
