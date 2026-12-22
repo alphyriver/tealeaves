@@ -135,14 +135,22 @@ def _problems(conn, tz) -> list[dict]:
         if until and until > now:
             out.append({"kind": "flood", "until": f"{until:%H:%M}",
                         "minutes": max(1, round((until - now).total_seconds() / 60))})
-    hold = jobs.gpu_hold(conn)
+    hold = _gpu_paused(conn, tz)
     if hold:
-        out.append({"kind": "gpu_hold", "by": hold["by"], "until": _since_day(hold["until"].astimezone(tz), now)})
+        out.append(hold)
     ms = health.state(conn)
     if ms["down_since"]:
         out.append({"kind": "model", "since": ms["down_since"].astimezone(tz),
                     "last_ok": _since_day(ms["last_ok"].astimezone(tz), now) if ms["last_ok"] else None})
     return out
+
+
+def _gpu_paused(conn, tz) -> dict | None:
+    """The notice for a one-off job holding the GPU queue (#78), or None while nothing holds it."""
+    hold = jobs.gpu_hold(conn)
+    if not hold:
+        return None
+    return {"kind": "gpu_hold", "by": hold["by"], "until": _since_day(hold["until"].astimezone(tz), datetime.now(tz))}
 
 
 BACKUP_STALE_DAYS = 2      # a backup older than this is a warning on Status (#4)
@@ -615,10 +623,12 @@ def ask_page(request: Request, error: str | None = None, deleted: str | None = N
         rows, total = ask_store.recent(conn), ask_store.count(conn)
         people = _ask_people(conn)
         reachable, summarised = _ask_coverage(conn)
+        # questions run on the GPU queue: while a one-off job holds it, say so where a question waits
+        hold = _gpu_paused(conn, tz) if any(r["state"] == "waiting" for r in rows) else None
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
     return render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
-                  summarised=summarised, error=error, deleted=deleted,
+                  summarised=summarised, error=error, deleted=deleted, hold=hold,
                   form={"q": q, "person": person, "date_from": date_from, "date_to": date_to})
 
 
@@ -659,6 +669,7 @@ def ask_question(request: Request, qid: int):
             return RedirectResponse("/ask?error=" + quote_plus("That question was deleted."), status_code=303)
         convs = ask_store.conversations(conn, q["read"])
         ahead = ask_store.jobs_ahead(conn, q["job_id"]) if q["state"] == "waiting" else 0
+        hold = _gpu_paused(conn, tz) if q["state"] == "waiting" else None
         hours = cfg.Config.load(conn).get("analysis.llm_hours")
     q["asked"] = q["asked"].astimezone(tz)
     if q["answered"]:
@@ -668,7 +679,7 @@ def ask_question(request: Request, qid: int):
     cited = [convs[s] for s in q["cited"] if s in convs]
     others = sorted((c for s, c in convs.items() if s not in q["cited"]), key=lambda c: c["started"])
     return render(request, "ask_question.html", q=q, cited=cited, others=others,
-                  missing=len(q["read"]) - len(convs), ahead=ahead, llm_hours=hours)
+                  missing=len(q["read"]) - len(convs), ahead=ahead, hold=hold, llm_hours=hours)
 
 
 @app.post("/ask/{qid}/delete")

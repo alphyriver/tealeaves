@@ -24,6 +24,7 @@ summaries, and names the conversations it used. Nothing is sent to Claude.</p>
 Questions go ahead of the model's background work, so an answer comes once the job it is doing now ends. A person narrows the search to your chat with them and the group chats you share; dates narrow it to conversations that started between them.</p>
 
 <h2 id="questions">Your questions</h2>
+{% if hold %}{{ notice("Questions are paused for " ~ hold.by ~ ".", "Jobs on the GPU, questions included, wait until it ends; waiting questions go first then. If it stops without saying so, they carry on at " ~ hold.until ~ " at the latest.", '', 'gpu-hold') }}{% endif %}
 {% if rows %}
 <ul class="lifelog asked">
 {% for r in rows %}<li>

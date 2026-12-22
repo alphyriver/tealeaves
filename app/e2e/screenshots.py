@@ -86,7 +86,7 @@ def _gpu_hold(on: bool) -> None:
     with db.tx() as conn:
         jobs.release_gpu(conn)
         if on:
-            jobs.hold_gpu(conn, "name model training", 3)
+            jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
@@ -106,6 +106,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask", "/ask", {}),
         ("ask-answered", "/ask/1", {}),
         ("ask-waiting", "/ask/2", {}),
+        ("ask-gpu-held", "/ask", {"gpu_hold": True}),
+        ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         ("mood", "/mood", {}),

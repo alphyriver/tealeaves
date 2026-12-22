@@ -171,9 +171,12 @@ are printed.
    It holds 20% of your contacts out, trains on messages that name the others (fine-tuning XLM-R base on the GPU),
    prints how many names of the held-out people it finds, and writes the weights once to
    `/models/names/v1` in the models volume. It runs in a container of its own with its own memory limit
-   (`NAMES_JOB_MEMORY`, 10 GB by default), not in the worker. It waits until no job is waiting for the GPU,
-   then holds the GPU queue until it ends, so the worker starts no GPU job meanwhile; Status says so while it
-   does. If the job stops without letting go, the hold runs out by itself three hours after its last epoch.
+   (`NAMES_JOB_MEMORY`, 10 GB by default), not in the worker. Once the data is built it waits until no job is
+   waiting for the GPU, then holds the GPU queue while it trains and measures, so the worker starts no GPU job
+   meanwhile (questions included); Status
+   and Ask say so while it does. If the job stops without letting go, the hold runs out by itself three hours
+   after its last epoch. One job holds the GPU at a time: another that needs it waits for the hold to end, or
+   stops with `--no-wait`.
    Running it again stops, as the weights are written once; `--replace` trains again and replaces them.
 3. Compare it with the baseline:
    ```bash

@@ -306,14 +306,14 @@ def cmd_names_train(a):
                               batch_size=a.batch_size, learning_rate=a.learning_rate, max_messages=a.max_messages)
     with db.connect() as conn:
         c = cfg.Config.load(conn)
-        hold = (names_train.holding_gpu(conn, "name model training", wait=not a.no_wait) if a.device != "cpu"
-                else contextlib.nullcontext(None))
-        with hold as keep:
-            try:
-                names_train.run(conn, c, st, a.out or c.get("anonymiser.name_model.path"), replace=a.replace,
-                                on_epoch=keep)
-            except ImportError:
-                sys.exit("names-train needs the GPU image (PyTorch and transformers)")
+        # the GPU queue is held once the data is built (run() enters it); --no-wait stops before building it
+        gpu = names_train.holding_gpu(conn, "name model training", wait=not a.no_wait) if a.device != "cpu" else None
+        if gpu is not None and a.no_wait:
+            names_train.gpu_ready(conn)
+        try:
+            names_train.run(conn, c, st, a.out or c.get("anonymiser.name_model.path"), replace=a.replace, gpu=gpu)
+        except ImportError:
+            sys.exit("names-train needs the GPU image (PyTorch and transformers)")
 
 
 def cmd_model_bakeoff(a):

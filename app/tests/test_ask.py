@@ -340,6 +340,25 @@ def test_a_waiting_question_says_where_it_is_in_line_and_keeps_itself_current(co
     assert "reading the closest conversation summaries now" in _client().get(f"/ask/{qid}").text
 
 
+def test_a_waiting_question_says_when_a_one_off_job_holds_the_gpu(conn, chat):
+    """#78: questions run on the GPU queue, so while training holds it Ask says that is why they wait."""
+    from tealeaves import ask, jobs
+    qid = ask.ask(conn, "about 1")
+    conn.commit()
+    c = _client()
+    assert "Questions are paused" not in c.get("/ask").text
+    jobs.hold_gpu(conn, "t", "name model training", 3)
+    conn.commit()
+    page = c.get("/ask").text
+    assert "Questions are paused for name model training." in page and "waiting questions go first" in page
+    page = c.get(f"/ask/{qid}").text
+    assert "Waiting for name model training to end" in page and "This question goes first once it ends." in page
+    conn.execute("UPDATE jobs SET status = 'running' WHERE type = 'ask'")  # taken just before the hold
+    conn.commit()
+    assert "Questions are paused" not in c.get("/ask").text  # nothing waits, so nothing to explain
+    assert "reading the closest conversation summaries now" in c.get(f"/ask/{qid}").text
+
+
 @pytest.mark.parametrize("start, end, words", [("2026-01-01", "", "from 1 Jan 2026 on"),
                                                ("", "2026-02-01", "up to 1 Feb 2026")])
 def test_one_date_alone_is_said_plainly(conn, start, end, words):

@@ -7,6 +7,7 @@ for the GPU queue, and writing the weights once. All names are invented.
 
 Needs DATABASE_URL (see conftest.py); skipped without it.
 """
+import contextlib
 import json
 import os
 import sys
@@ -17,6 +18,7 @@ import pytest
 
 from tealeaves import config as cfg
 from tealeaves import jobs
+from tealeaves import db
 from tealeaves.privacy import names, names_train
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -357,6 +359,49 @@ def test_holding_gpu_holds_the_queue_waits_for_a_started_job_and_lets_go_however
     assert jobs.gpu_hold(conn) is None
 
 
+def test_holding_gpu_waits_for_another_jobs_hold_and_keeps_its_own(conn, monkeypatch, caplog):
+    """#78: a second one-off job waits (or stops with --no-wait) while the first holds the GPU, and the first one
+    letting go doesn't end the second one's hold."""
+    monkeypatch.setattr(names_train, "gpu_free", lambda conn, wait, poll, sleep: None)
+    jobs.hold_gpu(conn, "first", "name model training", 1)
+    conn.commit()
+    with pytest.raises(SystemExit, match="name model training holds the GPU"):
+        with names_train.holding_gpu(conn, "name model check", wait=False):
+            pass
+    assert jobs.gpu_hold(conn)["id"] == "first"
+    slept = []
+
+    def sleep(seconds):  # the first job ends while the second waits
+        slept.append(seconds)
+        jobs.release_gpu(conn, "first")
+        conn.commit()
+
+    with names_train.holding_gpu(conn, "name model check", poll_seconds=5, sleep=sleep) as keep:
+        assert slept == [5]
+        mine = jobs.gpu_hold(conn)
+        assert mine["by"] == "name model check"
+        jobs.release_gpu(conn, "first")  # a late release by the first job
+        conn.commit()
+        assert jobs.gpu_hold(conn)["id"] == mine["id"]
+        assert keep()
+        jobs.release_gpu(conn)  # this hold lapsed and a third job took the GPU
+        jobs.hold_gpu(conn, "third", "name model check", 1)
+        conn.commit()
+        assert not keep() and "another job holds the GPU now" in caplog.text
+    assert jobs.gpu_hold(conn)["id"] == "third"  # not this job's to let go
+
+
+def test_holding_gpu_looks_again_when_another_job_takes_the_gpu_first(conn, monkeypatch):
+    def taken(conn, wait, poll, sleep):  # another job takes the hold between the check and this job's own
+        with db.tx() as c:
+            jobs.hold_gpu(c, "quick", "name model training", 1)
+
+    monkeypatch.setattr(names_train, "gpu_free", taken)
+    with pytest.raises(SystemExit, match="name model training holds the GPU"):
+        with names_train.holding_gpu(conn, "name model check", wait=False):
+            pass
+
+
 def test_train_calls_on_epoch_after_each_epoch(monkeypatch):
     _fake_training(monkeypatch)
     calls = []
@@ -420,8 +465,22 @@ def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeyp
     with pytest.raises(SystemExit, match="written once"):
         names_train.run(conn, c, st, str(out), printer=printed.append)
     assert trained == [trained[0]]
-    names_train.run(conn, c, st, str(out), replace=True, printer=printed.append)
-    assert len(trained) == 2 and (out / names.META_FILE).exists()
+    # the GPU is held only from training on: entered after the data is built, its keep() given to train()
+    steps = []
+
+    @contextlib.contextmanager
+    def gpu():
+        steps.append("hold")
+        yield "keep"
+        steps.append("release")
+
+    monkeypatch.setattr(names_train, "collect", lambda *a, real=names_train.collect: steps.append("collect")
+                        or real(*a))
+    monkeypatch.setattr(names_train, "train", lambda ex, st, on_epoch=None: steps.append(on_epoch) or
+                        (_Saved(["config.json", "model.safetensors"]), _Saved(["tokenizer.json"])))
+    monkeypatch.setattr(names, "TrainedDetector", lambda *a: steps.append("measure") or _Finder([held]))
+    names_train.run(conn, c, st, str(out), replace=True, printer=printed.append, gpu=gpu())
+    assert steps == ["collect", "hold", "keep", "measure", "release"] and (out / names.META_FILE).exists()
 
 
 def test_run_needs_names_and_messages_on_both_sides(conn, tmp_path):

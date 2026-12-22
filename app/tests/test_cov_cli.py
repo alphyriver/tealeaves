@@ -379,17 +379,19 @@ def test_names_train_waits_for_the_gpu_then_trains_into_the_configured_folder(co
     runs, waited, held = [], [], []
     monkeypatch.setattr(names_train, "gpu_free", lambda conn, wait, *rest: waited.append(wait))
 
-    def run(conn, c, st, out, replace, on_epoch):
-        held.append(jobs.gpu_hold(conn))
-        if on_epoch:
-            on_epoch()  # pushes the hold on
+    def run(conn, c, st, out, replace, gpu):
+        held.append(jobs.gpu_hold(conn))  # not held while the data is built
+        if gpu is not None:
+            with gpu as keep:
+                held.append(jobs.gpu_hold(conn))
+                keep()  # pushes the hold on
         runs.append((st, out, replace))
 
     monkeypatch.setattr(names_train, "run", run)
     _run("names-train", "--epochs", "2", "--seed", "3", "--test-share", "0.25", "--max-messages", "500")
     st, out, replace = runs[-1]
     assert waited == [True] and out == "/models/names/v1" and replace is False
-    assert held[-1]["by"] == "name model training"  # the GPU queue is held while it trains
+    assert held[-2] is None and held[-1]["by"] == "name model training"  # the GPU queue is held while it trains
     assert jobs.gpu_hold(conn) is None  # and let go after
     assert (st.epochs, st.seed, st.test_share, st.max_messages, st.base, st.device) == (2, 3, 0.25, 500,
                                                                                         "xlm-roberta-base", "auto")
@@ -397,9 +399,16 @@ def test_names_train_waits_for_the_gpu_then_trains_into_the_configured_folder(co
     assert waited == [True] and runs[-1][1:] == ("/models/names/v2", True)  # on the CPU it doesn't wait
     assert held[-1] is None  # or hold the GPU
     _run("names-train", "--no-wait")
-    assert waited == [True, False]
+    assert waited == [True, False, False]  # checked before the data is built, and again before the hold
+    jobs.hold_gpu(conn, "other", "name model check", 1)
+    conn.commit()
+    with pytest.raises(SystemExit, match="name model check holds the GPU"):
+        _run("names-train", "--no-wait")
+    assert runs[-1][1:] == ("/models/names/v1", False) and len(runs) == 3  # stopped before building anything
+    jobs.release_gpu(conn)
+    conn.commit()
 
-    def no_torch(conn, c, st, out, replace, on_epoch):
+    def no_torch(conn, c, st, out, replace, gpu):
         raise ImportError("torch")
 
     monkeypatch.setattr(names_train, "run", no_torch)

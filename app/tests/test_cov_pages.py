@@ -72,11 +72,11 @@ def test_status_says_when_a_one_off_job_holds_the_gpu(conn):
     """#78: while name model training holds the GPU queue, Status says what waits and until when at the latest."""
     from tealeaves import jobs
     assert "GPU jobs are paused" not in _flat(_client().get("/").text)
-    jobs.hold_gpu(conn, "name model training", 3)
+    jobs.hold_gpu(conn, "t", "name model training", 3)
     conn.commit()
     until = jobs.gpu_hold(conn)["until"].astimezone(SG)
     page = _flat(_client().get("/").text)
-    assert "GPU jobs are paused for name model training." in page
+    assert "GPU jobs are paused for name model training." in page and "Questions, mood scoring" in page
     assert f"they carry on at {until:%H:%M} at the latest." in page
 
 

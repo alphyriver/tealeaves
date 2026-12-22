@@ -14,7 +14,7 @@
 {% if q.state in ('waiting', 'answering') %}
 <section data-key="pending">
 <h2>Answer</h2>
-<p class="prose">{% if q.state == 'answering' %}Your model is reading the closest conversation summaries now.{% elif ahead %}Waiting for the model: {{ ahead }} job{{ 's' if ahead != 1 }} ahead of this question.{% else %}Next in line for the model.{% endif %}
+<p class="prose">{% if q.state == 'answering' %}Your model is reading the closest conversation summaries now.{% elif hold %}Waiting for {{ hold.by }} to end: jobs on the GPU, questions included, are paused until then, {{ hold.until }} at the latest. This question goes first once it ends.{% elif ahead %}Waiting for the model: {{ ahead }} job{{ 's' if ahead != 1 }} ahead of this question.{% else %}Next in line for the model.{% endif %}
 {%- if llm_hours %} Model jobs run only between {{ llm_hours }}.{% endif %}</p>
 </section>
 <p class="key live-note" data-key="live-note" data-live-every="5">This page shows the answer when it is ready.</p>

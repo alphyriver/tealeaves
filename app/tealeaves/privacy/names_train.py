@@ -26,6 +26,7 @@ import random
 import re
 import shutil
 import time
+import uuid
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
@@ -282,21 +283,52 @@ def gpu_free(conn, wait: bool = True, poll_seconds: int = 60, sleep=time.sleep) 
         sleep(poll_seconds)
 
 
+def _held_by(other: dict) -> str:
+    return (f"{other['by']} holds the GPU; run this again once it ends (Status shows it), or leave out --no-wait to "
+            f"wait for it")
+
+
+def gpu_ready(conn) -> None:
+    """Stop at once if another one-off job holds the GPU or jobs wait for it: --no-wait checks this before the
+    data is built, not after."""
+    other = jobs.gpu_hold(conn)
+    conn.rollback()
+    if other is not None:
+        raise SystemExit(_held_by(other))
+    gpu_free(conn, wait=False)
+
+
 HOLD_HOURS = 3  # how long a hold lasts unless pushed on: a job that dies lets the worker go on by then
 
 
 @contextlib.contextmanager
 def holding_gpu(conn, by: str, wait: bool = True, poll_seconds: int = 60, sleep=time.sleep):
-    """Hold the GPU queue for the block (#78): wait for it to be empty (gpu_free), hold it so the worker claims no
-    GPU job, wait for any job the worker claimed just before the hold to finish, and let go at the end, however the
-    block ends. Yields keep(), which pushes the hold on by HOLD_HOURS; a long job calls it now and then."""
-    gpu_free(conn, wait, poll_seconds, sleep)
+    """Hold the GPU queue for the block (#78): wait while another one-off job holds it and until the queue is empty
+    (gpu_free), hold it so the worker claims no GPU job, wait for any job the worker claimed just before the hold to
+    finish, and let go of this hold at the end, however the block ends. Yields keep(), which pushes the hold on by
+    HOLD_HOURS; a long job calls it now and then. With wait=False, stop instead of waiting."""
+    hold_id = uuid.uuid4().hex
 
-    def keep():
+    def keep() -> bool:
         with db.tx() as c:
-            jobs.hold_gpu(c, by, HOLD_HOURS)
+            kept = jobs.hold_gpu(c, hold_id, by, HOLD_HOURS)
+        if not kept:
+            log.warning("this job's GPU hold ran out and another job holds the GPU now")
+        return kept
 
-    keep()
+    while True:
+        other = jobs.gpu_hold(conn)
+        conn.rollback()
+        if other is None:
+            gpu_free(conn, wait, poll_seconds, sleep)
+            with db.tx() as c:
+                if jobs.hold_gpu(c, hold_id, by, HOLD_HOURS):
+                    break
+            continue  # another job took it in between: say so on the next look
+        if not wait:
+            raise SystemExit(_held_by(other))
+        log.info("%s holds the GPU; checking again in %ds", other["by"], poll_seconds)
+        sleep(poll_seconds)
     try:
         while (n := jobs.gpu_running(conn)):
             conn.rollback()
@@ -306,7 +338,7 @@ def holding_gpu(conn, by: str, wait: bool = True, poll_seconds: int = 60, sleep=
         yield keep
     finally:
         with db.tx() as c:
-            jobs.release_gpu(c)
+            jobs.release_gpu(c, hold_id)
 
 
 def recall_line(r: dict) -> str:
@@ -317,9 +349,11 @@ def recall_line(r: dict) -> str:
             f"{share('caught_capitalised', 'mentions_capitalised')}")
 
 
-def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, on_epoch=None) -> dict:
+def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, gpu=None) -> dict:
     """Build the data, train, write the weights once to out, measure them on the held-out people and keep the
-    counts with the weights (names.META_FILE). Returns what was kept."""
+    counts with the weights (names.META_FILE). Returns what was kept. gpu, when given, is a holding_gpu(...) context:
+    it is entered once the data is built, so the GPU queue is held only while training and measuring use the GPU,
+    and its keep() pushes the hold on after each epoch."""
     target = Path(out)
     if target.exists() and not replace:
         raise SystemExit(f"{target} already holds a name model. Weights are written once; pass --replace to train "
@@ -335,14 +369,15 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, o
             f"({counts['names_held_out']} names) held out to test on")
     printer(f"{counts['train_messages']:,} messages with names to train on and {counts['train_without_names']:,} "
             f"without; {counts['test_messages']:,} and {counts['test_without_names']:,} to test on")
-    model, tokenizer = train(train_ex, st, on_epoch)
     partial = target.with_name(target.name + ".partial")  # beside it, so the move at the end is a rename
-    shutil.rmtree(partial, ignore_errors=True)
-    model.save_pretrained(partial)
-    tokenizer.save_pretrained(partial)
-    detector = names.TrainedDetector(str(partial), float(c.get("anonymiser.name_model.threshold") or 0.5),
-                                     st.device)
-    result = evaluate(detector, test_ex)
+    with gpu if gpu is not None else contextlib.nullcontext() as keep:
+        model, tokenizer = train(train_ex, st, keep)
+        shutil.rmtree(partial, ignore_errors=True)
+        model.save_pretrained(partial)
+        tokenizer.save_pretrained(partial)
+        detector = names.TrainedDetector(str(partial), float(c.get("anonymiser.name_model.threshold") or 0.5),
+                                         st.device)
+        result = evaluate(detector, test_ex)
     meta = {"name": target.name, "version": VERSION, "base": st.base, "labels": list(LABELS),
             "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "commit": os.environ.get("TEALEAVES_COMMIT", "unknown"), "settings": asdict(st), **counts,
