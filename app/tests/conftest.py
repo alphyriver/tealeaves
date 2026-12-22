@@ -18,3 +18,20 @@ def conn():
         c.commit()
         yield c
         c.rollback()
+
+
+@pytest.fixture()
+def gate_open(monkeypatch):
+    """The privacy gate before free text leaves (#3) open, as on a server where every check passes: for tests of
+    what happens once tasks may go out."""
+    from tealeaves.privacy import gate
+    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True, "checks": []})
+
+
+@pytest.fixture(autouse=True)
+def _fresh_reader_place():
+    """Where local-reader runs is remembered for a minute in a process (#3); no test inherits another's answer."""
+    from tealeaves.privacy import gate
+    gate._forget_place()
+    yield
+    gate._forget_place()

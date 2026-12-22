@@ -55,6 +55,13 @@ fingerprint of each send are kept, never the text.</p>
 {{ notice("Nothing has left this server.", "When something is sent to the Claude API or to an app you connected, each send is listed here.", 'calm') }}
 {% endif %}
 
+<h2 id="checks">Checks before free text goes out</h2>
+<p class="key">Conversations and summaries are where a missed name would leak, so Claude's label tasks go out only while every check below passes.{% if gate_open %} They all pass.{% else %} Until then, those tasks wait and nothing of them is sent.{% endif %}</p>
+<table class="register privacy-table">
+<tr><th>Check</th><th>State</th></tr>
+{% for g in gate_rows %}<tr><td class="name">{{ g.what }}</td><td><span class="{{ 'ok' if g.ok else 'bad' }}">{{ 'Passes' if g.ok else 'Not yet' }}.</span> {{ g.detail }}</td></tr>{% endfor %}
+</table>
+
 <h2 id="sees">What an outside model sees</h2>
 {% if sample %}
 <p class="key">{% if text %}Your text{% else %}A message from your own chats{% endif %}, before and after names, numbers and places are replaced. The same person always gets the same stand-in. Nothing on this page is sent anywhere.</p>

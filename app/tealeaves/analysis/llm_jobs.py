@@ -121,8 +121,11 @@ class Ctx:
 
     @property
     def stand_ins(self) -> bool:
-        """Your own model reads stand-ins too (analysis.own_model_reads)."""
-        return self.c.get("analysis.own_model_reads") == "stand_ins"
+        """Your own model reads stand-ins too (analysis.own_model_reads), and always when the model gateway sends it
+        to an outside address (#3)."""
+        from ..privacy import gate
+
+        return self.c.get("analysis.own_model_reads") == "stand_ins" or gate.reader_outside(self.c)
 
     def model_for(self, route: str) -> str:
         """The model a finding records. Local runs on stand-ins are marked, so switching reruns every summary."""

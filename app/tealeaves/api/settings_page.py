@@ -356,13 +356,23 @@ def _sampling(c: cfg.Config) -> str:
             f", thinking {'off' if thinking else 'as the model does'}")
 
 
+def _outside(c: cfg.Config) -> str:
+    """Why your own model is treated as outside, when the model gateway sends it to an outside address (#3)."""
+    from ..privacy import gate
+    if not gate.reader_outside(c):
+        return ""
+    return ("; the gateway sends it to an address outside your network, so it reads stand-ins only, the extra "
+            "check doesn't run and Claude's label tasks wait")
+
+
 def server_rows(c: cfg.Config) -> list[tuple[str, str, str]]:
     """Settings the server reads when it starts: (what, now, config.yaml keys)."""
     ms = c.get("llm.model_server") or {}
     clf = c.get("analysis.classifier") or {}
     return [
         ("Time zone for every figure", c.get("timezone") or "Asia/Singapore", "timezone"),
-        ("Summary model", f"{c.get('analysis.models.local')}, through the model gateway", "analysis.models.local"),
+        ("Summary model", f"{c.get('analysis.models.local')}, through the model gateway" + _outside(c),
+         "analysis.models.local"),
         ("Claude and embedding models", f"{c.get('analysis.models.claude')}, {c.get('analysis.models.embed')}",
          "analysis.models.claude, analysis.models.embed"),
         ("Embeddings", "on" if c.get("analysis.embeddings", True) else "off", "analysis.embeddings"),

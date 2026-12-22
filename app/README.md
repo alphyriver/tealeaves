@@ -146,7 +146,8 @@ not covered by the recorded git commit.
 docker compose exec worker python -m tealeaves anonymiser-eval
 ```
 It runs the built-in test set (20 lines, 26 identifying strings) with the local LLM sweep on and
-prints the share caught; the result also shows on the Pipeline dashboard. Write your own test file
+prints the share caught; the result also shows on the Pipeline dashboard. A string counts as caught
+only if neither it nor any word of it of three or more characters is left, in any case. Write your own test file
 in the same format (`tests/anonymiser_testset.jsonl`) with real-looking lines from your chats to
 get an honest number; keep that file on the server. The Preview page shows exactly what a line
 would look like after pseudonymising.
@@ -195,6 +196,12 @@ are printed.
    ```
    The service runs on the CPU and reads the models volume read-only. While it is on and the service doesn't
    answer, MCP answers and Claude's label tasks are refused rather than sent without it.
+5. Measure again with everything on (`anonymiser-eval --archive`, with the extra check and the service). Claude's
+   label tasks go out only once that measurement catches `anonymiser.gate.min_recall` of the names (95% by
+   default; set it from the baseline in step 1), the name model and the extra check answer, and your own model is
+   on this network. For a trained model only the people it held out of training count. Measure again after you
+   retrain, switch models or change the threshold: a measurement of another model doesn't count. The Privacy page
+   lists each check.
 
 ## Faster mood scoring
 

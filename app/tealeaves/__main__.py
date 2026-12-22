@@ -75,13 +75,22 @@ def cmd_telegram_login(a):
     asyncio.run(telegram_api.interactive_login(Path(a.out) if a.out else None))
 
 
+def _left(s: str, out: str) -> bool:
+    """Whether s, or any word of it of three or more characters, is still in out as a whole word, in any case: a
+    name only re-cased ("Zed" to "zed") or half replaced isn't caught (#3)."""
+    import re
+
+    parts = [s] + [p for p in s.split() if len(p) >= 3]
+    return any(re.search(r"(?<!\w)" + re.escape(p) + r"(?!\w)", out, re.IGNORECASE) for p in parts)
+
+
 def _recall(anon, rows) -> tuple[float, list[dict]]:
     total, caught, misses = 0, 0, []
     for r in rows:
         out = anon.pseudonymise(r["text"], purpose="eval", sweep=None).payload
         for s in r["must_remove"]:
             total += 1
-            if s in out:
+            if _left(s, out):
                 misses.append({"text": r["text"], "left": s, "output": out})
             else:
                 caught += 1
@@ -184,19 +193,24 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
 
 
 def _name_detector(conn, c, kind: str | None, wait: bool):
-    """(detector, split) for anonymiser-eval --archive: the names service, or a model loaded here (on the GPU only
-    once its queue is empty), and which people count as held out (a trained model's own split, else the default)."""
+    """(detector, split, model) for anonymiser-eval --archive: the names service, or a model loaded here (on the GPU
+    only once its queue is empty), which people count as held out (a trained model's own split, also behind the
+    service, else the default), and what the model is (names.identity; for the service, what it says it serves)."""
     from .privacy import names, names_train
 
     if kind is None:
         kind = "service" if c.get("anonymiser.name_model.enabled") else "none"
     if kind == "none":
-        return None, None
+        return None, None, None
     st = names_train.Settings()
     if kind == "service":
         detector = names.for_anonymiser(c) or names.RemoteDetector(
             c.get("anonymiser.name_model.url") or "http://names:8082",
             float(c.get("anonymiser.name_model.timeout_seconds") or 60))
+        h = detector.health()
+        if not h.get("ok"):
+            sys.exit(f"anonymiser-eval: the names service at {detector.url} isn't answering")
+        model = {k: v for k, v in h.items() if k != "ok"}
     else:
         if str(c.get("anonymiser.name_model.device") or "cpu") != "cpu":
             names_train.gpu_free(conn, wait=wait)
@@ -206,11 +220,11 @@ def _name_detector(conn, c, kind: str | None, wait: bool):
             sys.exit("anonymiser-eval: a name model loaded here needs the GPU image (PyTorch, transformers, GLiNER)")
         except FileNotFoundError as e:
             sys.exit(f"anonymiser-eval: {e}")
-        if kind == "trained":
-            saved = (getattr(detector, "meta", None) or {}).get("settings") or {}
-            st = names_train.Settings(seed=int(saved.get("seed", st.seed)),
-                                      test_share=float(saved.get("test_share", st.test_share)))
-    return detector, (lambda pid: names_train.held_out(pid, st.seed, st.test_share))
+        model = names.identity(detector)
+    if model.get("kind") == "trained":
+        st = names_train.Settings(seed=int(model.get("seed") or st.seed),
+                                  test_share=float(model.get("test_share") or st.test_share))
+    return detector, (lambda pid: names_train.held_out(pid, st.seed, st.test_share)), model
 
 
 def cmd_anonymiser_eval(a):
@@ -225,13 +239,12 @@ def cmd_anonymiser_eval(a):
             c = cfg.Config.load(conn)
             if a.no_sweep:
                 c.data.setdefault("anonymiser", {})["llm_sweep"] = False
-            detector, split = _name_detector(conn, c, a.name_model, not a.no_wait)
+            detector, split, model = _name_detector(conn, c, a.name_model, not a.no_wait)
             r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector, split=split)
             conn.rollback()  # nothing found here is kept
             with db.tx() as c2:
                 cfg.set_state(c2, "anonymiser_archive_recall",
-                              {**r, "at": time.time(), "sweep": not a.no_sweep,
-                               "name_model": f"{detector.kind} {detector.name}" if detector else None})
+                              {**r, "at": time.time(), "sweep": not a.no_sweep, "model": model})
         if not r["mentions"]:
             print(f"no message mentions any of {r['names']} contacts' first names or nicknames")
             sys.exit(0)
