@@ -56,7 +56,9 @@ should list the card.
    ```
    With your own model server instead, start without `--profile ollama` and skip the pulls (next section).
 5. Your own VictoriaMetrics: the dashboards go back years, so it needs a long retention, for
-   example `-retentionPeriod=100y`. Metrics older than the retention are dropped on import.
+   example `-retentionPeriod=100y`. Metrics older than the retention are dropped on import. The worker sends the
+   rollups again only when they change, so after pointing tealeaves at a new or emptied VictoriaMetrics, run
+   `docker compose exec worker python -m tealeaves push-metrics` once to send them all.
 6. Your own Grafana:
    - Install the Business Charts plugin: `grafana cli plugins install volkovlabs-echarts-panel`
      (or `GF_INSTALL_PLUGINS=volkovlabs-echarts-panel` on the container). It draws the radar and
