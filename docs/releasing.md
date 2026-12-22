@@ -63,6 +63,14 @@ docker compose --profile ollama up -d --no-build
 
 `.env` is ignored by git, so the setting stays when you update. To move to a newer release, check out its tag, change `TEALEAVES_TAG`, pull, and `up -d --no-build` again. Leave both variables out to build the images on the server as before (`TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build`).
 
+To check that an image was built by this repository's workflow from the tagged commit, before you run it, use the GitHub CLI on any computer:
+
+```bash
+gh attestation verify oci://ghcr.io/alphyriver/tealeaves/app:X.Y.Z -R alphyriver/tealeaves
+```
+
+The same works for `app-gpu` and `app-postgres`, and for a pre-release tag. GitHub's docs suggest running `docker login ghcr.io` first if it can't read the image. It checks the build provenance attestation that the release workflow signed with GitHub's Sigstore certificate and pushed beside the image, and prints the workflow and commit it names. Images built after 0.8.0-rc.1 have one; 0.8.0-rc.1 and earlier carry only BuildKit's own provenance and SBOM.
+
 ## Trying a release on the server first
 
 Some changes ship switched off until they've been checked on the server, and the commands for those checks only exist in the new version. To get them there before the release is published, build pre-release images by hand:
@@ -95,6 +103,6 @@ Dependabot opens a weekly pull request when any of the pinned GitHub Actions has
 - **The version bump is a reviewed pull request** written by release-please, not a tag pushed from a laptop, so every release goes through CI and leaves a record of what was released and why. The release notes come from the commit messages, so they are only as good as the pull request titles.
 - **Actions are pinned to full commit SHAs**, with the version in a comment for Dependabot, and every job starts with no permissions and asks only for what it needs. Checkouts don't keep the token.
 - **Release builds use no cache**, so a release is built from fresh base images and packages rather than from layers a pull request could have written.
-- **No signed attestations from GitHub.** `actions/attest-build-provenance` needs GitHub Enterprise Cloud for private repositories; the images carry BuildKit's own SBOM and provenance instead.
+- **Signed build provenance from GitHub as well as BuildKit's.** Each image carries BuildKit's SBOM and provenance, which say what went in, and `actions/attest` adds a SLSA build provenance attestation signed by GitHub, which anyone can check came from this repository's workflow. Attestations are free on a public repository.
 - **Python packages aren't locked.** The Dockerfile installs the newest versions that match `pyproject.toml`, so two builds of the same commit can differ. A dependency that publishes a new version in between also gives its layer new bytes, so that release downloads it again. Each image's SBOM lists what it got. A lock file would make builds repeatable and is worth adding before results are compared across releases.
 - **amd64 only**, for the home server.

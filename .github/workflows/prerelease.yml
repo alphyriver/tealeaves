@@ -34,7 +34,9 @@ jobs:
     timeout-minutes: 90
     permissions:
       contents: write   # create the pre-release and its tag
-      packages: write   # push to ghcr.io/<owner>/<repo>/app, app-gpu and app-postgres
+      packages: write   # push to ghcr.io/<owner>/<repo>/app, app-gpu and app-postgres, and their attestations
+      id-token: write   # sign each image's build provenance with a short-lived Sigstore certificate
+      attestations: write
     env:
       TAG: ${{ inputs.tag }}
     steps:
@@ -108,6 +110,13 @@ jobs:
           provenance: mode=max
           sbom: true
 
+      - name: Attest the base image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.base }}
+          subject-digest: ${{ steps.base.outputs.digest }}
+          push-to-registry: true
+
       - name: Build and push the GPU image
         id: gpu
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -127,6 +136,13 @@ jobs:
           provenance: mode=max
           sbom: true
 
+      - name: Attest the GPU image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.gpu }}
+          subject-digest: ${{ steps.gpu.outputs.digest }}
+          push-to-registry: true
+
       - name: Build and push the Postgres image
         id: postgres
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
@@ -142,6 +158,13 @@ jobs:
             org.opencontainers.image.revision=${{ steps.commit.outputs.sha }}
           provenance: mode=max
           sbom: true
+
+      - name: Attest the Postgres image
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-name: ${{ steps.names.outputs.postgres }}
+          subject-digest: ${{ steps.postgres.outputs.digest }}
+          push-to-registry: true
 
       - name: Summary
         env:
@@ -187,8 +210,10 @@ jobs:
           | \`${BASE}-gpu:${TAG}\` | \`${GPU_DIGEST}\` |
           | \`${BASE}-postgres:${TAG}\` | \`${POSTGRES_DIGEST}\` |
 
-          All are linux/amd64, also tagged \`sha-${SHA}\`, with provenance and an SBOM. The \`latest\` and X.Y
-          image tags still point at ${previous}.
+          All are linux/amd64, also tagged \`sha-${SHA}\`, with provenance and an SBOM. Each also has a build
+          provenance attestation signed by GitHub; check one with
+          \`gh attestation verify oci://${BASE}:${TAG} -R ${GH_REPO}\`. The \`latest\` and X.Y image tags still
+          point at ${previous}.
           NOTES
           gh release create "v${TAG}" --target "$SHA" --title "v${TAG}" --notes-file notes.md \
             --prerelease --latest=false
