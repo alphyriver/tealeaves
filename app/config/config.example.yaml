@@ -21,7 +21,7 @@ filters:
   history_from: null            # e.g. 2020-01-01 to analyse a slice; null = whole history
 
 analysis:
-  rollup_history_runs: 20       # earlier metric rollups kept for comparison; pinned runs are always kept; 0 = off
+  rollup_history_runs: 10       # earlier metric rollups kept for comparison (only what changed); pinned runs are always kept; 0 = off
   context_tokens: null          # tokens per model request when the model server doesn't report it (llama-server does); null = 16384
   # values_dictionary: /config/pvd.dic  # the Personal Values Dictionary (Ponizovskiy et al. 2020) as a LIWC .dic file you
   #                                     # downloaded from the authors' study materials; unset = values aren't scored (#94)

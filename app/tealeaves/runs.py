@@ -2,9 +2,9 @@
 
 Every rollups rebuild and every LLM job gets a row in analysis_runs with the code version, a hash and
 copy of the settings that shape the analysis, the models and the prompt or metric-definition versions.
-metric_rollups and findings rows carry the run_id that wrote them. Before a rebuild replaces the rollups,
-the old rows are copied to metric_rollups_history, which keeps the last analysis.rollup_history_runs runs
-plus any run you pin.
+metric_rollups and findings rows carry the run_id that wrote them. Before a rebuild changes or removes a rollup,
+the old row is copied to metric_rollups_history with the run that replaced it (#103), so the figures of the last
+analysis.rollup_history_runs runs, and of any run you pin, can still be put back together.
 
 Pin a run from Status or its page (/runs/N), or with `tealeaves pin N --note '...'`. A pinned run is a baseline
 (#55, #86): its rollups stay in metric_rollups_history whatever the history limit, and its findings stay, marked
@@ -237,11 +237,8 @@ def drop_kept(conn, run_id: int, kind: str, c=None) -> dict:
         conn.execute("DELETE FROM findings WHERE id = ANY(%s)", ([fid for fid, _ in gone],))
     history = 0
     if kind == "rollups":
-        keep = int((c or cfg.Config.load(conn)).get("analysis.rollup_history_runs") or 0)
-        history = conn.execute(
-            """DELETE FROM metric_rollups_history WHERE run_id = %s AND run_id NOT IN (
-                   SELECT id FROM analysis_runs WHERE kind = 'rollups' AND status = 'done'
-                   ORDER BY id DESC LIMIT %s)""", (run_id, max(keep, 0))).rowcount
+        from .analysis import stats
+        history = stats.prune_history(conn, c or cfg.Config.load(conn))
     return {"findings": len(gone), "history_rows": history}
 
 

@@ -146,11 +146,18 @@ def labels_note(labels: dict) -> str:
 # ---------------------------------------------------------------- rollups
 
 def _rollup_rows(conn, run_id: int) -> dict[tuple, float | None]:
+    """Every figure as run run_id left it (#103): the rows written then or earlier that are still current, the
+    history rows from then or earlier that a later run replaced, and, for runs from before #103, the full copy the
+    history kept of that run."""
     rows = conn.execute(
-        """SELECT scope, person_id, chat_id, period, period_start, metric, value FROM metric_rollups WHERE run_id = %s
+        """SELECT scope, person_id, chat_id, period, period_start, metric, value FROM metric_rollups
+           WHERE run_id <= %(r)s
            UNION ALL
-           SELECT scope, person_id, chat_id, period, period_start, metric, value
-           FROM metric_rollups_history WHERE run_id = %s""", (run_id, run_id)).fetchall()
+           SELECT scope, person_id, chat_id, period, period_start, metric, value FROM metric_rollups_history
+           WHERE run_id <= %(r)s AND replaced_by > %(r)s
+           UNION ALL
+           SELECT scope, person_id, chat_id, period, period_start, metric, value FROM metric_rollups_history
+           WHERE run_id = %(r)s AND replaced_by IS NULL""", {"r": run_id}).fetchall()
     return {r[:6]: r[6] for r in rows}
 
 
