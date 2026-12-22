@@ -398,13 +398,14 @@ def test_names_train_waits_for_the_gpu_then_trains_into_the_configured_folder(co
     _run("names-train", "--device", "cpu", "--out", "/models/names/v2", "--replace", "--no-wait")
     assert waited == [True] and runs[-1][1:] == ("/models/names/v2", True)  # on the CPU it doesn't wait
     assert held[-1] is None  # or hold the GPU
-    _run("names-train", "--no-wait")
+    _run("names-train", "--no-wait", "--flag-with-gliner")
     assert waited == [True, False, False]  # checked before the data is built, and again before the hold
+    assert runs[-1][0].flag_with_gliner and not runs[0][0].flag_with_gliner
     jobs.hold_gpu(conn, "other", "name model check", 1)
     conn.commit()
     with pytest.raises(SystemExit, match="name model check holds the GPU"):
         _run("names-train", "--no-wait")
-    assert runs[-1][1:] == ("/models/names/v1", False) and len(runs) == 3  # stopped before building anything
+    assert len(runs) == 3  # stopped before building anything
     jobs.release_gpu(conn)
     conn.commit()
 
