@@ -13,6 +13,10 @@ own chats (`anonymiser-eval --archive`).
 - reader: your own model is on this network. If the model gateway sends local-reader to an address that isn't
   loopback, private or link-local, the app treats it as outside: your own model reads stand-ins only, the extra
   check doesn't run (it would show that model what the other passes missed), and the gate stays shut.
+
+Reading the gateway's routes takes its admin key, which only the worker holds. So the worker records where your own
+model runs (record_place, once a minute), and the web app and the MCP server, which can't ask the gateway, read
+that record (#102). A record older than RECORD_MAX_SECONDS, or made for another gateway or model, counts as unknown.
 """
 from __future__ import annotations
 
@@ -27,6 +31,9 @@ from urllib.parse import urlparse
 log = logging.getLogger(__name__)
 
 PLACE_SECONDS = 60  # how long where local-reader runs is remembered, so the gateway isn't asked on every payload
+PLACE_KEY = "reader_place"  # the worker's record, in app state
+RECORD_REFRESH_SECONDS = 600  # the worker rewrites an unchanged record this often, so readers can tell it's current
+RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the worker has stopped or can't see it
 _PLACE: dict = {}
 _PLACE_LOCK = threading.Lock()
 LOCAL_PROVIDERS = ("ollama/", "ollama_chat/")  # LiteLLM sends these to localhost when no address is given
@@ -59,24 +66,67 @@ def route_place(route: dict | None) -> str:
     return _host_place(urlparse(base if "//" in base else "//" + base).hostname)
 
 
-def reader_place(c) -> str:
-    """Where your own model (analysis.models.local, through the model gateway) runs: lan, outside, or unknown when
-    the gateway doesn't answer. Remembered for PLACE_SECONDS."""
+def _place_from_routes(routes: list[dict], alias: str) -> str:
+    places = [route_place(r) for r in routes if r.get("alias") == alias]
+    return "outside" if "outside" in places else "lan" if places and all(p == "lan" for p in places) else "unknown"
+
+
+def _whose(c) -> tuple[str, str]:
+    """(gateway, model alias) that a place is about."""
+    return str(c.get("llm.base_url") or ""), str(c.get("analysis.models.local") or "local-reader")
+
+
+def record_place(conn, c) -> str | None:
+    """The worker's part (#102): read the gateway's routes and record where your own model runs, for the web app and
+    the MCP server, which hold no key for the gateway. Writes only when the place changes or the record is
+    RECORD_REFRESH_SECONDS old, so the database isn't written every minute. None, and nothing written, when the
+    gateway doesn't answer here either: the last record then ages out to unknown."""
+    from .. import config as cfg
     from .. import runs
 
-    alias = c.get("analysis.models.local") or "local-reader"
-    key = (c.get("llm.base_url"), alias)
+    routes = runs.litellm_routes(c)
+    if routes is None:
+        return None
+    base, alias = _whose(c)
+    place = _place_from_routes(routes, alias)
+    old = cfg.get_state(conn, PLACE_KEY) or {}
+    same = (old.get("place"), old.get("base_url"), old.get("alias")) == (place, base, alias)
+    if not same or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
+        cfg.set_state(conn, PLACE_KEY, {"place": place, "base_url": base, "alias": alias, "at": time.time()})
+    return place
+
+
+def _recorded_place(c) -> str:
+    """The worker's record, when it is current and about this gateway and model; otherwise unknown."""
+    from .. import config as cfg
+    from .. import db
+
+    try:
+        with db.tx() as conn:
+            rec = cfg.get_state(conn, PLACE_KEY) or {}
+    except Exception:
+        return "unknown"
+    base, alias = _whose(c)
+    if (rec.get("base_url"), rec.get("alias")) != (base, alias):
+        return "unknown"
+    if not 0 <= time.time() - float(rec.get("at") or 0) <= RECORD_MAX_SECONDS:
+        return "unknown"
+    return rec.get("place") if rec.get("place") in ("lan", "outside") else "unknown"
+
+
+def reader_place(c) -> str:
+    """Where your own model (analysis.models.local, through the model gateway) runs: lan, outside, or unknown.
+    Read from the gateway where this process can, otherwise from the worker's record (#102). Remembered for
+    PLACE_SECONDS."""
+    from .. import runs
+
+    key = _whose(c)
     with _PLACE_LOCK:
         hit = _PLACE.get(key)
         if hit and time.monotonic() - hit[1] < PLACE_SECONDS:
             return hit[0]
     routes = runs.litellm_routes(c)
-    if routes is None:
-        place = "unknown"
-    else:
-        places = [route_place(r) for r in routes if r.get("alias") == alias]
-        place = "outside" if "outside" in places else "lan" if places and all(p == "lan" for p in places) \
-            else "unknown"
+    place = _recorded_place(c) if routes is None else _place_from_routes(routes, key[1])
     with _PLACE_LOCK:
         _PLACE[key] = (place, time.monotonic())
     return place
