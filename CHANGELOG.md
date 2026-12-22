@@ -4,6 +4,42 @@ Release notes for each version, newest first. The release pull request adds each
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 
+## [0.8.0](https://github.com/alphyriver/tealeaves/compare/v0.7.0...v0.8.0) (2026-12-22)
+
+
+### New features
+
+* a name-detection model, trained on the archive, finds names written in lower case ([#74](https://github.com/alphyriver/tealeaves/issues/74)) ([ab0c56e](https://github.com/alphyriver/tealeaves/commit/ab0c56ec1468d8e6082be1e1ce3fd17617dff161))
+* a privacy gate holds Claude's label tasks until every automatic check passes ([#85](https://github.com/alphyriver/tealeaves/issues/85)) ([9fae1c1](https://github.com/alphyriver/tealeaves/commit/9fae1c169f5b502b0fe6633b0ca764870b6dae26))
+* ask a question about your chats, answered locally from conversation summaries ([#75](https://github.com/alphyriver/tealeaves/issues/75)) ([1c89ffa](https://github.com/alphyriver/tealeaves/commit/1c89ffa13aa5feb274739a625a1647b9557a0677))
+* encrypted nightly backups, with the last one on Status ([#76](https://github.com/alphyriver/tealeaves/issues/76)) ([1aaba35](https://github.com/alphyriver/tealeaves/commit/1aaba35a720c5bf447efafb88abf9df6137317fd))
+* group a long history's topics by meaning ([#72](https://github.com/alphyriver/tealeaves/issues/72)) ([7e6962f](https://github.com/alphyriver/tealeaves/commit/7e6962f61a4ba9c40db36dfa916324ab5bd106e5))
+* name model training holds the GPU queue while it runs, and Status says so ([#83](https://github.com/alphyriver/tealeaves/issues/83)) ([a71f414](https://github.com/alphyriver/tealeaves/commit/a71f4149bf70a0040e4911a444c13c22ac16f506))
+* sign build provenance attestations for the released images ([#100](https://github.com/alphyriver/tealeaves/issues/100)) ([0000845](https://github.com/alphyriver/tealeaves/commit/0000845e39ea61aa782cf1f590e45102e2c763cf))
+
+
+### Fixes
+
+* a time after midnight carries its date, and the Status tests no longer depend on the hour ([#111](https://github.com/alphyriver/tealeaves/issues/111)) ([48b4276](https://github.com/alphyriver/tealeaves/commit/48b4276707e469c6570e5785e94c38002cfabbba))
+* compare rollups without a temp table, so a rebuild writes no temp file ([#122](https://github.com/alphyriver/tealeaves/issues/122)) ([17c1201](https://github.com/alphyriver/tealeaves/commit/17c1201f6f264e00827e9507e504921a17bb2824))
+* compress the WAL, checkpoint every 15 minutes and start Postgres without failed chmods ([#109](https://github.com/alphyriver/tealeaves/issues/109)) ([378ca87](https://github.com/alphyriver/tealeaves/commit/378ca876b4cb53e0bb3f4c4995fa201d751c71fd))
+* keep the messages waiting for a mood score in a table of their own ([#113](https://github.com/alphyriver/tealeaves/issues/113)) ([6886657](https://github.com/alphyriver/tealeaves/commit/68866576052cd1fbe825b4307937790d46f65dc0))
+* make the backup key with age-keygen -pq=false ([#88](https://github.com/alphyriver/tealeaves/issues/88)) ([2118e57](https://github.com/alphyriver/tealeaves/commit/2118e5704b45b7afb0d6bba26989f31f1aebad92))
+* name model training leaves names the other detectors find out of the loss ([#82](https://github.com/alphyriver/tealeaves/issues/82)) ([57e34ca](https://github.com/alphyriver/tealeaves/commit/57e34ca2aa221922c4a38a6bff3bef1ee83f11ec))
+* rollups write only the figures that changed, and the history keeps only their old versions ([#114](https://github.com/alphyriver/tealeaves/issues/114)) ([485eba4](https://github.com/alphyriver/tealeaves/commit/485eba4f5e53255c7ab7f7ee819a71b9d1dc6924))
+* **settings:** keep server setting names and keys whole ([#89](https://github.com/alphyriver/tealeaves/issues/89)) ([8682d5a](https://github.com/alphyriver/tealeaves/commit/8682d5a2cac311eed16edc53d2130277b25aa3fa))
+* smaller name-model requests and torch threads that match the container's CPUs ([#107](https://github.com/alphyriver/tealeaves/issues/107)) ([663a206](https://github.com/alphyriver/tealeaves/commit/663a2069c716e91ca66f74d6a8f07612113cfe63))
+* the example config's display name is Me, like the default ([#118](https://github.com/alphyriver/tealeaves/issues/118)) ([fcdd7d5](https://github.com/alphyriver/tealeaves/commit/fcdd7d59be0538eb250e99b127a046b71a9a15c2))
+* the Postgres upgrade needs no FOWNER, and the old Postgres 16 data is no longer mounted ([#79](https://github.com/alphyriver/tealeaves/issues/79)) ([26da75f](https://github.com/alphyriver/tealeaves/commit/26da75f8580333264e633a2f0494cd28ed6631eb))
+* the worker records where your own model runs for the web app and MCP server ([#108](https://github.com/alphyriver/tealeaves/issues/108)) ([6b76636](https://github.com/alphyriver/tealeaves/commit/6b766360c1ad43d32bd685644f9b6dc889926ea9))
+* write settings only when they change, and beat every 5 minutes instead of 30 seconds ([#112](https://github.com/alphyriver/tealeaves/issues/112)) ([e89986e](https://github.com/alphyriver/tealeaves/commit/e89986e71495d38096f07f0486478f6c68fc20ce))
+
+
+### Docs
+
+* CLAUDE.md states the reviewing agent's merge rule ([#71](https://github.com/alphyriver/tealeaves/issues/71)) ([e4b725b](https://github.com/alphyriver/tealeaves/commit/e4b725b0ef6497faa9c07c24a5f5f0afed016183))
+* describe the GitHub settings as they are now applied ([#98](https://github.com/alphyriver/tealeaves/issues/98)) ([f58e607](https://github.com/alphyriver/tealeaves/commit/f58e607b1fa9020023370911df18e73eb53ecba6))
+
 ## [0.7.0](https://github.com/alphyriver/tealeaves/compare/v0.6.1...v0.7.0) (2026-12-21)
 
 
