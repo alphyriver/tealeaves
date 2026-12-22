@@ -91,12 +91,22 @@ def _backup(state: str) -> None:
                                     'pg_dump or age stopped with exit 1')""")
 
 
+def _gpu_hold(on: bool) -> None:
+    """A one-off job holding the GPU queue (#78), as name model training does, or none."""
+    from tealeaves import db, jobs
+    with db.tx() as conn:
+        jobs.release_gpu(conn)
+        if on:
+            jobs.hold_gpu(conn, "screenshots", "name model training", 3)
+
+
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
     return [
         ("status", "/", {}),
         ("status-backup-failed", "/", {"backup": "failed"}),
+        ("status-gpu-held", "/", {"gpu_hold": True}),
         ("people", "/people", {}),
         ("person", f"/people/{mei}", {}),
         ("person-rated", f"/people/{seeded['people']['Darren Koh']}", {}),
@@ -107,6 +117,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask", "/ask", {}),
         ("ask-answered", "/ask/1", {}),
         ("ask-waiting", "/ask/2", {}),
+        ("ask-gpu-held", "/ask", {"gpu_hold": True}),
+        ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         ("mood", "/mood", {}),
@@ -169,6 +181,7 @@ def main(argv=None) -> int:
             TELEGRAM["state"] = setup.get("telegram", "logged_in")
             _heartbeat(setup.get("heartbeat", 0.2))
             _backup(setup.get("backup", "ok"))
+            _gpu_hold(setup.get("gpu_hold", False))
             _reader(setup.get("reader"))
             for width_name, (w, h) in WIDTHS.items():
                 page = browser.new_page(viewport={"width": w, "height": h})

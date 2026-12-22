@@ -172,7 +172,12 @@ are printed.
    It holds 20% of your contacts out, trains on messages that name the others (fine-tuning XLM-R base on the GPU),
    prints how many names of the held-out people it finds, and writes the weights once to
    `/models/names/v1` in the models volume. It runs in a container of its own with its own memory limit
-   (`NAMES_JOB_MEMORY`, 10 GB by default), not in the worker, and waits until no job is waiting for the GPU.
+   (`NAMES_JOB_MEMORY`, 10 GB by default), not in the worker. Once the data is built (before it, with
+   `--flag-with-gliner`, as GLiNER flags on the GPU) it waits until no job is waiting for the GPU, then holds the
+   GPU queue while it trains and measures, so the worker starts no GPU job meanwhile (questions included); Status
+   and Ask say so while it does. If the job stops without letting go, the hold runs out by itself three hours
+   after its last epoch. One job holds the GPU at a time: another that needs it waits for the hold to end, or
+   stops with `--no-wait`.
    Running it again stops, as the weights are written once; `--replace` trains again and replaces them.
    Names that aren't your contacts' are not taught as "not a name": words that Presidio or the capitalised-word
    pass read as a name are left out of training, and so are training messages without a contact's name in which
@@ -183,6 +188,7 @@ are printed.
    ```bash
    docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model trained
    ```
+   With `device: cuda` in `anonymiser.name_model`, this holds the GPU queue in the same way while it reads.
 4. Start the names service with the model you choose, and turn it on in `config/config.yaml`:
    ```yaml
    anonymiser:

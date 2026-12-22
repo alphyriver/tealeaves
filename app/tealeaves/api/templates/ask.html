@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_notice.html" import notice %}{% block title %}Ask{% endblock %}
 {% macro state(r) -%}
-{%- if r.state == 'answered' %}Answered{% elif r.state == 'answering' %}Being answered{% elif r.state == 'waiting' %}Waiting for the model{% else %}Not answered{% endif -%}
+{%- if r.state == 'answered' %}Answered{% elif r.state == 'answering' %}Being answered{% elif r.state == 'waiting' %}{{ 'Waiting for ' ~ hold.by ~ ' to end' if hold else 'Waiting for the model' }}{% else %}Not answered{% endif -%}
 {%- endmacro %}
 {% block body %}
 {% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
@@ -21,9 +21,10 @@ summaries, and names the conversations it used. Nothing is sent to Claude.</p>
 <button class="primary">Ask</button>
 </form>
 <p class="key" data-key="reach">{% if summarised %}{{ "{:,}".format(reachable) }} of {{ "{:,}".format(summarised) }} summarised conversation{{ 's' if summarised != 1 }} can be searched so far{% if reachable < summarised %}; the rest are searchable once the worker has indexed them{% endif %}.{% else %}No conversation has a summary yet, so there is nothing to answer from. Summaries are written for the people you track.{% endif %}
-Questions go ahead of the model's background work, so an answer comes once the job it is doing now ends. A person narrows the search to your chat with them and the group chats you share; dates narrow it to conversations that started between them.</p>
+Questions go ahead of the model's background work, so an answer comes once the job it is doing now ends{% if hold %}, or once {{ hold.by }} ends while it holds the GPU{% endif %}. A person narrows the search to your chat with them and the group chats you share; dates narrow it to conversations that started between them.</p>
 
 <h2 id="questions">Your questions</h2>
+{% if hold %}{{ notice("Questions are paused for " ~ hold.by ~ ".", "Jobs on the GPU, questions included, wait until it ends; waiting questions go first then. If it stops without saying so, they carry on at " ~ hold.until ~ " at the latest.", '', 'gpu-hold') }}{% endif %}
 {% if rows %}
 <ul class="lifelog asked">
 {% for r in rows %}<li>

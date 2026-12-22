@@ -7,6 +7,7 @@ for the GPU queue, and writing the weights once. All names are invented.
 
 Needs DATABASE_URL (see conftest.py); skipped without it.
 """
+import contextlib
 import json
 import os
 import sys
@@ -18,6 +19,7 @@ import pytest
 
 from tealeaves import config as cfg
 from tealeaves import jobs
+from tealeaves import db
 from tealeaves.privacy import names, names_train
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -434,6 +436,84 @@ def test_gpu_free_waits_for_the_gpu_queue_or_stops(conn):
     assert slept == [5]
 
 
+def test_holding_gpu_holds_the_queue_waits_for_a_started_job_and_lets_go_however_the_block_ends(conn, monkeypatch):
+    """#78: the worker claims no GPU job while training holds the queue."""
+    waited = []
+    monkeypatch.setattr(names_train, "gpu_free", lambda conn, wait, poll, sleep: waited.append(wait))
+    started = jobs.enqueue(conn, "classify", {})  # claimed by the worker just before the hold
+    conn.execute("UPDATE jobs SET status = 'running' WHERE id = %s", (started,))
+    conn.commit()
+    slept, held = [], []
+
+    def sleep(seconds):
+        slept.append(seconds)
+        held.append(jobs.gpu_hold(conn))
+        conn.execute("UPDATE jobs SET status = 'done' WHERE id = %s", (started,))
+        conn.commit()
+
+    with names_train.holding_gpu(conn, "name model training", wait=False, poll_seconds=7, sleep=sleep) as keep:
+        assert waited == [False] and slept == [7] and held[0]["by"] == "name model training"
+        first = jobs.gpu_hold(conn)["until"]
+        keep()
+        assert jobs.gpu_hold(conn)["until"] >= first
+    assert jobs.gpu_hold(conn) is None
+    with pytest.raises(RuntimeError):
+        with names_train.holding_gpu(conn, "name model check", sleep=sleep):
+            assert jobs.gpu_hold(conn)["by"] == "name model check"
+            raise RuntimeError("training failed")
+    assert jobs.gpu_hold(conn) is None
+
+
+def test_holding_gpu_waits_for_another_jobs_hold_and_keeps_its_own(conn, monkeypatch, caplog):
+    """#78: a second one-off job waits (or stops with --no-wait) while the first holds the GPU, and the first one
+    letting go doesn't end the second one's hold."""
+    monkeypatch.setattr(names_train, "gpu_free", lambda conn, wait, poll, sleep: None)
+    jobs.hold_gpu(conn, "first", "name model training", 1)
+    conn.commit()
+    with pytest.raises(SystemExit, match="name model training holds the GPU"):
+        with names_train.holding_gpu(conn, "name model check", wait=False):
+            pass
+    assert jobs.gpu_hold(conn)["id"] == "first"
+    slept = []
+
+    def sleep(seconds):  # the first job ends while the second waits
+        slept.append(seconds)
+        jobs.release_gpu(conn, "first")
+        conn.commit()
+
+    with names_train.holding_gpu(conn, "name model check", poll_seconds=5, sleep=sleep) as keep:
+        assert slept == [5]
+        mine = jobs.gpu_hold(conn)
+        assert mine["by"] == "name model check"
+        jobs.release_gpu(conn, "first")  # a late release by the first job
+        conn.commit()
+        assert jobs.gpu_hold(conn)["id"] == mine["id"]
+        assert keep()
+        jobs.release_gpu(conn)  # this hold lapsed and a third job took the GPU
+        jobs.hold_gpu(conn, "third", "name model check", 1)
+        conn.commit()
+        assert not keep() and "another job holds the GPU now" in caplog.text
+    assert jobs.gpu_hold(conn)["id"] == "third"  # not this job's to let go
+
+
+def test_holding_gpu_looks_again_when_another_job_takes_the_gpu_first(conn, monkeypatch):
+    def taken(conn, wait, poll, sleep):  # another job takes the hold between the check and this job's own
+        with db.tx() as c:
+            jobs.hold_gpu(c, "quick", "name model training", 1)
+
+    monkeypatch.setattr(names_train, "gpu_free", taken)
+    with pytest.raises(SystemExit, match="name model training holds the GPU"):
+        with names_train.holding_gpu(conn, "name model check", wait=False):
+            pass
+
+
+def test_train_calls_on_epoch_after_each_epoch(monkeypatch):
+    _fake_training(monkeypatch)
+    calls = []
+    names_train.train(_ex(3), names_train.Settings(epochs=3, batch_size=4), on_epoch=lambda: calls.append(1))
+    assert calls == [1, 1, 1]
+
+
 # ---------- writing the weights once ----------
 
 class _Saved:
@@ -457,7 +537,7 @@ def _archive(conn):
 def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeypatch):
     held = _archive(conn)
     trained = []
-    monkeypatch.setattr(names_train, "train", lambda ex, st: trained.append(len(ex)) or
+    monkeypatch.setattr(names_train, "train", lambda ex, st, on_epoch=None: trained.append(len(ex)) or
                         (_Saved(["config.json", "model.safetensors"]), _Saved(["tokenizer.json"])))
     loaded = []
 
@@ -503,13 +583,36 @@ def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeyp
 
     monkeypatch.setattr(names_train, "Flagger", flagger)
     monkeypatch.setattr(names_train, "_free_gpu", freed.append)
-    monkeypatch.setattr(names_train, "train", lambda ex, st: trained.append(alive[0]() is None) or
+    monkeypatch.setattr(names_train, "train", lambda ex, st, on_epoch=None: trained.append(alive[0]() is None) or
                         (_Saved(["config.json", "model.safetensors"]), _Saved(["tokenizer.json"])))
     st.flag_with_gliner = True
     names_train.run(conn, c, st, str(out), replace=True, printer=printed.append)
     assert trained[1] is True  # GLiNER was gone by the time training started
     assert (out / names.META_FILE).exists() and gliners == [("gliner", "cpu")] and freed == ["cpu"]
     assert json.loads((out / names.META_FILE).read_text())["version"] == "2"
+    # the GPU is held from training on, entered after the data is built, its keep() given to train(); with GLiNER
+    # flagging (on the GPU), from before the data is built
+    steps = []
+
+    @contextlib.contextmanager
+    def gpu():
+        steps.append("hold")
+        yield "keep"
+        steps.append("release")
+
+    monkeypatch.setattr(names_train, "Flagger", real_flagger)
+    monkeypatch.setattr(names_train, "collect", lambda *a, real=names_train.collect: steps.append("collect")
+                        or real(*a))
+    monkeypatch.setattr(names_train, "train", lambda ex, st, on_epoch=None: steps.append(on_epoch) or
+                        (_Saved(["config.json", "model.safetensors"]), _Saved(["tokenizer.json"])))
+    monkeypatch.setattr(names, "TrainedDetector", lambda *a: steps.append("measure") or _Finder([held]))
+    st.flag_with_gliner = False
+    names_train.run(conn, c, st, str(out), replace=True, printer=printed.append, gpu=gpu())
+    assert steps == ["collect", "hold", "keep", "measure", "release"] and (out / names.META_FILE).exists()
+    steps.clear()
+    st.flag_with_gliner = True
+    names_train.run(conn, c, st, str(out), replace=True, printer=printed.append, gpu=gpu())
+    assert steps == ["hold", "collect", "keep", "measure", "release"]
 
 
 def test_run_needs_names_and_messages_on_both_sides(conn, tmp_path):

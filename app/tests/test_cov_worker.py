@@ -346,6 +346,49 @@ def test_loop_leaves_model_jobs_outside_the_llm_hours(conn, fake_llm):
     assert _run_once(conn, "gpu") >= 1 and _job(conn, jid)[0] == "done"
 
 
+def test_the_gpu_queue_waits_while_a_one_off_job_holds_it(conn, fake_llm):
+    """#78: training the name model holds the GPU queue; the cpu queue goes on, and the hold runs out by itself."""
+    from test_cov_llm_jobs import _seed
+    from tealeaves import jobs
+    chat_id, _ = _seed(conn, sessions=1)
+    jid = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    cpu = jobs.enqueue(conn, "rollups", {})
+    jobs.hold_gpu(conn, "t", "name model training", 3)
+    assert _run_once(conn, "gpu") == 0 and _job(conn, jid) == ("pending", 0, None)
+    assert _run_once(conn, "cpu") >= 1 and _job(conn, cpu)[0] == "done"
+    jobs.hold_gpu(conn, "t", "name model training", -1)  # ran out: a job that died lets the queue go
+    assert jobs.gpu_hold(conn) is None
+    assert _run_once(conn, "gpu") >= 1 and _job(conn, jid)[0] == "done"
+
+
+def test_gpu_hold_reads_only_a_hold_that_stands(conn):
+    from tealeaves import config as cfg
+    from tealeaves import jobs
+    assert jobs.gpu_hold(conn) is None
+    cfg.set_state(conn, jobs.GPU_HOLD, {"until": "not a time"})
+    assert jobs.gpu_hold(conn) is None
+    jobs.hold_gpu(conn, "x", "", 1)  # an unreadable hold doesn't stand in the way
+    assert jobs.gpu_hold(conn)["by"] == "a one-off job" and jobs.gpu_hold(conn)["id"] == "x"
+    jobs.release_gpu(conn)
+    assert jobs.gpu_hold(conn) is None and jobs.gpu_running(conn) == 0
+
+
+def test_one_job_holds_the_gpu_at_a_time_and_only_it_pushes_its_hold_on_or_lets_go(conn):
+    """#78: a second one-off job can't take or end the first one's hold."""
+    from tealeaves import jobs
+    assert jobs.hold_gpu(conn, "a", "name model training", 1)
+    assert not jobs.hold_gpu(conn, "b", "name model check", 1)
+    first = jobs.gpu_hold(conn)
+    assert first["by"] == "name model training"
+    assert jobs.hold_gpu(conn, "a", "name model training", 2) and jobs.gpu_hold(conn)["until"] > first["until"]
+    jobs.release_gpu(conn, "b")  # not b's to let go
+    assert jobs.gpu_hold(conn)["id"] == "a"
+    jobs.release_gpu(conn, "a")
+    assert jobs.gpu_hold(conn) is None
+    jobs.hold_gpu(conn, "a", "name model training", -1)  # a hold that ran out is free to take
+    assert jobs.hold_gpu(conn, "b", "name model check", 1) and jobs.gpu_hold(conn)["by"] == "name model check"
+
+
 def test_main_once_takes_back_a_job_left_running_and_drains_both_queues(conn, fake_llm, monkeypatch):
     from test_cov_llm_jobs import _seed
     from tealeaves import db, jobs, worker

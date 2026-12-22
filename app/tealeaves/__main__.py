@@ -25,6 +25,7 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import contextlib
 import json
 import logging
 import random
@@ -192,14 +193,16 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
     return out
 
 
-def _name_detector(conn, c, kind: str | None, wait: bool):
-    """(detector, split, model) for anonymiser-eval --archive: the names service, or a model loaded here (on the GPU
-    only once its queue is empty), which people count as held out (a trained model's own split, also behind the
-    service, else the default), and what the model is (names.identity; for the service, what it says it serves)."""
+def _name_model_kind(c, kind: str | None) -> str:
+    return kind or ("service" if c.get("anonymiser.name_model.enabled") else "none")
+
+
+def _name_detector(c, kind: str):
+    """(detector, split, model) for anonymiser-eval --archive: the names service, or a model loaded here, which
+    people count as held out (a trained model's own split, also behind the service, else the default), and what the
+    model is (names.identity; for the service, what it says it serves)."""
     from .privacy import names, names_train
 
-    if kind is None:
-        kind = "service" if c.get("anonymiser.name_model.enabled") else "none"
     if kind == "none":
         return None, None, None
     st = names_train.Settings()
@@ -212,8 +215,6 @@ def _name_detector(conn, c, kind: str | None, wait: bool):
             sys.exit(f"anonymiser-eval: the names service at {detector.url} isn't answering")
         model = {k: v for k, v in h.items() if k != "ok"}
     else:
-        if str(c.get("anonymiser.name_model.device") or "cpu") != "cpu":
-            names_train.gpu_free(conn, wait=wait)
         try:
             detector = names.load(c, kind)
         except ImportError:
@@ -232,6 +233,7 @@ def cmd_anonymiser_eval(a):
     from . import config as cfg
     from . import db
     from .llm import LLM
+    from .privacy import names_train
     from .privacy.anonymiser import Anonymiser
 
     if a.archive:
@@ -239,8 +241,15 @@ def cmd_anonymiser_eval(a):
             c = cfg.Config.load(conn)
             if a.no_sweep:
                 c.data.setdefault("anonymiser", {})["llm_sweep"] = False
-            detector, split, model = _name_detector(conn, c, a.name_model, not a.no_wait)
-            r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector, split=split)
+            kind = _name_model_kind(c, a.name_model)
+            on_gpu = kind in ("trained", "gliner") and str(c.get("anonymiser.name_model.device") or "cpu") != "cpu"
+            # a model loaded here on the GPU waits for an empty GPU queue and holds it while it reads (#78)
+            hold = (names_train.holding_gpu(conn, "name model check", wait=not a.no_wait) if on_gpu
+                    else contextlib.nullcontext())
+            with hold:
+                detector, split, model = _name_detector(c, kind)
+                r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector,
+                                    split=split)
             conn.rollback()  # nothing found here is kept
             with db.tx() as c2:
                 cfg.set_state(c2, "anonymiser_archive_recall",
@@ -311,10 +320,12 @@ def cmd_names_train(a):
                               flag_with_gliner=a.flag_with_gliner)
     with db.connect() as conn:
         c = cfg.Config.load(conn)
-        if a.device != "cpu":
-            names_train.gpu_free(conn, wait=not a.no_wait)
+        # the GPU queue is held once the data is built (run() enters it); --no-wait stops before building it
+        gpu = names_train.holding_gpu(conn, "name model training", wait=not a.no_wait) if a.device != "cpu" else None
+        if gpu is not None and a.no_wait:
+            names_train.gpu_ready(conn)
         try:
-            names_train.run(conn, c, st, a.out or c.get("anonymiser.name_model.path"), replace=a.replace)
+            names_train.run(conn, c, st, a.out or c.get("anonymiser.name_model.path"), replace=a.replace, gpu=gpu)
         except ImportError:
             sys.exit("names-train needs the GPU image (PyTorch and transformers)")
 

@@ -304,6 +304,33 @@ def get_state(conn, key: str, default: Any = None) -> Any:
     return row[0] if row else default
 
 
+def claim_state(conn, key: str, value: dict) -> bool:
+    """Write a claim kept in state, value = {"id": ..., "until": an ISO time with its zone, ...}, unless another id's
+    claim stands there: one whose until hasn't passed. The same id pushes its own claim on. The row stays locked to
+    the end of the transaction, so two callers can't both take it. True when value was written."""
+    from datetime import datetime, timezone
+
+    conn.execute("""INSERT INTO settings (key, value, source) VALUES (%s, 'null', 'state')
+                    ON CONFLICT (key) DO NOTHING""", (f"state.{key}",))
+    held = conn.execute("SELECT value FROM settings WHERE key = %s FOR UPDATE", (f"state.{key}",)).fetchone()[0]
+    try:
+        stands = held["id"] != value["id"] and datetime.fromisoformat(held["until"]) > datetime.now(timezone.utc)
+    except (TypeError, KeyError, ValueError):
+        stands = False  # none, or one that can't be read: free
+    if stands:
+        return False
+    set_state(conn, key, value)
+    return True
+
+
+def clear_state(conn, key: str, claim_id: str | None = None) -> None:
+    """Delete the state kept under key; with claim_id, only a claim (claim_state) of that id."""
+    if claim_id is None:
+        conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{key}",))
+    else:
+        conn.execute("DELETE FROM settings WHERE key = %s AND value->>'id' = %s", (f"state.{key}", claim_id))
+
+
 def set_state(conn, key: str, value: Any) -> None:
     conn.execute(
         """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'state')

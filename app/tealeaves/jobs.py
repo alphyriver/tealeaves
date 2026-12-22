@@ -137,3 +137,44 @@ def recover_stale(conn, minutes: int | None = 120, max_attempts: int = 3) -> int
         {"minutes": minutes, "max": max_attempts, "err": ORPHAN_ERROR},
     ).fetchall()
     return len(rows)
+
+
+# A one-off job that needs the GPU to itself (training or checking the name model, #78) holds the GPU queue: the
+# worker claims no GPU job while the hold stands. It runs out by itself at `until`, so a job that dies can't hold
+# the queue for ever; the job pushes `until` on while it works and lets go when it ends. One job holds it at a time:
+# each hold has its own id, and only that id pushes it on or lets it go.
+GPU_HOLD = "gpu_hold"
+
+
+def hold_gpu(conn, hold_id: str, by: str, hours: float) -> bool:
+    """Hold the GPU queue for hours as hold_id, or push hold_id's hold on. False while another job's hold stands."""
+    from . import config as cfg
+
+    until = datetime.now(timezone.utc) + timedelta(hours=hours)
+    return cfg.claim_state(conn, GPU_HOLD, {"id": hold_id, "by": by, "until": until.isoformat()})
+
+
+def release_gpu(conn, hold_id: str | None = None) -> None:
+    """Let go of hold_id's hold (any hold when None); another job's hold stays."""
+    from . import config as cfg
+
+    cfg.clear_state(conn, GPU_HOLD, hold_id)
+
+
+def gpu_hold(conn) -> dict | None:
+    """{"id", "by": what holds it, "until": when the hold runs out (a datetime)} while the GPU queue is held, else
+    None."""
+    from . import config as cfg
+
+    raw = cfg.get_state(conn, GPU_HOLD)
+    try:
+        until = datetime.fromisoformat(raw["until"])
+    except (TypeError, KeyError, ValueError):
+        return None
+    if until <= datetime.now(timezone.utc):
+        return None
+    return {"id": raw.get("id"), "by": raw.get("by") or "a one-off job", "until": until}
+
+
+def gpu_running(conn) -> int:
+    return conn.execute("SELECT count(*) FROM jobs WHERE queue = 'gpu' AND status = 'running'").fetchone()[0]

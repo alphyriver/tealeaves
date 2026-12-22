@@ -179,8 +179,9 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
         leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
         if models_only:
             leave = tuple(set(leave) | (jobs.GPU_TYPES - jobs.CHAT_TYPES))
+        held = queue == "gpu" and jobs.gpu_hold(conn) is not None  # a one-off job has the GPU (#78)
         conn.commit()
-        row = jobs.claim(conn, queue, leave)
+        row = None if held else jobs.claim(conn, queue, leave)
         if not row:
             if once:
                 break

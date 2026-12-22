@@ -321,12 +321,14 @@ def test_anonymiser_eval_uses_a_trained_models_own_split_and_waits_for_the_gpu(c
     seed = next(s for s in range(100) if names_train.held_out(pid, s, 0.5))
     model = _NameModel(["espie"], meta={"settings": {"seed": seed, "test_share": 0.5}})
     model.kind, model.name = "trained", "v1"
-    monkeypatch.setattr(names, "load", lambda c, kind: model)
+    from tealeaves import jobs
+    held = []
+    monkeypatch.setattr(names, "load", lambda c, kind: held.append(jobs.gpu_hold(conn)) or model)
     waited = []
-    monkeypatch.setattr(names_train, "gpu_free", lambda conn, wait: waited.append(wait))
+    monkeypatch.setattr(names_train, "gpu_free", lambda conn, wait, *rest: waited.append(wait))
     with pytest.raises(SystemExit):
         _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "trained", "--no-wait")
-    assert waited == [False]
+    assert waited == [False] and held[0]["by"] == "name model check" and jobs.gpu_hold(conn) is None
     assert "  people a trained model never saw: 3 of 3 (100.0%) mentions caught by everything together" in \
         capsys.readouterr().out
 
@@ -392,20 +394,41 @@ def test_anonymiser_eval_without_the_libraries_or_the_weights_says_so(conn, secr
 
 def test_names_train_waits_for_the_gpu_then_trains_into_the_configured_folder(conn, secrets, monkeypatch):
     from tealeaves.privacy import names_train
-    runs, waited = [], []
-    monkeypatch.setattr(names_train, "gpu_free", lambda conn, wait: waited.append(wait))
-    monkeypatch.setattr(names_train, "run", lambda conn, c, st, out, replace: runs.append((st, out, replace)))
+    from tealeaves import jobs
+    runs, waited, held = [], [], []
+    monkeypatch.setattr(names_train, "gpu_free", lambda conn, wait, *rest: waited.append(wait))
+
+    def run(conn, c, st, out, replace, gpu):
+        held.append(jobs.gpu_hold(conn))  # not held while the data is built
+        if gpu is not None:
+            with gpu as keep:
+                held.append(jobs.gpu_hold(conn))
+                keep()  # pushes the hold on
+        runs.append((st, out, replace))
+
+    monkeypatch.setattr(names_train, "run", run)
     _run("names-train", "--epochs", "2", "--seed", "3", "--test-share", "0.25", "--max-messages", "500")
     st, out, replace = runs[-1]
     assert waited == [True] and out == "/models/names/v1" and replace is False
+    assert held[-2] is None and held[-1]["by"] == "name model training"  # the GPU queue is held while it trains
+    assert jobs.gpu_hold(conn) is None  # and let go after
     assert (st.epochs, st.seed, st.test_share, st.max_messages, st.base, st.device) == (2, 3, 0.25, 500,
                                                                                         "xlm-roberta-base", "auto")
     _run("names-train", "--device", "cpu", "--out", "/models/names/v2", "--replace", "--no-wait")
     assert waited == [True] and runs[-1][1:] == ("/models/names/v2", True)  # on the CPU it doesn't wait
+    assert held[-1] is None  # or hold the GPU
     _run("names-train", "--no-wait", "--flag-with-gliner")
-    assert waited == [True, False] and runs[-1][0].flag_with_gliner and not runs[0][0].flag_with_gliner
+    assert waited == [True, False, False]  # checked before the data is built, and again before the hold
+    assert runs[-1][0].flag_with_gliner and not runs[0][0].flag_with_gliner
+    jobs.hold_gpu(conn, "other", "name model check", 1)
+    conn.commit()
+    with pytest.raises(SystemExit, match="name model check holds the GPU"):
+        _run("names-train", "--no-wait")
+    assert len(runs) == 3  # stopped before building anything
+    jobs.release_gpu(conn)
+    conn.commit()
 
-    def no_torch(conn, c, st, out, replace):
+    def no_torch(conn, c, st, out, replace, gpu):
         raise ImportError("torch")
 
     monkeypatch.setattr(names_train, "run", no_torch)
