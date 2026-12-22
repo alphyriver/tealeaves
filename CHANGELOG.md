@@ -4,6 +4,18 @@ Release notes for each version, newest first. The release pull request adds each
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 
+## [0.9.0](https://github.com/alphyriver/tealeaves/compare/v0.8.0...v0.9.0) (2026-12-22)
+
+
+### New features
+
+* a work queue on the MCP server for Claude's ratings and picks ([#129](https://github.com/alphyriver/tealeaves/issues/129)) ([d7542b8](https://github.com/alphyriver/tealeaves/commit/d7542b88eb4e90d2b42c285ef98d60130eb4f0f8))
+
+
+### Fixes
+
+* push the rollups to VictoriaMetrics only when they changed ([#126](https://github.com/alphyriver/tealeaves/issues/126)) ([6c83c02](https://github.com/alphyriver/tealeaves/commit/6c83c026f504db4e23f653513eb8ca22296311a2))
+
 ## [0.8.0](https://github.com/alphyriver/tealeaves/compare/v0.7.0...v0.8.0) (2026-12-22)
 
 
