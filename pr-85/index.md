@@ -58,6 +58,8 @@
 | settings-privacy | `/settings/privacy` | phone | settings-privacy-phone.png |  |
 | settings-server | `/settings/server` | desktop | settings-server-desktop.png |  |
 | settings-server | `/settings/server` | phone | settings-server-phone.png |  |
+| settings-server-outside | `/settings/server` | desktop | settings-server-outside-desktop.png |  |
+| settings-server-outside | `/settings/server` | phone | settings-server-outside-phone.png |  |
 | integrations | `/integrations` | desktop | integrations-desktop.png |  |
 | integrations | `/integrations` | phone | integrations-phone.png |  |
 | integrations-not-answering | `/integrations` | desktop | integrations-not-answering-desktop.png |  |
