@@ -691,8 +691,14 @@ def _sweep_cached(llm, text: str) -> list[dict]:
     on its own, so nothing past the first piece goes unread (#3)."""
     if len(text) <= SWEEP_CHARS:
         return _sweep_piece(llm, text)
-    return [item for _off, piece in name_model.windows(text, SWEEP_CHARS, SWEEP_OVERLAP)
-            for item in _sweep_piece(llm, piece)]
+    out, seen = [], set()
+    for _off, piece in name_model.windows(text, SWEEP_CHARS, SWEEP_OVERLAP):
+        for item in _sweep_piece(llm, piece):
+            key = json.dumps(item, sort_keys=True, default=str)
+            if key not in seen:  # a find in the overlap of two pieces comes back from both
+                seen.add(key)
+                out.append(item)
+    return out
 
 
 def _sweep_piece(llm, text: str) -> list[dict]:

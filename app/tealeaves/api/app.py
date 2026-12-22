@@ -1776,9 +1776,13 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                 when = ch["at"].astimezone(tz).strftime("%-d %b")
                 lower = (f", {ch['lower_recall']:.1%} of those written in lower case"
                          if ch.get("lower_recall") is not None else "")
-                detail = (f"{ch['recall']:.1%} of {ch['mentions']:,} names{lower}, measured {when}. "
-                          f"Needs {ch['need']:.0%}.")
-                if state == "too_few":
+                whose = " of people the name model never saw in training" if ch.get("held_out") else ""
+                detail = (f"{ch['recall']:.1%} of {ch['mentions']:,} names{whose}{lower}, measured {when} with "
+                          f"{ch['measured']}. Needs {ch['need']:.0%}.")
+                if state == "other_model":
+                    detail += (" The names service runs another model, threshold or training now; run "
+                               "anonymiser-eval --archive again.")
+                elif state == "too_few":
                     detail += f" The measurement needs at least {ch['least']:,} names; run it with a larger -n."
                 elif state == "old":
                     detail += f" It is older than {ch['days']} days; run it again."

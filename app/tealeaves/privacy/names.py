@@ -116,6 +116,20 @@ def _device(torch, device: str):
     return device or "cpu"
 
 
+IDENTITY_KEYS = ("kind", "model", "threshold", "trained_at")  # what tells one serving model from another
+
+
+def identity(detector) -> dict:
+    """What a detector is, so a measurement can be tied to the model it measured: its kind, model and threshold, and
+    for a trained model when it was trained and which people it held out (seed and test share)."""
+    out = {"kind": detector.kind, "model": detector.name, "threshold": getattr(detector, "threshold", None)}
+    meta = getattr(detector, "meta", None)
+    if meta:
+        saved = meta.get("settings") or {}
+        out.update(trained_at=meta.get("trained_at"), seed=saved.get("seed"), test_share=saved.get("test_share"))
+    return out
+
+
 def read_meta(path) -> dict:
     """How the weights at path were trained (names_train.py writes it), or {} when there is no such file."""
     try:
@@ -223,7 +237,7 @@ class RemoteDetector:
         self.timeout = timeout
 
     def health(self) -> dict:
-        """The service's /health answer ({"ok": ..., "kind", "model"}), or {"ok": False} when it doesn't answer."""
+        """The service's /health answer ({"ok": ..., **identity}), or {"ok": False} when it doesn't answer."""
         import httpx
 
         try:
@@ -292,7 +306,7 @@ def build_app(detector, error: str | None = None):
     def health():
         if detector is None:
             return {"ok": False, "error": error}
-        return {"ok": True, "kind": detector.kind, "model": detector.name}
+        return {"ok": True, **identity(detector)}
 
     @app.post("/find")
     def find(body: Texts):

@@ -91,23 +91,37 @@ def _forget_place() -> None:
         _PLACE.clear()
 
 
-def _recall_check(conn, c) -> dict:
+def _recall_check(conn, c, serving: dict | None = None) -> dict:
+    """The last anonymiser-eval --archive measurement against the gate's bar. For a trained model only the people it
+    held out of training count, as it learned the others' names; GLiNER saw none of them, so all count. serving is
+    what the names service says it runs now: a measurement of another model, threshold or training doesn't count."""
     from .. import config as cfg
+    from . import names
 
     need = float(c.get("anonymiser.gate.min_recall") or 0.95)
     least = int(c.get("anonymiser.gate.min_mentions") or 100)
     days = int(c.get("anonymiser.gate.max_age_days") or 30)
     r = cfg.get_state(conn, "anonymiser_archive_recall") or {}
     check = {"key": "recall", "ok": False, "need": need}
-    if not r.get("sweep") or not r.get("name_model") or "missed_with_model_caps" not in r:
+    model = r.get("model")
+    if not r.get("sweep") or not isinstance(model, dict) or "missed_with_model_caps" not in r:
         return {**check, "state": "not_measured"}
-    mentions = int(r.get("mentions") or 0)
     at = datetime.fromtimestamp(float(r.get("at") or 0), timezone.utc)
     age = (datetime.now(timezone.utc) - at).days
-    recall = 1 - int(r["missed_with_model_caps"]) / mentions if mentions else 0.0
-    lower = mentions - int(r.get("capitalised") or 0)
-    lower_recall = 1 - int(r.get("missed_with_model_caps_lower") or 0) / lower if lower else None
-    check.update(recall=recall, mentions=mentions, at=at, lower_recall=lower_recall)
+    held_out = model.get("kind") == "trained"
+    if held_out:
+        mentions = int(r.get("held_out_mentions") or 0)
+        recall = 1 - int(r.get("held_out_missed") or 0) / mentions if mentions else 0.0
+        lower_recall = None
+    else:
+        mentions = int(r.get("mentions") or 0)
+        recall = 1 - int(r["missed_with_model_caps"]) / mentions if mentions else 0.0
+        lower = mentions - int(r.get("capitalised") or 0)
+        lower_recall = 1 - int(r.get("missed_with_model_caps_lower") or 0) / lower if lower else None
+    check.update(recall=recall, mentions=mentions, at=at, lower_recall=lower_recall, held_out=held_out,
+                 measured=f"{model.get('kind')}, {model.get('model')}")
+    if serving is not None and any(model.get(k) != serving.get(k) for k in names.IDENTITY_KEYS):
+        return {**check, "state": "other_model"}
     if mentions < least:
         return {**check, "state": "too_few", "least": least}
     if age > days:
@@ -115,16 +129,17 @@ def _recall_check(conn, c) -> dict:
     return {**check, "ok": recall >= need, "state": "ok" if recall >= need else "low"}
 
 
-def _name_model_check(c) -> dict:
+def _name_model_check(c) -> tuple[dict, dict | None]:
+    """(the check, what the names service says it serves, or None when it is off or not answering)."""
     from . import names
 
     detector = names.for_anonymiser(c)
     if detector is None:
-        return {"key": "name_model", "ok": False, "state": "off"}
+        return {"key": "name_model", "ok": False, "state": "off"}, None
     h = detector.health()
     if not h.get("ok"):
-        return {"key": "name_model", "ok": False, "state": "down"}
-    return {"key": "name_model", "ok": True, "state": "ok", "model": f"{h.get('kind')}, {h.get('model')}"}
+        return {"key": "name_model", "ok": False, "state": "down"}, None
+    return {"key": "name_model", "ok": True, "state": "ok", "model": f"{h.get('kind')}, {h.get('model')}"}, h
 
 
 def _extra_check(conn, c, place: str) -> dict:
@@ -142,7 +157,8 @@ def _extra_check(conn, c, place: str) -> dict:
 def status(conn, c) -> dict:
     """{"open": every check passes, "checks": [{"key", "ok", "state", ...}]} in the order the Privacy page shows."""
     place = reader_place(c)
-    checks = [_recall_check(conn, c), _name_model_check(c), _extra_check(conn, c, place),
+    model_check, serving = _name_model_check(c)
+    checks = [_recall_check(conn, c, serving), model_check, _extra_check(conn, c, place),
               {"key": "reader", "ok": place == "lan", "state": place}]
     return {"open": all(ch["ok"] for ch in checks), "checks": checks}
 
@@ -150,6 +166,8 @@ def status(conn, c) -> dict:
 REASONS = {
     ("recall", "not_measured"): "names caught on your own chats haven't been measured with the extra check and "
                                 "the name model",
+    ("recall", "other_model"): "names caught on your own chats were measured with another name model than the one "
+                               "running now",
     ("recall", "too_few"): "the measurement on your own chats read too few names",
     ("recall", "old"): "the measurement on your own chats is out of date",
     ("recall", "low"): "too few names were caught on your own chats",

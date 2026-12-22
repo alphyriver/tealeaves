@@ -114,15 +114,20 @@ def test_an_outside_reader_reads_stand_ins_and_gets_no_extra_check(conn, monkeyp
 
 # ---------- the checks ----------
 
+TRAINED = {"kind": "trained", "model": "v1", "threshold": 0.5, "trained_at": "2026-12-20T00:00:00+00:00", "seed": 7,
+           "test_share": 0.2}
+GLINER = {"kind": "gliner", "model": "urchade/gliner_multi-v2.1", "threshold": 0.5}
+
+
 def _measured(conn, **over):
     r = {"mentions": 400, "capitalised": 100, "missed_with_model_caps": 8, "missed_with_model_caps_lower": 6,
-         "sweep": True, "name_model": "trained v1", "at": time.time(), **over}
+         "held_out_mentions": 120, "held_out_missed": 2, "sweep": True, "model": TRAINED, "at": time.time(), **over}
     cfg.set_state(conn, "anonymiser_archive_recall", r)
 
 
-def _all_good(monkeypatch):
+def _all_good(monkeypatch, serving=TRAINED):
     _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen3:14b"}])
-    monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": True, "kind": "trained", "model": "v1"})
+    monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": True, **serving})
     return _cfg(name_model={"enabled": True})
 
 
@@ -136,17 +141,52 @@ def test_the_gate_opens_when_every_check_passes(conn, monkeypatch):
     st = gate.status(conn, c)
     assert st["open"] and gate.reasons(st) == []
     rec = _by_key(st)["recall"]
-    assert rec["recall"] == pytest.approx(0.98) and rec["lower_recall"] == pytest.approx(0.98)
+    # a trained model: only the people it held out of training count, as it learned the others' names
+    assert rec["recall"] == pytest.approx(1 - 2 / 120) and rec["mentions"] == 120 and rec["held_out"]
+    assert rec["lower_recall"] is None and rec["measured"] == "trained, v1"
     assert _by_key(st)["name_model"]["model"] == "trained, v1"
+
+
+def test_a_gliner_measurement_counts_every_name(conn, monkeypatch):
+    """GLiNER learned none of these names, so all of them count."""
+    c = _all_good(monkeypatch, GLINER)
+    _measured(conn, model=GLINER, held_out_mentions=0)
+    st = gate.status(conn, c)
+    rec = _by_key(st)["recall"]
+    assert st["open"] and rec["recall"] == pytest.approx(0.98) and rec["mentions"] == 400 and not rec["held_out"]
+    assert rec["lower_recall"] == pytest.approx(0.98)
+
+
+def test_a_trained_models_names_it_learned_dont_open_the_gate(conn, monkeypatch):
+    """98% over every name, but only 90% on the people it never saw: shut."""
+    c = _all_good(monkeypatch)
+    _measured(conn, held_out_missed=12)
+    st = gate.status(conn, c)
+    assert not st["open"] and _by_key(st)["recall"]["state"] == "low"
+
+
+@pytest.mark.parametrize("serving", [
+    GLINER,                                                     # measured the trained model, GLiNER serves
+    {**TRAINED, "trained_at": "2026-12-21T00:00:00+00:00"},     # trained again since
+    {**TRAINED, "threshold": 0.4},                              # threshold changed since
+])
+def test_a_measurement_of_another_model_doesnt_count(conn, monkeypatch, serving):
+    c = _all_good(monkeypatch, serving)
+    _measured(conn)
+    st = gate.status(conn, c)
+    assert not st["open"] and _by_key(st)["recall"]["state"] == "other_model"
+    assert gate.reasons(st) == ["names caught on your own chats were measured with another name model than the one "
+                                "running now"]
 
 
 @pytest.mark.parametrize("over,state,reason", [
     ({"sweep": False}, "not_measured", "haven't been measured"),
-    ({"name_model": None}, "not_measured", "haven't been measured"),
-    ({"mentions": 50, "missed_with_model_caps": 0, "capitalised": 50}, "too_few", "read too few names"),
+    ({"model": None}, "not_measured", "haven't been measured"),
+    ({"model": "trained v1"}, "not_measured", "haven't been measured"),  # from before the model was recorded
+    ({"held_out_mentions": 50, "held_out_missed": 0}, "too_few", "read too few names"),
     ({"at": time.time() - 40 * 86400}, "old", "out of date"),
-    ({"missed_with_model_caps": 40}, "low", "too few names were caught"),
-    ({"mentions": 0}, "too_few", "read too few names"),
+    ({"held_out_missed": 20}, "low", "too few names were caught"),
+    ({"held_out_mentions": 0}, "too_few", "read too few names"),
 ])
 def test_the_recall_check(conn, monkeypatch, over, state, reason):
     c = _all_good(monkeypatch)
@@ -235,12 +275,15 @@ def test_the_extra_check_reads_a_long_text_in_overlapping_pieces(monkeypatch):
         def complete_json(self, job, messages, schema, route):
             text = messages[1]["content"]
             read.append(text)
-            return {"items": [{"text": "mirelda", "kind": "person"}] if "mirelda" in text else []}
+            items = [{"text": "Quintessa", "kind": "person"}] if "Quintessa" in text else []
+            return {"items": items + ([{"text": "mirelda", "kind": "person"}] if "mirelda" in text else [])}
 
     text = ("filler words here " * 20) + "ask mirelda lah"
     finds = an._sweep_cached(Model(), text)
     assert len(read) > 2 and all(len(t) <= 100 for t in read)
     assert finds == [{"text": "mirelda", "kind": "person"}]  # found past the first piece
+    text = ("filler words, Quintessa here " * 12)
+    assert an._sweep_cached(Model(), text) == [{"text": "Quintessa", "kind": "person"}]  # once, not once a piece
     assert an._sweep_cached(Model(), "short") == [] and read[-1] == "short"
     an._sweep_cache_clear()
 
@@ -286,13 +329,14 @@ def test_privacy_lists_each_check_in_words(conn, secrets, monkeypatch):
     gate._forget_place()
     monkeypatch.setattr("tealeaves.api.app.gate.status", lambda conn, c: {"open": True, "checks": [
         {"key": "recall", "ok": True, "state": "ok", "recall": 0.981, "mentions": 412, "need": 0.95,
-         "lower_recall": 0.975, "at": datetime(2026, 12, 20, 2, 0, tzinfo=timezone.utc)},
+         "lower_recall": 0.975, "at": datetime(2026, 12, 20, 2, 0, tzinfo=timezone.utc),
+         "measured": "gliner, urchade/gliner_multi-v2.1"},
         {"key": "name_model", "ok": True, "state": "ok", "model": "trained, v1"},
         {"key": "extra_check", "ok": True, "state": "ok"}, {"key": "reader", "ok": True, "state": "lan"}]})
     page = _flat(_client().get("/privacy").text)
     assert "They all pass." in page
     assert ("Names caught on your own chats Passes. 98.1% of 412 names, 97.5% of those written in lower case, "
-            "measured 20 Dec. Needs 95%.") in page
+            "measured 20 Dec with gliner, urchade/gliner_multi-v2.1. Needs 95%.") in page
     assert "Name model Passes. On and answering (trained, v1)." in page
     assert "Extra check Passes. On: your own model reads each payload" in page
     assert "Your own model Passes. On this network." in page
@@ -303,8 +347,10 @@ def test_gate_rows_say_each_state():
 
     from tealeaves.api.app import _gate_rows
     at = datetime.now(timezone.utc) - timedelta(days=1)
-    base = {"recall": 0.9, "mentions": 80, "need": 0.95, "lower_recall": None, "at": at}
+    base = {"recall": 0.9, "mentions": 80, "need": 0.95, "lower_recall": None, "at": at, "measured": "trained, v1",
+            "held_out": True}
     rows = _gate_rows({"checks": [
+        {"key": "recall", "ok": False, "state": "other_model", **base},
         {"key": "recall", "ok": False, "state": "too_few", "least": 100, **base},
         {"key": "recall", "ok": False, "state": "old", "days": 30, **base},
         {"key": "recall", "ok": False, "state": "low", **base},
@@ -314,7 +360,10 @@ def test_gate_rows_say_each_state():
         {"key": "extra_check", "ok": False, "state": "down"},
         {"key": "reader", "ok": False, "state": "outside"}]}, ZoneInfo("Asia/Singapore"))
     details = [r["detail"] for r in rows]
-    assert details[0].startswith("90.0% of 80 names, measured ") and "at least 100 names" in details[0]
+    assert details.pop(0).endswith("The names service runs another model, threshold or training now; run "
+                                   "anonymiser-eval --archive again.")
+    assert details[0].startswith("90.0% of 80 names of people the name model never saw in training, measured ")
+    assert "with trained, v1" in details[0] and "at least 100 names" in details[0]
     assert "older than 30 days" in details[1] and details[2].endswith("Needs 95%.")
     assert details[3] == "On, but the names service isn't answering."
     assert details[4] == "Off in Settings, under Checks before sending."

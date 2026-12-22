@@ -27,14 +27,14 @@ Presidio and sweep finds that are among the most common English words (about 3,9
 
 **The gate before free text goes out.** Conversations and summaries are where a missed name would leak, so Claude's label tasks go out only while every check passes; the Privacy page lists them (`privacy/gate.py`). Each is automatic:
 
-- names caught on your own chats: the latest `anonymiser-eval --archive`, run with the extra check and the name model on, read at least 100 names, caught at least 95% of them with every pass on (`anonymiser.gate.min_recall`, set from the baseline you measure first) and is at most 30 days old;
+- names caught on your own chats: the latest `anonymiser-eval --archive`, run with the extra check and the name model on, read at least 100 names, caught at least 95% of them with every pass on (`anonymiser.gate.min_recall`, set from the baseline you measure first), is at most 30 days old, and measured the model the names service runs now (same model, threshold and training). For a trained model only the names of the people it held out of training count, as it learned the others; GLiNER learned none, so all count;
 - the name model is on and answering;
 - the extra check is on and your model is answering;
 - your own model is on this network.
 
 The MCP work tools for free text and summaries and search will go through the same gate when they are built. While it is shut, label tasks wait and nothing of them is sent.
 
-**Your own model at an outside address.** If the model gateway sends `local-reader` to an address that isn't loopback, private or link-local (a cloud model, say), the app treats it as outside: your own model reads stand-ins only, as if Settings said so, the extra check doesn't run (it would show that model whatever the other passes missed), the gate stays shut, and the Server settings say why. Where the gateway doesn't answer, nothing changes until it does, and the gate stays shut.
+**Your own model at an outside address.** If the model gateway sends `local-reader` to an address that isn't loopback, private or link-local (a cloud model, say), the app treats it as outside: your own model reads stand-ins only, as if Settings said so, the extra check doesn't run (it would show that model whatever the other passes missed), the gate stays shut, and the Server settings say why. Where the gateway doesn't answer, nothing changes until it does, and the gate stays shut. Tailscale and other carrier-grade NAT addresses (100.64.0.0/10) count as outside too, as they aren't private addresses: point the gateway at the model's address on your own network instead.
 
 People become stable tokens (`Person_017`), you are always `Self`, organisations become `Org_004`, places outside a short list of Singapore towns and countries become `Place_003`, and numbers become typed placeholders such as `[PHONE]`. Real values are stored encrypted with a key in `secrets/pseudonym.key`, never in Postgres in the clear. Answers that come back are swapped to names only when shown to you locally.
 

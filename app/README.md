@@ -194,7 +194,9 @@ are printed.
 5. Measure again with everything on (`anonymiser-eval --archive`, with the extra check and the service). Claude's
    label tasks go out only once that measurement catches `anonymiser.gate.min_recall` of the names (95% by
    default; set it from the baseline in step 1), the name model and the extra check answer, and your own model is
-   on this network. The Privacy page lists each check.
+   on this network. For a trained model only the people it held out of training count. Measure again after you
+   retrain, switch models or change the threshold: a measurement of another model doesn't count. The Privacy page
+   lists each check.
 
 ## Faster mood scoring
 

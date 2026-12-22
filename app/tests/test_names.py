@@ -261,9 +261,11 @@ def test_trained_detector_without_meta_is_named_after_its_folder(tmp_path, monke
 class StubDetector:
     kind = "trained"
     name = "v1"
+    threshold = 0.5
 
     def __init__(self):
         self.calls = []
+        self.meta = {"trained_at": "2026-12-20T00:00:00+00:00", "settings": {"seed": 7, "test_share": 0.2}}
 
     def find(self, texts):
         self.calls.append(list(texts))
@@ -273,7 +275,8 @@ class StubDetector:
 def test_the_service_answers_with_offsets_only():
     det = StubDetector()
     client = TestClient(names.build_app(det))
-    assert client.get("/health").json() == {"ok": True, "kind": "trained", "model": "v1"}
+    assert client.get("/health").json() == {"ok": True, "kind": "trained", "model": "v1", "threshold": 0.5,
+                                            "trained_at": "2026-12-20T00:00:00+00:00", "seed": 7, "test_share": 0.2}
     r = client.post("/find", json={"texts": ["ask zorblax lah", "nothing"]})
     assert r.status_code == 200 and r.json() == {"spans": [[[4, 11, 0.9123]], []]}
     assert client.post("/find", json={"texts": ["x"] * (names.MAX_TEXTS + 1)}).status_code == 413
