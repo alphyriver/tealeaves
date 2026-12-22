@@ -544,9 +544,10 @@ def cmd_rescore(a):
     from . import db, jobs
 
     with db.connect() as conn:
-        n = conn.execute(
-            """UPDATE messages SET needs_rescore = true
-               WHERE NOT needs_rescore AND body IS NOT NULL AND coalesce(media_type, '') <> 'service'""").rowcount
+        n = conn.execute(  # a row in the small queue table per message, never a write to messages (#106)
+            """INSERT INTO message_rescore (message_id)
+               SELECT id FROM messages WHERE body IS NOT NULL AND coalesce(media_type, '') <> 'service'
+               ON CONFLICT DO NOTHING""").rowcount
         jobs.enqueue(conn, "classify", {}, priority=20)
         conn.commit()
     print(f"{n:,} messages queued for scoring again. The worker scores them, then counts again; check that "

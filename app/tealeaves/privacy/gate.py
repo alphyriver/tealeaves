@@ -116,8 +116,9 @@ def _recorded_place(c) -> str:
 
 def reader_place(c) -> str:
     """Where your own model (analysis.models.local, through the model gateway) runs: lan, outside, or unknown.
-    Read from the gateway where this process can, otherwise from the worker's record (#102). Remembered for
-    PLACE_SECONDS."""
+    Read from the gateway where this process holds its key, otherwise from the worker's record (#102). Remembered
+    for PLACE_SECONDS."""
+    from .. import config as cfg
     from .. import runs
 
     key = _whose(c)
@@ -125,7 +126,9 @@ def reader_place(c) -> str:
         hit = _PLACE.get(key)
         if hit and time.monotonic() - hit[1] < PLACE_SECONDS:
             return hit[0]
-    routes = runs.litellm_routes(c)
+    # Without the gateway's key (the web app and the MCP server) the gateway would only answer 401, once a minute in
+    # its log, so go straight to the worker's record. The worker asks with the key, or the default one without it.
+    routes = runs.litellm_routes(c) if cfg.read_secret("litellm_master_key", required=False) else None
     place = _recorded_place(c) if routes is None else _place_from_routes(routes, key[1])
     with _PLACE_LOCK:
         _PLACE[key] = (place, time.monotonic())

@@ -123,7 +123,7 @@ def test_classify_scores_every_pending_message_then_queues_rollups(conn, monkeyp
                         lambda conn, c, real=classifier.classify_pending: real(conn, c, limit=3))
     res = worker.h_classify(conn, _cfg(analysis__classifier={"backend": "lexicon"}), None, {})
     assert res == {"scored": 8}  # three at a time until none is left
-    assert conn.execute("SELECT count(*) FROM messages WHERE needs_rescore").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM message_rescore").fetchone()[0] == 0
     assert conn.execute("SELECT count(DISTINCT message_id) FROM message_scores").fetchone()[0] == 8
     assert _types(conn) == ["rollups"]
 

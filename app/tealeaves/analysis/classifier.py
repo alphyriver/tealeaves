@@ -122,12 +122,15 @@ def get_classifier(c):
 
 
 def classify_pending(conn, c, limit: int = 5000) -> int:
+    """Score the next messages waiting in message_rescore (#106) and take them off it. A score that comes out the
+    same as the one saved is left as it was, so a rescore with the same model writes only what changed."""
     clf = get_classifier(c)
     rows = conn.execute(
-        """SELECT m.id, m.body FROM messages m
+        """SELECT m.id, m.body FROM message_rescore q
+           JOIN messages m ON m.id = q.message_id
            JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_reason IS NULL AND NOT ch.excluded
-           WHERE m.needs_rescore AND m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'
-           ORDER BY m.id LIMIT %s""",
+           WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'
+           ORDER BY q.message_id LIMIT %s""",
         (limit,),
     ).fetchall()
     if not rows:
@@ -140,14 +143,14 @@ def classify_pending(conn, c, limit: int = 5000) -> int:
                VALUES (%s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (message_id, model, model_version) DO UPDATE SET
                  sentiment = EXCLUDED.sentiment, sentiment_label = EXCLUDED.sentiment_label,
-                 emotion = EXCLUDED.emotion, language = EXCLUDED.language, created_at = now()""",
+                 emotion = EXCLUDED.emotion, language = EXCLUDED.language, created_at = now()
+               WHERE (message_scores.sentiment, message_scores.sentiment_label, message_scores.emotion,
+                      message_scores.language) IS DISTINCT FROM
+                     (EXCLUDED.sentiment, EXCLUDED.sentiment_label, EXCLUDED.emotion, EXCLUDED.language)""",
             [(i, clf.name, clf.version, s["sentiment"], s["sentiment_label"], s["emotion"], s["language"])
              for i, s in zip(ids, scores)],
         )
-    conn.execute("UPDATE messages SET needs_rescore = false WHERE id = ANY(%s)", (ids,))
-    # Messages with no text (media, service) never need a score.
-    conn.execute("""UPDATE messages SET needs_rescore = false
-                    WHERE needs_rescore AND (body IS NULL OR media_type = 'service')""")
+    conn.execute("DELETE FROM message_rescore WHERE message_id = ANY(%s)", (ids,))
     return len(ids)
 
 

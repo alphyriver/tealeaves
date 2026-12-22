@@ -277,13 +277,19 @@ class Config:
 
 
 def sync_yaml_to_settings(conn) -> None:
-    """Mirror config.yaml into the settings table. Rows the web UI changed are left alone."""
+    """Mirror config.yaml into the settings table. Rows the web UI changed are left alone, and so are rows whose
+    value is the same already, so a start with nothing changed writes nothing (#104)."""
     flat = flatten(load_yaml())
+    # Read first and upsert only what differs: an upsert that changes nothing still locks its row, which is a WAL
+    # record of its own.
+    have = dict(conn.execute("SELECT key, value FROM settings WHERE key = ANY(%s)", (list(flat),)).fetchall())
     for key, value in flat.items():
+        if key in have and have[key] == json.loads(json.dumps(value)):
+            continue
         conn.execute(
             """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'yaml')
                ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
-               WHERE settings.source = 'yaml'""",
+               WHERE settings.source = 'yaml' AND settings.value IS DISTINCT FROM EXCLUDED.value""",
             (key, json.dumps(value)),
         )
 
@@ -291,11 +297,15 @@ def sync_yaml_to_settings(conn) -> None:
 def set_ui_setting(conn, key: str, value: Any) -> None:
     if key not in UI_KEYS:
         raise ValueError(f"setting {key} cannot be changed from the web UI")
-    conn.execute(
+    conn.execute(  # a save that changes nothing writes nothing (#104)
         """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'ui')
-           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, source = 'ui', updated_at = now()""",
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, source = 'ui', updated_at = now()
+           WHERE settings.value IS DISTINCT FROM EXCLUDED.value OR settings.source <> 'ui'""",
         (key, json.dumps(value)),
     )
+
+
+_ABSENT = object()
 
 
 def get_state(conn, key: str, default: Any = None) -> Any:
@@ -332,8 +342,11 @@ def clear_state(conn, key: str, claim_id: str | None = None) -> None:
 
 
 def set_state(conn, key: str, value: Any) -> None:
+    if get_state(conn, key, _ABSENT) == json.loads(json.dumps(value)):
+        return  # the same value again writes nothing, not even a row lock (#104)
     conn.execute(
         """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'state')
-           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()""",
+           ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now()
+           WHERE settings.value IS DISTINCT FROM EXCLUDED.value""",
         (f"state.{key}", json.dumps(value)),
     )
