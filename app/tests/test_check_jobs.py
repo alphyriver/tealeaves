@@ -761,8 +761,8 @@ def test_work_list_and_work_next_keep_to_one_kind(conn, keys):
     for fn in (server.work_list, server.work_next):
         with pytest.raises(server.Refused, match="unknown kind"):
             _as(caller, fn, kind="moods")
-    assert check_jobs.waiting(conn, _cfg()) == 1 + 3 + 3
-    assert check_jobs.waiting(conn, _cfg(analysis__routes={"check_labels": "none"})) == 1 + 3
+    assert check_jobs.waiting(conn, _cfg()) == 2 + 3 + 3  # both looks at the pair, then 3 and 3
+    assert check_jobs.waiting(conn, _cfg(analysis__routes={"check_labels": "none"})) == 2 + 3
 
 
 @needs_db

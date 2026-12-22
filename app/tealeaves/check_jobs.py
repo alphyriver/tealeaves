@@ -399,8 +399,9 @@ def listing(conn, c: cfg.Config, kind: Kind | None = None) -> list[dict]:
 
 
 def waiting(conn, c: cfg.Config) -> int:
-    """Items Claude has still to answer in its open batches whose kind is switched on, for the Checks page."""
-    return sum(b["total"] - b["done"] for b in open_batches(conn, c))
+    """Tasks Claude has still to answer in its open batches whose kind is switched on, for the Checks page: a pair
+    not yet judged counts twice, once for each look."""
+    return sum(len(_open_items(conn, b["id"], b["job"])) for b in open_batches(conn, c))
 
 
 def state(conn, c: cfg.Config, batch: dict) -> str | None:
