@@ -77,7 +77,17 @@ def test_status_says_when_a_one_off_job_holds_the_gpu(conn):
     until = jobs.gpu_hold(conn)["until"].astimezone(SG)
     page = _flat(_client().get("/").text)
     assert "GPU jobs are paused for name model training." in page and "Questions, mood scoring" in page
-    assert f"they carry on at {until:%H:%M} at the latest." in page
+    # a time on another day carries its date, so this held only before 21:00 in Singapore until it was fixed
+    when = f"{until:%H:%M}" if until.date() == datetime.now(SG).date() else f"{until:%-d %b, %H:%M}"
+    assert f"they carry on at {when} at the latest." in page
+
+
+def test_a_time_after_midnight_carries_its_date():
+    from tealeaves.api.app import _since_day
+    now = datetime(2026, 12, 22, 22, 15, tzinfo=SG)
+    assert _since_day(now + timedelta(hours=1), now) == "23:15"
+    assert _since_day(now + timedelta(hours=3), now) == "23 Dec, 01:15"   # tomorrow, not 01:15 today
+    assert _since_day(now - timedelta(days=1), now) == "21 Dec, 22:15"
 
 
 def test_a_failed_job_names_who_it_was_about_and_try_again_requeues_it(conn):

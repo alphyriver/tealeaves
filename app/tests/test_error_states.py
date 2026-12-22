@@ -221,7 +221,7 @@ def test_telegram_asking_to_wait_is_said_with_when_it_carries_on(conn, secrets):
     telegram_api.set_flood_wait(conn, 4 * 60)
     page = _flat(_client().get("/").text)
     assert re.search(r"Waiting [45] minutes, as Telegram asked\. Telegram limits how fast chats can be read\. "
-                     r"The pull carries on by itself at \d\d:\d\d\.", page)
+                     r"The pull carries on by itself at (\d+ \w{3}, )?\d\d:\d\d\.", page)   # dated after midnight
     telegram_api.set_flood_wait(conn, None)
     assert cfg.get_state(conn, "telegram_flood_wait") is None
     assert "as Telegram asked" not in _client().get("/").text
