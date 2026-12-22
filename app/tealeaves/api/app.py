@@ -337,6 +337,7 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
                   claude_models=[m.split("/")[-1] for m in check_store.label_models(conn, batch["id"])]
                   if batch and batch["claude"] else [],
                   claude_on=check_jobs.on(c),
+                  claude_waiting=check_jobs.waiting(conn, c), claude_prompt=check_jobs.PASTE_PROMPT,
                   any_claude=any(b["claude"] for b in every))
 
 
@@ -2150,7 +2151,7 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
                       address=address, guessed=guessed, mcp_on=c.get("mcp.enabled", True),
                       server_token=bool(cfg.read_secret("mcp_token", required=False)),
                       server_used=_since_words(server_used.astimezone(tz) if server_used else None, now),
-                      tools=tokens.TOOLS, check_tools=tokens.CHECK_TOOLS, presets=tokens.PRESETS,
+                      tools=tokens.TOOLS, check_tools=tokens.WORK_TOOLS, presets=tokens.PRESETS,
                       expiry=tokens.EXPIRY_CHOICES,
                       created=created, error=error, form=form or {}, mcp_down=down,
                       mcp_beat=(f"{beat:%H:%M}" if beat.date() == now.date() else f"{beat:%-d %b, %H:%M}") if beat else None)

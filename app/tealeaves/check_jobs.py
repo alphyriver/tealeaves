@@ -1,8 +1,12 @@
-"""Claude labels the Checks batches (#176) through the tealeaves MCP server, so the model switch and the
+"""The work queue (#41): Claude does ratings and picks through the tealeaves MCP server, so the model switch and the
 short-conversation threshold need no hand work. There is no Anthropic API key: Claude is the MCP client, on the
-owner's own account, and reaches tealeaves only through the MCP server's check tools (mcp_server/server.py).
+owner's own account, and reaches tealeaves only through the MCP server's work tools (work_list, work_next and
+work_submit in mcp_server/server.py). The app never calls out: someone starts a Claude session and asks it.
 
-Three kinds of labelling, each for one kind of batch on the Checks page (#50), labelled the way you would by hand:
+The queue is Claude's batches on the Checks page (#50): each item belongs to a batch, which is the run it was made
+in, and is of one kind of work (KINDS), with its prompt, its prompt version and the JSON schema its answer must
+follow. Each kind has a switch on the Settings page (analysis.routes.<kind>, off until switched on). Three kinds so
+far, each labelled the way you would by hand:
 - check_labels: the 50 conversations (follow-up questions and sharing on each side, and disagreement);
 - check_short: the 100 short conversations (#89: a plan, something personal, a disagreement);
 - check_pairs: the bake-off's blind pairs (#82), each served twice with the summaries swapped, because a model judge
@@ -19,12 +23,12 @@ What is served, and how:
 - Answers come back as numbers, yes or no, or a pick, checked against the kind's schema and stored in check_items like
   yours, with labelled_by 'claude', the model as the client reported it, the prompt version and the MCP token.
 
-The tasks and answers are plain dictionaries, so a general MCP work queue (0.8.0) can serve and store them too.
-Routes: analysis.routes.check_labels, check_short and check_pairs are mcp or none (config.check_route).
+A new kind (trait ratings for #37, say) adds an entry to KINDS, its prompt and how its answer is stored.
 """
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 
 import jsonschema
 from psycopg.types.json import Jsonb
@@ -42,28 +46,70 @@ from .privacy.anonymiser import SELF_TOKEN
 # invalid (#56). Only the conversation and the summaries are pseudonymised; the name check still reads it all.
 FIXED_FIELDS = frozenset({"task", "kind", "instructions", "answer_schema", "notes"})
 
-JOB_FOR_KIND = {kind: job for job, kind in cfg.CHECK_JOB_TYPES.items()}
-KIND_WORDS = {"check_labels": "conversation labels", "check_short": "short conversation",
-              "check_pairs": "summary pair"}
 TRANSCRIPT_MESSAGES = 200  # most messages of a conversation read, start and end kept, as for a summary
 MAX_TASKS = 5
 MODEL_MAX = 80
 COUNT = {"type": "integer", "minimum": 0, "maximum": 99}
-SCHEMAS = {
-    "check_labels": {"type": "object", "required": [k for k, _ in checks.SESSION_FIELDS] + ["disagreement"],
-                     "properties": {**{k: COUNT for k, _ in checks.SESSION_FIELDS},
-                                    "disagreement": {"type": "boolean"}}},
-    "check_short": {"type": "object", "required": [k for k, _ in checks.SHORT_FIELDS],
-                    "properties": {k: {"type": "boolean"} for k, _ in checks.SHORT_FIELDS}},
-    "check_pairs": {"type": "object", "required": ["pick"],
-                    "properties": {"pick": {"type": "string", "enum": ["first", "second", "same"]}}},
-}
+
+
+@dataclass(frozen=True)
+class Kind:
+    """A kind of work on the queue: its key (the switch analysis.routes.<job>, its prompt, and the job type of a
+    request held for your approval), the Checks batches it labels, what the tools call it, the schema an answer
+    must match, and whether each item is served once (looks (None,)) or twice with the summaries swapped."""
+    job: str
+    batch_kind: str
+    words: str
+    schema: dict
+    looks: tuple = (None,)
+
+    def value(self, answer: dict) -> dict:
+        """An answer, already checked against the schema, as it is stored (a pair's two looks are combined first)."""
+        if self.job == "check_short":
+            return {k: bool(answer[k]) for k, _ in checks.SHORT_FIELDS}
+        out = {k: int(answer[k]) for k, _ in checks.SESSION_FIELDS}
+        out["disagreement"] = bool(answer["disagreement"])
+        return out
+
+
+KINDS = {k.job: k for k in (
+    Kind("check_labels", "session_labels", "conversation labels",
+         {"type": "object", "required": [k for k, _ in checks.SESSION_FIELDS] + ["disagreement"],
+          "properties": {**{k: COUNT for k, _ in checks.SESSION_FIELDS}, "disagreement": {"type": "boolean"}}}),
+    Kind("check_short", "short_sessions", "short conversation",
+         {"type": "object", "required": [k for k, _ in checks.SHORT_FIELDS],
+          "properties": {k: {"type": "boolean"} for k, _ in checks.SHORT_FIELDS}}),
+    Kind("check_pairs", "pairs", "summary pair",
+         {"type": "object", "required": ["pick"],
+          "properties": {"pick": {"type": "string", "enum": ["first", "second", "same"]}}}, looks=(1, 2)),
+)}
+assert {k.job: k.batch_kind for k in KINDS.values()} == cfg.CHECK_JOB_TYPES
+JOB_FOR_KIND = {k.batch_kind: k.job for k in KINDS.values()}
+KIND_WORDS = {k.job: k.words for k in KINDS.values()}
+SCHEMAS = {k.job: k.schema for k in KINDS.values()}
 CLAUDE_TAG = " (Claude's labels)"
+# What the Checks page offers to paste into Claude: the app never starts a Claude session itself.
+PASTE_PROMPT = ("Use the tealeaves MCP server's work tools to do the ratings and picks waiting in tealeaves: call "
+                "work_list, then work_next for tasks and work_submit for each answer, following each task's "
+                "instructions and answer_schema exactly, until work_next has nothing left. Give the model you are "
+                "as model.")
 TASK_RE = re.compile(r"C(\d+)(?:\.([12]))?")
 
 
 class TaskError(ValueError):
     """A task that can't be served or saved: unknown, already answered, or an answer that isn't one of the choices."""
+
+
+def kind_for(value: str | None) -> Kind | None:
+    """The kind a tool's kind argument names, by its key (check_labels) or its words (conversation labels); None for
+    no kind. Raises TaskError for one it doesn't know."""
+    v = " ".join(str(value or "").split()).lower()
+    if not v:
+        return None
+    for k in KINDS.values():
+        if v in (k.job, k.words, k.words + "s"):
+            return k
+    raise TaskError("unknown kind: use one from work_list (" + ", ".join(k.words for k in KINDS.values()) + ")")
 
 
 # ---------------------------------------------------------------- starting
@@ -122,12 +168,13 @@ def unfinished(conn) -> list[dict]:
     return [b for b in checks.batches(conn) if b["claude"] and not b["finished"]]
 
 
-def open_batches(conn, c: cfg.Config) -> list[dict]:
-    """Claude's unfinished batches whose labelling is on, oldest first, with what each kind is called."""
+def open_batches(conn, c: cfg.Config, kind: Kind | None = None) -> list[dict]:
+    """Claude's unfinished batches whose kind of work is switched on (only of `kind` if given), oldest first, with
+    what each kind is called."""
     out = []
     for b in sorted(unfinished(conn), key=lambda b: b["id"]):
         job = JOB_FOR_KIND[b["kind"]]
-        if cfg.check_route(c, job) == "mcp":
+        if cfg.check_route(c, job) == "mcp" and (kind is None or kind.job == job):
             out.append({**b, "job": job})
     return out
 
@@ -193,8 +240,8 @@ def _raw_task(ctx, job: str, item: tuple, look: int | None) -> dict:
     iid, sid, _person_ids, text_a, text_b, a_first = item
     _version, template = llm_jobs.load_prompt(job)
     instructions = llm_jobs.fill(template, owner=SELF_TOKEN)  # fixed text: never your name, never pseudonymised
-    task = {"task": f"C{iid}" + (f".{look}" if look else ""), "kind": KIND_WORDS[job],
-            "instructions": instructions, "answer_schema": SCHEMAS[job]}
+    task = {"task": f"C{iid}" + (f".{look}" if look else ""), "kind": KINDS[job].words,
+            "instructions": instructions, "answer_schema": KINDS[job].schema}
     if job == "check_pairs":
         shown = (text_a, text_b) if a_first else (text_b, text_a)
         first, second = shown if look == 1 else shown[::-1]
@@ -213,17 +260,15 @@ def _open_items(conn, bid: int, job: str) -> list[tuple[tuple, int | None]]:
     out = []
     for row in rows:
         item, answer = row[:6], row[6] or {}
-        if job == "check_pairs":
-            looks = answer.get("looks") or {}
-            out += [(item, look) for look in (1, 2) if str(look) not in looks]
-        else:
-            out.append((item, None))
+        looks = answer.get("looks") or {}
+        out += [(item, look) for look in KINDS[job].looks if look is None or str(look) not in looks]
     return out
 
 
-def next_tasks(ctx, batch_id: int | None = None, limit: int = 3) -> dict:
-    """Up to `limit` tasks from Claude's open batches (or one batch), each pseudonymised and checked for names. Stops
-    at a task whose kind waits for your approval. ctx is an llm_jobs.Ctx; its anonymiser does the stand-ins."""
+def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | None = None) -> dict:
+    """Up to `limit` tasks from Claude's open batches (or one batch, or one kind), each pseudonymised and checked for
+    names. Stops at a task whose kind waits for your approval. ctx is an llm_jobs.Ctx; its anonymiser does the
+    stand-ins."""
     limit = max(1, min(int(limit), MAX_TASKS))
     # A conversation is free text: it goes out only while the privacy gate is open (#3).
     st = gate.status(ctx.conn, ctx.c)
@@ -233,7 +278,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3) -> dict:
     tasks: list[dict] = []
     notes: list[str] = []
     caps = 0  # capitalised words replaced with [NAME] in the tasks sent (#60)
-    for batch in open_batches(ctx.conn, ctx.c):
+    for batch in open_batches(ctx.conn, ctx.c, kind):
         if batch_id is not None and batch["id"] != batch_id:
             continue
         job = batch["job"]
@@ -247,7 +292,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3) -> dict:
             if len(tasks) >= limit:
                 return {"tasks": tasks, "notes": notes + ([_caps_note(caps)] if caps else [])}
             # conversation text: swept by the local model where anonymiser.llm_sweep is on, as anything sent to Claude
-            clean = ctx.anon.pseudonymise(_raw_task(ctx, job, item, look), purpose="mcp:check_next",
+            clean = ctx.anon.pseudonymise(_raw_task(ctx, job, item, look), purpose="mcp:work_next",
                                           sweep=bool(ctx.c.get("anonymiser.llm_sweep")), keep=FIXED_FIELDS,
                                           caps=True)
             # The last check: no name of the people in it or yours, and no name the app knows at all in the
@@ -273,7 +318,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3) -> dict:
     if caps:
         notes.append(_caps_note(caps))
     if not tasks and not notes:
-        notes.append("Nothing to label right now.")
+        notes.append("Nothing to do right now.")
     return {"tasks": tasks, "notes": notes}
 
 
@@ -298,31 +343,32 @@ def submit(conn, c: cfg.Config, task: str, answer: dict, model: str, token_id: i
     """Save Claude's answer to one task. Returns what was saved and how many tasks its batch has left."""
     m = TASK_RE.fullmatch(str(task or "").strip())
     if not m:
-        raise TaskError("unknown task: use the task value from check_next")
+        raise TaskError("unknown task: use the task value from work_next")
     iid, look = int(m.group(1)), int(m.group(2)) if m.group(2) else None
     row = conn.execute(
         """SELECT b.id, b.kind, b.labeller, i.answered_at, i.a_first, i.answer FROM check_items i
            JOIN check_batches b ON b.id = i.batch_id WHERE i.id = %s""", (iid,)).fetchone()
     if row is None or row[2] != "claude":
-        raise TaskError("unknown task: use the task value from check_next")
+        raise TaskError("unknown task: use the task value from work_next")
     bid, kind, _labeller, answered, a_first, stored = row
     job = JOB_FOR_KIND[kind]
+    work = KINDS[job]
     if cfg.check_route(c, job) != "mcp":
-        raise TaskError("Claude's labelling of this kind is off in tealeaves")
+        raise TaskError("this kind of work is switched off in tealeaves")
     if answered is not None:
         raise TaskError("this task is already answered")
-    if (job == "check_pairs") != (look is not None):
-        raise TaskError("unknown task: use the task value from check_next")
+    if look not in work.looks:
+        raise TaskError("unknown task: use the task value from work_next")
     if drop_unsendable(conn, bid):
         if not conn.execute("SELECT 1 FROM check_items WHERE id = %s", (iid,)).fetchone():
             raise TaskError("this task is no longer available")
     try:
-        jsonschema.validate(answer, SCHEMAS[job])
+        jsonschema.validate(answer, work.schema)
     except jsonschema.ValidationError as e:
         raise TaskError(f"the answer doesn't match answer_schema: {e.message}") from None
     version = llm_jobs.load_prompt(job)[0]
     model = " ".join(str(model or "").split())[:MODEL_MAX] or "not given"
-    if job == "check_pairs":
+    if work.looks != (None,):
         looks = dict((stored or {}).get("looks") or {})
         if str(look) in looks:
             raise TaskError("this task is already answered")
@@ -331,11 +377,8 @@ def submit(conn, c: cfg.Config, task: str, answer: dict, model: str, token_id: i
             conn.execute("UPDATE check_items SET answer = %s WHERE id = %s", (Jsonb({"looks": looks}), iid))
             return {"saved": task, "left": _left(conn, bid)}
         value = {"pick": looks["1"] if looks["1"] == looks["2"] else "same", "orders": [looks["1"], looks["2"]]}
-    elif job == "check_short":
-        value = {k: bool(answer[k]) for k, _ in checks.SHORT_FIELDS}
     else:
-        value = {k: int(answer[k]) for k, _ in checks.SESSION_FIELDS}
-        value["disagreement"] = bool(answer["disagreement"])
+        value = work.value(answer)
     checks.record_claude(conn, bid, iid, value, model, version, token_id)
     return {"saved": task, "left": _left(conn, bid)}
 
@@ -347,12 +390,18 @@ def _left(conn, bid: int) -> int:
     return row[1] if row else 0
 
 
-# ---------------------------------------------------------------- for the page and check_list
+# ---------------------------------------------------------------- for the page and work_list
 
-def listing(conn, c: cfg.Config) -> list[dict]:
-    """Claude's open batches as check_list shows them: no subject lines, no names."""
-    return [{"batch": b["id"], "kind": KIND_WORDS[b["job"]], "title": b["title"], "labelled": b["done"],
-             "to_label": b["total"] - b["done"]} for b in open_batches(conn, c)]
+def listing(conn, c: cfg.Config, kind: Kind | None = None) -> list[dict]:
+    """Claude's open batches as work_list shows them: no subject lines, no names."""
+    return [{"batch": b["id"], "kind": KINDS[b["job"]].words, "title": b["title"], "labelled": b["done"],
+             "to_label": b["total"] - b["done"]} for b in open_batches(conn, c, kind)]
+
+
+def waiting(conn, c: cfg.Config) -> int:
+    """Tasks Claude has still to answer in its open batches whose kind is switched on, for the Checks page: a pair
+    not yet judged counts twice, once for each look."""
+    return sum(len(_open_items(conn, b["id"], b["job"])) for b in open_batches(conn, c))
 
 
 def state(conn, c: cfg.Config, batch: dict) -> str | None:

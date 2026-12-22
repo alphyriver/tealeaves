@@ -123,6 +123,9 @@ DEFAULTS: dict[str, Any] = {
 # Keys the web UI may change (stored in the settings table with source='ui'). The settings page
 # (api/settings_page.py) says what each one does.
 UI_KEYS = {
+    "analysis.routes.check_labels",
+    "analysis.routes.check_short",
+    "analysis.routes.check_pairs",
     "me.names",
     "me.telegram_user_id",
     "import.platforms.telegram.api_pull",
@@ -166,16 +169,16 @@ def claude_enabled(c: "Config") -> bool:
     return bool(on)
 
 
-# Claude labels the Checks batches (#176) through the tealeaves MCP server, with Claude as the MCP client: kind of
-# labelling -> the batch kind it labels. Each is mcp or none (a model can't be checked against its own labels, so
-# there is no local choice), set in config.yaml only. There is no Anthropic API key: the Claude API route stays off.
+# The kinds of work Claude does through the tealeaves MCP server's work tools (#41), with Claude as the MCP client:
+# work kind -> the Checks batch kind it labels. Each is mcp or none (a model can't be checked against its own labels,
+# so there is no local choice), switched on the Settings page and off until you switch it on. There is no Anthropic
+# API key: the Claude API route stays off.
 CHECK_JOB_TYPES = {"check_labels": "session_labels", "check_short": "short_sessions", "check_pairs": "pairs"}
 
 
 def check_route(c: "Config", job_type: str) -> str:
-    """mcp or none for a kind of Checks labelling. Unset means mcp while the MCP server is on (mcp.enabled)."""
-    wanted = c.get(f"analysis.routes.{job_type}")
-    if wanted not in (None, "", "mcp"):
+    """mcp or none for a kind of work. mcp only when it is switched on and the MCP server is on (mcp.enabled)."""
+    if c.get(f"analysis.routes.{job_type}") != "mcp":
         return "none"
     return "mcp" if c.get("mcp.enabled", True) else "none"
 

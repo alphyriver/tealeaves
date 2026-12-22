@@ -202,7 +202,9 @@ def seed(today: date | None = None) -> dict:
 
         laptop, _ = tokens.create(conn, "laptop", list(tokens.READ_TOOLS))
         tokens.create(conn, "phone", ["list_people", "person_profile"], days=90)
-        tokens.create(conn, "labelling", list(tokens.CHECK_TOOLS))  # Claude labels the Checks batches (#176)
+        tokens.create(conn, "labelling", list(tokens.WORK_TOOLS))  # Claude's ratings and picks (#41)
+        for job in ("check_labels", "check_short", "check_pairs"):  # switched on, as for Claude's batch below
+            cfg.set_ui_setting(conn, f"analysis.routes.{job}", "mcp")
         conn.execute("UPDATE mcp_tokens SET last_used_at = now() - interval '2 hours' WHERE id = %s", (laptop,))
         for tool, status in (("list_people", "ok"), ("person_profile", "ok"), ("open_loops", "refused")):
             conn.execute("""INSERT INTO mcp_calls (at, token_id, tool, args, status, size_bytes)
@@ -267,7 +269,7 @@ def seed(today: date | None = None) -> dict:
             checks.record_claude(conn, claude, checks.next_item(conn, claude)["id"], {
                 "follow_up_questions_me": mine, "follow_up_questions_them": theirs, "self_disclosure_me": me_share,
                 "self_disclosure_them": them_share, "disagreement": disagree},
-                "claude-opus-5-5", "check_labels.v1", None)
+                "claude-opus-5-5", "check_labels.v2", None)
 
         # Questions about the chats (#68): one answered from Mei Ling Tan's summaries, citing two of the four it read,
         # and one still waiting for the model.

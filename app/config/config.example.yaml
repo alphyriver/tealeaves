@@ -40,8 +40,8 @@ analysis:
     topics: local
     person_labels: local
     self_profile: local
-    # Claude labels the Checks batches through the MCP server (#176): mcp or none. Unset means mcp while
-    # mcp.enabled is true. Claude, connected with a token that can label checks, reads the items with stand-ins.
+    # Ratings and picks by Claude through the MCP server's work tools (#41): mcp or none, also on the Settings page.
+    # Unset means none. Claude, connected with a token given "Ratings and picks", reads the items with stand-ins.
     # check_labels: mcp           # 50 conversations: follow-up questions, sharing, disagreement
     # check_short: mcp            # 100 short conversations, before analysis.summary_min_messages goes up
     # check_pairs: mcp            # the model comparison's blind pairs

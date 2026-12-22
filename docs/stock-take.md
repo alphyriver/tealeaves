@@ -24,6 +24,7 @@ Status key: **Done** (built and tested here), **Untested** (built, not yet run w
 | Anonymiser (names, SG patterns, Presidio, LLM sweep) | Partial | 100% on a 20-line synthetic test set; real recall unknown until you write your own test lines |
 | Claude route, approvals, outbound log | Done | Tested with a stand-in model |
 | MCP: list_people, person_profile, self_profile, get_metrics, open_loops | Done | Token, pseudonymised answers, call log |
+| MCP work queue: work_list, work_next, work_submit (#41) | Done | Claude's ratings and picks on the Checks batches; own token scope, a switch per kind, first task of each kind approved, refusals logged |
 | Web UI (settings, people, chats, approvals, outbound, preview, annotations) | Done | |
 | Forget a person | Done | |
 | Grafana: six POC dashboards | Partial | 49 panel queries run; radar and calendar panels need the plugin, untested; topics stream graph left out |

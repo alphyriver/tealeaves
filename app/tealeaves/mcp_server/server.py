@@ -4,9 +4,10 @@ Claude sees pseudonyms (Person_017) and Self, never names. Every response passes
 written to outbound_log. Excluded people return nothing and are never listed. The read tools write nothing
 except the outbound log and the call record, and never return message text.
 
-The check tools (#176, check_jobs) are the exception, in their own scope: check_next serves the conversations of
-Claude's Checks batches with stand-ins in place of every name (never a subject line), the first of each kind held
-for your approval, and check_submit saves Claude's labels on those items and nowhere else.
+The work tools (#41, check_jobs) are the exception, in their own scope ("Ratings and picks"): work_next serves the
+items of Claude's Checks batches (conversations with stand-ins in place of every name, never a subject line), the
+first of each kind held for your approval, and work_submit saves Claude's answers on those items and nowhere else.
+A refused answer is recorded in mcp_calls as refused, with the reason.
 
 Each app has its own token, made on the Integrations page (tokens.py): a token lists and calls only the tools
 in its scope, and every call is recorded in mcp_calls with the token that made it, refused and failed calls too.
@@ -43,9 +44,9 @@ log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """Access to the owner's personal chat analysis. People appear as stable tokens such as Person_017;
 the owner is Self. Tokens are stable across conversations. Ratings are model guesses from text with evidence and
-confidence, not measurements; compare a person with their own past rather than with others. With the check tools,
-label the owner's Checks batches: check_list, then check_next for tasks and check_submit for each answer, following
-each task's instructions and answer_schema, until check_next has nothing left."""
+confidence, not measurements; compare a person with their own past rather than with others. With the work tools,
+do the owner's ratings and picks: work_list, then work_next for tasks and work_submit for each answer, following
+each task's instructions and answer_schema, until work_next has nothing left."""
 
 # What the tool running now has sent back: {"outbound_id": ..., "size": ...}, filled in by _respond.
 _CALL: contextvars.ContextVar[dict | None] = contextvars.ContextVar("tealeaves_mcp_call", default=None)
@@ -74,13 +75,22 @@ class ScopedServer(MCPServer):
         try:
             result = await super().call_tool(name, arguments, context)
         except Exception as exc:
-            await anyio.to_thread.run_sync(_record, caller, name, args, "failed", type(exc).__name__)
+            # The SDK wraps what a tool raises in a ToolError; Refused is a tool turning the call down, anything else
+            # a failure, recorded by its type only.
+            why = exc.__cause__ if isinstance(exc.__cause__, Refused) else None
+            await anyio.to_thread.run_sync(_record, caller, name, args, "refused" if why else "failed",
+                                           str(why) if why else type(exc).__name__)
             raise
         finally:
             _CALL.reset(mark)
         await anyio.to_thread.run_sync(_record, caller, name, args, "ok", None, state.get("size"),
                                        state.get("outbound_id"))
         return result
+
+
+class Refused(ToolError):
+    """A call the tool turns down, such as an answer to a task that isn't open: recorded as refused, with the reason,
+    and returned to the app as an error. The reason is the app's own words."""
 
 
 def _record(caller, name, args, status, detail=None, size=None, outbound_id=None) -> None:
@@ -484,44 +494,56 @@ def _check_llm(c, conn):
     return LLM(c, conn)
 
 
-@server.tool(description="Claude's open batches on the Checks page, as stand-ins and counts: what each labels and "
-                         "how many tasks it has left. Take tasks with check_next and answer each with check_submit.")
-def check_list() -> dict:
+@server.tool(description="Claude's open work in tealeaves (ratings and picks), as stand-ins and counts: each batch, its "
+                         "kind and how many tasks it has left. kind keeps to one kind. Take tasks with work_next and "
+                         "answer each with work_submit.")
+def work_list(kind: str = "") -> dict:
     with db.tx() as conn:
-        batches = check_jobs.listing(conn, cfg.Config.load(conn))
-    return _respond("check_list", {"batches": batches})
+        try:
+            batches = check_jobs.listing(conn, cfg.Config.load(conn), check_jobs.kind_for(kind))
+        except check_jobs.TaskError as e:
+            raise Refused(str(e)) from None
+    return _respond("work_list", {"batches": batches})
 
 
-@server.tool(description="Up to limit (1 to 5) tasks to label from Claude's open Checks batches; batch (from "
-                         "check_list) keeps to one. Each task has instructions, answer_schema and the conversation "
-                         "with stand-ins; a pair task also has summary_1 and summary_2. Answer each with "
-                         "check_submit. notes say when a kind waits for approval in tealeaves.")
-def check_next(batch: int | None = None, limit: int = 3) -> dict:
+@server.tool(description="Up to limit (1 to 5) tasks from Claude's open work; kind or batch (from work_list) keeps to "
+                         "one. Each task has instructions, answer_schema and its material with stand-ins: a "
+                         "conversation, and for a pair also summary_1 and summary_2. Answer each with work_submit. "
+                         "notes say when a kind waits for approval in tealeaves.")
+def work_next(kind: str = "", batch: int | None = None, limit: int = 3) -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
+        try:
+            want = check_jobs.kind_for(kind)
+        except check_jobs.TaskError as e:
+            raise Refused(str(e)) from None
         llm = _check_llm(c, conn)
         try:
-            out = check_jobs.next_tasks(llm_jobs.Ctx(conn, c, llm, job_id=None), batch, limit)
+            out = check_jobs.next_tasks(llm_jobs.Ctx(conn, c, llm, job_id=None), batch, limit, want)
         except llm_jobs.NoOwner:
-            out = {"tasks": [], "notes": ["Nothing to label yet."]}
+            out = {"tasks": [], "notes": ["Nothing to do yet."]}
         finally:
             if llm is not None:
                 llm.http.close()
-    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS)
+    return _respond("work_next", out, keep=check_jobs.FIXED_FIELDS)
 
 
-@server.tool(description="Save the answer to one task from check_next. task: its task value. answer: JSON that "
+@server.tool(description="Save the answer to one task from work_next. task: its task value. answer: JSON that "
                          "matches its answer_schema. model: the model you are, e.g. claude-opus-5-5. Returns how many "
-                         "tasks its batch has left.")
-def check_submit(task: str, answer: dict, model: str = "") -> dict:
+                         "tasks its batch has left; an answer that can't be saved comes back as an error saying why.")
+def work_submit(task: str, answer: dict, model: str = "") -> dict:
     caller = tokens.CURRENT.get()
     with db.tx() as conn:
         try:
             out = check_jobs.submit(conn, cfg.Config.load(conn), task, answer, model,
                                     caller.id if caller else None)
         except check_jobs.TaskError as e:
-            out = {"error": str(e)}
-    return _respond("check_submit", out)
+            refused = str(e)
+        else:
+            refused = None
+    if refused is not None:
+        raise Refused(refused)
+    return _respond("work_submit", out)
 
 
 class TokenAuth:
