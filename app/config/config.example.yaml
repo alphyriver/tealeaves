@@ -1,6 +1,6 @@
 # Copy to config/config.yaml and edit. Values you change later in the settings page win over this file.
 me:
-  display_name: "Alph"
+  display_name: "Me"            # your name as these pages show it; anything sent out says Self
   telegram_user_id: null        # only needed for single-chat exports; full exports carry it
   names: []                     # your display name(s), for group chats in HTML exports (no user ids there)
 timezone: Asia/Singapore
