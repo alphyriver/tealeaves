@@ -130,6 +130,11 @@ def test_push_metrics_prints_what_was_sent(conn, monkeypatch, capsys):
     _run("push-metrics")
     res = _last_json(capsys.readouterr().out)
     assert res["samples"] >= 2  # at least the two jobs-pending gauges
+    assert res["rollups"] == "sent"
+    sent.clear()
+    _run("push-metrics")  # by hand the rollups go even when unchanged (#124)
+    assert _last_json(capsys.readouterr().out)["rollups"] == "sent"
+    assert any(u.endswith("/internal/force_flush") for u in sent)
     assert sent and all(u.startswith("http://victoriametrics:8428/") for u in sent)
 
 

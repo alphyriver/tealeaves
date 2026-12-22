@@ -2,14 +2,18 @@
 so a backfill draws history at the right dates.
 
 Labels stay small: platform, person (p017 for tracked people, self for you; never a name), direction and
-scope. Every push replaces the earlier one: the rollup series (job="tealeaves_rollup") are deleted and written
-again, which is cheap at this size and means corrected values never sit beside stale ones.
+scope. A push that sends the rollups replaces the earlier ones: the rollup series (job="tealeaves_rollup") are
+deleted and written again, so corrected values never sit beside stale ones. The rollups are sent only when the
+series would differ from the last ones sent (#124): a fingerprint of them is kept in state, and an unchanged
+push skips the delete, the import and the flush, which rewrote every series in VictoriaMetrics for nothing.
+`tealeaves push-metrics` sends them anyway, for a VictoriaMetrics that lost them.
 
 VictoriaMetrics drops samples older than its retention period, so set -retentionPeriod long enough for your
 whole history (the compose file uses 100y).
 """
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from datetime import date, datetime, time as dtime, timezone
@@ -17,6 +21,7 @@ from zoneinfo import ZoneInfo
 
 import httpx
 
+from .. import config as cfg
 from .. import db, jobs
 
 log = logging.getLogger(__name__)
@@ -64,8 +69,15 @@ def _line(name: str, labels: dict, value: float, ts_ms: int) -> str:
     return f"{name}{{{lab}}} {value} {ts_ms}"
 
 
-def build_lines(conn, c) -> list[str]:
-    tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+ROLLUPS_SENT = "metrics_rollups_sent"  # state: the fingerprint of the rollup series last sent (#124)
+
+
+def _tz(c) -> ZoneInfo:
+    return ZoneInfo(c.get("timezone") or "Asia/Singapore")
+
+
+def rollup_series(conn, c) -> list[tuple[str, dict, float, date]]:
+    """The rollup series to push, as (name, labels, value, day described)."""
     me = db.me_person_id(conn)
     min_msgs = int(c.get("metrics.min_messages_for_series") or 20)
     allowed = {r[0] for r in conn.execute(
@@ -76,7 +88,7 @@ def build_lines(conn, c) -> list[str]:
         """SELECT scope, person_id, period, period_start, metric, value FROM metric_rollups
            WHERE scope IN ('person', 'all', 'self') AND period IN ('day', 'week', 'month')"""
     ).fetchall()
-    lines = []
+    series = []
     for scope, pid, period, start, metric, value in rows:
         base, _, direction = metric.partition(".")
         spec = SERIES.get(base)
@@ -88,8 +100,26 @@ def build_lines(conn, c) -> list[str]:
                   "person": person_label(pid if scope != "all" else None, me)}
         if direction:
             labels["direction"] = direction
-        lines.append(_line(spec[0], labels, value, _ts_ms(start, tz)))
-    return lines
+        series.append((spec[0], labels, value, start))
+    return series
+
+
+def build_lines(conn, c, series: list | None = None) -> list[str]:
+    tz = _tz(c)
+    return [_line(name, labels, value, _ts_ms(start, tz))
+            for name, labels, value, start in (rollup_series(conn, c) if series is None else series)]
+
+
+def fingerprint(c, series: list) -> str:
+    """Changes when any series sent would change: a value, a day, a label, who is tracked, the time zone. Made from
+    the day described, not the timestamp, since today's points are stamped with the time of the push. Sorted in
+    memory, so a different row order from Postgres gives the same fingerprint and no sort spills to disk."""
+    rows = sorted(f"{name}{sorted(labels.items())} {value!r} {start.isoformat()}"
+                  for name, labels, value, start in series)
+    h = hashlib.sha256(str(_tz(c)).encode())
+    for row in rows:
+        h.update(b"\n" + row.encode())
+    return h.hexdigest()
 
 
 def pipeline_lines(conn, anonymiser_recall: float | None = None) -> list[str]:
@@ -125,19 +155,31 @@ def pipeline_lines(conn, anonymiser_recall: float | None = None) -> list[str]:
     return lines
 
 
-def push(conn, c, rollups: bool = True) -> dict:
+def push(conn, c, rollups: bool = True, force: bool = False) -> dict:
+    """Send the pipeline metrics, and the rollups when they differ from the last ones sent or force is set. The
+    fingerprint is kept only after VictoriaMetrics took every batch, and with the caller's commit, so a push that
+    fails is sent again next time."""
     url = (c.get("metrics.victoriametrics_url") or "").rstrip("/")
     if not url:
         return {"skipped": "no victoriametrics_url"}
+    res = {}
     with httpx.Client(timeout=120) as http:
         n = 0
         if rollups:
-            http.post(f"{url}/api/v1/admin/tsdb/delete_series", params={"match[]": '{job="tealeaves_rollup"}'})
-            lines = build_lines(conn, c)
-            for i in range(0, len(lines), 50_000):
-                r = http.post(f"{url}/api/v1/import/prometheus", content="\n".join(lines[i:i + 50_000]).encode())
-                r.raise_for_status()
-            n += len(lines)
+            series = rollup_series(conn, c)
+            fp = fingerprint(c, series)
+            if not force and cfg.get_state(conn, ROLLUPS_SENT) == fp:
+                res["rollups"] = "unchanged"
+            else:
+                http.post(f"{url}/api/v1/admin/tsdb/delete_series", params={"match[]": '{job="tealeaves_rollup"}'})
+                lines = build_lines(conn, c, series)
+                for i in range(0, len(lines), 50_000):
+                    r = http.post(f"{url}/api/v1/import/prometheus",
+                                  content="\n".join(lines[i:i + 50_000]).encode())
+                    r.raise_for_status()
+                n += len(lines)
+                cfg.set_state(conn, ROLLUPS_SENT, fp)
+                res["rollups"] = "sent"
         # Per-import and per-day counters are rebuilt from the database each time, so drop their old
         # points first. Gauges read "now" (jobs pending, recall, last import) are only appended,
         # so they build up a history across pushes.
@@ -148,18 +190,20 @@ def push(conn, c, rollups: bool = True) -> dict:
         r = http.post(f"{url}/api/v1/import/prometheus", content="\n".join(pl).encode())
         r.raise_for_status()
         n += len(pl)
-        _refresh(http, url)
-    return {"samples": n}
+        _refresh(http, url, flush=res.get("rollups") == "sent")
+    return {"samples": n, **res}
 
 
-def _refresh(http, url: str) -> None:
+def _refresh(http, url: str, flush: bool = True) -> None:
     """Make the new points visible to Grafana straight away.
 
     VictoriaMetrics caches range-query results, including empty ones from before
     a push, and holds new samples in memory for a few seconds. Both endpoints
     exist on single-node VictoriaMetrics; failures are harmless (data shows up later).
+    A flush writes the in-memory samples to disk as a small part that is merged again later, so it is left out when
+    only the few pipeline points went in: they show up within seconds anyway (#124).
     """
-    for path in ("/internal/force_flush", "/internal/resetRollupResultCache"):
+    for path in ("/internal/force_flush", "/internal/resetRollupResultCache")[0 if flush else 1:]:
         try:
             http.post(f"{url}{path}", timeout=10)
         except httpx.HTTPError:

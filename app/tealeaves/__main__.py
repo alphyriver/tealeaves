@@ -6,7 +6,7 @@
   worker [--once]           run the job worker (--once drains the queues and exits)
   api                       run the settings and approvals web page
   mcp                       run the MCP server
-  push-metrics              push rollups and pipeline metrics to VictoriaMetrics now
+  push-metrics              push rollups and pipeline metrics to VictoriaMetrics now, even if unchanged
   telegram-login            log in for the Telegram API pull from a terminal (the web UI's Telegram page does the same)
   anonymiser-eval [FILE]    measure how much the anonymiser catches on a labelled test set
   anonymiser-eval --archive measure it on your own chats, with your contacts' names standing in for unknown names
@@ -66,7 +66,7 @@ def cmd_push_metrics(a):
 
     with db.connect() as conn:
         c = cfg.Config.load(conn)
-        print(json.dumps(push.push(conn, c), default=str))
+        print(json.dumps(push.push(conn, c, force=True), default=str))  # sent even when unchanged (#124)
         conn.commit()
 
 

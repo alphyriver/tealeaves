@@ -190,6 +190,7 @@ def test_push_deletes_then_writes_then_refreshes(conn, people, http):
     assert 'job="tealeaves_pipeline"' in http.posts[2][1]["match[]"]
     assert "tealeaves_jobs_pending" in http.posts[3][2]
     assert res["samples"] == 1 + len(http.posts[3][2].splitlines())
+    assert res["rollups"] == "sent"
 
 
 def test_push_without_rollups_sends_only_pipeline_metrics(conn, http):
@@ -214,16 +215,96 @@ def test_a_refused_write_raises(conn, people, http):
         push.push(conn, _config())
 
 
-def test_refresh_failures_are_harmless(conn, http):
+def test_refresh_failures_are_harmless(conn, people, http):
     from tealeaves.metrics import push
+    _rollup(conn, "all", None, "day", date(2026, 3, 2), "sessions", 2)
     http.raise_on = ("/internal/force_flush", "/internal/resetRollupResultCache")
-    assert "samples" in push.push(conn, _config(), rollups=False)
+    assert push.push(conn, _config())["rollups"] == "sent"
     assert http.paths()[-2:] == ["/internal/force_flush", "/internal/resetRollupResultCache"]
+
+
+def test_an_unchanged_push_sends_only_the_pipeline_metrics_and_no_flush(conn, people, http):
+    """#124: rollups that didn't change since the last push aren't deleted and sent again."""
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    _rollup(conn, "person", people["ana"], "day", date(2026, 3, 2), "words.sent", 11)
+    assert push.push(conn, _config())["rollups"] == "sent"
+    assert cfg.get_state(conn, push.ROLLUPS_SENT)
+    http.posts.clear()
+    res = push.push(conn, _config())
+    assert res["rollups"] == "unchanged"
+    assert http.paths() == ["/api/v1/admin/tsdb/delete_series", "/api/v1/import/prometheus",
+                            "/internal/resetRollupResultCache"]
+    assert 'job="tealeaves_pipeline"' in http.posts[0][1]["match[]"]
+    assert res["samples"] == len(http.posts[1][2].splitlines())
+
+
+@pytest.mark.parametrize("change", ["value", "new_row", "removed_row", "untracked", "timezone"])
+def test_any_change_to_the_series_sends_them_again(conn, people, http, change):
+    from tealeaves.metrics import push
+    ana = people["ana"]
+    _rollup(conn, "person", ana, "day", date(2026, 3, 2), "words.sent", 11)
+    _rollup(conn, "all", None, "day", date(2026, 3, 2), "sessions", 2)
+    push.push(conn, _config())
+    c = _config()
+    if change == "value":
+        conn.execute("UPDATE metric_rollups SET value = 12 WHERE metric = 'words.sent'")
+    elif change == "new_row":
+        _rollup(conn, "all", None, "day", date(2026, 3, 3), "sessions", 1)
+    elif change == "removed_row":
+        conn.execute("DELETE FROM metric_rollups WHERE metric = 'sessions'")
+    elif change == "untracked":
+        conn.execute("UPDATE persons SET tracked = false WHERE id = %s", (ana,))
+    else:
+        c.data["timezone"] = "Europe/London"
+    http.posts.clear()
+    assert push.push(conn, c)["rollups"] == "sent"
+    assert http.posts[0][1] == {"match[]": '{job="tealeaves_rollup"}'}
+
+
+def test_the_fingerprint_ignores_row_order_and_the_time_of_the_push(conn, people):
+    from tealeaves.metrics import push
+    _rollup(conn, "all", None, "day", date.today(), "sessions", 2)   # today's point is stamped with the push time
+    _rollup(conn, "all", None, "day", date(2026, 3, 2), "sessions", 1)
+    series = push.rollup_series(conn, _config())
+    assert push.fingerprint(_config(), series) == push.fingerprint(_config(), list(reversed(series)))
+    moved = [(n, lab, v, date(2026, 3, 3) if d == date(2026, 3, 2) else d) for n, lab, v, d in series]
+    assert push.fingerprint(_config(), moved) != push.fingerprint(_config(), series)
+
+
+def test_force_sends_unchanged_rollups(conn, people, http):
+    from tealeaves.metrics import push
+    _rollup(conn, "all", None, "day", date(2026, 3, 2), "sessions", 2)
+    push.push(conn, _config())
+    http.posts.clear()
+    assert push.push(conn, _config(), force=True)["rollups"] == "sent"
+    assert "/internal/force_flush" in http.paths()
+
+
+def test_a_failed_push_is_sent_again_next_time(conn, people, http):
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    _rollup(conn, "all", None, "day", date(2026, 3, 2), "sessions", 2)
+    http.status["/api/v1/import/prometheus"] = 503
+    with pytest.raises(httpx.HTTPStatusError):
+        push.push(conn, _config())
+    assert cfg.get_state(conn, push.ROLLUPS_SENT) is None
+    http.status.clear()
+    http.posts.clear()
+    assert push.push(conn, _config())["rollups"] == "sent"
+
+
+def test_pipeline_only_pushes_skip_the_flush(conn, http):
+    from tealeaves.metrics import push
+    res = push.push(conn, _config(), rollups=False)
+    assert "rollups" not in res
+    assert http.paths()[-1] == "/internal/resetRollupResultCache"
+    assert "/internal/force_flush" not in http.paths()
 
 
 def test_big_pushes_go_in_batches_of_fifty_thousand(conn, http, monkeypatch):
     from tealeaves.metrics import push
-    monkeypatch.setattr(push, "build_lines", lambda conn, c: [f"m {i} 0" for i in range(50_001)])
+    monkeypatch.setattr(push, "build_lines", lambda conn, c, series=None: [f"m {i} 0" for i in range(50_001)])
     res = push.push(conn, _config())
     imports = [c for p, _params, c in http.posts if p == "/api/v1/import/prometheus"]
     assert [len(c.splitlines()) for c in imports[:2]] == [50_000, 1]
