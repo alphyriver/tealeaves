@@ -2,19 +2,19 @@
 # and transformers for the sentiment model; the default image runs everything else.
 #
 # Layers run from what changes least to what changes most (#58): the Python base, then (GPU image only) PyTorch,
-# then the dependencies from pyproject.toml, then the app's code, then the commit it was built from. A release
-# that changes only app code then shares every layer but the last few small ones with the release before, as long
-# as the build is reproducible: the release workflows set SOURCE_DATE_EPOCH and rewrite-timestamp, so a layer
-# with the same files gets the same digest even though they build without a cache.
+# then the dependencies at the versions and hashes in requirements/image.txt (#33, written by tools/lock.sh), then
+# the app's code, then the commit it was built from. A release that changes only app code then shares every layer
+# but the last few small ones with the release before, as long as the build is reproducible: the release workflows
+# set SOURCE_DATE_EPOCH and rewrite-timestamp, so a layer with the same files gets the same digest even though they
+# build without a cache. The lock keeps the dependency layer's files the same until the lock itself changes.
 
-# The dependencies alone, without the version that changes with every release.
+# The GPU extra alone, without the version that changes with every release. It isn't locked yet: PyTorch and
+# transformers move together with the CUDA wheels (docs/releasing.md).
 FROM python:3.12-slim AS reqs
 WORKDIR /src
 COPY pyproject.toml ./
-RUN python -c "import tomllib, pathlib; p = tomllib.load(open('pyproject.toml', 'rb'))['project']; \
-x = p['optional-dependencies']; out = pathlib.Path('/req'); out.mkdir(); \
-(out / 'base.txt').write_text('\n'.join(p['dependencies'] + x['nlp'] + x['telegram']) + '\n'); \
-(out / 'gpu.txt').write_text('\n'.join(x['gpu']) + '\n')"
+RUN python -c "import tomllib, pathlib; x = tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']; \
+out = pathlib.Path('/req'); out.mkdir(); (out / 'gpu.txt').write_text('\n'.join(x['gpu']) + '\n')"
 
 FROM python:3.12-slim AS python
 # With SOURCE_DATE_EPOCH set (each stage declares it, as build args don't cross stages), pip writes hash-based .pyc
@@ -27,8 +27,8 @@ WORKDIR /app
 
 FROM python AS deps
 ARG SOURCE_DATE_EPOCH
-COPY --from=reqs /req/base.txt /tmp/req/
-RUN pip install -r /tmp/req/base.txt \
+COPY requirements/image.txt /tmp/req/
+RUN pip install --require-hashes -r /tmp/req/image.txt \
  && python -m spacy download en_core_web_sm \
  && python -m spacy download zh_core_web_sm
 USER app
@@ -40,8 +40,10 @@ USER root
 FROM python AS gpu-deps
 ARG SOURCE_DATE_EPOCH
 RUN pip install --index-url https://download.pytorch.org/whl/cu128 "torch>=2.7"
-COPY --from=reqs /req/base.txt /req/gpu.txt /tmp/req/
-RUN pip install -r /tmp/req/base.txt -r /tmp/req/gpu.txt \
+COPY requirements/image.txt /tmp/req/
+COPY --from=reqs /req/gpu.txt /tmp/req/
+RUN pip install --require-hashes -r /tmp/req/image.txt \
+ && pip install -r /tmp/req/gpu.txt \
  && python -m spacy download en_core_web_sm \
  && python -m spacy download zh_core_web_sm
 USER app

@@ -332,6 +332,11 @@ python tools/build_dashboards.py         # regenerate grafana/dashboards/*.json
 python -m tealeaves synth --out /tmp/synth.json
 ```
 
+The images and CI install the packages pinned, with hashes, in `requirements/image.txt` and
+`requirements/test.txt`. After changing a dependency in `pyproject.toml`, run `bash tools/lock.sh` and commit
+`requirements/` with it; CI fails if the lock files don't match. `bash tools/lock.sh --upgrade` moves every pin
+to the newest version `pyproject.toml` allows. Without Python 3.12 it resolves inside `python:3.12-slim` with Docker.
+
 ### Tests
 
 Many tests need a database: Postgres 19 with pgvector, the same image and settings CI uses. The tests empty

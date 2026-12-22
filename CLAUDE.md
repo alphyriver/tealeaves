@@ -14,6 +14,8 @@ exports planned). The app is in `app/`, the design and research docs in `docs/`.
   tests empty every table, so never point them at a database with real chats. Without `DATABASE_URL` the
   database tests skip and the run tests less than CI.
 - Run the full suite before every push. CI fails below 90% coverage (it is close to 100%), so new code needs tests.
+- A change to the dependencies in `app/pyproject.toml` needs `bash tools/lock.sh` (in `app/`) and the rewritten
+  `app/requirements/` in the same PR; CI checks they match.
 - CI's Screenshots workflow takes every page on the demo seed at desktop width and 390px and commits them to the
   `screenshots` branch in a folder per PR (`pr-N`). Use those for before and after pictures.
 
