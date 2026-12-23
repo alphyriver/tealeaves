@@ -311,7 +311,8 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
             # conversation and summaries (#60); the fixed text is the app's own and may hold ordinary words that are
             # also part of someone's name.
             # Each string on its own, so a name at the start of a line isn't hidden behind JSON's "\n".
-            names = _names(ctx.conn, item[2], ctx.me)
+            names = _names(ctx.conn, item[2], ctx.me) + [n.strip() for n in (ctx.c.get("me.names") or [])
+                                                          if n and n.strip()]
             said = [s for k, v in clean.payload.items() if k not in FIXED_FIELDS for s in _strings(v)]
             if any(name_left(s, names) for s in _strings(clean.payload)) or any(map(ctx.anon.known_left, said)):
                 _leave_out(ctx.conn, bid, item[0], "name_left")
