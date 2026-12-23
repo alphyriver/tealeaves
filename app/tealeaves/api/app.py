@@ -325,7 +325,9 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
         if batch["kind"] == "sentiment":
             from .. import agreement
             result["models"] = [m for m in agreement.sentiment_agreement(conn) if m["enough"]]
-    return render(request, "checks.html", batch=batch, item=item, result=result, batches=every,
+    judged = (check_store.judged_pairs(conn, batch["id"])
+              if result is not None and batch["kind"] == "pairs" and batch["finished"] else [])
+    return render(request, "checks.html", batch=batch, item=item, result=result, batches=every, judged=judged,
                   started=check_store.started_label_batches(conn), error=error,
                   sentiment_labels=check_store.SENTIMENT_LABELS, session_fields=check_store.SESSION_FIELDS,
                   words=check_store.unit_words, sentiment_count=check_store.SENTIMENT_COUNT,

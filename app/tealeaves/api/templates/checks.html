@@ -98,6 +98,13 @@ conversations, so tealeaves can check its models against you. Nothing here leave
 {% else %}<p class="key">{{ batch.rule.note or 'This check has no pass mark: it is one piece of the decision.' }}</p>{% endif %}
 {% if a.notes or b.notes %}<p class="key">{{ a.label }}: {{ a.notes }}. {{ b.label }}: {{ b.notes }}.</p>{% endif %}
 {% if batch.claude and claude_models %}<p class="key" data-key="claude-labels">Judged by Claude through the MCP server ({{ claude_models|join(', ') }}, as Claude reported it), from the conversation with stand-ins in place of every name, and each pair twice with the summaries swapped; two different picks count as About the same.</p>{% endif %}
+{% if judged %}<details class="folded" data-key="judged-pairs"><summary>Show every pair, with each version named ({{ judged|length }})</summary>
+{% for p in judged %}<h3>Pair {{ p.position }}: {{ p.subject }}</h3>
+<div class="checkpair">
+{% for side, text in (('a', p.a), ('b', p.b)) %}{% set s = (a if side == 'a' else b) %}<figure><figcaption class="key">{{ s.label or ('First side' if side == 'a' else 'Second side') }}{% if p.pick == side %} (picked){% endif %}</figcaption><p class="checktext">{{ text }}</p></figure>{% endfor %}
+</div>
+<p class="key">{% if p.pick == 'same' %}About the same{% else %}Picked: {{ (a if p.pick == 'a' else b).label or ('First side' if p.pick == 'a' else 'Second side') }}{% endif %}{% if p.note %}. Note: {{ p.note }}{% endif %}</p>
+{% endfor %}</details>{% endif %}
 {% elif result and batch.kind == 'sentiment' %}
 <h2>Your labels so far</h2>
 <table class="checkresult"><tr><th scope="col">Language</th>{% for value, label in sentiment_labels %}<th scope="col" style="text-align:right">{{ label }}</th>{% endfor %}</tr>

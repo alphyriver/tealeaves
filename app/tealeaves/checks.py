@@ -292,6 +292,17 @@ def pick_for(shown: str, a_first: bool) -> str:
     return "same" if shown == "same" else ("a" if (shown == "first") == bool(a_first) else "b")
 
 
+def judged_pairs(conn, bid: int) -> list[dict]:
+    """A pair batch's judged pairs in order, each version under its own side (a, b), with the pick and any note.
+    Shown only once every pair is judged, so knowing which is which can't sway a pick."""
+    rows = conn.execute(
+        """SELECT position, subject, text_a, text_b, answer->>'pick', note FROM check_items
+           WHERE batch_id = %s AND answered_at IS NOT NULL AND text_a IS NOT NULL ORDER BY position""",
+        (bid,)).fetchall()
+    return [{"position": pos, "subject": subject, "a": a, "b": b, "pick": pick, "note": note}
+            for pos, subject, a, b, pick, note in rows]
+
+
 def label_models(conn, bid: int) -> list[str]:
     """The models that gave Claude's answers in a batch."""
     return [r[0] for r in conn.execute(
