@@ -94,13 +94,24 @@ def _phrases(words) -> re.Pattern:
 
 
 PLACE_RE = _phrases(SG_TOWNS | COUNTRIES)
+TOWN_RE = _phrases(SG_TOWNS)  # replaced by a place stand-in wherever the anonymiser runs (#130)
 APP_RE = _phrases(APP_WORDS)
+
+
+# What no name holds but a transcript's structure does: a line break, a bracket ("[Day 3"), an angle bracket
+# ("<photo>"), a speaker's colon ("Ana: hi") or a stand-in already in place (#130).
+STRUCTURE_RE = re.compile(r"[\n\r\[\]<>]|:\s|:$")
 
 
 def refused_find(surface: str) -> bool:
     """A Presidio or sweep find that is never saved or matched: a single letter (two-letter names such as "Jo" still
     count), a stopword or a run of them, one of the most common English words (#56), a surname or everyday word, a
-    town or country on the allow-list, or the app's own wording (#51)."""
+    town or country on the allow-list, or the app's own wording (#51). Also any find that reaches into a
+    transcript's structure (#130): a saved find such as "[Day" or "Ana:" would otherwise be matched in every later
+    text, eating line headers and speakers' colons. Finds like that saved before #130 stay in pseudonyms but are
+    never matched again."""
+    if STRUCTURE_RE.search(surface) or TOKEN_RE.search(surface):
+        return True
     s = " ".join(surface.split()).lower()
     if len(s) < 2 and not _CJK.search(s):
         return True
@@ -468,7 +479,8 @@ class Anonymiser:
     def _spans(self, text: str) -> list[tuple[int, int, str, str, str]]:
         """(start, end, kind, replacement, source) for every detection, overlaps not yet resolved."""
         spans = []
-        protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
+        # Stand-ins already in place, and the app's own line headers ("[Day 3 Sun 18:00]"): nothing replaces them.
+        protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
         # No saved, Presidio or sweep find counts wholly inside a town or country name (the last word of a two-word
         # town) or the app's own wording; one that reaches beyond it (a park named after the town) still counts (#51).
         # Contacts' names, usernames and nicknames are matched everywhere, inside a town name too: over-matching is the
@@ -482,6 +494,12 @@ class Anonymiser:
             for m in pat.finditer(text):
                 if free(m.start(), m.end()) and not (src == "saved" and _inside(m.start(), m.end(), guarded)):
                     spans.append((m.start(), m.end(), "person", tok, src))
+        # A Singapore town becomes a stable place stand-in, one per town however it is written (#130): with where
+        # someone lives or works, a town narrows them down. Countries stay as written.
+        for m in TOWN_RE.finditer(text):
+            if free(m.start(), m.end()):
+                town = " ".join(m.group(0).split()).lower()
+                spans.append((m.start(), m.end(), "place", self.token_for("place", town, "town"), "town"))
         for kind, pat in PATTERNS:
             if kind == "DATE" and self.c.get("anonymiser.dates") != "relative":
                 continue
@@ -522,7 +540,7 @@ class Anonymiser:
     @staticmethod
     def _apply(text: str, spans) -> tuple[str, list[Replacement]]:
         # Earlier passes win; then longer spans; overlapping later spans are dropped.
-        order = {"known": 0, "saved": 0, "regex": 1, "presidio": 2, "name_model": 2, "llm_sweep": 3}
+        order = {"known": 0, "saved": 0, "regex": 1, "town": 2, "presidio": 2, "name_model": 2, "llm_sweep": 3}
         spans = sorted(spans, key=lambda s: (order.get(s[4], 9), -(s[1] - s[0]), s[0]))
         chosen = []
         for s in spans:
@@ -562,7 +580,7 @@ class Anonymiser:
     def _llm_sweep(self, text: str) -> list[tuple]:
         finds = _sweep_cached(self.llm, text)
         spans = []
-        protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
+        protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
         inside = [(m.start(), m.end()) for r in (PLACE_RE, APP_RE) for m in r.finditer(text)]
         for item in finds:
             surface = (item.get("text") or "").strip()

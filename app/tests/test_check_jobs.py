@@ -10,6 +10,7 @@ The database tests need DATABASE_URL (see conftest.py) and are skipped without i
 """
 import json
 import os
+import re
 from datetime import datetime, timedelta, timezone
 
 import pytest
@@ -377,7 +378,8 @@ def test_a_task_you_declined_or_one_with_a_name_left_is_left_out(conn, keys, mon
 @needs_db
 def test_a_name_of_someone_who_is_not_a_contact_never_reaches_claude(conn, keys):
     """#60: a first name of someone who isn't a contact, at the start of a sentence and in the middle of one, goes
-    out as [NAME]; ordinary words, towns and the stand-ins stay as they are, and the notes say how many went."""
+    out as [NAME]; ordinary words and the stand-ins stay as they are, a town is a place stand-in (#130), and the notes
+    say how many went."""
     from tealeaves import check_jobs
     from tealeaves.mcp_server import server
     arch = _archive(conn, short=0)
@@ -390,7 +392,7 @@ def test_a_name_of_someone_who_is_not_a_contact_never_reaches_claude(conn, keys)
     assert len(out["tasks"]) == 3
     text = json.dumps(out, ensure_ascii=False)
     assert "Esperanza" not in text and "Gwendolyn" not in text
-    assert "[NAME] says hi! Lunch with [NAME] and [NAME] at toa payoh on Friday? Haha" in text
+    assert re.search(r"\[NAME\] says hi! Lunch with \[NAME\] and \[NAME\] at Place_\d{3} on Friday\? Haha", text)
     assert out["notes"] == ["3 capitalised words that aren't a known ordinary word became [NAME] before sending, in "
                             "case it was the name of someone who isn't a contact."]
     assert check_jobs._caps_note(1).startswith("1 capitalised word that isn't a known")
