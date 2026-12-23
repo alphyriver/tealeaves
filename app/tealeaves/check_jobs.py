@@ -278,6 +278,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
     tasks: list[dict] = []
     notes: list[str] = []
     caps = 0  # capitalised words replaced with [NAME] in the tasks sent (#60)
+    gone: set[int] = set()  # items left out on this call: a pair's other look goes with its first (#134)
     for batch in open_batches(ctx.conn, ctx.c, kind):
         if batch_id is not None and batch["id"] != batch_id:
             continue
@@ -291,6 +292,8 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
         for item, look in _open_items(ctx.conn, bid, job):
             if len(tasks) >= limit:
                 return {"tasks": tasks, "notes": notes + ([_caps_note(caps)] if caps else [])}
+            if item[0] in gone:
+                continue
             # conversation text: swept by the local model where anonymiser.llm_sweep is on, as anything sent to Claude
             raw = _raw_task(ctx, job, item, look)
             clean = ctx.anon.pseudonymise(raw, purpose="mcp:work_next",
@@ -300,6 +303,8 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
             # speaker's colon or a line break is a damaged task, and the task stays here.
             if not structure_kept(raw["conversation"], clean.payload["conversation"]):
                 _leave_out(ctx.conn, bid, item[0], "structure")
+                gone.add(item[0])
+                tasks = [t for t in tasks if not t["task"].startswith(f"C{item[0]}.")]
                 notes.append("A task was left out: the stand-ins changed the conversation's layout.")
                 continue
             # The last check: no name of the people in it or yours, and no name the app knows at all in the
@@ -310,11 +315,15 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
             said = [s for k, v in clean.payload.items() if k not in FIXED_FIELDS for s in _strings(v)]
             if any(name_left(s, names) for s in _strings(clean.payload)) or any(map(ctx.anon.known_left, said)):
                 _leave_out(ctx.conn, bid, item[0], "name_left")
+                gone.add(item[0])
+                tasks = [t for t in tasks if not t["task"].startswith(f"C{item[0]}.")]
                 notes.append("A task was left out: a name was still in it after the stand-ins.")
                 continue
             held = outbound.hold_for_mcp(ctx.conn, ctx.c, job, clean)
             if held == "rejected":
                 _leave_out(ctx.conn, bid, item[0], "declined")
+                gone.add(item[0])
+                tasks = [t for t in tasks if not t["task"].startswith(f"C{item[0]}.")]
                 continue
             if held == "held":
                 notes.append(f"The next {KIND_WORDS[job]} task waits for approval in tealeaves. Ask again once it "

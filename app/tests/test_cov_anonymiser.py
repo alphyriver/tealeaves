@@ -212,6 +212,40 @@ def test_presidio_finds_that_are_weak_common_or_local_places_are_skipped(conn, k
     assert [(r.kind, r.source) for r in reps] == [("place", "town")]
 
 
+def test_a_presidio_find_inside_a_longer_word_or_a_code_is_skipped(conn, keyring, monkeypatch):
+    # spaCy splits "haven't" into "have" and "n't"; a piece like that, or an id such as "C379", is no name (#134)
+    engine = FakeEngine([("n't", "LOCATION", 0.9), ("C379", "LOCATION", 0.9), ("B2", "ORGANIZATION", 0.9),
+                         ("Zorblax", "PERSON", 0.9)])
+    _with_engine(monkeypatch, engine)
+    text = "sorry I haven't replied about C379 or B2, Zorblax"
+    out, reps = _anon(conn, keyring, presidio=True).clean_text(text, False)
+    assert out == "sorry I haven't replied about C379 or B2, Person_001"
+    assert [(r.kind, r.source) for r in reps] == [("person", "presidio")]
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 1
+
+
+def test_a_find_that_ends_inside_a_word_is_skipped_but_chinese_is_not_split_by_spaces(conn, keyring, monkeypatch):
+    engine = FakeEngine([("Zorb", "PERSON", 0.9), ("李伟", "PERSON", 0.9)], langs=("en", "zh"))
+    _with_engine(monkeypatch, engine)
+    a = _anon(conn, keyring, presidio=True)
+    assert a.clean_text("Zorblax is here", False)[0] == "Zorblax is here"
+    assert a.clean_text("我和李伟去", False)[0] == "我和Person_001去"
+
+
+@pytest.mark.parametrize("surface", ["C379", "c379", "C441.1", "B2", "3pm", "12:30", "12", "blk 5"])
+def test_codes_are_refused_but_names_with_letters_only_are_not(surface):
+    assert an.refused_find(surface) is (surface != "blk 5")
+    assert not an.refused_find("Zorblax")
+
+
+def test_mid_word_tells_a_piece_of_a_word_from_a_whole_one():
+    t = "haven't seen Zorblax's cat"
+    assert an.mid_word(t, t.index("n't"), t.index("n't") + 3)
+    assert not an.mid_word(t, t.index("Zorblax"), t.index("Zorblax") + 7)  # an apostrophe ends a word
+    assert not an.mid_word("Zorblax", 0, 7)
+    assert not an.mid_word("我和李伟去", 2, 4)
+
+
 def test_presidio_uses_chinese_when_it_can(conn, keyring, monkeypatch):
     engine = FakeEngine([("李伟", "PERSON", 0.9)], langs=("en", "zh"))
     _with_engine(monkeypatch, engine)
@@ -325,6 +359,12 @@ def test_the_sweep_does_not_rewrite_inside_a_token(conn, keyring, monkeypatch):
     model = SweepModel([{"text": "Person", "kind": "person"}])
     out, _ = _anon(conn, keyring, llm=model).clean_text("Person_003 met a Person", True)
     assert out == "Person_003 met a Person_001"
+
+
+def test_the_sweep_replaces_a_find_only_where_it_is_a_whole_word(conn, keyring):
+    model = SweepModel([{"text": "Ana", "kind": "person"}])
+    out, _ = _anon(conn, keyring, llm=model).clean_text("Ana ate a banana with Ana's friend", True)
+    assert out == "Person_001 ate a banana with Person_001's friend"
 
 
 def test_a_failed_sweep_keeps_the_first_two_passes(conn, keyring):
@@ -620,6 +660,14 @@ def test_names_the_model_finds_are_replaced_in_lower_case_and_saved(conn, keyrin
     # saved: matched by pass 1 next time, with the model off
     out, reps = _anon(conn, keyring, name_detector=None).clean_text("ZORBLAX again", False)
     assert out == "Person_001 again" and reps[0].source == "saved"
+
+
+def test_a_name_model_find_inside_a_longer_word_is_skipped(conn, keyring):
+    _person(conn, "Ah Boy", me=True)
+    model = _NameModel(["zorb"])
+    out, reps = _anon(conn, keyring, name_detector=model).clean_text("zorblax and zorb", False)
+    assert out == "zorblax and Person_001"
+    assert [r.source for r in reps] == ["name_model"]
 
 
 def test_the_name_model_reads_every_string_of_a_payload_in_one_request(conn, keyring):
