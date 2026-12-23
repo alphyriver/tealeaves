@@ -118,6 +118,16 @@ def mid_word(text: str, s: int, e: int) -> bool:
     return (s > 0 and joined(text[s - 1], text[s])) or (e < len(text) and joined(text[e - 1], text[e]))
 
 
+def ordinary_phrase(surface: str) -> bool:
+    """Whether a saved find is made only of ordinary English words (#138): the likeliest mistakes among the finds
+    replaced everywhere, flagged on the Privacy page for you to retire. A word that is also a name (Grace, Mark, Will)
+    is never flagged."""
+    s = " ".join(surface.split()).lower()
+    if not s or _CJK.search(s) or any(ch.isdigit() for ch in s):
+        return False
+    return all(w in ORDINARY_ENGLISH and w not in COMMON_WORDS and w not in CAPS_NAME_WORDS for w in s.split())
+
+
 def refused_find(surface: str) -> bool:
     """A Presidio or sweep find that is never saved or matched: a single letter (two-letter names such as "Jo" still
     count), a stopword or a run of them, one of the most common English words (#56), a surname or everyday word, a
@@ -696,6 +706,23 @@ class Anonymiser:
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, _minted=True)
 
     # ---------- local display ----------
+    def ordinary_finds(self, retired: bool = False) -> list[tuple[int, str, str]]:
+        """(id, source, value) of the saved finds, replaced everywhere or retired, that are only ordinary English
+        words (#138). Values are decrypted here for the Privacy page only and never leave the server."""
+        rows = self.conn.execute(
+            "SELECT id, source, real_value_enc FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
+            "'name_model') AND (retired_at IS NOT NULL) = %s ORDER BY id", (retired,)).fetchall()
+        out = []
+        for pid, source, enc in rows:
+            try:
+                value = self.keys.dec(enc)
+            except Exception:
+                continue
+            # a find refused already (#51, #56) isn't replaced everywhere, so there is nothing to retire
+            if ordinary_phrase(value) and (retired or not refused_find(value)):
+                out.append((pid, source, " ".join(value.split())))
+        return out
+
     def known_left(self, text: str) -> bool:
         """Whether any name the app knows (a contact's name, its parts and runs, a nickname or username, or a saved
         Presidio or sweep find) is in text outside a stand-in: the last check before a task goes out (#60)."""

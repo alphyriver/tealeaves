@@ -175,3 +175,33 @@ def test_finds_can_be_retired_and_restored_by_check_and_day(conn, key):
                 {"source": "presidio", "since": today, "action": "delete"}):
         assert client.post("/privacy/finds", data=bad, follow_redirects=False).headers["location"] == "/privacy#finds"
     assert conn.execute("SELECT count(*) FROM pseudonyms WHERE retired_at IS NOT NULL").fetchone()[0] == 0
+
+
+def test_saved_finds_that_are_ordinary_words_can_be_retired_and_restored(conn, key):
+    """#138: only the finds that are ordinary words are listed and retired; a name found the same day stays."""
+    from tealeaves import config as cfg
+    from tealeaves.privacy.anonymiser import Anonymiser
+    a = Anonymiser(conn, cfg.Config.load(conn))
+    a.token_for("place", "kettle", "presidio")
+    a.token_for("person", "creative", "name_model")
+    a.token_for("person", "Quillon", "presidio")
+    conn.commit()
+    client = _client()
+    section = client.get("/privacy").text.split('id="ordinary"')[1].split('id="sees"')[0]
+    assert "2 of the finds replaced everywhere are ordinary English words" in _flat(section)
+    assert "creative, kettle" in section and "Quillon" not in section
+    res = client.post("/privacy/finds/ordinary", data={"action": "retire"}, follow_redirects=False)
+    assert "Retired+2+saved+finds+that+are+ordinary+words" in res.headers["location"]
+    clean = Anonymiser(conn, cfg.Config.load(conn)).clean_text("kettle, creative and Quillon", False)[0]
+    assert clean == "kettle, creative and Person_002"
+    section = _flat(client.get("/privacy").text.split('id="ordinary"')[1].split('id="sees"')[0])
+    assert "None of the finds replaced everywhere is an ordinary English word. 2 retired" in section
+    res = client.post("/privacy/finds/ordinary", data={"action": "retire"}, follow_redirects=False)
+    assert "No+saved+finds+that+are+ordinary+words+were+left+to+retire" in res.headers["location"]
+    res = client.post("/privacy/finds/ordinary", data={"action": "restore"}, follow_redirects=False)
+    assert "Restored+2+" in res.headers["location"]
+    assert client.post("/privacy/finds/ordinary", data={"action": "delete"},
+                       follow_redirects=False).headers["location"] == "/privacy#finds"
+    assert conn.execute("SELECT count(*) FROM pseudonyms WHERE retired_at IS NOT NULL").fetchone()[0] == 0
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 3  # nothing deleted
+

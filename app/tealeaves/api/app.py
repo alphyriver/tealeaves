@@ -1841,6 +1841,7 @@ def privacy(request: Request, text: str = ""):
         budget = _budget_wait(conn, c, tz)
         gate_st = gate.status(conn, c)
         finds = _finds(conn, tz)
+        ordinary = _ordinary_finds(conn, c)
         kept = conn.execute(
             """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
                ORDER BY forgotten_at DESC NULLS LAST, display_name""").fetchall()
@@ -1849,7 +1850,7 @@ def privacy(request: Request, text: str = ""):
                   sample=sample, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
                   mode=c.get("analysis.claude.require_preview") or "per_job_type", budget=budget,
                   claude_on=cfg.claude_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
-                  gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, tz), finds=finds,
+                  gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, tz), finds=finds, ordinary=ordinary,
                   today=datetime.now(tz).date())
 
 
@@ -1865,6 +1866,40 @@ def _finds(conn, tz) -> list[dict]:
            FROM pseudonyms WHERE source = ANY(%s) GROUP BY source""", (list(FIND_SOURCES),))}
     return [{"source": s, "what": w, "active": by[s][1] if s in by else 0, "retired": by[s][2] if s in by else 0,
              "last": by[s][3].astimezone(tz) if s in by else None} for s, w in FIND_SOURCES.items()]
+
+
+def _ordinary_finds(conn, c) -> dict:
+    """The saved finds that are only ordinary English words (#138): the words replaced everywhere, for you to check,
+    and how many are retired. Shown on this server only."""
+    try:
+        anon = Anonymiser(conn, c)
+        active, retired = anon.ordinary_finds(), anon.ordinary_finds(retired=True)
+    except Exception:  # no key, so nothing saved can be read
+        return {"words": [], "active": 0, "retired": 0}
+    return {"words": sorted({v.lower() for _i, _s, v in active}), "active": len(active), "retired": len(retired)}
+
+
+@app.post("/privacy/finds/ordinary")
+def privacy_ordinary_finds(action: str = Form(...)):
+    """Retire, or restore, just the saved finds that are only ordinary English words (#138)."""
+    if action not in ("retire", "restore"):
+        return RedirectResponse("/privacy#finds", status_code=303)
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        ids = [i for i, _s, _v in Anonymiser(conn, c).ordinary_finds(retired=action == "restore")]
+        if ids:
+            conn.execute("UPDATE pseudonyms SET retired_at = " + ("now()" if action == "retire" else "NULL")
+                         + " WHERE id = ANY(%s)", (ids,))
+    n = len(ids)
+    if not n:
+        msg = f"No saved finds that are ordinary words were left to {action}."
+    elif action == "retire":
+        msg = (f"Retired {n:,} saved find{'s' if n != 1 else ''} that {'are' if n != 1 else 'is an'} ordinary "
+               f"word{'s' if n != 1 else ''}. A check that finds one again still replaces it in that text.")
+    else:
+        msg = (f"Restored {n:,} saved find{'s' if n != 1 else ''} that {'are' if n != 1 else 'is an'} ordinary "
+               f"word{'s' if n != 1 else ''}. They are replaced in every text again.")
+    return RedirectResponse("/privacy?msg=" + quote_plus(msg) + "#finds", status_code=303)
 
 
 @app.post("/privacy/finds")
