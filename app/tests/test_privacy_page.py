@@ -137,3 +137,41 @@ def test_the_old_pages_lead_to_privacy(conn):
     assert client.get("/preview?text=hi there", follow_redirects=False).headers["location"] == "/privacy?text=hi+there#sees"
     nav = client.get("/privacy").text.split('aria-label="Contents"')[1].split("</nav>")[0]
     assert ">Privacy<" in nav and "Approvals" not in nav and "Anonymiser preview" not in nav
+
+
+def test_finds_can_be_retired_and_restored_by_check_and_day(conn, key):
+    """#132: a bad batch of saved finds stops being replaced everywhere, without deleting a stand-in."""
+    from tealeaves import config as cfg
+    from tealeaves.privacy.anonymiser import Anonymiser
+    a = Anonymiser(conn, cfg.Config.load(conn))
+    a.token_for("person", "Quillon", "presidio")
+    a.token_for("person", "Brimley", "llm_sweep")
+    a.token_for("person", "Ysolde", "llm_sweep")
+    conn.execute("UPDATE pseudonyms SET created_at = now() - interval '10 days' WHERE source = 'presidio'")
+    conn.execute("UPDATE pseudonyms SET created_at = now() - interval '10 days' WHERE token = 'Person_002'")
+    conn.commit()
+    client = _client()
+    finds = _flat(client.get("/privacy").text.split('id="finds"')[1].split('id="sees"')[0])
+    assert "Presidio 1 0" in finds and "Name model 0 0 None yet" in finds and "Extra check 2 0" in finds
+    today = datetime.now().date().isoformat()
+    res = client.post("/privacy/finds", data={"source": "llm_sweep", "since": today, "action": "retire"},
+                      follow_redirects=False)
+    assert "Retired+1+Extra+check+finds+saved+on+or+after" in res.headers["location"]
+    assert Anonymiser(conn, cfg.Config.load(conn)).clean_text("Brimley and Ysolde", False)[0] == "Person_002 and Ysolde"
+    finds = _flat(client.get("/privacy").text.split('id="finds"')[1].split('id="sees"')[0])
+    assert "Extra check 1 1" in finds
+    res = client.post("/privacy/finds", data={"source": "llm_sweep", "since": today, "action": "retire"},
+                      follow_redirects=False)
+    assert "No+Extra+check+finds" in res.headers["location"]
+    res = client.post("/privacy/finds", data={"source": "llm_sweep", "since": "2020-01-01", "action": "restore"},
+                      follow_redirects=False)
+    assert "Restored+1+" in res.headers["location"]
+    assert Anonymiser(conn, cfg.Config.load(conn)).clean_text("Ysolde", False)[0] == "Person_003"
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 3  # nothing deleted
+    res = client.post("/privacy/finds", data={"source": "llm_sweep", "since": "", "action": "retire"},
+                      follow_redirects=False)
+    assert "error=Choose+the+first+day" in res.headers["location"]
+    for bad in ({"source": "known", "since": today, "action": "retire"},
+                {"source": "presidio", "since": today, "action": "delete"}):
+        assert client.post("/privacy/finds", data=bad, follow_redirects=False).headers["location"] == "/privacy#finds"
+    assert conn.execute("SELECT count(*) FROM pseudonyms WHERE retired_at IS NOT NULL").fetchone()[0] == 0

@@ -62,6 +62,21 @@ fingerprint of each send are kept, never the text.</p>
 {% for g in gate_rows %}<tr><td class="name">{{ g.what }}</td><td><span class="{{ 'ok' if g.ok else 'bad' }}">{{ 'Passes' if g.ok else 'Not yet' }}.</span> {{ g.detail }}</td></tr>{% endfor %}
 </table>
 
+<h2 id="finds">Names found by the checks</h2>
+<p class="key">A name that Presidio, the name model or the extra check finds is saved, encrypted, and replaced in every later text, even where no check catches it. If a batch of finds started replacing ordinary words, retire the finds from that check saved on or after a day: they are no longer replaced everywhere, and a check that finds one again still replaces it there. Restore them the same way.</p>
+<table class="register privacy-table">
+<tr><th>Found by</th><th class="size">Replaced everywhere</th><th class="size">Retired</th><th>Latest</th></tr>
+{% for f in finds %}<tr><td class="name">{{ f.what }}</td><td class="size">{{ "{:,}".format(f.active) }}</td><td class="size">{{ "{:,}".format(f.retired) }}</td><td>{{ f.last.strftime('%-d %b %Y') if f.last else 'None yet' }}</td></tr>{% endfor %}
+</table>
+<form method="post" action="/privacy/finds" class="controls">
+<label for="finds-source">Found by</label>
+<select id="finds-source" name="source">{% for f in finds %}<option value="{{ f.source }}">{{ f.what }}</option>{% endfor %}</select>
+<label for="finds-since">Saved on or after</label>
+<input id="finds-since" type="date" name="since" value="{{ today.isoformat() }}" required>
+<button name="action" value="retire">Retire these finds</button>
+<button name="action" value="restore">Restore these finds</button>
+</form>
+
 <h2 id="sees">What an outside model sees</h2>
 {% if sample %}
 <p class="key">{% if text %}Your text{% else %}A message from your own chats{% endif %}, before and after names, numbers and places are replaced. The same person always gets the same stand-in. Nothing on this page is sent anywhere.</p>

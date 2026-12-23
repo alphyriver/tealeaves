@@ -1840,6 +1840,7 @@ def privacy(request: Request, text: str = ""):
         sample = _sample(conn, c, text)
         budget = _budget_wait(conn, c, tz)
         gate_st = gate.status(conn, c)
+        finds = _finds(conn, tz)
         kept = conn.execute(
             """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
                ORDER BY forgotten_at DESC NULLS LAST, display_name""").fetchall()
@@ -1848,7 +1849,54 @@ def privacy(request: Request, text: str = ""):
                   sample=sample, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
                   mode=c.get("analysis.claude.require_preview") or "per_job_type", budget=budget,
                   claude_on=cfg.claude_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
-                  gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, tz))
+                  gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, tz), finds=finds,
+                  today=datetime.now(tz).date())
+
+
+# Who saves finds that are then replaced in every later text, as the Privacy page names them (#132).
+FIND_SOURCES = {"presidio": "Presidio", "name_model": "Name model", "llm_sweep": "Extra check"}
+
+
+def _finds(conn, tz) -> list[dict]:
+    """Saved finds by who found them: how many are replaced everywhere, how many are retired, and the latest."""
+    by = {r[0]: r for r in conn.execute(
+        """SELECT source, count(*) FILTER (WHERE retired_at IS NULL), count(*) FILTER (WHERE retired_at IS NOT NULL),
+                  max(created_at)
+           FROM pseudonyms WHERE source = ANY(%s) GROUP BY source""", (list(FIND_SOURCES),))}
+    return [{"source": s, "what": w, "active": by[s][1] if s in by else 0, "retired": by[s][2] if s in by else 0,
+             "last": by[s][3].astimezone(tz) if s in by else None} for s, w in FIND_SOURCES.items()]
+
+
+@app.post("/privacy/finds")
+def privacy_finds(source: str = Form(...), since: str = Form(""), action: str = Form(...)):
+    """Retire, or restore, one detector's finds saved on or after a day: a bad batch stops being replaced everywhere."""
+    if source not in FIND_SOURCES or action not in ("retire", "restore"):
+        return RedirectResponse("/privacy#finds", status_code=303)
+    try:
+        day = date.fromisoformat(since)
+    except ValueError:
+        return RedirectResponse("/privacy?error=" + quote_plus("Choose the first day of the finds to "
+                                                               f"{action}.") + "#finds", status_code=303)
+    with db.tx() as conn:
+        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        start = datetime(day.year, day.month, day.day, tzinfo=tz)
+        if action == "retire":
+            n = conn.execute("""UPDATE pseudonyms SET retired_at = now()
+                                WHERE source = %s AND created_at >= %s AND retired_at IS NULL""",
+                             (source, start)).rowcount
+        else:
+            n = conn.execute("""UPDATE pseudonyms SET retired_at = NULL
+                                WHERE source = %s AND created_at >= %s AND retired_at IS NOT NULL""",
+                             (source, start)).rowcount
+    which = f"{FIND_SOURCES[source]} finds saved on or after {day.strftime('%-d %b %Y')}"
+    if not n:
+        msg = f"No {which} were left to {action}."
+    elif action == "retire":
+        msg = (f"Retired {n:,} {which}. They are no longer replaced in every text; a check that finds one again "
+               "still replaces it there.")
+    else:
+        msg = f"Restored {n:,} {which}. They are replaced in every text again."
+    return RedirectResponse("/privacy?msg=" + quote_plus(msg) + "#finds", status_code=303)
 
 
 @app.get("/privacy/sent", response_class=HTMLResponse)

@@ -401,6 +401,33 @@ def test_a_name_of_someone_who_is_not_a_contact_never_reaches_claude(conn, keys)
 
 
 @needs_db
+def test_a_task_whose_conversation_layout_the_stand_ins_damaged_is_left_out(conn, keys, monkeypatch):
+    """#132: a line header, a speaker's colon or a line break eaten by a stand-in keeps the task here."""
+    from tealeaves import check_jobs, checks
+    from tealeaves.mcp_server import server
+    from tealeaves.privacy.anonymiser import Anonymiser
+    _archive(conn, short=0)
+    check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none", "check_short": "none"}))
+    conn.commit()
+    real = Anonymiser.clean_text
+    damaged = []
+
+    def eats_a_header(self, text, sweep, caps=False):  # a bad saved find, as on 0.9.0-rc.1
+        out, reps = real(self, text, sweep, caps)
+        if "[Day" in out and not damaged:
+            damaged.append(1)
+            out = out.replace("[Day", "Place_011", 1)
+        return out, reps
+
+    monkeypatch.setattr(Anonymiser, "clean_text", eats_a_header)
+    out = _as(_caller(conn), server.work_next, limit=5)
+    assert damaged and out["notes"][0] == "A task was left out: the stand-ins changed the conversation's layout."
+    assert "Place_011" not in json.dumps(out)
+    batch = next(b for b in checks.batches(conn) if b["claude"])
+    assert checks.get_batch(conn, batch["id"])["rule"]["left_out_structure"] == 1
+
+
+@needs_db
 def test_a_task_with_any_name_the_app_knows_left_in_it_is_left_out(conn, keys, monkeypatch):
     """#60: the last check before a task goes covers every name the app knows, not only the people in it."""
     from tealeaves import check_jobs, checks

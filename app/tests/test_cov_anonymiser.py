@@ -750,3 +750,43 @@ def test_a_town_becomes_one_stable_place_stand_in_however_it_is_written(conn, ke
     assert _anon(conn, keyring).clean_text("back in bedok, not Bedokvale", False)[0] == "back in Place_002, not Bedokvale"
     # never inside a line header or a stand-in
     assert a.clean_text("[Day 2 Sat 09:00] Self: at Bedok", False)[0] == "[Day 2 Sat 09:00] Self: at Place_002"
+
+
+# ---------- a transcript's layout after the stand-ins (#132) ----------
+
+RAW = ("[Day 0 Fri 10:45] Ottoline Varga: morning\nsecond line of the same message\n"
+       "[Day 0 Fri 10:47] Brimley Osgood: <photo>\n[Day 0 Fri 10:50] Ottoline Varga: see you")
+CLEAN = ("[Day 0 Fri 10:45] Person_001: morning\nsecond line of the same message\n"
+         "[Day 0 Fri 10:47] Person_002: <photo>\n[Day 0 Fri 10:50] Person_001: see you")
+
+
+def test_a_transcript_whose_layout_came_through_is_kept():
+    assert an.structure_kept(RAW, CLEAN)
+    assert an.structure_kept("", "") and an.structure_kept("no headers at all", "no [NAME] at all")
+    assert an.structure_kept("[Day 1 Sat 09:00] (app note)", "[Day 1 Sat 09:00] (app note)")  # no speaker to compare
+
+
+@pytest.mark.parametrize("damaged", [
+    CLEAN.replace("[Day 0 Fri 10:47]", "Place_011 0 Fri 10:47]"),       # a header eaten
+    CLEAN.replace("[Day 0 Fri 10:47]", "[Day 0 Fri 10:48]"),            # a header changed
+    CLEAN.replace("Person_002: <photo>", "Person_002 <photo>"),         # a speaker's colon eaten
+    CLEAN.replace("morning\nsecond", "morning second"),                 # a line break eaten
+    CLEAN.replace("Person_002: <photo>", "Person_001: <photo>"),        # two speakers as one
+    CLEAN.replace("10:50] Person_001", "10:50] Place_003"),             # one speaker as two
+    CLEAN.replace("[Day 0 Fri 10:47] Person_002", "[Day 0 Fri 10:47]  : x"),  # a speaker emptied
+    CLEAN.replace("second line", "[Day 9 Sun 01:00] second line"),      # a header where there was none
+])
+def test_a_transcript_whose_layout_changed_is_not(damaged):
+    assert not an.structure_kept(RAW, damaged)
+
+
+def test_a_retired_find_is_not_matched_everywhere_but_a_check_still_replaces_it(conn, keyring, monkeypatch):
+    """#132: retired on the Privacy page, a find is out of pass 1 and the last check; Presidio finding it again in a
+    text still replaces it there, with the same stand-in."""
+    a = _anon(conn, keyring)
+    tok = a.token_for("person", "Quillon", "presidio")
+    conn.execute("UPDATE pseudonyms SET retired_at = now()")
+    b = _anon(conn, keyring)
+    assert b.clean_text("ask quillon", False)[0] == "ask quillon" and not b.known_left("ask quillon")
+    _with_engine(monkeypatch, FakeEngine([("Quillon", "PERSON", 0.9)]))
+    assert _anon(conn, keyring, presidio=True).clean_text("ask Quillon", False)[0] == f"ask {tok}"
