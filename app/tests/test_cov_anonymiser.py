@@ -683,3 +683,51 @@ def test_a_name_model_that_fails_while_a_payload_is_cleaned_still_stops_it(conn,
     assert len(asked) == 2 and model.calls == [["ask ysolde"]]  # asked once more while cleaning, and failed
     asked.clear()
     assert a.pseudonymise({"x": "ask ysolde"}, purpose="preview", sweep=False).payload == {"x": "ask ysolde"}
+
+
+# ---------- a transcript's structure (#130) ----------
+
+TRANSCRIPT = ("[Day 0 Fri 10:45] Ottoline Varga: we went to the market\n"
+              "[Day 0 Fri 10:46] Self: nice, <photo>\n"
+              "[Day 0 Fri 10:47] Ottoline Varga: Brimley said hi")
+
+
+def test_finds_that_reach_into_a_transcripts_structure_are_refused():
+    for surface in ("[Day", "Day 0]", "Ottoline:", "Ottoline: well", "<photo>", "line\nnext", "Person_004 Varga",
+                    "Self Brimley", "[NAME]", "Varga:"):
+        assert an.refused_find(surface), surface
+    for surface in ("Ottoline", "Brimley", "Mrs Varga", "St. Agnes", "O'Brien", "Ah Boy"):
+        assert not an.refused_find(surface), surface
+
+
+def test_saved_finds_saved_across_the_structure_no_longer_eat_headers_or_colons(conn, keyring):
+    _person(conn, "Ottoline Varga")
+    a = _anon(conn, keyring)
+    # finds a sweep or Presidio saved before #130, straight into pseudonyms
+    for kind, surface in (("place", "[Day"), ("person", "Varga: we"), ("person", "Self: nice"),
+                          ("place", "hi\n[Day"), ("person", "Brimley")):
+        conn.execute("INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, source) "
+                     "VALUES (%s, %s, %s, %s, 'llm_sweep')",
+                     (kind, keyring.enc(surface), keyring.h(surface), a._next_token(kind.title())))
+    out, _ = a.clean_text(TRANSCRIPT, False)
+    lines = out.split("\n")
+    assert [ln[:18] for ln in lines] == ["[Day 0 Fri 10:45] ", "[Day 0 Fri 10:46] ", "[Day 0 Fri 10:47] "]
+    tok = a.person_token(conn.execute("SELECT id FROM persons").fetchone()[0])
+    assert lines[0] == f"[Day 0 Fri 10:45] {tok}: we went to the market"
+    assert lines[1] == "[Day 0 Fri 10:46] Self: nice, <photo>"
+    assert lines[2].startswith(f"[Day 0 Fri 10:47] {tok}: Person_") and "Brimley" not in lines[2]
+
+
+def test_no_presidio_or_sweep_find_touches_a_line_header(conn, keyring, monkeypatch):
+    _person(conn, "Ottoline Varga")
+    _with_engine(monkeypatch, FakeEngine([("Day 0 Fri", "LOCATION", 0.9), ("Fri 10:46", "PERSON", 0.9),
+                                          ("Brimley", "PERSON", 0.9)]))
+    model = SweepModel([{"text": "[Day", "kind": "place"}, {"text": "Day 0", "kind": "place"},
+                        {"text": "Kallangvale", "kind": "place"}])
+    a = _anon(conn, keyring, llm=model, presidio=True)
+    out, _ = a.clean_text(TRANSCRIPT.replace("the market", "Kallangvale market"), True)
+    assert [ln[:18] for ln in out.split("\n")] == ["[Day 0 Fri 10:45] ", "[Day 0 Fri 10:46] ", "[Day 0 Fri 10:47] "]
+    assert "Person_001: we went to Place_001 market" in out and "Brimley" not in out
+    saved = {keyring.dec(enc) for (enc,) in conn.execute(
+        "SELECT real_value_enc FROM pseudonyms WHERE source <> 'known'")}
+    assert saved == {"Kallangvale", "Brimley"}  # nothing from a header was saved

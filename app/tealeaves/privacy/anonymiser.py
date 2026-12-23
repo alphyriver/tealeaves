@@ -97,10 +97,20 @@ PLACE_RE = _phrases(SG_TOWNS | COUNTRIES)
 APP_RE = _phrases(APP_WORDS)
 
 
+# What no name holds but a transcript's structure does: a line break, a bracket ("[Day 3"), an angle bracket
+# ("<photo>"), a speaker's colon ("Ana: hi") or a stand-in already in place (#130).
+STRUCTURE_RE = re.compile(r"[\n\r\[\]<>]|:\s|:$")
+
+
 def refused_find(surface: str) -> bool:
     """A Presidio or sweep find that is never saved or matched: a single letter (two-letter names such as "Jo" still
     count), a stopword or a run of them, one of the most common English words (#56), a surname or everyday word, a
-    town or country on the allow-list, or the app's own wording (#51)."""
+    town or country on the allow-list, or the app's own wording (#51). Also any find that reaches into a
+    transcript's structure (#130): a saved find such as "[Day" or "Ana:" would otherwise be matched in every later
+    text, eating line headers and speakers' colons. Finds like that saved before #130 stay in pseudonyms but are
+    never matched again."""
+    if STRUCTURE_RE.search(surface) or TOKEN_RE.search(surface):
+        return True
     s = " ".join(surface.split()).lower()
     if len(s) < 2 and not _CJK.search(s):
         return True
@@ -468,7 +478,8 @@ class Anonymiser:
     def _spans(self, text: str) -> list[tuple[int, int, str, str, str]]:
         """(start, end, kind, replacement, source) for every detection, overlaps not yet resolved."""
         spans = []
-        protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
+        # Stand-ins already in place, and the app's own line headers ("[Day 3 Sun 18:00]"): nothing replaces them.
+        protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
         # No saved, Presidio or sweep find counts wholly inside a town or country name (the last word of a two-word
         # town) or the app's own wording; one that reaches beyond it (a park named after the town) still counts (#51).
         # Contacts' names, usernames and nicknames are matched everywhere, inside a town name too: over-matching is the
@@ -562,7 +573,7 @@ class Anonymiser:
     def _llm_sweep(self, text: str) -> list[tuple]:
         finds = _sweep_cached(self.llm, text)
         spans = []
-        protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
+        protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
         inside = [(m.start(), m.end()) for r in (PLACE_RE, APP_RE) for m in r.finditer(text)]
         for item in finds:
             surface = (item.get("text") or "").strip()
