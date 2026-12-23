@@ -68,13 +68,12 @@ fingerprint of each send are kept, never the text.</p>
 <tr><th>Found by</th><th class="size">Replaced everywhere</th><th class="size">Retired</th><th>Latest</th></tr>
 {% for f in finds %}<tr><td class="name">{{ f.what }}</td><td class="size">{{ "{:,}".format(f.active) }}</td><td class="size">{{ "{:,}".format(f.retired) }}</td><td>{{ f.last.strftime('%-d %b %Y') if f.last else 'None yet' }}</td></tr>{% endfor %}
 </table>
-<form method="post" action="/privacy/finds" class="controls">
+<form method="post" action="/privacy/finds" class="stack finds">
 <label for="finds-source">Found by</label>
 <select id="finds-source" name="source">{% for f in finds %}<option value="{{ f.source }}">{{ f.what }}</option>{% endfor %}</select>
 <label for="finds-since">Saved on or after</label>
 <input id="finds-since" type="date" name="since" value="{{ today.isoformat() }}" required>
-<button name="action" value="retire">Retire these finds</button>
-<button name="action" value="restore">Restore these finds</button>
+<div><button name="action" value="retire">Retire these finds</button> <button name="action" value="restore">Restore these finds</button></div>
 </form>
 
 <h2 id="sees">What an outside model sees</h2>
