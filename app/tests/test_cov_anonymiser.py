@@ -207,7 +207,9 @@ def test_presidio_finds_that_are_weak_common_or_local_places_are_skipped(conn, k
     _with_engine(monkeypatch, engine)
     text = "Bedok then Japan with Grace, Person_007 and Zoltan NOTHING"
     out, reps = _anon(conn, keyring, presidio=True).clean_text(text, False)
-    assert out == text and reps == []
+    # the town is the town pass's (#130), not Presidio's; the country stays as written
+    assert out == text.replace("Bedok", "Place_001")
+    assert [(r.kind, r.source) for r in reps] == [("place", "town")]
 
 
 def test_presidio_uses_chinese_when_it_can(conn, keyring, monkeypatch):
@@ -313,8 +315,9 @@ def test_the_sweep_ignores_tokens_local_places_and_scraps(conn, keyring):
                         "not a dict"])
     text = "Person_002 lives in Tampines x"
     out, reps = _anon(conn, keyring, llm=model).clean_text(text, True)
-    assert out == text and reps == []
-    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0
+    assert out == "Person_002 lives in Place_001 x"  # the town pass's, before the sweep sees the text (#130)
+    assert [r.source for r in reps] == ["town"]
+    assert conn.execute("SELECT source FROM pseudonyms").fetchall() == [("town",)]
 
 
 def test_the_sweep_does_not_rewrite_inside_a_token(conn, keyring, monkeypatch):
@@ -473,12 +476,13 @@ def test_part_of_a_town_name_is_never_a_person(conn, keyring, monkeypatch):
     _with_engine(monkeypatch, engine)
     a = _anon(conn, keyring, presidio=True)
     out, _ = a.clean_text("Darren said the toa payoh market opens late", False)
-    assert out == "Person_002 said the toa payoh market opens late"
+    assert out == "Person_002 said the Place_001 market opens late"  # the town is a place, never a person
     # spacing and case don't matter, a find that reaches beyond the town still counts, and the word alone matches
-    assert a.clean_text("Toa  Payoh is far, payoh said", False)[0] == "Toa  Payoh is far, Person_001 said"
+    assert a.clean_text("Toa  Payoh is far, payoh said", False)[0] == "Place_001 is far, Person_001 said"
     assert a.clean_text("456 Toa Payoh Drive 3", False)[0] == "[ADDRESS]"
-    assert a.clean_text("see you at Toa Payoh Park", False)[0] == "see you at Place_001"
-    assert {r[0] for r in conn.execute("SELECT token FROM pseudonyms")} == {"Person_001", "Person_002", "Place_001"}
+    assert a.clean_text("see you at Toa Payoh Park", False)[0] == "see you at Place_002"
+    assert {r[0] for r in conn.execute("SELECT token FROM pseudonyms")} == {"Person_001", "Person_002", "Place_001",
+                                                                            "Place_002"}
 
 
 def test_a_contact_named_like_a_town_part_town_or_app_word_is_caught_everywhere(conn, keyring):
@@ -495,8 +499,8 @@ def test_the_sweep_saves_no_stopword_and_nothing_seen_only_inside_a_town(conn, k
     model = SweepModel([{"text": "for", "kind": "person"}, {"text": "payoh", "kind": "person"},
                         {"text": "Uncle Lim", "kind": "person"}])
     out, _ = _anon(conn, keyring, llm=model).clean_text("waiting for Uncle Lim at toa payoh", True)
-    assert out == "waiting for Person_001 at toa payoh"
-    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 1
+    assert out == "waiting for Person_001 at Place_001"
+    assert sorted(conn.execute("SELECT source FROM pseudonyms").fetchall()) == [("llm_sweep",), ("town",)]
 
 
 @pytest.mark.parametrize("surface, refused", [
@@ -610,9 +614,9 @@ def test_names_the_model_finds_are_replaced_in_lower_case_and_saved(conn, keyrin
     model = _NameModel(["zorblax", "the", "bedok", "Person_001"])
     a = _anon(conn, keyring, name_detector=model)
     out, reps = a.clean_text("eh zorblax said the bus to bedok is late", False)
-    assert out == "eh Person_001 said the bus to bedok is late"  # a common word and a town are refused
-    assert [(r.kind, r.source) for r in reps] == [("person", "name_model")]
-    assert conn.execute("SELECT source FROM pseudonyms").fetchall() == [("name_model",)]
+    assert out == "eh Person_001 said the bus to Place_001 is late"  # a common word is refused, a town is a place
+    assert [(r.kind, r.source) for r in reps] == [("person", "name_model"), ("place", "town")]
+    assert sorted(conn.execute("SELECT source FROM pseudonyms").fetchall()) == [("name_model",), ("town",)]
     # saved: matched by pass 1 next time, with the model off
     out, reps = _anon(conn, keyring, name_detector=None).clean_text("ZORBLAX again", False)
     assert out == "Person_001 again" and reps[0].source == "saved"
@@ -731,3 +735,18 @@ def test_no_presidio_or_sweep_find_touches_a_line_header(conn, keyring, monkeypa
     saved = {keyring.dec(enc) for (enc,) in conn.execute(
         "SELECT real_value_enc FROM pseudonyms WHERE source <> 'known'")}
     assert saved == {"Kallangvale", "Brimley"}  # nothing from a header was saved
+
+
+
+# ---------- Singapore towns (#130) ----------
+
+def test_a_town_becomes_one_stable_place_stand_in_however_it_is_written(conn, keyring):
+    a = _anon(conn, keyring)
+    out, reps = a.clean_text("Toa Payoh, toa  payoh, TOA PAYOH and Bedok; flying to Japan from Toa Payoh-ish", False)
+    assert out == "Place_001, Place_001, Place_001 and Place_002; flying to Japan from Place_001-ish"
+    assert {r.source for r in reps} == {"town"}
+    assert sorted(r[0] for r in conn.execute("SELECT source FROM pseudonyms")) == ["town", "town"]
+    # the same stand-in next time, from a new anonymiser; part of a longer word is no town
+    assert _anon(conn, keyring).clean_text("back in bedok, not Bedokvale", False)[0] == "back in Place_002, not Bedokvale"
+    # never inside a line header or a stand-in
+    assert a.clean_text("[Day 2 Sat 09:00] Self: at Bedok", False)[0] == "[Day 2 Sat 09:00] Self: at Place_002"

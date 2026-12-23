@@ -94,6 +94,7 @@ def _phrases(words) -> re.Pattern:
 
 
 PLACE_RE = _phrases(SG_TOWNS | COUNTRIES)
+TOWN_RE = _phrases(SG_TOWNS)  # replaced by a place stand-in wherever the anonymiser runs (#130)
 APP_RE = _phrases(APP_WORDS)
 
 
@@ -493,6 +494,12 @@ class Anonymiser:
             for m in pat.finditer(text):
                 if free(m.start(), m.end()) and not (src == "saved" and _inside(m.start(), m.end(), guarded)):
                     spans.append((m.start(), m.end(), "person", tok, src))
+        # A Singapore town becomes a stable place stand-in, one per town however it is written (#130): with where
+        # someone lives or works, a town narrows them down. Countries stay as written.
+        for m in TOWN_RE.finditer(text):
+            if free(m.start(), m.end()):
+                town = " ".join(m.group(0).split()).lower()
+                spans.append((m.start(), m.end(), "place", self.token_for("place", town, "town"), "town"))
         for kind, pat in PATTERNS:
             if kind == "DATE" and self.c.get("anonymiser.dates") != "relative":
                 continue
@@ -533,7 +540,7 @@ class Anonymiser:
     @staticmethod
     def _apply(text: str, spans) -> tuple[str, list[Replacement]]:
         # Earlier passes win; then longer spans; overlapping later spans are dropped.
-        order = {"known": 0, "saved": 0, "regex": 1, "presidio": 2, "name_model": 2, "llm_sweep": 3}
+        order = {"known": 0, "saved": 0, "regex": 1, "town": 2, "presidio": 2, "name_model": 2, "llm_sweep": 3}
         spans = sorted(spans, key=lambda s: (order.get(s[4], 9), -(s[1] - s[0]), s[0]))
         chosen = []
         for s in spans:
