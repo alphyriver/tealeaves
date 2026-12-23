@@ -376,3 +376,30 @@ def test_finished_pairs_show_which_side_was_which(conn, client):
     page = client.get(f"/checks/{bid}").text
     assert "model-a" in page and "model-b" in page and "2 of 2 pairs judged" in page
     assert "Model B is the candidate." in page
+
+
+@needs_db
+def test_finished_pairs_list_every_pair_with_each_version_named(conn, client):
+    from tealeaves import checks
+    bid = checks.create_pairs(conn, "model", "Model comparison: 3 conversations", "Which summary is truer?",
+                              {"a": {"label": "model-a"}, "b": {"label": "model-b"}}, _pairs(3), seed=7)
+    conn.commit()
+    picks = ["first", "second", "same"]
+    for k, shown in enumerate(picks):
+        page = client.get(f"/checks/{bid}").text
+        assert "Show every pair" not in page  # nothing is named while pairs are still to judge
+        item = checks.next_item(conn, bid)
+        client.post(f"/checks/{bid}/items/{item['id']}", data={"pick": shown, "note": "close call" if k == 2 else ""})
+        conn.rollback()
+    pairs = checks.judged_pairs(conn, bid)
+    assert [p["position"] for p in pairs] == [1, 2, 3]
+    assert sorted(p["a"] for p in pairs) == ["A0", "A1", "A2"] and sorted(p["b"] for p in pairs) == ["B0", "B1", "B2"]
+    assert pairs[2]["pick"] == "same" and pairs[2]["note"] == "close call"
+    assert {p["pick"] for p in pairs[:2]} <= {"a", "b"}
+    page = client.get(f"/checks/{bid}").text
+    assert "Show every pair, with each version named (3)" in page
+    for p in pairs:
+        assert f"Pair {p['position']}: {p['subject']}" in page and p["a"] in page and p["b"] in page
+    assert page.count("(picked)") == 2 and "About the same. Note: close call" in page
+    picked = [p for p in pairs if p["pick"] in ("a", "b")]
+    assert all(f"Picked: model-{p['pick']}" in page for p in picked)
