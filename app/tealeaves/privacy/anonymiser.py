@@ -101,6 +101,20 @@ APP_RE = _phrases(APP_WORDS)
 # What no name holds but a transcript's structure does: a line break, a bracket ("[Day 3"), an angle bracket
 # ("<photo>"), a speaker's colon ("Ana: hi") or a stand-in already in place (#130).
 STRUCTURE_RE = re.compile(r"[\n\r\[\]<>]|:\s|:$")
+# A code, not a name (#134): a task or message id, a unit or bus number, a time ("C379", "C441.1", "B2", "3pm",
+# "12:30").
+CODE_RE = re.compile(r"[a-z]{0,3}\d+(?:[.:/-]\d+)*[a-z]{0,2}")
+# A letter or digit of a Latin-script word. Chinese has no spaces between words, so only these count when
+# telling whether a find starts or ends inside a word.
+_LATIN_WORD = re.compile(r"[A-Za-z0-9_\u00c0-\u024f]")
+
+
+def mid_word(text: str, s: int, e: int) -> bool:
+    """Whether text[s:e] starts or ends inside a longer Latin-script word (#134). spaCy splits "haven't" into
+    "have" and "n't", and Presidio can tag such a piece as a place; replacing it would leave "havePlace_001"."""
+    def joined(a: str, b: str) -> bool:
+        return bool(_LATIN_WORD.match(a) and _LATIN_WORD.match(b))
+    return (s > 0 and joined(text[s - 1], text[s])) or (e < len(text) and joined(text[e - 1], text[e]))
 
 
 def refused_find(surface: str) -> bool:
@@ -109,11 +123,13 @@ def refused_find(surface: str) -> bool:
     town or country on the allow-list, or the app's own wording (#51). Also any find that reaches into a
     transcript's structure (#130): a saved find such as "[Day" or "Ana:" would otherwise be matched in every later
     text, eating line headers and speakers' colons. Finds like that saved before #130 stay in pseudonyms but are
-    never matched again."""
+    never matched again. And a code such as a task id or a bus number (#134), which is never a name."""
     if STRUCTURE_RE.search(surface) or TOKEN_RE.search(surface):
         return True
     s = " ".join(surface.split()).lower()
     if len(s) < 2 and not _CJK.search(s):
+        return True
+    if CODE_RE.fullmatch(s):
         return True
     return (s in COMMON_WORDS or s in COMMON_ENGLISH or s in SG_TOWNS or s in COUNTRIES or s in APP_WORDS
             or all(w in STOPWORDS for w in s.split()))
@@ -540,7 +556,8 @@ class Anonymiser:
                 if not free(s, e):
                     continue
                 named = r.entity_type in ("PERSON", "LOCATION", "ORGANIZATION")
-                if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface) or _inside(s, e, guarded)):
+                if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface) or _inside(s, e, guarded)
+                              or mid_word(text, s, e)):
                     continue  # checked before token_for, so a refused find is never saved
                 if r.entity_type == "PERSON":
                     spans.append((s, e, "person", self.token_for("person", surface, "presidio"), "presidio"))
@@ -558,7 +575,8 @@ class Anonymiser:
         # words are refused (a stopword, a common English word, a town, the app's own wording).
         for s, e, _score in self._name_model_spans(text):
             surface = text[s:e]
-            if not free(s, e) or TOKEN_RE.fullmatch(surface) or refused_find(surface) or _inside(s, e, guarded):
+            if (not free(s, e) or TOKEN_RE.fullmatch(surface) or refused_find(surface) or _inside(s, e, guarded)
+                    or mid_word(text, s, e)):
                 continue
             spans.append((s, e, "person", self.token_for("person", surface, "name_model"), "name_model"))
         return spans
@@ -615,7 +633,7 @@ class Anonymiser:
                 continue
             hits = [m for m in re.finditer(re.escape(surface), text)
                     if not any(m.start() < pe and m.end() > ps for ps, pe in protected)
-                    and not _inside(m.start(), m.end(), inside)]
+                    and not _inside(m.start(), m.end(), inside) and not mid_word(text, m.start(), m.end())]
             if not hits:
                 continue  # only ever seen inside a town name or the app's wording: not saved
             kind = kind if kind in ("person", "place", "org", "handle") else "other"

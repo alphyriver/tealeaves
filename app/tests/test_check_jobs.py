@@ -428,6 +428,60 @@ def test_a_task_whose_conversation_layout_the_stand_ins_damaged_is_left_out(conn
 
 
 @needs_db
+def test_when_one_look_of_a_pair_is_left_out_its_other_look_is_not_served(conn, keys, monkeypatch):
+    """#134: leaving out a pair's first look removes the item, so its second look can't be answered either."""
+    from tealeaves import check_jobs
+    from tealeaves.mcp_server import server
+    from tealeaves.privacy.anonymiser import Anonymiser
+    arch = _archive(conn)
+    bid = _model_pairs(conn, arch, n=2)
+    check_jobs.start(conn, _cfg(analysis__routes={"check_labels": "none", "check_short": "none"}))
+    conn.commit()
+    real = Anonymiser.clean_text
+    damaged = []
+
+    def eats_a_header_once(self, text, sweep, caps=False):
+        out, reps = real(self, text, sweep, caps)
+        if "[Day" in out and not damaged:
+            damaged.append(1)
+            out = out.replace("[Day", "Place_011", 1)
+        return out, reps
+
+    monkeypatch.setattr(Anonymiser, "clean_text", eats_a_header_once)
+    out = _as(_caller(conn), server.work_next, limit=5)
+    assert damaged and out["notes"][0].startswith("A task was left out")
+    kept = {r[0] for r in conn.execute("SELECT id FROM check_items WHERE batch_id = %s", (bid,))}
+    served = [t["task"] for t in out["tasks"]]
+    assert len(kept) == 1 and served == [f"C{iid}.{look}" for iid in kept for look in (1, 2)]
+
+
+@needs_db
+def test_when_a_pairs_second_look_is_left_out_its_first_is_taken_back(conn, keys, monkeypatch):
+    from tealeaves import check_jobs
+    from tealeaves.mcp_server import server
+    from tealeaves.privacy.anonymiser import Anonymiser
+    arch = _archive(conn)
+    bid = _model_pairs(conn, arch, n=2)
+    check_jobs.start(conn, _cfg(analysis__routes={"check_labels": "none", "check_short": "none"}))
+    conn.commit()
+    real = Anonymiser.clean_text
+    calls = []
+
+    def eats_the_second_looks_header(self, text, sweep, caps=False):
+        out, reps = real(self, text, sweep, caps)
+        if "[Day" in out:
+            calls.append(1)
+            if len(calls) == 2:
+                out = out.replace("[Day", "Place_011", 1)
+        return out, reps
+
+    monkeypatch.setattr(Anonymiser, "clean_text", eats_the_second_looks_header)
+    out = _as(_caller(conn), server.work_next, limit=5)
+    kept = {r[0] for r in conn.execute("SELECT id FROM check_items WHERE batch_id = %s", (bid,))}
+    assert len(kept) == 1 and [t["task"] for t in out["tasks"]] == [f"C{iid}.{look}" for iid in kept for look in (1, 2)]
+
+
+@needs_db
 def test_a_task_with_any_name_the_app_knows_left_in_it_is_left_out(conn, keys, monkeypatch):
     """#60: the last check before a task goes covers every name the app knows, not only the people in it."""
     from tealeaves import check_jobs, checks
