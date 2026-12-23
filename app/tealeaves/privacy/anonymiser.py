@@ -155,6 +155,31 @@ CAPS_NAME_WORDS = frozenset({"sun", "jun", "sia", "ma"})
 LINE_HEADER_RE = re.compile(r"^\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
 
 
+def structure_kept(raw: str, clean: str) -> bool:
+    """Whether stand-ins left a transcript's layout as it was (#132): the same lines, the same line headers on the same
+    lines, and every speaker one label of their own. A conversation that fails goes nowhere, as a damaged one could
+    hide a name the last checks can't see."""
+    raw_lines, clean_lines = raw.split("\n"), clean.split("\n")
+    if len(raw_lines) != len(clean_lines):
+        return False
+    speakers: dict[str, str] = {}
+    for r, c in zip(raw_lines, clean_lines):
+        rh, ch = LINE_HEADER_RE.match(r), LINE_HEADER_RE.match(c)
+        if bool(rh) != bool(ch) or (rh and rh.group(0) != ch.group(0)):
+            return False
+        if not rh:
+            continue
+        r_rest, c_rest = r[rh.end():], c[ch.end():]
+        if not r_rest.startswith(" ") or ": " not in r_rest:
+            continue  # no speaker in the app's own line: nothing to compare
+        if not c_rest.startswith(" ") or ": " not in c_rest:
+            return False
+        rs, cs = r_rest[1:].split(": ", 1)[0], c_rest[1:].split(": ", 1)[0]
+        if not cs.strip() or speakers.setdefault(rs, cs) != cs:
+            return False
+    return len(set(speakers.values())) == len(speakers)
+
+
 def _inside(s: int, e: int, spans: list[tuple[int, int]]) -> bool:
     return any(ps <= s and e <= pe for ps, pe in spans)
 
@@ -418,11 +443,12 @@ class Anonymiser:
             entries.append((username.lstrip("@"), tok))
         # Saved finds from earlier Presidio and LLM sweeps.
         # A find refused now (a stopword, the app's own wording) stays in pseudonyms but is never matched again, so
-        # rows saved before #51 stop replacing ordinary words without a migration that would need the key.
+        # rows saved before #51 stop replacing ordinary words without a migration that would need the key. A find
+        # retired on the Privacy page (#132) isn't matched either.
         saved: list[tuple[str, str]] = []
         for kind, enc, tok in self.conn.execute(
                 "SELECT kind, real_value_enc, token FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
-                "'name_model')"):
+                "'name_model') AND retired_at IS NULL"):
             try:
                 value = self.keys.dec(enc)
             except Exception:

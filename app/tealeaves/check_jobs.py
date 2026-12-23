@@ -39,7 +39,7 @@ from .analysis import budget as tb
 from .analysis import llm_jobs
 from .analysis.sessions import session_messages
 from .privacy import gate, outbound
-from .privacy.anonymiser import SELF_TOKEN
+from .privacy.anonymiser import SELF_TOKEN, structure_kept
 
 # A task's and the answer's fields that are the app's own fixed text, with no names: they go out exactly as written,
 # so a saved find that is an everyday word ("number", "integer") can't alter the instructions or make the schema
@@ -292,9 +292,16 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
             if len(tasks) >= limit:
                 return {"tasks": tasks, "notes": notes + ([_caps_note(caps)] if caps else [])}
             # conversation text: swept by the local model where anonymiser.llm_sweep is on, as anything sent to Claude
-            clean = ctx.anon.pseudonymise(_raw_task(ctx, job, item, look), purpose="mcp:work_next",
+            raw = _raw_task(ctx, job, item, look)
+            clean = ctx.anon.pseudonymise(raw, purpose="mcp:work_next",
                                           sweep=bool(ctx.c.get("anonymiser.llm_sweep")), keep=FIXED_FIELDS,
                                           caps=True)
+            # The conversation's layout must come through as it was (#132): a stand-in that ate a line header, a
+            # speaker's colon or a line break is a damaged task, and the task stays here.
+            if not structure_kept(raw["conversation"], clean.payload["conversation"]):
+                _leave_out(ctx.conn, bid, item[0], "structure")
+                notes.append("A task was left out: the stand-ins changed the conversation's layout.")
+                continue
             # The last check: no name of the people in it or yours, and no name the app knows at all in the
             # conversation and summaries (#60); the fixed text is the app's own and may hold ordinary words that are
             # also part of someone's name.
