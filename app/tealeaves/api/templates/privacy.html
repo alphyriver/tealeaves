@@ -75,6 +75,18 @@ fingerprint of each send are kept, never the text.</p>
 <input id="finds-since" type="date" name="since" value="{{ today.isoformat() }}" required>
 <div><button name="action" value="retire">Retire these finds</button> <button name="action" value="restore">Restore these finds</button></div>
 </form>
+<h3 id="ordinary">Finds that are ordinary words</h3>
+{% if ordinary.active %}
+<p class="key">{{ "{:,}".format(ordinary.active) }} of the finds replaced everywhere {{ 'is an ordinary English word' if ordinary.active == 1 else 'are ordinary English words' }}, the likeliest to be mistakes. Check the list, then retire them: they are no longer replaced in every text, and a check that finds one again still replaces it there.{% if ordinary.retired %} {{ "{:,}".format(ordinary.retired) }} retired before.{% endif %}</p>
+<details class="folded"><summary>Show the {{ ordinary.words|length }} word{{ 's' if ordinary.words|length != 1 }}</summary><p class="ordinary-words">{{ ordinary.words|join(', ') }}</p></details>
+{% elif ordinary.retired %}
+<p class="key">None of the finds replaced everywhere is an ordinary English word. {{ "{:,}".format(ordinary.retired) }} retired as ordinary words can be restored.</p>
+{% else %}
+<p class="key">None of the saved finds is an ordinary English word.</p>
+{% endif %}
+{% if ordinary.active or ordinary.retired %}<form method="post" action="/privacy/finds/ordinary" class="stack">
+<div>{% if ordinary.active %}<button name="action" value="retire">Retire the ordinary words</button>{% endif %}{% if ordinary.retired %} <button name="action" value="restore">Restore the ordinary words</button>{% endif %}</div>
+</form>{% endif %}
 
 <h2 id="sees">What an outside model sees</h2>
 {% if sample %}

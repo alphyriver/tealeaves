@@ -307,6 +307,13 @@ def seed(today: date | None = None) -> dict:
                         VALUES ('done', now() - interval '6 hours 4 minutes', now() - interval '6 hours',
                                 'tealeaves-demo.dump.age', 1288490189)""")
 
+        # Saved finds (#132, #138): two ordinary words a check took for names, and a made-up name it got right.
+        from tealeaves.privacy.anonymiser import Anonymiser
+        finder = Anonymiser(conn, cfg.Config.load(conn))
+        for value, kind, source in (("kettle", "place", "presidio"), ("creative", "person", "name_model"),
+                                    ("Quillon", "person", "presidio")):
+            finder.token_for(kind, value, source)
+
         from tealeaves import regression  # the second count checked against the pinned first, as a speed-up would be
         regression.save(conn, regression.check(conn, "1", "2"))
         conn.commit()

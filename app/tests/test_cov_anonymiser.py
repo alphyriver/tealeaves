@@ -849,3 +849,29 @@ def test_a_retired_find_is_not_matched_everywhere_but_a_check_still_replaces_it(
     assert b.clean_text("ask quillon", False)[0] == "ask quillon" and not b.known_left("ask quillon")
     _with_engine(monkeypatch, FakeEngine([("Quillon", "PERSON", 0.9)]))
     assert _anon(conn, keyring, presidio=True).clean_text("ask Quillon", False)[0] == f"ask {tok}"
+
+
+# ---------- saved finds that are ordinary words (#138) ----------
+
+@pytest.mark.parametrize("surface,flagged", [
+    ("kettle", True), ("Creative", True), ("creative  kettle", True),
+    ("grace", False), ("Mark", False),               # also names: never flagged
+    ("lantern", False), ("Zorblax", False),           # not on the ordinary list
+    ("kettle 2", False), ("李伟", False), ("", False),
+])
+def test_ordinary_phrase_flags_only_ordinary_words_that_are_not_names(surface, flagged):
+    assert an.ordinary_phrase(surface) is flagged
+
+
+def test_ordinary_finds_lists_saved_finds_replaced_everywhere_or_retired(conn, keyring):
+    a = _anon(conn, keyring)
+    for value, source in (("kettle", "presidio"), ("Zorblax", "presidio"), ("creative", "name_model"),
+                          ("quietly", "presidio"), ("kettle", "known")):
+        a.token_for("person", value, source)
+    found = a.ordinary_finds()
+    assert sorted((s, v) for _i, s, v in found) == [("name_model", "creative"), ("presidio", "kettle")]  # a refused
+    assert a.ordinary_finds(retired=True) == []                     # find and a known name aren't listed
+    conn.execute("UPDATE pseudonyms SET retired_at = now() WHERE id = %s", (found[0][0],))
+    assert [i for i, _s, _v in a.ordinary_finds(retired=True)] == [found[0][0]]
+    assert len(a.ordinary_finds()) == 1
+
