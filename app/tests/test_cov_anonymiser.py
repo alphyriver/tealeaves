@@ -105,6 +105,17 @@ def test_chinese_names_are_matched_without_word_boundaries(conn, keyring):
     assert a.clean_text("我和陈美玲去吃饭", False)[0] == f"我和{tok}去吃饭"
 
 
+def test_your_names_from_the_settings_become_self_in_any_case(conn, keyring):
+    """#136: Settings, You (me.names) promises your names become Self in anything that leaves the server."""
+    _person(conn, "Ah Boy", me=True)
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"presidio": False}, "me": {"names": ["QX", " "]}}))
+    a = an.Anonymiser(conn, c, keyring=keyring)
+    out, reps = a.clean_text("be safe qx, QX said so; qxz is a word", False)
+    assert out == "be safe Self, Self said so; qxz is a word"
+    assert {r.source for r in reps} == {"known"}
+    assert a.known_left("ok qx") and not a.known_left("ok Self")
+
+
 def test_placeholder_nicknames_are_not_used(conn, keyring):
     pid = _person(conn, "Hui Min Koh", nicknames=["Unknown caller", ""])
     a = _anon(conn, keyring)

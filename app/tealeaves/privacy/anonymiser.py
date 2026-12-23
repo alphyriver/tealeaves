@@ -1,7 +1,8 @@
 """The anonymising layer. Every byte that leaves the server goes through pseudonymise().
 
 Passes, in order:
-1. Known names: every person's display name (and its parts), Telegram usernames and saved nicknames.
+1. Known names: every person's display name (and its parts), Telegram usernames, saved nicknames
+   and your names from Settings, You (me.names), which become Self.
 2. Pattern and NER pass: Singapore recognisers (phone numbers, NRIC/FIN, postal codes, block and unit
    numbers), emails, URLs, then Presidio with spaCy for names, places and organisations when installed.
    With anonymiser.name_model.enabled on, the name-detection model (names.py, #67) reads the text too, and every
@@ -453,6 +454,8 @@ class Anonymiser:
             for f in forms:
                 if f and not f.lower().startswith("unknown "):
                     entries.append((f, tok))
+        # Your names from Settings, You (me.names): what people call you, initials too, become Self (#136).
+        entries += [(n.strip(), SELF_TOKEN) for n in (self.c.get("me.names") or []) if n and n.strip()]
         for pid, username in handles:
             tok = SELF_TOKEN if pid == me else self.person_token(pid)
             entries.append(("@" + username.lstrip("@"), tok))
