@@ -72,7 +72,6 @@ def asset(path: str) -> str:
 app.mount("/static", Assets(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals["asset"] = asset
-templates.env.globals["tipi_items"] = ratings.TIPI_ITEMS
 
 
 def highlight(text: str) -> Markup:
@@ -99,12 +98,10 @@ def render(request: Request, name: str, **ctx):
                       ({TRACKED_PEOPLE}),
                       (SELECT count(*) FROM chats WHERE NOT excluded AND deleted_at IS NULL),
                       (SELECT count(*) FROM annotations WHERE kind = 'life_event')""").fetchone()
-        mood_done = mood.done_today(conn, _today(conn))
         checks_left = conn.execute(  # yours to do: Claude's batches (#176) label themselves
             """SELECT count(*) FROM check_items i JOIN check_batches b ON b.id = i.batch_id
                WHERE i.answered_at IS NULL AND b.labeller = 'you'""").fetchone()[0]
-    nav = {"tracked": tracked, "chats": chats, "events": events, "mood_done": mood_done,
-           "checks_left": checks_left}
+    nav = {"tracked": tracked, "chats": chats, "events": events, "checks_left": checks_left}
     return templates.TemplateResponse(request, name, {"pending_approvals": pending, "nav": nav, **ctx})
 
 
@@ -557,52 +554,13 @@ def _today(conn):
     return datetime.now(ZoneInfo(_tz_name(conn))).date()
 
 
-@app.get("/mood", response_class=HTMLResponse)
-def mood_page(request: Request, day: str = "today", saved: str | None = None, error: str | None = None,
-              deleted: str | None = None):
+@app.post("/privacy/own-ratings/delete")
+def own_ratings_delete():
+    """Delete the ratings you gave before #39 took them off the pages: mood check-ins and your closeness and trait
+    ratings of people. Only on your word: they are kept, unshown, until then."""
     with db.tx() as conn:
-        today = _today(conn)
-        when = today if day != "yesterday" else mood.fillable(today)[1]
-        entry = mood.get(conn, when)
-        strip = mood.strip(conn, today)
-    return render(request, "mood.html", today=today, when=when, is_today=when == today, checkin=entry,
-                  items=mood.ITEMS, strip=strip, saved=saved, error=error, deleted=deleted)
-
-
-@app.post("/mood")
-async def mood_save(request: Request):
-    form = await request.form()
-    which = "yesterday" if form.get("day") == "yesterday" else "today"
-    with db.tx() as conn:
-        today = _today(conn)
-        when = today if which == "today" else mood.fillable(today)[1]
-        try:
-            mood.save(conn, when, today, form.get("valence"), {i: form.get(i) for i in mood.ITEMS}, form.get("note"))
-        except mood.CheckInError as e:
-            conn.rollback()
-            return RedirectResponse(f"/mood?day={which}&error={quote_plus(str(e))}", status_code=303)
-    return RedirectResponse(f"/mood?day={which}&saved=1", status_code=303)
-
-
-@app.post("/mood/delete")
-def mood_delete(day: str = Form(...)):
-    try:
-        when = datetime.strptime(day, "%Y-%m-%d").date()
-    except ValueError:
-        return RedirectResponse("/mood?error=" + quote_plus("Pick the day to delete."), status_code=303)
-    with db.tx() as conn:
-        gone = mood.delete(conn, when)
-    if not gone:
-        return RedirectResponse("/mood?error=" + quote_plus(f"There is no check-in for {when:%-d %b %Y}."),
-                                status_code=303)
-    return RedirectResponse(f"/mood?deleted={when.isoformat()}", status_code=303)
-
-
-@app.post("/mood/delete-all")
-def mood_delete_all():
-    with db.tx() as conn:
-        n = mood.delete_all(conn)
-    return RedirectResponse(f"/mood?deleted=all-{n}", status_code=303)
+        n = mood.delete_all(conn) + conn.execute("DELETE FROM ratings").rowcount
+    return RedirectResponse(f"/privacy?own_deleted={n}#own", status_code=303)
 
 
 # ---------------------------------------------------------------- ask (#68)
@@ -1107,7 +1065,7 @@ TRAIT_NAMES = {
 
 def _traits(labels: dict) -> list[dict]:
     """Flatten the label payload's writing-style ratings into named 1-5 ratings, in reading order. The Big Five
-    are left out: the "How you see them" section shows them next to your own ratings (ratings.section)."""
+    are left out: the "How the models read them" section shows them with Claude's (figures.model_readings)."""
     out = []
     groups = [labels.get("communication_style") or {},
               {k: labels[k] for k in ("responsiveness", "politeness", "self_disclosure") if isinstance(labels.get(k), dict)}]
@@ -1181,7 +1139,7 @@ def person(request: Request, pid: int):
         topics = figures.topic_months(conn, topics, today)
         split = figures.session_split(conn, [r[3] for r in recent])
         made = runs.person_provenance(conn, pid, [r[3] for r in recent], tz)
-        rated = ratings.section(conn, pid, label[0] if label else None, today)
+        readings = figures.model_readings(conn, pid, label[0] if label else None)
         tie = figures.tie_strength(conn, pid)
         words = figures.wording(conn, pid)
         emotions = figures.emotions(conn, pid)
@@ -1197,7 +1155,7 @@ def person(request: Request, pid: int):
         "label_made": label[2] if label else None,
         "traits": _traits(label[0]) if label else [],
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
-        "split": split, "today": today, "made": made, "rated": rated, "tie": tie, "wording": words,
+        "split": split, "today": today, "made": made, "readings": readings, "tie": tie, "wording": words,
         "emotions": emotions, "checked": checked,
     }
     return render(request, "person.html", p=profile)
@@ -1249,33 +1207,6 @@ def you_style(request: Request, page: int = 1):
 def you_owed(request: Request, page: int = 1):
     """Every open loop that is yours to follow up, 50 to a page."""
     return _you_list(request, "owed", page)
-
-
-@app.post("/people/{pid}/closeness")
-def rate_closeness(pid: int, closeness: str = Form("")):
-    with db.tx() as conn:
-        try:
-            ratings.save_closeness(conn, pid, closeness)
-        except ratings.RatingError as e:
-            conn.rollback()
-            return RedirectResponse(f"/people/{pid}?rating_error={quote_plus(str(e))}#ratings", status_code=303)
-        except LookupError:
-            return RedirectResponse("/people?error=No+such+person.", status_code=303)
-    return RedirectResponse(f"/people/{pid}?rated=closeness#ratings", status_code=303)
-
-
-@app.post("/people/{pid}/traits")
-async def rate_traits(request: Request, pid: int):
-    form = await request.form()
-    with db.tx() as conn:
-        try:
-            ratings.save_tipi(conn, pid, [form.get(f"tipi{i}") for i in range(1, len(ratings.TIPI_ITEMS) + 1)])
-        except ratings.RatingError as e:
-            conn.rollback()
-            return RedirectResponse(f"/people/{pid}?rating_error={quote_plus(str(e))}#ratings", status_code=303)
-        except LookupError:
-            return RedirectResponse("/people?error=No+such+person.", status_code=303)
-    return RedirectResponse(f"/people/{pid}?rated=traits#ratings", status_code=303)
 
 
 @app.post("/people/{pid}/toggle", response_class=HTMLResponse)
@@ -1855,13 +1786,16 @@ def privacy(request: Request, text: str = ""):
         kept = conn.execute(
             """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
                ORDER BY forgotten_at DESC NULLS LAST, display_name""").fetchall()
+        own = dict(zip(("mood", "closeness", "traits"), conn.execute(
+            """SELECT (SELECT count(*) FROM mood_entries), (SELECT count(*) FROM ratings WHERE instrument = 'ios'),
+                      (SELECT count(*) FROM ratings WHERE instrument <> 'ios')""").fetchone()))
     kept_rows = [{"id": k[0], "name": k[1], "forgotten": k[2].astimezone(tz) if k[2] else None} for k in kept]
     return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
                   sample=sample, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
                   mode=c.get("analysis.claude.require_preview") or "per_job_type", budget=budget,
                   claude_on=cfg.claude_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
                   gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, tz), finds=finds, ordinary=ordinary,
-                  today=datetime.now(tz).date())
+                  today=datetime.now(tz).date(), own=own)
 
 
 # Who saves finds that are then replaced in every later text, as the Privacy page names them (#132).

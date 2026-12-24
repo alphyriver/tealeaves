@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from tealeaves import config as cfg
-from tealeaves import db, mood, runs, synth
+from tealeaves import db, runs, synth
 from tealeaves.analysis.sessions import build_sessions
 from tealeaves.analysis.stats import STATS_VERSION, rebuild_rollups
 from tealeaves.importers import telegram_desktop
@@ -167,8 +167,8 @@ def seed(today: date | None = None) -> dict:
             conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', %s)",
                          (datetime.combine(today - timedelta(days=150), datetime.min.time(), timezone.utc), pid,
                           f"{name.split()[0]} starts a new job"))
-        # Your ratings (#54): four more people with the app's reading, six rated by you (Mei Ling Tan is not, so her
-        # page shows the questions), enough for ranks; Darren Koh's closeness rated twice.
+        # Four more people with the local model's reading, and the ratings you gave six people before #39 stopped
+        # asking (kept, unshown; the Privacy page counts them).
         for name in RATED:
             if name in people:
                 continue
@@ -213,7 +213,10 @@ def seed(today: date | None = None) -> dict:
         conn.execute("INSERT INTO annotations (at, kind, text) VALUES (%s, 'life_event', 'Trip to Kyoto')",
                      (datetime.combine(today - timedelta(days=520), datetime.min.time(), timezone.utc),))
 
-        mood.save(conn, today - timedelta(days=1), today, 64, {i: 2 for i in mood.ITEMS}, "A calm day")
+        # A mood check-in saved before #39 stopped asking: the Privacy page counts it and offers to delete it
+        conn.execute("""INSERT INTO mood_entries (day, valence, upset, hostile, alert, ashamed, inspired, nervous,
+                                                  determined, attentive, afraid, active, note)
+                        VALUES (%s, 64, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 'A calm day')""", (today - timedelta(days=1),))
 
         for chat_id, platform_chat_id, kind, title, members, last in conn.execute(
                 """SELECT ch.id, ch.platform_chat_id, ch.kind, ch.title, ch.member_count, max(m.sent_at)

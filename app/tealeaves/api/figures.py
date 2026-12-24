@@ -491,8 +491,8 @@ def spread(conn, today: date, quarters: int = 8) -> dict | None:
     People are ranked by the words you sent them in direct chats. Returns the share your top 5, 15 and 50 got,
     the share that went to group chats, the bar of where your words went (closest 5, next 10, next 35, everyone
     else), each person's circle (5, 15, 50, 150 or none) and rank, and sparklines of the top 5 and
-    top 15 shares by quarter, and the rank agreement of each person's share with your closeness ratings once
-    enough people are rated (#198). None when you sent nothing one to one in those months.
+    top 15 shares by quarter, and the rank agreement of each person's share with the local model's closeness
+    reading of them once enough people are read (#198, #39). None when you sent nothing one to one in those months.
     """
     since = months_back(today)[0]
     per_person = dict(conn.execute(
@@ -566,10 +566,10 @@ def tie_shown(feature: str, v: float | None) -> str:
 
 
 def tie_strength(conn, pid: int) -> dict | None:
-    """The tie strength the person page shows beside your closeness rating (#92): where pid ranks among everyone
-    you talk to one to one, their cues against the middle of everyone's, the run that wrote it, and, once
-    TIE_AGREEMENT_FROM people have both, the rank agreement (Spearman) between the score and your latest
-    closeness rating of each. None before the score has been computed for pid."""
+    """The tie strength the person page shows beside the models' closeness (#92, #39): where pid ranks among
+    everyone you talk to one to one, their cues against the middle of everyone's, the run that wrote it, and, once
+    TIE_AGREEMENT_FROM people have both, the rank agreement (Spearman) between the score and the local model's
+    closeness reading of each. None before the score has been computed for pid."""
     from ..analysis.stats import TIE_FEATURES
     from ..ratings import _rank
     rows = conn.execute(
@@ -599,16 +599,51 @@ def tie_strength(conn, pid: int) -> dict | None:
 
 
 def closeness_agreement(conn, scores: dict[int, float]) -> tuple[float | None, int]:
-    """The rank agreement (Spearman) between a score per person and your latest closeness rating of each (IOS,
-    #54), over the people who have both, and how many that is. None until TIE_AGREEMENT_FROM people have both."""
+    """The rank agreement (Spearman) between a score per person and the local model's closeness reading of each
+    (1 to 7, person_labels v4, #39), over the people who have both, and how many that is. None until
+    TIE_AGREEMENT_FROM people have both. Your own closeness ratings (#54) stay saved but aren't used."""
     from .. import agreement
     closeness = dict(conn.execute(
-        """SELECT DISTINCT ON (person_id) person_id, items[1] FROM ratings WHERE instrument = 'ios'
-           ORDER BY person_id, created_at DESC, id DESC""").fetchall())
+        """SELECT person_id, (payload->'closeness'->>'score')::float FROM findings
+           WHERE kind = 'label' AND superseded_by IS NULL AND route = 'local' AND person_id IS NOT NULL
+             AND jsonb_typeof(payload->'closeness'->'score') = 'number'""").fetchall())
     rated = sorted(p for p in closeness if p in scores)
     agree = (agreement.spearman([scores[p] for p in rated], [float(closeness[p]) for p in rated])
              if len(rated) >= TIE_AGREEMENT_FROM else None)
     return agree, len(rated)
+
+
+BIG_FIVE_NAMES = {"openness": "Openness", "conscientiousness": "Conscientiousness", "extraversion": "Extraversion",
+                  "agreeableness": "Agreeableness", "emotional_stability": "Emotional stability"}
+
+
+def _score(r, top: float) -> float | None:
+    v = r.get("score") if isinstance(r, dict) else None
+    return max(1.0, min(top, float(v))) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
+
+
+def model_readings(conn, pid: int, labels: dict | None) -> dict | None:
+    """The models' reading of a person for the top of their page (#39): the five traits and closeness from the
+    local model's current label finding, and Claude's from the newest trait rating it gave through the MCP work
+    queue (#37), each naming its rater. None when neither model has read them yet."""
+    labels = labels if isinstance(labels, dict) else {}
+    five_local = labels.get("big_five") or {}
+    row = conn.execute(
+        """SELECT i.answer, i.label_model, i.answered_at FROM check_items i JOIN check_batches b ON b.id = i.batch_id
+           WHERE b.kind = 'traits' AND b.labeller = 'claude' AND i.answered_at IS NOT NULL AND %s = ANY(i.person_ids)
+           ORDER BY i.answered_at DESC, i.id DESC LIMIT 1""", (pid,)).fetchone()
+    claude = row[0] if row and isinstance(row[0], dict) else {}
+    five = [{"key": k, "name": name, "local": _score(five_local.get(k), 5), "claude": _score(claude.get(k), 5),
+             "quote": (five_local.get(k) or {}).get("quote") if isinstance(five_local.get(k), dict) else None}
+            for k, name in BIG_FIVE_NAMES.items()]
+    five = [t for t in five if t["local"] is not None or t["claude"] is not None]
+    close = labels.get("closeness") if isinstance(labels.get("closeness"), dict) else {}
+    closeness = {"local": _score(close, 7), "confidence": close.get("confidence"),
+                 "claude": _score(claude.get("closeness"), 7)}
+    if not five and closeness["local"] is None and closeness["claude"] is None:
+        return None
+    return {"five": five, "closeness": closeness, "claude": bool(claude),
+            "claude_model": (row[1] or "").split("/")[-1] if row else None, "claude_at": row[2] if row else None}
 
 
 def wording(conn, pid: int) -> dict | None:

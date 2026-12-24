@@ -75,10 +75,12 @@ def test_a_long_conversation_is_read_from_its_start_and_end(conn):
 
 @needs_db
 def test_a_form_posted_from_another_site_is_refused(conn):
-    from tealeaves import mood
-    mood.save(conn, date.today(), date.today(), 60, {i: 3 for i in mood.ITEMS}, None)
+    conn.execute("""INSERT INTO mood_entries (day, valence, upset, hostile, alert, ashamed, inspired, nervous,
+                                              determined, attentive, afraid, active)
+                    VALUES (current_date, 60, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3)""")
     conn.commit()
-    res = _client().post("/mood/delete-all", headers={"origin": "https://evil.example"}, follow_redirects=False)
+    res = _client().post("/privacy/own-ratings/delete", headers={"origin": "https://evil.example"},
+                         follow_redirects=False)
     assert res.status_code == 403 and res.text == "Forbidden: this form was sent from another site.\n"
     assert conn.execute("SELECT count(*) FROM mood_entries").fetchone()[0] == 1
 
@@ -196,33 +198,6 @@ def test_with_no_platform_ids_on_either_side_the_one_seen_first_stays(conn):
 
 
 # ---------------------------------------------------------------- mood
-
-@needs_db
-def test_a_mood_out_of_range_is_refused_and_the_page_says_so(conn):
-    from tealeaves import mood
-    today = date.today()
-    with pytest.raises(mood.CheckInError, match="Move the slider"):
-        mood.save(conn, today, today, 101, {i: 3 for i in mood.ITEMS}, None)
-    conn.rollback()
-    res = _client().post("/mood", data={"day": "yesterday", "valence": "-5", **{i: "3" for i in mood.ITEMS}},
-                         follow_redirects=False)
-    assert res.status_code == 303
-    assert res.headers["location"] == "/mood?day=yesterday&error=Move+the+slider+to+say+how+the+day+was."
-    assert conn.execute("SELECT count(*) FROM mood_entries").fetchone()[0] == 0
-
-
-@needs_db
-def test_deleting_a_check_in_needs_a_real_day(conn):
-    from tealeaves import mood
-    today = date.today()
-    mood.save(conn, today, today, 70, {i: 4 for i in mood.ITEMS}, None)
-    conn.commit()
-    res = _client().post("/mood/delete", data={"day": "last Tuesday"}, follow_redirects=False)
-    assert res.headers["location"] == "/mood?error=Pick+the+day+to+delete."
-    assert conn.execute("SELECT count(*) FROM mood_entries").fetchone()[0] == 1
-
-
-# ---------------------------------------------------------------- telegram
 
 @needs_db
 def test_switching_the_chats_a_search_shows_skips_ones_that_cannot_be_pulled(conn):

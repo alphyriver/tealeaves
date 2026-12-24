@@ -110,94 +110,45 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 </div>
 {% endif %}
 
-{% if not p.excluded %}{% set r = p.rated %}
-<section class="wide" id="ratings">
-<h2>How you see them</h2>
-{% set rating_error = request.query_params.get('rating_error') %}{% set rated_now = request.query_params.get('rated') %}
-{% if rating_error %}<p class="bad" role="alert">{{ rating_error }}</p>{% endif %}
-{% if rated_now %}<p class="ok" role="status">Saved. Earlier ratings stay, so changes over time show.</p>{% endif %}
-<p class="key">Your own view of {{ p.name }}, for setting the app's reading against. It stays on this server: never sent out, not shared with connected apps, and deleted if you forget {{ p.name }}.</p>
+{% if not p.excluded and (p.readings or p.tie) %}{% set rd = p.readings %}{% set cl = rd.closeness if rd else none %}
+<section class="wide" id="readings">
+<h2>How the models read them</h2>
+<p class="key">How {{ p.name }} writes to you, as the models read it from the summaries of your conversations, not who they are. The local model reads every person you track{% if rd and rd.claude %}; Claude read the same summaries through the MCP server, with stand-ins in place of every name ({{ rd.claude_model }}, as Claude reported it){% endif %}.</p>
 <div class="ratings">
 <div class="closeness">
 <h3>Closeness</h3>
-{% macro closeness_form(selected) -%}
-<form method="post" action="/people/{{ p.id }}/closeness" class="ios-form">
-<div class="ios" role="radiogroup" aria-labelledby="ios-ask">
-{% for k in range(1, 8) %}<label><input type="radio" name="closeness" value="{{ k }}" class="visually-hidden" aria-label="{{ k }} of 7{{ ': apart' if k == 1 }}{{ ': almost one' if k == 7 }}"{% if selected == k %} checked{% endif %} required>{{ fig.ios(k) }}<span>{{ k }}</span></label>{% endfor %}
-</div>
-<p class="actions"><button class="primary">Save closeness</button></p>
-</form>
-{%- endmacro %}
-{% if r.closeness and not r.closeness_due %}
-<div class="ios-picked">{{ fig.ios(r.closeness, 'large') }}<p><b>{{ r.closeness }} of 7</b>, rated {{ r.closeness_at.strftime('%-d %b %Y') }}. Asked again after 3 months.{% if r.closeness_before %} Before: {% for v, at in r.closeness_before %}{{ v }} in {{ at.strftime('%b %Y') }}{{ ', ' if not loop.last else '.' }}{% endfor %}{% endif %}</p></div>
-<details><summary>Rate closeness again</summary>
-<p class="ask" id="ios-ask">Which pair of circles best describes your relationship with {{ p.name }}?</p>
-{{ closeness_form(r.closeness) }}</details>
-{% else %}
-<p class="ask" id="ios-ask">{% if r.closeness_due %}It's been 3 months since you rated closeness ({{ r.closeness }} of 7, {{ r.closeness_at.strftime('%-d %b %Y') }}). Which pair fits now?{% else %}Which pair of circles best describes your relationship with {{ p.name }}?{% endif %}</p>
-<p class="key">The green circle is you, the brown one is {{ p.name }}. From apart (1) to almost one (7). It takes a few seconds and is asked again every 3 months.</p>
-{{ closeness_form(none) }}
-{% endif %}
+{% if cl and (cl.local is not none or cl.claude is not none) %}{% set shown = cl.local if cl.local is not none else cl.claude %}
+<div class="ios-picked">{{ fig.ios(shown|round|int, 'large') }}<p>{% if cl.local is not none %}<b>{{ '%g'|format(cl.local|round(1)) }} of 7</b> by the local model{% if cl.confidence is not none %}, {{ (cl.confidence * 100)|round|int }}% confident{% endif %}.{% if cl.claude is not none %} Claude: {{ '%g'|format(cl.claude|round(1)) }} of 7.{% endif %}{% else %}<b>{{ '%g'|format(cl.claude|round(1)) }} of 7</b> by Claude. The local model hasn't read closeness yet.{% endif %}</p></div>
+<p class="key">The circles run from apart (1) to almost one (7), as on the Inclusion of Other in the Self scale (Aron, Aron and Smollan 1992); the green circle is you and the brown one {{ p.name }}. The models judge it from personal talk, sharing, reliance and plans in the summaries, not from how many messages there are.</p>
+{{ checked(p.checked.closeness) }}
+{% else %}<p class="key">The local model hasn't read how close you and {{ p.name }} are yet. It does the next time it describes them.</p>{% endif %}
 {% if p.tie %}{% set t = p.tie %}
-{% macro tie_body() -%}
+<div class="tie">
 <p class="tie-rank">Tie strength from your messages: <b>{{ t.rank }} of {{ t.n }}</b> people you talk to one to one.</p>
 <table class="tie-cues">
 <thead><tr><th scope="col">What it weighs</th><th scope="col">{{ p.name }}</th><th scope="col">Middle of everyone</th></tr></thead>
 <tbody>{% for f in t.features %}<tr><th scope="row">{{ f.name }}</th><td>{{ f.shown }}</td><td>{{ f.middle_shown }}</td></tr>{% endfor %}</tbody>
 </table>
 <p class="key">Each cue is set against everyone you talk to one to one, and the cues count equally: more recent, longer known, more words, more personal conversations and more even turns at starting all rank higher. Days count to the newest message in your archive. Whether something personal was shared comes from the conversation summaries the local model wrote.{% if t.run %} From <a href="/runs/{{ t.run }}">run {{ t.run }}</a>.{% endif %}</p>
-{% if t.agreement is not none %}<p class="key">Across the {{ t.rated }} people you've rated, the score's rank agreement with your closeness ratings is <b>{{ '%.2f'|format(t.agreement) }}</b> (Spearman; 1 is the same order, 0 is no relation).</p>
-{% else %}<p class="key">Once {{ t.agreement_from }} people have a closeness rating, this shows how closely the score's order matches yours. {{ t.rated }} so far.</p>{% endif %}
-<p class="muted">This figure describes; it hasn't been checked against your labels yet.</p>
-{%- endmacro %}
-<div class="tie">
-{% if r.closeness and not r.closeness_due %}{{ tie_body() }}
-{% else %}<details class="folded"><summary>Show the tie strength from your messages</summary>
-{{ tie_body() }}</details>
-<p class="key">It stays folded until you've rated closeness, so its number doesn't shape yours.</p>{% endif %}
+{% if t.agreement is not none %}<p class="key">Across the {{ t.rated }} people the local model has read for closeness, the score's rank agreement with that reading is <b>{{ '%.2f'|format(t.agreement) }}</b> (Spearman; 1 is the same order, 0 is no relation).</p>
+{% else %}<p class="key">Once {{ t.agreement_from }} people have the local model's closeness reading, this shows how closely the score's order matches it. {{ t.rated }} so far.</p>{% endif %}
+{{ checked(p.checked.tie) }}
 </div>
 {% endif %}
 </div>
-
-<div class="tipi">
+<div class="five">
 <h3>Five traits</h3>
-{% macro tipi_form(selected) -%}
-<form method="post" action="/people/{{ p.id }}/traits" class="tipi-form">
-{% for item in tipi_items %}{% set i = loop.index %}<div class="tipi-item" role="radiogroup" aria-labelledby="tipi{{ i }}-l">
-<span id="tipi{{ i }}-l">{{ item }}</span>
-<span class="seven">{% for n in range(1, 8) %}<label><input type="radio" name="tipi{{ i }}" value="{{ n }}" class="visually-hidden" aria-label="{{ item }}: {{ n }}"{% if selected and selected[i - 1] == n %} checked{% endif %} required><span>{{ n }}</span></label>{% endfor %}</span>
-</div>
-{% endfor %}
-<p class="actions"><button class="primary">Save the five traits</button></p>
-</form>
-{%- endmacro %}
-{% macro trait_rows(rows, show_you) -%}
+{% if rd and rd.five %}
 <div class="cmpgrid">
-{% for row in rows %}<div>
-<div class="head"><span>{{ row.name }}</span><small>{% if show_you %}you {{ '%g'|format(row.you) }}{% if row.app is not none %}, the app {{ '%g'|format(row.app|round(1)) }}{% endif %}{% else %}the app {{ '%g'|format(row.app|round(1)) }}{% endif %} of 7</small></div>
-<div class="scale seven-line" aria-hidden="true">{% if show_you %}<i class="you" style="left:{{ ((row.you - 1) / 6 * 100)|round(1) }}%"></i>{% endif %}{% if row.app is not none %}<i class="app" style="left:{{ ((row.app - 1) / 6 * 100)|round(1) }}%"></i>{% endif %}</div>
-{% if show_you and row.rank %}<p class="rank">{{ row.rank.you }} of {{ row.rank.n }} by you, {{ row.rank.app }} by the app</p>{% endif %}
+{% for t in rd.five %}<div>
+<div class="head"><span>{{ t.name }}</span><small>{% if t.local is not none %}local model {{ '%g'|format(t.local|round(1)) }}{% endif %}{% if t.claude is not none %}{{ ', ' if t.local is not none }}Claude {{ '%g'|format(t.claude|round(1)) }}{% endif %} of 5</small></div>
+<div class="scale readings-line" aria-hidden="true">{% if t.local is not none %}<i class="local" style="left:{{ ((t.local - 1) / 4 * 100)|round(1) }}%"></i>{% endif %}{% if t.claude is not none %}<i class="claude" style="left:{{ ((t.claude - 1) / 4 * 100)|round(1) }}%"></i>{% endif %}</div>
+{% if t.quote %}<q>{{ t.quote }}</q>{% endif %}
 </div>
 {% endfor %}</div>
-{%- endmacro %}
-{% if r.tipi %}
-{{ trait_rows(r.rows, true) }}
-<p class="key">The filled green dot is your rating, from the Ten-Item Personality Inventory. {% if r.has_model %}The brown ring is the app's reading of how {{ p.name }} writes to you, moved from its 1 to 5 scale onto 1 to 7 (score × 1.5 − 0.5). Personality read from text agrees only modestly with the people who know someone (about r = 0.3 in large studies), so a gap is a question rather than an answer.{% else %}The app hasn't read {{ p.name }}'s traits yet.{% endif %}</p>
-{% if r.has_model and not (r.rows|selectattr('rank')|list) %}<p class="key">Once {{ r.ranks_from }} people have both your rating and the app's, each trait shows where {{ p.name }} ranks among them, by you and by the app. {{ r.compared }} so far.</p>{% endif %}
-<p class="muted">Rated {{ r.tipi_at.strftime('%-d %b %Y') }}{% if r.tipi_times > 1 %}; {{ r.tipi_times - 1 }} earlier rating{{ 's' if r.tipi_times > 2 }} kept{% endif %}.</p>
-<details><summary>Rate the five traits again</summary>
-<p class="ask">I see {{ p.name }} as:</p>
-{{ tipi_form(r.tipi) }}</details>
-{% else %}
-<p class="ask">I see {{ p.name }} as:</p>
-<p class="key">For each pair of words, 1 is disagree strongly and 7 is agree strongly. Rate the pair as a whole, even if one word fits better than the other. About a minute.</p>
-{{ tipi_form(none) }}
-{% if r.has_model %}<details class="folded"><summary>Show the app's reading of these traits</summary>
-{{ trait_rows(r.rows, false) }}
-<p class="key">The app's reading of how {{ p.name }} writes to you, on its 1 to 5 scale moved onto 1 to 7 (score × 1.5 − 0.5).</p></details>
-<p class="key">The app's reading stays folded until you've answered, so its numbers don't shape yours.</p>{% endif %}
-{% endif %}
-{% if r.has_model %}{{ checked(p.checked.five) }}{% endif %}
+<p class="key">Each line is a 1 to 5 scale. The ring is the local model{% if rd.claude %} and the diamond is Claude{% endif %}. Personality read from text agrees only modestly with what people say of themselves: GPT-4, given 200 posts each, averaged 0.29 with self-reports (Peters and Matz 2024).</p>
+{{ checked(p.checked.five) }}
+{% else %}<p class="key">The local model hasn't described {{ p.name }} yet.</p>{% endif %}
 </div>
 </div>
 </section>
