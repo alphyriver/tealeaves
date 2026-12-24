@@ -92,3 +92,5 @@
 | checks-short | `/checks/5` | phone | checks-short-phone.png |  |
 | checks-claude | `/checks/6` | desktop | checks-claude-desktop.png |  |
 | checks-claude | `/checks/6` | phone | checks-claude-phone.png |  |
+| checks-traits | `/checks/7` | desktop | checks-traits-desktop.png |  |
+| checks-traits | `/checks/7` | phone | checks-traits-phone.png |  |
