@@ -1,6 +1,6 @@
 """#6 hardening: response headers on every page, and no inline script for the Content-Security-Policy to allow."""
 import os
-import re
+from html.parser import HTMLParser
 from pathlib import Path
 
 import pytest
@@ -8,13 +8,26 @@ import pytest
 API = Path(__file__).resolve().parents[1] / "tealeaves" / "api"
 
 
+class _Tags(HTMLParser):
+    """Every start tag as the browser would read it (any case), with its attribute names and values."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.tags: list[tuple[str, dict]] = []
+
+    def handle_starttag(self, tag, attrs):
+        self.tags.append((tag, {k: v or "" for k, v in attrs}))
+
+
 def test_no_inline_scripts_or_event_handlers_in_the_templates():
     """script-src 'self' blocks both, so behaviour lives in /static (page.js for confirms and the contents)."""
     for t in sorted((API / "templates").glob("*.html")):
-        src = t.read_text()
-        assert not re.search(r"<script(?![^>]*\bsrc=)[^>]*>", src), t.name
-        assert not re.search(r"\son[a-z]+\s*=", src), t.name
-        assert "javascript:" not in src, t.name
+        parser = _Tags()
+        parser.feed(t.read_text())
+        for tag, attrs in parser.tags:
+            assert tag != "script" or attrs.get("src"), (t.name, "inline script")
+            assert not [k for k in attrs if k.startswith("on")], (t.name, tag, "event handler attribute")
+            assert not any(v.strip().lower().startswith("javascript:") for v in attrs.values()), (t.name, tag)
 
 
 def test_page_js_carries_what_the_inline_scripts_did():
