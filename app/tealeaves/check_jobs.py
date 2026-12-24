@@ -5,16 +5,18 @@ work_submit in mcp_server/server.py). The app never calls out: someone starts a 
 
 The queue is Claude's batches on the Checks page (#50): each item belongs to a batch, which is the run it was made
 in, and is of one kind of work (KINDS), with its prompt, its prompt version and the JSON schema its answer must
-follow. Each kind has a switch on the Settings page (analysis.routes.<kind>, off until switched on). Three kinds so
-far, each labelled the way you would by hand:
+follow. Each kind has a switch on the Settings page (analysis.routes.<kind>, off until switched on). Four kinds so
+far:
 - check_labels: the 50 conversations (follow-up questions and sharing on each side, and disagreement);
 - check_short: the 100 short conversations (#89: a plan, something personal, a disagreement);
 - check_pairs: the bake-off's blind pairs (#82), each served twice with the summaries swapped, because a model judge
   tends to favour one position; two different picks count as About the same.
+- check_traits: trait ratings (#37), one per tracked person, from the same summaries the local model's label
+  finding was made from (never its raw messages), so the two raters can be compared trait by trait.
 
 What is served, and how:
 - Each task is built from a fixed list: the instructions, the conversation's transcript and, for a pair, the two
-  summaries. It never reads an item's subject line ("a conversation with <name>, <date>"), its person ids or any
+  summaries; for trait ratings, the instructions and the person's summaries. It never reads an item's subject line ("a conversation with <name>, <date>"), its person ids or any
   display name.
 - The task goes through Anonymiser.pseudonymise (with the local model's sweep where anonymiser.llm_sweep is on), then
   a last check that no display name of the people in it, or yours, is left; an item that fails it is left out.
@@ -23,7 +25,7 @@ What is served, and how:
 - Answers come back as numbers, yes or no, or a pick, checked against the kind's schema and stored in check_items like
   yours, with labelled_by 'claude', the model as the client reported it, the prompt version and the MCP token.
 
-A new kind (trait ratings for #37, say) adds an entry to KINDS, its prompt and how its answer is stored.
+A new kind adds an entry to KINDS, its prompt and how its answer is stored.
 """
 from __future__ import annotations
 
@@ -52,6 +54,12 @@ MODEL_MAX = 80
 COUNT = {"type": "integer", "minimum": 0, "maximum": 99}
 
 
+def _rating(top: int) -> dict:
+    return {"type": "object", "required": ["score", "confidence"],
+            "properties": {"score": {"type": "integer", "minimum": 1, "maximum": top},
+                           "confidence": {"type": "number", "minimum": 0, "maximum": 1}}}
+
+
 @dataclass(frozen=True)
 class Kind:
     """A kind of work on the queue: its key (the switch analysis.routes.<job>, its prompt, and the job type of a
@@ -67,6 +75,9 @@ class Kind:
         """An answer, already checked against the schema, as it is stored (a pair's two looks are combined first)."""
         if self.job == "check_short":
             return {k: bool(answer[k]) for k, _ in checks.SHORT_FIELDS}
+        if self.job == "check_traits":
+            return {k: {"score": int(answer[k]["score"]), "confidence": round(float(answer[k]["confidence"]), 2)}
+                    for k, _n, _t in checks.TRAIT_FIELDS}
         out = {k: int(answer[k]) for k, _ in checks.SESSION_FIELDS}
         out["disagreement"] = bool(answer["disagreement"])
         return out
@@ -82,6 +93,9 @@ KINDS = {k.job: k for k in (
     Kind("check_pairs", "pairs", "summary pair",
          {"type": "object", "required": ["pick"],
           "properties": {"pick": {"type": "string", "enum": ["first", "second", "same"]}}}, looks=(1, 2)),
+    Kind("check_traits", "traits", "trait rating",
+         {"type": "object", "required": [k for k, _n, _t in checks.TRAIT_FIELDS],
+          "properties": {k: _rating(top) for k, _n, top in checks.TRAIT_FIELDS}}),
 )}
 assert {k.job: k.batch_kind for k in KINDS.values()} == cfg.CHECK_JOB_TYPES
 JOB_FOR_KIND = {k.batch_kind: k.job for k in KINDS.values()}
@@ -135,6 +149,12 @@ def start(conn, c: cfg.Config) -> dict:
                    RETURNING b.id""", (CLAUDE_TAG,)).fetchall()
             if claimed:
                 note = f"{len(claimed)} model comparison(s) taken"
+        elif kind == "traits":
+            try:
+                bid = checks.create_traits_batch(conn)
+                note = f"batch {bid} made" if bid else "nothing to do"
+            except checks.CheckError as e:
+                note = f"not yet: {e}"
         elif claimed := _take_unanswered(conn, kind):
             note = f"{len(claimed)} batch(es) taken"
         elif not conn.execute("SELECT 1 FROM check_batches WHERE kind = %s AND purpose = 'labels' LIMIT 1",
@@ -186,7 +206,7 @@ def drop_unsendable(conn, bid: int) -> int:
     made, a chat excluded, skipped or deleted, or no conversation to read. Removed, so the batch can finish."""
     return conn.execute(
         """DELETE FROM check_items i WHERE i.batch_id = %s AND i.answered_at IS NULL AND (
-               i.session_id IS NULL
+               (i.session_id IS NULL AND i.finding_id IS NULL)
                OR EXISTS (SELECT 1 FROM persons p WHERE p.id = ANY(i.person_ids)
                             AND (p.excluded OR p.forgotten_at IS NOT NULL))
                OR EXISTS (SELECT 1 FROM sessions s JOIN chats ch ON ch.id = s.chat_id WHERE s.id = i.session_id
@@ -235,14 +255,29 @@ def _transcript(ctx, job: str, fixed: str, sid: int) -> str:
     return tb.shorten(text, bud)
 
 
+def _summaries(ctx, job: str, fixed: str, finding_id: int) -> str:
+    """The summaries the local model's label finding was made from (#37), as they read now, oldest first, each
+    under its reference S1, S2...: the same material the local model rated, without its sample of raw messages."""
+    row = ctx.conn.execute("SELECT input_ref FROM findings WHERE id = %s", (finding_id,)).fetchone()
+    sids = [int(s) for s in ((row[0] or {}).get("session_ids") or [])] if row else []
+    rows = ctx.conn.execute(
+        """SELECT f.payload FROM sessions s
+           JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+           WHERE s.id = ANY(%s) ORDER BY s.started_at, s.id""", (sids,)).fetchall()
+    lines = [f"S{i}: {' '.join(str((p or {}).get('summary', '')).split())}" for i, (p,) in enumerate(rows, 1)]
+    return tb.shorten("\n".join(lines), tb.Budget(None, "claude", job, fixed))
+
+
 def _raw_task(ctx, job: str, item: tuple, look: int | None) -> dict:
     """One task from the fixed list: never the subject line, the person ids or a name."""
-    iid, sid, _person_ids, text_a, text_b, a_first = item
+    iid, sid, _person_ids, text_a, text_b, a_first, finding_id = item
     _version, template = llm_jobs.load_prompt(job)
     instructions = llm_jobs.fill(template, owner=SELF_TOKEN)  # fixed text: never your name, never pseudonymised
     task = {"task": f"C{iid}" + (f".{look}" if look else ""), "kind": KINDS[job].words,
             "instructions": instructions, "answer_schema": KINDS[job].schema}
-    if job == "check_pairs":
+    if job == "check_traits":
+        task["summaries"] = _summaries(ctx, job, instructions, finding_id)
+    elif job == "check_pairs":
         shown = (text_a, text_b) if a_first else (text_b, text_a)
         first, second = shown if look == 1 else shown[::-1]
         task["conversation"] = _transcript(ctx, job, "\n\n".join((instructions, first, second)), sid)
@@ -255,11 +290,11 @@ def _raw_task(ctx, job: str, item: tuple, look: int | None) -> dict:
 def _open_items(conn, bid: int, job: str) -> list[tuple[tuple, int | None]]:
     """(item, look) still to serve, in order: one per item, or for a pair each look not yet answered."""
     rows = conn.execute(
-        """SELECT id, session_id, person_ids, text_a, text_b, a_first, answer FROM check_items
+        """SELECT id, session_id, person_ids, text_a, text_b, a_first, finding_id, answer FROM check_items
            WHERE batch_id = %s AND answered_at IS NULL ORDER BY position""", (bid,)).fetchall()
     out = []
     for row in rows:
-        item, answer = row[:6], row[6] or {}
+        item, answer = row[:7], row[7] or {}
         looks = answer.get("looks") or {}
         out += [(item, look) for look in KINDS[job].looks if look is None or str(look) not in looks]
     return out
@@ -301,11 +336,14 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
                                           caps=True)
             # The conversation's layout must come through as it was (#132): a stand-in that ate a line header, a
             # speaker's colon or a line break is a damaged task, and the task stays here.
-            if not structure_kept(raw["conversation"], clean.payload["conversation"]):
+            body = "summaries" if job == "check_traits" else "conversation"
+            if not structure_kept(raw[body], clean.payload[body]):
                 _leave_out(ctx.conn, bid, item[0], "structure")
                 gone.add(item[0])
                 tasks = [t for t in tasks if not t["task"].startswith(f"C{item[0]}.")]
-                notes.append("A task was left out: the stand-ins changed the conversation's layout.")
+                notes.append(f"A task was left out: the stand-ins changed the {body}' layout."
+                             if body == "summaries" else "A task was left out: the stand-ins changed the "
+                             "conversation's layout.")
                 continue
             # The last check: no name of the people in it or yours, and no name the app knows at all in the
             # conversation and summaries (#60); the fixed text is the app's own and may hold ordinary words that are

@@ -598,13 +598,13 @@ def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool
     seen_quotes: set[str] = set()
     haystack = _norm(sample)
 
-    def fix_r(r):
+    def fix_r(r, top: float = 5.0):
         if not isinstance(r, dict):
             return None
         ev = list(dict.fromkeys(ref_map[e] for e in r.get("evidence", []) if e in ref_map))
         if not ev or not isinstance(r.get("score"), (int, float)):
             return None
-        score = max(1.0, min(5.0, float(r["score"])))
+        score = max(1.0, min(top, float(r["score"])))
         conf = _number(r.get("confidence"), 0.5)
         if conf is None:  # a confidence that isn't a number ("high"): this one rating is dropped, not the job
             return None
@@ -631,6 +631,9 @@ def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool
         v = fix_r(res.get(k))
         if v:
             out[k] = v
+    closeness = fix_r(res.get("closeness"), top=7.0)  # 1 to 7, as the circles scale (#39)
+    if closeness:
+        out["closeness"] = closeness
     vals = []
     for v in res.get("values") or []:
         if isinstance(v, dict):
@@ -798,6 +801,8 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
            rows=[{"person_id": pid, "window_start": start, "window_end": end, "route": route, "model": model,
                   "prompt_version": version, "input_ref": {"session_ids": list(ref_map.values()), "fit": fit},
                   "payload": labels, "confidence": conf}])
+    if cfg.check_route(ctx.c, "check_traits") == "mcp":  # Claude rates the new labels too (#37), where that is on
+        jobs.enqueue(ctx.conn, "check_start", {}, priority=60)
     return {"person_id": pid, "traits": len(labels.get("big_five", {})), "confidence": round(conf, 2),
             "fit": _fit_words(fit)}
 

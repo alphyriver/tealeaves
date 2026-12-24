@@ -160,7 +160,7 @@ def seed(today: date | None = None) -> dict:
                 "big_five": _big_five(name, rating),
                 "communication_style": {"directness": rating(3), "warmth": rating(4, "see you soon!"),
                                         "verbosity": rating(2), "humour_frequency": rating(3)},
-                "responsiveness": rating(4), "interests": ["food", "travel"],
+                "responsiveness": rating(4), "closeness": rating(2 + len(name) % 5), "interests": ["food", "travel"],
                 "values": [{"value": "family"}, {"value": "reliability"}], "words_in_window": 4200,
                 "confidence": 0.72}, run=run)
             end_run(run)
@@ -178,6 +178,7 @@ def seed(today: date | None = None) -> dict:
             people[name] = (pid, chat_id)
             run = llm_run("person_labels", {"person_id": pid})
             finding("label", pid, chat_id, {"big_five": _big_five(name, lambda s, q=None: {"score": s, "confidence": 0.7}),
+                                            "closeness": {"score": 2 + len(name) % 5, "confidence": 0.6},
                                             "words_in_window": 1800, "confidence": 0.6}, run=run)
             end_run(run)
         # Your own profile (#162), as the self_profile job writes it, for the You page
@@ -229,7 +230,7 @@ def seed(today: date | None = None) -> dict:
         laptop, _ = tokens.create(conn, "laptop", list(tokens.READ_TOOLS))
         tokens.create(conn, "phone", ["list_people", "person_profile"], days=90)
         tokens.create(conn, "labelling", list(tokens.WORK_TOOLS))  # Claude's ratings and picks (#41)
-        for job in ("check_labels", "check_short", "check_pairs"):  # switched on, as for Claude's batch below
+        for job in ("check_labels", "check_short", "check_pairs", "check_traits"):  # on, as for Claude's batches below
             cfg.set_ui_setting(conn, f"analysis.routes.{job}", "mcp")
         conn.execute("UPDATE mcp_tokens SET last_used_at = now() - interval '2 hours' WHERE id = %s", (laptop,))
         for tool, status in (("list_people", "ok"), ("person_profile", "ok"), ("open_loops", "refused")):
@@ -297,6 +298,29 @@ def seed(today: date | None = None) -> dict:
                 "self_disclosure_them": them_share, "disagreement": disagree},
                 "claude-opus-5-5", "check_labels.v2", None)
 
+        # Claude's trait ratings (#37): every described person rated again from the same summaries, so the checks page
+        # can set the two raters side by side. Close to the local model on most traits, the other way round on one.
+        traits = checks.create_traits_batch(conn, labeller="claude")
+        conn.execute(  # the four people described for your ratings aren't tracked here: rated too, for a figure
+            """INSERT INTO check_items (batch_id, position, person_ids, finding_id, subject)
+               SELECT %s, 3 + row_number() OVER (ORDER BY p.id), ARRAY[p.id], f.id,
+                      'how ' || p.display_name || ' writes to you'
+               FROM findings f JOIN persons p ON p.id = f.person_id
+               WHERE f.kind = 'label' AND NOT p.tracked""", (traits,))
+        rated = conn.execute("SELECT count(*) FROM check_items WHERE batch_id = %s", (traits,)).fetchone()[0]
+        conn.execute("UPDATE check_batches SET title = %s WHERE id = %s",
+                     (checks._labels_title("claude", f"traits of {rated} people"), traits))
+        items = conn.execute("""SELECT i.id, f.payload FROM check_items i JOIN findings f ON f.id = i.finding_id
+                                WHERE i.batch_id = %s ORDER BY i.position""", (traits,)).fetchall()
+        for n, (iid, payload) in enumerate(items):
+            answer = {}
+            for key, _name, top in checks.TRAIT_FIELDS:
+                local = checks.local_score(payload, key)
+                flip = key == "emotional_stability" and local
+                score = (top + 1 - local) if flip else (local or 3) + (n % 3 - 1) * 0.5
+                answer[key] = {"score": max(1, min(top, round(score))), "confidence": 0.6}
+            checks.record_claude(conn, traits, iid, answer, "claude-opus-5-5", "check_traits.v1", None)
+
         # Questions about the chats (#68): one answered from Mei Ling Tan's summaries, citing two of the four it read,
         # and one still waiting for the model.
         # Every summary is indexed for search, as the worker's embedding job leaves them (made-up vectors).
@@ -347,7 +371,7 @@ def seed(today: date | None = None) -> dict:
                 "chat": people["Mei Ling Tan"][1],
                 "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
                 "conversation": read[0],
-                "checks": {"sentiment": sent, "sessions": sess, "events": events, "model": model, "short": short,
+                "checks": {"sentiment": sent, "sessions": sess, "events": events, "model": model, "short": short, "traits": traits,
                            "claude": claude}}
 
 

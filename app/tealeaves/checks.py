@@ -43,7 +43,23 @@ LANGUAGES = ("english", "singlish", "chinese")
 SENTIMENT_COUNT, SESSION_COUNT, SHORT_COUNT = 200, 50, 100
 LABELLERS = ("you", "claude")
 KIND_NAMES = {"pairs": "pairs", "sentiment": "messages", "session_labels": "conversations",
-              "short_sessions": "short conversations"}
+              "short_sessions": "short conversations", "traits": "people"}
+# What Claude rates for each person (#37): (key, name, top of the scale), and where the local model's label finding
+# holds the same rating (a key of big_five or communication_style, or the payload itself).
+TRAIT_FIELDS = [
+    ("openness", "Openness", 5), ("conscientiousness", "Conscientiousness", 5), ("extraversion", "Extraversion", 5),
+    ("agreeableness", "Agreeableness", 5), ("emotional_stability", "Emotional stability", 5),
+    ("directness", "Directness", 5), ("warmth", "Warmth", 5), ("formality", "Formality", 5),
+    ("verbosity", "Writes at length", 5), ("humour_frequency", "Humour", 5), ("question_asking", "Asks questions", 5),
+    ("responsiveness", "Responsiveness", 5), ("politeness", "Politeness", 5), ("self_disclosure", "Self-disclosure", 5),
+    ("closeness", "Closeness", 7),
+]
+TRAIT_GROUPS = {**{k: "big_five" for k in ("openness", "conscientiousness", "extraversion", "agreeableness",
+                                           "emotional_stability")},
+                **{k: "communication_style" for k in ("directness", "warmth", "formality", "verbosity",
+                                                      "humour_frequency", "question_asking")}}
+AGREE_AT = 0.5   # rank agreement (Spearman) across people at which the two raters are said to agree (#36, #37)
+AGREE_FROM = 5   # fewest people rated by both before an agreement figure is given
 CONTEXT_MESSAGES = 3     # earlier messages shown above a message to label
 SESSION_LINES = 80       # most messages of a conversation shown for labelling
 
@@ -163,6 +179,59 @@ def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, belo
                         VALUES (%s, %s, %s, %s, %s)""",
                      (bid, pos, [pid], sid, f"a conversation with {name}, {started:%-d %b %Y}"))
     return bid
+
+
+def local_score(payload: dict, key: str) -> float | None:
+    """The local model's score for one of TRAIT_FIELDS in a label finding's payload, or None where it gave none."""
+    group = TRAIT_GROUPS.get(key)
+    r = (payload.get(group) or {}).get(key) if group else payload.get(key)
+    return float(r["score"]) if isinstance(r, dict) and isinstance(r.get("score"), (int, float)) else None
+
+
+def create_traits_batch(conn, labeller: str = "claude") -> int | None:
+    """Claude's trait ratings (#37): one item for each tracked person whose current label finding from the local
+    model has no item yet, so a new set of labels gets a new batch. None when every finding has one. The subject
+    line names the person for the page only: the work queue never reads it."""
+    rows = conn.execute(
+        """SELECT f.id, p.id, p.display_name FROM findings f JOIN persons p ON p.id = f.person_id
+           WHERE f.kind = 'label' AND f.superseded_by IS NULL AND f.route = 'local'
+             AND p.tracked AND NOT p.excluded AND p.forgotten_at IS NULL
+             AND NOT EXISTS (SELECT 1 FROM check_items i WHERE i.finding_id = f.id)
+           ORDER BY p.id""").fetchall()
+    if not rows:
+        if not conn.execute("""SELECT 1 FROM findings f JOIN persons p ON p.id = f.person_id
+                               WHERE f.kind = 'label' AND f.superseded_by IS NULL AND p.tracked LIMIT 1""").fetchone():
+            raise CheckError("no one tracked has been described by the local model yet")
+        return None
+    bid = conn.execute(
+        """INSERT INTO check_batches (kind, purpose, title, labeller) VALUES ('traits', 'labels', %s, %s)
+           RETURNING id""", (_labels_title(labeller, f"traits of {len(rows)} people"), labeller)).fetchone()[0]
+    for pos, (fid, pid, name) in enumerate(rows, 1):
+        conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, finding_id, subject)
+                        VALUES (%s, %s, %s, %s, %s)""", (bid, pos, [pid], fid, f"how {name} writes to you"))
+    return bid
+
+
+def trait_agreement(conn, bid: int) -> dict:
+    """Claude's ratings in a traits batch against the local model's, each against the label finding it was made for:
+    per trait, the rank agreement (Spearman) across people both rated, how many, the average gap in points, and
+    whether the two agree (AGREE_AT); no figure from fewer than AGREE_FROM people. Two models agreeing shows they are
+    consistent, not that they are right."""
+    from .agreement import spearman
+
+    rows = conn.execute(
+        """SELECT i.answer, f.payload FROM check_items i JOIN findings f ON f.id = i.finding_id
+           WHERE i.batch_id = %s AND i.answered_at IS NOT NULL""", (bid,)).fetchall()
+    out = []
+    for key, name, top in TRAIT_FIELDS:
+        pairs = [(local_score(payload or {}, key), float(answer[key]["score"])) for answer, payload in rows
+                 if isinstance((answer or {}).get(key), dict)]
+        pairs = [(a, b) for a, b in pairs if a is not None]
+        rho = spearman([a for a, _ in pairs], [b for _, b in pairs]) if len(pairs) >= AGREE_FROM else None
+        out.append({"key": key, "name": name, "top": top, "people": len(pairs), "rho": rho,
+                    "gap": sum(abs(a - b) for a, b in pairs) / len(pairs) if pairs else None,
+                    "agree": None if rho is None else rho >= AGREE_AT})
+    return {"traits": out, "people": len(rows)}
 
 
 # ---------------------------------------------------------------- reading batches
@@ -368,6 +437,8 @@ def label_result(conn, batch: dict) -> dict:
         for lang, label, n in rows:
             table.setdefault(lang or "english", {})[label] = n
         return {"by_language": table}
+    if batch["kind"] == "traits":
+        return trait_agreement(conn, batch["id"])
     rows = conn.execute("SELECT answer FROM check_items WHERE batch_id = %s AND answered_at IS NOT NULL",
                         (batch["id"],)).fetchall()
     answers = [r[0] for r in rows]
@@ -381,7 +452,7 @@ def label_result(conn, batch: dict) -> dict:
 
 def unit_words(batch: dict) -> str:
     return f"{batch['done']:,} of {batch['total']:,} {batch['unit']} " + \
-        ("judged" if batch["kind"] == "pairs" else "labelled")
+        ("judged" if batch["kind"] == "pairs" else "rated" if batch["kind"] == "traits" else "labelled")
 
 
 def started_label_batches(conn) -> set[str]:
