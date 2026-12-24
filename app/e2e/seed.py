@@ -307,6 +307,9 @@ def seed(today: date | None = None) -> dict:
                       'how ' || p.display_name || ' writes to you'
                FROM findings f JOIN persons p ON p.id = f.person_id
                WHERE f.kind = 'label' AND NOT p.tracked""", (traits,))
+        rated = conn.execute("SELECT count(*) FROM check_items WHERE batch_id = %s", (traits,)).fetchone()[0]
+        conn.execute("UPDATE check_batches SET title = %s WHERE id = %s",
+                     (checks._labels_title("claude", f"traits of {rated} people"), traits))
         items = conn.execute("""SELECT i.id, f.payload FROM check_items i JOIN findings f ON f.id = i.finding_id
                                 WHERE i.batch_id = %s ORDER BY i.position""", (traits,)).fetchall()
         for n, (iid, payload) in enumerate(items):
