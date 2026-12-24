@@ -9,7 +9,7 @@ from datetime import date, timedelta
 
 import pytest
 
-from test_cov_llm_jobs import NOW, FakeLLM, _cfg, _ctx, _seed, _summarise
+from test_cov_llm_jobs import FakeLLM, _cfg, _ctx, _seed, _summarise
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
@@ -477,7 +477,6 @@ def test_a_narrowed_question_reads_its_full_share_even_when_the_index_is_used(co
     the question than Ana's, and sequential scans are off, as on a large live table."""
     from tealeaves import ask
     from tealeaves.analysis import llm_jobs
-    from tealeaves.analysis.sessions import build_sessions
     chat_id, pid, sids = chat
     other_chat, other = _seed(conn, sessions=2, name="Bo")
     other_session = _sessions(conn, other_chat)[0]

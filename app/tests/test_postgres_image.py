@@ -30,7 +30,7 @@ def test_postgres_service_runs_the_tealeaves_image_and_the_old_data_only_for_an_
 
 
 def test_the_image_line_follows_each_release():
-    line = next(l for l in (APP / "docker-compose.yml").read_text().splitlines() if "-postgres:${TEALEAVES_TAG" in l)
+    line = next(row for row in (APP / "docker-compose.yml").read_text().splitlines() if "-postgres:${TEALEAVES_TAG" in row)
     assert line.rstrip().endswith("# x-release-please-version")
 
 
@@ -79,7 +79,7 @@ def test_entrypoint_needs_no_fowner():
         m = re.match(r'\s*chmod \d+ (\S+)', line)
         if m:
             path = m.group(1)
-            assert not any(re.match(rf'\s*chown postgres:postgres {re.escape(path)}$', l) for l in lines[:i]), line
+            assert not any(re.match(rf'\s*chown postgres:postgres {re.escape(path)}$', earlier) for earlier in lines[:i]), line
 
 
 def test_ci_runs_the_image_upgrade_hardened():

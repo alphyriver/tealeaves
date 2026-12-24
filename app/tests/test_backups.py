@@ -31,8 +31,8 @@ def test_the_backup_service_runs_the_postgres_image_with_the_secrets_and_a_folde
     assert b["user"] == "999:999" and b["group_add"] == ["10001"]
     assert b["environment"]["BACKUP_AT"] == "${BACKUP_AT:-02:30}" and b["environment"]["PGHOST"] == "postgres"
     assert b["depends_on"] == {"postgres": {"condition": "service_healthy"}}
-    line = next(l for l in (APP / "docker-compose.yml").read_text().splitlines()
-                if "-postgres:${TEALEAVES_TAG" in l and "backup" not in l and l.strip().startswith("image"))
+    line = next(row for row in (APP / "docker-compose.yml").read_text().splitlines()
+                if "-postgres:${TEALEAVES_TAG" in row and "backup" not in row and row.strip().startswith("image"))
     assert line.rstrip().endswith("# x-release-please-version")
 
 

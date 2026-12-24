@@ -106,7 +106,6 @@ def test_context_on_a_shared_router_is_the_jobs_own_model(monkeypatch, tmp_path)
                 context_tokens=12000).context_tokens() == 12000
     # the setting names the server's id when LiteLLM can't
     from tealeaves import config as cfg
-    from tealeaves import llm as llm_mod
     named = _llm(monkeypatch, tmp_path, routes={k: v for k, v in router.items() if k != "/model/info"})
     named.c = cfg.Config(cfg._deep_merge(named.c.data, {"llm": {"model_server": {
         "ids": {"local-reader": "tealeaves-reader-alt"}}}}))

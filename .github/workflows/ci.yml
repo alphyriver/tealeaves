@@ -64,6 +64,10 @@ jobs:
           python -m pip install --require-hashes -r requirements/test.txt
           python -m pip install --no-deps .
 
+      - name: Lint
+        # Ruff's classic default rules, set in pyproject.toml (#32); findings show on the pull request's diff.
+        run: ruff check --output-format=github .
+
       - name: Run the unit tests, with coverage
         run: python -m pytest tests -ra --cov --cov-report=term --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
 

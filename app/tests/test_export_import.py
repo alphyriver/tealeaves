@@ -1,5 +1,4 @@
 """Zip exports and Telegram Desktop HTML exports: synthetic fixtures shaped like Telegram's markup."""
-import io
 import zipfile
 from datetime import timedelta
 from pathlib import Path

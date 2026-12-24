@@ -13,7 +13,6 @@ import logging
 import os
 import re
 import shutil
-import zipfile
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from urllib.parse import quote_plus
