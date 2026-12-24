@@ -32,7 +32,7 @@ from ..privacy import forget as forget_store
 from .. import checks as check_store
 from .. import ask as ask_store
 from .. import llm as llm_client
-from .. import db, health, jobs, mood, ratings, rebuild, regression, runs
+from .. import check_status, db, health, jobs, mood, ratings, rebuild, regression, runs
 from ..analysis import tiny
 from ..mcp_server import tokens
 from ..metrics import push
@@ -338,12 +338,14 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
                   short_count=check_store.SHORT_COUNT,
                   chance=lambda k, n: check_store.chance_words(check_store.chance_at_least(k, n)),
                   needed=check_store.needed, agree_at=check_store.AGREE_AT, agree_from=check_store.AGREE_FROM,
+                  kappa_agree=check_status.KAPPA_AGREE,
                   claude_state=check_jobs.state(conn, c, batch) if batch else None,
                   claude_models=[m.split("/")[-1] for m in check_store.label_models(conn, batch["id"])]
                   if batch and batch["claude"] else [],
                   claude_on=check_jobs.on(c),
                   claude_waiting=check_jobs.waiting(conn, c), claude_prompt=check_jobs.PASTE_PROMPT,
-                  any_claude=any(b["claude"] for b in every))
+                  any_claude=any(b["claude"] for b in every),
+                  status_table=check_status.table(check_status.latest(conn)))
 
 
 @app.get("/checks", response_class=HTMLResponse)
@@ -1183,6 +1185,7 @@ def person(request: Request, pid: int):
         tie = figures.tie_strength(conn, pid)
         words = figures.wording(conn, pid)
         emotions = figures.emotions(conn, pid)
+        checked = check_status.person_lines(conn)
     now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
     total, theirs, first, last = stats
     profile = {
@@ -1195,7 +1198,7 @@ def person(request: Request, pid: int):
         "traits": _traits(label[0]) if label else [],
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
         "split": split, "today": today, "made": made, "rated": rated, "tie": tie, "wording": words,
-        "emotions": emotions,
+        "emotions": emotions, "checked": checked,
     }
     return render(request, "person.html", p=profile)
 

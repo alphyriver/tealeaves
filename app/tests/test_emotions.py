@@ -100,7 +100,7 @@ def test_the_figure_and_the_person_page(conn):
     assert "Hal: 4 messages, 50% with no clear emotion." in html and "You: 8, 12% with none." in html
     assert '<th scope="row">Joy</th><td>25%</td><td>25%</td>' in html
     assert "Show the other 2 emotions" in html
-    assert "come from a model and haven&#39;t been checked yet" in html or "haven't been checked yet" in html
+    assert 'data-status="unchecked">AI, not checked: made by a classifier model' in html  # #36
 
 
 @needs_db

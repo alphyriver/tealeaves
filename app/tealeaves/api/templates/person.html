@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import made_by, run_links %}{% block title %}{{ p.name }}{% endblock %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import checked, made_by, run_links %}{% block title %}{{ p.name }}{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/people">People</a> / {{ p.name }}</p>{% endblock %}
 {% block actions %}<div class="actions">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</div>{% endblock %}
 {% block body %}
@@ -64,6 +64,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
   });
 });
 </script>
+{{ checked(p.checked.together) }}
 </section>
 {% endif %}
 
@@ -73,11 +74,13 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 <h2>When you talk</h2>
 <p class="key">Every message is a dot, placed by date and time of day. The shaded band is midnight to 6am.{% if p.clock.sampled %} One in every few messages is drawn.{% endif %}</p>
 {{ fig.clock(p.clock, p.name) }}
+{{ checked(p.checked.clock) }}
 </section>{% endif %}
 {% if p.give %}<section>
 <h2>Give and take</h2>
 <p class="key">The last 12 months, your side on the left and {{ p.name }}'s on the right.</p>
 {{ fig.balance(p.give, p.name) }}
+{{ checked(p.checked.give) }}
 </section>{% endif %}
 </div>
 {% endif %}
@@ -93,6 +96,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 </div>{% endfor %}
 <p class="key" style="margin-top: 0.5rem">Bars are the last 12 months; the number is how many conversations touched on it.</p>
 {{ made_by(p.made.topics) }}
+{{ checked(p.checked.topics) }}
 </section>{% endif %}
 {% if p.loops %}<section>
 <h2>What's left open</h2>
@@ -101,6 +105,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 {% endfor %}</ul>
 <p class="key">A hollow mark is yours to follow up; a filled one is {{ p.name }}'s.</p>
 {{ made_by(p.made.loops) }}
+{{ checked(p.checked.loops) }}
 </section>{% endif %}
 </div>
 {% endif %}
@@ -179,7 +184,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 {{ trait_rows(r.rows, true) }}
 <p class="key">The filled green dot is your rating, from the Ten-Item Personality Inventory. {% if r.has_model %}The brown ring is the app's reading of how {{ p.name }} writes to you, moved from its 1 to 5 scale onto 1 to 7 (score × 1.5 − 0.5). Personality read from text agrees only modestly with the people who know someone (about r = 0.3 in large studies), so a gap is a question rather than an answer.{% else %}The app hasn't read {{ p.name }}'s traits yet.{% endif %}</p>
 {% if r.has_model and not (r.rows|selectattr('rank')|list) %}<p class="key">Once {{ r.ranks_from }} people have both your rating and the app's, each trait shows where {{ p.name }} ranks among them, by you and by the app. {{ r.compared }} so far.</p>{% endif %}
-<p class="muted">Rated {{ r.tipi_at.strftime('%-d %b %Y') }}{% if r.tipi_times > 1 %}; {{ r.tipi_times - 1 }} earlier rating{{ 's' if r.tipi_times > 2 }} kept{% endif %}. These figures describe; they haven't been checked against your labels yet.</p>
+<p class="muted">Rated {{ r.tipi_at.strftime('%-d %b %Y') }}{% if r.tipi_times > 1 %}; {{ r.tipi_times - 1 }} earlier rating{{ 's' if r.tipi_times > 2 }} kept{% endif %}.</p>
 <details><summary>Rate the five traits again</summary>
 <p class="ask">I see {{ p.name }} as:</p>
 {{ tipi_form(r.tipi) }}</details>
@@ -192,6 +197,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 <p class="key">The app's reading of how {{ p.name }} writes to you, on its 1 to 5 scale moved onto 1 to 7 (score × 1.5 − 0.5).</p></details>
 <p class="key">The app's reading stays folded until you've answered, so its numbers don't shape yours.</p>{% endif %}
 {% endif %}
+{% if r.has_model %}{{ checked(p.checked.five) }}{% endif %}
 </div>
 </div>
 </section>
@@ -212,6 +218,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 {% if p.labels.get('values') %}<p class="prose">What seems to matter to them, as the local model read it: {{ p.labels.get('values')|map(attribute='value')|join(', ') }}.</p>{% endif %}
 <p class="muted">Read from {{ '{:,}'.format(p.labels.words_in_window or 0) }} words they wrote{% if p.label_made and not p.made.label %}, on {{ p.label_made.strftime('%-d %B %Y') }}{% endif %}{% if p.label_confidence is not none %}; overall confidence {{ (p.label_confidence * 100)|round|int }}%{% endif %}.</p>
 {{ made_by(p.made.label) }}
+{{ checked(p.checked.traits) }}
 </section>
 {% endif %}
 
@@ -257,7 +264,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 <table class="wording"><tbody>{{ category_rows(w.categories[6:]) }}</tbody></table></details>{% endif %}
 <p class="key">Words from Empath's open word lists (Fast et al. 2016), counted for {{ w.category_total }} of its categories in English messages only, listing those that came up: {{ '{:,}'.format(w.category_words.them) }} words from {{ p.name }} and {{ '{:,}'.format(w.category_words.you) }} from you. Its categories agreed closely with the matching ones in LIWC, the licensed standard (0.906 on average), but neither has been tested on chats or Singlish, and a word counts whatever its sense.</p>
 {% endif %}
-<p class="muted">These figures describe; they haven't been checked against your labels yet.</p>
+{{ checked(p.checked.wording) }}
 </section>
 {% endif %}
 
@@ -275,7 +282,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 <table class="wording"><tbody>{{ emotion_rows(e.rows[5:]) }}</tbody></table></details>{% endif %}
 {% endif %}
 <p class="key">The model (tabularisai's multilingual emotion classifier) was trained on example messages written by language models in 23 languages, not on real chats, and its makers give no accuracy figures for each language. Sarcasm and Singlish can fool it, so a share is a rough guide to tone, not a measure of how anyone felt.</p>
-<p class="muted">These figures come from a model and haven't been checked yet.</p>
+{{ checked(p.checked.emotions) }}
 </section>
 {% endif %}
 
@@ -291,6 +298,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 {% endfor %}</div>
 <p class="key">The small bar under each date splits that conversation between you and {{ p.name }}.</p>
 {{ made_by(p.made.summaries) }}
+{{ checked(p.checked.recent) }}
 </section>
 {% endif %}
 
