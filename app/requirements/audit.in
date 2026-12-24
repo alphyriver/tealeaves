@@ -1,0 +1,4 @@
+# The security workflow's tools (.github/workflows/security.yml, #159), locked with hashes into audit.txt by
+# tools/lock.sh. Kept apart from pyproject.toml so the audit doesn't install the app.
+pip-audit>=2.10.1
+pyyaml>=6
