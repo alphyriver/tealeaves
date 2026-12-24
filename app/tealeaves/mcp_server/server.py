@@ -587,6 +587,172 @@ def import_status() -> dict:
     return _respond("import_status", payload, keep=frozenset({"notes"}))
 
 
+# ---- free text with stand-ins (#1): summaries, topics, life events, search ----
+
+SUMMARY_CHARS = 1200   # one summary, cut to this many characters
+SEARCH_MATCHES = 40    # the closest summaries a search returns, in pages of PAGE
+QUERY_CHARS = 300
+
+
+def _gate(conn, c) -> None:
+    """The free-text tools answer only while every check before free text leaves passes (#3)."""
+    from ..privacy import gate
+    st = gate.status(conn, c)
+    if not st["open"]:
+        raise Refused("This tool answers only once every privacy check before free text leaves passes, and now "
+                      + "; ".join(gate.reasons(st)) + ". The Privacy page in tealeaves shows the checks.")
+
+
+def _when(c, at: datetime | None, now: datetime) -> dict:
+    """When something was, as days ago or as a date, as anonymiser.dates says for everything that leaves."""
+    if at is None:
+        return {}
+    if (c.get("anonymiser.dates") or "relative") == "relative":
+        return {"days_ago": (now - at).days}
+    from zoneinfo import ZoneInfo
+    return {"date": at.astimezone(ZoneInfo(c.get("timezone") or "Asia/Singapore")).date().isoformat()}
+
+
+def _who(conn, c, person: str) -> tuple[int | None, dict | None]:
+    """A person token -> (id, None); "all" -> (None, None); unknown, excluded or Self -> (None, an error answer)."""
+    if person in ("", "all"):
+        return None, None
+    pid = _resolve(conn, c, person)
+    if pid is None or pid == db.me_person_id(conn):
+        return None, {"error": "unknown person token"}
+    return pid, None
+
+
+# The sessions whose summaries may go out: a current summary of a direct chat with a tracked person, neither the
+# chat nor the person excluded, forgotten or deleted.
+_SUMMARY_FROM = """FROM findings f JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
+                   JOIN persons p ON p.id = f.person_id
+                   WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT ch.excluded
+                     AND ch.deleted_at IS NULL AND ch.skipped_reason IS NULL AND NOT p.excluded
+                     AND p.forgotten_at IS NULL AND p.tracked AND (%s::bigint IS NULL OR f.person_id = %s)"""
+
+
+def _summary_item(c, anon, row, now: datetime) -> dict:
+    sid, started, count, pid, text = row[:5]
+    return {"session": sid, **_when(c, started, now), "messages": count, "person": anon.person_token(pid),
+            "summary": (text or "")[:SUMMARY_CHARS]}
+
+
+@server.tool(description="Conversation summaries, newest first, with stand-ins: one per conversation (a session of "
+                         "messages) in the last window_days (default 30). person: a token from list_people, or all for "
+                         "every tracked person. 20 come a page; pass next_cursor as cursor for the next. Answers only "
+                         "while the privacy checks in tealeaves pass.")
+def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> dict:
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        _gate(conn, c)
+        pid, error = _who(conn, c, person)
+        if error:
+            return _respond("summaries", error)
+        now = datetime.now(timezone.utc)
+        rows = conn.execute(
+            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary' {_SUMMARY_FROM}
+                  AND s.started_at >= %s ORDER BY s.started_at DESC, s.id DESC LIMIT 2000""",
+            (pid, pid, now - timedelta(days=max(1, min(int(window_days), MAX_WINDOW_DAYS))))).fetchall()
+        page, more = _page(rows, cursor)
+        anon = Anonymiser(conn, c)
+        items = [_summary_item(c, anon, r, now) for r in page]
+    return _respond("summaries", {"summaries": items, "total": len(rows), "next_cursor": more,
+                                  "window_days": window_days})
+
+
+@server.tool(description="Topics the local model found in conversations, with stand-ins: each with its person, how "
+                         "many conversations it came up in and when it last did, most frequent first. person: a token "
+                         "or all. 20 come a page; pass next_cursor as cursor for the next. Answers only while the "
+                         "privacy checks in tealeaves pass.")
+def topics(person: str = "all", cursor: str = "") -> dict:
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        _gate(conn, c)
+        pid, error = _who(conn, c, person)
+        if error:
+            return _respond("topics", error)
+        now = datetime.now(timezone.utc)
+        rows = conn.execute(
+            """SELECT f.person_id, f.payload->>'name', (f.payload->>'count')::int, f.payload->>'last_seen'
+               FROM findings f JOIN persons p ON p.id = f.person_id
+               WHERE f.kind = 'topic' AND f.superseded_by IS NULL AND NOT p.excluded AND p.forgotten_at IS NULL
+                 AND p.tracked AND (%s::bigint IS NULL OR f.person_id = %s)
+               ORDER BY (f.payload->>'count')::int DESC, f.id LIMIT 2000""", (pid, pid)).fetchall()
+        page, more = _page(rows, cursor)
+        anon = Anonymiser(conn, c)
+        items = [{"person": anon.person_token(p), "topic": name, "conversations": n,
+                  **{f"last_{k}": v for k, v in _when(c, datetime.fromisoformat(last) if last else None, now).items()}}
+                 for p, name, n, last in page]
+    return _respond("topics", {"topics": items, "total": len(rows), "next_cursor": more})
+
+
+@server.tool(description="Life events written in tealeaves, newest first, with stand-ins: when, what, and the person "
+                         "it is about if any. person: a token or all. 20 come a page; pass next_cursor as cursor for "
+                         "the next. Answers only while the privacy checks in tealeaves pass.")
+def life_events(person: str = "all", cursor: str = "") -> dict:
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        _gate(conn, c)
+        pid, error = _who(conn, c, person)
+        if error:
+            return _respond("life_events", error)
+        now = datetime.now(timezone.utc)
+        rows = conn.execute(
+            """SELECT a.at, a.text, a.person_id FROM annotations a LEFT JOIN persons p ON p.id = a.person_id
+               WHERE a.kind = 'life_event' AND (a.person_id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))
+                 AND (%s::bigint IS NULL OR a.person_id = %s)
+               ORDER BY a.at DESC, a.id DESC LIMIT 2000""", (pid, pid)).fetchall()
+        page, more = _page(rows, cursor)
+        anon = Anonymiser(conn, c)
+        items = [{**_when(c, at, now), "event": text[:SUMMARY_CHARS],
+                  "person": anon.person_token(p) if p else None} for at, text, p in page]
+    return _respond("life_events", {"events": items, "total": len(rows), "next_cursor": more})
+
+
+@server.tool(description="Search the conversation summaries by meaning (the local embedding model, not word match), "
+                         "closest first, with stand-ins. query: what to look for, in plain words (up to 300 "
+                         "characters). person: a token or all. Up to 40 matches, 20 a page; pass next_cursor as "
+                         "cursor for the next. Answers only while the privacy checks in tealeaves pass.")
+def search(query: str, person: str = "all", cursor: str = "") -> dict:
+    query = " ".join((query or "").split())[:QUERY_CHARS]
+    if not query:
+        raise Refused("Give query: what to look for, in plain words.")
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        _gate(conn, c)
+        pid, error = _who(conn, c, person)
+        if error:
+            return _respond("search", error)
+        from ..llm import LLM
+        llm = LLM(c, conn)
+        try:
+            vector = llm.embed([query])[0]  # the local model only: the query never leaves this server
+        except Exception as e:
+            raise Refused(f"The search model isn't answering, so search can't run now ({type(e).__name__}).") from None
+        finally:
+            llm.http.close()
+        now = datetime.now(timezone.utc)
+        rows = conn.execute(
+            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary',
+                       e.vector <=> %s::vector AS distance
+                FROM embeddings e JOIN ({_replace_select(_SUMMARY_FROM)}) q ON q.sid = e.ref_id
+                JOIN findings f ON f.id = q.fid JOIN sessions s ON s.id = q.sid
+                WHERE e.scope = 'session' AND e.model = %s
+                ORDER BY distance, s.id LIMIT %s""",
+            (json.dumps(vector), pid, pid, llm.embed_alias, SEARCH_MATCHES)).fetchall()
+        page, more = _page(rows, cursor)
+        anon = Anonymiser(conn, c)
+        items = [{**_summary_item(c, anon, r, now), "closeness": round(1 - float(r[5]), 3)} for r in page]
+    return _respond("search", {"query": query, "matches": items, "total": len(rows), "next_cursor": more,
+                               "notes": "closeness is 1 minus the cosine distance between the query's embedding and "
+                                        "the summary's: higher is closer."}, keep=frozenset({"notes"}))
+
+
+def _replace_select(from_clause: str) -> str:
+    return "SELECT f.id AS fid, s.id AS sid " + from_clause
+
+
 def _check_llm(c, conn):
     """The local model for the anonymiser's sweep over conversation text, as for anything sent to Claude."""
     if not c.get("anonymiser.llm_sweep"):

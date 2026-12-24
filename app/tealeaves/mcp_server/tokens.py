@@ -41,15 +41,25 @@ READ_TOOLS = {
 # The server token keeps the tools it had before new ones came (#1): a new tool reaches an app only on a token made
 # or changed on the Integrations page with it ticked, as tokens made before it don't list it either.
 SERVER_TOOLS = ("list_people", "person_profile", "self_profile", "get_metrics", "open_loops")
+# Free text with stand-ins (#1): conversation summaries, topic names, life events and search over summaries. A name
+# the anonymiser misses would go out with them, so they have their own preset, like the work tools, and every one
+# of them refuses while the privacy gate (#3, privacy/gate.py) is shut.
+TEXT_TOOLS = {
+    "summaries": "Conversation summaries (free text with stand-ins)",
+    "topics": "Topics (free text with stand-ins)",
+    "life_events": "Life events (free text with stand-ins)",
+    "search": "Search the conversation summaries",
+}
 WORK_TOOLS = {
     "work_list": "Work waiting for Claude",
     "work_next": "Work to do (conversation text with stand-ins)",
     "work_submit": "Save Claude's ratings and picks",
 }
-TOOLS = {**READ_TOOLS, **WORK_TOOLS}
+TOOLS = {**READ_TOOLS, **TEXT_TOOLS, **WORK_TOOLS}
 # Ready-made scopes offered when making a token. "custom" lets you tick tools one by one.
 PRESETS = {
     "all": ("All read tools", tuple(READ_TOOLS)),
+    "text": ("Summaries and search", tuple(TEXT_TOOLS)),
     "work": ("Ratings and picks", tuple(WORK_TOOLS)),
     "metrics": ("Metrics only", ("get_metrics",)),
 }

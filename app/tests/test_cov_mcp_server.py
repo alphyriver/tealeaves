@@ -626,3 +626,146 @@ def test_a_new_tool_is_off_for_the_server_token_and_older_tokens(conn):
     tid, _v = tokens.create(conn, "older", list(tokens.SERVER_TOOLS))
     conn.commit()
     assert "import_status" not in _list(tokens.Caller(tid, "older", tokens.SERVER_TOOLS))
+
+
+# ---- free text with stand-ins: summaries, topics, life events, search (#1) ----
+
+def _session(conn, chat, hours_ago=0, count=2):
+    """A conversation in chat with one message of its own (sessions are unique by their first message)."""
+    me = conn.execute("SELECT sender_person_id FROM messages WHERE chat_id = %s AND is_me LIMIT 1", (chat,)).fetchone()[0]
+    mid = conn.execute(
+        """INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, body)
+           VALUES (%s, gen_random_uuid()::text, %s, true, now() - make_interval(hours => %s), 'hi') RETURNING id""",
+        (chat, me, hours_ago)).fetchone()[0]
+    return conn.execute(
+        """INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id, message_count,
+                                 gap_hours, content_hash)
+           VALUES (%s, now() - make_interval(hours => %s), now(), %s, %s, %s, 1, %s) RETURNING id""",
+        (chat, hours_ago, mid, mid, count, f"s{mid}")).fetchone()[0]
+
+
+def test_the_free_text_tools_refuse_while_the_privacy_gate_is_shut(archive, conn, monkeypatch):
+    from mcp.server.mcpserver.exceptions import ToolError
+    from tealeaves.mcp_server import tokens
+    from tealeaves.privacy import gate
+    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": False, "checks": [
+        {"key": "extra_check", "ok": False, "state": "off"}]})
+    tid, _v = tokens.create(conn, "text", list(tokens.TEXT_TOOLS))
+    conn.commit()
+    caller = tokens.Caller(tid, "text", tuple(tokens.TEXT_TOOLS))
+    for tool, args in (("summaries", {}), ("topics", {}), ("life_events", {}), ("search", {"query": "dinner"})):
+        with pytest.raises(ToolError, match="the extra check is off"):
+            _call(tool, args, caller)
+    rows = conn.execute("SELECT status, detail FROM mcp_calls").fetchall()
+    assert [r[0] for r in rows] == ["refused"] * 4 and all("privacy check" in r[1] for r in rows)
+    assert conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0  # nothing went out
+
+
+def test_the_free_text_tools_have_their_own_preset(conn):
+    from tealeaves.mcp_server import tokens
+    for tool in tokens.TEXT_TOOLS:
+        assert tool not in tokens.PRESETS["all"][1] and tool not in tokens.SERVER_TOOLS
+    assert tokens.PRESETS["text"] == ("Summaries and search", tuple(tokens.TEXT_TOOLS))
+
+
+def test_summaries_use_stand_ins_and_leave_out_excluded_people(archive, conn, gate_open):
+    from tealeaves.mcp_server.server import summaries
+    ana, cleo = _token(conn, archive["ana"]), _token(conn, archive["cleo"])
+    cleo_chat = conn.execute("SELECT id FROM chats WHERE counterpart_person_id = %s", (archive["cleo"],)).fetchone()[0]
+    s2 = _session(conn, cleo_chat)
+    _finding(conn, "summary", {"summary": "Cleo Example asked about rent"}, archive["cleo"], s2)
+    conn.commit()
+    out = summaries(window_days=30)
+    _no_names(out)
+    assert out["total"] == 1 and out["next_cursor"] is None
+    item = out["summaries"][0]
+    assert item["person"] == ana and item["days_ago"] == 10 and item["messages"] == 4 and "planned dinner" in item["summary"]
+    assert summaries(window_days=5)["summaries"] == []  # the conversation is 10 days old
+    assert summaries(person=ana)["total"] == 1
+    for who in (cleo, "Self", "Person_404"):
+        assert summaries(person=who) == {"error": "unknown person token"}
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.dates', '\"exact\"', 'ui')")
+    conn.commit()
+    assert "date" in summaries()["summaries"][0] and "days_ago" not in summaries()["summaries"][0]
+
+
+def test_summaries_come_in_pages(archive, conn, gate_open):
+    from tealeaves.mcp_server.server import summaries
+    chat = conn.execute("SELECT chat_id FROM sessions").fetchone()[0]
+    for i in range(22):
+        sid = _session(conn, chat, hours_ago=i)
+        _finding(conn, "summary", {"summary": f"talk {i}"}, archive["ana"], sid)
+    conn.commit()
+    first = summaries()
+    assert len(first["summaries"]) == 20 and first["total"] == 23 and first["summaries"][0]["summary"] == "talk 0"
+    assert len(summaries(cursor=first["next_cursor"])["summaries"]) == 3
+
+
+def test_topics_and_life_events_use_stand_ins(archive, conn, gate_open):
+    from tealeaves.mcp_server.server import life_events, topics
+    ana = _token(conn, archive["ana"])
+    out = topics()
+    _no_names(out)
+    assert [t["conversations"] for t in out["topics"]] == [5, 3] and out["topics"][0]["person"] == ana
+    assert out["topics"][0]["last_days_ago"] == 4
+    assert topics(person="Person_404") == {"error": "unknown person token"}
+    now = datetime.now(timezone.utc)
+    for days, text, pid in ((3, "Ana Example moved house", archive["ana"]), (40, "started a new job", None),
+                            (1, "Cleo Example's wedding", archive["cleo"])):
+        conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', %s)",
+                     (now - timedelta(days=days), pid, text))
+    conn.commit()
+    ev = life_events()
+    _no_names(ev)
+    assert [e["days_ago"] for e in ev["events"]] == [3, 40]  # Cleo is excluded
+    assert ev["events"][0]["person"] == ana and "moved house" in ev["events"][0]["event"]
+    assert ev["events"][1]["person"] is None
+    assert life_events(person=ana)["total"] == 1
+
+
+def _fake_embedder(monkeypatch, vector=None, fail=False):
+    import tealeaves.llm
+
+    class Http:
+        def close(self):
+            pass
+
+    class Embedder:
+        embed_alias = "bge-m3"
+
+        def __init__(self, c, conn=None):
+            self.http = Http()
+
+        def embed(self, texts):
+            if fail:
+                raise tealeaves.llm.ModelServerDown("down")
+            return [vector or [1.0] + [0.0] * 1023 for _ in texts]
+
+    monkeypatch.setattr(tealeaves.llm, "LLM", Embedder)
+
+
+def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, gate_open, monkeypatch):
+    from mcp.server.mcpserver.exceptions import ToolError
+    from tealeaves.mcp_server import server, tokens
+    far = _session(conn, conn.execute("SELECT chat_id FROM sessions").fetchone()[0])
+    _finding(conn, "summary", {"summary": "talked about work"}, archive["ana"], far)
+    for sid, vec in ((archive["session"], [1.0] + [0.0] * 1023), (far, [0.0, 1.0] + [0.0] * 1022)):
+        conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'bge-m3', %s::vector)",
+                     (sid, json.dumps(vec)))
+    conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'old-model', %s::vector)",
+                 (far, json.dumps([1.0] + [0.0] * 1023)))  # another model's vectors are never compared
+    conn.commit()
+    _fake_embedder(monkeypatch)
+    out = server.search(query="  a dinner   plan ")
+    _no_names(out)
+    assert out["query"] == "a dinner plan" and out["total"] == 2
+    assert [m["closeness"] for m in out["matches"]] == [1.0, 0.0]
+    assert "planned dinner" in out["matches"][0]["summary"]
+    tid, _v = tokens.create(conn, "text", ["search"])
+    conn.commit()
+    caller = tokens.Caller(tid, "text", ("search",))
+    with pytest.raises(ToolError, match="Give query"):
+        _call("search", {"query": "   "}, caller)
+    _fake_embedder(monkeypatch, fail=True)
+    with pytest.raises(ToolError, match="search model isn't answering"):
+        _call("search", {"query": "dinner"}, caller)
