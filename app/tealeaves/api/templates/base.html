@@ -5,6 +5,7 @@
 <link rel="stylesheet" href="{{ asset('tealeaves.css') }}">
 <script src="{{ asset('htmx.min.js') }}"></script>
 <script src="{{ asset('copy.js') }}" defer></script>
+<script src="{{ asset('session.js') }}"></script>
 </head><body>
 {% set here = request.url.path %}
 {% macro entry(href, label, count=None, waiting=False, unit='') -%}
@@ -32,7 +33,10 @@
 {{ entry('/privacy', 'Privacy', pending_approvals, waiting=True, unit='waiting') }}
 {{ entry('/integrations', 'Integrations') }}
 {{ entry('/settings', 'Settings') }}
-</ol></details>
+</ol>
+{% if request.state.account %}<div class="who"><p>Signed in as {{ request.state.account.username }}</p>
+<form method="post" action="/sign-out"><button class="link">Sign out</button></form></div>{% endif %}
+</details>
 </nav>
 <script>if (matchMedia('(max-width: 760px)').matches) document.getElementById('contents').open = false;</script>
 <main>

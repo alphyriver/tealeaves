@@ -717,7 +717,7 @@ def test_checks_page_shows_claudes_progress_and_whose_labels_they_are(conn, keys
     assert "Claude checks the local model&#39;s work through the MCP server" in page or \
         "Claude checks the local model's work through the MCP server" in page
     assert 'href="/privacy/sent"' in page and "Waiting for Claude:" in page
-    assert 'href="/integrations#ratings-and-picks"' in page and "<form" not in page.split('data-key="all"')[0]
+    assert 'href="/integrations#ratings-and-picks"' in page and "<form" not in page.split("<main>")[1].split('data-key="all"')[0]
     assert "6 tasks wait in the checks titled Claude's labels" in page
     assert check_jobs.PASTE_PROMPT in page.replace("&#39;", "'") and 'data-copy="claude-prompt"' in page
     assert "See progress" in page and "Where you and Claude both label a conversation" not in page

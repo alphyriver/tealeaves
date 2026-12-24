@@ -35,3 +35,22 @@ def _fresh_reader_place():
     gate._forget_place()
     yield
     gate._forget_place()
+
+
+SIGNED_IN = {"id": 0, "provider": "builtin", "username": "admin", "access": "admin", "session_id": 0}
+
+
+@pytest.fixture(autouse=True)
+def _signed_in(request, monkeypatch):
+    """Every page needs a session (#6). Tests of pages run signed in as an admin, unless they take real_sign_in,
+    which leaves the sign-in gate as it is on a server."""
+    if "real_sign_in" not in request.fixturenames:
+        from tealeaves.api import signin
+        monkeypatch.setattr(signin, "lookup", lambda token: (dict(SIGNED_IN), False))
+    yield
+
+
+@pytest.fixture()
+def real_sign_in():
+    """Marks a test that goes through the real sign-in gate (see _signed_in)."""
+    yield

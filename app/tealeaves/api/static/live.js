@@ -107,7 +107,12 @@
   async function tick() {
     if (document.visibilityState !== "visible") return; // visibilitychange starts it again
     try {
-      const res = await fetch(location.href, { credentials: "same-origin", cache: "no-store" });
+      const res = await fetch(location.href, { credentials: "same-origin", cache: "no-store",
+                                               headers: { "X-Tealeaves-Live": "1" } });
+      if (res.status === 401) { // signed out: session.js says so, and this page stops refreshing (#6)
+        document.dispatchEvent(new CustomEvent("tl:signed-out"));
+        return;
+      }
       const doc = new DOMParser().parseFromString(await res.text(), "text/html");
       const next = doc.querySelector("main");
       if (!res.ok || !next || !next.querySelector(".live-note")) throw new Error("not this page");
@@ -119,7 +124,7 @@
       failedAt = failedAt || new Date();
       const at = failedAt.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
       const n = note();
-      if (n) n.textContent = `Couldn't refresh since ${at}; still trying. If this stays, reload the page: you may need to sign in again.`;
+      if (n) n.textContent = `Couldn't refresh since ${at}; still trying. If this stays, reload the page.`;
     }
     schedule();
   }

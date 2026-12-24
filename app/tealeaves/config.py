@@ -123,6 +123,8 @@ DEFAULTS: dict[str, Any] = {
     "mcp": {"enabled": True, "rate_limit_per_minute": 60, "public_url": ""},
     # where `tealeaves export-run` and the Export button write a run's Parquet files (#9); ./data/runs on the server
     "exports": {"runs_dir": "/data/runs"},
+    # sign-in (#6): how long a session lasts without use; the Authentik setup is in Settings, Sign-in
+    "auth": {"session_days": 7},
 }
 
 # Keys the web UI may change (stored in the settings table with source='ui'). The settings page

@@ -88,3 +88,11 @@ def test_from_env(monkeypatch):
     monkeypatch.delenv("API_TRUSTED_PROXIES")
     monkeypatch.delenv("API_AUTH_HEADER")
     assert guard.from_env() == {"trusted": [], "header": None}
+
+
+def test_header_without_proxy_addresses_is_refused(monkeypatch):
+    """The header alone proves nothing on a LAN, so the API won't start with it but no proxy addresses (#6)."""
+    monkeypatch.delenv("API_TRUSTED_PROXIES", raising=False)
+    monkeypatch.setenv("API_AUTH_HEADER", "X-Authentik-Username")
+    with pytest.raises(RuntimeError, match="API_TRUSTED_PROXIES"):
+        guard.from_env()

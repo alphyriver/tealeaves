@@ -13,6 +13,10 @@ for name in pseudonym.key session.key; do
     echo "made $name"
   fi
 done
+if [ ! -s "$SECRETS_DIR/admin_password" ]; then   # the built-in admin's password (#6)
+  python -c "import secrets; print(secrets.token_urlsafe(18))" > "$SECRETS_DIR/admin_password"
+  echo "made admin_password"
+fi
 
 python -m tealeaves migrate
 

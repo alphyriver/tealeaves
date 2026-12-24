@@ -1,14 +1,15 @@
 """Refuse requests that did not come through the proxy that signs people in.
 
-The web UI has no login of its own; a reverse proxy with forward auth (Authentik, oauth2-proxy, ...) does
-that. On a flat LAN anyone can skip the proxy and open the container's address directly, so set:
+An extra check in front of the sign-in (#6), for a reverse proxy with forward auth (Authentik, oauth2-proxy, ...).
+On a flat LAN anyone can skip the proxy and open the container's address directly, so set:
 
   API_TRUSTED_PROXIES  comma-separated addresses or networks the proxy connects from (10.20.0.1,10.0.0.0/24).
                        A request from anywhere else gets 403.
   API_AUTH_HEADER      a header the proxy sets once someone has signed in (X-Authentik-Username). A request
                        without it, or with it empty, gets 403.
 
-Both unset: no check, as before (the compose file binds the UI to 127.0.0.1 by default). Requests from the
+Both unset: no check; the pages still need a signed-in session. The header without the proxy addresses is
+refused at start, since anything on the LAN could send it. Requests from the
 container itself (loopback, such as a health check) are always let through.
 """
 from __future__ import annotations
@@ -32,8 +33,13 @@ def parse_networks(text: str | None) -> list[Network]:
 
 
 def from_env() -> dict:
-    return {"trusted": parse_networks(os.environ.get("API_TRUSTED_PROXIES")),
+    conf = {"trusted": parse_networks(os.environ.get("API_TRUSTED_PROXIES")),
             "header": (os.environ.get("API_AUTH_HEADER") or "").strip() or None}
+    if conf["header"] and not conf["trusted"]:
+        # anything on the LAN can send the header itself, so it proves nothing without the proxy's address (#6)
+        raise RuntimeError("API_AUTH_HEADER is set without API_TRUSTED_PROXIES: set the proxy's address too, "
+                           "or unset the header")
+    return conf
 
 
 class ProxyGuard:

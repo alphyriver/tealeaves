@@ -4,7 +4,8 @@
 #
 #   cp .env.example .env            then set POSTGRES_PASSWORD in .env
 #   docker compose up -d --build    the first build downloads the app's Python packages and two spaCy models
-#   open http://127.0.0.1:8080
+#   open http://127.0.0.1:8080       sign in as admin; the password is the output of:
+#   docker compose exec web cat /data/secrets/admin_password
 #
 #   docker compose down             stop it; the demo database is kept for next time
 #   docker compose down -v          stop it and delete the demo database and keys
@@ -15,7 +16,8 @@
 # and metrics you see were loaded with the demo data. To run tealeaves on your own chats, follow app/README.md.
 #
 # This is its own Compose project (tealeaves-demo) with its own volumes, so it never touches the database of a
-# real install started from app/docker-compose.yml. The web app binds to 127.0.0.1 only and has no login of its own.
+# real install started from app/docker-compose.yml. The web app binds to 127.0.0.1 only, and its pages need the
+# built-in admin's password.
 
 name: tealeaves-demo
 
