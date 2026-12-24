@@ -94,7 +94,9 @@ The roadmap lives in the [milestones](https://github.com/alphyriver/tealeaves/mi
 | 0.8.0 (released) | The privacy gate and local analysis: a trained name-detection model, topic grouping, questions answered locally, backups, the Postgres upgrade | [#10](https://github.com/alphyriver/tealeaves/issues/10) |
 | 0.9.0 (released) | Claude's labels and picks through the MCP work queue, the anonymiser fixes they needed, locked packages, fewer metrics pushes | [#14](https://github.com/alphyriver/tealeaves/issues/14) |
 | 0.10.0 | The second round of metrics: emotions and word categories, a trained formality model, a check status for every metric with Claude as a second rater, and the models' readings in place of your ratings. Then sign-in and hardening, MCP for outside clients, faster model jobs | [#125](https://github.com/alphyriver/tealeaves/issues/125) |
-| 1.0.0 | The first release, Telegram only: a logo, profile pictures, install and upgrade docs, an end-to-end release check, a security review | [#31](https://github.com/alphyriver/tealeaves/issues/31) |
+| 0.11.0 | Security: the security review and its fixes, dependency, image and secret scans in CI | [#166](https://github.com/alphyriver/tealeaves/issues/166) |
+| 0.12.0 | Quality, efficiency and polish, then the feature freeze: a code review pass, fewer SSD writes and faster pages, stable config and migrations, a logo, profile pictures, accessibility | [#167](https://github.com/alphyriver/tealeaves/issues/167) |
+| 1.0.0 | The first release, Telegram only: release candidates soaked on the server, install, upgrade and restore docs, a versioning policy, an end-to-end release check | [#31](https://github.com/alphyriver/tealeaves/issues/31) |
 | 1.1.0 | More sources: WhatsApp, Instagram, one person across sources, an n8n webhook | |
 | Later | Voice notes and calls, the social graph, relationship tagging, social deduction game videos | |
 
