@@ -9,7 +9,7 @@ else that has left this server.</p>
 <div class="headline"><h2 id="claude-code">Claude Code</h2>
 <p class="state">{% if not mcp_on %}<span class="bad">Off: mcp.enabled is false in config.yaml.</span>{% elif mcp_down %}<span class="bad">Not answering.</span>{% elif last_call %}Last call {{ last_call }}.{% else %}No calls yet.{% endif %}</p></div>
 {% if mcp_down %}<div class="asknew" role="alert"><p><b>The MCP server isn't answering.</b> Connected apps can't reach tealeaves until it is back.
-{% if mcp_beat %}Last answer: {{ mcp_beat }}.{% else %}It hasn't answered since it was last started.{% endif %}</p>
+{% if mcp_live %}Asked at {{ mcp_live.at }}: {{ mcp_live.why }}.{% elif mcp_beat %}Last answer: {{ mcp_beat }}.{% else %}It hasn't answered since it was last started.{% endif %}</p>
 <a class="button-link" href="/integrations">Reload to check again</a></div>{% endif %}
 <p class="key">Through the MCP server on your network. Claude Code can list people, read profiles, open loops,
 metrics and import status, always as stand-ins such as Person_001. Real names never leave this server, whatever the token.</p>
@@ -25,6 +25,10 @@ it goes. No other preset includes these tools.</p>
 <label class="field" for="mcp-address">Server address</label>
 <div class="copyrow"><input id="mcp-address" type="text" readonly value="{{ address }}"><button type="button" data-copy="mcp-address">Copy</button></div>
 {% if guessed %}<p class="muted">Worked out from this page's address and the MCP port. If apps reach the server another way, set <code>mcp.public_url</code> in config.yaml and it shows here.</p>{% endif %}
+{% if mcp_on and (not mcp_live or mcp_live.ok) %}<p class="muted" id="live-check">{% if mcp_live %}Asked at {{ mcp_live.at }}: the MCP server answered.
+{%- else %}The live check is off, so this page goes by the note the MCP server writes every 5 minutes. To ask it
+directly each time this page opens, set <code>mcp.internal_url</code> in config.yaml to where tealeaves reaches it, such as
+<code>http://mcp:8081</code>.{% endif %}</p>{% endif %}
 
 {% macro snippet(value) -%}
 {"mcpServers": {"tealeaves": {

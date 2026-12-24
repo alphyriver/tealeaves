@@ -399,8 +399,9 @@ def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
          ("llm.temperature", "llm.rating_temperature", "llm.json_schema", "llm.cache_prompt", "llm.thinking")),
         ("Server for connected apps",
          (f"On, {c.get('mcp.rate_limit_per_minute')} calls a minute for each token" if c.get("mcp.enabled", True)
-          else "Off") + (f", at {c.get('mcp.public_url')}" if c.get("mcp.public_url") else ""),
-         ("mcp.enabled", "mcp.rate_limit_per_minute", "mcp.public_url")),
+          else "Off") + (f", at {c.get('mcp.public_url')}" if c.get("mcp.public_url") else "")
+         + (f"; Integrations checks it at {c.get('mcp.internal_url')}" if c.get("mcp.internal_url") else ""),
+         ("mcp.enabled", "mcp.rate_limit_per_minute", "mcp.public_url", "mcp.internal_url")),
     ]
 
 

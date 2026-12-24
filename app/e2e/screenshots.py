@@ -63,6 +63,17 @@ def _serve(port: int):
     raise SystemExit("the web app did not start")
 
 
+def _mcp_url(url: str | None, port: int) -> None:
+    """mcp.internal_url (#17) in the run's config.yaml, or no config.yaml at all."""
+    p = Path(os.environ["TEALEAVES_CONFIG"])
+    if p.parent != Path(os.environ["SECRETS_DIR"]):
+        return  # a config.yaml given from outside: never written here
+    if url:
+        p.write_text(f"mcp:\n  internal_url: {f'http://127.0.0.1:{port}' if url == 'self' else url}\n")
+    elif p.exists():
+        p.unlink()
+
+
 def _heartbeat(minutes_ago: float) -> None:
     from tealeaves import config as cfg
     from tealeaves import db
@@ -158,6 +169,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-server-outside", "/settings/server", {"reader": "outside"}),
         ("integrations", "/integrations", {"heartbeat": 0.2}),
         ("integrations-not-answering", "/integrations", {"heartbeat": 10}),
+        # the live check (#17): pointed at this web app's own /healthz, which answers like the MCP server's; and at a
+        # port nothing listens on
+        ("integrations-live", "/integrations", {"mcp_url": "self"}),
+        ("integrations-live-down", "/integrations", {"mcp_url": "http://127.0.0.1:9"}),
         ("integrations-calls", "/integrations/calls", {}),
         ("runs", "/runs", {}),
         ("run", f"/runs/{seeded['pinned_run']}", {}),
@@ -209,6 +224,7 @@ def main(argv=None) -> int:
                 continue
             TELEGRAM["state"] = setup.get("telegram", "logged_in")
             _heartbeat(setup.get("heartbeat", 0.2))
+            _mcp_url(setup.get("mcp_url"), port)
             _backup(setup.get("backup", "ok"))
             _gpu_hold(setup.get("gpu_hold", False))
             _reader(setup.get("reader"))
