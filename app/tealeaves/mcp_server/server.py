@@ -32,7 +32,7 @@ from starlette.applications import Starlette
 from starlette.responses import JSONResponse
 from starlette.routing import Mount, Route
 
-from .. import check_jobs
+from .. import check_jobs, check_status
 from .. import config as cfg
 from .. import db
 from ..analysis import llm_jobs
@@ -203,6 +203,13 @@ def _summary(conn, scope: str, pid: int | None, since: date) -> dict:
     return _combine(rows)
 
 
+_FORMALITY_NOTES = {  # which formality the style shift reports (#18)
+    "words": "formality is the share of formal words among formal and informal ones (a word list).",
+    "model": "formality is a classifier model's probability that Self's English messages are formal, over all "
+             "time rather than the window, since it agrees with Claude's ratings better than the word list.",
+}
+
+
 def _style_shift(conn, anon, since: date, wanted: set[int] | None) -> dict:
     """How Self writes with each tracked contact over the window, against Self's average with everyone."""
     rows = conn.execute(
@@ -236,6 +243,12 @@ def _style_shift(conn, anon, since: date, wanted: set[int] | None) -> dict:
     fi = tot["formal.sent"] + tot["informal.sent"]
     avg_formal = tot["formal.sent"] / fi if fi else None
     avg_lsm = sum(lsm_by.values()) / len(lsm_by) if lsm_by else None
+    model_formality: dict[int, dict[str, float]] = {}
+    if check_status.formality_source(check_status.latest(conn)) == "model":  # #18: all time, not per week
+        for pid, metric, value in conn.execute(
+                """SELECT person_id, metric, value FROM metric_rollups WHERE scope = 'self_by_person'
+                     AND period = 'all' AND metric IN ('formality_model', 'formality_model_diff')""").fetchall():
+            model_formality.setdefault(pid, {})[metric] = value
     out = {}
     for pid in sorted(shown):
         p = per[pid]
@@ -247,7 +260,11 @@ def _style_shift(conn, anon, since: date, wanted: set[int] | None) -> dict:
         row = {"messages_sent": int(msgs), "msg_length": round(ln, 3), "msg_length_diff": round(ln - avg_len, 3),
                "emoji_rate": round(em, 3), "emoji_rate_diff": round(em - avg_emoji, 3)}
         pfi = p.get("formal.sent", 0.0) + p.get("informal.sent", 0.0)
-        if pfi and avg_formal is not None:
+        if model_formality:
+            if "formality_model_diff" in model_formality.get(pid, {}):
+                row["formality"] = round(model_formality[pid]["formality_model"], 3)
+                row["formality_diff"] = round(model_formality[pid]["formality_model_diff"], 3)
+        elif pfi and avg_formal is not None:
             row["formality"] = round(p["formal.sent"] / pfi, 3)
             row["formality_diff"] = round(p["formal.sent"] / pfi - avg_formal, 3)
         if pid in lsm_by and avg_lsm is not None:
@@ -430,7 +447,8 @@ def self_profile(window_days: int = 180, compare_with: list[str] | None = None) 
             "style_shift_by_contact": shift,
             "style_notes": "Over the same window_days. Each *_diff is Self's value with that contact minus Self's "
                            "average with everyone in the window. Contacts with fewer than 5 messages from Self in "
-                           "the window are left out.",
+                           "the window are left out. " + _FORMALITY_NOTES[
+                               check_status.formality_source(check_status.latest(conn))],
             "owes": _tokenise_ids(conn, c, _loops(conn, None, "me", "open", me)),
         }
     return _respond("self_profile", payload)

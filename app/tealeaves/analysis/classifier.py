@@ -1,4 +1,5 @@
-"""Per-message sentiment and, when analysis.classifier.emotion_model is set, emotion scores.
+"""Per-message sentiment and, when analysis.classifier.emotion_model is set, emotion scores; when
+analysis.classifier.formality_model is set, formality on English messages (#18).
 
 Backends:
 - transformers: the multilingual XLM-T sentiment model on the GPU (default; worker-gpu image).
@@ -48,11 +49,24 @@ class LexiconClassifier:
             _ = chars
             s = 0.0 if p + n == 0 else (p - n) / (p + n)
             label = "positive" if s > 0.2 else "negative" if s < -0.2 else "neutral"
-            out.append({"sentiment": s, "sentiment_label": label, "emotion": None, "language": detect_language(t)})
+            out.append({"sentiment": s, "sentiment_label": label, "emotion": None, "formality": None,
+                        "language": detect_language(t)})
         return out
 
 
 EMOTION_MIN = 0.5  # the model's own threshold for a label (tabularisai/multilingual-emotion-classification)
+
+
+# s-nlp/mdistilbert-base-formality-ranker names its labels LABEL_0 (formal) and LABEL_1 (informal); its config
+# gives no names, so this was found by scoring plainly formal and informal sentences. A model naming them
+# "formal" and "informal" is read by name.
+FORMAL_LABELS = ("formal", "label_0")
+
+
+def formal_probability(scores) -> float:
+    """The probability a message is formal, from a formality model's scores for every label."""
+    probs = {d["label"].lower(): d["score"] for d in (scores if isinstance(scores, list) else [scores])}
+    return float(next(probs[k] for k in FORMAL_LABELS if k in probs))
 
 
 def strongest_emotion(scores) -> str:
@@ -68,7 +82,7 @@ class TransformersClassifier:
     pads to similar lengths (#88); half=True loads the model in half precision on the GPU (ignored on the CPU)."""
 
     def __init__(self, model_name: str, emotion_model: str | None, device: str = "auto", batch_size: int = 64,
-                 half: bool = False):
+                 half: bool = False, formality_model: str | None = None):
         import torch
         from transformers import pipeline
 
@@ -89,6 +103,10 @@ class TransformersClassifier:
             # can be held to EMOTION_MIN (#19)
             self.emo = pipeline("text-classification", model=emotion_model, device=dev, top_k=None,
                                 truncation=True, max_length=256, **extra)
+        self.formal = None
+        if formality_model:  # #18: trained on English, French, Italian and Portuguese, so read on English only
+            self.formal = pipeline("text-classification", model=formality_model, device=dev, top_k=None,
+                                   truncation=True, max_length=256, **extra)
         log.info("classifier %s loaded on %s%s", model_name, "cuda" if dev >= 0 else "cpu",
                  " in half precision" if self.half else "")
 
@@ -97,8 +115,14 @@ class TransformersClassifier:
         ordered = [texts[i] for i in order]
         res = self.pipe(ordered, batch_size=self.batch_size)
         emos = self.emo(ordered, batch_size=self.batch_size) if self.emo else [None] * len(texts)
+        formal: list = [None] * len(texts)
+        if self.formal:
+            english = [j for j, t in enumerate(ordered) if detect_language(t) == "en"]
+            for j, r in zip(english, self.formal([ordered[j] for j in english], batch_size=self.batch_size)
+                            if english else []):
+                formal[j] = formal_probability(r)
         out: list[dict] = [{}] * len(texts)
-        for i, t, r, e in zip(order, ordered, res, emos):
+        for i, t, r, e, fm in zip(order, ordered, res, emos, formal):
             probs = {d["label"].lower(): d["score"] for d in r}
             pos = probs.get("positive", probs.get("label_2", 0.0))
             neg = probs.get("negative", probs.get("label_0", 0.0))
@@ -106,7 +130,7 @@ class TransformersClassifier:
             label = {"label_0": "negative", "label_1": "neutral", "label_2": "positive"}.get(label, label)
             emotion = strongest_emotion(e) if e else None
             out[i] = {"sentiment": float(pos - neg), "sentiment_label": label, "emotion": emotion,
-                      "language": detect_language(t)}
+                      "formality": fm, "language": detect_language(t)}
         return out
 
 
@@ -123,7 +147,7 @@ def get_classifier(c):
             _cached = TransformersClassifier(
                 c.get("analysis.classifier.sentiment_model"), c.get("analysis.classifier.emotion_model"),
                 str(c.get("analysis.classifier.device") or "auto"), int(c.get("analysis.classifier.batch_size") or 64),
-                bool(c.get("analysis.classifier.half_precision")))
+                bool(c.get("analysis.classifier.half_precision")), c.get("analysis.classifier.formality_model"))
             return _cached
         except ImportError:
             log.warning("transformers/torch not installed in this image; falling back to the lexicon classifier")
@@ -149,16 +173,19 @@ def classify_pending(conn, c, limit: int = 5000) -> int:
     scores = clf.score([r[1][:2000] for r in rows])
     with conn.cursor() as cur:
         cur.executemany(
-            """INSERT INTO message_scores (message_id, model, model_version, sentiment, sentiment_label, emotion, language)
-               VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """INSERT INTO message_scores (message_id, model, model_version, sentiment, sentiment_label, emotion,
+                                           formality, language)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (message_id, model, model_version) DO UPDATE SET
                  sentiment = EXCLUDED.sentiment, sentiment_label = EXCLUDED.sentiment_label,
-                 emotion = EXCLUDED.emotion, language = EXCLUDED.language, created_at = now()
+                 emotion = EXCLUDED.emotion, formality = EXCLUDED.formality, language = EXCLUDED.language,
+                 created_at = now()
                WHERE (message_scores.sentiment, message_scores.sentiment_label, message_scores.emotion,
-                      message_scores.language) IS DISTINCT FROM
-                     (EXCLUDED.sentiment, EXCLUDED.sentiment_label, EXCLUDED.emotion, EXCLUDED.language)""",
-            [(i, clf.name, clf.version, s["sentiment"], s["sentiment_label"], s["emotion"], s["language"])
-             for i, s in zip(ids, scores)],
+                      message_scores.formality, message_scores.language) IS DISTINCT FROM
+                     (EXCLUDED.sentiment, EXCLUDED.sentiment_label, EXCLUDED.emotion, EXCLUDED.formality,
+                      EXCLUDED.language)""",
+            [(i, clf.name, clf.version, s["sentiment"], s["sentiment_label"], s["emotion"], s.get("formality"),
+              s["language"]) for i, s in zip(ids, scores)],
         )
     conn.execute("DELETE FROM message_rescore WHERE message_id = ANY(%s)", (ids,))
     return len(ids)

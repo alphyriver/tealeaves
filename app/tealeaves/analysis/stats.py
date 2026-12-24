@@ -63,7 +63,8 @@ FORMAL = {"please", "kindly", "regards", "thank", "would", "could", "appreciate"
 # 3: share of your messaging per person and in your top 5, 15 and 50 (#91). 4: tie strength per person (#92).
 # 5: style matching turn by turn (#93). 6: politeness and values (#94). 7: emotions per quarter and all time (#19).
 # 8: Empath word categories in English messages, per quarter and all time (#19).
-STATS_VERSION = "8"
+# 9: formality from the classifier model on English messages, beside the word list (#18).
+STATS_VERSION = "9"
 
 TOKENIZER = Tokenizer([w for vocab in FUNCTION_WORDS.values() for w in vocab] + sorted(INFORMAL | FORMAL | PARTICLES))
 
@@ -344,9 +345,9 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
 
     sums: dict[tuple, float] = defaultdict(float)      # (scope, pid, period, start, metric) -> value
     lists: dict[tuple, list] = defaultdict(list)       # for medians and means
-    my_total = {"words": 0, "msgs": 0, "emoji": 0, "formal": 0, "informal": 0}
+    my_total = {"words": 0, "msgs": 0, "emoji": 0, "formal": 0, "informal": 0, "fm_n": 0, "fm_sum": 0.0}
     my_by_person: dict[int, dict] = defaultdict(lambda: {"words": 0, "msgs": 0, "emoji": 0, "formal": 0,
-                                                         "informal": 0, "lsm": []})
+                                                         "informal": 0, "fm_n": 0, "fm_sum": 0.0, "lsm": []})
     active_days: dict[tuple, set] = defaultdict(set)
     active_contacts: dict[tuple, set] = defaultdict(set)
     turn_pairs: dict[int, list[tuple]] = defaultdict(list)  # person -> [(when, turn score)], both directions
@@ -356,7 +357,7 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
             continue
         rows = conn.execute(
             """SELECT m.id, m.sent_at, m.is_me, m.sender_person_id, m.body, ms.sentiment, ms.sentiment_label,
-                      ms.emotion
+                      ms.emotion, ms.formality
                FROM messages m
                LEFT JOIN message_scores ms ON ms.message_id = m.id AND ms.model = %s AND ms.model_version = %s
                WHERE m.chat_id = %s AND coalesce(m.media_type, '') <> 'service'
@@ -375,7 +376,7 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
             scopes.append(("person", counterpart))
 
         # Per-message day metrics.
-        for mid, sent_at, is_me, sender, body, sentiment, slabel, emotion in rows:
+        for mid, sent_at, is_me, sender, body, sentiment, slabel, emotion, formality in rows:
             if sender in excluded_people:
                 continue
             d = sent_at.astimezone(tz).date()
@@ -410,6 +411,12 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
                     for per, start in zip(EMOTION_PERIODS, (quarter_start(d), EPOCH)):
                         sums[(scope, pid, per, start, f"emotion_scored.{direction}")] += 1
                         sums[(scope, pid, per, start, f"emotion_{emotion}_count.{direction}")] += 1
+            # Formality from the classifier model (#18), set on English messages only: quarter and all time.
+            if formality is not None:
+                for scope, pid in these:
+                    for per, start in zip(EMOTION_PERIODS, (quarter_start(d), EPOCH)):
+                        sums[(scope, pid, per, start, f"formality_model_scored.{direction}")] += 1
+                        sums[(scope, pid, per, start, f"formality_model_points.{direction}")] += formality
             # Politeness in English messages and values words (#94): month, quarter and all time.
             english = bool(body) and language(body) == "english"
             found = wording.strategies(body) if english else set()
@@ -444,12 +451,18 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
                 mb["emoji"] += f["emoji"]
                 mb["formal"] += f["formal"]
                 mb["informal"] += f["informal"]
+                if formality is not None:
+                    mb["fm_n"] += 1
+                    mb["fm_sum"] += formality
             if is_me:
                 my_total["msgs"] += 1
                 my_total["words"] += f["words"]
                 my_total["emoji"] += f["emoji"]
                 my_total["formal"] += f["formal"]
                 my_total["informal"] += f["informal"]
+                if formality is not None:
+                    my_total["fm_n"] += 1
+                    my_total["fm_sum"] += formality
 
         # Sessions: initiation, length, latency, unanswered turns, style matching.
         si = 0
@@ -579,6 +592,9 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
             fi = g(f"formal.{dirn}") + g(f"informal.{dirn}")
             if fi:
                 emit(*k, f"formality.{dirn}", g(f"formal.{dirn}") / fi)
+            if g(f"formality_model_scored.{dirn}"):  # the model's mean on English messages (#18)
+                emit(*k, f"formality_model.{dirn}",
+                     g(f"formality_model_points.{dirn}") / g(f"formality_model_scored.{dirn}"))
             if g(f"scored.{dirn}"):
                 emit(*k, f"sentiment_negative_share.{dirn}", g(f"negative.{dirn}") / g(f"scored.{dirn}"))
             if g(f"turns.{dirn}"):
@@ -607,6 +623,7 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
         avg_emoji = 100.0 * my_total["emoji"] / max(my_total["words"], 1)
         fi = my_total["formal"] + my_total["informal"]
         avg_formal = my_total["formal"] / fi if fi else None
+        avg_fm = my_total["fm_sum"] / my_total["fm_n"] if my_total["fm_n"] else None
         all_lsm = [v for mb in my_by_person.values() for v in mb["lsm"]]
         avg_lsm = statistics.fmean(all_lsm) if all_lsm else None
         base = date(1970, 1, 1)
@@ -623,6 +640,9 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
             if pfi and avg_formal is not None:
                 emit("self_by_person", pid, "all", base, "formality", mb["formal"] / pfi)
                 emit("self_by_person", pid, "all", base, "formality_diff", mb["formal"] / pfi - avg_formal)
+            if mb["fm_n"] and avg_fm is not None:
+                emit("self_by_person", pid, "all", base, "formality_model", mb["fm_sum"] / mb["fm_n"])
+                emit("self_by_person", pid, "all", base, "formality_model_diff", mb["fm_sum"] / mb["fm_n"] - avg_fm)
             if mb["lsm"] and avg_lsm is not None:
                 emit("self_by_person", pid, "all", base, "style_matching", statistics.fmean(mb["lsm"]))
                 emit("self_by_person", pid, "all", base, "style_matching_diff", statistics.fmean(mb["lsm"]) - avg_lsm)
