@@ -74,9 +74,13 @@ Session summaries, topics, open loops and interests are utilities, not psycholog
 | Hours to friendship | Hall 2019: about 40 to 60 hours for a casual friend, 80 to 100 to become a friend, over 200 for a close friend; relaxed time counts, work time much less | Moderate (two studies, self-reported hours) | Needs calls and in-person time, so phase 2 |
 | Closeness (ground truth, built in archived issue 54) | Inclusion of Other in the Self scale (Aron et al. 1992), asked on a person's page and again every 3 months (`ratings.py`). Gächter et al. 2015: correlates 0.41 to 0.82 with longer closeness measures and about 0.85 with a composite | Strong for a one-item measure | This *is* the instrument |
 
-## Language dimensions (LIWC-style, planned)
+## Language dimensions (LIWC-style, built in #19)
 
-Tausczik and Pennebaker 2010 review what word categories reveal: pronoun use tracks attention and status, emotion words track tone. These are probabilistic clues that miss sarcasm and context. The LIWC dictionaries are licensed, not open. Empath (Fast et al. 2016) is open source and its categories correlate at 0.906 with similar LIWC categories. Neither has been tested on Singlish.
+Tausczik and Pennebaker 2010 review what word categories reveal: pronoun use tracks attention and status, emotion words track tone. These are probabilistic clues that miss sarcasm and context. The LIWC dictionaries are licensed, not open. Empath (Fast et al. 2016) is open source (MIT) and its categories correlate at 0.906 on average with similar LIWC categories. Neither has been tested on Singlish.
+
+| Metric | How tealeaves computes it | Research basis | Evidence | What it can and can't tell |
+|---|---|---|---|---|
+| Word categories (Empath) | 16 of Empath's categories (positive and negative emotion, affection, swearing, family, friends, home, work, school, money, achievement, leisure, food and eating, sleep, health, religion), counted in English messages: each token that is in a category's list adds one to it, once per category. Hits per 1,000 English words for each side, over all time on the person page; kept per quarter too (`empath_words`, `empath_<category>_count`). The word lists are copied from the empath-client package (`app/tealeaves/analysis/data`, MIT) | Fast et al. 2016: categories grown from seed words with an embedding of fiction, pruned by crowd workers; 0.906 average correlation with matching LIWC categories | Moderate for English prose; untested on chats and Singlish; a word counts whatever its sense | Can tell: which topics and tones come up more with one person than another, and shifts across quarters. Can't tell: what a single message means, or anything about Chinese messages |
 
 ## Sources
 

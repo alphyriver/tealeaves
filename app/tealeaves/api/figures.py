@@ -612,14 +612,17 @@ def closeness_agreement(conn, scores: dict[int, float]) -> tuple[float | None, i
 
 
 def wording(conn, pid: int) -> dict | None:
-    """Politeness in English messages and values words (#94) for the person page, over all time: each side's
+    """Politeness in English messages, values words (#94) and Empath's word categories (#19) for the person page,
+    over all time: each side's
     politeness score and how many English messages it covers, the strategies either side used most (share of
     English messages holding each, up to 6), and each side's values per 1,000 words, the most used by the two of you first.
     None when neither has been computed for pid."""
+    from ..analysis import empath
     from ..analysis.wording import STRATEGIES, STRATEGY_NAMES, VALUE_NAMES, VALUES
     rows = dict(((m, v) for m, v in conn.execute(
         """SELECT metric, value FROM metric_rollups WHERE scope = 'person' AND person_id = %s AND period = 'all'
-             AND (metric LIKE 'politeness%%' OR metric LIKE 'values%%')""", (pid,)).fetchall()))
+             AND (metric LIKE 'politeness%%' OR metric LIKE 'values%%' OR metric LIKE 'empath%%')""",
+        (pid,)).fetchall()))
     if not rows:
         return None
     side = {}
@@ -639,9 +642,20 @@ def wording(conn, pid: int) -> dict | None:
                "you": rows.get(f"values_{v}.sent")} for v in VALUES
               if rows.get(f"values_{v}.received") is not None or rows.get(f"values_{v}.sent") is not None]
     values.sort(key=lambda r: (-((r["them"] or 0) + (r["you"] or 0)), r["key"]))  # most used by either first
+    # Empath's word categories (#19): hits per 1,000 English words, the categories the two of you use most first.
+    words = {d: rows.get(f"empath_words.{d}") or 0 for d in ("received", "sent")}
+
+    def per_k(cat, d):
+        return 1000 * rows.get(f"empath_{cat}_count.{d}", 0) / words[d] if words[d] else None
+
+    categories = [{"key": k, "name": empath.NAMES[k], "them": per_k(k, "received"), "you": per_k(k, "sent")}
+                  for k in empath.CATEGORIES
+                  if rows.get(f"empath_{k}_count.received") or rows.get(f"empath_{k}_count.sent")]
+    categories.sort(key=lambda r: (-((r["them"] or 0) + (r["you"] or 0)), empath.CATEGORIES.index(r["key"])))
     from .. import config as cfg
     return {"them": side["received"], "you": side["sent"], "strategies": used[:6], "more": max(0, len(used) - 6),
-            "value_rows": values, "values_error": cfg.get_state(conn, "values_dictionary_error")}
+            "value_rows": values, "values_error": cfg.get_state(conn, "values_dictionary_error"),
+            "categories": categories, "category_words": {"them": int(words["received"]), "you": int(words["sent"])}}
 
 
 EMOTION_NAMES = {"anger": "Anger", "contempt": "Contempt", "disgust": "Disgust", "fear": "Fear",
