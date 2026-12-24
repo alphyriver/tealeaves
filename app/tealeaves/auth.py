@@ -287,8 +287,6 @@ def save_oidc(conn, *, enabled: bool, issuer: str, client_id: str, allow_kind: s
         raise AuthError("Choose a group or one user.")
     if enabled and not (issuer and client_id.strip() and allow_value.strip()):
         raise AuthError("Fill in the issuer URL, the client ID and who may sign in before turning Authentik on.")
-    if enabled and not (secret or client_secret(conn)):
-        raise AuthError("Add the client secret before turning Authentik on.")
     _config_row(conn)
     conn.execute("""UPDATE auth_config SET oidc_enabled = %s, issuer = %s, client_id = %s, allow_kind = %s,
                     allow_value = %s, updated_at = now() WHERE id = 1""",

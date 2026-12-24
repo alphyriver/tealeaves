@@ -36,7 +36,7 @@ class OidcError(Exception):
 
     def __init__(self, kind: str, detail: str = "", username: str | None = None):
         super().__init__(detail or kind)
-        self.kind = kind            # unreachable, expired, refused, invalid, not_allowed, off
+        self.kind = kind            # unreachable, expired, refused, invalid, needs_key, not_allowed, off
         self.username = username
 
 
@@ -140,6 +140,8 @@ def _signing_key(token: str, doc: dict, secret: str):
     if alg not in ALGORITHMS:
         raise OidcError("invalid", "the ID token is signed with an algorithm tealeaves doesn't accept")
     if alg == "HS256":
+        if not secret:
+            raise OidcError("needs_key", "an HS256 ID token can't be checked without a client secret")
         return secret, alg
     kid = header.get("kid")
     for refresh in (False, True):  # the provider may have rotated its keys since they were cached
@@ -171,7 +173,9 @@ def finish(conn, params: dict, cookie: str | None) -> tuple[dict, dict]:
             "code_verifier": p["verifier"], "client_id": c["client_id"]}
     methods = doc.get("token_endpoint_auth_methods_supported") or ["client_secret_basic"]
     basic = None
-    if "client_secret_basic" in methods:
+    if not secret:
+        pass  # a public client (#189): client_id and the PKCE verifier are the whole proof
+    elif "client_secret_basic" in methods:
         basic = (c["client_id"], secret)
     else:
         form["client_secret"] = secret

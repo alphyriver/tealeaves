@@ -29,7 +29,8 @@ https://auth.example.net/application/o/tealeaves/. tealeaves reads the rest of t
 <div class="how"><input type="text" name="client_id" value="{{ o.client_id }}" aria-label="Client ID" spellcheck="false"></div></div>
 <div class="set"><div class="what"><h3>Client secret</h3>
 {% if o.secret_from_file %}<p>Read from the server's <code>oidc_client_secret</code> secret, which wins over one entered here.</p>
-{% else %}<p>From the same provider. Stored encrypted on this server and never shown again.</p>{% endif %}</div>
+{% else %}<p>From the same provider, if it has one. Stored encrypted on this server and never shown again. Leave it
+empty for a public client, which signs in with PKCE alone.</p>{% endif %}</div>
 <div class="how">{% if o.has_secret %}<p>Ends in <code>…{{ o.secret_hint }}</code></p>{% endif %}
 {% if not o.secret_from_file %}<input type="password" name="client_secret" autocomplete="off" aria-label="{{ 'Replace the client secret' if o.has_secret else 'Client secret' }}" placeholder="{{ 'Replace the secret' if o.has_secret else '' }}">{% endif %}</div></div>
 <div class="set"><div class="what"><h3>Who may sign in</h3><p>Only members of this group, or only this user. Anyone else is
@@ -44,7 +45,7 @@ turned away at the sign-in page; those allowed still wait until an admin lets th
 </form>
 <div class="set" id="test"><div class="what"><h3>Test sign-in</h3><p>Signs in to {{ s.provider }} afresh and checks that it returns
 an account that may sign in, before anyone relies on it. Nobody is signed in to tealeaves by a test.</p></div>
-<div class="how"><form method="post" action="/settings/signin/test"><button{{ ' disabled' if not (o.issuer and o.client_id and o.has_secret) }}>Test sign-in</button></form>
+<div class="how"><form method="post" action="/settings/signin/test"><button{{ ' disabled' if not (o.issuer and o.client_id) }}>Test sign-in</button></form>
 {% if s.test %}{% if s.test.ok %}<p class="ok">Passed at {{ s.test.when }}. {{ s.provider }} returned {{ s.test.username }}, who may sign in.</p>
 {% else %}<p class="bad">Failed at {{ s.test.when }}: {{ s.test.words }}{% if s.test.username %} ({{ s.test.username }}){% endif %}.</p>{% endif %}{% endif %}</div></div>
 

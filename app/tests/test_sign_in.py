@@ -186,7 +186,7 @@ class Provider:
         claims = {"iss": ISSUER + "/", "aud": "tealeaves", "sub": self.sub, "iat": now, "exp": now + 300,
                   "nonce": self.nonce, "preferred_username": self.username, "groups": self.groups, **self.claims}
         if self.alg == "HS256":
-            return jwt.encode(claims, self.secret, algorithm="HS256")
+            return jwt.encode(claims, self.secret or "a-secret-only-the-provider-has", algorithm="HS256")
         return jwt.encode(claims, self.key, algorithm=self.alg, headers={"kid": "k1"})
 
     def handle(self, request: httpx.Request) -> httpx.Response:
@@ -204,8 +204,13 @@ class Provider:
         if path.endswith("/token/"):
             self.token_calls += 1
             form = parse_qs(request.content.decode())
-            basic = base64.b64decode(request.headers["authorization"].split()[1]).decode()
-            if basic != f"tealeaves:{self.secret}" or form["code"][0] != "the-code":
+            if self.secret:
+                basic = base64.b64decode(request.headers["authorization"].split()[1]).decode()
+                ok = basic == f"tealeaves:{self.secret}"
+            else:   # a public client: no secret anywhere, the client ID in the form
+                ok = "authorization" not in request.headers and "client_secret" not in form \
+                    and form["client_id"] == ["tealeaves"]
+            if not ok or form["code"][0] != "the-code":
                 return httpx.Response(400, json={"error": "invalid_grant"})
             verifier = form["code_verifier"][0].encode()
             if base64.urlsafe_b64encode(hashlib.sha256(verifier).digest()).rstrip(b"=").decode() != self.challenge:
@@ -270,6 +275,28 @@ def test_hs256_tokens_signed_with_the_client_secret(app, provider):
     set_up_oidc(admin(app))
     _, r = oidc_sign_in(app, provider)
     assert r.headers["location"] == "/waiting"
+
+
+def test_public_client_signs_in_without_a_secret(app, conn, provider):
+    """#189: a provider set up as a public client has no secret; PKCE is the proof."""
+    provider.secret = ""
+    a = admin(app)
+    set_up_oidc(a, client_secret="")
+    page = a.get("/settings/signin").text
+    assert "public client" in page and "Ends in" not in page
+    assert '<button disabled>Test sign-in' not in page
+    _, r = oidc_sign_in(app, provider)
+    assert r.headers["location"] == "/waiting" and provider.token_calls == 1
+
+
+def test_hs256_without_a_secret_is_refused(app, conn, provider):
+    provider.secret, provider.alg = "", "HS256"
+    set_up_oidc(admin(app), client_secret="")
+    c, r = oidc_sign_in(app, provider)
+    assert r.headers["location"] == "/sign-in?error=needs_key"
+    assert "choose a signing key" in c.get(r.headers["location"]).text
+    conn.rollback()
+    assert conn.execute("SELECT count(*) FROM accounts WHERE provider = 'oidc'").fetchone()[0] == 0
 
 
 @pytest.mark.parametrize("change,kind", [
@@ -345,7 +372,7 @@ def test_oidc_settings_checks(app, conn, secrets):
             or words in r.headers["location"]
     r = a.post("/settings/signin/oidc", data={"enabled": "1", "issuer": ISSUER, "client_id": "tealeaves",
                                                "allow_kind": "group", "allow_value": "x"})
-    assert "client%20secret" in r.headers["location"] or "client+secret" in r.headers["location"]
+    assert "error=" not in r.headers["location"]                          # no secret is a public client (#189)
     set_up_oidc(a, client_secret="abcdefghijklmnop-k7Qz")
     page = a.get("/settings/signin").text
     assert "…k7Qz" in page and "abcdefghijklmnop" not in page
