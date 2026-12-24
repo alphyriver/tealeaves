@@ -22,7 +22,7 @@ from collections import defaultdict
 from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from . import classifier, wording
+from . import classifier, empath, wording
 from .text import Tokenizer, language
 
 log = logging.getLogger(__name__)
@@ -62,7 +62,8 @@ FORMAL = {"please", "kindly", "regards", "thank", "would", "could", "appreciate"
 # 2: Chinese multi-character function words (我们, 但是, 没有...) are matched as one word.
 # 3: share of your messaging per person and in your top 5, 15 and 50 (#91). 4: tie strength per person (#92).
 # 5: style matching turn by turn (#93). 6: politeness and values (#94). 7: emotions per quarter and all time (#19).
-STATS_VERSION = "7"
+# 8: Empath word categories in English messages, per quarter and all time (#19).
+STATS_VERSION = "8"
 
 TOKENIZER = Tokenizer([w for vocab in FUNCTION_WORDS.values() for w in vocab] + sorted(INFORMAL | FORMAL | PARTICLES))
 
@@ -413,7 +414,16 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
             english = bool(body) and language(body) == "english"
             found = wording.strategies(body) if english else set()
             # the dictionary is English, so values are counted per 1,000 words of English messages, as politeness is
-            hits = values.count(TOKENIZER.tokens(body.lower())) if values is not None and english else None
+            tokens = TOKENIZER.tokens(body.lower()) if english else []
+            hits = values.count(tokens) if values is not None and english else None
+            # Word categories from Empath (#19), in English messages: quarter and all time, per 1,000 words.
+            if english:
+                found_cats = empath.count(tokens)
+                for scope, pid in these:
+                    for per, start in zip(EMOTION_PERIODS, (quarter_start(d), EPOCH)):
+                        sums[(scope, pid, per, start, f"empath_words.{direction}")] += f["words"]
+                        for cat, n in found_cats.items():
+                            sums[(scope, pid, per, start, f"empath_{cat}_count.{direction}")] += n
             for scope, pid in these:
                 for per, start in zip(WORDING_PERIODS, (month_start(d), quarter_start(d), EPOCH)):
                     k = (scope, pid, per, start)

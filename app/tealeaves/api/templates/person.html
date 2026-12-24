@@ -217,7 +217,7 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 
 {% if p.wording and not p.excluded %}{% set w = p.wording %}
 <section class="wide" id="wording">
-<h2>Politeness and values in the words</h2>
+<h2>Politeness, values and topics in the words</h2>
 <p class="key">Counted from the words themselves with published word lists, not read by a model, over all your one-to-one messages.</p>
 <div class="pair">
 <div>
@@ -246,6 +246,17 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 {% else %}<p class="key">Values words aren't counted yet. They need the Personal Values Dictionary file, named under analysis.values_dictionary in the config.</p>{% endif %}
 </div>
 </div>
+{% if w.categories %}
+<h3>What the words are about</h3>
+{% macro category_rows(rows) %}{% for c in rows %}<tr><th scope="row">{{ c.name }}</th><td>{{ '%.1f'|format(c.them) if c.them is not none else '' }}</td><td>{{ '%.1f'|format(c.you) if c.you is not none else '' }}</td></tr>{% endfor %}{% endmacro %}
+<table class="wording">
+<thead><tr><th scope="col">Per 1,000 words</th><th scope="col">{{ p.name }}</th><th scope="col">You</th></tr></thead>
+<tbody>{{ category_rows(w.categories[:6]) }}</tbody>
+</table>
+{% if w.categories|length > 6 %}<details class="folded"><summary>Show the other {{ w.categories|length - 6 }} categor{{ 'ies' if w.categories|length - 6 != 1 else 'y' }}</summary>
+<table class="wording"><tbody>{{ category_rows(w.categories[6:]) }}</tbody></table></details>{% endif %}
+<p class="key">Words from Empath's open word lists (Fast et al. 2016), counted for {{ w.category_total }} of its categories in English messages only, listing those that came up: {{ '{:,}'.format(w.category_words.them) }} words from {{ p.name }} and {{ '{:,}'.format(w.category_words.you) }} from you. Its categories agreed closely with the matching ones in LIWC, the licensed standard (0.906 on average), but neither has been tested on chats or Singlish, and a word counts whatever its sense.</p>
+{% endif %}
 <p class="muted">These figures describe; they haven't been checked against your labels yet.</p>
 </section>
 {% endif %}

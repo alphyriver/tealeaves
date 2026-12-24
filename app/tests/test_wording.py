@@ -155,7 +155,7 @@ def test_the_figure_and_the_person_page(conn):
     assert figures.wording(conn, 10**9) is None
     conn.commit()
     html = _client().get(f"/people/{dee}").text
-    assert "Politeness and values in the words" in html
+    assert "Politeness, values and topics in the words" in html
     assert "Dee: <b>" in html and "You: <b>" in html
     assert "<th scope=\"row\">Thanks</th>" in html and "Show the other 4 values" in html
     assert "haven&#39;t been checked against your labels yet" in html or "haven't been checked" in html
@@ -167,7 +167,7 @@ def test_the_page_says_how_to_count_values(conn):
     ids = _rebuild(conn, [_chat(905, "Eve", ["我们明天去吃饭"], ["好的"])], dictionary=None)
     conn.commit()
     html = _client().get(f"/people/{ids['Eve']}").text
-    assert "Politeness and values" not in html  # nothing English and no values list: no section
+    assert "Politeness, values and topics" not in html  # nothing English and no values list: no section
 
 
 @needs_db
