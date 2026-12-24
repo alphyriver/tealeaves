@@ -334,8 +334,9 @@ expect in the analysis log before you run one, and paste the finding there after
 ## Sending work to an outside model (off by default)
 
 Every job runs locally until you change its route on the Settings page. To use an outside model for a job:
-point the `claude-reader` alias in `litellm/config.yaml` at any model LiteLLM supports, put that provider's API
-key in the secret the alias reads (`secrets/anthropic_api_key` in the shipped file), `docker compose restart
+point the `outside-reader` alias in `litellm/config.yaml` at any model LiteLLM supports, put that provider's API
+key in `secrets/outside_model_api_key` (the shipped file reads it as `OUTSIDE_MODEL_API_KEY`; an older
+`secrets/anthropic_api_key` is still read), `docker compose restart
 litellm`, then set the route. With the default "per job type" preview, the first payload of each job type waits on the
 Approvals page; approving the type lets the rest of that type through until you revoke it. Every
 payload that leaves is listed on the Outbound page. Results come back with the pseudonyms swapped

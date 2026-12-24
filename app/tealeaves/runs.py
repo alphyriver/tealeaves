@@ -261,7 +261,7 @@ def model_label(route: str, model: str, run_models: dict | None) -> str:
     behind = next((r.get("model") for r in ((run_models or {}).get("litellm") or [])
                    if isinstance(r, dict) and r.get("alias") == alias), None)
     label = f"{alias} ({short_model(behind)})" if behind and short_model(behind) != alias else alias
-    if route == "claude":
+    if route == "outside":
         label = f"Outside model: {label}"
     return label + (", reading stand-ins" if stand_ins else "")
 

@@ -1,9 +1,9 @@
-"""The work queue (#41): Claude does ratings and picks through the tealeaves MCP server, so the model switch and the
-short-conversation threshold need no hand work. There is no Anthropic API key: Claude is the MCP client, on the
+"""The work queue (#41): The reviewing model does ratings and picks through the tealeaves MCP server, so the model switch and the
+short-conversation threshold need no hand work. No outside model API key is needed: the reviewing model is the MCP client, on the
 owner's own account, and reaches tealeaves only through the MCP server's work tools (work_list, work_next and
-work_submit in mcp_server/server.py). The app never calls out: someone starts a Claude session and asks it.
+work_submit in mcp_server/server.py). The app never calls out: someone starts an MCP client session and asks it.
 
-The queue is Claude's batches on the Checks page (#50): each item belongs to a batch, which is the run it was made
+The queue is the reviewing model's batches on the Checks page (#50): each item belongs to a batch, which is the run it was made
 in, and is of one kind of work (KINDS), with its prompt, its prompt version and the JSON schema its answer must
 follow. Each kind has a switch on the Settings page (analysis.routes.<kind>, off until switched on). Five kinds so
 far:
@@ -25,7 +25,7 @@ What is served, and how:
 - The first task of each kind waits for your approval on the Privacy page (outbound.hold_for_mcp), and the tool's
   whole answer passes through the MCP server's _respond: pseudonymised again and written to the outbound log.
 - Answers come back as numbers, yes or no, or a pick, checked against the kind's schema and stored in check_items like
-  yours, with labelled_by 'claude', the model as the client reported it, the prompt version and the MCP token.
+  yours, with labelled_by 'reviewer', the model as the client reported it, the prompt version and the MCP token.
 
 A new kind adds an entry to KINDS, its prompt and how its answer is stored.
 """
@@ -111,8 +111,8 @@ assert {k.job: k.batch_kind for k in KINDS.values()} == cfg.CHECK_JOB_TYPES
 JOB_FOR_KIND = {k.batch_kind: k.job for k in KINDS.values()}
 KIND_WORDS = {k.job: k.words for k in KINDS.values()}
 SCHEMAS = {k.job: k.schema for k in KINDS.values()}
-CLAUDE_TAG = " (the reviewing model's labels)"
-# What the Checks page offers to paste into Claude: the app never starts a Claude session itself.
+REVIEWER_TAG = " (the reviewing model's labels)"
+# What the Checks page offers to paste into the reviewing model: the app never starts an MCP client session itself.
 PASTE_PROMPT = ("Use the tealeaves MCP server's work tools to do the ratings and picks waiting in tealeaves: call "
                 "work_list, then work_next for tasks and work_submit for each answer, following each task's "
                 "instructions and answer_schema exactly, until work_next has nothing left. Give the model you are "
@@ -143,8 +143,8 @@ def on(c: cfg.Config) -> bool:
 
 
 def start(conn, c: cfg.Config) -> dict:
-    """Make Claude's batches where its labelling is on: take your batches of labels and model comparisons that nobody
-    has answered yet (#190), and make one for each kind of labels Claude has no batch of. Safe to run again. Returns what it did, by kind of labelling."""
+    """Make the reviewing model's batches where its labelling is on: take your batches of labels and model comparisons that nobody
+    has answered yet (#190), and make one for each kind of labels the reviewing model has no batch of. Safe to run again. Returns what it did, by kind of labelling."""
     out: dict[str, str] = {}
     for job, kind in cfg.CHECK_JOB_TYPES.items():
         if cfg.check_route(c, job) != "mcp":
@@ -153,10 +153,10 @@ def start(conn, c: cfg.Config) -> dict:
         note = "nothing to do"
         if kind == "pairs":
             claimed = conn.execute(
-                """UPDATE check_batches b SET labeller = 'claude', title = b.title || %s
+                """UPDATE check_batches b SET labeller = 'reviewer', title = b.title || %s
                    WHERE b.kind = 'pairs' AND b.purpose = 'model' AND b.labeller = 'you' AND b.finished_at IS NULL
                      AND NOT EXISTS (SELECT 1 FROM check_items i WHERE i.batch_id = b.id AND i.answered_at IS NOT NULL)
-                   RETURNING b.id""", (CLAUDE_TAG,)).fetchall()
+                   RETURNING b.id""", (REVIEWER_TAG,)).fetchall()
             if claimed:
                 note = f"{len(claimed)} model comparison(s) taken"
         elif kind == "traits":
@@ -168,11 +168,11 @@ def start(conn, c: cfg.Config) -> dict:
         elif claimed := _take_unanswered(conn, kind):
             note = f"{len(claimed)} batch(es) taken"
         elif not conn.execute("""SELECT 1 FROM check_batches WHERE kind = %s AND purpose = 'labels'
-                                   AND labeller = 'claude' LIMIT 1""", (kind,)).fetchone():  # yours don't count (#39)
+                                   AND labeller = 'reviewer' LIMIT 1""", (kind,)).fetchone():  # yours don't count (#39)
             make = {"session_labels": checks.create_session_batch, "short_sessions": checks.create_short_batch,
                     "politeness": checks.create_politeness_batch}[kind]
             try:
-                note = f"batch {make(conn, labeller='claude')} made"
+                note = f"batch {make(conn, labeller='reviewer')} made"
             except checks.CheckError as e:
                 note = f"not yet: {e}"
         out[job] = note
@@ -180,8 +180,8 @@ def start(conn, c: cfg.Config) -> dict:
 
 
 def _take_unanswered(conn, kind: str) -> list[int]:
-    """Your unfinished batches of a kind of labels that you haven't answered any of (#190): Claude labels them, under
-    Claude's title. A batch with any of your answers stays yours."""
+    """Your unfinished batches of a kind of labels that you haven't answered any of (#190): The reviewing model labels them, under
+    the reviewing model's title. A batch with any of your answers stays yours."""
     rows = conn.execute(
         """SELECT b.id, (SELECT count(*) FROM check_items i WHERE i.batch_id = b.id) FROM check_batches b
            WHERE b.kind = %s AND b.purpose = 'labels' AND b.labeller = 'you' AND b.finished_at IS NULL
@@ -189,18 +189,18 @@ def _take_unanswered(conn, kind: str) -> list[int]:
            ORDER BY b.id""", (kind,)).fetchall()
     what = {"session_labels": "conversations", "short_sessions": "short conversations"}.get(kind, "conversations")
     for bid, n in rows:
-        conn.execute("UPDATE check_batches SET labeller = 'claude', title = %s WHERE id = %s",
-                     (checks._labels_title("claude", f"{n} {what}"), bid))
+        conn.execute("UPDATE check_batches SET labeller = 'reviewer', title = %s WHERE id = %s",
+                     (checks._labels_title("reviewer", f"{n} {what}"), bid))
     return [r[0] for r in rows]
 
 
 def unfinished(conn) -> list[dict]:
-    """Claude batches still being labelled, for a command that should wait for them (model-bakeoff)."""
-    return [b for b in checks.batches(conn) if b["claude"] and not b["finished"]]
+    """reviewing model batches still being labelled, for a command that should wait for them (model-bakeoff)."""
+    return [b for b in checks.batches(conn) if b["reviewer"] and not b["finished"]]
 
 
 def open_batches(conn, c: cfg.Config, kind: Kind | None = None) -> list[dict]:
-    """Claude's unfinished batches whose kind of work is switched on (only of `kind` if given), oldest first, with
+    """The reviewing model's unfinished batches whose kind of work is switched on (only of `kind` if given), oldest first, with
     what each kind is called."""
     out = []
     for b in sorted(unfinished(conn), key=lambda b: b["id"]):
@@ -258,10 +258,10 @@ def name_left(text: str, names: list[str]) -> bool:
 
 def _transcript(ctx, job: str, fixed: str, sid: int) -> str:
     """The conversation, start and end kept when it is long, packed so the task (with `fixed`: the instructions and
-    any summaries) fits a Claude window."""
+    any summaries) fits an outside model's window."""
     rows = session_messages(ctx.conn, sid, TRANSCRIPT_MESSAGES)
     started = rows[0][1] if rows else None
-    bud = tb.Budget(None, "claude", job, fixed)
+    bud = tb.Budget(None, "outside", job, fixed)
     _kept, text = tb.keep_ends(rows, lambda rs: llm_jobs.transcript(ctx, rs, started), bud)
     return tb.shorten(text, bud)
 
@@ -276,7 +276,7 @@ def _summaries(ctx, job: str, fixed: str, finding_id: int) -> str:
            JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
            WHERE s.id = ANY(%s) ORDER BY s.started_at, s.id""", (sids,)).fetchall()
     lines = [f"S{i}: {' '.join(str((p or {}).get('summary', '')).split())}" for i, (p,) in enumerate(rows, 1)]
-    return tb.shorten("\n".join(lines), tb.Budget(None, "claude", job, fixed))
+    return tb.shorten("\n".join(lines), tb.Budget(None, "outside", job, fixed))
 
 
 def _raw_task(ctx, job: str, item: tuple, look: int | None) -> dict:
@@ -312,7 +312,7 @@ def _open_items(conn, bid: int, job: str) -> list[tuple[tuple, int | None]]:
 
 
 def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | None = None) -> dict:
-    """Up to `limit` tasks from Claude's open batches (or one batch, or one kind), each pseudonymised and checked for
+    """Up to `limit` tasks from the reviewing model's open batches (or one batch, or one kind), each pseudonymised and checked for
     names. Stops at a task whose kind waits for your approval. ctx is an llm_jobs.Ctx; its anonymiser does the
     stand-ins."""
     limit = max(1, min(int(limit), MAX_TASKS))
@@ -340,7 +340,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
                 return {"tasks": tasks, "notes": notes + ([_caps_note(caps)] if caps else [])}
             if item[0] in gone:
                 continue
-            # conversation text: swept by the local model where anonymiser.llm_sweep is on, as anything sent to Claude
+            # conversation text: swept by the local model where anonymiser.llm_sweep is on, as anything sent to the reviewing model
             raw = _raw_task(ctx, job, item, look)
             clean = ctx.anon.pseudonymise(raw, purpose="mcp:work_next",
                                           sweep=bool(ctx.c.get("anonymiser.llm_sweep")), keep=FIXED_FIELDS,
@@ -406,7 +406,7 @@ def _leave_out(conn, bid: int, iid: int, why: str) -> None:
 # ---------------------------------------------------------------- saving an answer
 
 def submit(conn, c: cfg.Config, task: str, answer: dict, model: str, token_id: int | None) -> dict:
-    """Save Claude's answer to one task. Returns what was saved and how many tasks its batch has left."""
+    """Save the reviewing model's answer to one task. Returns what was saved and how many tasks its batch has left."""
     m = TASK_RE.fullmatch(str(task or "").strip())
     if not m:
         raise TaskError("unknown task: use the task value from work_next")
@@ -414,7 +414,7 @@ def submit(conn, c: cfg.Config, task: str, answer: dict, model: str, token_id: i
     row = conn.execute(
         """SELECT b.id, b.kind, b.labeller, i.answered_at, i.a_first, i.answer FROM check_items i
            JOIN check_batches b ON b.id = i.batch_id WHERE i.id = %s""", (iid,)).fetchone()
-    if row is None or row[2] != "claude":
+    if row is None or row[2] != "reviewer":
         raise TaskError("unknown task: use the task value from work_next")
     bid, kind, _labeller, answered, a_first, stored = row
     job = JOB_FOR_KIND[kind]
@@ -445,7 +445,7 @@ def submit(conn, c: cfg.Config, task: str, answer: dict, model: str, token_id: i
         value = {"pick": looks["1"] if looks["1"] == looks["2"] else "same", "orders": [looks["1"], looks["2"]]}
     else:
         value = work.value(answer)
-    checks.record_claude(conn, bid, iid, value, model, version, token_id)
+    checks.record_reviewer(conn, bid, iid, value, model, version, token_id)
     return {"saved": task, "left": _left(conn, bid)}
 
 
@@ -459,21 +459,21 @@ def _left(conn, bid: int) -> int:
 # ---------------------------------------------------------------- for the page and work_list
 
 def listing(conn, c: cfg.Config, kind: Kind | None = None) -> list[dict]:
-    """Claude's open batches as work_list shows them: no subject lines, no names."""
+    """The reviewing model's open batches as work_list shows them: no subject lines, no names."""
     return [{"batch": b["id"], "kind": KINDS[b["job"]].words, "title": b["title"], "labelled": b["done"],
              "to_label": b["total"] - b["done"]} for b in open_batches(conn, c, kind)]
 
 
 def waiting(conn, c: cfg.Config) -> int:
-    """Tasks Claude has still to answer in its open batches whose kind is switched on, for the Checks page: a pair
+    """Tasks the reviewing model has still to answer in its open batches whose kind is switched on, for the Checks page: a pair
     not yet judged counts twice, once for each look."""
     return sum(len(_open_items(conn, b["id"], b["job"])) for b in open_batches(conn, c))
 
 
 def state(conn, c: cfg.Config, batch: dict) -> str | None:
-    """Where an unfinished Claude batch stands: off, held (a task waits for your approval) or waiting (for Claude
+    """Where an unfinished reviewing model batch stands: off, held (a task waits for your approval) or waiting (for the reviewing model
     to ask for tasks). None for any other batch."""
-    if not batch.get("claude") or batch["finished"]:
+    if not batch.get("reviewer") or batch["finished"]:
         return None
     job = JOB_FOR_KIND[batch["kind"]]
     if cfg.check_route(c, job) != "mcp":

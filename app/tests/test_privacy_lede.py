@@ -27,9 +27,9 @@ def _lede(conn):
 
 
 @needs_db
-def test_with_sending_off_nothing_goes_to_claude(conn, key):
+def test_with_sending_off_nothing_goes_to_outside(conn, key):
     from tealeaves import config as cfg
-    cfg.set_ui_setting(conn, "analysis.claude.enabled", False)
+    cfg.set_ui_setting(conn, "analysis.outside.enabled", False)
     conn.commit()
     lede = _lede(conn)
     assert "your own model, which sees real names." in lede
@@ -40,8 +40,8 @@ def test_with_sending_off_nothing_goes_to_claude(conn, key):
 @needs_db
 def test_with_sending_on_requests_wait_for_approval(conn, key):
     from tealeaves import config as cfg
-    cfg.set_ui_setting(conn, "analysis.claude.enabled", True)
-    cfg.set_ui_setting(conn, "analysis.claude.require_preview", "always")
+    cfg.set_ui_setting(conn, "analysis.outside.enabled", True)
+    cfg.set_ui_setting(conn, "analysis.outside.require_preview", "always")
     conn.commit()
     assert "Nothing goes to the outside model until you approve it." in _lede(conn)
 
@@ -49,8 +49,8 @@ def test_with_sending_on_requests_wait_for_approval(conn, key):
 @needs_db
 def test_send_without_asking_and_stand_ins_are_said_plainly(conn, key):
     from tealeaves import config as cfg
-    cfg.set_ui_setting(conn, "analysis.claude.enabled", True)
-    cfg.set_ui_setting(conn, "analysis.claude.require_preview", "never")
+    cfg.set_ui_setting(conn, "analysis.outside.enabled", True)
+    cfg.set_ui_setting(conn, "analysis.outside.require_preview", "never")
     cfg.set_ui_setting(conn, "analysis.own_model_reads", "stand_ins")
     conn.commit()
     lede = _lede(conn)

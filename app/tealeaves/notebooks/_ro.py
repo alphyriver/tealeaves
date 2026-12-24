@@ -1,4 +1,4 @@
-"""A connection as the dashboards' read-only role, which can't read message text, pseudonyms or Claude's answers.
+"""A connection as the dashboards' read-only role, which can't read message text, pseudonyms or the reviewing model's answers.
 
 TEALEAVES_RO_URL, if set, is the whole address (postgresql://grafana_ro:...@host:port/db). Otherwise the address is
 put together as db.dsn() does, with the grafana_ro user and its password from secrets/grafana_db_password, which

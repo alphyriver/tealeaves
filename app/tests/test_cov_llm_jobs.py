@@ -39,7 +39,7 @@ def _cfg(**over):
 class FakeLLM:
     """Answers each job type with valid JSON that cites the S-refs it was given; records every call."""
 
-    local_alias, claude_alias, embed_alias = "local-reader", "claude-reader", "local-embed"
+    local_alias, outside_alias, embed_alias = "local-reader", "outside-reader", "local-embed"
 
     def __init__(self, answers=None, dims=1024):
         self.calls, self.answers, self.dims = [], answers or {}, dims
@@ -159,12 +159,12 @@ def test_times_are_relative_days_or_full_dates_in_the_set_timezone():
     assert llm_jobs._fmt_time(ts, ctx, ts) == "2026-12-04 Fri 00:30"
 
 
-def test_model_for_marks_stand_ins_and_names_the_claude_alias():
+def test_model_for_marks_stand_ins_and_names_the_outside_alias():
     from tealeaves.analysis import llm_jobs
     ctx = llm_jobs.Ctx.__new__(llm_jobs.Ctx)
     ctx.llm = FakeLLM()
     ctx.c = _cfg()
-    assert ctx.model_for("local") == "local-reader" and ctx.model_for("claude") == "claude-reader"
+    assert ctx.model_for("local") == "local-reader" and ctx.model_for("outside") == "outside-reader"
     ctx.c = _cfg(analysis__own_model_reads="stand_ins")
     assert ctx.model_for("local") == "local-reader+stand-ins"
 
@@ -296,24 +296,24 @@ def test_group_chat_summary_queues_no_reduce_steps_for_a_person(conn):
 
 
 @needs_db
-def test_claude_route_sends_only_stand_ins_and_stores_real_names(conn, tmp_path, monkeypatch):
+def test_outside_route_sends_only_stand_ins_and_stores_real_names(conn, tmp_path, monkeypatch):
     from cryptography.fernet import Fernet
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     chat_id, pid = _seed(conn, sessions=1)
-    c = _cfg(analysis__routes={"session_summary": "claude"}, analysis__claude={"enabled": True, "require_preview": "never"})
+    c = _cfg(analysis__routes={"session_summary": "outside"}, analysis__outside={"enabled": True, "require_preview": "never"})
     ctx, res = _summarise(conn, chat_id, c=c)
     assert res["summarised"] == 1
-    sent = [call for call in ctx.llm.calls if call["route"] == "claude"]
+    sent = [call for call in ctx.llm.calls if call["route"] == "outside"]
     assert len(sent) == 1
     text = json.dumps(sent[0]["messages"])
     assert "Ana" not in text and re.search(r"Person_\d{3}", text) and "Self" in text
     route, model, payload = conn.execute(
         "SELECT route, model, payload FROM findings WHERE kind = 'summary'").fetchone()
-    assert (route, model) == ("claude", "claude-reader")
+    assert (route, model) == ("outside", "outside-reader")
     assert payload["summary"] == "Ana planned lunch at the market."
     log = conn.execute("SELECT destination, approved_by, preview_shown FROM outbound_log").fetchall()
-    assert log == [("claude", "preview_off", False)]
+    assert log == [("outside", "preview_off", False)]
 
 
 @needs_db
@@ -331,13 +331,13 @@ def test_own_model_on_stand_ins_reads_no_names_and_marks_the_model(conn, tmp_pat
 
 
 @needs_db
-def test_claude_route_never_runs_for_an_excluded_person(conn, tmp_path, monkeypatch):
+def test_outside_route_never_runs_for_an_excluded_person(conn, tmp_path, monkeypatch):
     from cryptography.fernet import Fernet
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     chat_id, pid = _seed(conn, sessions=1)
     conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (pid,))
-    c = _cfg(analysis__routes={"session_summary": "claude"}, analysis__claude={"enabled": True, "require_preview": "never"})
+    c = _cfg(analysis__routes={"session_summary": "outside"}, analysis__outside={"enabled": True, "require_preview": "never"})
     with pytest.raises(PermissionError, match="excluded person"):
         _summarise(conn, chat_id, c=c)
     conn.rollback()

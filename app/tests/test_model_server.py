@@ -134,12 +134,12 @@ def test_litellm_routes_keep_alias_model_and_base_only(monkeypatch, secrets):
     seen.routes["http://litellm:4000/model/info"] = {"data": [
         {"model_name": "local-reader", "litellm_params": {"model": "openai/local-reader",
                                                           "api_base": "http://llama:8080/v1", "api_key": "sk-leak"}},
-        {"model_name": "claude-reader", "litellm_params": {"model": "anthropic/claude-sonnet-5-5"}},
+        {"model_name": "outside-reader", "litellm_params": {"model": "anthropic/claude-sonnet-5-5"}},
     ]}
     out = runs.litellm_routes(Config(DEFAULTS))
     assert out == [
-        {"alias": "claude-reader", "model": "anthropic/claude-sonnet-5-5"},
         {"alias": "local-reader", "model": "openai/local-reader", "api_base": "http://llama:8080/v1"},
+        {"alias": "outside-reader", "model": "anthropic/claude-sonnet-5-5"},
     ]
     assert seen[0][1] == {"Authorization": "Bearer sk-master"}
     assert "sk-leak" not in repr(out)

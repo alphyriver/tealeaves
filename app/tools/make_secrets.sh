@@ -15,7 +15,7 @@ mk mcp_token "$(rand)"
 mk pseudonym.key "$(fernet)"
 mk session.key "$(fernet)"
 mk admin_password "$(rand)"   # the built-in admin's password for the web pages (#6)
-[ -e secrets/anthropic_api_key ] || : > secrets/anthropic_api_key   # leave empty until you choose to use Claude
+[ -e secrets/outside_model_api_key ] || : > secrets/outside_model_api_key   # leave empty until you choose to use an outside model
 [ -e secrets/model_server_api_key ] || : > secrets/model_server_api_key   # only if your own model server needs a key
 [ -e secrets/backup_age_recipient ] || : > secrets/backup_age_recipient   # the backups' age public key (docs/backups.md)
 mkdir -p backups && [ "$(id -u)" != 0 ] || chown 999:999 backups   # the backup service writes here as uid 999

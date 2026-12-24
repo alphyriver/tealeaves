@@ -1,12 +1,12 @@
-"""The only door out of the server: the Claude route and MCP responses.
+"""The only door out of the server: the outside route and MCP responses.
 
-There is no Anthropic API key, so the Claude route stays off; Claude reaches tealeaves through the MCP server, whose
+Without an outside model API key the outside route stays off; a reviewing model reaches tealeaves through the MCP server, whose
 responses all go through log_mcp. Items that carry conversation text (the Checks labelling tools, #176) also pass
 hold_for_mcp: the first of each kind waits for your approval on the Privacy page.
 
-send_to_claude() takes a CleanPayload (made only by Anonymiser.pseudonymise), refuses excluded people,
+send_to_outside() takes a CleanPayload (made only by Anonymiser.pseudonymise), refuses excluded people,
 holds the job for preview until you approve its job type, checks the monthly token budget, writes the
-outbound_log row, and only then hands the LLM client the gate it needs to call the Claude alias.
+outbound_log row, and only then hands the LLM client the gate it needs to call the outside model's alias.
 """
 from __future__ import annotations
 
@@ -28,7 +28,7 @@ class HeldForApproval(Exception):
 
 
 class OverBudget(Exception):
-    """The monthly Claude token budget would be exceeded."""
+    """The monthly outside model token budget would be exceeded."""
 
 
 APPROVAL_DAYS = 30  # approving a whole kind of request lasts this long, then it asks again
@@ -74,7 +74,7 @@ def describe(purpose: str | None, payload) -> str:
 
 def approvals(conn) -> dict[str, datetime]:
     """The kinds of request approved as a whole and still in force: {kind: when it was approved}."""
-    raw = cfg.get_state(conn, "claude_approved_job_types", {}) or {}
+    raw = cfg.get_state(conn, "outside_approved_job_types", {}) or {}
     if isinstance(raw, list):  # from before approvals expired: their 30 days start now
         raw = {t: datetime.now(timezone.utc).isoformat() for t in raw}
     since = datetime.now(timezone.utc) - timedelta(days=APPROVAL_DAYS)
@@ -98,18 +98,18 @@ def approved_types(conn) -> list[str]:
 def approve_type(conn, job_type: str) -> None:
     kinds = {k: v.isoformat() for k, v in approvals(conn).items()}
     kinds[job_type] = datetime.now(timezone.utc).isoformat()
-    cfg.set_state(conn, "claude_approved_job_types", kinds)
+    cfg.set_state(conn, "outside_approved_job_types", kinds)
 
 
 def revoke_type(conn, job_type: str) -> None:
-    cfg.set_state(conn, "claude_approved_job_types",
+    cfg.set_state(conn, "outside_approved_job_types",
                   {k: v.isoformat() for k, v in approvals(conn).items() if k != job_type})
 
 
 def month_tokens(conn) -> int:
     return conn.execute(
         """SELECT coalesce(sum(coalesce(prompt_tokens,0) + coalesce(completion_tokens,0)), 0) FROM llm_usage
-           WHERE route = 'claude' AND at >= date_trunc('month', now())"""
+           WHERE route = 'outside' AND at >= date_trunc('month', now())"""
     ).fetchone()[0]
 
 
@@ -118,7 +118,7 @@ def release_budget_waits(conn, c: cfg.Config) -> int:
     budget set in Settings. Returns how many."""
     if not conn.execute("SELECT 1 FROM jobs WHERE status = 'waiting_budget' LIMIT 1").fetchone():
         return 0
-    budget = int(c.get("analysis.claude.monthly_token_budget") or 0)
+    budget = int(c.get("analysis.outside.monthly_token_budget") or 0)
     if budget and month_tokens(conn) >= budget:
         return 0
     return conn.execute(
@@ -137,7 +137,7 @@ def _log(conn, destination: str, clean: CleanPayload, job_id, approved_by, previ
     ).fetchone()[0]
 
 
-def send_to_claude(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: CleanPayload,
+def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: CleanPayload,
                    messages: list[dict], schema: dict, person_ids: list[int]) -> dict:
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("only a pseudonymised payload can be sent to the outside model")
@@ -147,11 +147,11 @@ def send_to_claude(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: 
             raise PermissionError("job involves an excluded person; it never goes to the outside model")
 
     est_tokens = len(clean.json()) // 3 + 1500
-    budget = int(c.get("analysis.claude.monthly_token_budget") or 0)
+    budget = int(c.get("analysis.outside.monthly_token_budget") or 0)
     if budget and month_tokens(conn) + est_tokens > budget:
         raise OverBudget(f"monthly outside model budget {budget} would be exceeded")
 
-    mode = c.get("analysis.claude.require_preview") or "per_job_type"
+    mode = c.get("analysis.outside.require_preview") or "per_job_type"
     preview_shown = False
     approved_by = "job_type_approval"
     if conn.execute(
@@ -174,7 +174,7 @@ def send_to_claude(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: 
             if not row:
                 conn.execute(
                     """INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements)
-                       VALUES (%s, %s, 'claude', %s, %s)""",
+                       VALUES (%s, %s, 'outside', %s, %s)""",
                     (job_id, job_type, Jsonb({"hash": clean.hash(), "body": clean.payload, "messages": messages}),
                      Jsonb(clean.replacements)),
                 )
@@ -186,14 +186,14 @@ def send_to_claude(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: 
     elif mode == "never":
         approved_by = "preview_off"
 
-    _log(conn, "claude", clean, job_id, approved_by, preview_shown, est_tokens)
+    _log(conn, "outside", clean, job_id, approved_by, preview_shown, est_tokens)
     conn.commit()
-    return llm.complete_json(job_type, messages, schema, route="claude", gate=GATE)
+    return llm.complete_json(job_type, messages, schema, route="outside", gate=GATE)
 
 
 def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload) -> str:
     """Whether an MCP item that carries conversation text may go: "go", "held" (it waits for your approval on the
-    Privacy page, which it is put on now) or "rejected" (you declined it). The same approval as the Claude route:
+    Privacy page, which it is put on now) or "rejected" (you declined it). The same approval as the outside route:
     approving the kind lasts APPROVAL_DAYS; with "Ask about every request", every item waits."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("only a pseudonymised payload can be served over MCP")
@@ -204,7 +204,7 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload) -> str
         return "rejected"
     if row and row[0] in ("approved", "approved_by_type"):
         return "go"
-    mode = c.get("analysis.claude.require_preview") or "per_job_type"
+    mode = c.get("analysis.outside.require_preview") or "per_job_type"
     if mode == "never" or (mode == "per_job_type" and job_type in approved_types(conn)):
         return "go"
     if not row:

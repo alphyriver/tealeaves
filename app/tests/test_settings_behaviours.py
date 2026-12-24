@@ -57,7 +57,7 @@ def test_own_model_on_stand_ins_reads_and_records_them():
             return text.replace("Person_001", "Ana")
 
     class Model:
-        local_alias, claude_alias = "local-reader", "claude-reader"
+        local_alias, outside_alias = "local-reader", "outside-reader"
 
         def complete_json(self, job_type, messages, schema, route):
             self.seen = messages
@@ -124,7 +124,7 @@ def test_switching_to_stand_ins_is_confirmed_then_resummarises(conn):
     conn.execute("UPDATE persons SET tracked = true WHERE id = %s", (s["api_person"],))
     conn.commit()
     client = _client()
-    form = {"analysis.claude.enabled": "False", "analysis.claude.require_preview": "per_job_type",
+    form = {"analysis.outside.enabled": "False", "analysis.outside.require_preview": "per_job_type",
             "analysis.own_model_reads": "stand_ins", "anonymiser.presidio": "on", "anonymiser.llm_sweep": "on",
             "anonymiser.dates": "relative"}
     page = _text(client.post("/settings/privacy", data=form).text)

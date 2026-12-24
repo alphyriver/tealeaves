@@ -2,14 +2,14 @@
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 <p class="lede">Everything is read on this server by your own model, which sees {{ 'stand-ins in place of real names' if own_reads == 'stand_ins' else 'real names' }}.
-{% if not claude_on %}Nothing is sent to the outside model, because Sending to an outside model is set to No.
+{% if not reviewer_on %}Nothing is sent to the outside model, because Sending to an outside model is set to No.
 {%- elif mode == 'never' %}Requests to the outside model go without asking, because config.yaml sets them to send without a preview.
 {%- else %}Nothing goes to the outside model until you approve it.{% endif %}
 Questions you ask about your chats are answered here by your own model and never sent out.
 Anything that leaves, calls from connected apps included, goes out with names, numbers and places replaced. This page
 shows what's waiting, what has left, and what it looks like.</p>
 
-{% if budget %}{% call notice("This month's outside model budget is used up.", (budget.kinds|join(', ')) ~ (' wait' if budget.total > 1 else ' waits') ~ " until the budget resets on " ~ budget.resets ~ ". Nothing is sent before then unless you raise it.", '', 'budget') %}<a class="button-link" href="/settings/privacy#analysis.claude.monthly_token_budget">Raise the budget</a>{% endcall %}{% endif %}
+{% if budget %}{% call notice("This month's outside model budget is used up.", (budget.kinds|join(', ')) ~ (' wait' if budget.total > 1 else ' waits') ~ " until the budget resets on " ~ budget.resets ~ ". Nothing is sent before then unless you raise it.", '', 'budget') %}<a class="button-link" href="/settings/privacy#analysis.outside.monthly_token_budget">Raise the budget</a>{% endcall %}{% endif %}
 
 <h2 id="waiting">Waiting for your OK</h2>
 {% if waiting %}

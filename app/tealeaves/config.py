@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import copy
 import json
+import logging
 import os
 from pathlib import Path
 from typing import Any
@@ -78,12 +79,12 @@ DEFAULTS: dict[str, Any] = {
         },
         "models": {
             "local": "local-reader",
-            "claude": "claude-reader",
+            "outside": "outside-reader",
             "embed": "local-embed",
         },
-        # enabled: whether any job may use the Claude API. None (unset) means "yes if any route is claude",
+        # enabled: whether any job may use the outside model. None (unset) means "yes if any route is outside",
         # so a config.yaml written before this key keeps working; the settings page stores true or false.
-        "claude": {"enabled": None, "require_preview": "per_job_type", "monthly_token_budget": 2_000_000},
+        "outside": {"enabled": None, "require_preview": "per_job_type", "monthly_token_budget": 2_000_000},
     },
     "anonymiser": {
         "dates": "relative",
@@ -158,9 +159,9 @@ UI_KEYS = {
     "analysis.rollup_history_runs",
     "analysis.llm_hours",
     "analysis.own_model_reads",
-    "analysis.claude.enabled",
-    "analysis.claude.require_preview",
-    "analysis.claude.monthly_token_budget",
+    "analysis.outside.enabled",
+    "analysis.outside.require_preview",
+    "analysis.outside.monthly_token_budget",
     "anonymiser.llm_sweep",
     "anonymiser.llm_sweep_mcp",
     "anonymiser.presidio",
@@ -172,18 +173,18 @@ UI_KEYS = {
 JOB_TYPES_WITH_ROUTE = tuple(DEFAULTS["analysis"]["routes"].keys())
 
 
-def claude_enabled(c: "Config") -> bool:
-    """Whether any job may use the Claude API. Unset means yes only if some job is routed to Claude."""
-    on = c.get("analysis.claude.enabled")
+def outside_enabled(c: "Config") -> bool:
+    """Whether any job may use the outside model. Unset means yes only if some job is routed to the reviewing model."""
+    on = c.get("analysis.outside.enabled")
     if on is None:
-        return any(c.get(f"analysis.routes.{j}") == "claude" for j in JOB_TYPES_WITH_ROUTE)
+        return any(c.get(f"analysis.routes.{j}") == "outside" for j in JOB_TYPES_WITH_ROUTE)
     return bool(on)
 
 
-# The kinds of work Claude does through the tealeaves MCP server's work tools (#41), with Claude as the MCP client:
+# The kinds of work the reviewing model does through the tealeaves MCP server's work tools (#41), with the reviewing model as the MCP client:
 # work kind -> the Checks batch kind it labels. Each is mcp or none (a model can't be checked against its own labels,
-# so there is no local choice), switched on the Settings page and off until you switch it on. There is no Anthropic
-# API key: the Claude API route stays off.
+# so there is no local choice), switched on the Settings page and off until you switch it on. Without an outside model
+# API key the outside route stays off.
 CHECK_JOB_TYPES = {"check_labels": "session_labels", "check_short": "short_sessions", "check_pairs": "pairs",
                    "check_traits": "traits", "check_politeness": "politeness"}
 
@@ -196,9 +197,9 @@ def check_route(c: "Config", job_type: str) -> str:
 
 
 def route(c: "Config", job_type: str) -> str:
-    """Where a job runs: claude only when its route says so and sending to Claude is on."""
+    """Where a job runs: outside only when its route says so and sending to an outside model is on."""
     wanted = c.get(f"analysis.routes.{job_type}") or "local"
-    return "claude" if wanted == "claude" and claude_enabled(c) else "local"
+    return "outside" if wanted == "outside" and outside_enabled(c) else "local"
 
 
 def _deep_merge(base: dict, override: dict) -> dict:
@@ -263,9 +264,48 @@ def read_secret(name: str, required: bool = True) -> str | None:
     return p.read_text().strip()
 
 
+# Names config.yaml used before #203, read as the new ones: analysis.claude (now analysis.outside),
+# analysis.models.claude (analysis.models.outside) and the route value claude (outside).
+_OLD_ROUTE = "claude"
+_warned_old_names = False
+
+
+def upgrade_old_names(data: dict) -> list[str]:
+    """Rename the keys and route values of an older config.yaml in place. A new key set beside its old one wins.
+    Returns the old names found, so the caller can say so."""
+    found: list[str] = []
+    analysis = data.get("analysis")
+    if not isinstance(analysis, dict):
+        return found
+    if "claude" in analysis:
+        old = analysis.pop("claude")
+        found.append("analysis.claude")
+        if isinstance(old, dict):
+            analysis["outside"] = _deep_merge(old, analysis.get("outside") or {})
+    models = analysis.get("models")
+    if isinstance(models, dict) and "claude" in models:
+        found.append("analysis.models.claude")
+        old = models.pop("claude")
+        models.setdefault("outside", old)
+    routes = analysis.get("routes")
+    if isinstance(routes, dict):
+        for job, value in routes.items():
+            if value == _OLD_ROUTE:
+                routes[job] = "outside"
+                found.append(f"analysis.routes.{job}: {_OLD_ROUTE}")
+    return found
+
+
 def load_yaml() -> dict:
+    global _warned_old_names
     p = config_path()
     data = yaml.safe_load(p.read_text()) if p.exists() else {}
+    found = upgrade_old_names(data or {})
+    if found and not _warned_old_names:
+        _warned_old_names = True
+        logging.getLogger(__name__).warning(
+            "config.yaml uses names from before 0.10.2, read as the new ones: %s. Rename them: analysis.outside, "
+            "analysis.models.outside and the route value outside.", ", ".join(found))
     return _deep_merge(DEFAULTS, data or {})
 
 

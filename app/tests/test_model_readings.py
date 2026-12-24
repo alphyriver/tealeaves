@@ -32,12 +32,12 @@ def _person(conn, name="Ana Lim", five=FIVE, closeness=None):
     return pid
 
 
-def _claude_rates(conn, pid, scores: dict):
+def _reviewer_rates(conn, pid, scores: dict):
     from tealeaves import checks
-    bid = checks.create_traits_batch(conn, labeller="claude")
+    bid = checks.create_traits_batch(conn, labeller="reviewer")
     iid = conn.execute("SELECT id FROM check_items WHERE batch_id = %s AND %s = ANY(person_ids)", (bid, pid)).fetchone()[0]
-    checks.record_claude(conn, bid, iid, {k: {"score": v, "confidence": 0.6} for k, v in scores.items()},
-                         "anthropic/claude-opus-5-5", "check_traits.v1", None)
+    checks.record_reviewer(conn, bid, iid, {k: {"score": v, "confidence": 0.6} for k, v in scores.items()},
+                         "provider/example-reviewer-1", "check_traits.v1", None)
 
 
 @needs_db
@@ -48,13 +48,13 @@ def test_the_readings_name_each_rater_and_need_a_reading(conn):
     pid = _person(conn, closeness=6)
     labels = conn.execute("SELECT payload FROM findings WHERE person_id = %s", (pid,)).fetchone()[0]
     r = figures.model_readings(conn, pid, labels)
-    assert [(t["name"], t["local"], t["claude"]) for t in r["five"]][:2] == [("Openness", 4.0, None),
+    assert [(t["name"], t["local"], t["reviewer"]) for t in r["five"]][:2] == [("Openness", 4.0, None),
                                                                             ("Conscientiousness", 3.0, None)]
-    assert r["closeness"] == {"local": 6.0, "confidence": 0.6, "claude": None} and r["claude"] is False
-    _claude_rates(conn, pid, {**FIVE, "openness": 2, "closeness": 9})
+    assert r["closeness"] == {"local": 6.0, "confidence": 0.6, "reviewer": None} and r["reviewer"] is False
+    _reviewer_rates(conn, pid, {**FIVE, "openness": 2, "closeness": 9})
     r = figures.model_readings(conn, pid, labels)
-    assert r["five"][0]["claude"] == 2.0 and r["closeness"]["claude"] == 7.0  # kept on its 1 to 7 scale
-    assert r["claude"] is True and r["claude_model"] == "claude-opus-5-5"
+    assert r["five"][0]["reviewer"] == 2.0 and r["closeness"]["reviewer"] == 7.0  # kept on its 1 to 7 scale
+    assert r["reviewer"] is True and r["reviewer_model"] == "example-reviewer-1"
 
 
 @needs_db
@@ -80,15 +80,15 @@ def test_the_page_shows_the_models_reading_with_or_without_your_saved_ratings(co
 
 
 @needs_db
-def test_claudes_ratings_show_beside_the_local_models(conn):
+def test_reviewers_ratings_show_beside_the_local_models(conn):
     pid = _person(conn, closeness=4)
-    _claude_rates(conn, pid, {**FIVE, "openness": 2, "closeness": 6})
+    _reviewer_rates(conn, pid, {**FIVE, "openness": 2, "closeness": 6})
     conn.commit()
     page = _client().get(f"/people/{pid}").text
     assert "<span>Openness</span><small>local model 4, reviewing model 2 of 5</small>" in page
-    assert '<i class="claude" style="left:25.0%"></i>' in page and "the diamond is the reviewing model" in page
+    assert '<i class="reviewer" style="left:25.0%"></i>' in page and "the diamond is the reviewing model" in page
     assert "<b>4 of 7</b> by the local model, 60% confident. The reviewing model: 6 of 7." in page
-    assert "(claude-opus-5-5, as it reported itself)" in page
+    assert "(example-reviewer-1, as it reported itself)" in page
     assert 'data-status="unchecked">AI, not checked' in page  # one person rated: nothing compared yet
 
 

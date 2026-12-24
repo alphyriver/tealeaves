@@ -139,7 +139,7 @@ def test_summary_time_is_the_median_gap_between_recent_summaries(conn):
     for g in gaps:
         at += timedelta(seconds=g)
         conn.execute("INSERT INTO llm_usage (at, route, model, job_type) VALUES (%s, 'local', 'm', 'session_summary')", (at,))
-    conn.execute("INSERT INTO llm_usage (at, route, model, job_type) VALUES (%s, 'claude', 'c', 'session_summary')", (at,))
+    conn.execute("INSERT INTO llm_usage (at, route, model, job_type) VALUES (%s, 'outside', 'c', 'session_summary')", (at,))
     assert rebuild.seconds_per_summary(conn) == 60.0  # the middle of the ten counted gaps (sorted, index 5)
 
 

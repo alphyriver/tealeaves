@@ -191,7 +191,7 @@ services:
     command:
       - >-
         export LITELLM_MASTER_KEY="$$(cat /run/secrets/tealeaves/litellm_master_key)";
-        [ -s /run/secrets/tealeaves/anthropic_api_key ] && export ANTHROPIC_API_KEY="$$(cat /run/secrets/tealeaves/anthropic_api_key)";
+        for f in outside_model_api_key anthropic_api_key; do [ -s /run/secrets/tealeaves/$$f ] && export OUTSIDE_MODEL_API_KEY="$$(cat /run/secrets/tealeaves/$$f)" && break; done;
         export MODEL_SERVER_API_KEY="$$(cat /run/secrets/tealeaves/model_server_api_key 2>/dev/null)";
         [ -n "$$MODEL_SERVER_API_KEY" ] || export MODEL_SERVER_API_KEY=no-key;
         exec litellm --config /app/proxy.yaml --port 4000

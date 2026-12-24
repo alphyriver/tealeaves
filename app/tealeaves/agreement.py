@@ -1,11 +1,11 @@
-"""Agreement with Claude's labels (#82, #86, #176): how closely a model's output matches what Claude labelled
+"""Agreement with the reviewing model's labels (#82, #86, #176): how closely a model's output matches what the reviewing model labelled
 through the MCP server for the Checks page (#50).
 
 - Conversations: each model's session summary has counts of follow-up questions and personal sharing on each side,
-  and whether the two sides disagreed. For every conversation Claude labelled, the counts are compared by rank
+  and whether the two sides disagreed. For every conversation the reviewing model labelled, the counts are compared by rank
   (Spearman) and by the average gap, and the yes/no for disagreement by Cohen's kappa.
 
-The model that agrees better with Claude's labels is picked; which summary reads better only breaks a tie. Your own
+The model that agrees better with the reviewing model's labels is picked; which summary reads better only breaks a tie. Your own
 labels from before #39 are kept but not used: tealeaves shows what the models read, not your ratings.
 Only numbers leave this module: no message text and no summary.
 """
@@ -71,24 +71,24 @@ def _round(v: float | None, places: int = 3) -> float | None:
     return None if v is None else round(v, places)
 
 
-# ---------------------------------------------------------------- Claude's labels
+# ---------------------------------------------------------------- The reviewing model's labels
 
 LABELS_SQL = """SELECT i.session_id, i.answer, i.label_model
                 FROM check_items i JOIN check_batches b ON b.id = i.batch_id
-                WHERE b.kind = 'session_labels' AND b.labeller = 'claude' AND i.labelled_by = 'claude'
+                WHERE b.kind = 'session_labels' AND b.labeller = 'reviewer' AND i.labelled_by = 'reviewer'
                   AND i.answered_at IS NOT NULL AND i.session_id IS NOT NULL
                 ORDER BY i.answered_at, i.id"""
 
 
 def session_labels(conn) -> dict[int, dict]:
-    """{session id: answer} for every conversation Claude labelled; a later answer wins over an earlier one."""
+    """{session id: answer} for every conversation the reviewing model labelled; a later answer wins over an earlier one."""
     return {sid: answer for sid, answer, _model in conn.execute(LABELS_SQL).fetchall()}
 
 
 def label_sources(conn) -> dict:
-    """How many conversations session_labels() gives, and the models Claude reported for them."""
+    """How many conversations session_labels() gives, and the models the reviewing model reported for them."""
     used = {sid: model for sid, _answer, model in conn.execute(LABELS_SQL).fetchall()}
-    return {"claude": len(used), "models": sorted({m for m in used.values() if m})}
+    return {"reviewer": len(used), "models": sorted({m for m in used.values() if m})}
 
 
 def whose(sources: dict) -> str:
@@ -105,7 +105,7 @@ def _count(payload: dict, key: str) -> float | None:
 
 
 def session_agreement(labels: dict[int, dict], outputs: dict[int, dict]) -> dict:
-    """How a model's summaries (outputs: {session id: summary payload}) agree with Claude's conversation labels."""
+    """How a model's summaries (outputs: {session id: summary payload}) agree with the reviewing model's conversation labels."""
     shared = sorted(set(labels) & set(outputs))
     out: dict[str, Any] = {"labelled": len(labels), "compared": len(shared), "fields": {}}
     if len(shared) < TOO_FEW:
@@ -140,7 +140,7 @@ def summaries_from_runs(conn, run_ids: list[int]) -> dict[int, dict]:
 
 
 def better(a: dict, b: dict) -> str | None:
-    """'a', 'b' or None (no figure on one side, or the same score): which side agrees better with Claude's labels."""
+    """'a', 'b' or None (no figure on one side, or the same score): which side agrees better with the reviewing model's labels."""
     sa, sb = a.get("score"), b.get("score")
     if sa is None or sb is None or sa == sb:
         return None

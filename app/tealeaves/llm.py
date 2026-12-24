@@ -1,7 +1,7 @@
 """Client for the LiteLLM proxy. The worker never calls a model directly: it names an alias
-(local-reader, local-embed, claude-reader) and LiteLLM routes it.
+(local-reader, local-embed, outside-reader) and LiteLLM routes it.
 
-The Claude alias can only be called with the gate object held by tealeaves.privacy.outbound, which
+The outside model alias can only be called with the gate object held by tealeaves.privacy.outbound, which
 only hands it out for a CleanPayload that has been previewed or approved and logged.
 """
 from __future__ import annotations
@@ -44,7 +44,7 @@ def _unreachable(status: int, text: str) -> bool:
 
 
 DEFAULT_CONTEXT_TOKENS = 16_384
-CLAUDE_CONTEXT_TOKENS = 200_000
+OUTSIDE_CONTEXT_TOKENS = 200_000
 _CJK = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U0002ffff]")
 
 
@@ -70,7 +70,7 @@ class LLM:
         self.http = httpx.Client(base_url=self.base, timeout=float(c.get("llm.timeout_seconds") or 600),
                                  headers={"Authorization": f"Bearer {key}"})
         self.local_alias = c.get("analysis.models.local") or "local-reader"
-        self.claude_alias = c.get("analysis.models.claude") or "claude-reader"
+        self.outside_alias = c.get("analysis.models.outside") or "outside-reader"
         self.embed_alias = embed_alias(c)
         self.run_id: int | None = None  # the analysis run the calls belong to; the worker sets it (#86)
         # sampling and server settings (#82); see llm in config.DEFAULTS
@@ -174,12 +174,12 @@ class LLM:
         return None
 
     def context_tokens(self, route: str = "local", model: str | None = None) -> int:
-        """Tokens one request may use on a route: Claude's window, or for one of your models (an alias; the reader by
+        """Tokens one request may use on a route: an outside model's window, or for one of your models (an alias; the reader by
         default) what the server reports for that model: llama-server /props on a single-model server, else that
         model's own entry in /v1/models, matched by server_id (#187). A shared router lists other apps' models too,
         so an entry that isn't this model's is never used. Else analysis.context_tokens, else 16,384."""
-        if route == "claude":
-            return CLAUDE_CONTEXT_TOKENS
+        if route == "outside":
+            return OUTSIDE_CONTEXT_TOKENS
         alias = model or self.local_alias
         if alias not in self._contexts:
             found = None
@@ -201,7 +201,7 @@ class LLM:
 
     def count_tokens(self, text: str, route: str = "local", model: str | None = None) -> int:
         """Tokens in text: the model server's own tokenizer where it has one (llama-server /tokenize), else a
-        conservative estimate. Claude is always estimated. The count is the model's own (an alias; the reader by
+        conservative estimate. The reviewing model is always estimated. The count is the model's own (an alias; the reader by
         default): its server id goes with the request, which a router-mode llama-server needs to pick the tokenizer
         (#186). A server without /tokenize (404) is estimated from then on; any other failure is estimated for a
         minute, then asked again, so one bad answer doesn't turn exact counts off for good."""
@@ -247,7 +247,7 @@ class LLM:
         max_tokens caps the answer (#200); why the answer stopped is kept in last_finish_reason ("length" when
         the cap or the context cut it off), and the answer and its usage in last_text and last_usage, so a job
         can say in counts why an answer failed (#59)."""
-        local = alias != self.claude_alias
+        local = alias != self.outside_alias
         body: dict = {"model": alias, "messages": messages,
                       "temperature": self.temperature if temperature is None else temperature}
         if max_tokens:
@@ -294,10 +294,10 @@ class LLM:
         from .analysis.budget import ANSWER_TOKENS, DEFAULT_ANSWER
         from .privacy import outbound
 
-        if route == "claude":
+        if route == "outside":
             if gate is not outbound.GATE:
                 raise PermissionError("the outside model route can only be called from the anonymising module")
-            alias = self.claude_alias
+            alias = self.outside_alias
             cap = max_tokens
         else:
             alias = self.local_alias

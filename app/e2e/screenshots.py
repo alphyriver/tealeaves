@@ -198,7 +198,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("checks", "/checks", {}),
         ("checks-result", f"/checks/{seeded['checks']['events']}", {}),
         ("checks-short", f"/checks/{seeded['checks']['short']}", {}),
-        ("checks-claude", f"/checks/{seeded['checks']['claude']}", {}),
+        ("checks-reviewer", f"/checks/{seeded['checks']['reviewer']}", {}),
         ("checks-traits", f"/checks/{seeded['checks']['traits']}", {}),
         ("checks-politeness", f"/checks/{seeded['checks']['polite']}", {}),
         ("sign-in", "/sign-in", {"session": None}),

@@ -173,7 +173,7 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .events { height: calc(0.3rem + var(--rows-wide, 1) * 1.9rem); }
 .events span { position: absolute; bottom: 0; height: calc(1.9rem + var(--row-wide, 0) * 1.9rem); border-left: 1px solid var(--ink); padding: 0 0 0.25rem 0.4rem;
   font: italic 0.9rem/1.2 var(--serif); white-space: nowrap; }
-/* How the models read them (#39): closeness circles, tie strength, and the five traits by the local model and Claude */
+/* How the models read them (#39): closeness circles, tie strength, and the five traits by the local model and the reviewing model */
 .ratings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 1rem 3rem; align-items: start; }
 .ratings h3 { font-size: 1.2rem; margin: 0 0 0.5rem; }
 .ios-pair { display: block; width: 48px; height: 26px; }
@@ -195,7 +195,7 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .cmpgrid .head small { font: 0.8rem var(--sans); color: var(--ink-soft); white-space: nowrap; }
 .readings-line i.local { top: -0.15rem; width: 1.05rem; height: 1.05rem; margin-left: -0.525rem; background: transparent;
   border: 2px solid var(--hojicha); box-sizing: border-box; }
-.readings-line i.claude { top: 0.08rem; width: 0.6rem; height: 0.6rem; margin-left: -0.3rem; border-radius: 1px;
+.readings-line i.reviewer { top: 0.08rem; width: 0.6rem; height: 0.6rem; margin-left: -0.3rem; border-radius: 1px;
   transform: rotate(45deg); background: var(--ink); }
 /* How your messaging is spread (#91): one bar of where your words went, Dunbar's figures as ticks above it */
 .spread { max-width: 42rem; margin: 1.25rem 0 0.75rem; }
@@ -387,7 +387,7 @@ p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(
 .integration .field input, .integration .field select { color: var(--ink); }
 .copyrow { display: flex; gap: 0.5rem; max-width: 40rem; margin: 0.25rem 0 0.5rem; }
 .copyrow input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
-.claudeprompt { display: block; width: 100%; max-width: 40rem; margin: 0.25rem 0 0.5rem; resize: vertical; }
+.reviewerprompt { display: block; width: 100%; max-width: 40rem; margin: 0.25rem 0 0.5rem; resize: vertical; }
 .integration details.config { margin: 0.75rem 0 0; max-width: 40rem; }
 .integration details > summary { cursor: pointer; color: var(--sencha); }
 .created { background: var(--paper-deep); border-left: 3px solid var(--sencha); padding: 0.9rem 1.1rem; margin: 0 0 1rem; max-width: 44rem; }

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import hashlib
 
-from ..llm import CLAUDE_CONTEXT_TOKENS, DEFAULT_CONTEXT_TOKENS, estimate_tokens
+from ..llm import OUTSIDE_CONTEXT_TOKENS, DEFAULT_CONTEXT_TOKENS, estimate_tokens
 
 MARGIN = 0.10            # of the context, kept free for tokenizer differences and stand-ins
 TEMPLATE_TOKENS = 64     # the chat template's own tokens around the two messages
@@ -44,7 +44,7 @@ class Budget:
         if context and models:
             self.context = min(context(route, m) for m in models)
         else:
-            self.context = context(route) if context else (CLAUDE_CONTEXT_TOKENS if route == "claude"
+            self.context = context(route) if context else (OUTSIDE_CONTEXT_TOKENS if route == "outside"
                                                              else DEFAULT_CONTEXT_TOKENS)
         self._counter = getattr(llm, "count_tokens", None)
         self.answer = ANSWER_TOKENS.get(job_type, DEFAULT_ANSWER)

@@ -127,12 +127,12 @@ def test_rollups_average_the_models_formality_per_side_and_against_your_own(conn
 
 def _traits_batch(conn, ratings: dict[int, int]) -> int:
     bid = conn.execute("""INSERT INTO check_batches (kind, purpose, title, labeller, finished_at)
-                          VALUES ('traits', 'labels', 'Claude''s labels: traits', 'claude', now()) RETURNING id"""
+                          VALUES ('traits', 'labels', 'The reviewing model''s labels: traits', 'reviewer', now()) RETURNING id"""
                        ).fetchone()[0]
     for pos, (pid, score) in enumerate(ratings.items()):
         conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, answer, answered_at, labelled_by,
                                                  label_model)
-                        VALUES (%s, %s, %s, %s, now(), 'claude', 'claude-test')""",
+                        VALUES (%s, %s, %s, %s, now(), 'reviewer', 'reviewer-test')""",
                      (bid, pos, [pid], __import__("json").dumps({"formality": {"score": score}})))
     return bid
 
@@ -144,7 +144,7 @@ def _measured(conn, metric: str, values: dict[int, float]):
 
 
 @needs_db
-def test_both_measures_are_set_against_claudes_ratings_and_the_better_one_is_reported(conn):
+def test_both_measures_are_set_against_reviewers_ratings_and_the_better_one_is_reported(conn):
     from tealeaves import check_status as cs
     from tealeaves import checks
     people = [conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (f"P{i}",)).fetchone()[0]
@@ -170,7 +170,7 @@ def test_both_measures_are_set_against_claudes_ratings_and_the_better_one_is_rep
     s = cs.compute(conn)
     assert s["formality_model"]["status"] == "agree" and cs.formality_source(s) == "model"
     (fig,) = s["formality_model"]["figure"]["checks"]
-    assert fig["field"] == "model" and fig["n"] == 6 and fig["models"] == ["claude-test"]
+    assert fig["field"] == "model" and fig["n"] == 6 and fig["models"] == ["reviewer-test"]
     conn.execute("UPDATE metric_rollups SET value = 1 - value WHERE metric = 'formality_model.received'")
     s = cs.compute(conn)
     assert s["formality_model"]["status"] == "disagree" and cs.formality_source(s) == "words"

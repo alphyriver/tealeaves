@@ -69,12 +69,12 @@ def test_a_new_install_says_how_to_start(conn, secrets):
 
 # ---------------------------------------------------------------- the model server
 
-def _llm(handler, claude=False):
+def _llm(handler, outside=False):
     from tealeaves import config as cfg
     from tealeaves.llm import LLM
     llm = LLM(cfg.Config(cfg.DEFAULTS))
     llm.http = httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(handler))
-    return llm, (llm.claude_alias if claude else llm.local_alias)
+    return llm, (llm.outside_alias if outside else llm.local_alias)
 
 
 @pytest.mark.parametrize("answer, down", [
@@ -92,10 +92,10 @@ def test_which_failures_mean_the_model_server_is_down(monkeypatch, answer, down)
     assert isinstance(e.value, llm_mod.ModelServerDown) is down
 
 
-def test_a_claude_outage_is_not_the_model_server(monkeypatch):
+def test_a_outside_outage_is_not_the_model_server(monkeypatch):
     from tealeaves import llm as llm_mod
     monkeypatch.setattr(llm_mod.time, "sleep", lambda s: None)
-    llm, alias = _llm(lambda r: httpx.Response(503, text="overloaded"), claude=True)
+    llm, alias = _llm(lambda r: httpx.Response(503, text="overloaded"), outside=True)
     with pytest.raises(llm_mod.LLMError) as e:
         llm.chat(alias, [{"role": "user", "content": "hi"}])
     assert not isinstance(e.value, llm_mod.ModelServerDown)
@@ -314,8 +314,8 @@ def test_a_used_up_budget_says_what_waits_and_until_when(conn, secrets):
         conn.execute("""INSERT INTO jobs (queue, type, scope, dedupe_key, status) VALUES
                         ('gpu', 'person_labels', '{}', %s, 'waiting_budget')""", (f"k{i}",))
     conn.execute("INSERT INTO llm_usage (route, model, job_type, prompt_tokens, completion_tokens) "
-                 "VALUES ('claude', 'claude-reader', 'person_labels', 900, 200)")
-    cfg.set_ui_setting(conn, "analysis.claude.monthly_token_budget", 1000)
+                 "VALUES ('outside', 'outside-reader', 'person_labels', 900, 200)")
+    cfg.set_ui_setting(conn, "analysis.outside.monthly_token_budget", 1000)
     conn.commit()
     page = _flat(_client().get("/privacy").text)
     first = (datetime.now().replace(day=1) + timedelta(days=32)).replace(day=1)
@@ -325,7 +325,7 @@ def test_a_used_up_budget_says_what_waits_and_until_when(conn, secrets):
 
     c = cfg.Config.load(conn)
     assert outbound.release_budget_waits(conn, c) == 0  # still no room
-    cfg.set_ui_setting(conn, "analysis.claude.monthly_token_budget", 5000)
+    cfg.set_ui_setting(conn, "analysis.outside.monthly_token_budget", 5000)
     assert outbound.release_budget_waits(conn, cfg.Config.load(conn)) == 2
     assert conn.execute("SELECT count(*) FROM jobs WHERE status = 'pending'").fetchone()[0] == 2
     conn.commit()

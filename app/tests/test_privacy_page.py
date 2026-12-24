@@ -33,11 +33,11 @@ def test_approvals_by_kind_last_thirty_days(conn):
     outbound.approve_type(conn, "topics")
     assert outbound.approved_types(conn) == ["topics"]
     old = (datetime.now(timezone.utc) - timedelta(days=31)).isoformat()
-    cfg.set_state(conn, "claude_approved_job_types", {"topics": old, "open_loops": datetime.now(timezone.utc).isoformat()})
+    cfg.set_state(conn, "outside_approved_job_types", {"topics": old, "open_loops": datetime.now(timezone.utc).isoformat()})
     assert outbound.approved_types(conn) == ["open_loops"]  # topics expired and asks again
     outbound.revoke_type(conn, "open_loops")
     assert outbound.approved_types(conn) == []
-    cfg.set_state(conn, "claude_approved_job_types", ["topics"])  # from before approvals expired
+    cfg.set_state(conn, "outside_approved_job_types", ["topics"])  # from before approvals expired
     assert outbound.approved_types(conn) == ["topics"]
 
 
@@ -62,7 +62,7 @@ def test_a_waiting_request_can_be_approved_for_its_kind(conn, key):
     jid = conn.execute("INSERT INTO jobs (queue, type, scope, dedupe_key, status) VALUES ('gpu', 'topics', '{}', 'k1', "
                        "'awaiting_approval') RETURNING id").fetchone()[0]
     conn.execute("""INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements)
-                    VALUES (%s, 'topics', 'claude', '{"hash": "h", "body": {"summaries": ["Person_001 said hi", "x", "y"]}}',
+                    VALUES (%s, 'topics', 'outside', '{"hash": "h", "body": {"summaries": ["Person_001 said hi", "x", "y"]}}',
                             '[{"token": "Person_001"}]')""", (jid,))
     conn.commit()
     client = _client()
@@ -88,7 +88,7 @@ def test_the_send_log_shows_eight_then_pages(conn, key):
         conn.execute("""INSERT INTO outbound_log (destination, purpose, payload_hash, token_count, what, size_bytes,
                                                   approved_by, at)
                         VALUES (%s, %s, 'h', 10, %s, %s, 'preview', now() - %s * interval '1 minute')""",
-                     ("mcp" if i % 2 else "claude", "mcp:list_people" if i % 2 else "topics",
+                     ("mcp" if i % 2 else "outside", "mcp:list_people" if i % 2 else "topics",
                       f"Send {i:02}: 3 people", 2048 if i == 0 else 300, i))
     conn.commit()
     client = _client()

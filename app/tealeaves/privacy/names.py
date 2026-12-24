@@ -36,7 +36,7 @@ MAX_CHARS = 2_000_000
 SEND_TEXTS = 64  # what the anonymiser sends in one request, so each answers well inside its timeout on a CPU (#101)
 SEND_CHARS = 200_000
 _CJK = re.compile(r"[\u3400-\u9fff]")
-LEAVES_SERVER = ("mcp:", "claude:")  # payload purposes that leave the server: refused while the model can't answer
+LEAVES_SERVER = ("mcp:", "outside:")  # payload purposes that leave the server: refused while the model can't answer
 
 
 class NameModelUnavailable(RuntimeError):

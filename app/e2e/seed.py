@@ -269,8 +269,8 @@ def seed(today: date | None = None) -> dict:
 
         def judge(bid, pick):  # as check_jobs.submit stores Claude's pick: each pair judged twice, sides swapped
             orders = [pick, pick] if pick != "same" else ["a", "b"]
-            checks.record_claude(conn, bid, first_open(bid), {"pick": pick, "orders": orders},
-                                 "claude-opus-5-5", "check_pairs.v1", None)
+            checks.record_reviewer(conn, bid, first_open(bid), {"pick": pick, "orders": orders},
+                                 "example-reviewer-1", "check_pairs.v1", None)
 
         yours = checks.create_session_batch(conn, n=5, seed=1, labeller="you")  # labelled by you before #39
         conn.execute("""UPDATE check_items SET answer = %s, answered_at = now() - interval '9 days', labelled_by = 'you'
@@ -305,7 +305,7 @@ def seed(today: date | None = None) -> dict:
         short = checks.create_short_batch(conn, n=8, seed=1)  # #89: short conversations, two checked
         for value in ({"plan": False, "personal": False, "disagreement": False},
                       {"plan": False, "personal": True, "disagreement": False}):
-            checks.record_claude(conn, short, first_open(short), value, "claude-opus-5-5", "check_short.v1", None)
+            checks.record_reviewer(conn, short, first_open(short), value, "example-reviewer-1", "check_short.v1", None)
 
         # Claude's politeness ratings (#38): English conversations, each side rated 1 to 5, close to the word list
         # for your messages and less so for theirs, so the page shows both an agreement and a weaker figure.
@@ -315,21 +315,21 @@ def seed(today: date | None = None) -> dict:
             words = checks.politeness_scores(conn, sid)
             me = max(1, min(5, round(3 + 1.5 * (words["politeness_me"]["score"] or 0))))
             them = max(1, min(5, round(3 + 1.5 * (words["politeness_them"]["score"] or 0)) + (1 if n % 3 == 0 else 0)))
-            checks.record_claude(conn, polite, iid, {"politeness_me": me, "politeness_them": them},
-                                 "claude-opus-5-5", "check_politeness.v1", None)
+            checks.record_reviewer(conn, polite, iid, {"politeness_me": me, "politeness_them": them},
+                                 "example-reviewer-1", "check_politeness.v1", None)
 
         # Claude's labels (#176): a conversations batch Claude is labelling through the MCP server, three of five done,
         # each answer marked with the model Claude reported and the prompt
-        claude = checks.create_session_batch(conn, n=5, seed=2, labeller="claude")
+        reviewer = checks.create_session_batch(conn, n=5, seed=2, labeller="reviewer")
         for mine, theirs, me_share, them_share, disagree in ((2, 1, 1, 2, False), (0, 2, 0, 1, False), (3, 1, 2, 1, True)):
-            checks.record_claude(conn, claude, first_open(claude), {
+            checks.record_reviewer(conn, reviewer, first_open(reviewer), {
                 "follow_up_questions_me": mine, "follow_up_questions_them": theirs, "self_disclosure_me": me_share,
                 "self_disclosure_them": them_share, "disagreement": disagree},
-                "claude-opus-5-5", "check_labels.v2", None)
+                "example-reviewer-1", "check_labels.v2", None)
 
         # Claude's trait ratings (#37): every described person rated again from the same summaries, so the checks page
         # can set the two raters side by side. Close to the local model on most traits, the other way round on one.
-        traits = checks.create_traits_batch(conn, labeller="claude")
+        traits = checks.create_traits_batch(conn, labeller="reviewer")
         conn.execute(  # the four people described for your ratings aren't tracked here: rated too, for a figure
             """INSERT INTO check_items (batch_id, position, person_ids, finding_id, subject)
                SELECT %s, 3 + row_number() OVER (ORDER BY p.id), ARRAY[p.id], f.id,
@@ -338,7 +338,7 @@ def seed(today: date | None = None) -> dict:
                WHERE f.kind = 'label' AND NOT p.tracked""", (traits,))
         rated = conn.execute("SELECT count(*) FROM check_items WHERE batch_id = %s", (traits,)).fetchone()[0]
         conn.execute("UPDATE check_batches SET title = %s WHERE id = %s",
-                     (checks._labels_title("claude", f"traits of {rated} people"), traits))
+                     (checks._labels_title("reviewer", f"traits of {rated} people"), traits))
         items = conn.execute("""SELECT i.id, f.payload FROM check_items i JOIN findings f ON f.id = i.finding_id
                                 WHERE i.batch_id = %s ORDER BY i.position""", (traits,)).fetchall()
         for n, (iid, payload) in enumerate(items):
@@ -354,7 +354,7 @@ def seed(today: date | None = None) -> dict:
             answer["conflict_handling"] = (checks.CONFLICT_UNCLEAR if style is None or n % 3 == 2 else
                                            checks.CONFLICT_STYLES[(checks.CONFLICT_STYLES.index(style) + 1) % 5]
                                            if n == 1 else style)
-            checks.record_claude(conn, traits, iid, answer, "claude-opus-5-5", "check_traits.v2", None)
+            checks.record_reviewer(conn, traits, iid, answer, "example-reviewer-1", "check_traits.v2", None)
 
         # Questions about the chats (#68): one answered from Mei Ling Tan's summaries, citing two of the four it read,
         # and one still waiting for the model.
@@ -418,7 +418,7 @@ def seed(today: date | None = None) -> dict:
                 "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
                 "conversation": read[0],
                 "checks": {"yours": yours, "polite": polite, "events": events, "model": model, "short": short, "traits": traits,
-                           "claude": claude}}
+                           "reviewer": reviewer}}
 
 
 if __name__ == "__main__":

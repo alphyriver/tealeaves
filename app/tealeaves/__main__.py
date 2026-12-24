@@ -332,10 +332,10 @@ def cmd_names_train(a):
 
 def cmd_model_bakeoff(a):
     """#82: run the same conversations through two local models, put both summaries on the Checks page as a blind
-    model comparison (#50), and score each model against the conversations Claude labelled there. Conversations are
+    model comparison (#50), and score each model against the conversations the reviewing model labelled there. Conversations are
     picked across English, Singlish and Chinese where the archive has them. Real chat text stays in the database,
-    never in a file. Where Claude labels the Checks batches (#176), it starts any that are missing first, says when
-    Claude's conversation labels aren't finished, and hands the new comparison's pairs to Claude to judge."""
+    never in a file. Where the reviewing model labels the Checks batches (#176), it starts any that are missing first, says when
+    the reviewing model's conversation labels aren't finished, and hands the new comparison's pairs to the reviewing model to judge."""
     from . import agreement, check_jobs, checks
     from . import config as cfg
     from . import db
@@ -352,7 +352,7 @@ def cmd_model_bakeoff(a):
             ctx = llm_jobs.Ctx(conn, c, llm, job_id=0)
         except llm_jobs.NoOwner as e:
             sys.exit(f"model-bakeoff: {e}")
-        check_jobs.start(conn, c)  # Claude's labels, where that is on: a batch for each kind that has none
+        check_jobs.start(conn, c)  # The reviewing model's labels, where that is on: a batch for each kind that has none
         conn.commit()
         waiting = [b for b in check_jobs.unfinished(conn) if b["kind"] == "session_labels"]
         version, template = llm_jobs.load_prompt("session_summary")
@@ -452,7 +452,7 @@ def cmd_model_bakeoff(a):
             "Which summary reads truer to the conversation?",
             {**sides, "prompt": version, "trimmed": trimmed, "labelled": len(labels), "whose": who}, pairs,
             {"note": rule_note})
-        judged = check_jobs.start(conn, c).get("check_pairs") != "off"  # Claude judges the new pairs, where on
+        judged = check_jobs.start(conn, c).get("check_pairs") != "off"  # The reviewing model judges the new pairs, where on
         conn.commit()
     print(f"Model comparison ready on the Checks page (/checks/{bid}): {len(pairs)} pairs"
           f"{', which the reviewing model judges next' if judged else ', which the reviewing model judges once its work is switched on'}. "

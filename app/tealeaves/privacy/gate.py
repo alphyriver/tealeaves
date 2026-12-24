@@ -1,6 +1,6 @@
 """The gate before free text leaves this server (#3).
 
-Free text, such as a conversation or a summary, is where a name the anonymiser missed would leak. So Claude's
+Free text, such as a conversation or a summary, is where a name the anonymiser missed would leak. So the reviewing model's
 work tasks (work_next, #41), and later summaries and search over MCP (#1), go out only
 while every check here passes. Every check is automatic and needs nothing from you but the measurement on your
 own chats (`anonymiser-eval --archive`).

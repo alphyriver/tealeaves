@@ -8,8 +8,8 @@ and its PR attaches this check against a pinned baseline run. A run here is a ro
 job is its own run, either side may name several runs (ranges and commas), compared as one set.
 
 The report compares:
-- Agreement with Claude's labels, for both sides: how the summaries each side wrote compare with the
-  conversations Claude labelled for the Checks page (#50, #176). It is reported, not a tolerance: a speed-up that changes
+- Agreement with the reviewing model's labels, for both sides: how the summaries each side wrote compare with the
+  conversations the reviewing model labelled for the Checks page (#50, #176). It is reported, not a tolerance: a speed-up that changes
   the output already shows in the model's output below.
 - Every metric rollup of the newest rollups run on each side: the change per metric and per person, broken when a
   value moves more than its tolerance. Tolerances are exact (0) unless given with --tolerance METRIC=X, where
@@ -103,10 +103,10 @@ def _side(conn, ids: list[int]) -> dict:
     }
 
 
-# ---------------------------------------------------------------- Claude's labels
+# ---------------------------------------------------------------- The reviewing model's labels
 
 def label_agreement(conn, base: list[int], cand: list[int]) -> dict:
-    """Agreement with the conversations Claude labelled for the Checks page (#50), for the summaries each side wrote.
+    """Agreement with the conversations the reviewing model labelled for the Checks page (#50), for the summaries each side wrote.
     A side that wrote no summaries of labelled conversations has no figure."""
     from . import agreement
     labels = agreement.session_labels(conn)
