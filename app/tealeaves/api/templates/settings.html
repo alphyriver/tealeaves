@@ -24,7 +24,7 @@ what it starts as. Changes apply from the next run.</p>
 {% for val, w in f.choices %}<label class="tick"><input type="radio" name="{{ f.key }}" value="{{ val }}"{{ ' checked' if val == v }}> {{ w }}</label>{% endfor %}
 </fieldset>
 {%- elif f.kind == 'choice' -%}
-<select name="{{ f.key }}" aria-label="{{ f.label }}"{{ ' disabled' if f.key.startswith('analysis.routes.') and not claude_on }}>
+<select name="{{ f.key }}" aria-label="{{ f.label }}"{{ ' disabled' if f.key.startswith('analysis.routes.') and not reviewer_on }}>
 {% for val, w in sp.choices(f, v) %}<option value="{{ val }}"{{ ' selected' if val == v }}>{{ w }}</option>{% endfor %}
 </select>
 {%- elif f.kind == 'int' -%}
@@ -61,7 +61,7 @@ what it starts as. Changes apply from the next run.</p>
 <label class="tick off"><input type="checkbox" disabled> Not available yet</label>
 {%- elif r.id == 'routes' -%}
 <table class="routes"><tbody>{% for f in r.fields %}<tr><th scope="row">{{ f.label }}</th><td>{{ control(f) }}</td></tr>{% endfor %}</tbody></table>
-{% if not claude_on %}<p class="default">Sending to an outside model is No, so every job runs on your own model.</p>{% endif %}
+{% if not reviewer_on %}<p class="default">Sending to an outside model is No, so every job runs on your own model.</p>{% endif %}
 {%- else -%}
 {% for f in r.fields %}{{ control(f) }}{% endfor %}
 {%- if r.id == 'pull_time' %}<p class="default">{{ tz }} time. Nightly pulls are {{ 'on' if nightly else 'off' }}. <a href="/telegram">Turn nightly pulls on or off</a></p>{% endif %}

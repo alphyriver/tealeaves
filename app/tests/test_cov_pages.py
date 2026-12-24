@@ -462,7 +462,7 @@ def test_confirming_a_group_size_leaves_out_a_group_over_the_limit(conn):
 def _pending(conn, job_type, key):
     jid = _job(conn, job_type, status="awaiting_approval", attempts=1, error=None, key=key)
     pid = conn.execute("""INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements)
-                          VALUES (%s, %s, 'claude', '{"hash": "h", "body": {"summaries": ["x"]}}', '[]') RETURNING id""",
+                          VALUES (%s, %s, 'outside', '{"hash": "h", "body": {"summaries": ["x"]}}', '[]') RETURNING id""",
                        (jid, job_type)).fetchone()[0]
     return jid, pid
 

@@ -1,5 +1,5 @@
 """A stand-in for Ollama, for testing the pipeline without a GPU. Answers /api/chat with valid JSON for each
-prompt type and /api/embed with fixed vectors. Every request to the model named "fake-claude" is appended to
+prompt type and /api/embed with fixed vectors. Every request to the model named "fake-outside" is appended to
 RECORD_FILE, so a test can check that nothing identifying reached the Claude route.
 
     uvicorn tests.fake_ollama:app --port 11434
@@ -15,7 +15,7 @@ from datetime import datetime, timezone
 from fastapi import FastAPI, Request
 
 app = FastAPI()
-RECORD = os.environ.get("RECORD_FILE", "/tmp/fake_claude_requests.jsonl")
+RECORD = os.environ.get("RECORD_FILE", "/tmp/fake_outside_requests.jsonl")
 
 
 def _refs(text: str) -> list[str]:
@@ -63,7 +63,7 @@ async def chat(req: Request):
     msgs = body.get("messages", [])
     system = next((m["content"] for m in msgs if m["role"] == "system"), "")
     user = "\n".join(m["content"] for m in msgs if m["role"] == "user")
-    if "fake-claude" in body.get("model", ""):
+    if "fake-outside" in body.get("model", ""):
         with open(RECORD, "a", encoding="utf-8") as f:
             f.write(json.dumps({"model": body["model"], "messages": msgs}, ensure_ascii=False) + "\n")
     content = json.dumps(_answer(system, user))
@@ -93,7 +93,7 @@ async def embeddings(req: Request):
 
 @app.get("/api/tags")
 async def tags():
-    return {"models": [{"name": n} for n in ("qwen2.5:14b", "qwen3:14b", "bge-m3", "fake-claude")]}
+    return {"models": [{"name": n} for n in ("qwen2.5:14b", "qwen3:14b", "bge-m3", "fake-outside")]}
 
 
 @app.post("/api/show")

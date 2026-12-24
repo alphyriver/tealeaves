@@ -503,21 +503,28 @@ def test_saved_finds_that_cannot_be_read_are_skipped(conn, keyring):
 # ---------- finds that are words, app wording or part of a place (#51) ----------
 
 def test_a_presidio_find_that_is_a_stopword_or_app_wording_is_never_saved(conn, keyring, monkeypatch):
-    engine = FakeEngine([("for", "PERSON", 0.9), ("Claude", "ORGANIZATION", 0.9), ("Checks", "ORGANIZATION", 0.8),
+    engine = FakeEngine([("for", "PERSON", 0.9), ("Telegram", "ORGANIZATION", 0.9), ("Checks", "ORGANIZATION", 0.8),
                          ("Darren", "PERSON", 0.9)])
     _with_engine(monkeypatch, engine)
     out, _ = _anon(conn, keyring, presidio=True).clean_text(
-        "The next task waits for approval in Checks, says Claude to Darren", False)
-    assert out == "The next task waits for approval in Checks, says Claude to Person_001"
+        "The next task waits for approval in Checks, sent over Telegram to Darren", False)
+    assert out == "The next task waits for approval in Checks, sent over Telegram to Person_001"
     assert conn.execute("SELECT token FROM pseudonyms").fetchall() == [("Person_001",)]
+
+
+def test_a_model_or_product_name_is_not_app_wording(conn, keyring, monkeypatch):
+    """The app's text names no model (#203), so a person called by one is replaced like any other name."""
+    _with_engine(monkeypatch, FakeEngine([("Claude", "PERSON", 0.9)]))
+    out, _ = _anon(conn, keyring, presidio=True).clean_text("dinner with Claude tonight", False)
+    assert out == "dinner with Person_001 tonight"
 
 
 def test_saved_finds_refused_now_no_longer_replace_words(conn, keyring):
     a = _anon(conn, keyring)
-    for kind, value in (("person", "for"), ("org", "Claude"), ("person", "lah"), ("person", "Wendell")):
+    for kind, value in (("person", "for"), ("org", "Telegram"), ("person", "lah"), ("person", "Wendell")):
         a.token_for(kind, value, "presidio")  # saved before the fix
-    out, _ = _anon(conn, keyring).clean_text("Claude's labels: waits for approval lah, ask wendell", False)
-    assert out == "Claude's labels: waits for approval lah, ask Person_003"
+    out, _ = _anon(conn, keyring).clean_text("Telegram labels: waits for approval lah, ask wendell", False)
+    assert out == "Telegram labels: waits for approval lah, ask Person_003"
     assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 4  # kept, just never matched
 
 
@@ -555,7 +562,7 @@ def test_the_sweep_saves_no_stopword_and_nothing_seen_only_inside_a_town(conn, k
 
 
 @pytest.mark.parametrize("surface, refused", [
-    ("for", True), ("For the", True), ("ok", True), ("Al", False), ("J", True), ("李", False), ("Claude", True),
+    ("for", True), ("For the", True), ("ok", True), ("Al", False), ("J", True), ("李", False), ("Claude", False), ("Telegram", True),
     ("toa payoh", True), ("Toa  Payoh", True), ("Tan", True), ("Darren", False), ("payoh", False), ("", True),
 ])
 def test_which_finds_are_refused(surface, refused):
@@ -605,7 +612,7 @@ def test_a_capitalised_word_that_is_not_an_ordinary_word_is_taken_for_a_name():
     assert _caps(text) == ["Esperanza", "Ottoline's", "Grace", "Will", "MacAllister", "Rourke", "Jun", "Sun", "Sia",
                            "Hu", "Ye", "Leopoldine", "Zoë", "José"]
     assert not _caps("美玲 iPhone USA <photo> @Esperanza")
-    assert not _caps("Claude's labels: Telegram chats in Checks, Japan and Bedok")  # app words, places
+    assert not _caps("The reviewing model's labels: Telegram chats in Checks, Japan and Bedok")  # app words, places
     assert not _caps("lowercase esperanza and ALLCAPS OTTOLINE")  # not this pass's to catch
     assert len(an.ORDINARY_ENGLISH) > 10000 and "birthday" in an.ORDINARY_ENGLISH
     assert "frank" not in an.ORDINARY_ENGLISH and "summer" not in an.ORDINARY_ENGLISH
@@ -697,7 +704,7 @@ def test_without_the_name_model_nothing_leaves_but_local_uses_go_on(conn, keyrin
     _person(conn, "Ah Boy", me=True)
     model = _NameModel(["mirelda"], down=True)
     a = _anon(conn, keyring, name_detector=model)
-    for purpose in ("mcp:check_next", "claude:session_summary"):
+    for purpose in ("mcp:check_next", "outside:session_summary"):
         with pytest.raises(names.NameModelUnavailable, match="didn't answer"):
             a.pseudonymise("ask mirelda", purpose=purpose, sweep=False)
     assert a.pseudonymise("ask mirelda", purpose="preview", sweep=False).payload == "ask mirelda"

@@ -158,18 +158,18 @@ SECTIONS = [
             less=True, keys="analysis.rollup_history_runs"),
     ]),
     Section("privacy", "Privacy and sharing", "What may leave this server.", [
-        Row("claude", "Sending to an outside model",
+        Row("outside", "Sending to an outside model",
             "Whether any job may use the outside model at all. With No, every job runs on your own model and "
             "nothing is sent. With Yes, only the jobs you set to the outside model below are sent, always with stand-ins "
             "in place of names.",
             "Default: no, everything stays on this server",
-            [Field("analysis.claude.enabled", "radio", "Sending to an outside model",
+            [Field("analysis.outside.enabled", "radio", "Sending to an outside model",
                    choices=((False, "No, everything stays on this server"), (True, "Yes, for the jobs I choose")))]),
         Row("asking", "Asking before a send",
             "Every request to the outside model waits for your OK. You can be asked about each one, or approve a kind of "
             "request, such as summaries, so it goes without asking for 30 days and then asks again.",
             "Default: let me approve a kind for 30 days",
-            [Field("analysis.claude.require_preview", "choice", "Asking before a send",
+            [Field("analysis.outside.require_preview", "choice", "Asking before a send",
                    choices=(("per_job_type", "Let me approve a kind for 30 days"),
                             ("always", "Ask about every request")))]),
         Row("own_reads", "What your own model reads",
@@ -184,7 +184,7 @@ SECTIONS = [
             "Your own model or the outside model, job by job. The outside model is used only while Sending to an "
             "outside model is Yes.",
             "Default: your own model for every job",
-            [Field(f"analysis.routes.{j}", "choice", words, choices=(("local", "Own model"), ("claude", "Outside model")))
+            [Field(f"analysis.routes.{j}", "choice", words, choices=(("local", "Own model"), ("outside", "Outside model")))
              for j, words in ROUTE_ROWS],
             less=True, keys="analysis.routes"),
         Row("work", "Ratings and picks by the reviewing model",
@@ -197,9 +197,9 @@ SECTIONS = [
         Row("budget", "Monthly outside model budget",
             "Requests that would go over it wait until the next month.",
             "Default: 2,000,000 tokens",
-            [Field("analysis.claude.monthly_token_budget", "int", "Monthly outside model budget", "tokens",
+            [Field("analysis.outside.monthly_token_budget", "int", "Monthly outside model budget", "tokens",
                    low=0, high=10 ** 10)],
-            less=True, keys="analysis.claude.monthly_token_budget"),
+            less=True, keys="analysis.outside.monthly_token_budget"),
         Row("checks", "Checks before sending",
             "Before anything leaves, names, numbers and places are replaced. The name finder (Presidio) catches "
             "names no list holds; the extra check has your own model read each payload after the replacements "
@@ -267,8 +267,8 @@ def words(f: Field, value: Any) -> str:
 
 
 def current(c: cfg.Config, f: Field) -> Any:
-    if f.key == "analysis.claude.enabled":
-        return cfg.claude_enabled(c)
+    if f.key == "analysis.outside.enabled":
+        return cfg.outside_enabled(c)
     if f.key.removeprefix("analysis.routes.") in cfg.CHECK_JOB_TYPES:
         return "mcp" if c.get(f.key) == "mcp" else "none"  # unset, or anything else, is off
     v = c.get(f.key)
@@ -283,7 +283,7 @@ def choices(f: Field, value: Any) -> tuple:
         return f.choices
     if f.key == "import.edit_recheck_days":
         return f.choices + ((value, f"{value} days"),)
-    if f.key == "analysis.claude.require_preview" and value == "never":
+    if f.key == "analysis.outside.require_preview" and value == "never":
         return f.choices + (("never", "Send without asking (set in config.yaml)"),)
     return f.choices + ((value, str(value)),)
 
@@ -353,9 +353,9 @@ def summary(section: Section, c: cfg.Config, approved: int) -> str:
     if section.id == "privacy":
         reads = "; your own model reads " + ("stand-ins" if c.get("analysis.own_model_reads") == "stand_ins"
                                              else "real names")
-        if not cfg.claude_enabled(c):
+        if not cfg.outside_enabled(c):
             return "Nothing sent to an outside model" + reads
-        jobs = [w for j, w in ROUTE_ROWS if cfg.route(c, j) == "claude"]
+        jobs = [w for j, w in ROUTE_ROWS if cfg.route(c, j) == "outside"]
         return ("Outside model for " + ", ".join(w.lower() for w in jobs) if jobs
                 else "Outside model on, but no job set to it") + \
             f"; {approved} kind{'s' if approved != 1 else ''} approved" + reads
@@ -390,8 +390,8 @@ def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
         ("Time zone for every figure", c.get("timezone") or "Asia/Singapore", ("timezone",)),
         ("Summary model", f"{c.get('analysis.models.local')}, through the model gateway" + _outside(c),
          ("analysis.models.local",)),
-        ("Outside and embedding models", f"{c.get('analysis.models.claude')}, {c.get('analysis.models.embed')}",
-         ("analysis.models.claude", "analysis.models.embed")),
+        ("Outside and embedding models", f"{c.get('analysis.models.outside')}, {c.get('analysis.models.embed')}",
+         ("analysis.models.outside", "analysis.models.embed")),
         ("Embeddings", "on" if c.get("analysis.embeddings", True) else "off", ("analysis.embeddings",)),
         ("Mood scoring model", f"{clf.get('sentiment_model') or clf.get('backend')}, device {clf.get('device')}",
          ("analysis.classifier",)),

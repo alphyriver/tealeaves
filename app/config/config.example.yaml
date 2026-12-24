@@ -34,7 +34,7 @@ analysis:
   classifier:
     backend: transformers       # lexicon = rough fallback with no GPU
     # half_precision: true      # faster on the GPU; turn on after `tealeaves sentiment-check` passes
-  routes:                       # local or claude (the outside model), per job type. It only ever gets pseudonymised text.
+  routes:                       # local or outside (the outside model), per job type. It only ever gets pseudonymised text.
     session_summary: local
     open_loops: local
     topics: local
@@ -46,8 +46,8 @@ analysis:
     # check_labels: mcp           # 50 conversations: follow-up questions, sharing, disagreement
     # check_short: mcp            # 100 short conversations, before analysis.summary_min_messages goes up
     # check_pairs: mcp            # the model comparison's blind pairs
-  claude:
-    enabled: false                  # whether any job may use the outside model; routes set to claude wait for this
+  outside:
+    enabled: false                  # whether any job may use the outside model; routes set to outside wait for this
     require_preview: per_job_type   # always (ask about each) | per_job_type (approve a kind for 30 days) | never (send without asking; not offered on the settings page)
     monthly_token_budget: 2000000
 

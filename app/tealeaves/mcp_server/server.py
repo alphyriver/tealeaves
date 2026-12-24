@@ -1,12 +1,12 @@
 """MCP server for AI clients (streamable HTTP, bearer token, LAN or Tailscale only).
 
-Claude sees pseudonyms (Person_017) and Self, never names. Every response passes pseudonymise() and is
+The reviewing model sees pseudonyms (Person_017) and Self, never names. Every response passes pseudonymise() and is
 written to outbound_log. Excluded people return nothing and are never listed. The read tools write nothing
 except the outbound log and the call record, and never return message text.
 
 The work tools (#41, check_jobs) are the exception, in their own scope ("Ratings and picks"): work_next serves the
-items of Claude's Checks batches (conversations with stand-ins in place of every name, never a subject line), the
-first of each kind held for your approval, and work_submit saves Claude's answers on those items and nowhere else.
+items of the reviewing model's Checks batches (conversations with stand-ins in place of every name, never a subject line), the
+first of each kind held for your approval, and work_submit saves the reviewing model's answers on those items and nowhere else.
 A refused answer is recorded in mcp_calls as refused, with the reason.
 
 Each app has its own token, made on the Integrations page (tokens.py): a token lists and calls only the tools
@@ -754,7 +754,7 @@ def _replace_select(from_clause: str) -> str:
 
 
 def _check_llm(c, conn):
-    """The local model for the anonymiser's sweep over conversation text, as for anything sent to Claude."""
+    """The local model for the anonymiser's sweep over conversation text, as for anything sent to the reviewing model."""
     if not c.get("anonymiser.llm_sweep"):
         return None
     from ..llm import LLM
@@ -796,7 +796,7 @@ def work_next(kind: str = "", batch: int | None = None, limit: int = 3) -> dict:
 
 
 @server.tool(description="Save the answer to one task from work_next. task: its task value. answer: JSON that "
-                         "matches its answer_schema. model: the model you are, e.g. claude-opus-5-5. Returns how many "
+                         "matches its answer_schema. model: the model you are, as its name and version. Returns how many "
                          "tasks its batch has left; an answer that can't be saved comes back as an error saying why.")
 def work_submit(task: str, answer: dict, model: str = "") -> dict:
     caller = tokens.CURRENT.get()

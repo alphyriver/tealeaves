@@ -2,8 +2,8 @@
 Self profile. Each job has a versioned prompt file, a JSON schema, the window and the ids it read, and
 stores its route, model and prompt version with every result. A new prompt version supersedes, never deletes.
 
-Route per job type comes from config (analysis.routes). The claude route sends only pseudonymised text
-through privacy.outbound.send_to_claude, and the answer is turned back into real names before it is stored.
+Route per job type comes from config (analysis.routes). The outside route sends only pseudonymised text
+through privacy.outbound.send_to_outside, and the answer is turned back into real names before it is stored.
 """
 from __future__ import annotations
 
@@ -129,8 +129,8 @@ class Ctx:
 
     def model_for(self, route: str) -> str:
         """The model a finding records. Local runs on stand-ins are marked, so switching reruns every summary."""
-        if route == "claude":
-            return self.llm.claude_alias
+        if route == "outside":
+            return self.llm.outside_alias
         return self.llm.local_alias + (STAND_INS_MARK if self.stand_ins else "")
 
     def budget(self, job_type: str, system: str, kind: str | None = None) -> tb.Budget:
@@ -147,16 +147,16 @@ class Ctx:
         route = self.route(job_type)
         self.budget(job_type, system, schema).check(user)
         schema = answer_schema or SCHEMAS[schema or job_type]
-        if route == "claude":
-            clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"claude:{job_type}")
+        if route == "outside":
+            clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"outside:{job_type}")
             msgs = [{"role": "system", "content": clean.payload["system"]},
                     {"role": "user", "content": clean.payload["user"]}]
-            res = outbound.send_to_claude(self.conn, self.c, self.llm, self.job_id, job_type, clean, msgs, schema,
+            res = outbound.send_to_outside(self.conn, self.c, self.llm, self.job_id, job_type, clean, msgs, schema,
                                           person_ids)
             res = _map_strings(res, self.anon.detokenise)
-            return res, route, self.llm.claude_alias
+            return res, route, self.llm.outside_alias
         if self.stand_ins:
-            # Same replacements as for Claude, but nothing leaves, so there is no preview, log or extra check.
+            # Same replacements as for the reviewing model, but nothing leaves, so there is no preview, log or extra check.
             clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
                                            sweep=False)
             system, user = clean.payload["system"], clean.payload["user"]
@@ -172,8 +172,8 @@ def current_model(c: cfg.Config, job_type: str) -> str:
     record another one are from before a model change and are being, or will be, written again."""
     from ..privacy import gate
 
-    if cfg.route(c, job_type) == "claude":
-        return c.get("analysis.models.claude") or "claude-reader"
+    if cfg.route(c, job_type) == "outside":
+        return c.get("analysis.models.outside") or "outside-reader"
     stand_ins = c.get("analysis.own_model_reads") == "stand_ins" or gate.reader_outside(c)
     return (c.get("analysis.models.local") or "local-reader") + (STAND_INS_MARK if stand_ins else "")
 
@@ -801,7 +801,7 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
            rows=[{"person_id": pid, "window_start": start, "window_end": end, "route": route, "model": model,
                   "prompt_version": version, "input_ref": {"session_ids": list(ref_map.values()), "fit": fit},
                   "payload": labels, "confidence": conf}])
-    if cfg.check_route(ctx.c, "check_traits") == "mcp":  # Claude rates the new labels too (#37), where that is on
+    if cfg.check_route(ctx.c, "check_traits") == "mcp":  # The reviewing model rates the new labels too (#37), where that is on
         jobs.enqueue(ctx.conn, "check_start", {}, priority=60)
     return {"person_id": pid, "traits": len(labels.get("big_five", {})), "confidence": round(conf, 2),
             "fit": _fit_words(fit)}

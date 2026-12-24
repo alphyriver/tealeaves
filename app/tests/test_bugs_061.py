@@ -168,8 +168,8 @@ def test_a_declined_payload_stays_declined_after_its_kind_is_approved_or_preview
             return {}
 
     def send(mode):
-        c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"claude": {"require_preview": mode}}}))
-        return outbound.send_to_claude(conn, c, Model(), job, "session_summary", clean, [], {}, [])
+        c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"outside": {"require_preview": mode}}}))
+        return outbound.send_to_outside(conn, c, Model(), job, "session_summary", clean, [], {}, [])
 
     with pytest.raises(outbound.HeldForApproval):
         send("per_job_type")

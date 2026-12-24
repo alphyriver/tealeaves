@@ -57,7 +57,7 @@ def test_context_from_the_servers_props(monkeypatch, tmp_path):
     llm = _llm(monkeypatch, tmp_path, routes={"/props": {"default_generation_settings": {"n_ctx": 65536}}})
     assert llm.context_tokens() == 65536 and llm.context_tokens() == 65536
     assert [c[1] for c in llm.server_calls] == ["http://gpu:8080/props"]  # asked once, then kept
-    assert llm.context_tokens("claude") == 200_000
+    assert llm.context_tokens("outside") == 200_000
     llm = _llm(monkeypatch, tmp_path, url="http://gpu:8080", routes={"/props": {"n_ctx": 32768}})
     assert llm.context_tokens() == 32768
 
@@ -95,7 +95,7 @@ def test_context_on_a_shared_router_is_the_jobs_own_model(monkeypatch, tmp_path)
               "/model/info": {"data": [
                   {"model_name": "local-reader", "litellm_params": {"model": "openai/tealeaves-reader"}},
                   {"model_name": "local-reader-alt", "litellm_params": {"model": "openai/tealeaves-reader-alt"}},
-                  {"model_name": "claude-reader", "litellm_params": {"model": "anthropic/claude"}}]}}
+                  {"model_name": "outside-reader", "litellm_params": {"model": "anthropic/claude"}}]}}
     llm = _llm(monkeypatch, tmp_path, routes=router)
     assert llm.server_id("local-reader") == "tealeaves-reader"
     assert llm.context_tokens() == 16384 and llm.context_tokens(model="local-reader-alt") == 65536
@@ -129,7 +129,7 @@ def test_tokens_from_the_servers_tokenizer_else_the_estimate(monkeypatch, tmp_pa
     assert llm.count_tokens("hello there") == 5
     assert llm.server_calls[-1] == ("POST", "http://gpu:8080/tokenize",
                                     {"content": "hello there", "model": "local-reader"})
-    assert llm.count_tokens("x" * 300, "claude") == 100  # Claude: estimated
+    assert llm.count_tokens("x" * 300, "outside") == 100  # the outside model: estimated
     down = _llm(monkeypatch, tmp_path, routes={"/tokenize": httpx.ConnectError("no")})
     assert down.count_tokens("abcdef") == 2 and down.count_tokens("abcdef") == 2
     assert len([c for c in down.server_calls if c[1].endswith("/tokenize")]) == 1  # then estimated for a while
@@ -210,7 +210,7 @@ def test_budget_leaves_room_for_the_system_prompt_answer_and_margin():
     with pytest.raises(budget.PromptTooLong, match="only 0 fit"):
         tiny.check("")
     assert budget.Budget(CharLLM(5000), "local", "something_else", "").answer == budget.DEFAULT_ANSWER
-    plain = budget.Budget(object(), "claude", "open_loops", "abc")  # a client that can't count: the defaults
+    plain = budget.Budget(object(), "outside", "open_loops", "abc")  # a client that can't count: the defaults
     assert plain.context == 200_000 and plain.system == 1
 
 

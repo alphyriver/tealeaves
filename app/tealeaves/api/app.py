@@ -1,5 +1,5 @@
 """Small web UI (FastAPI + HTMX): import status, people to track or exclude, skipped chats, settings,
-Claude payload approvals, the outbound log and life-event annotations.
+The reviewing model payload approvals, the outbound log and life-event annotations.
 
 Every page needs a signed-in session (signin.py, #6): the built-in admin, or an OIDC account an admin has let
 in. With API_TRUSTED_PROXIES and API_AUTH_HEADER set, requests that skip the proxy are also refused (see guard.py).
@@ -395,7 +395,7 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
     every = check_store.batches(conn)
     c = cfg.Config.load(conn)
     result = None
-    # a pairs result shows once every pair is judged (Claude judges blind, so only its progress shows meanwhile)
+    # a pairs result shows once every pair is judged (The reviewing model judges blind, so only its progress shows meanwhile)
     if batch and batch["kind"] == "pairs" and batch["finished"]:
         result = check_store.pair_result(conn, batch)
     elif batch and batch["kind"] != "pairs" and batch["done"]:
@@ -410,17 +410,17 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
                   chance=lambda k, n: check_store.chance_words(check_store.chance_at_least(k, n)),
                   needed=check_store.needed, agree_at=check_store.AGREE_AT, agree_from=check_store.AGREE_FROM,
                   kappa_agree=check_status.KAPPA_AGREE,
-                  claude_state=check_jobs.state(conn, c, batch) if batch else None,
-                  claude_models=[m.split("/")[-1] for m in check_store.label_models(conn, batch["id"])]
-                  if batch and batch["claude"] else [],
-                  claude_on=check_jobs.on(c),
-                  claude_waiting=check_jobs.waiting(conn, c), claude_prompt=check_jobs.PASTE_PROMPT,
+                  reviewer_state=check_jobs.state(conn, c, batch) if batch else None,
+                  reviewer_models=[m.split("/")[-1] for m in check_store.label_models(conn, batch["id"])]
+                  if batch and batch["reviewer"] else [],
+                  reviewer_on=check_jobs.on(c),
+                  reviewer_waiting=check_jobs.waiting(conn, c), reviewer_prompt=check_jobs.PASTE_PROMPT,
                   status_table=check_status.table(check_status.latest(conn)))
 
 
 @app.get("/checks", response_class=HTMLResponse)
 def checks_page(request: Request):
-    """Claude's checks of the local model (#50, #176): blind pairs, labels and ratings. Shows the first unfinished
+    """The reviewing model's checks of the local model (#50, #176): blind pairs, labels and ratings. Shows the first unfinished
     one. Your own labels from before #39 aren't listed: they stay on this server until you delete them."""
     with db.tx() as conn:
         every = check_store.batches(conn)
@@ -434,7 +434,7 @@ def check_page(request: Request, bid: int):
         batch = check_store.get_batch(conn, bid)
         if batch is None:
             return RedirectResponse("/checks?error=No+such+check.", status_code=303)
-        if not batch["claude"]:  # your own labels from before #39: kept, not shown
+        if not batch["reviewer"]:  # your own labels from before #39: kept, not shown
             return RedirectResponse("/checks?error=" + quote_plus(check_store.OWN_LABELS_GONE), status_code=303)
         return _check_page(request, conn, batch, request.query_params.get("error"))
 
@@ -1141,7 +1141,7 @@ TRAIT_NAMES = {
 
 def _traits(labels: dict) -> list[dict]:
     """Flatten the label payload's writing-style ratings into named 1-5 ratings, in reading order. The Big Five
-    are left out: the "How the models read them" section shows them with Claude's (figures.model_readings)."""
+    are left out: the "How the models read them" section shows them with the reviewing model's (figures.model_readings)."""
     out = []
     groups = [labels.get("communication_style") or {},
               {k: labels[k] for k in ("responsiveness", "politeness", "self_disclosure") if isinstance(labels.get(k), dict)}]
@@ -1603,7 +1603,7 @@ def _settings(request: Request, section: str, index: bool):
                              "signin": signin_summary},
                   signin=signin_ctx,
                   changed=settings_page.changed_here(c, cfg.load_yaml(), sources, sec),
-                  claude_on=cfg.claude_enabled(c), nightly=bool(c.get("import.platforms.telegram.api_pull")),
+                  reviewer_on=cfg.outside_enabled(c), nightly=bool(c.get("import.platforms.telegram.api_pull")),
                   new_chats={"all": "pull it", "all_except": "pull it", "only": "leave it out"}.get(
                       c.get("import.platforms.telegram.selection") or "ask", "ask me first"),
                   server=settings_page.server_rows(c) if section == "server" else [],
@@ -1750,7 +1750,7 @@ def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
                else f"{local:%-d %b}" if local.year == now.year else f"{local:%-d %b %Y}")
         size = size if size is not None else (n_tokens or 0) * 4
         out.append({"when": f"{day}, {local:%H:%M}",
-                    "to": "The outside model" if dest == "claude" else (f"An app connected over MCP, with the token {token_name}"
+                    "to": "The outside model" if dest == "outside" else (f"An app connected over MCP, with the token {token_name}"
                                                                   if token_name else "An app connected over MCP"),
                     "what": (what or outbound.purpose_label(purpose))
                             + {"preview": ", approved by you", "job_type_approval": ", approved for 30 days"}.get(approved_by or "", ""),
@@ -1791,7 +1791,7 @@ def _sample(conn, c, text: str):
 
 
 def _budget_wait(conn, c, tz) -> dict | None:
-    """Requests waiting because this month's Claude budget is used up: which kinds, and when it resets."""
+    """Requests waiting because this month's the reviewing model budget is used up: which kinds, and when it resets."""
     rows = conn.execute("""SELECT type, count(*) FROM jobs WHERE status = 'waiting_budget'
                            GROUP BY type ORDER BY count(*) DESC""").fetchall()
     if not rows:
@@ -1800,7 +1800,7 @@ def _budget_wait(conn, c, tz) -> dict | None:
     first = (now.replace(day=1) + timedelta(days=32)).replace(day=1)
     kinds = [outbound.purpose_label(t) + (f" ({n:,} requests)" if n > 1 else "") for t, n in rows]
     return {"kinds": kinds, "total": sum(n for _t, n in rows), "resets": f"{first:%-d %b}",
-            "budget": int(c.get("analysis.claude.monthly_token_budget") or 0), "used": outbound.month_tokens(conn)}
+            "budget": int(c.get("analysis.outside.monthly_token_budget") or 0), "used": outbound.month_tokens(conn)}
 
 
 def _gate_rows(st: dict, tz) -> list[dict]:
@@ -1877,8 +1877,8 @@ def privacy(request: Request, text: str = ""):
     kept_rows = [{"id": k[0], "name": k[1], "forgotten": k[2].astimezone(tz) if k[2] else None} for k in kept]
     return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
                   sample=sample, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
-                  mode=c.get("analysis.claude.require_preview") or "per_job_type", budget=budget,
-                  claude_on=cfg.claude_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
+                  mode=c.get("analysis.outside.require_preview") or "per_job_type", budget=budget,
+                  reviewer_on=cfg.outside_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
                   gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, tz), finds=finds, ordinary=ordinary,
                   today=datetime.now(tz).date(), own=own)
 
@@ -2305,7 +2305,7 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
 
 @app.get("/integrations", response_class=HTMLResponse)
 def integrations(request: Request):
-    """Apps that ask tealeaves questions: Claude Code over MCP with its tokens, Claude and ChatGPT, recent calls."""
+    """Apps that ask tealeaves questions: The reviewing model Code over MCP with its tokens, the reviewing model and ChatGPT, recent calls."""
     return _integrations(request)
 
 

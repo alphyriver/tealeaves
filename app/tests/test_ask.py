@@ -206,7 +206,7 @@ def test_questions_are_answered_locally_only_and_a_deleted_one_is_skipped(conn, 
     from tealeaves.analysis import llm_jobs
     qid = ask.ask(conn, "about 1")
     with pytest.raises(ValueError, match="your own model only"):
-        llm_jobs.job_ask(_ctx(conn, llm=AskLLM(), c=_cfg(analysis__routes__ask="claude")), {"question_id": qid})
+        llm_jobs.job_ask(_ctx(conn, llm=AskLLM(), c=_cfg(analysis__routes__ask="outside")), {"question_id": qid})
     assert llm_jobs.job_ask(_ctx(conn, llm=AskLLM()), {"question_id": 999}) == {"skipped": "the question was deleted"}
     assert llm_jobs.ask_sessions(_cfg(analysis__ask_sessions="many")) == llm_jobs.ASK_SESSIONS
     assert llm_jobs.ask_sessions(_cfg(analysis__ask_sessions=500)) == 50

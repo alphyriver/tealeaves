@@ -624,26 +624,26 @@ def _score(r, top: float) -> float | None:
 
 def model_readings(conn, pid: int, labels: dict | None) -> dict | None:
     """The models' reading of a person for the top of their page (#39): the five traits and closeness from the
-    local model's current label finding, and Claude's from the newest trait rating it gave through the MCP work
+    local model's current label finding, and the reviewing model's from the newest trait rating it gave through the MCP work
     queue (#37), each naming its rater. None when neither model has read them yet."""
     labels = labels if isinstance(labels, dict) else {}
     five_local = labels.get("big_five") or {}
     row = conn.execute(
         """SELECT i.answer, i.label_model, i.answered_at FROM check_items i JOIN check_batches b ON b.id = i.batch_id
-           WHERE b.kind = 'traits' AND b.labeller = 'claude' AND i.answered_at IS NOT NULL AND %s = ANY(i.person_ids)
+           WHERE b.kind = 'traits' AND b.labeller = 'reviewer' AND i.answered_at IS NOT NULL AND %s = ANY(i.person_ids)
            ORDER BY i.answered_at DESC, i.id DESC LIMIT 1""", (pid,)).fetchone()
-    claude = row[0] if row and isinstance(row[0], dict) else {}
-    five = [{"key": k, "name": name, "local": _score(five_local.get(k), 5), "claude": _score(claude.get(k), 5),
+    reviewer = row[0] if row and isinstance(row[0], dict) else {}
+    five = [{"key": k, "name": name, "local": _score(five_local.get(k), 5), "reviewer": _score(reviewer.get(k), 5),
              "quote": (five_local.get(k) or {}).get("quote") if isinstance(five_local.get(k), dict) else None}
             for k, name in BIG_FIVE_NAMES.items()]
-    five = [t for t in five if t["local"] is not None or t["claude"] is not None]
+    five = [t for t in five if t["local"] is not None or t["reviewer"] is not None]
     close = labels.get("closeness") if isinstance(labels.get("closeness"), dict) else {}
     closeness = {"local": _score(close, 7), "confidence": close.get("confidence"),
-                 "claude": _score(claude.get("closeness"), 7)}
-    if not five and closeness["local"] is None and closeness["claude"] is None:
+                 "reviewer": _score(reviewer.get("closeness"), 7)}
+    if not five and closeness["local"] is None and closeness["reviewer"] is None:
         return None
-    return {"five": five, "closeness": closeness, "claude": bool(claude),
-            "claude_model": (row[1] or "").split("/")[-1] if row else None, "claude_at": row[2] if row else None}
+    return {"five": five, "closeness": closeness, "reviewer": bool(reviewer),
+            "reviewer_model": (row[1] or "").split("/")[-1] if row else None, "reviewer_at": row[2] if row else None}
 
 
 def wording(conn, pid: int) -> dict | None:

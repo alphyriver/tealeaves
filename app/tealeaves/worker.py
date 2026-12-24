@@ -84,13 +84,13 @@ def h_metrics_push(conn, c, job_id, scope):
 
 
 def _queue_check_start(conn, c) -> None:
-    """Claude's labels for the Checks batches (#176), where Claude labels at least one kind through the MCP server."""
+    """The reviewing model's labels for the Checks batches (#176), where the reviewing model labels at least one kind through the MCP server."""
     if any(cfg.check_route(c, j) == "mcp" for j in cfg.CHECK_JOB_TYPES):
         jobs.enqueue(conn, "check_start", {}, priority=60)
 
 
 def h_check_start(conn, c, job_id, scope):
-    """Claude's labels for the Checks batches (#176): a batch for each kind that has none, ready for Claude to label
+    """The reviewing model's labels for the Checks batches (#176): a batch for each kind that has none, ready for the reviewing model to label
     through the MCP server."""
     return check_jobs.start(conn, c)
 
@@ -258,7 +258,7 @@ def main(once: bool = False) -> None:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         slots = model_slots(c)
-        _queue_check_start(conn, c)  # Claude's labels start without a new import once its route is on
+        _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,
                                  name=f"worker-gpu-{n}") for n in range(2, slots + 1)]
     if slots > 1:

@@ -128,12 +128,12 @@ def test_finding_provenance_lists_each_kinds_models_and_prompt_versions(conn):
     rid = runs.start(conn, "session_summary", _cfg())
     other = runs.start(conn, "topics", _cfg())
     for kind, route, model, version, run in [("summary", "local", "m1", "session_summary.v1", rid),
-                                             ("summary", "claude", "c1", "session_summary.v2", rid),
+                                             ("summary", "outside", "c1", "session_summary.v2", rid),
                                              ("summary", "local", "m1", "session_summary.v1", rid),
                                              ("topic", "local", "m9", "topics.v1", other)]:
         conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, payload, run_id)
                         VALUES (%s, 'k', %s, %s, %s, '{}', %s)""", (kind, route, model, version, run))
     models, versions = runs.finding_provenance(conn, rid)
-    assert models == {"summary": ["claude:c1", "local:m1"]}
+    assert models == {"summary": ["local:m1", "outside:c1"]}
     assert versions == {"prompt.summary": ["session_summary.v1", "session_summary.v2"]}
     assert runs.finding_provenance(conn, 999999) == ({}, {})

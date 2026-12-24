@@ -3,7 +3,7 @@
 The pages work with any OpenID Connect provider, any MCP client and any
 model behind LiteLLM, so their visible wording says so in general terms. This
 strips the Jinja and HTML markup from every template (identifiers such as
-``claude_models`` or ``analysis.claude.*`` stay allowed) and looks for product
+``reviewer_models`` or ``analysis.outside.*`` stay allowed) and looks for product
 names in what is left.
 """
 
@@ -25,7 +25,7 @@ def visible_text(source: str) -> str:
 
 
 def test_markup_is_stripped_before_the_check():
-    text = visible_text('<p data-key="claude-labels">{{ claude_models|join(", ") }} {% if claude_on %}A{% endif %}</p>')
+    text = visible_text('<p data-key="reviewer-labels">{{ reviewer_models|join(", ") }} {% if reviewer_on %}A{% endif %}</p>')
     assert not PRODUCTS.search(text)
     assert PRODUCTS.search(visible_text("<p>Sign in with Authentik</p>"))
 

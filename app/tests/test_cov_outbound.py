@@ -23,7 +23,7 @@ MESSAGES = [{"role": "user", "content": "Person_001: see you Saturday"}]
 
 
 def _cfg(mode="per_job_type", budget=2_000_000):
-    return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"claude": {
+    return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"outside": {
         "require_preview": mode, "monthly_token_budget": budget}}}))
 
 
@@ -47,7 +47,7 @@ def _job(conn, job_type="session_summary", status="pending"):
 
 
 def _send(conn, c, model, job_id, clean=None, job_type="session_summary", person_ids=()):
-    return outbound.send_to_claude(conn, c, model, job_id, job_type, clean or _clean(), MESSAGES, SCHEMA,
+    return outbound.send_to_outside(conn, c, model, job_id, job_type, clean or _clean(), MESSAGES, SCHEMA,
                                    list(person_ids))
 
 
@@ -62,7 +62,7 @@ def test_only_a_pseudonymised_payload_can_go(conn):
     model = Model()
     job = _job(conn)
     with pytest.raises(PermissionError, match="pseudonymised"):
-        outbound.send_to_claude(conn, _cfg(), model, job, "t", {"messages": ["Ana"]}, MESSAGES, SCHEMA, [])
+        outbound.send_to_outside(conn, _cfg(), model, job, "t", {"messages": ["Ana"]}, MESSAGES, SCHEMA, [])
     forged = CleanPayload({"messages": ["Ana"]}, [], "t")  # made by hand, not by pseudonymise()
     with pytest.raises(PermissionError):
         _send(conn, _cfg(), model, job, forged)
@@ -86,8 +86,8 @@ def test_a_job_with_an_excluded_person_never_goes(conn):
 def test_over_the_monthly_budget_nothing_goes(conn):
     outbound.approve_type(conn, "session_summary")
     conn.execute("INSERT INTO llm_usage (route, model, prompt_tokens, completion_tokens) VALUES "
-                 "('claude', 'claude-reader', 9000, 500), ('local', 'local-reader', 999999, 0), "
-                 "('claude', 'claude-reader', 99999, 0)")
+                 "('outside', 'outside-reader', 9000, 500), ('local', 'local-reader', 999999, 0), "
+                 "('outside', 'outside-reader', 99999, 0)")
     conn.execute("UPDATE llm_usage SET at = now() - interval '40 days' WHERE prompt_tokens = 99999")
     assert outbound.month_tokens(conn) == 9500  # Claude only, this month only
     model = Model()
@@ -107,7 +107,7 @@ def test_a_kind_not_yet_approved_waits_for_you_once(conn):
     rows = conn.execute("SELECT job_type, destination, status, payload, replacements FROM outbound_pending").fetchall()
     assert len(rows) == 1
     job_type, dest, status, payload, reps = rows[0]
-    assert (job_type, dest, status) == ("session_summary", "claude", "pending")
+    assert (job_type, dest, status) == ("session_summary", "outside", "pending")
     assert payload == {"hash": clean.hash(), "body": clean.payload, "messages": MESSAGES}
     assert reps == clean.replacements
     assert model.calls == [] and _log_rows(conn) == []
@@ -119,9 +119,9 @@ def test_once_you_approve_the_payload_it_goes_and_is_logged(conn):
         _send(conn, _cfg(), model, job, clean)
     conn.execute("UPDATE outbound_pending SET status = 'approved', decided_at = now()")
     assert _send(conn, _cfg(), model, job, clean) == {"summary": "fine"}
-    assert model.calls == [("session_summary", "claude", outbound.GATE)]
+    assert model.calls == [("session_summary", "outside", outbound.GATE)]
     (dest, purpose, job_id, by, shown, reps, what, size, tokens, h, token_id), = _log_rows(conn)
-    assert (dest, purpose, job_id, by, shown, reps) == ("claude", "session_summary", job, "preview", True, 1)
+    assert (dest, purpose, job_id, by, shown, reps) == ("outside", "session_summary", job, "preview", True, 1)
     assert what == "Conversation summary: 2 messages" and size == len(clean.json().encode())
     assert tokens == len(clean.json()) // 3 + 1500 and h == clean.hash() and token_id is None
 
@@ -183,7 +183,7 @@ def test_never_mode_sends_without_asking_and_says_so_in_the_log(conn):
 # ---------- approvals of a whole kind ----------
 
 def _set_raw(conn, value):
-    cfg.set_state(conn, "claude_approved_job_types", value)
+    cfg.set_state(conn, "outside_approved_job_types", value)
 
 
 def test_approvals_expire_after_thirty_days(conn):
@@ -230,7 +230,7 @@ def test_budget_waits_go_back_in_the_queue_when_there_is_room(conn):
     waiting = [_job(conn, status="waiting_budget"), _job(conn, "topics", status="waiting_budget")]
     other = _job(conn, "ask", status="failed")
     conn.execute("INSERT INTO llm_usage (route, model, prompt_tokens, completion_tokens) "
-                 "VALUES ('claude', 'c', 80, 30)")
+                 "VALUES ('outside', 'c', 80, 30)")
     assert outbound.release_budget_waits(conn, _cfg(budget=100)) == 0  # 110 used of 100
     assert outbound.release_budget_waits(conn, _cfg(budget=0)) == 2  # no limit now
     rows = dict(conn.execute("SELECT id, status FROM jobs").fetchall())

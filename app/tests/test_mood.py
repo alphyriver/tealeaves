@@ -45,8 +45,8 @@ def test_saved_ratings_show_only_as_counts_on_privacy_and_go_on_your_word(conn):
                             RETURNING id""").fetchone()[0]  # a check you labelled yourself before #39
     conn.execute("""INSERT INTO check_items (batch_id, position, subject, answer, answered_at, labelled_by)
                     VALUES (%s, 1, 'demo', '{}', now(), 'you'), (%s, 2, 'demo', NULL, NULL, NULL)""", (yours, yours))
-    claude = conn.execute("""INSERT INTO check_batches (kind, purpose, title, labeller)
-                             VALUES ('short_sessions', 'labels', 't', 'claude') RETURNING id""").fetchone()[0]
+    reviewer = conn.execute("""INSERT INTO check_batches (kind, purpose, title, labeller)
+                             VALUES ('short_sessions', 'labels', 't', 'reviewer') RETURNING id""").fetchone()[0]
     conn.commit()
     page = c.get("/privacy").text
     assert 'id="own"' in page
@@ -55,7 +55,7 @@ def test_saved_ratings_show_only_as_counts_on_privacy_and_go_on_your_word(conn):
     r = c.post("/privacy/own-ratings/delete", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/privacy?own_deleted=4#own"
     assert mood.count(conn) == 0 and conn.execute("SELECT count(*) FROM ratings").fetchone()[0] == 0
-    assert conn.execute("SELECT array_agg(id) FROM check_batches").fetchone()[0] == [claude]  # Claude's stays
+    assert conn.execute("SELECT array_agg(id) FROM check_batches").fetchone()[0] == [reviewer]  # the reviewing model's stays
     assert conn.execute("SELECT count(*) FROM check_items WHERE batch_id = %s", (yours,)).fetchone()[0] == 0
     assert "Deleted 4 ratings and labels." in c.get("/privacy?own_deleted=4").text
 

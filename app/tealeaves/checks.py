@@ -1,4 +1,4 @@
-"""Checks (#50): Claude's checks of the local model, on the Checks page.
+"""Checks (#50): The reviewing model's checks of the local model, on the Checks page.
 
 A batch is one check: pairs (two versions of the same thing, judged without knowing which is which: the model
 comparison, #45's life events), labels for 50 conversations (follow-up questions, self-disclosure, disagreement),
@@ -9,13 +9,13 @@ thing to label.
 Pairs are served in a shuffled order, and each pair's sides in a random order, because judges favour the first option
 shown. Nothing says which side is which until every pair in the batch is judged.
 
-Claude labels every batch through the MCP server (#176, check_jobs). Batches are titled "Claude's labels", and every
+The reviewing model labels every batch through the MCP server (#176, check_jobs). Batches are titled "the reviewing model's labels", and every
 answer records the model, prompt version and MCP token. tealeaves no longer asks you for labels (#39): batches you
 labelled before (labeller 'you') stay on this server, unshown and unused, until you delete them on the Privacy page.
 
 The tables stay on this server: they aren't readable by the Grafana role and Forget deletes every item that shows the
 forgotten person. Only the MCP check tools serve anything from them, to a token allowed to label checks: the
-conversation and summaries of a Claude batch's items, with stand-ins in place of every name, never a subject line.
+conversation and summaries of a reviewing model batch's items, with stand-ins in place of every name, never a subject line.
 """
 from __future__ import annotations
 
@@ -39,17 +39,17 @@ SHORT_FIELDS = [  # what a short conversation may hold that a summary should kee
 ]
 LANGUAGES = ("english", "singlish", "chinese")  # what model-bakeoff samples across
 SESSION_COUNT, SHORT_COUNT = 50, 100
-LABELLERS = ("you", "claude")  # 'you': your own labels from before #39, kept but not shown or used
+LABELLERS = ("you", "reviewer")  # 'you': your own labels from before #39, kept but not shown or used
 KIND_NAMES = {"pairs": "pairs", "sentiment": "messages", "session_labels": "conversations",
               "short_sessions": "short conversations", "traits": "people", "politeness": "conversations"}
-# What Claude rates in a politeness batch (#38): each side of an English conversation, 1 (rude or curt) to 5 (very
+# What the reviewing model rates in a politeness batch (#38): each side of an English conversation, 1 (rude or curt) to 5 (very
 # polite), set against the word-list score of the same side's English messages there.
 POLITENESS_FIELDS = [("politeness_me", "Your messages"), ("politeness_them", "Their messages")]
 POLITENESS_COUNT = 40
 POLITENESS_MIN = 2  # English messages with text each side needs in a conversation for it to be rated
 OWN_LABELS_GONE = ("That check holds your own labels, which tealeaves no longer uses. They stay on this server "
                    "until you delete them on the Privacy page.")
-# What Claude rates for each person (#37): (key, name, top of the scale), and where the local model's label finding
+# What the reviewing model rates for each person (#37): (key, name, top of the scale), and where the local model's label finding
 # holds the same rating (a key of big_five or communication_style, or the payload itself).
 TRAIT_FIELDS = [
     ("openness", "Openness", 5), ("conscientiousness", "Conscientiousness", 5), ("extraversion", "Extraversion", 5),
@@ -63,7 +63,7 @@ TRAIT_GROUPS = {**{k: "big_five" for k in ("openness", "conscientiousness", "ext
                                            "emotional_stability")},
                 **{k: "communication_style" for k in ("directness", "warmth", "formality", "verbosity",
                                                       "humour_frequency", "question_asking")}}
-# The five conflict styles the local model picks from (Thomas-Kilmann), which Claude picks from too in the traits
+# The five conflict styles the local model picks from (Thomas-Kilmann), which the reviewing model picks from too in the traits
 # check (#18), or says it can't tell
 CONFLICT_STYLES = ("collaborating", "compromising", "accommodating", "avoiding", "competing")
 CONFLICT_UNCLEAR = "unclear"
@@ -78,21 +78,21 @@ class CheckError(ValueError):
 
 
 def _labels_title(labeller: str, what: str) -> str:
-    return f"{'The reviewing model' + chr(39) + 's' if labeller == 'claude' else 'Your'} labels: {what}"
+    return f"{'The reviewing model' + chr(39) + 's' if labeller == 'reviewer' else 'Your'} labels: {what}"
 
 
 # ---------------------------------------------------------------- making batches
 
 def create_pairs(conn, purpose: str, title: str, question: str, sides: dict, pairs: list[dict],
                  rule: dict | None = None, seed: int | None = None) -> int:
-    """A batch of pairs for Claude to judge. Each pair: subject, text_a, text_b, and optionally person_ids and
+    """A batch of pairs for the reviewing model to judge. Each pair: subject, text_a, text_b, and optionally person_ids and
     session_id. The order of the pairs and which side is served first are shuffled."""
     if not pairs:
         raise CheckError("no pairs to judge")
     rng = random.Random(seed)
     bid = conn.execute(
         """INSERT INTO check_batches (kind, purpose, title, question, rule, sides, labeller)
-           VALUES ('pairs', %s, %s, %s, %s, %s, 'claude') RETURNING id""",
+           VALUES ('pairs', %s, %s, %s, %s, %s, 'reviewer') RETURNING id""",
         (purpose, f"{title} (the reviewing model's labels)", question, Jsonb(rule or {}), Jsonb(sides))).fetchone()[0]
     order = list(pairs)
     rng.shuffle(order)
@@ -110,10 +110,10 @@ def _analysed_direct_chats() -> str:
               AND p.forgotten_at IS NULL AND NOT p.excluded"""
 
 
-def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None, labeller: str = "claude") -> int:
+def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None, labeller: str = "reviewer") -> int:
     """Conversations to label for follow-up questions, self-disclosure and disagreement: at least six messages,
     from one-to-one chats with people you analyse, tracked people first. The subject line names the person for the
-    page only: Claude's labelling job never reads it."""
+    page only: The reviewing model's labelling job never reads it."""
     rows = conn.execute(
         f"""SELECT s.id, s.started_at, ch.counterpart_person_id, p.display_name FROM sessions s
             JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
@@ -134,7 +134,7 @@ def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None, 
 
 
 def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, below: int | None = None,
-                       labeller: str = "claude") -> int:
+                       labeller: str = "reviewer") -> int:
     """Short conversations to check (#89): the ones a minimum of `below` messages would leave without a summary
     (the suggested 4 by default), from one-to-one chats with people you analyse."""
     from .analysis import tiny
@@ -167,8 +167,8 @@ def local_score(payload: dict, key: str) -> float | None:
     return float(r["score"]) if isinstance(r, dict) and isinstance(r.get("score"), (int, float)) else None
 
 
-def create_traits_batch(conn, labeller: str = "claude") -> int | None:
-    """Claude's trait ratings (#37): one item for each tracked person whose current label finding from the local
+def create_traits_batch(conn, labeller: str = "reviewer") -> int | None:
+    """The reviewing model's trait ratings (#37): one item for each tracked person whose current label finding from the local
     model has no item yet, so a new set of labels gets a new batch. None when every finding has one. The subject
     line names the person for the page only: the work queue never reads it."""
     rows = conn.execute(
@@ -192,7 +192,7 @@ def create_traits_batch(conn, labeller: str = "claude") -> int | None:
 
 
 def trait_agreement(conn, bid: int) -> dict:
-    """Claude's ratings in a traits batch against the local model's, each against the label finding it was made for:
+    """The reviewing model's ratings in a traits batch against the local model's, each against the label finding it was made for:
     per trait, the rank agreement (Spearman) across people both rated, how many, the average gap in points, and
     whether the two agree (AGREE_AT); no figure from fewer than AGREE_FROM people. Two models agreeing shows they are
     consistent, not that they are right."""
@@ -214,9 +214,9 @@ def trait_agreement(conn, bid: int) -> dict:
 
 
 def conflict_agreement(conn, bid: int) -> dict:
-    """Claude's conflict style for each person in a traits batch (#18) against the local model's, where the local
+    """The reviewing model's conflict style for each person in a traits batch (#18) against the local model's, where the local
     model gave one: Cohen's kappa over the people both gave a style (no figure from fewer than AGREE_FROM), and how
-    many of the people the local model labelled Claude found unclear. Many unclear says the label claims more than
+    many of the people the local model labelled the reviewing model found unclear. Many unclear says the label claims more than
     the conversations show."""
     from .agreement import kappa
 
@@ -234,7 +234,7 @@ def conflict_agreement(conn, bid: int) -> dict:
 
 def politeness_scores(conn, sid: int) -> dict[str, dict]:
     """The word-list politeness of each side of one conversation (#38): the mean score of that side's English
-    messages (wording.politeness, from Danescu-Niculescu-Mizil et al. 2013), over the messages Claude is served, and
+    messages (wording.politeness, from Danescu-Niculescu-Mizil et al. 2013), over the messages the reviewing model is served, and
     how many there were. {field: {"score": mean or None, "messages": n}}."""
     from .analysis import wording
     from .analysis.sessions import session_messages
@@ -250,10 +250,10 @@ def politeness_scores(conn, sid: int) -> dict[str, dict]:
 
 
 def create_politeness_batch(conn, n: int = POLITENESS_COUNT, seed: int | None = None,
-                            labeller: str = "claude") -> int:
-    """English conversations for Claude to rate for politeness (#38): six messages or more, from one-to-one chats
+                            labeller: str = "reviewer") -> int:
+    """English conversations for the reviewing model to rate for politeness (#38): six messages or more, from one-to-one chats
     with people you analyse, where each side wrote at least POLITENESS_MIN English messages with text. Tracked
-    people first. The subject line names the person for the page only: Claude's job never reads it."""
+    people first. The subject line names the person for the page only: The reviewing model's job never reads it."""
     candidates = conn.execute(
         f"""SELECT s.id, s.started_at, ch.counterpart_person_id, p.display_name FROM sessions s
             JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
@@ -279,7 +279,7 @@ def create_politeness_batch(conn, n: int = POLITENESS_COUNT, seed: int | None = 
 
 
 def politeness_agreement(conn, bid: int) -> dict:
-    """Claude's politeness ratings in a batch against the word-list score of the same side of each conversation:
+    """The reviewing model's politeness ratings in a batch against the word-list score of the same side of each conversation:
     per side, the rank agreement (Spearman) across conversations, how many, and whether the two agree (AGREE_AT);
     no figure from fewer than AGREE_FROM conversations. A side with no English message left is skipped."""
     from .agreement import spearman
@@ -301,7 +301,7 @@ FORMALITY_SOURCES = [("words", "The formality word list"), ("model", "The formal
 
 
 def formality_agreement(conn, bid: int) -> dict:
-    """Claude's formality ratings in a traits batch (#18) against each person's formality as the word list and the
+    """The reviewing model's formality ratings in a traits batch (#18) against each person's formality as the word list and the
     classifier model measure it over all their messages to you: per measure, the rank agreement (Spearman) across
     people, how many, and whether the two agree (AGREE_AT); no figure from fewer than AGREE_FROM people. The model
     replaces the word list only if it agrees better (check_status.formality_source)."""
@@ -309,25 +309,25 @@ def formality_agreement(conn, bid: int) -> dict:
 
     rows = conn.execute("""SELECT person_ids[1], answer FROM check_items WHERE batch_id = %s
                              AND answered_at IS NOT NULL AND cardinality(person_ids) = 1""", (bid,)).fetchall()
-    claude = {pid: float(a["formality"]["score"]) for pid, a in rows
+    reviewer = {pid: float(a["formality"]["score"]) for pid, a in rows
               if isinstance((a or {}).get("formality"), dict) and a["formality"].get("score") is not None}
     # the word list's share of formal words is kept per quarter, not over all time: add its counts up
     words = conn.execute(
         """SELECT person_id, sum(value) FILTER (WHERE metric = 'formal.received'), sum(value) FROM metric_rollups
            WHERE scope = 'person' AND period = 'quarter' AND metric IN ('formal.received', 'informal.received')
-             AND person_id = ANY(%s) GROUP BY person_id""", (list(claude),)).fetchall()
+             AND person_id = ANY(%s) GROUP BY person_id""", (list(reviewer),)).fetchall()
     model = conn.execute(
         """SELECT person_id, value FROM metric_rollups WHERE scope = 'person' AND period = 'all'
-             AND metric = 'formality_model.received' AND person_id = ANY(%s)""", (list(claude),)).fetchall()
+             AND metric = 'formality_model.received' AND person_id = ANY(%s)""", (list(reviewer),)).fetchall()
     by = {"words": {pid: (formal or 0) / both for pid, formal, both in words if both},
           "model": {pid: v for pid, v in model if v is not None}}
     out = []
     for key, name in FORMALITY_SOURCES:
-        pairs = [(v, claude[pid]) for pid, v in by[key].items()]
+        pairs = [(v, reviewer[pid]) for pid, v in by[key].items()]
         rho = spearman([a for a, _ in pairs], [b for _, b in pairs]) if len(pairs) >= AGREE_FROM else None
         out.append({"key": key, "name": name, "people": len(pairs), "rho": rho,
                     "agree": None if rho is None else rho >= AGREE_AT})
-    return {"sources": out, "people": len(claude)}
+    return {"sources": out, "people": len(reviewer)}
 
 
 # ---------------------------------------------------------------- reading batches
@@ -343,12 +343,12 @@ def _batch(row) -> dict:
     return {"id": bid, "kind": kind, "purpose": purpose, "title": title, "question": question, "rule": rule or {},
             "sides": sides or {}, "created_at": created, "finished_at": finished, "total": total, "done": done,
             "finished": total > 0 and done == total, "unit": KIND_NAMES[kind], "labeller": labeller,
-            "claude": labeller == "claude"}
+            "reviewer": labeller == "reviewer"}
 
 
 def batches(conn) -> list[dict]:
-    """Claude's batches, unfinished ones first, newest first. Your own from before #39 aren't listed."""
-    rows = conn.execute(f"""SELECT {BATCH_COLUMNS} FROM check_batches b WHERE b.labeller = 'claude'
+    """The reviewing model's batches, unfinished ones first, newest first. Your own from before #39 aren't listed."""
+    rows = conn.execute(f"""SELECT {BATCH_COLUMNS} FROM check_batches b WHERE b.labeller = 'reviewer'
                             ORDER BY b.finished_at IS NOT NULL, b.id DESC""")
     return [_batch(r) for r in rows.fetchall()]
 
@@ -358,12 +358,12 @@ def get_batch(conn, bid: int) -> dict | None:
     return _batch(row) if row else None
 
 
-def record_claude(conn, bid: int, iid: int, value: dict, model: str, prompt_version: str,
+def record_reviewer(conn, bid: int, iid: int, value: dict, model: str, prompt_version: str,
                   token_id: int | None) -> None:
-    """Store Claude's answer to one item of a Claude batch, with the model (as the MCP client reported it), the
+    """Store the reviewing model's answer to one item of a reviewing model batch, with the model (as the MCP client reported it), the
     prompt version and the MCP token it came through."""
     conn.execute(
-        """UPDATE check_items SET answer = %s, answered_at = now(), labelled_by = 'claude', label_model = %s,
+        """UPDATE check_items SET answer = %s, answered_at = now(), labelled_by = 'reviewer', label_model = %s,
                   prompt_version = %s, label_token_id = %s
            WHERE id = %s AND batch_id = %s AND answered_at IS NULL""",
         (Jsonb(value), model, prompt_version, token_id, iid, bid))
@@ -371,14 +371,14 @@ def record_claude(conn, bid: int, iid: int, value: dict, model: str, prompt_vers
 
 
 def finish_if_done(conn, bid: int) -> None:
-    """Mark a batch finished once every item is answered. A batch Claude finished may change how far the metrics
+    """Mark a batch finished once every item is answered. A batch the reviewing model finished may change how far the metrics
     have been checked (#36), so the statuses are worked out again."""
     done = conn.execute(
         """UPDATE check_batches SET finished_at = now() WHERE id = %s AND finished_at IS NULL
              AND EXISTS (SELECT 1 FROM check_items WHERE batch_id = %s)
              AND NOT EXISTS (SELECT 1 FROM check_items WHERE batch_id = %s AND answered_at IS NULL)
            RETURNING labeller""", (bid, bid, bid)).fetchone()
-    if done and done[0] == "claude":
+    if done and done[0] == "reviewer":
         from . import check_status
         check_status.refresh_quietly(conn, batch_id=bid)
 
@@ -400,9 +400,9 @@ def judged_pairs(conn, bid: int) -> list[dict]:
 
 
 def label_models(conn, bid: int) -> list[str]:
-    """The models that gave Claude's answers in a batch."""
+    """The models that gave the reviewing model's answers in a batch."""
     return [r[0] for r in conn.execute(
-        """SELECT DISTINCT label_model FROM check_items WHERE batch_id = %s AND labelled_by = 'claude'
+        """SELECT DISTINCT label_model FROM check_items WHERE batch_id = %s AND labelled_by = 'reviewer'
              AND label_model IS NOT NULL ORDER BY 1""", (bid,)).fetchall()]
 
 
@@ -476,7 +476,7 @@ def unit_words(batch: dict) -> str:
         ("judged" if batch["kind"] == "pairs" else "rated" if batch["kind"] in ("traits", "politeness") else "labelled")
 
 
-NOT_STARTED = [  # (kind, what the batch holds, what it checks), for the kinds of labels Claude has no batch of yet
+NOT_STARTED = [  # (kind, what the batch holds, what it checks), for the kinds of labels the reviewing model has no batch of yet
     ("session_labels", f"{SESSION_COUNT} conversations",
      "The measure the summary model is picked by: follow-up questions, personal sharing and disagreements."),
     ("short_sessions", f"{SHORT_COUNT} short conversations",
@@ -489,8 +489,8 @@ NOT_STARTED = [  # (kind, what the batch holds, what it checks), for the kinds o
 
 
 def not_started(conn) -> list[tuple[str, str, str]]:
-    """The kinds of labels Claude has no batch of yet, for the Checks page."""
-    have = {r[0] for r in conn.execute("SELECT DISTINCT kind FROM check_batches WHERE labeller = 'claude'").fetchall()}
+    """The kinds of labels the reviewing model has no batch of yet, for the Checks page."""
+    have = {r[0] for r in conn.execute("SELECT DISTINCT kind FROM check_batches WHERE labeller = 'reviewer'").fetchall()}
     return [row for row in NOT_STARTED if row[0] not in have]
 
 

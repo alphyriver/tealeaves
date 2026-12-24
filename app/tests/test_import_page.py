@@ -34,7 +34,7 @@ def test_contents_list_has_three_groups(conn):
 def test_contents_counts_say_what_they_count(conn):
     from test_reading_pages import _seed
     _seed(conn)
-    conn.execute("INSERT INTO outbound_pending (job_type, destination, payload, replacements) VALUES ('person_labels', 'claude', '{}', '[]')")
+    conn.execute("INSERT INTO outbound_pending (job_type, destination, payload, replacements) VALUES ('person_labels', 'outside', '{}', '[]')")
     conn.commit()
     nav = _client().get("/import").text.split('aria-label="Contents"')[1].split("</nav>")[0]
     assert re.search(r'<span class="count">\d+ tracked</span>', nav)

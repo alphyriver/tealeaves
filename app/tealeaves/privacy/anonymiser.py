@@ -67,11 +67,12 @@ themselves then there these they this those through to too under until up very w
 while who whom why with would you your yours yourself yourselves ok okay yes yeah still lah leh lor meh sia hor eh
 wah lol haha
 """.split())
-# The app's own wording, which goes out with every MCP answer: check tool titles and instructions name Claude and
-# tealeaves, notes name pages. A Presidio or sweep find that is one of these isn't saved, and a saved find never
-# matches inside one, so "Claude's labels" stays as written (#51). Contacts' names are still matched everywhere.
+# The app's own wording, which goes out with every MCP answer: check tool titles and instructions name tealeaves,
+# notes name pages. A Presidio or sweep find that is one of these isn't saved, and a saved find never matches inside
+# one, so "Checks" stays as written (#51). Contacts' names are still matched everywhere. No model or product name is
+# on the list (#203): the app's text doesn't use one, so a contact called by one is caught like any other name.
 APP_WORDS = frozenset({
-    "claude", "anthropic", "tealeaves", "telegram", "mcp", "people", "checks", "status", "settings", "privacy",
+    "tealeaves", "telegram", "mcp", "people", "checks", "status", "settings", "privacy",
     "integrations", "import", "chats", "life events", "mood", "you page", "json", "schema", "boolean", "array", "enum",
 })
 
@@ -146,7 +147,7 @@ def refused_find(surface: str) -> bool:
             or all(w in STOPWORDS for w in s.split()))
 
 
-# The capitalised-word pass (#60), for conversation text that goes to Claude: a capitalised word that isn't known
+# The capitalised-word pass (#60), for conversation text that goes to the reviewing model: a capitalised word that isn't known
 # to be an ordinary word may be the name of someone who isn't a contact, so it becomes [NAME]. Recall matters more
 # than precision here: an ordinary word replaced costs a label little, a name sent out can't be taken back.
 # Any letters, accented ones too (Zoë, José); caps_spans keeps those that start upper case and aren't all capitals.
@@ -239,7 +240,7 @@ class Replacement:
 
 @dataclass
 class CleanPayload:
-    """A payload that has been through pseudonymise(). Only this type may be sent to Claude or MCP."""
+    """A payload that has been through pseudonymise(). Only this type may be sent to an outside model or MCP."""
     payload: object
     replacements: list[dict]
     purpose: str
@@ -663,7 +664,7 @@ class Anonymiser:
         capitalised words that aren't known ordinary words with [NAME] (#60), for conversation text.
 
         With the name model switched on (#67), every string is first read by it in one request. If it doesn't
-        answer, before or while the payload is cleaned, a payload that would leave the server (an MCP answer, a Claude
+        answer, before or while the payload is cleaned, a payload that would leave the server (an MCP answer, an outside model
         job) raises NameModelUnavailable rather than go out without it; local uses (the Preview page, your own model)
         go on without it."""
         if sweep is None:
@@ -736,7 +737,7 @@ class Anonymiser:
         return False
 
     def detokenise(self, text: str) -> str:
-        """Swap tokens back to real names, for showing a Claude answer to you locally."""
+        """Swap tokens back to real names, for showing an outside model's answer to you locally."""
         from ..db import me_person_id
 
         me = me_person_id(self.conn)

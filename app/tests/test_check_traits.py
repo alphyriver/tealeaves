@@ -27,7 +27,7 @@ def keys(tmp_path, monkeypatch):
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
     (tmp_path / "config.yaml").write_text(BASE_YAML + "analysis:\n" + _routes(check_traits="mcp")
-                                          + "  claude:\n    require_preview: never\n")
+                                          + "  outside:\n    require_preview: never\n")
     return tmp_path
 
 
@@ -106,7 +106,7 @@ def test_a_batch_has_one_item_per_tracked_person_and_new_labels_get_a_new_batch(
     out = check_jobs.start(conn, _cfg(analysis__routes=TRAITS_ON))
     assert out["check_traits"].startswith("batch ")
     (batch,) = [b for b in checks.batches(conn) if b["kind"] == "traits"]
-    assert batch["claude"] and batch["total"] == 1 and batch["title"] == "The reviewing model's labels: traits of 1 people"
+    assert batch["reviewer"] and batch["total"] == 1 and batch["title"] == "The reviewing model's labels: traits of 1 people"
     assert check_jobs.start(conn, _cfg(analysis__routes=TRAITS_ON))["check_traits"] == "nothing to do"
     assert check_jobs.drop_unsendable(conn, batch["id"]) == 0  # a person's item has no conversation, and stays
     new = _label(conn, arch["pid"], arch["sessions"], {"openness": 2, "extraversion": 3})
@@ -116,7 +116,7 @@ def test_a_batch_has_one_item_per_tracked_person_and_new_labels_get_a_new_batch(
 
 
 @needs_db
-def test_claude_rates_over_mcp_from_the_summaries_and_no_real_name_is_served(conn, keys):
+def test_outside_rates_over_mcp_from_the_summaries_and_no_real_name_is_served(conn, keys):
     from tealeaves import check_jobs, checks
     from tealeaves.mcp_server import server
     arch = _archive(conn)
@@ -141,11 +141,11 @@ def test_claude_rates_over_mcp_from_the_summaries_and_no_real_name_is_served(con
     for secret in SECRETS:
         assert secret.lower() not in text
     assert "person_" in text
-    res = _as(caller, server.work_submit, task["task"], _answer(), model="claude-opus-5-5")
+    res = _as(caller, server.work_submit, task["task"], _answer(), model="example-reviewer-1")
     assert res["left"] == 0
     answer, by, model, version, finding = conn.execute(
         "SELECT answer, labelled_by, label_model, prompt_version, finding_id FROM check_items").fetchone()
-    assert (by, model, finding) == ("claude", "claude-opus-5-5", fid) and version.endswith("v2")
+    assert (by, model, finding) == ("reviewer", "example-reviewer-1", fid) and version.endswith("v2")
     assert answer["openness"] == {"score": 3, "confidence": 0.6}
     logged = " ".join(w for (w,) in conn.execute("SELECT what FROM outbound_log").fetchall()).lower()
     assert not any(s.lower() in logged for s in SECRETS)
@@ -170,7 +170,7 @@ def test_agreement_per_trait_needs_five_people_and_says_whether_the_two_agree(co
         k = people.index(pid)
         answer = _answer(top_open=1 + k % 5, closeness=min(7, 1 + k))
         answer["extraversion"] = {"score": 1 + k % 5, "confidence": 0.5}  # the reverse of the local order
-        checks.record_claude(conn, bid, iid, answer, "claude-opus-5-5", "check_traits.v2", None)
+        checks.record_reviewer(conn, bid, iid, answer, "example-reviewer-1", "check_traits.v2", None)
         if n == 3:
             early = {t["key"]: t for t in checks.trait_agreement(conn, bid)["traits"]}
             assert early["openness"]["rho"] is None and early["openness"]["people"] == 4  # too few yet
@@ -188,7 +188,7 @@ def test_agreement_per_trait_needs_five_people_and_says_whether_the_two_agree(co
 
 
 @needs_db
-def test_the_conflict_style_is_set_against_the_local_models_by_kappa_with_how_often_claude_cant_tell(conn):
+def test_the_conflict_style_is_set_against_the_local_models_by_kappa_with_how_often_outside_cant_tell(conn):
     """#18: conflict handling is kept, with a check status from Claude's style for the people the local model
     labelled. Claude finding many of them unclear is the sign the label claims more than the conversations show."""
     from tealeaves import check_status as cs
@@ -208,10 +208,10 @@ def test_the_conflict_style_is_set_against_the_local_models_by_kappa_with_how_of
                          (bid,)).fetchall()
     # Claude agrees on five of the six with a style, can't tell for the last labelled one, and gives a style for
     # the person the local model left without one (not counted: nothing to compare with)
-    claude = {0: "avoiding", 1: "avoiding", 2: "competing", 3: "collaborating", 4: "accommodating",
+    reviewer = {0: "avoiding", 1: "avoiding", 2: "competing", 3: "collaborating", 4: "accommodating",
               5: "avoiding", 6: "avoiding", 7: "unclear"}
     for iid, pid in items:
-        checks.record_claude(conn, bid, iid, _answer(conflict=claude[people.index(pid)]), "claude-opus-5-5",
+        checks.record_reviewer(conn, bid, iid, _answer(conflict=reviewer[people.index(pid)]), "example-reviewer-1",
                              "check_traits.v2", None)
     res = checks.conflict_agreement(conn, bid)
     assert (res["people"], res["labelled"], res["unclear"]) == (6, 7, 1)
@@ -240,6 +240,6 @@ def test_a_traits_batch_from_before_the_conflict_style_gives_no_conflict_figure(
     (iid,) = conn.execute("SELECT id FROM check_items WHERE batch_id = %s", (bid,)).fetchone()
     old = _answer()
     del old["conflict_handling"]  # answered with check_traits.v1
-    checks.record_claude(conn, bid, iid, old, "claude-opus-5-5", "check_traits.v1", None)
+    checks.record_reviewer(conn, bid, iid, old, "example-reviewer-1", "check_traits.v1", None)
     assert checks.conflict_agreement(conn, bid) == {"people": 0, "kappa": None, "labelled": 0, "unclear": 0}
     assert cs.compute(conn)["conflict_handling"] == {"status": "unchecked", "figure": None}

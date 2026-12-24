@@ -35,7 +35,7 @@ def keys(tmp_path, monkeypatch):
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
     (tmp_path / "config.yaml").write_text(BASE_YAML + "analysis:\n" + _routes(**ONLY_POLITENESS)
-                                          + "  claude:\n    require_preview: never\n")
+                                          + "  outside:\n    require_preview: never\n")
     return tmp_path
 
 
@@ -76,7 +76,7 @@ def _rate(conn, bid, rating):
     for iid, sid in conn.execute("SELECT id, session_id FROM check_items WHERE batch_id = %s ORDER BY position",
                                  (bid,)).fetchall():
         me, them = rating(sid)
-        checks.record_claude(conn, bid, iid, {"politeness_me": me, "politeness_them": them}, "claude-test",
+        checks.record_reviewer(conn, bid, iid, {"politeness_me": me, "politeness_them": them}, "reviewer-test",
                              "check_politeness.v1", None)
 
 
@@ -120,7 +120,7 @@ def test_a_batch_takes_english_conversations_where_both_sides_wrote(conn):
     arch = _archive(conn)  # three long conversations, three of two messages
     bid = checks.create_politeness_batch(conn, seed=1)
     batch = checks.get_batch(conn, bid)
-    assert batch["claude"] and batch["kind"] == "politeness" and batch["unit"] == "conversations"
+    assert batch["reviewer"] and batch["kind"] == "politeness" and batch["unit"] == "conversations"
     assert batch["title"] == "The reviewing model's labels: politeness in 3 conversations"
     rows = conn.execute("SELECT session_id, person_ids, subject FROM check_items WHERE batch_id = %s",
                         (bid,)).fetchall()
@@ -129,7 +129,7 @@ def test_a_batch_takes_english_conversations_where_both_sides_wrote(conn):
 
 
 @needs_db
-def test_claude_rates_over_mcp_from_the_conversation_and_no_real_name_is_served(conn, keys):
+def test_outside_rates_over_mcp_from_the_conversation_and_no_real_name_is_served(conn, keys):
     from tealeaves import check_jobs, checks
     from tealeaves.analysis import llm_jobs
     from tealeaves.mcp_server import server
@@ -153,11 +153,11 @@ def test_claude_rates_over_mcp_from_the_conversation_and_no_real_name_is_served(
     with pytest.raises(server.Refused, match="answer_schema"):
         _as(caller, server.work_submit, task["task"], {"politeness_me": 6, "politeness_them": 3})
     for t in got["tasks"]:
-        _as(caller, server.work_submit, t["task"], {"politeness_me": 4, "politeness_them": 3}, model="claude-opus-5-5")
+        _as(caller, server.work_submit, t["task"], {"politeness_me": 4, "politeness_them": 3}, model="example-reviewer-1")
     answer, by, model, version = conn.execute(
         "SELECT answer, labelled_by, label_model, prompt_version FROM check_items LIMIT 1").fetchone()
     assert answer == {"politeness_me": 4, "politeness_them": 3}
-    assert (by, model) == ("claude", "claude-opus-5-5") and version.endswith("v1")
+    assert (by, model) == ("reviewer", "example-reviewer-1") and version.endswith("v1")
     assert checks.get_batch(conn, listed[0]["batch"])["finished"]
     logged = " ".join(w for (w,) in conn.execute("SELECT what FROM outbound_log").fetchall()).lower()
     assert not any(s.lower() in logged for s in SECRETS)
@@ -195,7 +195,7 @@ def test_agreement_per_side_needs_five_conversations_and_sets_the_word_lists_sta
     line = cs.line(cs.latest(conn), cs.PERSON_SECTIONS["wording"])
     assert line["status"] == "agree"
     assert line["text"].startswith("Models agree on politeness in English messages. The word list against "
-                                   "the reviewing model, via MCP (claude-test, as the client reported it), over 6 conversations.")
+                                   "the reviewing model, via MCP (reviewer-test, as the client reported it), over 6 conversations.")
     assert line["text"].endswith("Values words and what the words are about are descriptive.")
 
 
@@ -216,5 +216,5 @@ def test_the_checks_page_shows_each_sides_agreement(conn, keys):
         "The reviewing model's ratings against the politeness word list" in page
     assert "<td>Your messages</td>" in page and "<td>Agree</td>" in page
     assert "<td>Their messages</td>" in page and "No figure: the scores do not vary" in page  # all a 3
-    assert "Rated by the reviewing model through the MCP server (claude-test" in page
+    assert "Rated by the reviewing model through the MCP server (reviewer-test" in page
     assert "Danescu-Niculescu-Mizil" in page and "6 of 6 conversations rated" in page

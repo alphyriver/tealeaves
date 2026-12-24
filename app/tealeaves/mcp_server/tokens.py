@@ -7,7 +7,7 @@ keeps the old hash working for ROTATE_GRACE, so the app using it can be updated.
 
 Each token may call only the tools in its scope. Every token sees stand-ins (Person_017) and never names: there
 is no option to send real names to any outside app (#46, 2026-12-19). The work tools (#41) read conversation text
-with stand-ins and save Claude's ratings and picks, so they are in no preset but their own ("Ratings and picks"),
+with stand-ins and save the reviewing model's ratings and picks, so they are in no preset but their own ("Ratings and picks"),
 and the server token doesn't get them: you give them to a token on purpose. Tokens given the check tools before
 they were renamed keep them (migration 022).
 

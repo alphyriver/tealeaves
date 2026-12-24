@@ -1,5 +1,5 @@
 # Ordinary English words, from SCOWL 2020.12.07 (english-words up to size 20, without common names),
-# built by app/tools/build_common_words.py. A capitalised word in conversation text sent to Claude that isn't one
+# built by app/tools/build_common_words.py. A capitalised word in conversation text sent to the reviewing model that isn't one
 # of these, or another word the anonymiser knows, is replaced with [NAME] (#60).
 #
 # SCOWL's notice, as its licence asks:

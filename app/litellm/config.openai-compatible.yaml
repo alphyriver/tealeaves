@@ -10,7 +10,7 @@
 #      run records which models it had.
 #   5. docker compose up -d without --profile ollama.
 #
-# The aliases (local-reader, local-reader-alt, local-embed, claude-reader) are what the app asks for; keep
+# The aliases (local-reader, local-reader-alt, local-embed, outside-reader) are what the app asks for; keep
 # them. Context length is set on your server, not here: give the reader models at least 16384 tokens, and
 # serve the embedding model with embeddings turned on (llama-server: --embeddings, or embeddings = true in
 # its preset). Sessions are stored as 1024-dimension vectors, so the embedding model must be bge-m3 or
@@ -31,10 +31,10 @@ model_list:
       model: openai/bge-m3
       api_base: http://192.168.1.20:8080/v1
       api_key: os.environ/MODEL_SERVER_API_KEY
-  - model_name: claude-reader
+  - model_name: outside-reader            # off until a route is set to outside; any model LiteLLM supports
     litellm_params:
-      model: anthropic/claude-sonnet-5-5
-      api_key: os.environ/ANTHROPIC_API_KEY
+      model: anthropic/claude-sonnet-5-5    # one example: provider/model
+      api_key: os.environ/OUTSIDE_MODEL_API_KEY
       max_tokens: 4096
 
 litellm_settings:

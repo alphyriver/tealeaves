@@ -96,9 +96,9 @@ def test_gateway_address_and_key_come_from_the_environment_and_secrets(make, mon
 
 
 def test_aliases_and_timeout_come_from_settings(make):
-    client = make(Gateway(), analysis={"models": {"local": "my-local", "claude": "my-claude", "embed": "my-embed"}},
+    client = make(Gateway(), analysis={"models": {"local": "my-local", "outside": "my-outside", "embed": "my-embed"}},
                   llm={"timeout_seconds": 42})
-    assert (client.local_alias, client.claude_alias, client.embed_alias) == ("my-local", "my-claude", "my-embed")
+    assert (client.local_alias, client.outside_alias, client.embed_alias) == ("my-local", "my-outside", "my-embed")
     assert client.http.timeout.read == 42
 
 
@@ -146,10 +146,10 @@ def test_a_real_server_error_is_an_error_not_a_wait(make):
     assert not isinstance(e.value, llm_mod.ModelServerDown) and "KeyError" in str(e.value)
 
 
-def test_claude_unreachable_is_an_error_not_a_wait(make):
+def test_outside_unreachable_is_an_error_not_a_wait(make):
     client = make(Gateway(*[httpx.Response(503, text="down")] * 3))
     with pytest.raises(llm_mod.LLMError) as e:
-        client.chat("claude-reader", [])
+        client.chat("outside-reader", [])
     assert not isinstance(e.value, llm_mod.ModelServerDown)
 
 
@@ -250,17 +250,17 @@ def test_failure_names_any_other_error_by_its_kind():
     assert llm_mod._counts(None, None) == ""
 
 
-def test_the_claude_route_needs_the_outbound_gate(make):
+def test_the_outside_route_needs_the_outbound_gate(make):
     gw = Gateway(_reply('{"mood": "ok"}', {"prompt_tokens": 1, "completion_tokens": 1}))
     conn = Conn()
     client = make(gw, conn)
     with pytest.raises(PermissionError):
-        client.complete_json("t", [], SCHEMA, route="claude")
+        client.complete_json("t", [], SCHEMA, route="outside")
     with pytest.raises(PermissionError):
-        client.complete_json("t", [], SCHEMA, route="claude", gate=object())
+        client.complete_json("t", [], SCHEMA, route="outside", gate=object())
     assert gw.requests == []  # nothing was sent
-    assert client.complete_json("t", [], SCHEMA, route="claude", gate=outbound.GATE) == {"mood": "ok"}
-    assert gw.bodies()[0]["model"] == "claude-reader" and conn.rows[0][:2] == ("claude", "claude-reader")
+    assert client.complete_json("t", [], SCHEMA, route="outside", gate=outbound.GATE) == {"mood": "ok"}
+    assert gw.bodies()[0]["model"] == "outside-reader" and conn.rows[0][:2] == ("outside", "outside-reader")
 
 
 # ---------- embeddings ----------
@@ -315,10 +315,10 @@ def test_schema_prompt_cache_and_thinking_go_to_the_local_model_only(make):
     assert local["response_format"] == {"type": "json_schema", "json_schema": {"name": "answer", "schema": SCHEMA}}
     assert local["cache_prompt"] is True and local["chat_template_kwargs"] == {"enable_thinking": False}
     assert local["temperature"] == 0
-    client.complete_json("person_labels", [], SCHEMA, route="claude", gate=outbound.GATE)
-    claude = gw.bodies()[1]
-    assert claude["response_format"] == {"type": "json_object"} and claude["temperature"] == 0.1
-    assert "cache_prompt" not in claude and "chat_template_kwargs" not in claude
+    client.complete_json("person_labels", [], SCHEMA, route="outside", gate=outbound.GATE)
+    outside = gw.bodies()[1]
+    assert outside["response_format"] == {"type": "json_object"} and outside["temperature"] == 0.1
+    assert "cache_prompt" not in outside and "chat_template_kwargs" not in outside
     client.chat("local-reader", [], json_mode=False)
     assert "response_format" not in gw.bodies()[2]
 
@@ -355,9 +355,9 @@ def test_local_answers_are_capped_at_the_jobs_answer_room(make):
     assert [b["max_tokens"] for b in gw.bodies()] == [ANSWER_TOKENS["topics"], DEFAULT_ANSWER, 300]
 
 
-def test_claude_answers_are_capped_only_when_asked(make):
+def test_outside_answers_are_capped_only_when_asked(make):
     gw = Gateway(_reply('{"mood": "a"}'))
-    make(gw).complete_json("topics", [], SCHEMA, route="claude", gate=outbound.GATE)
+    make(gw).complete_json("topics", [], SCHEMA, route="outside", gate=outbound.GATE)
     assert "max_tokens" not in gw.bodies()[0]
 
 
@@ -390,10 +390,10 @@ def test_two_cut_off_answers_fail_with_a_clear_error(make):
     assert len(gw.requests) == 2
 
 
-def test_a_cut_off_claude_answer_names_no_number(make):
+def test_a_cut_off_outside_answer_names_no_number(make):
     gw = Gateway(_cut('{"mood"'), _cut('{"mood"'))
     with pytest.raises(llm_mod.LLMError, match="ran past the room left for it"):
-        make(gw).complete_json("t", [], SCHEMA, route="claude", gate=outbound.GATE)
+        make(gw).complete_json("t", [], SCHEMA, route="outside", gate=outbound.GATE)
     assert "the room left for it" in gw.bodies()[1]["messages"][0]["content"]
 
 

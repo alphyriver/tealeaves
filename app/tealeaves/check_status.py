@@ -5,7 +5,7 @@ Every metric the app shows is in REGISTRY with how it is made:
 - a model's output (the local LLM, the mood and emotion classifiers): **AI, not checked** until a second model's
   answers can be set against it, then **Models agree** or **Models disagree** by a stated threshold.
 
-The second model is Claude through the MCP work queue (#41): its trait ratings (#37) against the local model's
+The second model is the reviewing model through the MCP work queue (#41): its trait ratings (#37) against the local model's
 ratings of the same people, and its conversation labels against the counts in the local model's summaries. Its
 model is the one the MCP client reported, which the app can't verify. Two models agreeing shows they are
 consistent, not that they are right.
@@ -36,9 +36,9 @@ STATUSES = {
 }
 KAPPA_AGREE = 0.4    # Cohen's kappa at which two raters' yes/no answers are said to agree ("moderate" from 0.41,
                      # Landis and Koch 1977)
-CLAUDE = "the reviewing model, via MCP"
+REVIEWER = "the reviewing model, via MCP"
 # Runs after which a status may have changed: new summaries move the conversation-label figures, new person
-# labels the trait figures. Claude's answers arriving through MCP refresh too (check_jobs).
+# labels the trait figures. The reviewing model's answers arriving through MCP refresh too (check_jobs).
 REFRESH_KINDS = ("session_summary", "person_labels", "rollups")  # rollups: style matching's halves (#38)
 
 MAKERS = {
@@ -56,13 +56,13 @@ class Metric:
     made: str                              # a key of MAKERS
     rollups: tuple[str, ...] = ()          # metric_rollups names it covers (fnmatch patterns)
     # what it is checked against: "traits:<field>", "sessions:<field>", "politeness:<side>", "formality:<measure>"
-    # or "conflict:style" (Claude's answers), or
+    # or "conflict:style" (The reviewing model's answers), or
     # "halves:<rollup>" (its own earlier and later halves, for a descriptive metric: stable or not)
     compare: tuple[str, ...] = field(default=())
 
     @property
     def descriptive(self) -> bool:
-        """Counted, or from a published word list: no model involved. Such a metric is descriptive unless Claude
+        """Counted, or from a published word list: no model involved. Such a metric is descriptive unless the reviewing model
         rates the same thing (politeness, #38) and the two can be compared."""
         return self.made in ("count", "words")
 
@@ -112,13 +112,13 @@ REGISTRY: list[Metric] = [
     _m("summaries", "Conversation summaries", "llm"),
     _m("topics", "Topics", "llm"),
     _m("open_loops", "Things left open", "llm"),
-    # The local model's reading of each person (person_labels), checked against Claude's ratings (#37)
+    # The local model's reading of each person (person_labels), checked against the reviewing model's ratings (#37)
     *[_m(key, name, "llm", (), (f"traits:{key}",)) for key, name, _top in checks.TRAIT_FIELDS],
     _m("interests", "Interests", "llm"),
     _m("values", "What seems to matter to them", "llm"),
     _m("humour_styles", "Humour styles", "llm"),
     _m("conflict_handling", "Conflict handling", "llm", (), ("conflict:style",)),
-    # Your own profile (self_profile): Claude doesn't rate you, so nothing to compare it with yet
+    # Your own profile (self_profile): The reviewing model doesn't rate you, so nothing to compare it with yet
     _m("self_profile", "Your own profile", "llm"),
 ]
 BY_KEY = {m.key: m for m in REGISTRY}
@@ -138,8 +138,8 @@ def metric_for(rollup: str) -> Metric | None:
 # ---------------------------------------------------------------- working the statuses out
 
 def _trait_results(conn) -> dict[str, dict]:
-    """{trait: figure} from the newest finished batch of Claude's trait ratings."""
-    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits' AND labeller = 'claude'
+    """{trait: figure} from the newest finished batch of the reviewing model's trait ratings."""
+    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits' AND labeller = 'reviewer'
                             AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1""").fetchone()
     if not row:
         return {}
@@ -169,9 +169,9 @@ def _halves_results(conn) -> dict[str, dict]:
 
 
 def _formality_results(conn) -> dict[str, dict]:
-    """{measure: figure} from Claude's formality ratings in the newest finished traits batch (#18), against the word
+    """{measure: figure} from the reviewing model's formality ratings in the newest finished traits batch (#18), against the word
     list's and the model's formality of each person."""
-    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits' AND labeller = 'claude'
+    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits' AND labeller = 'reviewer'
                             AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1""").fetchone()
     if not row:
         return {}
@@ -182,7 +182,7 @@ def _formality_results(conn) -> dict[str, dict]:
 
 
 def formality_source(statuses: dict) -> str:
-    """Which formality the figures report (#18): "model" once the classifier's agrees with Claude's ratings, and
+    """Which formality the figures report (#18): "model" once the classifier's agrees with the reviewing model's ratings, and
     agrees better than the word list's; "words" until then. Both stay in the rollups, so a switch shows as a change
     in the check status, never a silent jump."""
     def rho(key):
@@ -197,10 +197,10 @@ def formality_source(statuses: dict) -> str:
 
 
 def _conflict_results(conn) -> dict[str, dict]:
-    """{"style": figure} from Claude's conflict styles in the newest finished traits batch (#18) against the local
-    model's: Cohen's kappa, agreeing at KAPPA_AGREE, and how many people the local model labelled that Claude found
+    """{"style": figure} from the reviewing model's conflict styles in the newest finished traits batch (#18) against the local
+    model's: Cohen's kappa, agreeing at KAPPA_AGREE, and how many people the local model labelled that the reviewing model found
     unclear."""
-    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits' AND labeller = 'claude'
+    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits' AND labeller = 'reviewer'
                             AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1""").fetchone()
     if not row:
         return {}
@@ -214,8 +214,8 @@ def _conflict_results(conn) -> dict[str, dict]:
 
 
 def _politeness_results(conn) -> dict[str, dict]:
-    """{side: figure} from the newest finished batch of Claude's politeness ratings (#38) against the word list."""
-    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'politeness' AND labeller = 'claude'
+    """{side: figure} from the newest finished batch of the reviewing model's politeness ratings (#38) against the word list."""
+    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'politeness' AND labeller = 'reviewer'
                             AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1""").fetchone()
     if not row:
         return {}
@@ -227,7 +227,7 @@ def _politeness_results(conn) -> dict[str, dict]:
 
 
 def _session_results(conn) -> dict[str, dict]:
-    """{field: figure} from Claude's conversation labels against the current summaries of those conversations."""
+    """{field: figure} from the reviewing model's conversation labels against the current summaries of those conversations."""
     labels = agreement.session_labels(conn)
     if not labels:
         return {}
@@ -281,7 +281,7 @@ def compute(conn) -> dict[str, dict]:
             status = "disagree"
         else:
             status = "descriptive" if m.descriptive else "unchecked"  # a word list stays descriptive until compared
-        out[m.key] = {"status": status, "figure": {"rater": CLAUDE, "checks": figures} if figures else None}
+        out[m.key] = {"status": status, "figure": {"rater": REVIEWER, "checks": figures} if figures else None}
     return out
 
 
@@ -391,7 +391,7 @@ def line(statuses: dict, keys: list[str]) -> dict | None:
         return {"status": "unchecked",
                 "text": f"AI, not checked: made by {maker}, with no second model's answers to compare yet."}
     models = _models(statuses, keys)
-    who = f"{CLAUDE}" + (f" ({', '.join(models)}, as the client reported it)" if models else "")
+    who = f"{REVIEWER}" + (f" ({', '.join(models)}, as the client reported it)" if models else "")
     compared = [k for k in keys if got[k] != "descriptive"]
     sample = _sample(statuses, compared)
     parts = []
@@ -454,7 +454,7 @@ def table(statuses: dict) -> list[dict]:
                         else f"{c['n']} {unit} so far")
                 if c.get("side"):  # politeness has one figure per side: name it, so equal figures both show
                     text = f"{c['side']}: {text}"
-                if c.get("labelled"):  # conflict handling: how often Claude couldn't tell a style (#18)
+                if c.get("labelled"):  # conflict handling: how often the reviewing model couldn't tell a style (#18)
                     text += f", unclear to the reviewing model for {c['unclear']} of {c['labelled']} people the model labelled"
                 if text not in parts:
                     parts.append(text)

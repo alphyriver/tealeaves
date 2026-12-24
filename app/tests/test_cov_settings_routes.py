@@ -40,7 +40,7 @@ def test_every_kind_of_value_in_words():
     assert words(_f("filters.include_bots"), True) == "on" and words(_f("filters.include_bots"), False) == "off"
     assert words(_f("import.edit_recheck_days"), 0) == "Never"
     assert words(_f("import.edit_recheck_days"), 14) == "14"  # a config.yaml value the page doesn't offer
-    assert words(_f("analysis.claude.enabled"), True) == "Yes, for the jobs I choose"
+    assert words(_f("analysis.outside.enabled"), True) == "Yes, for the jobs I choose"
     assert words(_f("filters.group_size_limit"), 2000) == "2,000 members"
     assert words(_f("filters.group_size_limit"), None) == "not set"
     assert words(_f("filters.history_from"), "2024-01-01") == "2024-01-01"
@@ -64,12 +64,12 @@ def test_choices_keep_a_config_yaml_value_the_page_does_not_offer():
     edits = _f("import.edit_recheck_days")
     assert choices(edits, 7) == edits.choices
     assert choices(edits, 14)[-1] == (14, "14 days")
-    preview = _f("analysis.claude.require_preview")
+    preview = _f("analysis.outside.require_preview")
     assert choices(preview, "never")[-1] == ("never", "Send without asking (set in config.yaml)")
     dates = _f("anonymiser.dates")
     assert choices(dates, "iso")[-1] == ("iso", "iso")
     assert choices(dates, None) == dates.choices
-    assert choices(_f("analysis.claude.enabled"), "maybe") == _f("analysis.claude.enabled").choices  # radios stay
+    assert choices(_f("analysis.outside.enabled"), "maybe") == _f("analysis.outside.enabled").choices  # radios stay
 
 
 # ---------------------------------------------------------------- parse
@@ -80,7 +80,7 @@ def test_parse_each_kind_and_say_what_to_fix():
     assert parse(_f("filters.include_bots"), None, True) is False  # an unticked box sends nothing
     assert parse(_f("import.edit_recheck_days"), "30", 7) == 30
     assert parse(_f("import.edit_recheck_days"), "14", 14) == 14  # the kept config.yaml value
-    assert parse(_f("analysis.claude.enabled"), "True", False) is True
+    assert parse(_f("analysis.outside.enabled"), "True", False) is True
     with pytest.raises(Invalid, match="Look for edits: pick one of the choices."):
         parse(_f("import.edit_recheck_days"), "5", 7)
     hist = _f("filters.history_from")
@@ -118,11 +118,11 @@ def test_each_section_sums_itself_up_in_one_line():
     assert s("schedule", {"import": {"schedule": "0 3 * * *"}, "analysis": {"llm_hours": None}}) == \
         "Pulls at 03:00; summaries whenever there's work"
     assert s("analysis", {"analysis": {"tracked_only_llm": False}}) == "Summaries for everyone; life events in summaries not available yet"
-    assert s("privacy", {"analysis": {"claude": {"enabled": False}, "own_model_reads": "stand_ins"}}) == \
+    assert s("privacy", {"analysis": {"outside": {"enabled": False}, "own_model_reads": "stand_ins"}}) == \
         "Nothing sent to an outside model; your own model reads stand-ins"
-    assert s("privacy", {"analysis": {"claude": {"enabled": True}, "routes": {"topics": "claude", "open_loops": "claude"}}},
+    assert s("privacy", {"analysis": {"outside": {"enabled": True}, "routes": {"topics": "outside", "open_loops": "outside"}}},
              1) == "Outside model for open loops, topics; 1 kind approved; your own model reads real names"
-    assert s("privacy", {"analysis": {"claude": {"enabled": True}}}, 2) == \
+    assert s("privacy", {"analysis": {"outside": {"enabled": True}}}, 2) == \
         "Outside model on, but no job set to it; 2 kinds approved; your own model reads real names"
     assert s("server", {"timezone": "Europe/Oslo", "analysis": {"models": {"local": "qwen"}},
                         "llm": {"base_url": "http://gw:4000"}}) == "Europe/Oslo time; qwen through http://gw:4000"

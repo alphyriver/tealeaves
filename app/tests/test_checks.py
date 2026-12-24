@@ -118,16 +118,16 @@ def _first_open(conn, bid):
     return row[0] if row else None
 
 
-def _claude(conn, bid, value, model="claude-test"):
+def _review(conn, bid, value, model="reviewer-test"):
     """Claude's answer to the next open item of a batch, as check_jobs.submit stores it."""
     from tealeaves import checks
     iid = _first_open(conn, bid)
-    checks.record_claude(conn, bid, iid, value, model, "test.v1", None)
+    checks.record_reviewer(conn, bid, iid, value, model, "test.v1", None)
     return iid
 
 
 def _judge(conn, bid, pick):
-    return _claude(conn, bid, {"pick": pick, "orders": [pick, pick] if pick != "same" else ["a", "b"]})
+    return _review(conn, bid, {"pick": pick, "orders": [pick, pick] if pick != "same" else ["a", "b"]})
 
 
 def _pairs(n=4):
@@ -138,12 +138,12 @@ def _pairs(n=4):
 # ---------------------------------------------------------------- making and answering pairs
 
 @needs_db
-def test_pairs_are_shuffled_and_judged_by_claude(conn):
+def test_pairs_are_shuffled_and_judged_by_the_reviewer(conn):
     from tealeaves import checks
     bid = checks.create_pairs(conn, "model", "Model comparison: 4 conversations", "Which summary is truer?",
                               {"a": {"label": "model-a"}, "b": {"label": "model-b"}}, _pairs(), seed=3)
     batch = checks.get_batch(conn, bid)
-    assert batch["claude"] and batch["title"] == "Model comparison: 4 conversations (the reviewing model's labels)"
+    assert batch["reviewer"] and batch["title"] == "Model comparison: 4 conversations (the reviewing model's labels)"
     rows = conn.execute("SELECT position, subject, a_first FROM check_items WHERE batch_id = %s ORDER BY position",
                         (bid,)).fetchall()
     assert [r[0] for r in rows] == [1, 2, 3, 4]
@@ -155,7 +155,7 @@ def test_pairs_are_shuffled_and_judged_by_claude(conn):
         "SELECT answer FROM check_items WHERE batch_id = %s ORDER BY position", (bid,)).fetchall()]
     assert stored == ["a", "b", "same", "a"]
     assert conn.execute("SELECT DISTINCT labelled_by FROM check_items WHERE batch_id = %s", (bid,)).fetchall() == \
-        [("claude",)]
+        [("reviewer",)]
     batch = checks.get_batch(conn, bid)
     assert batch["finished"] and batch["finished_at"] is not None and _first_open(conn, bid) is None
     res = checks.pair_result(conn, batch)
@@ -206,12 +206,12 @@ def test_pair_result_follows_the_rule(conn):
 # ---------------------------------------------------------------- labels
 
 @needs_db
-def test_session_batch_picks_long_conversations_and_averages_claudes_counts(conn):
+def test_session_batch_picks_long_conversations_and_averages_reviewers_counts(conn):
     from tealeaves import checks
     arch = _archive(conn)
     bid = checks.create_session_batch(conn, n=3, seed=5)
     batch = checks.get_batch(conn, bid)
-    assert batch["claude"] and batch["title"] == "The reviewing model's labels: 3 conversations"
+    assert batch["reviewer"] and batch["title"] == "The reviewing model's labels: 3 conversations"
     rows = conn.execute("SELECT session_id, subject, person_ids FROM check_items WHERE batch_id = %s",
                         (bid,)).fetchall()
     assert len(rows) == 3 and {r[0] for r in rows} <= set(arch["sessions"])
@@ -221,8 +221,8 @@ def test_session_batch_picks_long_conversations_and_averages_claudes_counts(conn
     assert all(r[1].startswith("a conversation with ") and "Nov 2026" in r[1] for r in rows)
     zero = {"follow_up_questions_me": 0, "follow_up_questions_them": 0, "self_disclosure_me": 0,
             "self_disclosure_them": 0, "disagreement": False}
-    _claude(conn, bid, {**zero, "follow_up_questions_me": 2, "follow_up_questions_them": 1, "disagreement": True})
-    _claude(conn, bid, zero)
+    _review(conn, bid, {**zero, "follow_up_questions_me": 2, "follow_up_questions_them": 1, "disagreement": True})
+    _review(conn, bid, zero)
     res = checks.label_result(conn, checks.get_batch(conn, bid))
     assert res["means"]["follow_up_questions_me"] == 1 and res["disagreements"] == 1
     empty = checks.create_pairs(conn, "x", "t", "q", {}, _pairs(1))
@@ -265,7 +265,7 @@ def client(conn, tmp_path, monkeypatch):
 
 
 @needs_db
-def test_empty_checks_page_says_what_claude_hasnt_started(client):
+def test_empty_checks_page_says_what_outside_hasnt_started(client):
     page = client.get("/checks").text
     assert "<h1>Checks</h1>" in page and "The reviewing model checks the local model" in page
     for what in ("The reviewing model's labels: 50 conversations", "The reviewing model's labels: 100 short conversations",
@@ -288,9 +288,9 @@ def test_your_own_labels_from_before_are_kept_but_not_listed_or_answerable(conn,
     yours = checks.create_session_batch(conn, n=2, seed=1, labeller="you")
     iid = _first_open(conn, yours)
     conn.execute("UPDATE check_items SET answer = '{}', answered_at = now(), labelled_by = 'you' WHERE id = %s", (iid,))
-    claude = checks.create_session_batch(conn, n=2, seed=2)
+    reviewer = checks.create_session_batch(conn, n=2, seed=2)
     conn.commit()
-    assert [b["id"] for b in checks.batches(conn)] == [claude]
+    assert [b["id"] for b in checks.batches(conn)] == [reviewer]
     page = client.get("/checks").text
     assert "The reviewing model&#39;s labels: 2 conversations" in page and "Your labels" not in page
     assert "The reviewing model's labels: 50 conversations" not in page  # Claude has a batch of that kind
@@ -318,7 +318,7 @@ def test_finished_pairs_show_which_side_was_which(conn, client):
     conn.commit()
     page = client.get(f"/checks/{bid}").text
     assert "model-a" in page and "model-b" in page and "2 of 2 pairs judged" in page
-    assert "Model B is the candidate." in page and "claude-test" in page
+    assert "Model B is the candidate." in page and "reviewer-test" in page
 
 
 @needs_db

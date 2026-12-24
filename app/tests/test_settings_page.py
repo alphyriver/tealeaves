@@ -31,17 +31,17 @@ def test_a_daily_cron_reads_as_a_time():
     assert daily_time("0 3 * * 1") is None and daily_time("*/5 * * * *") is None and daily_time(None) is None
 
 
-def test_sending_to_claude_gates_every_route():
+def test_sending_to_outside_gates_every_route():
     from tealeaves import config as cfg
     c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {}))
-    assert not cfg.claude_enabled(c) and cfg.route(c, "topics") == "local"
-    # A config.yaml from before the switch: a route set to claude still sends.
-    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"routes": {"topics": "claude"}}}))
-    assert cfg.claude_enabled(c) and cfg.route(c, "topics") == "claude" and cfg.route(c, "open_loops") == "local"
+    assert not cfg.outside_enabled(c) and cfg.route(c, "topics") == "local"
+    # A config.yaml from before the switch: a route set to outside still sends.
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"routes": {"topics": "outside"}}}))
+    assert cfg.outside_enabled(c) and cfg.route(c, "topics") == "outside" and cfg.route(c, "open_loops") == "local"
     # Switched off on the page: the route is kept but nothing goes to Claude.
-    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"routes": {"topics": "claude"},
-                                                               "claude": {"enabled": False}}}))
-    assert not cfg.claude_enabled(c) and cfg.route(c, "topics") == "local"
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"routes": {"topics": "outside"},
+                                                               "outside": {"enabled": False}}}))
+    assert not cfg.outside_enabled(c) and cfg.route(c, "topics") == "local"
 
 
 def test_numbers_take_their_unit_and_commas():
@@ -93,23 +93,23 @@ def test_saving_a_section_touches_only_its_settings(conn):
 
 
 @needs_db
-def test_sending_to_claude_no_keeps_routes_but_sends_nothing(conn):
+def test_sending_to_outside_no_keeps_routes_but_sends_nothing(conn):
     from tealeaves import config as cfg
     client = _client()
     page = client.get("/settings/privacy").text
     assert re.search(r'<select name="analysis.routes.topics"[^>]*disabled', page)
-    client.post("/settings/privacy", data={"analysis.claude.enabled": "True",
-                                           "analysis.claude.require_preview": "per_job_type"})
+    client.post("/settings/privacy", data={"analysis.outside.enabled": "True",
+                                           "analysis.outside.require_preview": "per_job_type"})
     page = client.get("/settings/privacy").text
     assert not re.search(r'<select name="analysis.routes.topics"[^>]*disabled', page)
-    client.post("/settings/privacy", data={"analysis.claude.enabled": "True", "analysis.routes.topics": "claude",
-                                           "analysis.claude.require_preview": "per_job_type"})
-    assert cfg.route(cfg.Config.load(conn), "topics") == "claude"
+    client.post("/settings/privacy", data={"analysis.outside.enabled": "True", "analysis.routes.topics": "outside",
+                                           "analysis.outside.require_preview": "per_job_type"})
+    assert cfg.route(cfg.Config.load(conn), "topics") == "outside"
     assert "Outside model for topics" in client.get("/settings").text
-    client.post("/settings/privacy", data={"analysis.claude.enabled": "False",
-                                           "analysis.claude.require_preview": "per_job_type"})
+    client.post("/settings/privacy", data={"analysis.outside.enabled": "False",
+                                           "analysis.outside.require_preview": "per_job_type"})
     c = cfg.Config.load(conn)
-    assert c.get("analysis.routes.topics") == "claude" and cfg.route(c, "topics") == "local"
+    assert c.get("analysis.routes.topics") == "outside" and cfg.route(c, "topics") == "local"
 
 
 @needs_db
@@ -118,10 +118,10 @@ def test_never_is_only_kept_from_config_yaml(conn):
     client = _client()
     page = client.get("/settings/privacy").text
     assert 'value="never"' not in page
-    res = client.post("/settings/privacy", data={"analysis.claude.enabled": "False",
-                                                 "analysis.claude.require_preview": "never"}, follow_redirects=False)
+    res = client.post("/settings/privacy", data={"analysis.outside.enabled": "False",
+                                                 "analysis.outside.require_preview": "never"}, follow_redirects=False)
     assert "pick+one+of+the+choices" in res.headers["location"]
-    cfg.set_ui_setting(conn, "analysis.claude.require_preview", "never")
+    cfg.set_ui_setting(conn, "analysis.outside.require_preview", "never")
     conn.commit()
     page = client.get("/settings/privacy").text
     assert re.search(r'<option value="never" selected>Send without asking \(set in config.yaml\)</option>', page)
@@ -173,7 +173,7 @@ def test_server_settings_keep_names_and_keys_whole(conn):
     assert ('<td><span class="cfgkey"><code>mcp.enabled</code>,</span> <span class="cfgkey"><code>mcp.rate_limit_per_minute'
             '</code>,</span> <span class="cfgkey"><code>mcp.public_url</code>,</span> '
             '<span class="cfgkey"><code>mcp.internal_url</code></span></td>') in html
-    assert "<code>analysis.models.claude, " not in html
+    assert "<code>analysis.models.outside, " not in html
     css = (Path(__file__).resolve().parents[1] / "tealeaves" / "api" / "static" / "tealeaves.css").read_text()
     assert ".server-table tbody th { font: 1rem var(--serif); width: 10rem; overflow-wrap: normal; }" in css
     assert ".server-table .cfgkey { white-space: nowrap; }" in css

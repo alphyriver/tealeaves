@@ -1,6 +1,6 @@
 # Model aliases the app uses. The app never names a provider model directly.
-# local-*  run on your GPU through Ollama. claude-reader is only ever called by the anonymising module,
-# and only for job types whose route you set to "claude" in the settings page.
+# local-*  run on your GPU through Ollama. outside-reader is only ever called by the anonymising module,
+# and only for job types whose route you set to "outside" in the settings page.
 model_list:
   - model_name: local-reader
     litellm_params:
@@ -16,10 +16,10 @@ model_list:
     litellm_params:
       model: ollama/bge-m3
       api_base: http://ollama:11434
-  - model_name: claude-reader
+  - model_name: outside-reader            # off until a route is set to outside; any model LiteLLM supports
     litellm_params:
-      model: anthropic/claude-sonnet-5-5
-      api_key: os.environ/ANTHROPIC_API_KEY
+      model: anthropic/claude-sonnet-5-5    # one example: provider/model
+      api_key: os.environ/OUTSIDE_MODEL_API_KEY
       max_tokens: 4096
 
 litellm_settings:

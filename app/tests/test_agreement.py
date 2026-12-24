@@ -84,7 +84,7 @@ def _labelled_sessions(conn, n=6):
     for pos, sid in enumerate(sids, 1):
         conn.execute("""INSERT INTO check_items (batch_id, position, session_id, subject, answer, answered_at,
                                                  labelled_by, label_model)
-                        VALUES (%s, %s, %s, 's', %s, now(), 'claude', 'claude-test')""",
+                        VALUES (%s, %s, %s, 's', %s, now(), 'reviewer', 'reviewer-test')""",
                      (bid, pos, sid, json.dumps({"follow_up_questions_me": pos, "follow_up_questions_them": 0,
                                                  "self_disclosure_me": pos % 2, "self_disclosure_them": 0,
                                                  "disagreement": pos % 3 == 0})))
@@ -134,7 +134,7 @@ def test_regression_reports_agreement_for_both_sides(conn):
 
 
 @needs_db
-def test_bakeoff_scores_both_models_against_claudes_labels(conn, monkeypatch, capsys, tmp_path):
+def test_bakeoff_scores_both_models_against_reviewers_labels(conn, monkeypatch, capsys, tmp_path):
     import tealeaves.llm
     from cryptography.fernet import Fernet
     from tealeaves import checks

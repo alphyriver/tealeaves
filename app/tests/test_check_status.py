@@ -23,7 +23,7 @@ def _run(conn, kind="person_labels", status="done") -> int:
 
 # ---------------------------------------------------------------- the registry
 
-def test_every_trait_claude_rates_is_a_metric_and_keys_are_unique():
+def test_every_trait_outside_rates_is_a_metric_and_keys_are_unique():
     assert len(cs.BY_KEY) == len(cs.REGISTRY)
     assert all(k in cs.BY_KEY and cs.BY_KEY[k].compare == (f"traits:{k}",) for k in cs.TRAIT_KEYS)
     assert all(m.made in cs.MAKERS for m in cs.REGISTRY)
@@ -64,7 +64,7 @@ def test_with_nothing_compared_a_model_metric_is_ai_not_checked(conn):
 
 
 @needs_db
-def test_claudes_finished_trait_batch_sets_each_traits_status(seeded):  # noqa: F811
+def test_reviewers_finished_trait_batch_sets_each_traits_status(seeded):  # noqa: F811
     from tealeaves import db
     with db.connect() as conn:
         s = cs.latest(conn)
@@ -74,7 +74,7 @@ def test_claudes_finished_trait_batch_sets_each_traits_status(seeded):  # noqa: 
         (fig,) = s["directness"]["figure"]["checks"]
         assert (fig["n"], fig["rho"], fig["agree"], fig["unit"]) == (3, None, None, "people")
         (fig,) = s["emotional_stability"]["figure"]["checks"]
-        assert fig["n"] == 7 and fig["rho"] < 0 and fig["models"] == ["claude-opus-5-5"]
+        assert fig["n"] == 7 and fig["rho"] < 0 and fig["models"] == ["example-reviewer-1"]
         assert s["emotions"]["status"] == "unchecked" and s["emotions"]["figure"] is None
         assert s["openness"]["batch_id"] == seeded["checks"]["traits"]
         assert cs.refresh(conn) == 0
@@ -84,17 +84,17 @@ def test_claudes_finished_trait_batch_sets_each_traits_status(seeded):  # noqa: 
 
 
 @needs_db
-def test_claudes_conversation_labels_check_the_counts_in_the_summaries(seeded):  # noqa: F811
+def test_reviewers_conversation_labels_check_the_counts_in_the_summaries(seeded):  # noqa: F811
     from tealeaves import agreement, checks, db
     with db.connect() as conn:
-        bid = checks.create_session_batch(conn, n=6, seed=5, labeller="claude")
+        bid = checks.create_session_batch(conn, n=6, seed=5, labeller="reviewer")
         for n in range(6):
             iid = conn.execute(
                 "SELECT id FROM check_items WHERE batch_id = %s AND answered_at IS NULL ORDER BY position LIMIT 1",
                 (bid,)).fetchone()[0]
-            checks.record_claude(conn, bid, iid, {
+            checks.record_reviewer(conn, bid, iid, {
                 "follow_up_questions_me": n, "follow_up_questions_them": 5 - n, "self_disclosure_me": n % 3,
-                "self_disclosure_them": (n + 1) % 3, "disagreement": n % 2 == 0}, "claude-opus-5-5", "check_labels.v2",
+                "self_disclosure_them": (n + 1) % 3, "disagreement": n % 2 == 0}, "example-reviewer-1", "check_labels.v2",
                 None)
         assert checks.get_batch(conn, bid)["finished"]
         # the local model's summaries count the same as Claude did, conversation by conversation
@@ -151,8 +151,8 @@ def test_a_refresh_that_fails_is_logged_and_the_job_goes_on(conn, monkeypatch, c
 def _st(**statuses):
     out = {}
     for key, (status, n) in statuses.items():
-        out[key] = {"status": status, "figure": {"rater": cs.CLAUDE, "checks": [
-            {"n": n, "rho": 0.7, "agree": status == "agree", "models": ["claude-opus-5-5"], "unit": "people"}]}}
+        out[key] = {"status": status, "figure": {"rater": cs.REVIEWER, "checks": [
+            {"n": n, "rho": 0.7, "agree": status == "agree", "models": ["example-reviewer-1"], "unit": "people"}]}}
     return out
 
 
@@ -167,7 +167,7 @@ def test_a_sections_line_stands_on_its_own():
                        agreeableness=("agree", 7), emotional_stability=("disagree", 7)), cs.BIG_FIVE)
     assert five == {"status": "disagree", "text": (
         "Models agree on 4 of 5; disagree on emotional stability. The local model against the reviewing model, via MCP "
-        "(claude-opus-5-5, as the client reported it), over 7 people. Agreeing shows the two are consistent, "
+        "(example-reviewer-1, as the client reported it), over 7 people. Agreeing shows the two are consistent, "
         "not that they are right.")}
     assert cs.line(_st(closeness=("agree", 1)), ["closeness"])["text"].startswith("Models agree on it. ")
     assert "over 1 person." in cs.line(_st(closeness=("agree", 1)), ["closeness"])["text"]
@@ -180,7 +180,7 @@ def test_the_checks_page_table_gives_each_figure():
     rows = {r["key"]: r for r in cs.table(_st(openness=("agree", 7)))}
     assert rows["openness"]["status_name"] == "Models agree" and rows["openness"]["figure"] == "rank agreement 0.70 over 7"
     assert rows["warmth"]["status_name"] == "AI, not checked" and rows["warmth"]["figure"] is None
-    few = {"status": "unchecked", "figure": {"rater": cs.CLAUDE, "checks": [
+    few = {"status": "unchecked", "figure": {"rater": cs.REVIEWER, "checks": [
         {"n": 0, "rho": None, "agree": None, "unit": "conversations"},
         {"n": 0, "rho": None, "agree": None, "unit": "conversations"}]}}
     assert {r["key"]: r for r in cs.table({"follow_up_questions": few})}["follow_up_questions"]["figure"] == \
