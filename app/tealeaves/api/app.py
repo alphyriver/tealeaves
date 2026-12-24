@@ -337,7 +337,7 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
                   session_count=check_store.SESSION_COUNT, short_fields=check_store.SHORT_FIELDS,
                   short_count=check_store.SHORT_COUNT,
                   chance=lambda k, n: check_store.chance_words(check_store.chance_at_least(k, n)),
-                  needed=check_store.needed,
+                  needed=check_store.needed, agree_at=check_store.AGREE_AT, agree_from=check_store.AGREE_FROM,
                   claude_state=check_jobs.state(conn, c, batch) if batch else None,
                   claude_models=[m.split("/")[-1] for m in check_store.label_models(conn, batch["id"])]
                   if batch and batch["claude"] else [],

@@ -17,7 +17,7 @@ log = logging.getLogger(__name__)
 GPU_TYPES = {"classify", "session_summary", "open_loops", "topics", "person_labels", "self_profile",
              "embed_sessions", "ask",
              # Claude's Checks labels (#176): sent to Claude, but the anonymiser's sweep reads them with the local model
-             "check_labels", "check_short", "check_pairs"}
+             "check_labels", "check_short", "check_pairs", "check_traits"}
 
 
 def queue_for(job_type: str) -> str:

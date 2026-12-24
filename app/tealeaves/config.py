@@ -127,6 +127,7 @@ UI_KEYS = {
     "analysis.routes.check_labels",
     "analysis.routes.check_short",
     "analysis.routes.check_pairs",
+    "analysis.routes.check_traits",
     "me.names",
     "me.telegram_user_id",
     "import.platforms.telegram.api_pull",
@@ -174,7 +175,8 @@ def claude_enabled(c: "Config") -> bool:
 # work kind -> the Checks batch kind it labels. Each is mcp or none (a model can't be checked against its own labels,
 # so there is no local choice), switched on the Settings page and off until you switch it on. There is no Anthropic
 # API key: the Claude API route stays off.
-CHECK_JOB_TYPES = {"check_labels": "session_labels", "check_short": "short_sessions", "check_pairs": "pairs"}
+CHECK_JOB_TYPES = {"check_labels": "session_labels", "check_short": "short_sessions", "check_pairs": "pairs",
+                   "check_traits": "traits"}
 
 
 def check_route(c: "Config", job_type: str) -> str:
