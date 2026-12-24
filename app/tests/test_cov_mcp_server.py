@@ -416,7 +416,7 @@ def test_auth_rate_limits_each_token_on_its_own(conn):
     assert _asgi(mw, auth=f"bearer {b}") is None  # b has its own allowance; "bearer" in any case
     assert _asgi(mw, auth="Bearer server-secret") is None
     assert [c.id for c in inner.seen] == [a_id, a_id, _b_id, None]
-    assert inner.seen[-1].scope == tuple(tokens.READ_TOOLS)  # the server token may use every read tool, no check tool
+    assert inner.seen[-1].scope == tokens.SERVER_TOOLS  # the server token keeps its first read tools: no new or check tool
     assert tokens.CURRENT.get() is None  # reset after each request
     # calls older than a minute no longer count
     mw.calls[a_id] = type(mw.calls[a_id])([0.0, 1.0])
@@ -551,3 +551,78 @@ def test_call_records_cut_long_arguments(conn):
                                                                "Person_004", "Person_005"],
                                              "person": "Self", "window_days": 30, "empty": ""})
     assert line == "self_profile, compare_with Person_001, Person_002, Person_003, Person_004…, Self, window_days 30"
+
+
+# ---- import status, pages and the size cap (#1) ----
+
+def test_import_status_gives_counts_and_never_text(archive, conn):
+    from tealeaves import config as cfg
+    from tealeaves.mcp_server.server import import_status
+    now = datetime.now(timezone.utc)
+    for source, status, hours, new, err in (("desktop_json", "failed", 30, 0, "Ana Example's export broke"),
+                                            ("api", "done", 5, 12, None), ("api", "running", 0, 3, None)):
+        conn.execute("""INSERT INTO imports (platform, source, status, started_at, finished_at, messages_new, error)
+                        VALUES ('telegram', %s, %s, %s, %s, %s, %s)""",
+                     (source, status, now - timedelta(hours=hours), None if status == "running" else
+                      now - timedelta(hours=hours), new, err))
+    for i, (typ, status, err, age) in enumerate((("person_labels", "pending", None, 0), ("person_labels", "pending", None, 0),
+                                  ("summaries", "running", None, 0), ("traits", "awaiting_approval", None, 0),
+                                  ("summaries", "failed", "Ana Example: timeout", 2), ("summaries", "failed", "x", 48))):
+        conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, last_error, finished_at)
+                        VALUES ('gpu', %s, %s, %s, %s, %s)""",
+                     (typ, f"{typ}-{i}", status, err,
+                      now - timedelta(hours=age) if status == "failed" else None))
+    conn.execute("INSERT INTO telegram_account (id, session_enc) VALUES (1, 'x')")
+    cfg.set_state(conn, "telegram_signed_out", "session ended elsewhere")
+    conn.commit()
+    out = import_status()
+    text = _no_names(out)
+    assert "export broke" not in text and "timeout" not in text  # no error text, ever
+    assert out["importing_now"]["how"] == "Telegram pull" and out["importing_now"]["messages_new"] == 3
+    assert out["last_import"]["status"] == "done" and out["last_import"]["hours_ago"] == 5.0
+    assert out["last_telegram_pull"]["messages_new"] == 12
+    assert out["telegram"] == {"logged_in": True, "signed_out_by_telegram": True, "nightly_pull": False}
+    assert out["jobs"]["waiting"] == {"person_labels": 2} and out["jobs"]["running"] == {"summaries": 1}
+    assert out["jobs"]["waiting_for_approval"] == {"traits": 1} and out["jobs"]["failed_last_day"] == {"summaries": 1}
+
+
+def test_import_status_on_an_empty_archive(conn):
+    from tealeaves.mcp_server.server import import_status
+    out = import_status()
+    assert out["importing_now"] is None and out["last_import"] is None and out["last_telegram_pull"] is None
+    assert out["telegram"]["logged_in"] is False and out["jobs"]["failed_last_day"] == {}
+
+
+def test_long_lists_come_in_pages_of_twenty(archive, conn):
+    from tealeaves.mcp_server.server import list_people, open_loops
+    for i in range(23):
+        _finding(conn, "open_loop", {"text": f"step {i}", "owner": "me", "status": "open"}, archive["ana"])
+    conn.commit()
+    first = open_loops(owner="me")
+    assert len(first["loops"]) == 20 and first["total"] == 24 and first["next_cursor"] == "20"
+    rest = open_loops(owner="me", cursor=first["next_cursor"])
+    assert len(rest["loops"]) == 4 and rest["next_cursor"] is None
+    assert open_loops(owner="me", cursor="nonsense")["loops"] == first["loops"]  # an odd cursor starts again
+    assert list_people(tracked_only=False)["next_cursor"] is None  # one short page
+
+
+def test_an_answer_over_the_cap_is_refused_and_never_logged(archive, conn, monkeypatch):
+    from mcp.server.mcpserver.exceptions import ToolError
+    from tealeaves.mcp_server import server, tokens
+    monkeypatch.setattr(server, "MAX_REPLY_CHARS", 50)
+    tid, _v = tokens.create(conn, "phone", ["import_status"])
+    conn.commit()
+    with pytest.raises(ToolError, match="over the 50 one reply may hold"):
+        _call("import_status", {}, tokens.Caller(tid, "phone", ("import_status",)))
+    status, detail, oid = conn.execute("SELECT status, detail, outbound_id FROM mcp_calls").fetchone()
+    assert status == "refused" and detail.startswith("The answer is") and oid is None
+    assert conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0
+
+
+def test_a_new_tool_is_off_for_the_server_token_and_older_tokens(conn):
+    from tealeaves.mcp_server import tokens
+    assert "import_status" in tokens.TOOLS and "import_status" not in tokens.SERVER_TOOLS
+    assert "import_status" in tokens.PRESETS["all"][1]  # a token made with "All read tools" now gets it
+    tid, _v = tokens.create(conn, "older", list(tokens.SERVER_TOOLS))
+    conn.commit()
+    assert "import_status" not in _list(tokens.Caller(tid, "older", tokens.SERVER_TOOLS))

@@ -36,7 +36,11 @@ READ_TOOLS = {
     "self_profile": "Your own profile",
     "get_metrics": "Metrics over time",
     "open_loops": "Open loops",
+    "import_status": "Import status (counts)",
 }
+# The server token keeps the tools it had before new ones came (#1): a new tool reaches an app only on a token made
+# or changed on the Integrations page with it ticked, as tokens made before it don't list it either.
+SERVER_TOOLS = ("list_people", "person_profile", "self_profile", "get_metrics", "open_loops")
 WORK_TOOLS = {
     "work_list": "Work waiting for Claude",
     "work_next": "Work to do (conversation text with stand-ins)",

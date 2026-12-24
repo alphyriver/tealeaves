@@ -170,11 +170,33 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset()) -> dict:
         c = cfg.Config.load(conn)
         anon = Anonymiser(conn, c, llm=_sweep_llm(c, conn))
         clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep)
+        size = len(clean.json().encode())
+        if size > MAX_REPLY_CHARS:  # refused before the sent log: it never leaves
+            raise TooLong(f"The answer is {size} characters, over the {MAX_REPLY_CHARS} one reply may hold. Ask for "
+                          "less: a shorter window, fewer metrics or people, or the next page.")
         oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None)
     state = _CALL.get()
     if state is not None:
-        state.update(outbound_id=oid, size=len(clean.json().encode()))
+        state.update(outbound_id=oid, size=size)
     return clean.payload
+
+
+MAX_REPLY_CHARS = 60_000  # one answer, as JSON after stand-ins; large replies were the trouble in archived issue 34
+PAGE = 20                 # items a page in the tools that list (#1); next_cursor asks for the next page
+
+
+class TooLong(Refused):
+    """An answer over MAX_REPLY_CHARS: refused rather than sent, so a client never gets a reply it can't hold."""
+
+
+def _page(items: list, cursor: str | int | None, size: int = PAGE) -> tuple[list, str | None]:
+    """One page of items from cursor (an offset this server gave out), and the cursor of the next page or None."""
+    try:
+        start = max(0, int(cursor or 0))
+    except (TypeError, ValueError):
+        start = 0
+    page = items[start:start + size]
+    return page, (str(start + size) if start + size < len(items) else None)
 
 
 def _sweep_llm(c, conn):
@@ -360,8 +382,9 @@ def _tokenise_ids(conn, c, items: list[dict]) -> list[dict]:
                          "one-to-one chat (both directions, the same count as the People page), messages they sent "
                          "in groups, platforms and days since last contact. tracked_only (default true) limits it to "
                          "people you analyse; false adds everyone, people you only share groups with included. "
-                         "limit: at most this many (default 100).")
-def list_people(tracked_only: bool = True, limit: int = 100) -> dict:
+                         "limit: at most this many in all (default 100). 20 come a page; pass next_cursor as cursor "
+                         "for the next.")
+def list_people(tracked_only: bool = True, limit: int = 100, cursor: str = "") -> dict:
     limit = max(1, min(int(limit), 1000))
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -396,7 +419,8 @@ def list_people(tracked_only: bool = True, limit: int = 100) -> dict:
                    "tracked": tracked}
                   for pid, plats, n, g, last, tracked, direct, _total in rows]
         total = rows[0][7] if rows else 0
-    return _respond("list_people", {"people": people, "total": total, "self": "Self"})
+    people, more = _page(people, cursor)
+    return _respond("list_people", {"people": people, "total": total, "self": "Self", "next_cursor": more})
 
 
 @server.tool(description="Profile of one person (token from list_people) over the last window_days: metric "
@@ -487,9 +511,10 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
     return _respond("get_metrics", {"person": person, "period": period, "series": series})
 
 
-@server.tool(description="Open loops (promises, questions, plans) with who owes them. person: token or all. "
-                         "owner: me (Self owes), them, or any. status: open, done, dropped or any.")
-def open_loops(person: str = "all", owner: str = "any", status: str = "open") -> dict:
+@server.tool(description="Open loops (promises, questions, plans) with who owes them, oldest first. person: token or "
+                         "all. owner: me (Self owes), them, or any. status: open, done, dropped or any. 20 come a "
+                         "page; pass next_cursor as cursor for the next.")
+def open_loops(person: str = "all", owner: str = "any", status: str = "open", cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         me = db.me_person_id(conn)
@@ -500,8 +525,66 @@ def open_loops(person: str = "all", owner: str = "any", status: str = "open") ->
                 return _respond("open_loops", {"error": "unknown person token"})
         owner = owner if owner in ("me", "them", "any") else "any"
         status = status if status in ("open", "done", "dropped", "any") else "open"
-        loops = _tokenise_ids(conn, c, _loops(conn, pid, owner, status, me))
-    return _respond("open_loops", {"loops": loops})
+        found = _loops(conn, pid, owner, status, me)
+        page, more = _page(found, cursor)
+        loops = _tokenise_ids(conn, c, page)
+    return _respond("open_loops", {"loops": loops, "total": len(found), "next_cursor": more})
+
+
+IMPORT_SOURCES = {"api": "Telegram pull", "desktop_json": "Telegram Desktop export", "backup": "backup"}
+
+
+def _hours_ago(when: datetime | None, now: datetime) -> float | None:
+    return round((now - when).total_seconds() / 3600, 1) if when else None
+
+
+def _import_row(row, now: datetime) -> dict | None:
+    if row is None:
+        return None
+    platform, source, status, when, new, updated, skipped = row
+    return {"platform": platform, "how": IMPORT_SOURCES.get(source, source), "status": status,
+            "hours_ago": _hours_ago(when, now), "messages_new": new, "messages_updated": updated,
+            "chats_skipped": skipped}
+
+
+@server.tool(description="Where imports and analysis stand, as counts and no message text: whether an import is "
+                         "running, the last import and the last Telegram pull (hours ago, status, messages new and "
+                         "updated), the Telegram login and nightly pull, and analysis jobs running, waiting and "
+                         "failed in the last day, by type.")
+def import_status() -> dict:
+    from .. import telegram_account as tg
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        now = datetime.now(timezone.utc)
+        cols = "platform, source, status, coalesce(finished_at, started_at), messages_new, messages_updated, chats_skipped"
+        running = conn.execute(f"SELECT {cols} FROM imports WHERE status = 'running' ORDER BY id DESC LIMIT 1").fetchone()
+        last = conn.execute(f"SELECT {cols} FROM imports WHERE status <> 'running' ORDER BY id DESC LIMIT 1").fetchone()
+        pull = conn.execute(f"""SELECT {cols} FROM imports WHERE source = 'api' AND status <> 'running'
+                                ORDER BY id DESC LIMIT 1""").fetchone()
+        waiting: dict[str, dict[str, int]] = {}
+        for typ, status, n in conn.execute(
+                """SELECT type, status, count(*) FROM jobs
+                   WHERE status IN ('running', 'pending', 'awaiting_approval', 'waiting_budget')
+                   GROUP BY 1, 2 ORDER BY 1, 2""").fetchall():
+            waiting.setdefault(status, {})[typ] = n
+        failed = dict(conn.execute(
+            """SELECT type, count(*) FROM jobs WHERE status = 'failed' AND finished_at > now() - interval '1 day'
+               GROUP BY 1 ORDER BY 1""").fetchall())
+        account = tg.DbStore(conn).load()
+        signed_out = cfg.get_state(conn, "telegram_signed_out") is not None
+    payload = {
+        "importing_now": _import_row(running, now),
+        "last_import": _import_row(last, now),
+        "last_telegram_pull": _import_row(pull, now),
+        "telegram": {"logged_in": bool(account.get("session_enc")), "signed_out_by_telegram": signed_out,
+                     "nightly_pull": bool(c.get("import.platforms.telegram.api_pull"))},
+        "jobs": {"running": waiting.get("running", {}), "waiting": waiting.get("pending", {}),
+                 "waiting_for_approval": waiting.get("awaiting_approval", {}),
+                 "waiting_for_budget": waiting.get("waiting_budget", {}), "failed_last_day": failed},
+        "notes": "Times are hours ago. Job types are tealeaves' own names for its analysis steps. A failed job's "
+                 "error isn't given: it can hold text from the chats.",
+    }
+    return _respond("import_status", payload, keep=frozenset({"notes"}))
 
 
 def _check_llm(c, conn):
@@ -576,7 +659,7 @@ class TokenAuth:
 
     def _who(self, value: str) -> tokens.Caller | None:
         if tokens.server_token_matches(value, self.server_token):
-            return tokens.Caller(None, tokens.SERVER_TOKEN, tuple(tokens.READ_TOOLS))  # check tools: page tokens only
+            return tokens.Caller(None, tokens.SERVER_TOKEN, tokens.SERVER_TOOLS)  # newer and check tools: page tokens only
         if not value.startswith(tokens.PREFIX):
             return None
         with db.tx() as conn:
