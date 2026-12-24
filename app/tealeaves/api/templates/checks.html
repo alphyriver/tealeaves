@@ -88,7 +88,7 @@ You approve the first request of each kind before anything is sent, and nothing 
 {% set made = status_table|rejectattr('status', 'equalto', 'descriptive')|list %}
 <section class="wide" data-key="status">
 <h2>How far each metric is checked</h2>
-<p class="key">Worked out from the checks above, never set by hand. A metric made by a model is AI, not checked, until Claude's answers through the MCP server can be set against the local model's: then the two agree at a rank agreement of {{ agree_at }} or more (a kappa of {{ kappa_agree }} or more for a yes or no), over at least {{ agree_from }} people or conversations, or they disagree. Agreeing shows the two are consistent, not that they are right.</p>
+<p class="key">Worked out from the checks above, never set by hand. A metric made by a model is AI, not checked, until Claude's answers through the MCP server can be set against the local model's: then the two agree at a rank agreement of {{ agree_at }} or more (a kappa of {{ kappa_agree }} or more for a yes or no), over at least {{ agree_from }} people or conversations, or they disagree. Agreeing shows the two are consistent, not that they are right. A descriptive metric can be checked for stability too: whether it ranks people alike in the earlier and later halves of each history, at a rank agreement of {{ agree_at }} or more.</p>
 <table class="checks"><tr><th scope="col">Metric</th><th scope="col">Made by</th><th scope="col">Status</th><th scope="col">Figure</th></tr>
 {% for m in made %}<tr data-status="{{ m.status }}"><td>{{ m.name }}</td><td>{{ m.made }}</td><td>{{ m.status_name }}</td><td class="muted">{{ m.figure or '' }}</td></tr>{% endfor %}
 </table>

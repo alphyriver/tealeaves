@@ -235,3 +235,36 @@ def test_the_regression_check_reports_statuses_that_changed(conn):
     report = regression.check(conn, str(before), str(after))
     text = regression.format_text(report)
     assert f"Check status: 2 of {len(cs.REGISTRY)} metrics changed:\n  Openness: AI, not checked to Models agree" in text
+
+
+# ---------------------------------------------------------------- stability across halves (#38)
+
+def _halves(conn, rho, people=12):
+    for metric, value in (("style_matching_turn_halves", rho), ("style_matching_turn_halves_people", people)):
+        conn.execute("""INSERT INTO metric_rollups (scope, period, period_start, metric, value)
+                        VALUES ('self', 'all', '1970-01-01', %s, %s)
+                        ON CONFLICT (scope, coalesce(person_id, 0), coalesce(chat_id, 0), period, period_start, metric)
+                        DO UPDATE SET value = EXCLUDED.value""", (metric, value))
+
+
+@needs_db
+def test_style_matching_is_stable_or_not_by_its_halves_and_descriptive_without_them(conn):
+    assert cs.BY_KEY["style_matching"].compare == ("halves:style_matching_turn_halves",)
+    assert cs.compute(conn)["style_matching"] == {"status": "descriptive", "figure": None}
+    _halves(conn, 0.78)
+    got = cs.compute(conn)["style_matching"]
+    assert got["status"] == "stable" and got["figure"]["rater"] is None
+    assert got["figure"]["checks"] == [{"field": "style_matching_turn_halves", "n": 12, "rho": 0.78, "agree": True,
+                                        "halves": True, "models": [], "unit": "people"}]
+    assert cs.refresh(conn, _run(conn, "rollups")) >= 1  # the migration lets the new status be stored
+    row = next(r for r in cs.table(cs.latest(conn)) if r["key"] == "style_matching")
+    assert (row["status_name"], row["figure"]) == ("Stable across halves", "rank agreement between halves 0.78 over 12")
+    assert cs.line(cs.latest(conn), ["style_matching"]) == {
+        "status": "stable", "text": "Descriptive, with no model involved. How it ranks people holds between the "
+                                    "earlier and later halves of each history (rank agreement 0.78 over 12 people)."}
+    _halves(conn, 0.31)
+    assert cs.compute(conn)["style_matching"]["status"] == "unstable"
+    cs.refresh(conn, _run(conn, "rollups"))
+    assert "doesn't hold" in cs.line(cs.latest(conn), ["style_matching"])["text"]
+    assert cs.STATUSES["unstable"] == "Not stable across halves"
+    assert "rollups" in cs.REFRESH_KINDS  # a new rollups run moves the halves figure
