@@ -2171,6 +2171,34 @@ INTEGRATION_CALLS_SHOWN = 5
 CALLS_PAGE = 50
 MCP_PORT = 8081
 MCP_SILENT = timedelta(minutes=11)  # two missed beats (one every 5 minutes, #104) and a minute to spare
+MCP_CHECK_SECONDS = 2.0  # the live check (#17) waits this long for the MCP server's /healthz
+
+
+def _mcp_live(c, now: datetime) -> dict | None:
+    """Ask the MCP server's /healthz at mcp.internal_url (#17). None when that isn't set; otherwise
+    {"ok": bool, "why": what went wrong, "at": when it was asked}. Never follows a redirect."""
+    url = (c.get("mcp.internal_url") or "").strip().rstrip("/")
+    if not url:
+        return None
+    out = {"ok": False, "why": "", "at": f"{now:%H:%M}"}
+    if not url.startswith(("http://", "https://")):
+        out["why"] = "mcp.internal_url isn't an http:// or https:// address"
+        return out
+    import httpx
+    try:
+        r = httpx.get(url + "/healthz", timeout=MCP_CHECK_SECONDS, follow_redirects=False)
+    except httpx.TimeoutException:
+        out["why"] = f"no answer within {MCP_CHECK_SECONDS:g} seconds"
+        return out
+    except httpx.HTTPError as e:
+        out["why"] = f"couldn't connect ({type(e).__name__})"
+        return out
+    try:
+        answered = r.status_code == 200 and r.json().get("ok") is True
+    except ValueError:
+        answered = False
+    out.update(ok=answered, why="" if answered else f"it answered HTTP {r.status_code}, not the health check")
+    return out
 
 
 def _since_words(then: datetime | None, now: datetime) -> str:
@@ -2255,8 +2283,11 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
         beat = datetime.fromisoformat(beat).astimezone(tz) if beat else None
     except (TypeError, ValueError):
         beat = None
-    # The MCP server notes it is up every 5 minutes; 11 minutes without a note means it isn't answering.
-    down = bool(c.get("mcp.enabled", True)) and (beat is None or now - beat > MCP_SILENT)
+    # The MCP server notes it is up every 5 minutes; 11 minutes without a note means it isn't answering. With
+    # mcp.internal_url set, the page asks it directly instead (#17).
+    live = _mcp_live(c, now) if c.get("mcp.enabled", True) else None
+    down = bool(c.get("mcp.enabled", True)) and (
+        not live["ok"] if live else (beat is None or now - beat > MCP_SILENT))
     address, guessed = _mcp_address(request, c)
     response = render(request, "integrations.html", tokens=rows, calls=calls, calls_total=total,
                       last_call=_since_words(last.astimezone(tz), now).lower() if last else None,
@@ -2266,7 +2297,7 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
                       server_scope=tokens.scope_label(tokens.SERVER_TOOLS),
                       tools=tokens.TOOLS, check_tools={**tokens.TEXT_TOOLS, **tokens.WORK_TOOLS}, presets=tokens.PRESETS,
                       expiry=tokens.EXPIRY_CHOICES,
-                      created=created, error=error, form=form or {}, mcp_down=down,
+                      created=created, error=error, form=form or {}, mcp_down=down, mcp_live=live,
                       mcp_beat=(f"{beat:%H:%M}" if beat.date() == now.date() else f"{beat:%-d %b, %H:%M}") if beat else None)
     response.headers["Cache-Control"] = "no-store"  # a page that shows a new token must not be kept
     return response

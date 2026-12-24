@@ -217,3 +217,73 @@ def test_page_when_nothing_is_set_up(conn, secrets):
     assert "No tokens yet" in page and "No calls yet" in page
     assert "Not available yet" in page and ":8081/mcp" in page
     assert "Integrations" in page.split("Settings")[0]  # in the contents
+
+
+# ---- the live check of the MCP server (#17) ----
+
+class _Answer:
+    def __init__(self, status=200, body=None, bad_json=False):
+        self.status_code, self._body, self._bad = status, body if body is not None else {"ok": True}, bad_json
+
+    def json(self):
+        if self._bad:
+            raise ValueError("not JSON")
+        return self._body
+
+
+def _live(monkeypatch, url, answer=None, raises=None):
+    import httpx
+    from datetime import datetime, timezone
+    from tealeaves.api import app as app_module
+    from tealeaves.config import Config, DEFAULTS
+    asked = []
+
+    def get(u, timeout, follow_redirects):
+        asked.append((u, timeout, follow_redirects))
+        if raises:
+            raise raises
+        return answer
+
+    monkeypatch.setattr(httpx, "get", get)
+    c = Config({**DEFAULTS, "mcp": {**DEFAULTS["mcp"], "internal_url": url}})
+    return app_module._mcp_live(c, datetime(2026, 12, 24, 21, 30, tzinfo=timezone.utc)), asked
+
+
+def test_the_live_check_answering_not_answering_timing_out_and_unset(monkeypatch):
+    import httpx
+    out, asked = _live(monkeypatch, "http://mcp:8081/", _Answer())
+    assert out == {"ok": True, "why": "", "at": "21:30"} and asked == [("http://mcp:8081/healthz", 2.0, False)]
+    out, _ = _live(monkeypatch, "http://mcp:8081", _Answer(500))
+    assert not out["ok"] and out["why"] == "it answered HTTP 500, not the health check"
+    out, _ = _live(monkeypatch, "http://mcp:8081", _Answer(200, bad_json=True))
+    assert not out["ok"]
+    out, _ = _live(monkeypatch, "http://mcp:8081", _Answer(200, {"ok": False}))
+    assert not out["ok"]
+    out, _ = _live(monkeypatch, "http://mcp:8081", raises=httpx.ReadTimeout("slow"))
+    assert out["why"] == "no answer within 2 seconds"
+    out, _ = _live(monkeypatch, "http://mcp:8081", raises=httpx.ConnectError("refused"))
+    assert out["why"] == "couldn't connect (ConnectError)"
+    out, asked = _live(monkeypatch, "file:///etc/passwd")
+    assert out["why"].startswith("mcp.internal_url isn't") and asked == []
+    out, asked = _live(monkeypatch, "  ")
+    assert out is None and asked == []
+
+
+@pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+def test_the_page_shows_the_live_check(conn, monkeypatch, tmp_path):
+    import httpx
+    from tealeaves import config as cfg
+    cfg.set_state(conn, "mcp_heartbeat", "2000-01-01T00:00:00+00:00")  # an old note: down by the heartbeat
+    conn.commit()
+    yaml = tmp_path / "config.yaml"
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(yaml))
+    c = _client()
+    page = _flat(c.get("/integrations").text)
+    assert "The live check is off" in page and "isn't answering" in page  # unset: the heartbeat decides
+    yaml.write_text("mcp:\n  internal_url: http://mcp:8081\n")
+    monkeypatch.setattr(httpx, "get", lambda u, timeout, follow_redirects: _Answer())
+    page = _flat(c.get("/integrations").text)
+    assert "the MCP server answered." in page and "isn't answering" not in page  # set: the live answer decides
+    monkeypatch.setattr(httpx, "get", lambda u, timeout, follow_redirects: _Answer(503))
+    page = _flat(c.get("/integrations").text)
+    assert "isn't answering" in page and "it answered HTTP 503, not the health check." in page
