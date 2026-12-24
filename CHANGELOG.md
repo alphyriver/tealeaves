@@ -4,6 +4,21 @@ Release notes for each version, newest first. The release pull request adds each
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 
+## [0.10.2](https://github.com/alphyriver/tealeaves/compare/v0.10.1...v0.10.2) (2026-12-24)
+
+
+### New features
+
+* make locale-specific defaults configurable, general by default ([#206](https://github.com/alphyriver/tealeaves/issues/206)) ([cd1f94a](https://github.com/alphyriver/tealeaves/commit/cd1f94a81c71674c305d92ff3bca53f010c2ab71))
+
+
+### Fixes
+
+* describe the outside and reviewing models without naming a product ([#202](https://github.com/alphyriver/tealeaves/issues/202)) ([d7a7c4a](https://github.com/alphyriver/tealeaves/commit/d7a7c4ae607bce3cee77dec88c6c20bfc8b5289e))
+* refresh collation versions after an upgrade and show any mismatch ([#207](https://github.com/alphyriver/tealeaves/issues/207)) ([ad9a028](https://github.com/alphyriver/tealeaves/commit/ad9a028224722114d406da097b359ea1d5a2b267))
+* rename the config names and stored values that named a product ([#205](https://github.com/alphyriver/tealeaves/issues/205)) ([b7d3735](https://github.com/alphyriver/tealeaves/commit/b7d3735eae5bfaaf00b7e101ad9ef5065450e5aa))
+* **sign-in:** speak of single sign-on with any OIDC provider, not Authentik ([#200](https://github.com/alphyriver/tealeaves/issues/200)) ([09b8b1e](https://github.com/alphyriver/tealeaves/commit/09b8b1ef252af4d69cb96bbc1a3d632fd5e7ff44))
+
 ## [0.10.1](https://github.com/alphyriver/tealeaves/compare/v0.10.0...v0.10.1) (2026-12-24)
 
 
