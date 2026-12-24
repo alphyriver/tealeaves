@@ -115,12 +115,15 @@ def test_transformers_backend_turns_label_probabilities_into_a_score(monkeypatch
 
 def test_transformers_backend_adds_an_emotion_when_a_model_is_set(monkeypatch):
     sentiment = {t: [{"label": "positive", "score": 0.9}, {"label": "negative", "score": 0.1}] for t in ("yay", "argh")}
-    emotion = {"yay": [{"label": "Joy", "score": 0.9}], "argh": {"label": "ANGER", "score": 0.7}}  # list and dict forms
+    emotion = {"yay": [{"label": "Joy", "score": 0.9}, {"label": "love", "score": 0.6}],
+               "argh": {"label": "ANGER", "score": 0.7},  # list and dict forms
+               "hmm": [{"label": "anger", "score": 0.2}, {"label": "fear", "score": 0.1}]}  # nothing clear: neutral
+    sentiment["hmm"] = sentiment["yay"]
     built = _fake_ml(monkeypatch, cuda=True, sentiment=sentiment, emotion=emotion)
     clf = classifier.TransformersClassifier("xlm-t", "emo-model", device="auto")
-    assert len(built) == 2 and built[1]["model"] == "emo-model" and built[1]["top_k"] == 1
-    out = clf.score(["yay", "argh"])
-    assert [o["emotion"] for o in out] == ["joy", "anger"]
+    assert len(built) == 2 and built[1]["model"] == "emo-model" and built[1]["top_k"] is None  # every label's score
+    out = clf.score(["yay", "argh", "hmm"])
+    assert [o["emotion"] for o in out] == ["joy", "anger", "neutral"]
 
 
 def test_texts_are_scored_shortest_first_and_answered_in_their_own_order(monkeypatch):

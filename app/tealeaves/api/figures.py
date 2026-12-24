@@ -644,6 +644,34 @@ def wording(conn, pid: int) -> dict | None:
             "value_rows": values, "values_error": cfg.get_state(conn, "values_dictionary_error")}
 
 
+EMOTION_NAMES = {"anger": "Anger", "contempt": "Contempt", "disgust": "Disgust", "fear": "Fear",
+                 "frustration": "Frustration", "gratitude": "Gratitude", "joy": "Joy", "love": "Love",
+                 "sadness": "Sadness", "surprise": "Surprise"}
+EMOTION_ROWS = 5  # emotions shown before the rest fold away
+
+
+def emotions(conn, pid: int) -> dict | None:
+    """The emotion mix (#19) for the person page, over all time: for each side, how many messages the emotion model
+    scored and the share of them under each emotion, the emotions the two of you show most first. Neutral is left
+    out of the rows and given as its own share. None when no emotions have been counted for pid."""
+    rows = dict(conn.execute(
+        """SELECT metric, value FROM metric_rollups WHERE scope = 'person' AND person_id = %s AND period = 'all'
+             AND metric LIKE 'emotion%%'""", (pid,)).fetchall())
+    scored = {d: int(rows.get(f"emotion_scored.{d}") or 0) for d in ("received", "sent")}
+    if not any(scored.values()):
+        return None
+
+    def share(label, d):
+        return rows.get(f"emotion_{label}_count.{d}", 0) / scored[d] if scored[d] else None
+
+    found = [{"key": k, "name": name, "them": share(k, "received"), "you": share(k, "sent")}
+             for k, name in EMOTION_NAMES.items()
+             if rows.get(f"emotion_{k}_count.received") or rows.get(f"emotion_{k}_count.sent")]
+    found.sort(key=lambda r: (-((r["them"] or 0) + (r["you"] or 0)), r["key"]))
+    return {"them": scored["received"], "you": scored["sent"], "rows": found,
+            "neutral": {"them": share("neutral", "received"), "you": share("neutral", "sent")}}
+
+
 YOU_ROWS = 8      # rows a section of the You page shows before its link to the full table
 YOU_PAGE = 50     # rows a page of a full table shows
 STYLE_COLUMNS = ("messages_sent", "msg_length", "msg_length_diff", "emoji_rate_diff", "formality_diff",
