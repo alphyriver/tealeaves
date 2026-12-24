@@ -25,7 +25,7 @@ nlp = ["presidio-analyzer>=2.2", "spacy>=3.7,<4"]
 # transformers (below 5.2.0 in 0.2.25, below 5.23 in 0.2.30), which would downgrade it under the worker's models in
 # this shared GPU image. torch isn't pinned either: on a fresh build with PyTorch 2.16, transformers 5.22 can't import
 # GLiNER's DeBERTa (it uses torch.jit.script, which 2.16 dropped).
-gpu = ["transformers>=5.27.1", "sentencepiece", "protobuf", "gliner>=0.2.23,<0.2.25"]
+gpu = ["transformers>=5.27.1", "sentencepiece", "protobuf", "gliner>=0.2.24,<0.2.25"]
 telegram = ["telethon>=1.36,<2"]
 test = ["pytest>=8", "pytest-cov>=6", "telethon>=1.36,<2", "ruff>=0.17,<0.18"]  # telethon: the API pull tests drive the real pull code
 e2e = ["playwright>=1.66.1", "uvicorn>=0.30"]  # screenshots of every page (app/e2e)
