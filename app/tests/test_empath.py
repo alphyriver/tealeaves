@@ -27,7 +27,7 @@ def test_a_word_counts_once_per_category():
 
 def test_the_licence_ships_with_the_lists():
     from importlib import resources
-    text = resources.files("tealeaves.analysis").joinpath("data/EMPATH-LICENSE.txt").read_text()
+    text = resources.files("tealeaves.analysis").joinpath("lexicons/EMPATH-LICENSE.txt").read_text()
     assert "Ethan Fast" in text and "Permission is hereby granted" in text
 
 

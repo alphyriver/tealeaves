@@ -2,8 +2,8 @@
 
 Empath (Fast, Chen and Bernstein 2016, CHI) grew about 200 categories of English words from seed words with a
 neural embedding of fiction, then had crowd workers prune them. Its categories correlated at 0.906 on average with
-similar LIWC categories, which are licensed and not open. The word lists (data/empath_categories.tsv, from the
-empath-client package, MIT licence in data/EMPATH-LICENSE.txt) are copied here, rather than installing the client,
+similar LIWC categories, which are licensed and not open. The word lists (lexicons/empath_categories.tsv, from the
+empath-client package, MIT licence in lexicons/EMPATH-LICENSE.txt) are copied here, rather than installing the client,
 which needs a network service for anything beyond counting.
 
 A message's words are counted against a chosen set of categories that say something about a chat: what it is
@@ -17,7 +17,7 @@ from collections import Counter
 from functools import lru_cache
 from importlib import resources
 
-# The categories counted, in the order the pages list ties in. Each is a row of data/empath_categories.tsv.
+# The categories counted, in the order the pages list ties in. Each is a row of lexicons/empath_categories.tsv.
 CATEGORIES = ("positive_emotion", "negative_emotion", "affection", "swearing_terms", "family", "friends", "home",
               "work", "school", "money", "achievement", "leisure", "eating", "sleep", "health", "religion")
 NAMES = {"positive_emotion": "Positive emotion", "negative_emotion": "Negative emotion", "affection": "Affection",
@@ -29,7 +29,7 @@ NAMES = {"positive_emotion": "Positive emotion", "negative_emotion": "Negative e
 @lru_cache(maxsize=1)
 def lexicon() -> dict[str, tuple[str, ...]]:
     """Each word of the chosen categories, with the categories it belongs to."""
-    text = resources.files("tealeaves.analysis").joinpath("data/empath_categories.tsv").read_text(encoding="utf-8")
+    text = resources.files("tealeaves.analysis").joinpath("lexicons/empath_categories.tsv").read_text(encoding="utf-8")
     by_word: dict[str, set[str]] = {}
     for line in text.splitlines():
         cat, *words = line.rstrip("\n").split("\t")
