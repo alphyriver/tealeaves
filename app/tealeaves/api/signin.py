@@ -10,7 +10,7 @@ from __future__ import annotations
 
 import logging
 from datetime import datetime
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlparse, urlsplit
 from zoneinfo import ZoneInfo
 
 import anyio
@@ -119,12 +119,12 @@ async def _send(send, status: int, body: bytes, headers: list) -> None:
 
 def safe_next(value: str | None) -> str:
     """Only a path on this site: never another host, so the sign-in page can't send anyone elsewhere."""
-    if not value or not value.startswith("/") or value.startswith("//") or "\\" in value:
+    if not value or not value.startswith("/") or "\\" in value:
         return "/"
-    parts = urlsplit(value)
-    if parts.scheme or parts.netloc or parts.path.startswith(("/sign-in", "/auth/", "/sign-out")):
-        return "/"
-    return value
+    parts = urlparse(value)
+    if not parts.netloc and not parts.scheme and not parts.path.startswith(("//", "/sign-in", "/auth/", "/sign-out")):
+        return value
+    return "/"
 
 
 def base_url(request: Request) -> str:

@@ -172,7 +172,7 @@ def check_password(conn, username: str, password: str, address: str) -> tuple[st
         return "locked", until
     secret = builtin_password()
     given_user = hmac.compare_digest(username.strip().lower().encode(), BUILTIN.encode())
-    given_pw = secret is not None and hmac.compare_digest(_hash(password), _hash(secret))
+    given_pw = secret is not None and hmac.compare_digest(password.encode(), secret.encode())
     if given_user and given_pw:
         conn.execute("DELETE FROM auth_failures WHERE key IN (%s, %s)", (f"user:{BUILTIN}", f"ip:{address}"))
         row = conn.execute("""SELECT id, provider, username, access FROM accounts
