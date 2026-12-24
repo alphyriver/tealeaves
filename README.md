@@ -15,7 +15,7 @@ cp .env.example .env              # then set POSTGRES_PASSWORD in .env to any va
 docker compose up -d --build      # the first build takes a few minutes
 ```
 
-Then open <http://127.0.0.1:8080>. Three people are tracked, with summaries, topics, open loops, ratings, life events, mood check-ins and analysis runs to look at. Everyone in the demo is invented.
+Then open <http://127.0.0.1:8080>. Three people are tracked, with summaries, topics, open loops, the models' readings of each person, life events, Claude's checks and analysis runs to look at. Everyone in the demo is invented.
 
 The demo shows what is already in its database: the worker, the local model and the importer don't run, so nothing new gets imported or analysed, and the Status page shows the worker's steps as unfinished. It is its own Compose project with its own database, so it can't touch a real install. `docker compose down` stops it and keeps the demo data; `docker compose down -v` deletes it. More in [`app/quickstart/compose.yaml`](app/quickstart/compose.yaml).
 
@@ -66,7 +66,7 @@ The full guide, with your own model server, your own Grafana, the sign-in proxy 
 
 ## Status
 
-Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGELOG.md). Summary and rating quality depend on the model you run, and the ratings haven't been checked against ground truth yet; the Checks page is how that gets done. What is built, missing and untested is in the [stock-take](docs/stock-take.md).
+Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGELOG.md). Summary and rating quality depend on the model you run. Every reading of a person comes from a model: your own local model, with Claude as a second rater through the MCP server. The app doesn't ask you for ratings. The Checks page shows how far each metric is checked, and two models agreeing shows they are consistent, not that they are right. The [metrics reference](docs/metrics-reference.md#where-reading-people-from-chats-is-weak-evidence) says where reading people from chats is weak evidence. What is built, missing and untested is in the [stock-take](docs/stock-take.md).
 
 ## Docs
 
@@ -90,14 +90,17 @@ The roadmap lives in the [milestones](https://github.com/alphyriver/tealeaves/mi
 
 | Milestone | What it brings | Plan |
 |---|---|---|
-| 0.7.0 | Faster and just as accurate, with more metrics: run provenance, a token budget, one model switch, retrieval, your ratings | [#5](https://github.com/alphyriver/tealeaves/issues/5) |
-| 0.8.0 | Analysis and trust: the anonymiser gate, sign-in and hardening, backups, MCP summaries and search, an outside model with your own key | [#10](https://github.com/alphyriver/tealeaves/issues/10) |
-| 0.9.0 | The second round of metrics: run export, formality, emotions | [#14](https://github.com/alphyriver/tealeaves/issues/14) |
-| 1.0.0 | The first release, Telegram only: install and upgrade docs, an end-to-end release check, a security review | [#31](https://github.com/alphyriver/tealeaves/issues/31) |
+| 0.7.0 (released) | Faster and just as accurate, with more metrics: run provenance and a regression check, a token budget, one model switch | [#5](https://github.com/alphyriver/tealeaves/issues/5) |
+| 0.8.0 (released) | The privacy gate and local analysis: a trained name-detection model, topic grouping, questions answered locally, backups, the Postgres upgrade | [#10](https://github.com/alphyriver/tealeaves/issues/10) |
+| 0.9.0 (released) | Claude's labels and picks through the MCP work queue, the anonymiser fixes they needed, locked packages, fewer metrics pushes | [#14](https://github.com/alphyriver/tealeaves/issues/14) |
+| 0.10.0 | The second round of metrics: emotions and word categories, a trained formality model, a check status for every metric with Claude as a second rater, and the models' readings in place of your ratings. Then sign-in and hardening, MCP for outside clients, faster model jobs | [#125](https://github.com/alphyriver/tealeaves/issues/125) |
+| 0.11.0 | Security: the security review and its fixes, dependency, image and secret scans in CI | [#166](https://github.com/alphyriver/tealeaves/issues/166) |
+| 0.12.0 | Quality, efficiency and polish, then the feature freeze: a code review pass, fewer SSD writes and faster pages, stable config and migrations, a logo, profile pictures, accessibility | [#167](https://github.com/alphyriver/tealeaves/issues/167) |
+| 1.0.0 | The first release, Telegram only: release candidates soaked on the server, install, upgrade and restore docs, a versioning policy, an end-to-end release check | [#31](https://github.com/alphyriver/tealeaves/issues/31) |
 | 1.1.0 | More sources: WhatsApp, Instagram, one person across sources, an n8n webhook | |
 | Later | Voice notes and calls, the social graph, relationship tagging, social deduction game videos | |
 
-Done so far: analysis-run records, Chinese function words and the daily mood check-in.
+What each release changed is in the [release notes](CHANGELOG.md).
 
 ## Development
 
