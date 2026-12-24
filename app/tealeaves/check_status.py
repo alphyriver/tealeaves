@@ -36,7 +36,7 @@ STATUSES = {
 }
 KAPPA_AGREE = 0.4    # Cohen's kappa at which two raters' yes/no answers are said to agree ("moderate" from 0.41,
                      # Landis and Koch 1977)
-CLAUDE = "Claude via MCP"
+CLAUDE = "the reviewing model, via MCP"
 # Runs after which a status may have changed: new summaries move the conversation-label figures, new person
 # labels the trait figures. Claude's answers arriving through MCP refresh too (check_jobs).
 REFRESH_KINDS = ("session_summary", "person_labels", "rollups")  # rollups: style matching's halves (#38)
@@ -455,7 +455,7 @@ def table(statuses: dict) -> list[dict]:
                 if c.get("side"):  # politeness has one figure per side: name it, so equal figures both show
                     text = f"{c['side']}: {text}"
                 if c.get("labelled"):  # conflict handling: how often Claude couldn't tell a style (#18)
-                    text += f", unclear to Claude for {c['unclear']} of {c['labelled']} people the model labelled"
+                    text += f", unclear to the reviewing model for {c['unclear']} of {c['labelled']} people the model labelled"
                 if text not in parts:
                     parts.append(text)
             figure = "; ".join(parts)
@@ -483,14 +483,14 @@ def reference_table() -> str:
 def _against(ref: str) -> str:
     source, _, key = ref.partition(":")
     if source == "traits":
-        return "Claude's trait ratings"
+        return "The reviewing model's trait ratings"
     if source == "halves":
         return "Its own earlier and later halves of each history (stability)"
     if source == "conflict":
-        return "Claude's conflict style for each person, from the traits check"
+        return "The reviewing model's conflict style for each person, from the traits check"
     if source == "politeness":
-        return "Claude's politeness ratings (" + dict(checks.POLITENESS_FIELDS)[key].lower() + ")"
+        return "The reviewing model's politeness ratings (" + dict(checks.POLITENESS_FIELDS)[key].lower() + ")"
     if source == "formality":
-        return "Claude's formality rating of each person, from the traits check"
+        return "The reviewing model's formality rating of each person, from the traits check"
     names = dict(checks.SESSION_FIELDS) | {"disagreement": "Whether the two sides disagreed"}
-    return f"Claude's conversation labels ({names[key][0].lower() + names[key][1:]})"
+    return f"The reviewing model's conversation labels ({names[key][0].lower() + names[key][1:]})"

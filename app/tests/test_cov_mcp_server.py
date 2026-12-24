@@ -205,14 +205,14 @@ def test_self_profile_compares_style_and_lists_what_self_owes(archive, conn):
 
 
 def test_self_profile_reports_the_formality_model_once_it_agrees_better(archive, conn):
-    """#18: the word list until the model's check agrees with Claude better; then the model's all-time figures."""
+    """#18: the word list until the model's check agrees with the reviewing model better; then the model's all-time figures."""
     from psycopg.types.json import Jsonb
     from tealeaves.mcp_server.server import self_profile
     ana, ben = _token(conn, archive["ana"]), _token(conn, archive["ben"])
     assert "a word list" in self_profile(window_days=90)["style_notes"]
     for metric, status, rho in (("formality_words", "agree", 0.6), ("formality_model", "agree", 0.8)):
         conn.execute("INSERT INTO metric_status (metric, status, figure) VALUES (%s, %s, %s)",
-                     (metric, status, Jsonb({"rater": "Claude via MCP", "checks": [{"rho": rho, "n": 6}]})))
+                     (metric, status, Jsonb({"rater": "the reviewing model, via MCP", "checks": [{"rho": rho, "n": 6}]})))
     for pid, value, diff in ((archive["ana"], 0.3, -0.1), (archive["ben"], 0.7, 0.3)):
         for metric, v in (("formality_model", value), ("formality_model_diff", diff)):
             conn.execute("""INSERT INTO metric_rollups (scope, person_id, period, period_start, metric, value)

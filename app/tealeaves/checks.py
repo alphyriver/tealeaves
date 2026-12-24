@@ -78,7 +78,7 @@ class CheckError(ValueError):
 
 
 def _labels_title(labeller: str, what: str) -> str:
-    return f"{'Claude' + chr(39) + 's' if labeller == 'claude' else 'Your'} labels: {what}"
+    return f"{'The reviewing model' + chr(39) + 's' if labeller == 'claude' else 'Your'} labels: {what}"
 
 
 # ---------------------------------------------------------------- making batches
@@ -93,7 +93,7 @@ def create_pairs(conn, purpose: str, title: str, question: str, sides: dict, pai
     bid = conn.execute(
         """INSERT INTO check_batches (kind, purpose, title, question, rule, sides, labeller)
            VALUES ('pairs', %s, %s, %s, %s, %s, 'claude') RETURNING id""",
-        (purpose, f"{title} (Claude's labels)", question, Jsonb(rule or {}), Jsonb(sides))).fetchone()[0]
+        (purpose, f"{title} (the reviewing model's labels)", question, Jsonb(rule or {}), Jsonb(sides))).fetchone()[0]
     order = list(pairs)
     rng.shuffle(order)
     for pos, p in enumerate(order, 1):
@@ -480,11 +480,11 @@ NOT_STARTED = [  # (kind, what the batch holds, what it checks), for the kinds o
     ("session_labels", f"{SESSION_COUNT} conversations",
      "The measure the summary model is picked by: follow-up questions, personal sharing and disagreements."),
     ("short_sessions", f"{SHORT_COUNT} short conversations",
-     "Before conversations of a few messages go without a summary, Claude checks they hold nothing a summary "
+     "Before conversations of a few messages go without a summary, the reviewing model checks they hold nothing a summary "
      "should keep."),
-    ("traits", "traits of the people described", "Claude rates each person again from the same summaries."),
+    ("traits", "traits of the people described", "The reviewing model rates each person again from the same summaries."),
     ("politeness", f"politeness in {POLITENESS_COUNT} conversations",
-     "Claude rates how polite each side of an English conversation is, against the politeness word list."),
+     "The reviewing model rates how polite each side of an English conversation is, against the politeness word list."),
 ]
 
 

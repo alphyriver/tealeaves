@@ -100,7 +100,7 @@ def test_short_conversation_check_on_the_checks_page(conn, tmp_path, monkeypatch
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     client = TestClient(app)
     page = client.get("/checks").text
-    assert "Claude's labels: 100 short conversations" in page and "Not started." in page
+    assert "The reviewing model's labels: 100 short conversations" in page and "Not started." in page
     assert "/checks/start" not in page
     chat, s = _short_archive(conn)
     with pytest.raises(checks.CheckError, match="fewer than 2 messages"):
@@ -108,7 +108,7 @@ def test_short_conversation_check_on_the_checks_page(conn, tmp_path, monkeypatch
     bid = checks.create_short_batch(conn)
     batch = checks.get_batch(conn, bid)
     assert (batch["kind"], batch["total"], batch["title"], batch["rule"], batch["claude"]) == \
-        ("short_sessions", 1, "Claude's labels: 1 short conversations", {"below": 4}, True)
+        ("short_sessions", 1, "The reviewing model's labels: 1 short conversations", {"below": 4}, True)
     iid = conn.execute("SELECT id FROM check_items WHERE batch_id = %s", (bid,)).fetchone()[0]
     checks.record_claude(conn, bid, iid, {"plan": True, "personal": False, "disagreement": False},
                          "claude-test", "check_short.v1", None)
@@ -117,12 +117,12 @@ def test_short_conversation_check_on_the_checks_page(conn, tmp_path, monkeypatch
     assert "1 of 1 short conversations held something a summary should keep: a plan, a promise or an open " \
            "question in 1." in page
     assert "Some would be lost, so leave Shortest conversation summarised below 4 messages for now." in page
-    assert "Labelled by Claude through the MCP server (claude-test" in page
+    assert "Labelled by the reviewing model through the MCP server (claude-test" in page
     conn.execute("UPDATE check_items SET answer = '{\"plan\": false}' WHERE id = %s", (iid,))
     conn.commit()
     page = client.get(f"/checks/{bid}").text
     assert "None so far, so a minimum of 4 messages loses nothing" in page
-    assert "Claude's labels: 100 short conversations" not in page  # Claude has a batch of this kind
+    assert "The reviewing model's labels: 100 short conversations" not in page  # Claude has a batch of this kind
 
 @needs_db
 def test_settings_shows_what_the_minimum_saves(conn, tmp_path, monkeypatch):

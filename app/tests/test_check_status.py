@@ -166,7 +166,7 @@ def test_a_sections_line_stands_on_its_own():
     five = cs.line(_st(openness=("agree", 7), conscientiousness=("agree", 7), extraversion=("agree", 7),
                        agreeableness=("agree", 7), emotional_stability=("disagree", 7)), cs.BIG_FIVE)
     assert five == {"status": "disagree", "text": (
-        "Models agree on 4 of 5; disagree on emotional stability. The local model against Claude via MCP "
+        "Models agree on 4 of 5; disagree on emotional stability. The local model against the reviewing model, via MCP "
         "(claude-opus-5-5, as the client reported it), over 7 people. Agreeing shows the two are consistent, "
         "not that they are right.")}
     assert cs.line(_st(closeness=("agree", 1)), ["closeness"])["text"].startswith("Models agree on it. ")
@@ -205,7 +205,7 @@ def test_pages_show_the_status_of_what_they_show(seeded):  # noqa: F811
     assert '<p class="muted checked" data-status="disagree">Models agree on 4 of 5; disagree on emotional stability.' in page
     # the demo's politeness batch (#38): Claude follows the word list on your messages, less on theirs
     assert ('<p class="muted checked" data-status="disagree">Models disagree on politeness in English messages. '
-            'The word list against Claude via MCP') in page
+            'The word list against the reviewing model, via MCP') in page
     assert ('<p class="muted checked" data-status="unchecked">AI, not checked: made by a classifier model' in page)
     assert "haven't been checked" not in page
     checks_page = c.get(f"/checks/{seeded['checks']['traits']}").text

@@ -67,7 +67,7 @@ def test_the_page_shows_the_models_reading_with_or_without_your_saved_ratings(co
     assert "<b>5 of 7</b> by the local model, 60% confident." in page
     assert "<span>Openness</span><small>local model 4 of 5</small>" in page
     assert "How you see them" not in page and 'name="closeness"' not in page and 'name="tipi1"' not in page
-    assert "Claude" not in page.split('id="readings"')[1].split("</section>")[0]  # Claude hasn't rated Ana
+    assert "Claude" not in page.split('id="readings"')[1].split("</section>")[0]  # The reviewing model hasn't rated Ana
     # ratings you gave before #39 stay unshown and change nothing on the page
     conn.execute("INSERT INTO ratings (person_id, instrument, items) VALUES (%s, 'ios', '{2}'), (%s, 'tipi', %s)",
                  (pid, pid, [7] * 10))
@@ -85,10 +85,10 @@ def test_claudes_ratings_show_beside_the_local_models(conn):
     _claude_rates(conn, pid, {**FIVE, "openness": 2, "closeness": 6})
     conn.commit()
     page = _client().get(f"/people/{pid}").text
-    assert "<span>Openness</span><small>local model 4, Claude 2 of 5</small>" in page
-    assert '<i class="claude" style="left:25.0%"></i>' in page and "the diamond is Claude" in page
-    assert "<b>4 of 7</b> by the local model, 60% confident. Claude: 6 of 7." in page
-    assert "(claude-opus-5-5, as Claude reported it)" in page
+    assert "<span>Openness</span><small>local model 4, reviewing model 2 of 5</small>" in page
+    assert '<i class="claude" style="left:25.0%"></i>' in page and "the diamond is the reviewing model" in page
+    assert "<b>4 of 7</b> by the local model, 60% confident. The reviewing model: 6 of 7." in page
+    assert "(claude-opus-5-5, as it reported itself)" in page
     assert 'data-status="unchecked">AI, not checked' in page  # one person rated: nothing compared yet
 
 

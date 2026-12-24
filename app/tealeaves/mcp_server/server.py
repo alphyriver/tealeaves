@@ -1,4 +1,4 @@
-"""MCP server for Claude (streamable HTTP, bearer token, LAN or Tailscale only).
+"""MCP server for AI clients (streamable HTTP, bearer token, LAN or Tailscale only).
 
 Claude sees pseudonyms (Person_017) and Self, never names. Every response passes pseudonymise() and is
 written to outbound_log. Excluded people return nothing and are never listed. The read tools write nothing
@@ -228,7 +228,7 @@ def _summary(conn, scope: str, pid: int | None, since: date) -> dict:
 _FORMALITY_NOTES = {  # which formality the style shift reports (#18)
     "words": "formality is the share of formal words among formal and informal ones (a word list).",
     "model": "formality is a classifier model's probability that Self's English messages are formal, over all "
-             "time rather than the window, since it agrees with Claude's ratings better than the word list.",
+             "time rather than the window, since it agrees with the reviewing model's ratings better than the word list.",
 }
 
 
@@ -761,7 +761,7 @@ def _check_llm(c, conn):
     return LLM(c, conn)
 
 
-@server.tool(description="Claude's open work in tealeaves (ratings and picks), as stand-ins and counts: each batch, its "
+@server.tool(description="The reviewing model's open work in tealeaves (ratings and picks), as stand-ins and counts: each batch, its "
                          "kind and how many tasks it has left. kind keeps to one kind. Take tasks with work_next and "
                          "answer each with work_submit.")
 def work_list(kind: str = "") -> dict:
@@ -773,7 +773,7 @@ def work_list(kind: str = "") -> dict:
     return _respond("work_list", {"batches": batches})
 
 
-@server.tool(description="Up to limit (1 to 5) tasks from Claude's open work; kind or batch (from work_list) keeps to "
+@server.tool(description="Up to limit (1 to 5) tasks from the reviewing model's open work; kind or batch (from work_list) keeps to "
                          "one. Each task has instructions, answer_schema and its material with stand-ins: a "
                          "conversation, and for a pair also summary_1 and summary_2. Answer each with work_submit. "
                          "notes say when a kind waits for approval in tealeaves.")

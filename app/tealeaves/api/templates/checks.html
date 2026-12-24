@@ -2,7 +2,7 @@
 {% macro pct(x) %}{{ (x * 100)|round|int }}%{% endmacro %}
 {% block body %}
 {% set error = error or request.query_params.get('error') %}
-<p class="lede">Claude checks the local model's work through the MCP server: it judges two versions of the same thing
+<p class="lede">The reviewing model checks the local model's work through the MCP server: it judges two versions of the same thing
 without knowing which is which, labels conversations and rates people, each time with stand-ins in place of every name.
 You approve the first request of each kind before anything is sent, and nothing else here leaves this server.
 <a href="/privacy/sent">See what was sent</a></p>
@@ -14,10 +14,10 @@ You approve the first request of each kind before anything is sent, and nothing 
 <div class="progress" role="img" aria-label="{{ words(batch) }}"><i style="width:{{ (batch.done / batch.total * 100)|round(1) if batch.total else 0 }}%"></i></div>
 
 {% if batch.claude and not batch.finished %}
-<p class="key" data-key="claude-state">{% if claude_state == 'held' %}The first conversation of this kind waits for your approval, and nothing goes to Claude until you give it. <a href="/privacy#waiting">Review the waiting request</a>
+<p class="key" data-key="claude-state">{% if claude_state == 'held' %}The first conversation of this kind waits for your approval, and nothing goes to the reviewing model until you give it. <a href="/privacy#waiting">Review the waiting request</a>
 {% elif claude_state == 'off' %}This kind of work is switched off, or the MCP server is, so the rest wait and nothing is sent. <a href="/settings/privacy#work">Switch it on in Settings</a>
-{% else %}Waiting for Claude: {{ claude_waiting }} {{ 'task waits' if claude_waiting == 1 else 'tasks wait' }} in the checks titled Claude's labels. tealeaves never starts Claude itself: open Claude, connected to the tealeaves MCP server with a token given Ratings and picks, and paste this in. This page shows each answer as it comes in. <a href="/integrations#ratings-and-picks">Make a token for Ratings and picks</a>{% endif %}</p>
-{% if claude_state == 'waiting' %}<label for="claude-prompt" class="notelabel">What to ask Claude</label>
+{% else %}Waiting for the reviewing model: {{ claude_waiting }} {{ 'task waits' if claude_waiting == 1 else 'tasks wait' }} in the checks titled “The reviewing model's labels”. tealeaves never starts the reviewing model itself: open your MCP client, connected to the tealeaves MCP server with a token given Ratings and picks, and paste this in. This page shows each answer as it comes in. <a href="/integrations#ratings-and-picks">Make a token for Ratings and picks</a>{% endif %}</p>
+{% if claude_state == 'waiting' %}<label for="claude-prompt" class="notelabel">What to ask the reviewing model</label>
 <textarea id="claude-prompt" class="claudeprompt" readonly rows="4">{{ claude_prompt }}</textarea>
 <button type="button" data-copy="claude-prompt">Copy</button>{% endif %}
 
@@ -40,7 +40,7 @@ You approve the first request of each kind before anything is sent, and nothing 
 {% if result.verdict %}<p class="{{ 'ok' if result.passed else 'bad' }}">{{ result.wins }} of {{ result.decided }} pairs told apart{% if result.share is not none %} ({{ pct(result.share) }}){% endif %}: {{ result.verdict }}. That many or more would happen by chance {{ result.chance }}.</p>
 {% else %}<p class="key">{{ batch.rule.note or 'This check has no pass mark: it is one piece of the decision.' }}</p>{% endif %}
 {% if a.notes or b.notes %}<p class="key">{{ a.label }}: {{ a.notes }}. {{ b.label }}: {{ b.notes }}.</p>{% endif %}
-{% if batch.claude and claude_models %}<p class="key" data-key="claude-labels">Judged by Claude through the MCP server ({{ claude_models|join(', ') }}, as Claude reported it), from the conversation with stand-ins in place of every name, and each pair twice with the summaries swapped; two different picks count as About the same.</p>{% endif %}
+{% if batch.claude and claude_models %}<p class="key" data-key="claude-labels">Judged by the reviewing model through the MCP server ({{ claude_models|join(', ') }}, as it reported itself), from the conversation with stand-ins in place of every name, and each pair twice with the summaries swapped; two different picks count as About the same.</p>{% endif %}
 {% if judged %}<details class="folded" data-key="judged-pairs"><summary>Show every pair, with each version named ({{ judged|length }})</summary>
 {% for p in judged %}<h3>Pair {{ p.position }}: {{ p.subject }}</h3>
 <div class="checkpair">
@@ -49,37 +49,37 @@ You approve the first request of each kind before anything is sent, and nothing 
 <p class="key">{% if p.pick == 'same' %}About the same{% else %}Picked: {{ (a if p.pick == 'a' else b).label or ('First side' if p.pick == 'a' else 'Second side') }}{% endif %}{% if p.note %}. Note: {{ p.note }}{% endif %}</p>
 {% endfor %}</details>{% endif %}
 {% elif result and batch.kind == 'short_sessions' %}
-<h2>Claude's labels so far</h2>
+<h2>The reviewing model's labels so far</h2>
 <p class="{{ 'bad' if result.any else 'ok' }}">{{ result.any }} of {{ batch.done }} short conversations held something a summary should keep{% if result.any %}: {% for key, label in short_fields if result.held[key] %}{{ label|lower }} in {{ result.held[key] }}{{ ', ' if not loop.last }}{% endfor %}{% endif %}.</p>
 <p class="key">{% if result.any %}Some would be lost, so leave Shortest conversation summarised below {{ batch.rule.below }} messages for now.{% else %}None so far, so a minimum of {{ batch.rule.below }} messages loses nothing in these. Set it under Settings, Analysis.{% endif %}</p>
 {% elif result and batch.kind == 'traits' %}
-<h2>Claude's ratings against the local model's</h2>
-<p class="key">For each trait, how alike the two models put the {{ result.people }} {{ 'person' if result.people == 1 else 'people' }} Claude has rated in order (rank agreement, from −1 to 1), and how far apart their scores are on average. A figure shows once both have rated {{ agree_from }} people; at {{ '%.1f'|format(agree_at) }} or above the two are said to agree.</p>
+<h2>The reviewing model's ratings against the local model's</h2>
+<p class="key">For each trait, how alike the two models put the {{ result.people }} {{ 'person' if result.people == 1 else 'people' }} the reviewing model has rated in order (rank agreement, from −1 to 1), and how far apart their scores are on average. A figure shows once both have rated {{ agree_from }} people; at {{ '%.1f'|format(agree_at) }} or above the two are said to agree.</p>
 <table class="checkresult raters"><thead><tr><th scope="col">Trait</th><th scope="col" style="text-align:right">Rank agreement</th><th scope="col" style="text-align:right">People</th><th scope="col" style="text-align:right">Average gap</th><th scope="col">The two models</th></tr></thead>
 <tbody>{% for t in result.traits %}<tr><td>{{ t.name }}</td><td style="text-align:right">{{ ('%.2f'|format(t.rho)).replace('-', '−') if t.rho is not none else '' }}</td><td style="text-align:right">{{ t.people }}</td><td style="text-align:right">{% if t.gap is not none %}{{ '%.1f'|format(t.gap) }} on 1 to {{ t.top }}{% endif %}</td><td>{{ 'Agree' if t.agree else ('Disagree' if t.agree is sameas false else 'Too few people yet') }}</td></tr>{% endfor %}</tbody></table>
 <p class="key">Two models agreeing shows they are consistent, not that they are right: models can share the same errors, as Peters and Matz (2024) found for GPT-3.5 and GPT-4 rating the five traits from text. With 10 to 20 people, agreement can show only a large effect. Both describe how each person writes to you, not who they are.</p>
 {% elif result and batch.kind == 'politeness' %}
-<h2>Claude's ratings against the politeness word list</h2>
-<p class="key">For each side, how alike Claude's 1 to 5 rating and the word list's score put the conversations in order (rank agreement, from −1 to 1), over the conversations where that side wrote in English. A figure shows once both have rated {{ agree_from }} conversations; at {{ '%.1f'|format(agree_at) }} or above the two are said to agree.</p>
-<table class="checkresult raters"><thead><tr><th scope="col">Messages</th><th scope="col" style="text-align:right">Rank agreement</th><th scope="col" style="text-align:right">Conversations</th><th scope="col">Claude and the word list</th></tr></thead>
+<h2>The reviewing model's ratings against the politeness word list</h2>
+<p class="key">For each side, how alike the reviewing model's 1 to 5 rating and the word list's score put the conversations in order (rank agreement, from −1 to 1), over the conversations where that side wrote in English. A figure shows once both have rated {{ agree_from }} conversations; at {{ '%.1f'|format(agree_at) }} or above the two are said to agree.</p>
+<table class="checkresult raters"><thead><tr><th scope="col">Messages</th><th scope="col" style="text-align:right">Rank agreement</th><th scope="col" style="text-align:right">Conversations</th><th scope="col">The reviewing model and the word list</th></tr></thead>
 <tbody>{% for t in result.sides %}<tr><td>{{ t.name }}</td><td style="text-align:right">{{ ('%.2f'|format(t.rho)).replace('-', '−') if t.rho is not none else '' }}</td><td style="text-align:right">{{ t.conversations }}</td><td>{{ 'Agree' if t.agree else ('Disagree' if t.agree is sameas false else ('No figure: the scores do not vary' if t.conversations >= agree_from else 'Too few conversations yet')) }}</td></tr>{% endfor %}</tbody></table>
 <p class="key">The word list finds the strategies Danescu-Niculescu-Mizil and colleagues (2013) rated in requests, such as thanks, apologies and softened questions, and scores a message by them. Chat messages aren't requests, so agreeing shows the list follows a reader's sense of politeness here, not that either is right.</p>
 {% elif result %}
-<h2>Claude's labels so far</h2>
-<p class="prose">On average, per conversation: {% for key, label in session_fields %}{{ label|lower }} {{ '%.1f'|format(result.means[key]) }}{{ ', ' if not loop.last }}{% endfor %}. Claude found a disagreement in {{ result.disagreements }} of {{ batch.done }}.</p>
+<h2>The reviewing model's labels so far</h2>
+<p class="prose">On average, per conversation: {% for key, label in session_fields %}{{ label|lower }} {{ '%.1f'|format(result.means[key]) }}{{ ', ' if not loop.last }}{% endfor %}. The reviewing model found a disagreement in {{ result.disagreements }} of {{ batch.done }}.</p>
 {% endif %}
-{% if result and batch.claude and batch.kind == 'traits' and claude_models %}<p class="key" data-key="claude-labels">Rated by Claude through the MCP server ({{ claude_models|join(', ') }}, as Claude reported it), from the same conversation summaries the local model read, with stand-ins in place of every name and without the local model's sample of messages.</p>
-{% elif result and batch.claude and batch.kind == 'politeness' and claude_models %}<p class="key" data-key="claude-labels">Rated by Claude through the MCP server ({{ claude_models|join(', ') }}, as Claude reported it), from the conversation with stand-ins in place of every name.</p>
-{% elif result and batch.claude and batch.kind != 'pairs' and claude_models %}<p class="key" data-key="claude-labels">Labelled by Claude through the MCP server ({{ claude_models|join(', ') }}, as Claude reported it), from the conversation with stand-ins in place of every name. Models are scored against these.</p>{% endif %}
+{% if result and batch.claude and batch.kind == 'traits' and claude_models %}<p class="key" data-key="claude-labels">Rated by the reviewing model through the MCP server ({{ claude_models|join(', ') }}, as it reported itself), from the same conversation summaries the local model read, with stand-ins in place of every name and without the local model's sample of messages.</p>
+{% elif result and batch.claude and batch.kind == 'politeness' and claude_models %}<p class="key" data-key="claude-labels">Rated by the reviewing model through the MCP server ({{ claude_models|join(', ') }}, as it reported itself), from the conversation with stand-ins in place of every name.</p>
+{% elif result and batch.claude and batch.kind != 'pairs' and claude_models %}<p class="key" data-key="claude-labels">Labelled by the reviewing model through the MCP server ({{ claude_models|join(', ') }}, as it reported itself), from the conversation with stand-ins in place of every name. Models are scored against these.</p>{% endif %}
 </section>
 {% endif %}
 
 <section class="wide" data-key="all">
 <h2>{{ 'Other checks' if batch else 'Checks' }}</h2>
-<p class="key">Two local models are compared side by side, and Claude's labels for {{ session_count }} conversations are the measure the model is picked by; which version reads better only breaks a tie.</p>
+<p class="key">Two local models are compared side by side, and the reviewing model's labels for {{ session_count }} conversations are the measure the model is picked by; which version reads better only breaks a tie.</p>
 <table class="checks"><tr><th scope="col">Check</th><th scope="col">State</th><th scope="col"></th></tr>
 {% for b in batches %}{% if not batch or b.id != batch.id %}<tr><td><a href="/checks/{{ b.id }}">{{ b.title }}</a></td><td>{{ words(b) }}</td><td class="acts"><a class="button-link" href="/checks/{{ b.id }}">{{ 'See the result' if b.finished else 'See progress' }}</a></td></tr>{% endif %}{% endfor %}
-{% for kind, label, what in not_started %}<tr><td>Claude's labels: {{ label }}</td><td class="muted">Not started. {{ what }} {% if claude_on %}Claude's batch is made at the worker's next start.{% else %}It starts once Claude's labelling is switched on.{% endif %}</td>
+{% for kind, label, what in not_started %}<tr><td>The reviewing model's labels: {{ label }}</td><td class="muted">Not started. {{ what }} {% if claude_on %}The reviewing model's batch is made at the worker's next start.{% else %}It starts once labelling by the reviewing model is switched on.{% endif %}</td>
 <td class="acts">{% if not claude_on %}<a class="button-link" href="/settings/privacy#work">Switch it on in Settings</a>{% endif %}</td></tr>{% endfor %}
 {% if not batches|selectattr('purpose', 'equalto', 'model')|list %}<tr><td>Model comparison</td><td class="muted">Not started. It appears here once the second model has summarised the same conversations, which runs on the server with <code>tealeaves model-bakeoff</code>.</td><td></td></tr>{% endif %}
 </table>
@@ -88,7 +88,7 @@ You approve the first request of each kind before anything is sent, and nothing 
 {% set made = status_table|rejectattr('status', 'equalto', 'descriptive')|list %}
 <section class="wide" data-key="status">
 <h2>How far each metric is checked</h2>
-<p class="key">Worked out from the checks above, never set by hand. A metric made by a model is AI, not checked, until Claude's answers through the MCP server can be set against the local model's: then the two agree at a rank agreement of {{ agree_at }} or more (a kappa of {{ kappa_agree }} or more for a yes or no), over at least {{ agree_from }} people or conversations, or they disagree. Agreeing shows the two are consistent, not that they are right. A descriptive metric can be checked for stability too: whether it ranks people alike in the earlier and later halves of each history, at a rank agreement of {{ agree_at }} or more.</p>
+<p class="key">Worked out from the checks above, never set by hand. A metric made by a model is AI, not checked, until the reviewing model's answers through the MCP server can be set against the local model's: then the two agree at a rank agreement of {{ agree_at }} or more (a kappa of {{ kappa_agree }} or more for a yes or no), over at least {{ agree_from }} people or conversations, or they disagree. Agreeing shows the two are consistent, not that they are right. A descriptive metric can be checked for stability too: whether it ranks people alike in the earlier and later halves of each history, at a rank agreement of {{ agree_at }} or more.</p>
 <table class="checks"><tr><th scope="col">Metric</th><th scope="col">Made by</th><th scope="col">Status</th><th scope="col">Figure</th></tr>
 {% for m in made %}<tr data-status="{{ m.status }}"><td>{{ m.name }}</td><td>{{ m.made }}</td><td>{{ m.status_name }}</td><td class="muted">{{ m.figure or '' }}</td></tr>{% endfor %}
 </table>

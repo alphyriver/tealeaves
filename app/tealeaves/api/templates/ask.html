@@ -6,7 +6,7 @@
 {% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
 {% if deleted %}<p class="ok" role="status">{% if deleted.startswith('all-') %}Deleted every question ({{ deleted[4:] }}).{% elif deleted == '1' %}Deleted the question and its answer.{% else %}That question was already deleted.{% endif %}</p>{% endif %}
 <p class="lede">Ask about your chats in your own words. Your own model answers on this server from the conversation
-summaries, and names the conversations it used. Nothing is sent to Claude.</p>
+summaries, and names the conversations it used. Nothing is sent to an outside model.</p>
 
 <h2 id="ask">Ask a question</h2>
 <form class="eventform askform" method="post" action="/ask">

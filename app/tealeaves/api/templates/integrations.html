@@ -6,19 +6,19 @@ revoke here. Every call is recorded with the token that made it, and what it ret
 else that has left this server.</p>
 
 <section class="integration">
-<div class="headline"><h2 id="claude-code">Claude Code</h2>
+<div class="headline"><h2 id="mcp-clients">MCP clients</h2>
 <p class="state">{% if not mcp_on %}<span class="bad">Off: mcp.enabled is false in config.yaml.</span>{% elif mcp_down %}<span class="bad">Not answering.</span>{% elif last_call %}Last call {{ last_call }}.{% else %}No calls yet.{% endif %}</p></div>
 {% if mcp_down %}<div class="asknew" role="alert"><p><b>The MCP server isn't answering.</b> Connected apps can't reach tealeaves until it is back.
 {% if mcp_live %}Asked at {{ mcp_live.at }}: {{ mcp_live.why }}.{% elif mcp_beat %}Last answer: {{ mcp_beat }}.{% else %}It hasn't answered since it was last started.{% endif %}</p>
 <a class="button-link" href="/integrations">Reload to check again</a></div>{% endif %}
-<p class="key">Through the MCP server on your network. Claude Code can list people, read profiles, open loops,
+<p class="key">Through the MCP server on your network. An MCP client can list people, read profiles, open loops,
 metrics and import status, always as stand-ins such as Person_001. Real names never leave this server, whatever the token.</p>
 <p class="key" id="summaries-and-search">A token given Summaries and search also reads conversation summaries, topics and
 life events, and searches the summaries, all with stand-ins. That text was written about your conversations, so a name
 the checks miss would go with it: these tools answer only while every check on the <a href="/privacy">Privacy page</a>
 passes, and no other preset includes them.</p>
-<p class="key" id="ratings-and-picks">A token given Ratings and picks also lets Claude read the conversations of the checks
-titled Claude's labels, with stand-ins in place of every name, and save its answers there. Each kind of work is
+<p class="key" id="ratings-and-picks">A token given Ratings and picks also lets the reviewing model read the conversations of
+the checks titled “The reviewing model's labels”, with stand-ins in place of every name, and save its answers there. Each kind of work is
 switched on in <a href="/settings/privacy#work">Settings</a>, and you approve the first conversation of each kind before
 it goes. No other preset includes these tools.</p>
 
@@ -37,9 +37,10 @@ directly each time this page opens, set <code>mcp.internal_url</code> in config.
   "headers": {"Authorization": "Bearer {{ value }}"}
 }}}
 {%- endmacro %}
-<details class="config"><summary>Config for .mcp.json</summary>
+<details class="config"><summary>Config for an MCP client</summary>
 <pre>{{ snippet('YOUR_TOKEN') }}</pre>
-<p class="muted">Or from a terminal: <code>claude mcp add --transport http tealeaves {{ address }} --header "Authorization: Bearer YOUR_TOKEN"</code></p>
+<p class="muted">The usual JSON shape for an MCP server reached over HTTP with a bearer token. Clients that add servers from
+a terminal take the same three things: the name <code>tealeaves</code>, the address and the <code>Authorization</code> header.</p>
 </details>
 
 <h3 id="tokens">Tokens</h3>
@@ -47,7 +48,7 @@ directly each time this page opens, set <code>mcp.internal_url</code> in config.
 <div class="created" role="status">
 <p><b>Token "{{ created.name }}" {{ 'rotated' if created.rotated else 'created' }}.</b> Copy it now: it won't be shown again.{% if created.rotated %} The old value keeps working for 10 minutes, so you have time to update the app.{% endif %}</p>
 <div class="copyrow"><input id="new-token" type="text" readonly value="{{ created.value }}" aria-label="The new token"><button type="button" data-copy="new-token">Copy</button></div>
-<details><summary>Config for .mcp.json with this token</summary><pre id="new-config">{{ snippet(created.value) }}</pre>
+<details><summary>Config for an MCP client, with this token</summary><pre id="new-config">{{ snippet(created.value) }}</pre>
 <button type="button" data-copy="new-config">Copy config</button></details>
 </div>
 {% endif %}
@@ -94,14 +95,10 @@ a new one.</p>
 </section>
 
 <section class="integration">
-<h2 id="apps">Claude and ChatGPT</h2>
-<p class="key">The web and phone apps.</p>
-<table class="register token-table">
-<tr><th>App</th><th>State</th><th>What it needs</th></tr>
-<tr><td class="name">Claude</td><td>Not available yet</td><td>A custom connector reaches the MCP server over the internet, so the MCP server needs a sign-in of its own first (OAuth), not only a token.</td></tr>
-<tr><td class="name">ChatGPT</td><td>Not available yet</td><td>A connector reaches the MCP server over the internet, so the MCP server needs a sign-in of its own first (OAuth), not only a token.</td></tr>
-</table>
-<p class="muted">Until then, an MCP proxy on your network, such as MetaMCP, can pass tealeaves on to other apps using a token made here.</p>
+<h2 id="apps">Apps over the internet</h2>
+<p class="key">Not available yet. Web and phone apps reach an MCP server from the internet through a connector, so the MCP
+server needs a sign-in of its own first (OAuth), not only a token.</p>
+<p class="muted">Until then, an MCP proxy on your network can pass tealeaves on to other apps using a token made here.</p>
 </section>
 
 <section class="integration">

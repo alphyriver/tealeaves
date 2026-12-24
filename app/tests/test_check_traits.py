@@ -106,7 +106,7 @@ def test_a_batch_has_one_item_per_tracked_person_and_new_labels_get_a_new_batch(
     out = check_jobs.start(conn, _cfg(analysis__routes=TRAITS_ON))
     assert out["check_traits"].startswith("batch ")
     (batch,) = [b for b in checks.batches(conn) if b["kind"] == "traits"]
-    assert batch["claude"] and batch["total"] == 1 and batch["title"] == "Claude's labels: traits of 1 people"
+    assert batch["claude"] and batch["total"] == 1 and batch["title"] == "The reviewing model's labels: traits of 1 people"
     assert check_jobs.start(conn, _cfg(analysis__routes=TRAITS_ON))["check_traits"] == "nothing to do"
     assert check_jobs.drop_unsendable(conn, batch["id"]) == 0  # a person's item has no conversation, and stays
     new = _label(conn, arch["pid"], arch["sessions"], {"openness": 2, "extraversion": 3})
@@ -182,7 +182,7 @@ def test_agreement_per_trait_needs_five_people_and_says_whether_the_two_agree(co
     conn.commit()
     from test_messaging_share import _client
     page = " ".join(_client().get(f"/checks/{bid}").text.split())
-    assert "Claude's ratings against the local model's" in page
+    assert "The reviewing model&#39;s ratings against the local model&#39;s" in page or "The reviewing model's ratings against the local model's" in page
     assert "<td>Openness</td>" in page and "Agree" in page and "Disagree" in page and "Too few people yet" in page
     assert "consistent, not that they are right" in page
 
@@ -223,7 +223,7 @@ def test_the_conflict_style_is_set_against_the_local_models_by_kappa_with_how_of
     cs.refresh(conn)
     row = next(r for r in cs.table(cs.latest(conn)) if r["key"] == "conflict_handling")
     assert row["status_name"] == "Models agree"
-    assert row["figure"] == "kappa 0.78 over 6, unclear to Claude for 1 of 7 people the model labelled"
+    assert row["figure"] == "kappa 0.78 over 6, unclear to the reviewing model for 1 of 7 people the model labelled"
 
 
 @needs_db

@@ -38,10 +38,11 @@ PURPOSES = {
     "session_summary": "Conversation summary", "open_loops": "Open loops", "topics": "Topics",
     "person_labels": "How someone comes across", "self_profile": "Your own profile", "ask": "A question you asked",
     "preview": "Anonymiser preview",
-    "check_labels": "Claude's labels for a conversation", "check_short": "Claude's labels for a short conversation",
-    "check_pairs": "Claude's pick between two summaries",
-    "check_traits": "Claude's trait ratings for a person, from summaries",
-    "check_politeness": "Claude's politeness ratings for a conversation",
+    "check_labels": "The reviewing model's labels for a conversation",
+    "check_short": "The reviewing model's labels for a short conversation",
+    "check_pairs": "The reviewing model's pick between two summaries",
+    "check_traits": "The reviewing model's trait ratings for a person, from summaries",
+    "check_politeness": "The reviewing model's politeness ratings for a conversation",
 }
 
 
@@ -139,16 +140,16 @@ def _log(conn, destination: str, clean: CleanPayload, job_id, approved_by, previ
 def send_to_claude(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: CleanPayload,
                    messages: list[dict], schema: dict, person_ids: list[int]) -> dict:
     if not isinstance(clean, CleanPayload) or not clean._minted:
-        raise PermissionError("only a pseudonymised payload can be sent to Claude")
+        raise PermissionError("only a pseudonymised payload can be sent to the outside model")
     if person_ids:
         ex = conn.execute("SELECT count(*) FROM persons WHERE id = ANY(%s) AND excluded", (person_ids,)).fetchone()[0]
         if ex:
-            raise PermissionError("job involves an excluded person; it never goes to Claude")
+            raise PermissionError("job involves an excluded person; it never goes to the outside model")
 
     est_tokens = len(clean.json()) // 3 + 1500
     budget = int(c.get("analysis.claude.monthly_token_budget") or 0)
     if budget and month_tokens(conn) + est_tokens > budget:
-        raise OverBudget(f"monthly Claude budget {budget} would be exceeded")
+        raise OverBudget(f"monthly outside model budget {budget} would be exceeded")
 
     mode = c.get("analysis.claude.require_preview") or "per_job_type"
     preview_shown = False

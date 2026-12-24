@@ -296,7 +296,7 @@ class LLM:
 
         if route == "claude":
             if gate is not outbound.GATE:
-                raise PermissionError("the Claude route can only be called from the anonymising module")
+                raise PermissionError("the outside model route can only be called from the anonymising module")
             alias = self.claude_alias
             cap = max_tokens
         else:

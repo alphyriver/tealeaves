@@ -60,10 +60,10 @@ def test_seven_sections_and_the_first_opens_on_a_computer(conn):
     nav = page.split('aria-label="Settings sections"')[1].split("</nav>")[0]
     assert re.findall(r'<span class="name">([^<]+)</span>', nav) == [
         "You", "Sign-in", "Importing", "Schedule", "Analysis", "Privacy and sharing", "Server and models"]
-    assert "Nothing sent to Claude" in nav and "Pulls at 03:00" in nav and "single sign-on off; built-in admin on" in nav  # the lines shown on a phone
+    assert "Nothing sent to an outside model" in nav and "Pulls at 03:00" in nav and "single sign-on off; built-in admin on" in nav  # the lines shown on a phone
     assert 'class="settings wide index"' in page and "Your names" in page
     page = _text(client.get("/settings/privacy").text)
-    for words in ["Sending to Claude", "Default: no, everything stays on this server", "Asking before a send",
+    for words in ["Sending to an outside model", "Default: no, everything stays on this server", "Asking before a send",
                   "Changed less often", "Where each job runs", "Checks before sending", "All settings"]:
         assert words in page
     assert client.get("/settings/nope", follow_redirects=False).headers["location"] == "/settings"
@@ -105,7 +105,7 @@ def test_sending_to_claude_no_keeps_routes_but_sends_nothing(conn):
     client.post("/settings/privacy", data={"analysis.claude.enabled": "True", "analysis.routes.topics": "claude",
                                            "analysis.claude.require_preview": "per_job_type"})
     assert cfg.route(cfg.Config.load(conn), "topics") == "claude"
-    assert "Claude for topics" in client.get("/settings").text
+    assert "Outside model for topics" in client.get("/settings").text
     client.post("/settings/privacy", data={"analysis.claude.enabled": "False",
                                            "analysis.claude.require_preview": "per_job_type"})
     c = cfg.Config.load(conn)

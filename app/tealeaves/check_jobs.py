@@ -111,7 +111,7 @@ assert {k.job: k.batch_kind for k in KINDS.values()} == cfg.CHECK_JOB_TYPES
 JOB_FOR_KIND = {k.batch_kind: k.job for k in KINDS.values()}
 KIND_WORDS = {k.job: k.words for k in KINDS.values()}
 SCHEMAS = {k.job: k.schema for k in KINDS.values()}
-CLAUDE_TAG = " (Claude's labels)"
+CLAUDE_TAG = " (the reviewing model's labels)"
 # What the Checks page offers to paste into Claude: the app never starts a Claude session itself.
 PASTE_PROMPT = ("Use the tealeaves MCP server's work tools to do the ratings and picks waiting in tealeaves: call "
                 "work_list, then work_next for tasks and work_submit for each answer, following each task's "

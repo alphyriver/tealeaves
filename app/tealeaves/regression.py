@@ -111,12 +111,12 @@ def label_agreement(conn, base: list[int], cand: list[int]) -> dict:
     from . import agreement
     labels = agreement.session_labels(conn)
     if not labels:
-        return {"available": False, "note": "Claude hasn't labelled any conversations yet."}
+        return {"available": False, "note": "The reviewing model hasn't labelled any conversations yet."}
     sides = {"baseline": agreement.session_agreement(labels, agreement.summaries_from_runs(conn, base)),
              "candidate": agreement.session_agreement(labels, agreement.summaries_from_runs(conn, cand))}
     if not any(s.get("score") is not None for s in sides.values()):
         return {"available": False, "labelled": len(labels),
-                "note": "Neither side summarised enough of the conversations Claude labelled to compare."}
+                "note": "Neither side summarised enough of the conversations the reviewing model labelled to compare."}
     b, c = sides["baseline"].get("score"), sides["candidate"].get("score")
     out = {"available": True, "labelled": len(labels), **sides,
            "whose": agreement.whose(agreement.label_sources(conn))}
@@ -135,7 +135,7 @@ def _side_words(side: dict) -> str:
 def labels_note(labels: dict) -> str:
     """One line on agreement: the average rank agreement (Spearman) of the four counts, 1 being the same order as
     the labels."""
-    who = labels.get("whose") or "Claude's labels"
+    who = labels.get("whose") or "the reviewing model's labels"
     words = (f"Rank agreement with {who} for {labels['labelled']} conversations (1 is the same order as the labels): "
              f"baseline {_side_words(labels['baseline'])}, candidate {_side_words(labels['candidate'])}")
     if "change" in labels:
@@ -456,7 +456,7 @@ def format_text(report: dict) -> str:
              ("Passed: every tolerance held." if report["passed"]
               else f"Failed: {len(report['broken'])} tolerance{'s' if len(report['broken']) != 1 else ''} broken."), ""]
     lines += [f"Note: {n}" for n in report["notes"]] + ([""] if report["notes"] else [])
-    lines += [f"Claude's labels: {report['labels']['note']}", ""]
+    lines += [f"The reviewing model's labels: {report['labels']['note']}", ""]
     r = report["rollups"]
     if r["compared"]:
         lines.append(f"Counts (rollups run {r['baseline_run']} against {r['candidate_run']}), {r['rows']:,} values:")

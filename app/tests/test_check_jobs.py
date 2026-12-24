@@ -119,7 +119,7 @@ def _yours(conn, bid, answered=False):
     """A batch as you made it before #39 (labeller 'you', your title), with your answer to its first item if
     answered: tealeaves keeps such batches but no longer shows or uses them."""
     conn.execute("""UPDATE check_batches SET labeller = 'you',
-                           title = replace(replace(title, ' (Claude''s labels)', ''), 'Claude''s labels', 'Your labels')
+                           title = replace(replace(title, ' (the reviewing model''s labels)', ''), 'The reviewing model''s labels', 'Your labels')
                     WHERE id = %s""", (bid,))
     if answered:
         conn.execute("""UPDATE check_items SET answer = '{"follow_up_questions_me": 7, "pick": "a"}',
@@ -214,9 +214,9 @@ def test_start_makes_a_claude_batch_for_each_kind_with_none(conn):
     fresh = _yours(conn, _model_pairs(conn, arch))  # made for you, never answered
     out = check_jobs.start(conn, _cfg())
     batches = {b["kind"]: b for b in checks.batches(conn)}
-    assert batches["session_labels"]["title"] == "Claude's labels: 3 conversations"
-    assert batches["short_sessions"]["title"] == "Claude's labels: 3 short conversations"
-    assert batches["pairs"]["id"] == fresh and batches["pairs"]["title"].endswith(" (Claude's labels)")
+    assert batches["session_labels"]["title"] == "The reviewing model's labels: 3 conversations"
+    assert batches["short_sessions"]["title"] == "The reviewing model's labels: 3 short conversations"
+    assert batches["pairs"]["id"] == fresh and batches["pairs"]["title"].endswith(" (the reviewing model's labels)")
     assert checks.get_batch(conn, judged)["labeller"] == "you"  # kept as it was, unlisted
     assert out["check_pairs"] == "1 model comparison(s) taken" and out["check_labels"].startswith("batch ")
     assert check_jobs.start(conn, _cfg()) == {"check_labels": "nothing to do", "check_short": "nothing to do",
@@ -258,8 +258,8 @@ def test_start_takes_your_batches_of_labels_that_nobody_has_answered(conn):
     assert out == {"check_labels": "1 batch(es) taken", "check_short": "1 batch(es) taken", "check_pairs": "off",
                    "check_traits": "off", "check_politeness": "off"}
     assert checks.get_batch(conn, empty)["labeller"] == "claude"
-    assert checks.get_batch(conn, empty)["title"] == "Claude's labels: 2 conversations"
-    assert checks.get_batch(conn, short)["title"] == "Claude's labels: 3 short conversations"
+    assert checks.get_batch(conn, empty)["title"] == "The reviewing model's labels: 2 conversations"
+    assert checks.get_batch(conn, short)["title"] == "The reviewing model's labels: 3 short conversations"
     assert checks.get_batch(conn, begun)["labeller"] == "you"  # you've answered one of it
     assert len(checks.batches(conn)) == 2  # nothing new made: Claude has a batch of each kind
     again = check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none"}))
@@ -357,7 +357,7 @@ def test_the_first_task_of_each_kind_waits_for_your_approval_with_no_name_in_the
     outbound.approve_type(conn, "check_labels")
     conn.commit()
     assert len(_as(caller, server.work_next, limit=5)["tasks"]) == 3
-    assert outbound.purpose_label("check_labels") == "Claude's labels for a conversation"
+    assert outbound.purpose_label("check_labels") == "The reviewing model's labels for a conversation"
 
 
 @needs_db
@@ -689,7 +689,7 @@ def test_only_claudes_labels_count_and_the_figures_say_whose(conn, keys):
     conn.commit()
     _label_all(_caller(conn))
     assert agreement.label_sources(conn) == {"claude": 3, "models": ["claude-opus-5-5"]}
-    assert agreement.whose(agreement.label_sources(conn)) == "Claude's labels"
+    assert agreement.whose(agreement.label_sources(conn)) == "the reviewing model's labels"
     before = agreement.session_labels(conn)
     yours = _yours(conn, checks.create_session_batch(conn, n=1, seed=1), answered=True)  # from before #39
     sid = conn.execute("SELECT session_id FROM check_items WHERE batch_id = %s", (yours,)).fetchone()[0]
@@ -708,17 +708,17 @@ def test_checks_page_shows_claudes_progress_and_whose_labels_they_are(conn, keys
     arch = _archive(conn)
     (keys / "config.yaml").write_text(ON_YAML + "mcp:\n  enabled: false\n")
     page = client.get("/checks").text
-    assert page.count("It starts once Claude's labelling is switched on.") == 4
+    assert page.count("It starts once labelling by the reviewing model is switched on.") == 4
     (keys / "config.yaml").write_text(NEVER_YAML)
     check_jobs.start(conn, _cfg())
     conn.commit()
     ids = {b["kind"]: b["id"] for b in checks.batches(conn) if b["claude"]}
     page = client.get(f"/checks/{ids['session_labels']}").text
-    assert "Claude checks the local model&#39;s work through the MCP server" in page or \
-        "Claude checks the local model's work through the MCP server" in page
-    assert 'href="/privacy/sent"' in page and "Waiting for Claude:" in page
+    assert "The reviewing model checks the local model&#39;s work through the MCP server" in page or \
+        "The reviewing model checks the local model's work through the MCP server" in page
+    assert 'href="/privacy/sent"' in page and "Waiting for the reviewing model:" in page
     assert 'href="/integrations#ratings-and-picks"' in page and "<form" not in page.split("<main>")[1].split('data-key="all"')[0]
-    assert "6 tasks wait in the checks titled Claude's labels" in page
+    assert "6 tasks wait in the checks titled “The reviewing model's labels”" in page
     assert check_jobs.PASTE_PROMPT in page.replace("&#39;", "'") and 'data-copy="claude-prompt"' in page
     assert "See progress" in page and "Where you and Claude both label a conversation" not in page
     assert "to do</span>" not in page  # nothing is yours to do
@@ -736,15 +736,15 @@ def test_checks_page_shows_claudes_progress_and_whose_labels_they_are(conn, keys
     check_jobs.start(conn, _cfg())
     conn.commit()
     page = client.get(f"/checks/{bid}").text
-    assert "Waiting for Claude:" in page and "<h2>Result</h2>" not in page
+    assert "Waiting for the reviewing model:" in page and "<h2>Result</h2>" not in page
     _label_all(_caller(conn))
     page = client.get(f"/checks/{ids['session_labels']}").text
-    assert "<h2>Claude's labels so far</h2>" in page and "Claude found a disagreement in 3 of 3" in page
-    assert "Labelled by Claude through the MCP server (claude-opus-5-5, as Claude reported it)" in page
+    assert "<h2>The reviewing model's labels so far</h2>" in page and "The reviewing model found a disagreement in 3 of 3" in page
+    assert "Labelled by the reviewing model through the MCP server (claude-opus-5-5, as it reported itself)" in page
     page = client.get(f"/checks/{ids['short_sessions']}").text
-    assert "<h2>Claude's labels so far</h2>" in page and "3 of 3 short conversations held" in page
+    assert "<h2>The reviewing model's labels so far</h2>" in page and "3 of 3 short conversations held" in page
     page = client.get(f"/checks/{bid}").text
-    assert "<h2>Result</h2>" in page and "Judged by Claude through the MCP server (claude-opus-5-5" in page
+    assert "<h2>Result</h2>" in page and "Judged by the reviewing model through the MCP server (claude-opus-5-5" in page
     r = client.post(f"/checks/{bid}/items/1", data={"pick": "first"}, follow_redirects=False)
     assert r.status_code in (404, 405)  # nothing is answered on the page (#39)
 
@@ -793,12 +793,12 @@ def test_bakeoff_starts_claudes_labels_says_they_are_unfinished_and_hands_over_t
     monkeypatch.setattr(tealeaves.llm, "LLM", TwoModels)
     main(["model-bakeoff", "-n", "2"])
     out = capsys.readouterr().out
-    assert "pairs, which Claude judges next." in out
-    assert "Claude is still labelling conversations (0 of 3 done), so scoring used only those" in out
-    assert "No labelled conversations yet: switch on Claude's labelling under Settings, Privacy" in out
+    assert "pairs, which the reviewing model judges next." in out
+    assert "The reviewing model is still labelling conversations (0 of 3 done), so scoring used only those" in out
+    assert "No labelled conversations yet: switch on labelling by the reviewing model under Settings, Privacy" in out
     (model,) = [b for b in checks.batches(conn) if b["purpose"] == "model"]
-    assert model["claude"] and model["title"].endswith("(Claude's labels)")
-    assert model["sides"]["whose"] == "Claude's labels"
+    assert model["claude"] and model["title"].endswith("(the reviewing model's labels)")
+    assert model["sides"]["whose"] == "the reviewing model's labels"
 
 
 def test_hold_for_mcp_takes_only_a_pseudonymised_payload():
@@ -890,8 +890,8 @@ def test_tokens_given_the_check_tools_keep_them_under_the_new_names(conn):
     conn.execute(resources.files("tealeaves.migrations").joinpath("022_work_tools.sql").read_text())
     scopes = dict(conn.execute("SELECT id, scope FROM mcp_tokens").fetchall())
     assert scopes == {old: ["list_people", "work_list", "work_next", "work_submit"], reader: ["list_people"]}
-    assert tokens.scope_label(scopes[old]) == "List people (as stand-ins), Work waiting for Claude, Work to do " \
-        "(conversation text with stand-ins), Save Claude's ratings and picks"
+    assert tokens.scope_label(scopes[old]) == "List people (as stand-ins), Work waiting for the reviewing model, Work to do " \
+        "(conversation text with stand-ins), Save the reviewing model's ratings and picks"
 
 
 @needs_db
@@ -902,7 +902,7 @@ def test_settings_switch_each_kind_of_work_and_start_off(conn, keys):
     from tealeaves.api.app import app
     (keys / "config.yaml").write_text(BASE_YAML)
     page = TestClient(app).get("/settings/privacy").text
-    assert 'id="work"' in page and "Ratings and picks by Claude" in page and "Default: off for every kind" in page
+    assert 'id="work"' in page and "Ratings and picks by the reviewing model" in page and "Default: off for every kind" in page
     fields = [f for f in sp.BY_ID["privacy"].rows if f.id == "work"][0].fields
     assert [f.key for f in fields] == [f"analysis.routes.{j}" for j in cfg.CHECK_JOB_TYPES]
     c = cfg.Config.load(conn)

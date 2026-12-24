@@ -175,7 +175,7 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
         if queue == "cpu" and time.time() - budget_checked > 60:  # one thread is enough
             budget_checked = time.time()
             if (n := outbound.release_budget_waits(conn, c)):
-                log.info("the Claude budget has room again: %s waiting requests queued", n)
+                log.info("the outside model budget has room again: %s waiting requests queued", n)
             gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
             conn.commit()
         # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
