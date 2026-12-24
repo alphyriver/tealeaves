@@ -66,6 +66,10 @@
 | integrations | `/integrations` | phone | integrations-phone.png |  |
 | integrations-not-answering | `/integrations` | desktop | integrations-not-answering-desktop.png |  |
 | integrations-not-answering | `/integrations` | phone | integrations-not-answering-phone.png |  |
+| integrations-live | `/integrations` | desktop | integrations-live-desktop.png |  |
+| integrations-live | `/integrations` | phone | integrations-live-phone.png |  |
+| integrations-live-down | `/integrations` | desktop | integrations-live-down-desktop.png |  |
+| integrations-live-down | `/integrations` | phone | integrations-live-down-phone.png |  |
 | integrations-calls | `/integrations/calls` | desktop | integrations-calls-desktop.png |  |
 | integrations-calls | `/integrations/calls` | phone | integrations-calls-phone.png |  |
 | runs | `/runs` | desktop | runs-desktop.png |  |
