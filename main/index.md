@@ -90,3 +90,17 @@
 | checks-traits | `/checks/7` | phone | checks-traits-phone.png |  |
 | checks-politeness | `/checks/5` | desktop | checks-politeness-desktop.png |  |
 | checks-politeness | `/checks/5` | phone | checks-politeness-phone.png |  |
+| sign-in | `/sign-in` | desktop | sign-in-desktop.png |  |
+| sign-in | `/sign-in` | phone | sign-in-phone.png |  |
+| sign-in-authentik | `/sign-in` | desktop | sign-in-authentik-desktop.png |  |
+| sign-in-authentik | `/sign-in` | phone | sign-in-authentik-phone.png |  |
+| sign-in-wrong | `/sign-in?error=wrong` | desktop | sign-in-wrong-desktop.png |  |
+| sign-in-wrong | `/sign-in?error=wrong` | phone | sign-in-wrong-phone.png |  |
+| signed-out | `/sign-in?out=1` | desktop | signed-out-desktop.png |  |
+| signed-out | `/sign-in?out=1` | phone | signed-out-phone.png |  |
+| signed-out-banner | `/people` | desktop | signed-out-banner-desktop.png |  |
+| signed-out-banner | `/people` | phone | signed-out-banner-phone.png |  |
+| waiting | `/waiting` | desktop | waiting-desktop.png |  |
+| waiting | `/waiting` | phone | waiting-phone.png |  |
+| settings-signin | `/settings/signin` | desktop | settings-signin-desktop.png |  |
+| settings-signin | `/settings/signin` | phone | settings-signin-phone.png |  |
