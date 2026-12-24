@@ -48,6 +48,10 @@ checks() {  # $1: the container
   [ -n "$(docker exec "$1" psql -U tealeaves -d tealeaves -XAtc "SET enable_seqscan = off;
     SELECT id FROM embeddings ORDER BY vector <=> (SELECT vector FROM embeddings LIMIT 1) LIMIT 1")" ] \
     || { echo "the vector index gave no answer"; exit 1; }
+  # No database recorded with a collation version other than the one the server's C library has (#196).
+  [ "$(docker exec "$1" psql -U tealeaves -d tealeaves -XAtc "SELECT count(*) FROM pg_database WHERE datcollversion
+    IS NOT NULL AND datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)")" = 0 ] \
+    || { echo "a database records an old collation version"; exit 1; }
 }
 write_settings() {  # $1: a container of the tealeaves image (#105)
   [ "$(docker exec "$1" psql -U tealeaves -d tealeaves -XAtc "SHOW wal_compression; SHOW checkpoint_timeout" \

@@ -15,7 +15,8 @@
 #   OLD_DATA     the Postgres 16 data: a volume name or an absolute host path    <project>_pgdata
 #   NEW_DATA     where Postgres 19 keeps its data: a volume name or a host path  <project>_pgdata19
 #   OLD_IMAGE    pgvector/pgvector:0.8.7-pg16
-#   NEW_IMAGE    pgvector/pgvector:0.8.7-pg19
+#   NEW_IMAGE    the postgres service's image in docker-compose.yml when it is on this machine (so the data
+#                is set up with the same C library that serves it, #196), else pgvector/pgvector:0.8.7-pg19
 #   SECRETS      the folder with postgres_password                               ./secrets
 #   BACKUPS      where the backup goes                                            ./backups
 #   PROJECT      the compose project name, for the default volume names          this folder's name
@@ -28,7 +29,12 @@ PROJECT=${PROJECT:-$(basename "$PWD" | tr '[:upper:]' '[:lower:]' | tr -cd 'a-z0
 OLD_DATA=${OLD_DATA:-${PROJECT}_pgdata}
 NEW_DATA=${NEW_DATA:-${PROJECT}_pgdata19}
 OLD_IMAGE=${OLD_IMAGE:-pgvector/pgvector:0.8.7-pg16}
-NEW_IMAGE=${NEW_IMAGE:-pgvector/pgvector:0.8.7-pg19}
+if [ -z "${NEW_IMAGE:-}" ]; then
+  NEW_IMAGE=$(docker compose config --images postgres 2>/dev/null | head -1 || true)
+  if [ -z "$NEW_IMAGE" ] || ! docker image inspect "$NEW_IMAGE" >/dev/null 2>&1; then
+    NEW_IMAGE=pgvector/pgvector:0.8.7-pg19
+  fi
+fi
 SECRETS=${SECRETS:-$PWD/secrets}
 BACKUPS=${BACKUPS:-$PWD/backups}
 DB=tealeaves

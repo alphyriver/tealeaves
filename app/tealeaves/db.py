@@ -83,9 +83,24 @@ def migrate() -> list[str]:
                 conn.execute(sql.SQL("ALTER ROLE grafana_ro PASSWORD {}").format(sql.Literal(pw)))
             cfg.sync_yaml_to_settings(conn)
             conn.commit()
+            for name, recorded, actual in collation_mismatches(conn):
+                log.warning("database %s records collation version %s, but the server's system library has %s: "
+                            "rebuild its indexes once (docs/upgrading-postgres.md, Collation versions)",
+                            name, recorded, actual)
         finally:
             conn.execute("SELECT pg_advisory_unlock(424242)")
     return applied
+
+
+def collation_mismatches(conn) -> list[tuple[str, str, str]]:
+    """(database, recorded version, the server's version) for each database whose recorded collation version is not
+    the system library's (#196). It happens when Postgres moves onto an image with another glibc, as pg_upgrade keeps
+    the old version: text may then sort differently, an index built under the old one can be wrong, and Postgres
+    warns on every connection. template0 records no version, so it never counts."""
+    return [tuple(r) for r in conn.execute(
+        """SELECT datname, datcollversion, pg_database_collation_actual_version(oid) FROM pg_database
+           WHERE datcollversion IS NOT NULL AND datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid)
+           ORDER BY datname""").fetchall()]
 
 
 def me_person_id(conn) -> int | None:

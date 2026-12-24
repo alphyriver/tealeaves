@@ -16,6 +16,25 @@ DB_USER=${POSTGRES_USER:-postgres}
 
 say() { echo "tealeaves postgres: $*" >&2; }
 
+# pg_upgrade keeps each database's recorded collation version, which is the old image's system library (glibc). When
+# this image's is newer, text may sort differently, so an index built under the old one can be wrong and Postgres
+# warns on every connection (#196). Rebuild the indexes of each such database, then record the new version.
+refresh_collations() {
+  local stale db
+  stale=$(gosu postgres "$NEW_BIN/psql" -U "$DB_USER" -d postgres -XAtc "SELECT datname FROM pg_database
+          WHERE datcollversion IS NOT NULL  -- template0 records none
+            AND datcollversion IS DISTINCT FROM pg_database_collation_actual_version(oid) ORDER BY datname")
+  [ -n "$stale" ] || return 0
+  say "The system library's collation version changed; rebuilding indexes in: $(echo $stale)."
+  for db in $stale; do
+    if [ "$(gosu postgres "$NEW_BIN/psql" -U "$DB_USER" -d postgres -XAtc "SELECT datallowconn FROM pg_database WHERE datname = '$db'")" = t ]; then
+      gosu postgres "$NEW_BIN/reindexdb" -U "$DB_USER" -d "$db" --quiet
+    fi
+    gosu postgres "$NEW_BIN/psql" -U "$DB_USER" -d postgres -Xq -v ON_ERROR_STOP=1 \
+      -c "ALTER DATABASE \"$db\" REFRESH COLLATION VERSION" >/dev/null
+  done
+}
+
 upgrade() {
   say "Postgres 16 data found at $OLD_DATA and no Postgres 19 data yet: upgrading it once, copying the files."
   if [ -e "$OLD_DATA/postmaster.pid" ]; then
@@ -72,6 +91,7 @@ upgrade() {
   say "Gathering statistics on the new server."
   gosu postgres "$NEW_BIN/pg_ctl" -D "$NEW_DATA" -o "-c listen_addresses=''" -w start >/dev/null
   gosu postgres "$NEW_BIN/vacuumdb" -U "$DB_USER" --all --analyze-only --quiet
+  refresh_collations
   gosu postgres "$NEW_BIN/pg_ctl" -D "$NEW_DATA" -m fast -w stop >/dev/null
 
   date -u +%Y-%m-%dT%H:%M:%SZ > "$NEW_DATA/upgraded_from_postgres_16"

@@ -89,6 +89,26 @@ Then change the postgres container to the Postgres 19 image with the new data mo
 
 Stop the import before you upgrade: the script refuses to run while a container still uses the old data.
 
+## Collation versions
+
+Postgres sorts text with the C library of the system it runs on, and records that library's version in each database. When the data was set up under one version and the server now runs on another, an index on text may be in an order the server no longer uses, so a lookup can miss rows. Postgres then warns on every connection that the database "has a collation version mismatch". The app writes the same warning to its log when it migrates, and the Status page shows it.
+
+This happens when the data moves to an image with a newer system, for example data restored with the stock `pgvector/pgvector` image and then served by the tealeaves Postgres image. The automatic upgrade fixes it by itself, and `tools/upgrade_postgres.sh` uses the postgres service's image when it is on the machine, so the data is set up with the library that serves it.
+
+To fix it by hand, rebuild the text indexes, then record the new version. From the `app` folder, with only postgres running so nothing writes meanwhile:
+
+```sh
+docker compose stop                      # every service
+docker compose up -d postgres             # postgres alone
+docker compose exec postgres reindexdb -U tealeaves --all
+for db in tealeaves postgres template1; do
+  docker compose exec postgres psql -U tealeaves -d tealeaves -c "ALTER DATABASE \"$db\" REFRESH COLLATION VERSION"
+done
+docker compose up -d
+```
+
+`reindexdb` reads every table and writes every index again, so it takes a while on a large database. `template0` takes no connections and records no version, so it needs nothing.
+
 ## Deleting the Postgres 16 data
 
 Once the server has run well on Postgres 19, the old volume is only a way back, and it can go. With this repository's compose file, from the `app` folder:
