@@ -21,6 +21,15 @@ updates:
     groups:
       python-minor-and-patch:
         update-types: [minor, patch]
+    # Versions another dependency rules out, so an update can't install (2026-12-24, #178, #180, #182). Drop an entry
+    # once the package that blocks it allows the newer version; `bash tools/lock.sh --upgrade` picks it up then.
+    ignore:
+      - dependency-name: preshed   # presidio-analyzer 2.2.366 asks preshed<3.0.14
+        versions: [">=3.0.14"]
+      - dependency-name: srsly     # spaCy 3.8 asks srsly<3
+        versions: [">=3"]
+      - dependency-name: gliner    # 0.2.25 and later cap transformers below the GPU image's (pyproject.toml, gpu)
+        versions: [">=0.2.25"]
 
   # python:3.12-slim in app/Dockerfile. A move to another Python version is its own change (CI pins 3.12 too).
   - package-ecosystem: docker
