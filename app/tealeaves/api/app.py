@@ -1,8 +1,8 @@
 """Small web UI (FastAPI + HTMX): import status, people to track or exclude, skipped chats, settings,
 Claude payload approvals, the outbound log and life-event annotations.
 
-It has no login of its own: put it behind your reverse proxy with OIDC, and bind it to the LAN only. With
-API_TRUSTED_PROXIES and API_AUTH_HEADER set, requests that skip the proxy are refused (see guard.py).
+Every page needs a signed-in session (signin.py, #6): the built-in admin, or an Authentik account an admin has let
+in. With API_TRUSTED_PROXIES and API_AUTH_HEADER set, requests that skip the proxy are also refused (see guard.py).
 """
 from __future__ import annotations
 
@@ -31,20 +31,22 @@ from ..privacy import forget as forget_store
 from .. import checks as check_store
 from .. import ask as ask_store
 from .. import llm as llm_client
-from .. import analysis_log, check_status, db, health, jobs, mood, ratings, rebuild, regression, runs
+from .. import analysis_log, auth, check_status, db, health, jobs, mood, ratings, rebuild, regression, runs
 from ..analysis import tiny
 from ..mcp_server import tokens
 from ..metrics import push
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import TOKEN_RE, Anonymiser
-from . import figures, guard, settings_page
+from . import figures, guard, settings_page, signin
 from .. import telegram_account as tg
 
 log = logging.getLogger(__name__)
 HERE = Path(__file__).parent
 app = FastAPI(title="tealeaves", docs_url=None, redoc_url=None)
+app.add_middleware(signin.SignInGate)          # innermost: runs after the two checks below
 app.add_middleware(guard.SameOriginPosts)
 app.add_middleware(guard.ProxyGuard, **guard.from_env())
+app.include_router(signin.router)
 
 
 class Assets(StaticFiles):
@@ -105,6 +107,10 @@ def render(request: Request, name: str, **ctx):
 def startup():
     db.wait_for_db()
     db.migrate()
+    with db.tx() as conn:
+        auth.ensure_builtin(conn)
+        if auth.builtin_on(conn) and auth.builtin_password() is None:
+            log.warning("the built-in admin can't sign in: secrets/admin_password is missing or too short")
 
 
 @app.get("/healthz")
@@ -1566,10 +1572,15 @@ def _settings(request: Request, section: str, index: bool):
         approved = len(outbound.approved_types(conn))
         used = outbound.month_tokens(conn)
         short_effect = tiny.effect_words(conn, c) if section == "analysis" else ""
+        signin_summary = signin.summary(conn)
+        signin_ctx = signin.settings_context(request, conn, ZoneInfo(c.get("timezone") or "Asia/Singapore")) \
+            if section == "signin" else None
     values = {f.key: settings_page.current(c, f) for r in sec.rows for f in r.fields}
     return render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index,
                   values=values, sp=settings_page, approved=approved, used=used,
-                  summaries={s.id: settings_page.summary(s, c, approved) for s in settings_page.SECTIONS},
+                  summaries={**{s.id: settings_page.summary(s, c, approved) for s in settings_page.SECTIONS},
+                             "signin": signin_summary},
+                  signin=signin_ctx,
                   changed=settings_page.changed_here(c, cfg.load_yaml(), sources, sec),
                   claude_on=cfg.claude_enabled(c), nightly=bool(c.get("import.platforms.telegram.api_pull")),
                   new_chats={"all": "pull it", "all_except": "pull it", "only": "leave it out"}.get(

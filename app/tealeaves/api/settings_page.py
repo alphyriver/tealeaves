@@ -1,4 +1,4 @@
-"""The settings page: six sections of settings in plain words, each saying what it does and what it starts as.
+"""The settings page: seven sections of settings in plain words, each saying what it does and what it starts as.
 
 Every control writes one key in UI_KEYS (config.py). A value changed here wins over config.yaml from then on;
 the page says so beside it and offers to go back to the config.yaml value. Settings the server reads only when
@@ -69,6 +69,7 @@ SECTIONS = [
             "Default: taken from your exports",
             [Field("me.telegram_user_id", "telegram_id", "Your Telegram user id")]),
     ]),
+    Section("signin", "Sign-in", "Who can open tealeaves and how they prove it.", []),
     Section("importing", "Importing", "What tealeaves reads, from which chats and how far back.", [
         Row("tg_chats", "Telegram chats",
             "Which chats get pulled, and what happens when a new chat appears, are chosen chat by chat in the "

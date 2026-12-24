@@ -1,0 +1,29 @@
+{% extends "bare.html" %}{% block title %}Sign in{% endblock %}{% block body %}
+{% if error %}<p class="bad" role="alert">{{ error }}</p>
+{% elif out %}<p class="ok" role="status">You're signed out.</p>
+{% else %}<p class="lede">This server keeps your chat history and what was read from it, so every page asks who
+you are first.</p>{% endif %}
+<div class="door-form">
+{% if oidc_on %}
+<a class="button-link primary" href="/auth/oidc/start{{ '?next=' ~ (next|urlencode) if next != '/' }}">Sign in with {{ provider }}</a>
+<p class="key">Opens {{ provider }}, then brings you back here.</p>
+{% endif %}
+{% if builtin_on %}
+{% if oidc_on %}<p class="or">or as the built-in admin</p>{% endif %}
+<form method="post" action="/sign-in">
+<input type="hidden" name="next" value="{{ next }}">
+<label for="username">Username</label>
+<input id="username" name="username" autocomplete="username" autocapitalize="none" spellcheck="false" required value="{{ username or '' }}">
+<label for="password">Password</label>
+<input id="password" name="password" type="password" autocomplete="current-password" required>
+<button class="{{ '' if oidc_on else 'primary' }}">Sign in{{ ' as admin' if oidc_on }}</button>
+</form>
+<p class="key">{% if builtin_ready %}The built-in admin's password is the <code>admin_password</code> secret on the server.
+{%- else %}The built-in admin has no password yet: put one of at least 12 characters in the server's <code>admin_password</code> secret and restart tealeaves.{% endif %}</p>
+{% elif not oidc_on %}
+<p class="bad">Nobody can sign in: the built-in admin and {{ provider }} are both off. On the server, run <code>tealeaves auth admin on</code>.</p>
+{% else %}
+<p class="key">The built-in admin is turned off in Settings. If {{ provider }} is down, turn it back on from the server with <code>tealeaves auth admin on</code>.</p>
+{% endif %}
+</div>
+{% endblock %}

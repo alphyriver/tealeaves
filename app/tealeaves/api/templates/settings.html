@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% block title %}Settings{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 <div class="settings wide{{ ' index' if index }}">
-<p class="lede">How tealeaves imports, analyses and shares, in six sections. Each setting says what it does and
+<p class="lede">How tealeaves imports, analyses and shares, in seven sections. Each setting says what it does and
 what it starts as. Changes apply from the next run.</p>
 <div class="settings-body">
 <nav class="sections" aria-label="Settings sections"><ul>
@@ -78,6 +78,8 @@ what it starts as. Changes apply from the next run.</p>
 {% endif %}
 {% if sec.rows|selectattr('fields')|list %}<p class="save"><button class="primary">Save changes</button></p>{% endif %}
 </form>
+
+{% if sec.id == 'signin' %}{% include "_settings_signin.html" %}{% endif %}
 
 {% if sec.id == 'server' %}
 <h3 class="less">Set on the server</h3>

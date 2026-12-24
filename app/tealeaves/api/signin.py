@@ -1,0 +1,395 @@
+"""Sign-in pages and the gate in front of every other page (#6).
+
+Every request needs a session except the sign-in pages, the Authentik callback, static files and the health
+check. Without one, a page load is sent to /sign-in (and comes back to the same page afterwards); a request made
+by a page that is already open (htmx, or live.js refreshing the page) gets 401, and the page says it was signed
+out instead of showing an error. An Authentik account that an admin hasn't let in yet reaches only the waiting
+page and Sign out.
+"""
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from urllib.parse import quote, urlparse, urlsplit
+from zoneinfo import ZoneInfo
+
+import anyio
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
+
+from .. import auth, db
+from .. import config as cfg
+from . import oidc
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+WAITING_OK = ("/waiting", "/sign-out")
+
+
+def lookup(token: str | None) -> tuple[dict | None, bool]:
+    """The account signed in with this cookie, and whether its session was just renewed. Tests replace this."""
+    if not token:
+        return None, False
+    with db.tx() as conn:
+        days = auth.session_days(cfg.Config.load(conn))
+        return auth.session(conn, token, days)
+
+
+def _cookies(headers: dict) -> dict:
+    out = {}
+    for part in headers.get(b"cookie", b"").decode("latin-1").split(";"):
+        k, _, v = part.strip().partition("=")
+        if k:
+            out[k] = v
+    return out
+
+
+def is_public(path: str) -> bool:
+    return path in ("/healthz", "/sign-in") or path.startswith(("/static/", "/auth/"))
+
+
+def secure(headers: dict, scheme: str) -> bool:
+    """Whether the browser reached us over HTTPS (directly or through the proxy), so the cookie is Secure."""
+    proto = headers.get(b"x-forwarded-proto", b"").decode("latin-1").split(",")[0].strip().lower()
+    return scheme == "https" or proto == "https"
+
+
+def cookie_header(name: str, value: str, max_age: int, is_secure: bool, path: str = "/") -> bytes:
+    parts = [f"{name}={value}", f"Path={path}", f"Max-Age={max_age}", "HttpOnly", "SameSite=Lax"]
+    if is_secure:
+        parts.append("Secure")
+    return "; ".join(parts).encode("latin-1")
+
+
+class SignInGate:
+    """ASGI middleware; see the module docstring."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http" or is_public(scope["path"]):
+            await self.app(scope, receive, send)
+            return
+        headers = dict(scope.get("headers") or [])
+        token = _cookies(headers).get(auth.COOKIE)
+        account, renewed = await anyio.to_thread.run_sync(lookup, token)
+        path = scope["path"]
+        from_page = b"hx-request" in headers or headers.get(b"x-tealeaves-live") == b"1"
+        if account is None or (account["access"] == "waiting" and not path.startswith(WAITING_OK)):
+            if from_page:
+                await _send(send, 401, b"Signed out.\n", [(b"content-type", b"text/plain; charset=utf-8")])
+                return
+            if account is None:
+                q = scope.get("query_string", b"").decode("latin-1")
+                back = path + ("?" + q if q else "")
+                where = "/sign-in" + ("?next=" + quote(back, safe="") if scope.get("method") == "GET" and
+                                      back != "/" else "")
+            else:
+                where = "/waiting"
+            await _send(send, 303, b"", [(b"location", where.encode("latin-1"))])
+            return
+        scope.setdefault("state", {})["account"] = account
+
+        async def send_renewed(message):
+            if message["type"] == "http.response.start":
+                with_cookie = [h for h in message.get("headers", []) if h[0].lower() != b"set-cookie"
+                               or not h[1].startswith(auth.COOKIE.encode() + b"=")]
+                days = await anyio.to_thread.run_sync(_days)
+                with_cookie.append((b"set-cookie", cookie_header(auth.COOKIE, token, days * 86400,
+                                                                 secure(headers, scope.get("scheme", "http")))))
+                message = {**message, "headers": with_cookie}
+            await send(message)
+
+        await self.app(scope, receive, send_renewed if renewed else send)
+
+
+def _days() -> int:
+    with db.tx() as conn:
+        return auth.session_days(cfg.Config.load(conn))
+
+
+async def _send(send, status: int, body: bytes, headers: list) -> None:
+    await send({"type": "http.response.start", "status": status,
+                "headers": headers + [(b"content-length", str(len(body)).encode()),
+                                      (b"cache-control", b"no-store")]})
+    await send({"type": "http.response.body", "body": body})
+
+
+def safe_next(value: str | None) -> str:
+    """Only a path on this site: never another host, so the sign-in page can't send anyone elsewhere."""
+    value = value or ""
+    path = value.replace("\\", "")  # a backslash reads as a slash in browsers: refuse any address with one
+    if path != value or not path.startswith("/") or path.startswith(("//", "/sign-in", "/auth/", "/sign-out")):
+        return "/"
+    if not urlparse(path).netloc and not urlparse(path).scheme:  # the form CodeQL knows as a guard
+        return path
+    return "/"
+
+
+def base_url(request: Request) -> str:
+    h = request.headers
+    proto = (h.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip()
+    host = (h.get("x-forwarded-host") or h.get("host") or request.url.netloc).split(",")[0].strip()
+    return f"{proto}://{host}"
+
+
+def redirect_uri(request: Request) -> str:
+    return base_url(request) + "/auth/callback"
+
+
+def _signed_in(request: Request, account: dict, next_path: str) -> RedirectResponse:
+    with db.tx() as conn:
+        days = auth.session_days(cfg.Config.load(conn))
+        token = auth.start_session(conn, account["id"], _device(request), days)
+    to = "/waiting" if account["access"] == "waiting" else safe_next(next_path)
+    r = RedirectResponse(to, status_code=303)
+    r.headers.append("set-cookie", cookie_header(auth.COOKIE, token, days * 86400,
+                                                 secure(_raw(request), request.url.scheme)).decode("latin-1"))
+    return r
+
+
+def _raw(request: Request) -> dict:
+    return dict(request.scope.get("headers") or [])
+
+
+def _device(request: Request) -> str:
+    """A few words on the browser, for "Signed in now": never the full user agent string."""
+    ua = request.headers.get("user-agent", "")
+    browser = next((b for b in ("Firefox", "Edg", "Chrome", "Safari") if b in ua), "A browser")
+    system = next((s for s in ("Android", "iPhone", "iPad", "Windows", "Mac OS", "Linux") if s in ua), "")
+    browser = {"Edg": "Edge"}.get(browser, browser)
+    return f"{browser} on {system.replace('Mac OS', 'macOS')}" if system else browser
+
+
+def _templates():
+    from .app import templates
+    return templates
+
+
+MESSAGES = {
+    "wrong": "That username and password don't match. Check both and try again.",
+    "off": "Signing in as the built-in admin is turned off. Sign in with {provider}.",
+    "unreachable": "{provider} isn't answering at {host}. Sign in as the built-in admin for now; tealeaves tries "
+                   "{provider} again on the next sign-in.",
+    "expired": "The sign-in started more than 10 minutes ago, or in another browser, so it was cancelled. "
+               "Start it again.",
+    "refused": "{provider} didn't sign you in. Start again, or ask the {provider} admin to check the tealeaves "
+               "provider.",
+    "invalid": "{provider} answered, but its answer couldn't be checked, so nobody was signed in. Ask the admin "
+               "to run Test sign-in in Settings, Sign-in.",
+    "not_allowed": "{provider} signed you in as {who}, but that account may not use this server. Ask the "
+                   "{provider} admin to add it.",
+    "turned_away": "An admin turned this account away. Ask them if you think that's wrong.",
+    "oidc_off": "Sign-in with {provider} is turned off. Sign in as the built-in admin.",
+}
+
+
+def sign_in_context(conn) -> dict:
+    c = auth.oidc_config(conn)
+    on = c["enabled"] and bool(c["issuer"] and c["client_id"])
+    return {"oidc_on": on, "provider": oidc.provider_name(c["issuer"]) if c["issuer"] else "Authentik",
+            "host": urlsplit(c["issuer"]).hostname or "", "builtin_on": c["builtin_enabled"],
+            "builtin_ready": auth.builtin_password() is not None}
+
+
+@router.get("/sign-in", response_class=HTMLResponse)
+def sign_in_page(request: Request, next: str = "/", error: str = "", who: str = "", out: str = ""):
+    token = request.cookies.get(auth.COOKIE)
+    if token and lookup(token)[0]:
+        return RedirectResponse(safe_next(next), status_code=303)
+    with db.tx() as conn:
+        ctx = sign_in_context(conn)
+    msg = MESSAGES.get(error, "").format(provider=ctx["provider"], host=ctx["host"], who=who[:100] or "that user")
+    return _templates().TemplateResponse(request, "sign_in.html", {**ctx, "next": safe_next(next), "error": msg,
+                                                                    "out": bool(out)},
+                                         headers={"cache-control": "no-store"})
+
+
+@router.post("/sign-in")
+def sign_in(request: Request, username: str = Form(""), password: str = Form(""), next: str = Form("/")):
+    address = request.client.host if request.client else "unknown"
+    with db.tx() as conn:
+        result, value = auth.check_password(conn, username[:200], password[:1000], address)
+        ctx = sign_in_context(conn)
+        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+    if result == "ok":
+        log.info("signed in: the built-in admin")
+        return _signed_in(request, value, next)
+    if result == "locked":
+        until = value.astimezone(tz)
+        msg = (f"Too many tries from this device or for this username. Signing in as the built-in admin opens "
+               f"again at {until:%H:%M}." + (f" {ctx['provider']} sign-in still works." if ctx["oidc_on"] else ""))
+        status = 429
+    else:
+        log.warning("sign-in refused (%s) from %s", result, address)
+        msg = MESSAGES[result].format(provider=ctx["provider"], host=ctx["host"], who="")
+        status = 401
+    return _templates().TemplateResponse(request, "sign_in.html",
+                                         {**ctx, "next": safe_next(next), "error": msg, "out": False,
+                                          "username": username[:200]},
+                                         status_code=status, headers={"cache-control": "no-store"})
+
+
+def _oidc_redirect(request: Request, purpose: str, next_path: str):
+    with db.tx() as conn:
+        try:
+            url, cookie = oidc.start(conn, redirect_uri(request), purpose, safe_next(next_path))
+        except oidc.OidcError as e:
+            if purpose == "test":
+                auth.record_test(conn, False, None, e.kind)
+                return RedirectResponse("/settings/signin#test", status_code=303)
+            return RedirectResponse(f"/sign-in?error={'oidc_off' if e.kind == 'off' else e.kind}", status_code=303)
+    r = RedirectResponse(url, status_code=303)
+    r.headers.append("set-cookie", cookie_header(oidc.COOKIE, cookie, oidc.TTL,
+                                                 secure(_raw(request), request.url.scheme), "/auth/").decode())
+    return r
+
+
+@router.get("/auth/oidc/start")
+def oidc_start(request: Request, next: str = "/"):
+    return _oidc_redirect(request, "sign_in", next)
+
+
+TEST_WORDS = {"unreachable": "the provider isn't answering", "expired": "the test took longer than 10 minutes",
+              "refused": "the provider refused the sign-in", "invalid": "its answer couldn't be checked",
+              "not_allowed": "that account may not sign in", "off": "the issuer URL or client ID is missing"}
+
+
+@router.get("/auth/callback")
+def oidc_callback(request: Request):
+    params = dict(request.query_params)
+    p = oidc.pending(request.cookies.get(oidc.COOKIE))
+    purpose = (p or {}).get("purpose", "sign_in")
+    with db.tx() as conn:
+        try:
+            p, claims = oidc.finish(conn, params, request.cookies.get(oidc.COOKIE))
+            who = oidc.username(claims)
+            if not oidc.allowed(conn, claims):
+                raise oidc.OidcError("not_allowed", username=who)
+        except oidc.OidcError as e:
+            log.warning("OIDC %s refused: %s", purpose, e.kind)
+            if purpose == "test":
+                auth.record_test(conn, False, e.username, e.kind)
+                return _clear(RedirectResponse("/settings/signin#test", status_code=303))
+            q = f"error={e.kind}" + (f"&who={quote(e.username)}" if e.username else "")
+            return _clear(RedirectResponse(f"/sign-in?{q}", status_code=303))
+        if purpose == "test":
+            auth.record_test(conn, True, who, "")
+            return _clear(RedirectResponse("/settings/signin#test", status_code=303))
+        account = auth.oidc_account(conn, str(claims["sub"]), who)
+    if account["access"] == "turned_away":
+        return _clear(RedirectResponse("/sign-in?error=turned_away", status_code=303))
+    log.info("signed in with OIDC: account %s (%s)", account["id"], account["access"])
+    return _clear(_signed_in(request, account, p.get("next", "/")))
+
+
+def _clear(r):
+    r.headers.append("set-cookie", f"{oidc.COOKIE}=; Path=/auth/; Max-Age=0; HttpOnly; SameSite=Lax")
+    return r
+
+
+@router.post("/sign-out")
+def sign_out(request: Request):
+    with db.tx() as conn:
+        auth.end_session(conn, request.cookies.get(auth.COOKIE))
+    r = RedirectResponse("/sign-in?out=1", status_code=303)
+    r.headers.append("set-cookie", f"{auth.COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax")
+    return r
+
+
+@router.get("/waiting", response_class=HTMLResponse)
+def waiting(request: Request):
+    account = request.state.account
+    if account["access"] != "waiting":
+        return RedirectResponse("/", status_code=303)
+    return _templates().TemplateResponse(request, "waiting.html", {"account": account},
+                                         headers={"cache-control": "no-store"})
+
+
+@router.get("/waiting/status")
+def waiting_status(request: Request):
+    return JSONResponse({"access": request.state.account["access"]}, headers={"cache-control": "no-store"})
+
+
+# ---------------------------------------------------------------- Settings, Sign-in
+
+def settings_context(request: Request, conn, tz) -> dict:
+    c = auth.oidc_config(conn)
+    me = request.state.account
+    test = c["last_test"]
+    if test:
+        at = datetime.fromisoformat(test["at"]).astimezone(tz)
+        test = {**test, "when": f"{at:%H:%M}" if at.date() == datetime.now(tz).date() else f"{at:%-d %b %H:%M}",
+                "words": TEST_WORDS.get(test.get("reason") or "", "")}
+    sessions = auth.sessions_of(conn, me["id"])
+    return {"oidc": c, "test": test, "accounts": auth.accounts(conn), "me": me, "sessions": sessions,
+            "redirect_uri": redirect_uri(request), "oidc_admins": auth.oidc_admins(conn),
+            "builtin_ready": auth.builtin_password() is not None,
+            "days": auth.session_days(cfg.Config.load(conn)),
+            "provider": oidc.provider_name(c["issuer"]) if c["issuer"] else "Authentik"}
+
+
+def summary(conn) -> str:
+    c = auth.oidc_config(conn)
+    waiting = conn.execute("SELECT count(*) FROM accounts WHERE access = 'waiting'").fetchone()[0]
+    return ("Authentik on" if c["enabled"] else "Authentik off") + \
+        ("; built-in admin on" if c["builtin_enabled"] else "; built-in admin off") + \
+        (f"; {waiting} waiting" if waiting else "")
+
+
+def _back(msg: str = "", error: str = "", anchor: str = "") -> RedirectResponse:
+    q = f"?msg={quote(msg)}" if msg else (f"?error={quote(error)}" if error else "")
+    return RedirectResponse(f"/settings/signin{q}{'#' + anchor if anchor else ''}", status_code=303)
+
+
+@router.post("/settings/signin/oidc")
+def save_oidc(request: Request, enabled: str = Form(""), issuer: str = Form(""), client_id: str = Form(""),
+              client_secret: str = Form(""), allow_kind: str = Form("group"), allow_value: str = Form("")):
+    with db.tx() as conn:
+        try:
+            auth.save_oidc(conn, enabled=bool(enabled), issuer=issuer[:500], client_id=client_id[:200],
+                           allow_kind=allow_kind, allow_value=allow_value[:200],
+                           secret=client_secret[:1000] or None)
+        except auth.AuthError as e:
+            return _back(error=str(e), anchor="authentik")
+    oidc.forget_cache()
+    return _back(msg="Authentik settings saved.", anchor="authentik")
+
+
+@router.post("/settings/signin/test")
+def test_oidc(request: Request):
+    return _oidc_redirect(request, "test", "/settings/signin")
+
+
+@router.post("/settings/signin/accounts/{account_id}")
+def decide(account_id: int, action: str = Form("")):
+    with db.tx() as conn:
+        try:
+            acc = auth.decide(conn, account_id, {"admin": "admin", "turn_away": "turned_away"}.get(action, ""))
+        except auth.AuthError as e:
+            return _back(error=str(e), anchor="accounts")
+    done = "is an admin now" if acc["access"] == "admin" else "was turned away"
+    return _back(msg=f"{acc['username']} {done}.", anchor="accounts")
+
+
+@router.post("/settings/signin/builtin")
+def builtin(request: Request, on: str = Form("1")):
+    turn_on = on == "1"
+    with db.tx() as conn:
+        try:
+            auth.set_builtin(conn, turn_on)
+        except auth.AuthError as e:
+            return _back(error=str(e), anchor="builtin")
+    if not turn_on and request.state.account["provider"] == "builtin":
+        return RedirectResponse("/sign-in?out=1", status_code=303)
+    return _back(msg="The built-in admin is " + ("on." if turn_on else "off. Only Authentik signs in now."),
+                 anchor="builtin")
+
+
+@router.post("/settings/signin/sign-out-others")
+def sign_out_others(request: Request):
+    with db.tx() as conn:
+        n = auth.end_other_sessions(conn, request.state.account["id"], request.cookies.get(auth.COOKIE))
+    return _back(msg=f"Signed out on {n} other device{'s' if n != 1 else ''}.", anchor="sessions")

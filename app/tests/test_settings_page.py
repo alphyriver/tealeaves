@@ -1,4 +1,4 @@
-"""The settings page: six sections in plain words, saved one section at a time, against a real Postgres.
+"""The settings page: seven sections in plain words, saved one section at a time, against a real Postgres.
 
 Needs DATABASE_URL (see conftest.py); skipped without it, except the helpers at the top.
 """
@@ -54,13 +54,13 @@ def test_numbers_take_their_unit_and_commas():
 
 
 @needs_db
-def test_six_sections_and_the_first_opens_on_a_computer(conn):
+def test_seven_sections_and_the_first_opens_on_a_computer(conn):
     client = _client()
     page = client.get("/settings").text
     nav = page.split('aria-label="Settings sections"')[1].split("</nav>")[0]
     assert re.findall(r'<span class="name">([^<]+)</span>', nav) == [
-        "You", "Importing", "Schedule", "Analysis", "Privacy and sharing", "Server and models"]
-    assert "Nothing sent to Claude" in nav and "Pulls at 03:00" in nav  # the lines shown on a phone
+        "You", "Sign-in", "Importing", "Schedule", "Analysis", "Privacy and sharing", "Server and models"]
+    assert "Nothing sent to Claude" in nav and "Pulls at 03:00" in nav and "Authentik off; built-in admin on" in nav  # the lines shown on a phone
     assert 'class="settings wide index"' in page and "Your names" in page
     page = _text(client.get("/settings/privacy").text)
     for words in ["Sending to Claude", "Default: no, everything stays on this server", "Asking before a send",

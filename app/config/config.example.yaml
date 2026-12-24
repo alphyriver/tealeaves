@@ -93,3 +93,8 @@ mcp:
 
 exports:
   runs_dir: /data/runs          # `tealeaves export-run N` and the Export button write Parquet files here (./data/runs on the server)
+
+auth:
+  session_days: 7               # a sign-in lasts this many days without use; using tealeaves renews it (#6)
+  # The built-in admin signs in with secrets/admin_password (at least 12 characters). Authentik is set up in
+  # Settings, Sign-in; secrets/oidc_client_secret, if present, is used in place of a client secret entered there.

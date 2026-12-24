@@ -685,6 +685,38 @@ def cmd_regression(a):
         raise SystemExit(1)
 
 
+def cmd_auth(a):
+    """Accounts for the web pages (#6), for when no admin can sign in to Settings: list them, let an account in,
+    turn one away, or turn the built-in admin on or off."""
+    from . import auth, db
+
+    db.migrate()
+    with db.connect() as conn:
+        auth.ensure_builtin(conn)
+        try:
+            if a.action == "accounts":
+                for acc in auth.accounts(conn):
+                    kind = "built-in" if acc["provider"] == "builtin" else "Authentik"
+                    print(f"{acc['id']:>4}  {acc['username']:<30} {kind:<10} {acc['access']}")
+                print("built-in admin: " + ("on" if auth.builtin_on(conn) else "off"))
+            elif a.action in ("make-admin", "turn-away"):
+                if not a.who:
+                    raise SystemExit(f"usage: tealeaves auth {a.action} USERNAME_OR_ID")
+                acc = auth.find(conn, a.who)
+                if acc is None:
+                    raise SystemExit(f"no account {a.who!r}; `tealeaves auth accounts` lists them")
+                acc = auth.decide(conn, acc["id"], "admin" if a.action == "make-admin" else "turned_away")
+                print(f"{acc['username']} is {'an admin now' if acc['access'] == 'admin' else 'turned away'}")
+            elif a.action == "admin":
+                if a.who not in ("on", "off"):
+                    raise SystemExit("usage: tealeaves auth admin on|off")
+                auth.set_builtin(conn, a.who == "on")
+                print(f"built-in admin: {a.who}")
+        except auth.AuthError as e:
+            raise SystemExit(str(e))
+        conn.commit()
+
+
 def cmd_synth(a):
     from . import synth
 
@@ -775,6 +807,10 @@ def main(argv=None):
     s.add_argument("--json", action="store_true", help="print the report as JSON")
     s.add_argument("--no-save", action="store_true", help="don't keep the report with the candidate run")
     s.set_defaults(fn=cmd_regression)
+    s = sub.add_parser("auth", help="accounts for the web pages: accounts, make-admin, turn-away, admin on|off (#6)")
+    s.add_argument("action", choices=["accounts", "make-admin", "turn-away", "admin"])
+    s.add_argument("who", nargs="?", help="a username or account id; for admin: on or off")
+    s.set_defaults(fn=cmd_auth)
     s = sub.add_parser("synth")
     s.add_argument("--out", required=True)
     s.add_argument("--later", action="store_true")

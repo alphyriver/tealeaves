@@ -20,16 +20,18 @@ def _phone_css() -> str:
 def test_rows_with_an_action_stack_and_buttons_are_44px():
     css = _phone_css()
     assert "table:has(td.acts) tr { display: grid; grid-template-columns: minmax(0, 1fr) auto;" in css
-    assert "table:has(td.acts) tr:has(> th) { display: none; }" in css  # the header row goes
+    assert "table:has(td.acts) tr:not(:has(> td)) { display: none; }" in css  # the header row goes
+    assert "table:has(td.acts) th[scope=row] { display: block; grid-column: 1;" in css  # a row header stays, as the first line
     assert re.search(r"td\.acts \{ grid-column: 2; grid-row: 1 / span \d+;", css)
     assert "button, a.button-link { min-height: 44px; }" in css
 
 
 def test_every_action_column_is_marked():
-    """Pull, Track, Exclude, Stop and Include again: each sits in a td.acts, so it stays in view on a phone."""
+    """Pull, Track, Exclude, Stop, Include again and the sign-in account actions: each sits in a td.acts, so it stays in view on a phone."""
     for name, action in [("_telegram_connected.html", 'name="pid" value="{{ x.pid }}"'),
                          ("people.html", "compact=True %}{% include"), ("chats.html", "/exclude"),
-                         ("privacy.html", "/stop"), ("privacy.html", "/include")]:
+                         ("privacy.html", "/stop"), ("privacy.html", "/include"),
+                         ("_settings_signin.html", "/settings/signin/accounts/")]:
         src = (API / "templates" / name).read_text()
         i = src.index(action)
         cell = src.rfind("<td", 0, i)

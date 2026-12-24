@@ -27,6 +27,7 @@ def _secrets(folder: Path) -> None:
     for name in ("pseudonym.key", "session.key"):
         (folder / name).write_text(Fernet.generate_key().decode())
     (folder / "mcp_token").write_text("demo-server-token")
+    (folder / "admin_password").write_text("demo-admin-password")
 
 
 def _stand_in_telegram() -> None:
@@ -100,6 +101,27 @@ def _gpu_hold(on: bool) -> None:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
+def _sign_in_setup() -> dict:
+    """Sessions for the pages (#6): the built-in admin for every page, and an Authentik account still waiting for
+    an admin, for the waiting page. Authentik is set up with a demo issuer; no page here contacts it."""
+    from tealeaves import auth, db
+    with db.tx() as conn:
+        auth.ensure_builtin(conn)
+        auth.save_oidc(conn, enabled=False, issuer="https://auth.example.net/application/o/tealeaves/",
+                       client_id="tealeaves", allow_kind="group", allow_value="tealeaves",
+                       secret="demo-client-secret-k7Qz")
+        admin = conn.execute("SELECT id FROM accounts WHERE provider = 'builtin'").fetchone()[0]
+        waiting = auth.oidc_account(conn, "demo-sub", "sam")
+        return {"admin": auth.start_session(conn, admin, "Firefox on Linux"),
+                "waiting": auth.start_session(conn, waiting["id"], "Safari on iPhone")}
+
+
+def _oidc(on: bool) -> None:
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("UPDATE auth_config SET oidc_enabled = %s", (on,))
+
+
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
@@ -148,6 +170,13 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("checks-claude", f"/checks/{seeded['checks']['claude']}", {}),
         ("checks-traits", f"/checks/{seeded['checks']['traits']}", {}),
         ("checks-politeness", f"/checks/{seeded['checks']['polite']}", {}),
+        ("sign-in", "/sign-in", {"session": None}),
+        ("sign-in-authentik", "/sign-in", {"session": None, "oidc": True}),
+        ("sign-in-wrong", "/sign-in?error=wrong", {"session": None}),
+        ("signed-out", "/sign-in?out=1", {"session": None, "oidc": True}),
+        ("signed-out-banner", "/people", {"banner": True}),
+        ("waiting", "/waiting", {"session": "waiting"}),
+        ("settings-signin", "/settings/signin", {"oidc": True}),
     ]
 
 
@@ -169,6 +198,7 @@ def main(argv=None) -> int:
     _stand_in_telegram()
     port = _free_port()
     server = _serve(port)
+    sessions = _sign_in_setup()
 
     from playwright.sync_api import sync_playwright
     problems, rows = [], []
@@ -182,13 +212,21 @@ def main(argv=None) -> int:
             _backup(setup.get("backup", "ok"))
             _gpu_hold(setup.get("gpu_hold", False))
             _reader(setup.get("reader"))
+            _oidc(setup.get("oidc", False))
             for width_name, (w, h) in WIDTHS.items():
-                page = browser.new_page(viewport={"width": w, "height": h})
+                context = browser.new_context(viewport={"width": w, "height": h})
+                who = setup.get("session", "admin")
+                if who:
+                    context.add_cookies([{"name": "tl_session", "value": sessions[who],
+                                          "url": f"http://127.0.0.1:{port}"}])
+                page = context.new_page()
                 errors = []
                 page.on("pageerror", lambda e, errors=errors: errors.append(str(e)))
                 page.on("console", lambda m, errors=errors: errors.append(m.text) if m.type == "error" else None)
                 res = page.goto(f"http://127.0.0.1:{port}{path}", wait_until="networkidle")
                 status = res.status if res else 0
+                if setup.get("banner"):  # the session ended while the page was open (session.js)
+                    page.evaluate("document.dispatchEvent(new CustomEvent('tl:signed-out'))")
                 if status >= 400:
                     problems.append(f"{name} ({width_name}): HTTP {status}")
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
@@ -196,7 +234,7 @@ def main(argv=None) -> int:
                 file = f"{name}-{width_name}.png"
                 page.screenshot(path=str(out / file), full_page=True)
                 rows.append((name, path, width_name, file, wide))
-                page.close()
+                context.close()
         browser.close()
     server.should_exit = True
 

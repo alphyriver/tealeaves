@@ -35,6 +35,7 @@ should list the card.
    sudo bash tools/make_secrets.sh
    sudo mkdir -p data/inbox && sudo chown -R 10001:10001 data
    ```
+   `secrets/admin_password` is the password of the built-in admin, the account the web pages start with.
    Back up `secrets/pseudonym.key` and `secrets/session.key` somewhere safe. Without them the
    pseudonym table (and the optional Telegram login) cannot be read. If your secrets come from a
    store that only allows letters, digits and underscores in file names, name them
@@ -72,19 +73,49 @@ should list the card.
    - Mount `secrets/grafana_db_password` at `/run/secrets/tealeaves/grafana_db_password`, or replace
      the `$__file{...}` line with the password. Grafana logs in as `grafana_ro`, which cannot read
      message text, pseudonyms or anything waiting for approval.
-7. Open the settings page at `http://<server>:8080` (only on the server itself by default; set
-   `API_BIND=0.0.0.0` in a `.env` file and put it behind your OIDC proxy to reach it from elsewhere).
-   The page has no login of its own, and on a LAN anyone could skip the proxy and open the server's
-   address directly. Stop that in `.env` with the address the proxy connects from, and the header it
-   sets once someone has signed in:
-   ```bash
-   API_TRUSTED_PROXIES=192.168.1.1          # comma-separated addresses or networks
-   API_AUTH_HEADER=X-Authentik-Username     # or X-Forwarded-User, Remote-User, ...
-   ```
-   Anything else then gets 403. Health checks from inside the container still work.
+7. Open `http://<server>:8080` (only on the server itself by default; set `API_BIND=0.0.0.0` in a `.env`
+   file, ideally behind your HTTPS reverse proxy, to reach it from elsewhere) and sign in as `admin` with the
+   password in `secrets/admin_password`. [Signing in](#signing-in) has Authentik and the rest.
 8. Nightly backups: make an age key pair on another computer, keep the private key off the server, and put the
    public key in `secrets/backup_age_recipient` ([backups](../docs/backups.md) has the commands and the restore
    drill). Until then each night is recorded as failed and the Status page says so.
+
+## Signing in
+
+Every page needs a session; only the sign-in page, the static files and the health check are open. Sessions
+last `auth.session_days` (7) without use and are renewed while you use them. A page left open after its session
+ends stops refreshing and says so, with a link back to it after signing in again.
+
+- **The built-in admin** (`admin`) signs in with the password in `secrets/admin_password` (at least 12
+  characters). Nobody types a password into a setup page, and none is stored in the database. Five wrong tries
+  for a username, or twenty from one address, in 15 minutes make it wait until the oldest try is 15 minutes old.
+- **Authentik, or another OpenID Connect provider:** in Authentik, make an OAuth2/OpenID provider for tealeaves
+  (confidential client, the redirect URI that Settings, Sign-in shows, scopes `openid profile email`). Then fill
+  in the issuer URL, client ID, client secret and the allowed group or user in Settings, Sign-in, and run Test
+  sign-in. The client secret is stored encrypted with `secrets/session.key`; a `secrets/oidc_client_secret`
+  file, if present, is used instead. The sign-in uses the authorization code flow with PKCE, and the ID token's
+  signature, issuer, audience, expiry and nonce are checked.
+- **New Authentik accounts wait.** The first sign-in of an allowed user makes an account that sees only a
+  waiting page, until an admin chooses Make admin in Settings, Sign-in, Accounts (or Turn away).
+- **Then turn the built-in admin off** in Settings, Sign-in. That's allowed only while an Authentik account is an
+  admin, so you can't lock yourself out.
+
+From the server, when no admin can sign in:
+
+```bash
+docker compose exec api python -m tealeaves auth accounts          # every account and its access
+docker compose exec api python -m tealeaves auth make-admin NAME   # let an account in (a username or id)
+docker compose exec api python -m tealeaves auth turn-away NAME
+docker compose exec api python -m tealeaves auth admin on          # bring the built-in admin back
+```
+
+Sign out ends the session in tealeaves only; the Authentik session stays, so Sign in with Authentik comes
+straight back in. Connected apps (MCP) keep their own tokens and don't sign in.
+
+Behind a forward-auth proxy you can still refuse requests that skip it: set `API_TRUSTED_PROXIES` (the
+addresses the proxy connects from) and `API_AUTH_HEADER` (the header it sets once someone has signed in) in
+`.env`. Anything else then gets 403. The header without the addresses is refused at start, since anything on the
+LAN could send it.
 
 ## Your own model server
 

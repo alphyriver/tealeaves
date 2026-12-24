@@ -15,7 +15,7 @@ cp .env.example .env              # then set POSTGRES_PASSWORD in .env to any va
 docker compose up -d --build      # the first build takes a few minutes
 ```
 
-Then open <http://127.0.0.1:8080>. Three people are tracked, with summaries, topics, open loops, the models' readings of each person, life events, Claude's checks and analysis runs to look at. Everyone in the demo is invented.
+Then open <http://127.0.0.1:8080> and sign in as `admin`, with the password that `docker compose exec web cat /data/secrets/admin_password` prints. Three people are tracked, with summaries, topics, open loops, the models' readings of each person, life events, Claude's checks and analysis runs to look at. Everyone in the demo is invented.
 
 The demo shows what is already in its database: the worker, the local model and the importer don't run, so nothing new gets imported or analysed, and the Status page shows the worker's steps as unfinished. It is its own Compose project with its own database, so it can't touch a real install. `docker compose down` stops it and keeps the demo data; `docker compose down -v` deletes it. More in [`app/quickstart/compose.yaml`](app/quickstart/compose.yaml).
 
