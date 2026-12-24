@@ -4,6 +4,52 @@ Release notes for each version, newest first. The release pull request adds each
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 
+## [0.10.0](https://github.com/alphyriver/tealeaves/compare/v0.9.0...v0.10.0) (2026-12-24)
+
+
+### New features
+
+* a check status for every metric, worked out from Claude's checks against the local model ([#149](https://github.com/alphyriver/tealeaves/issues/149)) ([a4b00f3](https://github.com/alphyriver/tealeaves/commit/a4b00f3a01fb2669eea055c0e3c07c8210c46e83))
+* a person's page shows the models' readings first; the rating forms and the mood check-in leave the pages ([#150](https://github.com/alphyriver/tealeaves/issues/150)) ([4cd9159](https://github.com/alphyriver/tealeaves/commit/4cd9159eeae6bdd584d20e5e3c73b5d50f421ac9))
+* a trained formality model beside the word list, checked against Claude's ratings ([#154](https://github.com/alphyriver/tealeaves/issues/154)) ([fef7c35](https://github.com/alphyriver/tealeaves/commit/fef7c3517ec72976a70902a5bbb3c6706cfbbcc4))
+* an analysis log page for questions, expectations and findings ([#169](https://github.com/alphyriver/tealeaves/issues/169)) ([32068db](https://github.com/alphyriver/tealeaves/commit/32068db28646d778d8a4e4dc57d6db16ef09a44d))
+* Claude checks the politeness word list, rating each side of English conversations ([#152](https://github.com/alphyriver/tealeaves/issues/152)) ([e1c9e7d](https://github.com/alphyriver/tealeaves/commit/e1c9e7d629cfb3a8cd8a375d99521a9877e90526))
+* Claude rates people's traits as a second rater, and the local model rates closeness ([#148](https://github.com/alphyriver/tealeaves/issues/148)) ([2baa3d5](https://github.com/alphyriver/tealeaves/commit/2baa3d5ddd0e498d2f510a7b52b995f6daa254f9))
+* conflict handling gets a check, from Claude reading each person's conflict style ([#155](https://github.com/alphyriver/tealeaves/issues/155)) ([77a2925](https://github.com/alphyriver/tealeaves/commit/77a2925b3a687f5020277ab71627e34f07668f1f))
+* emotion mix per message, counted per quarter and over all time ([#146](https://github.com/alphyriver/tealeaves/issues/146)) ([3619cf8](https://github.com/alphyriver/tealeaves/commit/3619cf861ebacb833de189e3f9630beecdedfb29))
+* Empath word categories in English messages ([#147](https://github.com/alphyriver/tealeaves/issues/147)) ([d0c2f63](https://github.com/alphyriver/tealeaves/commit/d0c2f63c3b1855b3fa15e24cf4c2ed6db6a2e919))
+* export a pinned run's rollups and findings to Parquet files ([#168](https://github.com/alphyriver/tealeaves/issues/168)) ([c28e914](https://github.com/alphyriver/tealeaves/commit/c28e914911814b37fde5e28cb0e6505ec423c1f5))
+* import_status MCP tool, pages of 20 and a size cap on every answer ([#183](https://github.com/alphyriver/tealeaves/issues/183)) ([9f6c27d](https://github.com/alphyriver/tealeaves/commit/9f6c27dc6420e8c6636de8bd16ee6e241e0b9a1a))
+* Integrations asks the MCP server's /healthz when mcp.internal_url is set ([#185](https://github.com/alphyriver/tealeaves/issues/185)) ([0722c8d](https://github.com/alphyriver/tealeaves/commit/0722c8dd4cc47b115c6d51c94ccce8dd2660ada5))
+* MCP summaries, topics, life events and search, behind the privacy gate ([#184](https://github.com/alphyriver/tealeaves/issues/184)) ([a4725ac](https://github.com/alphyriver/tealeaves/commit/a4725acae7b73563b901133e643cc40c9e8ae8a9))
+* report notebooks for model agreement and stability, read as grafana_ro ([#170](https://github.com/alphyriver/tealeaves/issues/170)) ([a52f21e](https://github.com/alphyriver/tealeaves/commit/a52f21e2a78c31db5194bc2a51d7aa6815edc669))
+* security headers, no inline scripts, Telegram login limits and pinned images ([#175](https://github.com/alphyriver/tealeaves/issues/175)) ([afd121d](https://github.com/alphyriver/tealeaves/commit/afd121d696a5eef9596ddff38b823c8608afe643))
+* show every judged pair with each version named ([#141](https://github.com/alphyriver/tealeaves/issues/141)) ([48d9f80](https://github.com/alphyriver/tealeaves/commit/48d9f805b3d8985fdde724ed03006ce1abd5563e))
+* sign-in for every page, with a built-in admin and Authentik ([#174](https://github.com/alphyriver/tealeaves/issues/174)) ([74c14d5](https://github.com/alphyriver/tealeaves/commit/74c14d532cc02fe249503c93601e44cfb4320270))
+* style matching is stable or not across the halves of each history ([#153](https://github.com/alphyriver/tealeaves/issues/153)) ([eccd3b0](https://github.com/alphyriver/tealeaves/commit/eccd3b098a9fa3ba880bf1a665fc71f5aad6f360))
+* the checks page holds only Claude's checks; your own labels from before stay unshown until you delete them ([#151](https://github.com/alphyriver/tealeaves/issues/151)) ([e4be24c](https://github.com/alphyriver/tealeaves/commit/e4be24cff1a9a897f71f8e4a3f97b47d79e699ed))
+
+
+### Fixes
+
+* count the rewrite after a model change, and drop failures that were redone ([#144](https://github.com/alphyriver/tealeaves/issues/144)) ([606995a](https://github.com/alphyriver/tealeaves/commit/606995ab273a83b9a7e0f306e8935bedf32fad69))
+
+
+### Docs
+
+* the metrics reference and README for readings made only by models ([#158](https://github.com/alphyriver/tealeaves/issues/158)) ([c467189](https://github.com/alphyriver/tealeaves/commit/c4671890422d8e830a2686aaabe5ea4f9001b5e9))
+
+
+### Dependencies
+
+* bump berriai/litellm from 1.114.2 to 1.115.0 in /app ([#177](https://github.com/alphyriver/tealeaves/issues/177)) ([e09d2df](https://github.com/alphyriver/tealeaves/commit/e09d2dfa682963189d5cf7b51fa4985a84827da5))
+* bump pgvector/pgvector from 0.8.7-pg19 to 1.0.0-pg19 in /app/postgres in the pgvector group ([#90](https://github.com/alphyriver/tealeaves/issues/90)) ([2a343f4](https://github.com/alphyriver/tealeaves/commit/2a343f4cb7a00a1dda1b2ee9d3badf8dbe1ae16e))
+* bump victoriametrics/victoria-metrics from v1.158.0 to v1.159.0 in /app ([#176](https://github.com/alphyriver/tealeaves/issues/176)) ([d1561cf](https://github.com/alphyriver/tealeaves/commit/d1561cf1c5b61449f4004b28a90fd0627c9bbfa3))
+* refresh the lock files, and skip updates another dependency rules out ([#186](https://github.com/alphyriver/tealeaves/issues/186)) ([1316c64](https://github.com/alphyriver/tealeaves/commit/1316c646fd1a6ce4cd1d8560f8edb8fccd2a0556))
+* update gliner requirement from &lt;0.2.25,&gt;=0.2.23 to &gt;=0.2.24,&lt;0.2.25 in /app ([#187](https://github.com/alphyriver/tealeaves/issues/187)) ([657af22](https://github.com/alphyriver/tealeaves/commit/657af22f5ca217dd77225f2a9f76a0b931fd212d))
+* update playwright requirement from &gt;=1.50 to &gt;=1.66.1 in /app ([#181](https://github.com/alphyriver/tealeaves/issues/181)) ([7757a9e](https://github.com/alphyriver/tealeaves/commit/7757a9e0cb73d65f74f2372e2c6b7fff31a0238b))
+* update transformers requirement from &gt;=4.57.3 to &gt;=5.27.1 in /app ([#179](https://github.com/alphyriver/tealeaves/issues/179)) ([dff3589](https://github.com/alphyriver/tealeaves/commit/dff3589a57c3a40a822728e960a4c7d7c55f4c12))
+
 ## [0.9.0](https://github.com/alphyriver/tealeaves/compare/v0.8.0...v0.9.0) (2026-12-23)
 
 
