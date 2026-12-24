@@ -63,6 +63,10 @@ TRAIT_GROUPS = {**{k: "big_five" for k in ("openness", "conscientiousness", "ext
                                            "emotional_stability")},
                 **{k: "communication_style" for k in ("directness", "warmth", "formality", "verbosity",
                                                       "humour_frequency", "question_asking")}}
+# The five conflict styles the local model picks from (Thomas-Kilmann), which Claude picks from too in the traits
+# check (#18), or says it can't tell
+CONFLICT_STYLES = ("collaborating", "compromising", "accommodating", "avoiding", "competing")
+CONFLICT_UNCLEAR = "unclear"
 AGREE_AT = 0.5   # rank agreement (Spearman) across people at which the two raters are said to agree (#36, #37)
 AGREE_FROM = 5   # fewest people rated by both before an agreement figure is given
 CONTEXT_MESSAGES = 3     # earlier messages shown above a message to label
@@ -207,6 +211,25 @@ def trait_agreement(conn, bid: int) -> dict:
                     "gap": sum(abs(a - b) for a, b in pairs) / len(pairs) if pairs else None,
                     "agree": None if rho is None else rho >= AGREE_AT})
     return {"traits": out, "people": len(rows)}
+
+
+def conflict_agreement(conn, bid: int) -> dict:
+    """Claude's conflict style for each person in a traits batch (#18) against the local model's, where the local
+    model gave one: Cohen's kappa over the people both gave a style (no figure from fewer than AGREE_FROM), and how
+    many of the people the local model labelled Claude found unclear. Many unclear says the label claims more than
+    the conversations show."""
+    from .agreement import kappa
+
+    rows = conn.execute(
+        """SELECT i.answer, f.payload FROM check_items i JOIN findings f ON f.id = i.finding_id
+           WHERE i.batch_id = %s AND i.answered_at IS NOT NULL""", (bid,)).fetchall()
+    labelled = [(str((p or {}).get("conflict_handling", {}).get("style")), (a or {}).get("conflict_handling"))
+                for a, p in rows if isinstance((p or {}).get("conflict_handling"), dict)
+                and (p or {})["conflict_handling"].get("style") in CONFLICT_STYLES]
+    answered = [(mine, theirs) for mine, theirs in labelled if theirs is not None]  # batches before #18 have none
+    pairs = [(mine, theirs) for mine, theirs in answered if theirs in CONFLICT_STYLES]
+    return {"people": len(pairs), "kappa": kappa(pairs) if len(pairs) >= AGREE_FROM else None,
+            "labelled": len(answered), "unclear": sum(theirs == CONFLICT_UNCLEAR for _m, theirs in answered)}
 
 
 def politeness_scores(conn, sid: int) -> dict[str, dict]:

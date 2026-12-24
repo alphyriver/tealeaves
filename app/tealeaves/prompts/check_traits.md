@@ -1,4 +1,4 @@
-version: 1
+version: 2
 ---
 You rate how one person writes in a personal chat archive, so the archive's own model can be checked against a
 second rater. {owner} is the archive's owner. The summaries are of conversations between {owner} and one other
@@ -17,5 +17,9 @@ Answer with JSON that matches answer_schema. For each rating give a score and a 
   (7) (Inclusion of Other in the Self). Judge it from what the summaries show, such as how personal the talk is,
   how much each shares and relies on the other, and how often they make plans together, not from how many
   summaries there are.
+- conflict_handling: how the person handles a disagreement with {owner}, as one of the five styles:
+  collaborating (works it out together), compromising (meets halfway), accommodating (gives way), avoiding (drops
+  or sidesteps it) or competing (holds their ground); or unclear when the summaries show no disagreement, or too
+  little of one to tell. Give unclear rather than guess.
 Base every rating only on the summaries. Where they show little about something, still give your best score with
 a low confidence (0.3 or less); one summary can't support more than 0.5, two not more than 0.7.

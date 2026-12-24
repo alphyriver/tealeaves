@@ -85,6 +85,8 @@ def _empty(conn) -> None:
 
 
 def seed(today: date | None = None) -> dict:
+    from tealeaves import checks
+
     today = today or datetime.now(timezone.utc).date()
     db.migrate()
     with db.connect() as conn:
@@ -171,6 +173,8 @@ def seed(today: date | None = None) -> dict:
                                         "verbosity": rating(2), "humour_frequency": rating(3)},
                 "responsiveness": rating(4), "closeness": rating(2 + len(name) % 5), "interests": ["food", "travel"],
                 "values": [{"value": "family"}, {"value": "reliability"}], "words_in_window": 4200,
+                "conflict_handling": {"style": checks.CONFLICT_STYLES[len(name) % 5], "confidence": 0.5,
+                                      "evidence": sids[:1], "support": "weak"},
                 "confidence": 0.72}, run=run)
             end_run(run)
             conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', %s)",
@@ -188,6 +192,8 @@ def seed(today: date | None = None) -> dict:
             run = llm_run("person_labels", {"person_id": pid})
             finding("label", pid, chat_id, {"big_five": _big_five(name, lambda s, q=None: {"score": s, "confidence": 0.7}),
                                             "closeness": {"score": 2 + len(name) % 5, "confidence": 0.6},
+                                            "conflict_handling": {"style": checks.CONFLICT_STYLES[len(name) % 5],
+                                                                  "confidence": 0.4, "support": "weak"},
                                             "words_in_window": 1800, "confidence": 0.6}, run=run)
             end_run(run)
         # Your own profile (#162), as the self_profile job writes it, for the You page
@@ -256,8 +262,6 @@ def seed(today: date | None = None) -> dict:
         # Checks (#50): every batch is Claude's (#39). A finished pairs check with a rule, a model comparison under
         # way and short conversations being checked; your own labels from before #39 kept, unshown, for Privacy.
         from psycopg.types.json import Jsonb
-
-        from tealeaves import checks
 
         def first_open(bid):
             return conn.execute("""SELECT id FROM check_items WHERE batch_id = %s AND answered_at IS NULL
@@ -344,7 +348,13 @@ def seed(today: date | None = None) -> dict:
                 flip = key == "emotional_stability" and local
                 score = (top + 1 - local) if flip else (local or 3) + (n % 3 - 1) * 0.5
                 answer[key] = {"score": max(1, min(top, round(score))), "confidence": 0.6}
-            checks.record_claude(conn, traits, iid, answer, "claude-opus-5-5", "check_traits.v1", None)
+            # the conflict style (#18): the local model's where it gave one, except one person Claude reads
+            # differently and every third it can't tell
+            style = (payload.get("conflict_handling") or {}).get("style")
+            answer["conflict_handling"] = (checks.CONFLICT_UNCLEAR if style is None or n % 3 == 2 else
+                                           checks.CONFLICT_STYLES[(checks.CONFLICT_STYLES.index(style) + 1) % 5]
+                                           if n == 1 else style)
+            checks.record_claude(conn, traits, iid, answer, "claude-opus-5-5", "check_traits.v2", None)
 
         # Questions about the chats (#68): one answered from Mei Ling Tan's summaries, citing two of the four it read,
         # and one still waiting for the model.
