@@ -150,7 +150,7 @@ def test_next_stays_on_this_site():
     from tealeaves.api.signin import safe_next
     assert safe_next("/people?page=2") == "/people?page=2"
     for bad in ("//evil.example", "https://evil.example/", "/\\evil.example", "people", "", None,
-                "/sign-in?next=/x", "/auth/callback"):
+                "/sign-in?next=/x", "/auth/callback", "/\t/evil.example", "/sign-out"):
         assert safe_next(bad) == "/"
 
 

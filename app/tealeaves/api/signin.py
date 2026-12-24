@@ -119,10 +119,10 @@ async def _send(send, status: int, body: bytes, headers: list) -> None:
 
 def safe_next(value: str | None) -> str:
     """Only a path on this site: never another host, so the sign-in page can't send anyone elsewhere."""
-    if not value or not value.startswith("/") or "\\" in value:
+    value = value or ""
+    if "\\" in value or not value.startswith("/") or value.startswith(("//", "/sign-in", "/auth/", "/sign-out")):
         return "/"
-    parts = urlparse(value)
-    if not parts.netloc and not parts.scheme and not parts.path.startswith(("//", "/sign-in", "/auth/", "/sign-out")):
+    if not urlparse(value).netloc and not urlparse(value).scheme:  # the form CodeQL knows as a guard
         return value
     return "/"
 
