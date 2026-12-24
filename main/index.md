@@ -82,7 +82,9 @@
 | checks-result | `/checks/2` | phone | checks-result-phone.png |  |
 | checks-short | `/checks/4` | desktop | checks-short-desktop.png |  |
 | checks-short | `/checks/4` | phone | checks-short-phone.png |  |
-| checks-claude | `/checks/5` | desktop | checks-claude-desktop.png |  |
-| checks-claude | `/checks/5` | phone | checks-claude-phone.png |  |
-| checks-traits | `/checks/6` | desktop | checks-traits-desktop.png |  |
-| checks-traits | `/checks/6` | phone | checks-traits-phone.png |  |
+| checks-claude | `/checks/6` | desktop | checks-claude-desktop.png |  |
+| checks-claude | `/checks/6` | phone | checks-claude-phone.png |  |
+| checks-traits | `/checks/7` | desktop | checks-traits-desktop.png |  |
+| checks-traits | `/checks/7` | phone | checks-traits-phone.png |  |
+| checks-politeness | `/checks/5` | desktop | checks-politeness-desktop.png |  |
+| checks-politeness | `/checks/5` | phone | checks-politeness-phone.png |  |
