@@ -32,13 +32,15 @@ STATUSES = {
     "unchecked": "AI, not checked",
     "agree": "Models agree",
     "disagree": "Models disagree",
+    "stable": "Stable across halves",
+    "unstable": "Not stable across halves",
 }
 KAPPA_AGREE = 0.4    # Cohen's kappa at which two raters' yes/no answers are said to agree ("moderate" from 0.41,
                      # Landis and Koch 1977)
 CLAUDE = "Claude via MCP"
 # Runs after which a status may have changed: new summaries move the conversation-label figures, new person
 # labels the trait figures. Claude's answers arriving through MCP refresh too (check_jobs).
-REFRESH_KINDS = ("session_summary", "person_labels")
+REFRESH_KINDS = ("session_summary", "person_labels", "rollups")  # rollups: style matching's halves (#38)
 
 MAKERS = {
     "count": "counted exactly from the messages",
@@ -54,7 +56,9 @@ class Metric:
     name: str
     made: str                              # a key of MAKERS
     rollups: tuple[str, ...] = ()          # metric_rollups names it covers (fnmatch patterns)
-    compare: tuple[str, ...] = field(default=())  # what it is checked against: "traits:<field>" or "sessions:<field>"
+    # what it is checked against: "traits:<field>", "sessions:<field>" or "politeness:<side>" (Claude's answers), or
+    # "halves:<rollup>" (its own earlier and later halves, for a descriptive metric: stable or not)
+    compare: tuple[str, ...] = field(default=())
 
     @property
     def descriptive(self) -> bool:
@@ -83,7 +87,8 @@ REGISTRY: list[Metric] = [
     _m("emoji", "Emoji", "count", ("emoji", "emoji.*", "emoji_rate", "emoji_rate.*", "emoji_rate_diff")),
     _m("tie_strength", "Tie strength", "count", ("tie_strength", "tie_*")),
     # Counts of words from published lists
-    _m("style_matching", "Style matching", "words", ("style_matching", "style_matching*")),
+    _m("style_matching", "Style matching", "words", ("style_matching", "style_matching*"),
+       ("halves:style_matching_turn_halves",)),
     _m("formality_words", "Formality words", "words",
        ("formal", "formal.*", "informal", "informal.*", "formality", "formality.*", "formality_diff")),
     _m("politeness_words", "Politeness in English messages", "words", ("politeness.*", "politeness_*"),
@@ -144,6 +149,22 @@ def _trait_results(conn) -> dict[str, dict]:
     return out
 
 
+def _halves_results(conn) -> dict[str, dict]:
+    """{rollup: figure} for the halves checks in the newest rollups (#38): how alike a metric ranks people in the
+    earlier and later halves of each history (Spearman, worked out in stats.turn_checks). Stable at AGREE_AT or
+    above; stats writes a figure only from TURN_CHECK_PEOPLE people."""
+    rows = dict(conn.execute(
+        """SELECT metric, value FROM metric_rollups WHERE scope = 'self' AND period = 'all'
+             AND metric IN ('style_matching_turn_halves', 'style_matching_turn_halves_people')""").fetchall())
+    out = {}
+    if rows.get("style_matching_turn_halves") is not None:
+        rho = rows["style_matching_turn_halves"]
+        out["style_matching_turn_halves"] = {"n": int(rows.get("style_matching_turn_halves_people") or 0),
+                                             "rho": round(rho, 2), "agree": rho >= checks.AGREE_AT,
+                                             "halves": True, "models": [], "unit": "people"}
+    return out
+
+
 def _politeness_results(conn) -> dict[str, dict]:
     """{side: figure} from the newest finished batch of Claude's politeness ratings (#38) against the word list."""
     row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'politeness' AND labeller = 'claude'
@@ -187,7 +208,7 @@ def _session_results(conn) -> dict[str, dict]:
 def compute(conn) -> dict[str, dict]:
     """{metric key: {"status", "figure"}} for every metric in REGISTRY, from what is stored now."""
     results = {"traits": _trait_results(conn), "sessions": _session_results(conn),
-               "politeness": _politeness_results(conn)}
+               "politeness": _politeness_results(conn), "halves": _halves_results(conn)}
     out: dict[str, dict] = {}
     for m in REGISTRY:
         if m.descriptive and not m.compare:
@@ -200,6 +221,11 @@ def compute(conn) -> dict[str, dict]:
             if fig is not None:
                 figures.append({"field": key, **fig})
         verdicts = [f["agree"] for f in figures]
+        if m.compare and all(ref.startswith("halves:") for ref in m.compare):  # stable or not, else descriptive
+            status = ("descriptive" if not figures or any(v is None for v in verdicts)
+                      else "stable" if all(verdicts) else "unstable")
+            out[m.key] = {"status": status, "figure": {"rater": None, "checks": figures} if figures else None}
+            continue
         if figures and all(v is not None for v in verdicts) and len(figures) == len(m.compare):
             status = "agree" if all(verdicts) else "disagree"
         elif any(v is False for v in verdicts):
@@ -296,6 +322,15 @@ def line(statuses: dict, keys: list[str]) -> dict | None:
     groups: dict[str, list[str]] = {}
     for k in keys:
         groups.setdefault(got[k], []).append(k)
+    if set(groups) & {"stable", "unstable"} and set(groups) <= {"descriptive", "stable", "unstable"}:
+        held = [k for k in keys if got[k] in ("stable", "unstable")]
+        c = ((statuses.get(held[0]) or {}).get("figure") or {}).get("checks", [{}])[0]
+        how = "holds" if not groups.get("unstable") else "doesn't hold"
+        return {"status": "unstable" if groups.get("unstable") else "stable",
+                "text": f"Descriptive, with no model involved. How it ranks people {how} between the earlier and "
+                        f"later halves of each history" + (f" (rank agreement {c['rho']:.2f} over {c['n']} people)"
+                                                            .replace("-", "−") if c.get("rho") is not None else "")
+                        + "."}
     if set(groups) == {"descriptive"}:
         makers = {BY_KEY[k].made for k in keys}
         how = MAKERS["words"] if makers == {"words"} else (MAKERS["count"] if makers == {"count"} else
@@ -362,7 +397,8 @@ def table(statuses: dict) -> list[dict]:
             parts: list[str] = []
             for c in checks_:
                 v = c.get("rho", c.get("kappa"))
-                what = "kappa" if "kappa" in c else "rank agreement"
+                what = "kappa" if "kappa" in c else ("rank agreement between halves" if c.get("halves")
+                                                     else "rank agreement")
                 unit = c.get("unit", "people") if c["n"] != 1 else \
                     {"people": "person", "conversations": "conversation"}.get(c.get("unit", "people"), "")
                 text = (f"{what} {v:.2f} over {c['n']}".replace("-", "−") if v is not None
@@ -397,6 +433,8 @@ def _against(ref: str) -> str:
     source, _, key = ref.partition(":")
     if source == "traits":
         return "Claude's trait ratings"
+    if source == "halves":
+        return "Its own earlier and later halves of each history (stability)"
     if source == "politeness":
         return "Claude's politeness ratings (" + dict(checks.POLITENESS_FIELDS)[key].lower() + ")"
     names = dict(checks.SESSION_FIELDS) | {"disagreement": "Whether the two sides disagreed"}
