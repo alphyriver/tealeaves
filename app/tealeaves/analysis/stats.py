@@ -22,6 +22,7 @@ from collections import defaultdict
 from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
+from .. import config as cfg
 from . import classifier, empath, wording
 from .text import Tokenizer, language
 
@@ -334,7 +335,7 @@ def _values_dictionary(conn, c):
 
 
 def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
-    tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+    tz = cfg.tz(c)
     model = classifier.active_model(conn)
     values = _values_dictionary(conn, c)
     chats = conn.execute(

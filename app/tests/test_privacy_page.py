@@ -99,7 +99,7 @@ def test_the_send_log_shows_eight_then_pages(conn, key):
     assert "51–60 of 60" in full and "Send 50" in full and "Send 49" not in full
 
 
-def test_what_an_outside_model_sees(conn, key):
+def test_what_an_outside_model_sees(conn, key, singapore):
     from test_people_page import _direct, _import
     _import(conn, [_direct("10", "Ana", 4)])
     conn.execute("UPDATE messages SET body = 'see you at the climbing gym on Saturday, it opens at nine'")
@@ -139,7 +139,7 @@ def test_the_old_pages_lead_to_privacy(conn):
     assert ">Privacy<" in nav and "Approvals" not in nav and "Anonymiser preview" not in nav
 
 
-def test_finds_can_be_retired_and_restored_by_check_and_day(conn, key):
+def test_finds_can_be_retired_and_restored_by_check_and_day(conn, key, singapore):
     """#132: a bad batch of saved finds stops being replaced everywhere, without deleting a stand-in."""
     from tealeaves import config as cfg
     from tealeaves.privacy.anonymiser import Anonymiser

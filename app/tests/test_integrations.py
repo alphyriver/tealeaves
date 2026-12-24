@@ -186,7 +186,7 @@ def test_page_says_when_the_mcp_server_is_not_answering(conn, secrets):
     # just after midnight in Singapore the last answer was yesterday, so the page gives the day (#179)
     ("2026-12-21T00:03:00+08:00", "2026-12-20T23:48:00+08:00", "Last answer: 20 Dec, 23:48."),
 ])
-def test_last_answer_gives_the_day_when_it_was_before_midnight(conn, secrets, monkeypatch, now, beat, shown):
+def test_last_answer_gives_the_day_when_it_was_before_midnight(conn, secrets, monkeypatch, now, beat, shown, singapore):
     from datetime import datetime
     from tealeaves import config as cfg
     from tealeaves.api import app as app_mod

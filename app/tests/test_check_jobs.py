@@ -21,7 +21,7 @@ needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs 
 T0 = datetime(2026, 11, 1, 10, tzinfo=timezone.utc)
 NAME, NICK = "Wilhelmina Quaresma-Okonkwo", "Minnow"
 SECRETS = ("Wilhelmina", "Quaresma", "Okonkwo", NICK, "Test Owner", "a conversation with")
-BASE_YAML = "anonymiser:\n  presidio: false\n  llm_sweep: false\n"
+BASE_YAML = "anonymiser:\n  presidio: false\n  llm_sweep: false\n  regions: [sg]\n"  # Singapore data (#204)
 ON = {"check_labels": "mcp", "check_short": "mcp", "check_pairs": "mcp"}  # every kind of work switched on
 
 

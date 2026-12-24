@@ -161,7 +161,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         left = [m.group(0) for m in pattern.finditer(cleaned)]
         out["missed"] += len(left)
         out["missed_capitalised"] += sum(1 for f in left if f[:1].isupper())
-        capped, _ = anon._apply(cleaned, an.caps_spans(cleaned))
+        capped, _ = anon._apply(cleaned, an.caps_spans(cleaned, anon.loc))
         out["missed_with_caps"] += len(pattern.findall(capped))
         if with_model is None:
             continue
@@ -169,7 +169,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         left = [m.group(0) for m in pattern.finditer(cleaned)]
         out["missed_with_model"] += len(left)
         out["missed_with_model_capitalised"] += sum(1 for f in left if f[:1].isupper())
-        capped, _ = with_model._apply(cleaned, an.caps_spans(cleaned))
+        capped, _ = with_model._apply(cleaned, an.caps_spans(cleaned, with_model.loc))
         left = pattern.findall(capped)
         out["missed_with_model_caps"] += len(left)
         out["missed_with_model_caps_lower"] += sum(1 for f in left if not f[:1].isupper())
@@ -226,6 +226,10 @@ def _name_detector(c, kind: str):
         st = names_train.Settings(seed=int(model.get("seed") or st.seed),
                                   test_share=float(model.get("test_share") or st.test_share))
     return detector, (lambda pid: names_train.held_out(pid, st.seed, st.test_share)), model
+
+
+# The regions tests/anonymiser_testset.jsonl is written for (#204), switched on when anonymiser-eval runs it.
+BUILTIN_SET_REGIONS = ("sg",)
 
 
 def cmd_anonymiser_eval(a):
@@ -296,6 +300,10 @@ def cmd_anonymiser_eval(a):
         c = cfg.Config.load(conn)
         if a.no_sweep:
             c.data.setdefault("anonymiser", {})["llm_sweep"] = False
+        if not a.file:  # the built-in set is written with Singapore's patterns in mind (#204): run it with them on
+            regions = c.get("anonymiser.regions") or []
+            regions = [regions] if isinstance(regions, str) else list(regions)
+            c.data.setdefault("anonymiser", {})["regions"] = sorted({*regions, *BUILTIN_SET_REGIONS})
         llm = None if a.no_sweep else LLM(c, conn)
         anon = Anonymiser(conn, c, llm=llm)
         recall, misses = _recall(anon, rows)
@@ -648,7 +656,6 @@ def cmd_pin(a):
         conn.commit()
     print(f"{'unpinned' if a.off else 'pinned'} run {a.run}")
 def cmd_export_run(a):
-    from zoneinfo import ZoneInfo
 
     from . import config as cfg, db, run_export
 
@@ -656,7 +663,7 @@ def cmd_export_run(a):
         c = cfg.Config.load(conn)
         try:
             out = run_export.export_run(conn, a.run, a.to or c.get("exports.runs_dir") or "/data/runs",
-                                        ZoneInfo(c.get("timezone") or "Asia/Singapore"))
+                                        cfg.tz(c))
         except run_export.ExportError as e:
             raise SystemExit(str(e))
     files = ", ".join(f"{name} ({f['rows']} rows)" for name, f in out["files"].items())

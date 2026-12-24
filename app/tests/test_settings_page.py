@@ -160,7 +160,7 @@ def test_the_daily_pull_is_a_time(conn):
 @needs_db
 def test_server_settings_are_listed_with_their_keys(conn):
     page = _text(_client().get("/settings/server").text)
-    assert "Set on the server" in page and "Time zone for every figure Asia/Singapore timezone" in page
+    assert "Set on the server" in page and "Time zone for every figure UTC timezone" in page
     assert "Model timeout" in page and "llm.timeout_seconds" in page
     assert ("How the model answers temperature 0.2, ratings 0; JSON schema off, prompt cache off, thinking as the "
             "model does llm.temperature") in page

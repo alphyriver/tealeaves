@@ -56,7 +56,7 @@ counts() {  # $1: database
 BEFORE=$(counts tealeaves); echo "$BEFORE"
 
 backup() {  # runs the backup service's `once`, as the compose file does
-  docker run --rm --network "$RUN" --user 999:999 --group-add 10001 -e PGHOST=postgres -e TZ=Asia/Singapore \
+  docker run --rm --network "$RUN" --user 999:999 --group-add 10001 -e PGHOST=postgres -e TZ=UTC \
     -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
     -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" \
     -v "$WORK/secrets/backup_age_recipient:/run/secrets/tealeaves/backup_age_recipient:ro" \

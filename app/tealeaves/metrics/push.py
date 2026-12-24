@@ -73,7 +73,7 @@ ROLLUPS_SENT = "metrics_rollups_sent"  # state: the fingerprint of the rollup se
 
 
 def _tz(c) -> ZoneInfo:
-    return ZoneInfo(c.get("timezone") or "Asia/Singapore")
+    return cfg.tz(c)
 
 
 def rollup_series(conn, c) -> list[tuple[str, dict, float, date]]:

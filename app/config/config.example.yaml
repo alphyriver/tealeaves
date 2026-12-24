@@ -3,7 +3,7 @@ me:
   display_name: "Me"            # your name as these pages show it; anything sent out says Self
   telegram_user_id: null        # only needed for single-chat exports; full exports carry it
   names: []                     # your display name(s), for group chats in HTML exports (no user ids there)
-timezone: Asia/Singapore
+timezone: UTC                   # an IANA name such as Europe/Berlin or Asia/Singapore
 
 import:
   inbox_dir: /data/inbox        # drop result.json, an export folder or its .zip here (./data/inbox on the server)
@@ -52,6 +52,10 @@ analysis:
     monthly_token_budget: 2000000
 
 anonymiser:
+  # Countries whose own patterns also run, beside the general ones (emails, URLs, international phone numbers,
+  # street addresses, codes, dates). sg: Singapore's towns, phone numbers, NRIC and FIN, postal codes, block and
+  # unit numbers.
+  regions: []                       # e.g. [sg]
   dates: relative                   # relative ("3 days ago") or exact
   llm_sweep: true
   # The name-detection model (#67): finds names written in lower case, which the word lists miss. Train it once

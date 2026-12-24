@@ -109,8 +109,8 @@ def test_profiles_wait_for_summaries(conn):
     assert re.search(r"Profiles</p>.*?Waits for summaries", _get("/"), re.S)
 
 
-def test_import_times_show_in_the_configured_timezone(conn):
+def test_import_times_show_in_the_configured_timezone(conn, singapore):
     conn.execute("""INSERT INTO imports (platform, source, status, started_at)
                     VALUES ('telegram', 'api', 'done', '2026-12-19 16:22:00+00')""")
     conn.commit()
-    assert "20 Dec, 00:22" in _get("/imports")  # Asia/Singapore, the default
+    assert "20 Dec, 00:22" in _get("/imports")  # in Asia/Singapore, as configured

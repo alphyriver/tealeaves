@@ -91,7 +91,7 @@ def test_migrations_apply_once(conn):
     names = [r[0] for r in conn.execute("SELECT name FROM schema_migrations ORDER BY name")]
     assert names[0] == "001_init.sql" and len(names) == len(set(names))
     # yaml settings are mirrored into the settings table
-    assert conn.execute("SELECT value FROM settings WHERE key = 'timezone'").fetchone()[0] == "Asia/Singapore"
+    assert conn.execute("SELECT value FROM settings WHERE key = 'timezone'").fetchone()[0] == "UTC"
 
 
 def test_migrate_sets_the_grafana_password_from_secrets(conn, tmp_path, monkeypatch):

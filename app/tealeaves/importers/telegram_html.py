@@ -279,7 +279,7 @@ def import_dir(conn, root: Path, c: cfg.Config) -> dict:
     iid = start_import(conn, "telegram", "desktop_html", root.name, fh)
     conn.commit()
     try:
-        tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(c)
         chats, me_id = parse_html_export(root, tz, c.get("me.names") or [])
         if me_id is None:
             log.warning("HTML export: could not tell which sender is you; set me.names in the settings")

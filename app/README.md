@@ -46,6 +46,9 @@ should list the card.
    ```
    Set `metrics.victoriametrics_url` to your existing VictoriaMetrics (for example
    `http://192.168.1.10:8428`), or leave it as is and start the `obs` profile in step 4.
+   Set `timezone` to yours (it is UTC until you do; every date, hour and week is counted in it), and list
+   your country in `anonymiser.regions` if the anonymiser has patterns for it (`sg` for Singapore so far).
+   The nightly backup runs at 02:30 in `TZ`, also UTC unless you set it in `.env` (for example `TZ=Europe/Berlin`).
 4. Build and start:
    ```bash
    TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build   # records the commit on every analysis run;
@@ -192,8 +195,9 @@ not covered by the recorded git commit.
 docker compose exec worker python -m tealeaves anonymiser-eval
 ```
 It runs the built-in test set (20 lines, 26 identifying strings) with the local LLM sweep on and
-prints the share caught; the result also shows on the Pipeline dashboard. A string counts as caught
-only if neither it nor any word of it of three or more characters is left, in any case. Write your own test file
+prints the share caught. The set is written with Singapore's patterns in mind, so it runs with `sg` added to
+`anonymiser.regions`; a file of your own runs with your regions as they are. The result also shows on the
+Pipeline dashboard. A string counts as caught only if neither it nor any word of it of three or more characters is left, in any case. Write your own test file
 in the same format (`tests/anonymiser_testset.jsonl`) with real-looking lines from your chats to
 get an honest number; keep that file on the server. The Preview page shows exactly what a line
 would look like after pseudonymising.

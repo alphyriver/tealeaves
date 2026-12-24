@@ -1,0 +1,63 @@
+"""Locale-specific defaults are opt-in (#204): the anonymiser runs only general patterns unless anonymiser.regions
+names a country, and the time zone is UTC unless timezone is set."""
+
+from zoneinfo import ZoneInfo
+
+import pytest
+from cryptography.fernet import Fernet
+
+import tealeaves.config as cfg
+from tealeaves.api import settings_page
+from tealeaves.privacy import anonymiser as an
+
+
+def _c(**over):
+    return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, over))
+
+
+def _clean(conn, text, **anon):
+    a = an.Anonymiser(conn, _c(anonymiser={"presidio": False, **anon}), keyring=an.Keyring(Fernet.generate_key().decode()),
+                      name_detector=None)
+    return a.clean_text(text, False)[0]
+
+
+def test_the_defaults_name_no_country():
+    assert cfg.DEFAULTS["timezone"] == "UTC" and cfg.DEFAULTS["anonymiser"]["regions"] == []
+    assert an.locale_for(_c()) is an.GENERAL and an.GENERAL.towns == frozenset() and an.GENERAL.town_re is None
+
+
+def test_general_patterns_run_without_a_region(conn):
+    out = _clean(conn, "email ana@example.com, call +44 20 7946 0958, at 221 Baker Street, ref AB12CD34EF")
+    assert out == "email [EMAIL], call [PHONE], at [ADDRESS], ref [CODE]"
+    assert _clean(conn, "meet at toa payoh in Singapore") == "meet at toa payoh in Singapore"  # no town list on
+
+
+def test_a_region_adds_its_towns_and_patterns(conn):
+    out = _clean(conn, "meet at toa payoh, blk 5 #05-67, my nric is S1234567D, call 9123 4567", regions=["sg"])
+    assert out == "meet at Place_001, [ADDRESS], my nric is [ID], call [PHONE]"
+    assert an.refused_find("toa payoh", an.locale(("sg",))) and not an.refused_find("toa payoh")
+
+
+def test_regions_are_read_loosely_and_an_unknown_one_is_refused():
+    assert an.locale_for(_c(anonymiser={"regions": "SG"})).regions == ("sg",)
+    assert an.locale_for(_c(anonymiser={"regions": [" sg ", "sg"]})).regions == ("sg",)
+    with pytest.raises(ValueError, match="no patterns for xx"):
+        an.locale_for(_c(anonymiser={"regions": ["xx"]}))
+
+
+def test_the_order_of_patterns_is_kept_when_a_region_is_on():
+    kinds = [k for k, _p in an.locale(("sg",)).patterns]
+    assert kinds == [k for k, _p, _r in an.PATTERNS]
+    assert [k for k, _p in an.GENERAL.patterns] == ["EMAIL", "URL", "PHONE", "ADDRESS", "CODE", "DATE"]
+
+
+def test_the_time_zone_comes_from_config_or_utc():
+    assert cfg.tz(_c()) == ZoneInfo("UTC") and cfg.tz_name(_c(timezone="Europe/Berlin")) == "Europe/Berlin"
+    assert cfg.tz_name(cfg.Config({"timezone": None})) == "UTC"
+
+
+def test_settings_show_the_country_patterns():
+    rows = {what: now for what, now, _keys in settings_page.server_rows(_c())}
+    assert rows["Country patterns the anonymiser runs"] == "none, only the general ones"
+    rows = {what: now for what, now, _keys in settings_page.server_rows(_c(anonymiser={"regions": ["sg"]}))}
+    assert rows["Country patterns the anonymiser runs"] == "sg"

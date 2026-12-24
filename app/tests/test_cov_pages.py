@@ -55,7 +55,7 @@ def _job(conn, type_, status="failed", scope="{}", attempts=3, error="boom\nseco
 
 # ---------------------------------------------------------------- status
 
-def test_status_ignores_a_garbled_telegram_wait_and_dates_an_old_model_answer(conn):
+def test_status_ignores_a_garbled_telegram_wait_and_dates_an_old_model_answer(conn, singapore):
     from tealeaves import config as cfg
     cfg.set_state(conn, "telegram_flood_wait", {"until": "not a time"})
     last_ok = NOW - timedelta(days=3)
@@ -68,7 +68,7 @@ def test_status_ignores_a_garbled_telegram_wait_and_dates_an_old_model_answer(co
     assert f"Last answer: {local:%-d %b, %H:%M}." in page  # an earlier day carries its date
 
 
-def test_status_says_when_a_one_off_job_holds_the_gpu(conn):
+def test_status_says_when_a_one_off_job_holds_the_gpu(conn, singapore):
     """#78: while name model training holds the GPU queue, Status says what waits and until when at the latest."""
     from tealeaves import jobs
     assert "GPU jobs are paused" not in _flat(_client().get("/").text)
@@ -142,8 +142,8 @@ def test_import_page_says_when_the_next_nightly_pull_starts(conn, logged_in):
     cfg.set_ui_setting(conn, "import.schedule", "15 4 * * *")
     conn.commit()
     page = _flat(_client().get("/import").text)
-    nxt = croniter("15 4 * * *", datetime.now(SG)).get_next(datetime)
-    assert f"the next pull starts {nxt:%-d %b} at 04:15." in page  # in this server's time zone
+    nxt = croniter("15 4 * * *", datetime.now(timezone.utc)).get_next(datetime)
+    assert f"the next pull starts {nxt:%-d %b} at 04:15." in page  # in the default time zone, UTC
 
 
 # ---------------------------------------------------------------- telegram
