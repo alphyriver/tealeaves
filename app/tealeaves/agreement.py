@@ -93,7 +93,7 @@ def label_sources(conn) -> dict:
 
 def whose(sources: dict) -> str:
     """Whose labels an agreement figure was worked out against, for a line about it."""
-    return "Claude's labels"
+    return "the reviewing model's labels"
 
 
 def _count(payload: dict, key: str) -> float | None:
@@ -109,7 +109,7 @@ def session_agreement(labels: dict[int, dict], outputs: dict[int, dict]) -> dict
     shared = sorted(set(labels) & set(outputs))
     out: dict[str, Any] = {"labelled": len(labels), "compared": len(shared), "fields": {}}
     if len(shared) < TOO_FEW:
-        out["note"] = (f"Only {len(shared)} of the conversations Claude labelled have a summary from this model; "
+        out["note"] = (f"Only {len(shared)} of the conversations the reviewing model labelled have a summary from this model; "
                        f"agreement needs {TOO_FEW} or more.")
         return out
     for key, label in SESSION_FIELDS:

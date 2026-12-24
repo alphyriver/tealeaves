@@ -92,7 +92,7 @@ def test_revoke_and_expiry_stop_a_token_at_once(conn, secrets):
     r = c.post(f"/integrations/tokens/{tid}/revoke", follow_redirects=False)
     assert r.status_code == 303 and "revoked" in r.headers["location"]
     assert tokens.lookup(conn, new) is None and tokens.lookup(conn, old) is None
-    assert "laptop" not in _flat(c.get("/integrations").text).split("Claude and ChatGPT")[0].split("Tokens")[1]
+    assert "laptop" not in _flat(c.get("/integrations").text).split("Apps over the internet")[0].split("Tokens")[1]
     # the name is free again once revoked
     _r, again = _new(c, "laptop", expires="30")
     t = tokens.lookup(conn, again)

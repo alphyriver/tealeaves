@@ -276,7 +276,7 @@ def test_the_ask_page_asks_and_lists_questions(conn, chat):
     c = _client()
     page = c.get("/ask").text
     assert "No questions yet." in page and "4 of 4 summarised conversations can be searched so far." in page
-    assert '<option value="%d">Ana</option>' % chat[1] in page and "Nothing is sent to Claude." in page
+    assert '<option value="%d">Ana</option>' % chat[1] in page and "Nothing is sent to an outside model." in page
     r = c.post("/ask", data={"question": "about 1", "person": str(chat[1])}, follow_redirects=False)
     qid = ask.recent(conn)[0]["id"]
     assert r.status_code == 303 and r.headers["location"] == f"/ask/{qid}"

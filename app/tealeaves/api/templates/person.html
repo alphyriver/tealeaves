@@ -101,12 +101,12 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% if not p.excluded and (p.readings or p.tie) %}{% set rd = p.readings %}{% set cl = rd.closeness if rd else none %}
 <section class="wide" id="readings">
 <h2>How the models read them</h2>
-<p class="key">How {{ p.name }} writes to you, as the models read it from the summaries of your conversations, not who they are. The local model reads every person you track{% if rd and rd.claude %}; Claude read the same summaries through the MCP server, with stand-ins in place of every name ({{ rd.claude_model }}, as Claude reported it){% endif %}.</p>
+<p class="key">How {{ p.name }} writes to you, as the models read it from the summaries of your conversations, not who they are. The local model reads every person you track{% if rd and rd.claude %}; the reviewing model read the same summaries through the MCP server, with stand-ins in place of every name ({{ rd.claude_model }}, as it reported itself){% endif %}.</p>
 <div class="ratings">
 <div class="closeness">
 <h3>Closeness</h3>
 {% if cl and (cl.local is not none or cl.claude is not none) %}{% set shown = cl.local if cl.local is not none else cl.claude %}
-<div class="ios-picked">{{ fig.ios(shown|round|int, 'large') }}<p>{% if cl.local is not none %}<b>{{ '%g'|format(cl.local|round(1)) }} of 7</b> by the local model{% if cl.confidence is not none %}, {{ (cl.confidence * 100)|round|int }}% confident{% endif %}.{% if cl.claude is not none %} Claude: {{ '%g'|format(cl.claude|round(1)) }} of 7.{% endif %}{% else %}<b>{{ '%g'|format(cl.claude|round(1)) }} of 7</b> by Claude. The local model hasn't read closeness yet.{% endif %}</p></div>
+<div class="ios-picked">{{ fig.ios(shown|round|int, 'large') }}<p>{% if cl.local is not none %}<b>{{ '%g'|format(cl.local|round(1)) }} of 7</b> by the local model{% if cl.confidence is not none %}, {{ (cl.confidence * 100)|round|int }}% confident{% endif %}.{% if cl.claude is not none %} The reviewing model: {{ '%g'|format(cl.claude|round(1)) }} of 7.{% endif %}{% else %}<b>{{ '%g'|format(cl.claude|round(1)) }} of 7</b> by the reviewing model. The local model hasn't read closeness yet.{% endif %}</p></div>
 <p class="key">The circles run from apart (1) to almost one (7), as on the Inclusion of Other in the Self scale (Aron, Aron and Smollan 1992); the green circle is you and the brown one {{ p.name }}. The models judge it from personal talk, sharing, reliance and plans in the summaries, not from how many messages there are.</p>
 {{ checked(p.checked.closeness) }}
 {% else %}<p class="key">The local model hasn't read how close you and {{ p.name }} are yet. It does the next time it describes them.</p>{% endif %}
@@ -129,12 +129,12 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% if rd and rd.five %}
 <div class="cmpgrid">
 {% for t in rd.five %}<div>
-<div class="head"><span>{{ t.name }}</span><small>{% if t.local is not none %}local model {{ '%g'|format(t.local|round(1)) }}{% endif %}{% if t.claude is not none %}{{ ', ' if t.local is not none }}Claude {{ '%g'|format(t.claude|round(1)) }}{% endif %} of 5</small></div>
+<div class="head"><span>{{ t.name }}</span><small>{% if t.local is not none %}local model {{ '%g'|format(t.local|round(1)) }}{% endif %}{% if t.claude is not none %}{{ ', ' if t.local is not none }}reviewing model {{ '%g'|format(t.claude|round(1)) }}{% endif %} of 5</small></div>
 <div class="scale readings-line" aria-hidden="true">{% if t.local is not none %}<i class="local" style="left:{{ ((t.local - 1) / 4 * 100)|round(1) }}%"></i>{% endif %}{% if t.claude is not none %}<i class="claude" style="left:{{ ((t.claude - 1) / 4 * 100)|round(1) }}%"></i>{% endif %}</div>
 {% if t.quote %}<q>{{ t.quote }}</q>{% endif %}
 </div>
 {% endfor %}</div>
-<p class="key">Each line is a 1 to 5 scale. The ring is the local model{% if rd.claude %} and the diamond is Claude{% endif %}. Personality read from text agrees only modestly with what people say of themselves: GPT-4, given 200 posts each, averaged 0.29 with self-reports (Peters and Matz 2024).</p>
+<p class="key">Each line is a 1 to 5 scale. The ring is the local model{% if rd.claude %} and the diamond is the reviewing model{% endif %}. Personality read from text agrees only modestly with what people say of themselves: GPT-4, given 200 posts each, averaged 0.29 with self-reports (Peters and Matz 2024).</p>
 {{ checked(p.checked.five) }}
 {% else %}<p class="key">The local model hasn't described {{ p.name }} yet.</p>{% endif %}
 </div>

@@ -104,7 +104,7 @@ def test_regression_reports_agreement_for_both_sides(conn):
         _finding(conn, cand, "summary", {"summary": "s", "counts": {"follow_up_questions_me": 7 - pos}}, session=sid)
     labels = rg.label_agreement(conn, [base], [cand])
     assert labels["available"] is True and labels["labelled"] == 6 and labels["change"] == -2.0
-    assert labels["note"] == ("Rank agreement with Claude's labels for 6 conversations (1 is the same order as the "
+    assert labels["note"] == ("Rank agreement with the reviewing model's labels for 6 conversations (1 is the same order as the "
                               "labels): "
                               "baseline 1.00 over 6 conversations, candidate -1.00 over 6 conversations, "
                               "a change of -2.00.")
@@ -114,7 +114,7 @@ def test_regression_reports_agreement_for_both_sides(conn):
     nobody = rg.label_agreement(conn, [_run(conn, "topics")], [_run(conn, "topics")])
     assert nobody["available"] is False and nobody["note"].startswith("Neither side summarised")
     rep = rg.check(conn, str(base), str(cand))
-    assert "Rank agreement with Claude's labels for 6" in rg.format_text(rep)
+    assert "Rank agreement with the reviewing model's labels for 6" in rg.format_text(rep)
     rid = rg.save(conn, rep)
     conn.commit()
     from cryptography.fernet import Fernet
@@ -177,8 +177,8 @@ def test_bakeoff_scores_both_models_against_claudes_labels(conn, monkeypatch, ca
     monkeypatch.setattr(llm_jobs, "transcript", tagged)
     main(["model-bakeoff", "-n", "2"])
     out = capsys.readouterr().out
-    assert "local-reader-alt agrees better with Claude's labels for 6 conversations." in out
-    assert "rank agreement with Claude's labels 1.00" in out and "rank agreement with Claude's labels -1.00" in out
+    assert "local-reader-alt agrees better with the reviewing model's labels for 6 conversations." in out
+    assert "rank agreement with the reviewing model's labels 1.00" in out and "rank agreement with the reviewing model's labels -1.00" in out
     (batch,) = [b for b in checks.batches(conn) if b["purpose"] == "model"]
     assert batch["sides"]["labelled"] == 6 and batch["sides"]["b"]["agreement"]["score"] == 1.0
     assert batch["sides"]["a"]["calls"] == batch["sides"]["b"]["calls"] >= 6
@@ -224,7 +224,7 @@ def test_bakeoff_with_a_tie_skips_empty_conversations_and_counts_shortened_ones(
     monkeypatch.setattr(tb, "keep_ends", lambda items, render, budget: (items[1:], render(items[1:])))
     main(["model-bakeoff", "-n", "8"])
     out = capsys.readouterr().out
-    assert "Neither model agrees better with Claude's labels for 6 conversations; the blind comparison decides." in out
+    assert "Neither model agrees better with the reviewing model's labels for 6 conversations; the blind comparison decides." in out
     assert "conversations were too long for the window and lost messages from the middle." in out
     (batch,) = [b for b in checks.batches(conn) if b["purpose"] == "model"]
     assert batch["sides"]["a"]["failed"] == 1 and batch["rule"]["note"].endswith("so this comparison decides.")

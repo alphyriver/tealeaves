@@ -158,15 +158,15 @@ SECTIONS = [
             less=True, keys="analysis.rollup_history_runs"),
     ]),
     Section("privacy", "Privacy and sharing", "What may leave this server.", [
-        Row("claude", "Sending to Claude",
-            "Whether any job may use the Claude API at all. With No, every job runs on your own model and "
-            "nothing is sent. With Yes, only the jobs you set to Claude below are sent, always with stand-ins "
+        Row("claude", "Sending to an outside model",
+            "Whether any job may use the outside model at all. With No, every job runs on your own model and "
+            "nothing is sent. With Yes, only the jobs you set to the outside model below are sent, always with stand-ins "
             "in place of names.",
             "Default: no, everything stays on this server",
-            [Field("analysis.claude.enabled", "radio", "Sending to Claude",
+            [Field("analysis.claude.enabled", "radio", "Sending to an outside model",
                    choices=((False, "No, everything stays on this server"), (True, "Yes, for the jobs I choose")))]),
         Row("asking", "Asking before a send",
-            "Every request to Claude waits for your OK. You can be asked about each one, or approve a kind of "
+            "Every request to the outside model waits for your OK. You can be asked about each one, or approve a kind of "
             "request, such as summaries, so it goes without asking for 30 days and then asks again.",
             "Default: let me approve a kind for 30 days",
             [Field("analysis.claude.require_preview", "choice", "Asking before a send",
@@ -181,22 +181,23 @@ SECTIONS = [
             note="Switching writes every summary again. Before anything changes, the next step says how long "
                  "that takes."),
         Row("routes", "Where each job runs",
-            "Your own model or Claude, job by job. Claude is used only while Sending to Claude is Yes.",
+            "Your own model or the outside model, job by job. The outside model is used only while Sending to an "
+            "outside model is Yes.",
             "Default: your own model for every job",
-            [Field(f"analysis.routes.{j}", "choice", words, choices=(("local", "Own model"), ("claude", "Claude")))
+            [Field(f"analysis.routes.{j}", "choice", words, choices=(("local", "Own model"), ("claude", "Outside model")))
              for j, words in ROUTE_ROWS],
             less=True, keys="analysis.routes"),
-        Row("work", "Ratings and picks by Claude",
-            "Claude, connected to the tealeaves MCP server with a token given Ratings and picks, labels the checks "
-            "titled Claude's labels on the Checks page. It reads each conversation with stand-ins in place of every "
+        Row("work", "Ratings and picks by the reviewing model",
+            "The reviewing model, an AI client connected to the tealeaves MCP server with a token given Ratings and "
+            "picks, labels the checks titled “The reviewing model's labels” on the Checks page. It reads each conversation with stand-ins in place of every "
             "name, and the first one of each kind waits for your approval on the Privacy page. Nothing goes until "
-            "you switch a kind on here and ask Claude to do the work.",
+            "you switch a kind on here and ask the reviewing model to do the work.",
             "Default: off for every kind",
             [Field(f"analysis.routes.{j}", "choice", words, choices=WORK_CHOICES) for j, words in WORK_ROWS]),
-        Row("budget", "Monthly Claude budget",
+        Row("budget", "Monthly outside model budget",
             "Requests that would go over it wait until the next month.",
             "Default: 2,000,000 tokens",
-            [Field("analysis.claude.monthly_token_budget", "int", "Monthly Claude budget", "tokens",
+            [Field("analysis.claude.monthly_token_budget", "int", "Monthly outside model budget", "tokens",
                    low=0, high=10 ** 10)],
             less=True, keys="analysis.claude.monthly_token_budget"),
         Row("checks", "Checks before sending",
@@ -204,10 +205,10 @@ SECTIONS = [
             "names no list holds; the extra check has your own model read each payload after the replacements "
             "and list anything still identifying, which is slower but catches more. Dates can go out as "
             "\"3 days ago\" instead of the date.",
-            "Default: name finder on; extra check on for Claude jobs, off for connected apps; dates as "
+            "Default: name finder on; extra check on for outside model jobs, off for connected apps; dates as "
             "\"3 days ago\"",
             [Field("anonymiser.presidio", "bool", "Name finder (Presidio)"),
-             Field("anonymiser.llm_sweep", "bool", "Extra check for Claude jobs"),
+             Field("anonymiser.llm_sweep", "bool", "Extra check for outside model jobs"),
              Field("anonymiser.llm_sweep_mcp", "bool", "Extra check for connected apps"),
              Field("anonymiser.dates", "choice", "Dates",
                    choices=(("relative", "As \"3 days ago\""), ("exact", "As the date")))],
@@ -353,9 +354,10 @@ def summary(section: Section, c: cfg.Config, approved: int) -> str:
         reads = "; your own model reads " + ("stand-ins" if c.get("analysis.own_model_reads") == "stand_ins"
                                              else "real names")
         if not cfg.claude_enabled(c):
-            return "Nothing sent to Claude" + reads
+            return "Nothing sent to an outside model" + reads
         jobs = [w for j, w in ROUTE_ROWS if cfg.route(c, j) == "claude"]
-        return ("Claude for " + ", ".join(w.lower() for w in jobs) if jobs else "Claude on, but no job set to it") + \
+        return ("Outside model for " + ", ".join(w.lower() for w in jobs) if jobs
+                else "Outside model on, but no job set to it") + \
             f"; {approved} kind{'s' if approved != 1 else ''} approved" + reads
     if section.id == "server":
         return f"{c.get('timezone')} time; {c.get('analysis.models.local')} through {c.get('llm.base_url')}"
@@ -377,7 +379,7 @@ def _outside(c: cfg.Config) -> str:
     if not gate.reader_outside(c):
         return ""
     return ("; the gateway sends it to an address outside your network, so it reads stand-ins only, the extra "
-            "check doesn't run and Claude's label tasks wait")
+            "check doesn't run and the reviewing model's label tasks wait")
 
 
 def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
@@ -388,7 +390,7 @@ def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
         ("Time zone for every figure", c.get("timezone") or "Asia/Singapore", ("timezone",)),
         ("Summary model", f"{c.get('analysis.models.local')}, through the model gateway" + _outside(c),
          ("analysis.models.local",)),
-        ("Claude and embedding models", f"{c.get('analysis.models.claude')}, {c.get('analysis.models.embed')}",
+        ("Outside and embedding models", f"{c.get('analysis.models.claude')}, {c.get('analysis.models.embed')}",
          ("analysis.models.claude", "analysis.models.embed")),
         ("Embeddings", "on" if c.get("analysis.embeddings", True) else "off", ("analysis.embeddings",)),
         ("Mood scoring model", f"{clf.get('sentiment_model') or clf.get('backend')}, device {clf.get('device')}",

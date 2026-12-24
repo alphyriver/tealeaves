@@ -39,10 +39,10 @@ def test_model_label_names_the_weights_behind_an_alias():
         "local-reader (qwen2.5-14b-instruct), reading stand-ins"
     assert runs.model_label("local", "other", ROUTES) == "other"  # no route recorded for it
     assert runs.model_label("local", "local-reader", None) == "local-reader"
-    assert runs.model_label("claude", "reader", {}) == "Claude: reader"
+    assert runs.model_label("claude", "reader", {}) == "Outside model: reader"
     assert runs.model_label("claude", "claude-reader", {"litellm": [{"alias": "claude-reader",
                                                                       "model": "anthropic/claude-x"}]}) == \
-        "claude-reader (claude-x)"
+        "Outside model: claude-reader (claude-x)"
     # an alias that points at a model of the same name isn't repeated
     assert runs.model_label("local", "m", {"litellm": [{"alias": "m", "model": "ollama/m"}, "junk"]}) == "m"
 
@@ -55,7 +55,7 @@ def test_made_with_for_counts_and_for_model_runs():
     models = {**ROUTES, "model_server": {"kind": "none"}, "summary": ["local:local-reader", "claude:claude-reader"],
               "topic": ["local:local-reader"], "odd": "not a list"}
     assert runs.made_with("session_summary", models, {"prompt.summary": ["s.v2", "s.v1"], "x": ["y"]}) == \
-        "local-reader (qwen2.5-14b-instruct), claude-reader, prompts s.v1, s.v2"
+        "local-reader (qwen2.5-14b-instruct), Outside model: claude-reader, prompts s.v1, s.v2"
     assert runs.made_with("topics", {}, {"prompt.topic": ["t.v1"]}) == "prompt t.v1"
     assert runs.made_with("topics", None, None) == ""
 

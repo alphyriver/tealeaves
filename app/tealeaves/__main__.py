@@ -268,7 +268,7 @@ def cmd_anonymiser_eval(a):
               f"messages, treated as unknown names")
         print(f"  Presidio and the sweep: {r['mentions'] - r['missed']} caught ({rec:.1%}), {r['missed']} missed "
               f"({r['missed_capitalised']} of them capitalised)")
-        print(f"  with the capitalised-word pass (Claude's label tasks): {r['mentions'] - r['missed_with_caps']} "
+        print(f"  with the capitalised-word pass (the reviewing model's label tasks): {r['mentions'] - r['missed_with_caps']} "
               f"caught ({rec_caps:.1%}), {r['missed_with_caps']} missed")
         if detector is None:
             sys.exit(0 if rec_caps >= a.min else 1)
@@ -280,7 +280,7 @@ def cmd_anonymiser_eval(a):
         print(f"  with the name model, Presidio and the sweep: {r['mentions'] - r['missed_with_model']} caught "
               f"({rec_model:.1%}), {r['missed_with_model']} missed ({r['missed_with_model_capitalised']} of them "
               f"capitalised)")
-        print(f"  with the name model and the capitalised-word pass (Claude's label tasks): "
+        print(f"  with the name model and the capitalised-word pass (the reviewing model's label tasks): "
               f"{r['mentions'] - r['missed_with_model_caps']} caught ({rec_all:.1%}); written in lower case "
               f"{share(lower - r['missed_with_model_caps_lower'], lower)}")
         print(f"  people a trained model never saw: "
@@ -455,14 +455,14 @@ def cmd_model_bakeoff(a):
         judged = check_jobs.start(conn, c).get("check_pairs") != "off"  # Claude judges the new pairs, where on
         conn.commit()
     print(f"Model comparison ready on the Checks page (/checks/{bid}): {len(pairs)} pairs"
-          f"{', which Claude judges next' if judged else ', which Claude judges once its work is switched on'}. "
+          f"{', which the reviewing model judges next' if judged else ', which the reviewing model judges once its work is switched on'}. "
           f"{a.model_a}: {sides['a']['notes']}; {a.model_b}: {sides['b']['notes']}.")
     for b in waiting:
-        print(f"Claude is still labelling conversations ({b['done']} of {b['total']} done), so scoring used only "
+        print(f"The reviewing model is still labelling conversations ({b['done']} of {b['total']} done), so scoring used only "
               "those; run this again once they are done.")
     if not labels:
-        print("No labelled conversations yet: switch on Claude's labelling under Settings, Privacy, let Claude label "
-              "them, then run this again to score both models against them.")
+        print("No labelled conversations yet: switch on labelling by the reviewing model under Settings, Privacy, "
+              "let it label them, then run this again to score both models against them.")
     elif winner:
         print(f"{sides[winner]['label']} agrees better with {who} for {len(labels)} conversations.")
     else:

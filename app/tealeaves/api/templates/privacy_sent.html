@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% from "_pager.html" import pager %}{% block title %}Everything sent out{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/privacy#sent">Privacy</a></p>{% endblock %}
 {% block body %}
-<p class="lede">Every send that left this server, newest first: requests to the Claude API and calls from apps connected
+<p class="lede">Every send that left this server, newest first: requests to the outside model and calls from apps connected
 over MCP. Only a description, the size and a fingerprint of each are kept, never the text.</p>
 {% if sent %}
 <table class="register privacy-table">

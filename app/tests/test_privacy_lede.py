@@ -33,7 +33,7 @@ def test_with_sending_off_nothing_goes_to_claude(conn, key):
     conn.commit()
     lede = _lede(conn)
     assert "your own model, which sees real names." in lede
-    assert "Nothing is sent to the Claude API, because Sending to Claude is set to No." in lede
+    assert "Nothing is sent to the outside model, because Sending to an outside model is set to No." in lede
     assert "until you approve it" not in lede
 
 
@@ -43,7 +43,7 @@ def test_with_sending_on_requests_wait_for_approval(conn, key):
     cfg.set_ui_setting(conn, "analysis.claude.enabled", True)
     cfg.set_ui_setting(conn, "analysis.claude.require_preview", "always")
     conn.commit()
-    assert "Nothing goes to the Claude API until you approve it." in _lede(conn)
+    assert "Nothing goes to the outside model until you approve it." in _lede(conn)
 
 
 @needs_db
@@ -55,7 +55,7 @@ def test_send_without_asking_and_stand_ins_are_said_plainly(conn, key):
     conn.commit()
     lede = _lede(conn)
     assert "which sees stand-ins in place of real names." in lede
-    assert "Requests to the Claude API go without asking" in lede and "until you approve it" not in lede
+    assert "Requests to the outside model go without asking" in lede and "until you approve it" not in lede
 
 
 def test_the_mcp_link_says_it_reloads():

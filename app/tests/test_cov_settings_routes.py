@@ -119,11 +119,11 @@ def test_each_section_sums_itself_up_in_one_line():
         "Pulls at 03:00; summaries whenever there's work"
     assert s("analysis", {"analysis": {"tracked_only_llm": False}}) == "Summaries for everyone; life events in summaries not available yet"
     assert s("privacy", {"analysis": {"claude": {"enabled": False}, "own_model_reads": "stand_ins"}}) == \
-        "Nothing sent to Claude; your own model reads stand-ins"
+        "Nothing sent to an outside model; your own model reads stand-ins"
     assert s("privacy", {"analysis": {"claude": {"enabled": True}, "routes": {"topics": "claude", "open_loops": "claude"}}},
-             1) == "Claude for open loops, topics; 1 kind approved; your own model reads real names"
+             1) == "Outside model for open loops, topics; 1 kind approved; your own model reads real names"
     assert s("privacy", {"analysis": {"claude": {"enabled": True}}}, 2) == \
-        "Claude on, but no job set to it; 2 kinds approved; your own model reads real names"
+        "Outside model on, but no job set to it; 2 kinds approved; your own model reads real names"
     assert s("server", {"timezone": "Europe/Oslo", "analysis": {"models": {"local": "qwen"}},
                         "llm": {"base_url": "http://gw:4000"}}) == "Europe/Oslo time; qwen through http://gw:4000"
     assert summary(Section("later", "Later", "", [Row("r", "R", "", "")]), _cfg(), 0) == ""

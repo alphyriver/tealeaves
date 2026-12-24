@@ -51,9 +51,9 @@ TEXT_TOOLS = {
     "search": "Search the conversation summaries",
 }
 WORK_TOOLS = {
-    "work_list": "Work waiting for Claude",
+    "work_list": "Work waiting for the reviewing model",
     "work_next": "Work to do (conversation text with stand-ins)",
-    "work_submit": "Save Claude's ratings and picks",
+    "work_submit": "Save the reviewing model's ratings and picks",
 }
 TOOLS = {**READ_TOOLS, **TEXT_TOOLS, **WORK_TOOLS}
 # Ready-made scopes offered when making a token. "custom" lets you tick tools one by one.

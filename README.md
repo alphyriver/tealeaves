@@ -24,14 +24,14 @@ The demo shows what is already in its database: the worker, the local model and 
 1. **Imports your history.** Export your Telegram history from Telegram Desktop (JSON or HTML, or the export's zip) and upload it on the Import page or drop it in the inbox folder. Importing the same export again adds nothing; a newer one adds only new and edited messages. An optional nightly pull through Telegram's own API is off until you log in. Channels, bots and groups over 50 members are skipped.
 2. **Counts.** Messages are split into conversations, scored for mood, and counted per person and over your whole history: activity and rhythm, balance and responsiveness, tone. Each count says how far research supports it ([metrics reference](docs/metrics-reference.md)).
 3. **Reads with a local model.** For the 10 to 20 people you choose to track, and for yourself, a model on your own hardware writes conversation summaries, topics, open loops (things someone said they would do) and ratings of communication style, each with the quotes behind it and a confidence. The model runs in the bundled Ollama or in any OpenAI-compatible server you already have (llama.cpp, vLLM).
-4. **Shows it.** The web app has a page for each person, your chats, life events, Claude's checks of the local model, privacy and settings. Six Grafana dashboards chart the numbers over time.
-5. **Answers Claude, pseudonymised.** An optional MCP server lets Claude (or another MCP client) ask about people, metrics and open loops. Every answer has names and identifiers replaced, and every call is logged.
+4. **Shows it.** The web app has a page for each person, your chats, life events, the reviewing model's checks of the local model, privacy and settings. Six Grafana dashboards chart the numbers over time.
+5. **Answers AI clients, pseudonymised.** An optional MCP server lets an AI client ask about people, metrics and open loops. Every answer has names and identifiers replaced, and every call is logged.
 6. **Keeps a record.** Every count and every model job is saved as an analysis run with the code version, models, prompt versions and settings that made it. You can pin a run as a baseline and check a later run against it.
 
 ## Privacy
 
 - **Your messages stay on your server.** Only the code there and the local model you run read them as written, real names included. There is no telemetry.
-- **Claude only ever sees pseudonymised text.** Names, Singapore phone and ID numbers, addresses, places and organisations are replaced with tokens before anything leaves. Sending analysis work to Claude is off for every job until you turn it on; by default the first payload of each kind waits for your approval, and every payload that leaves is listed on the Privacy page.
+- **Outside models only ever see pseudonymised text.** Names, phone and ID numbers, addresses, places and organisations are replaced with tokens before anything leaves. Sending analysis work to an outside model is off for every job until you turn it on; by default the first payload of each kind waits for your approval, and every payload that leaves is listed on the Privacy page.
 - **Grafana can't read message text.** Its database role sees numbers and findings only.
 - **You can forget someone completely**, and their messages are kept out of later imports.
 - **No guesses about sensitive matters.** The model's prompts tell it never to guess at anyone's health, sexuality, religion or politics, and nothing it writes is diagnostic.
@@ -62,17 +62,17 @@ docker compose exec ollama ollama pull bge-m3
 
 Then drop your Telegram export into `app/data/inbox/`, open <http://127.0.0.1:8080> and choose who to track.
 
-The full guide, with your own model server, your own Grafana, the sign-in proxy in front of the web app, connecting Claude through MCP and the Telegram pull, is [`app/README.md`](app/README.md). To run a released image instead of building, see [running a release](docs/releasing.md#running-a-release-on-the-server).
+The full guide, with your own model server, your own Grafana, the sign-in proxy in front of the web app, connecting an AI client through MCP and the Telegram pull, is [`app/README.md`](app/README.md). To run a released image instead of building, see [running a release](docs/releasing.md#running-a-release-on-the-server).
 
 ## Status
 
-Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGELOG.md). Summary and rating quality depend on the model you run. Every reading of a person comes from a model: your own local model, with Claude as a second rater through the MCP server. The app doesn't ask you for ratings. The Checks page shows how far each metric is checked, and two models agreeing shows they are consistent, not that they are right. The [metrics reference](docs/metrics-reference.md#where-reading-people-from-chats-is-weak-evidence) says where reading people from chats is weak evidence. What is built, missing and untested is in the [stock-take](docs/stock-take.md).
+Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGELOG.md). Summary and rating quality depend on the model you run. Every reading of a person comes from a model: your own local model, with a reviewing model as a second rater through the MCP server. The app doesn't ask you for ratings. The Checks page shows how far each metric is checked, and two models agreeing shows they are consistent, not that they are right. The [metrics reference](docs/metrics-reference.md#where-reading-people-from-chats-is-weak-evidence) says where reading people from chats is weak evidence. What is built, missing and untested is in the [stock-take](docs/stock-take.md).
 
 ## Docs
 
 | Doc | What it covers |
 |---|---|
-| [Setup guide](app/README.md) | Installing on a server, importing, the local model, Claude and MCP, development and tests |
+| [Setup guide](app/README.md) | Installing on a server, importing, the local model, outside models and MCP, development and tests |
 | [Architecture](docs/architecture.md) | How the containers and data fit together |
 | [Metrics reference](docs/metrics-reference.md) | Every metric and rating, the research behind it, and how far to trust it |
 | [Privacy and anonymisation](docs/privacy.md) | What can leave the server and how |
@@ -92,8 +92,8 @@ The roadmap lives in the [milestones](https://github.com/alphyriver/tealeaves/mi
 |---|---|---|
 | 0.7.0 (released) | Faster and just as accurate, with more metrics: run provenance and a regression check, a token budget, one model switch | [#5](https://github.com/alphyriver/tealeaves/issues/5) |
 | 0.8.0 (released) | The privacy gate and local analysis: a trained name-detection model, topic grouping, questions answered locally, backups, the Postgres upgrade | [#10](https://github.com/alphyriver/tealeaves/issues/10) |
-| 0.9.0 (released) | Claude's labels and picks through the MCP work queue, the anonymiser fixes they needed, locked packages, fewer metrics pushes | [#14](https://github.com/alphyriver/tealeaves/issues/14) |
-| 0.10.0 | The second round of metrics: emotions and word categories, a trained formality model, a check status for every metric with Claude as a second rater, and the models' readings in place of your ratings. Then sign-in and hardening, MCP for outside clients, faster model jobs | [#125](https://github.com/alphyriver/tealeaves/issues/125) |
+| 0.9.0 (released) | The reviewing model's labels and picks through the MCP work queue, the anonymiser fixes they needed, locked packages, fewer metrics pushes | [#14](https://github.com/alphyriver/tealeaves/issues/14) |
+| 0.10.0 | The second round of metrics: emotions and word categories, a trained formality model, a check status for every metric with a reviewing model as a second rater, and the models' readings in place of your ratings. Then sign-in and hardening, MCP for outside clients, faster model jobs | [#125](https://github.com/alphyriver/tealeaves/issues/125) |
 | 0.11.0 | Security: the security review and its fixes, dependency, image and secret scans in CI | [#166](https://github.com/alphyriver/tealeaves/issues/166) |
 | 0.12.0 | Quality, efficiency and polish, then the feature freeze: a code review pass, fewer SSD writes and faster pages, stable config and migrations, a logo, profile pictures, accessibility | [#167](https://github.com/alphyriver/tealeaves/issues/167) |
 | 1.0.0 | The first release, Telegram only: release candidates soaked on the server, install, upgrade and restore docs, a versioning policy, an end-to-end release check | [#31](https://github.com/alphyriver/tealeaves/issues/31) |

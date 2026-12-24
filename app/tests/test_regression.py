@@ -203,7 +203,7 @@ def test_rollups_not_compared_and_notes(conn):
         "compared": False, "note": "No finished count of messages (rollups run) on the baseline side."}
     assert rep["notes"] == ["The baseline isn't pinned, so a later run may already have replaced some of its output.",
                             f"Some runs didn't finish: {cand}.", "The two sides ran with different settings."]
-    assert rep["labels"]["available"] is False and rep["labels"]["note"] == "Claude hasn't labelled any conversations yet."
+    assert rep["labels"]["available"] is False and rep["labels"]["note"] == "The reviewing model hasn't labelled any conversations yet."
     base_count, cand_count = _run(conn, "rollups"), _run(conn, "rollups")
     assert rg.check(conn, str(base_count), str(cand_count))["rollups"]["note"].startswith(f"Run {base_count} has no")
     assert rg.check(conn, str(base_count), str(cand))["rollups"]["note"].endswith("on the candidate side.")

@@ -49,7 +49,7 @@ def _run(conn):
 def _status(conn, metric, status, checks, run):
     from psycopg.types.json import Jsonb
     conn.execute("INSERT INTO metric_status (metric, status, figure, run_id) VALUES (%s, %s, %s, %s)",
-                 (metric, status, Jsonb({"rater": "Claude via MCP", "checks": checks}) if checks else None, run))
+                 (metric, status, Jsonb({"rater": "the reviewing model, via MCP", "checks": checks}) if checks else None, run))
 
 
 @needs_db

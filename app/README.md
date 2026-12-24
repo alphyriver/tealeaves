@@ -1,7 +1,7 @@
 # tealeaves: Telegram proof of concept
 
 A self-hosted service that imports your Telegram history, works out per-person and whole-history
-statistics, runs summaries and labels on a local model, and shows it all in Grafana. Claude can
+statistics, runs summaries and labels on a local model, and shows it all in Grafana. An AI client can
 query it through MCP, and only ever sees pseudonymised text. Design: the "tealeaves app" design
 doc (snapshots in `../docs/`).
 
@@ -13,11 +13,11 @@ doc (snapshots in `../docs/`).
 | importer | Watches `data/inbox` for Telegram exports (JSON, HTML or a zip of either); optional nightly pull (off) | none |
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metrics push (GPU) | none |
 | api | Settings, tracking, exclusions, approvals, outbound log, anonymiser preview | 127.0.0.1:8080 |
-| mcp | MCP server for Claude: list_people, person_profile, self_profile, get_metrics, open_loops, import_status; summaries, topics, life_events and search (free text, behind the privacy gate); and the work tools work_list, work_next and work_submit for ratings and picks | 127.0.0.1:8081 |
+| mcp | MCP server for AI clients: list_people, person_profile, self_profile, get_metrics, open_loops, import_status; summaries, topics, life_events and search (free text, behind the privacy gate); and the work tools work_list, work_next and work_submit for ratings and picks | 127.0.0.1:8081 |
 | backup | An encrypted copy of the database every night into `backups/`, kept 7 nightly and 4 weekly ([backups](../docs/backups.md)) | none |
 | names | The name-detection model the anonymiser asks. Only with `--profile names`, once trained (below) | none |
 | ollama | Local models on a local GPU. Only with `--profile ollama`; skip if you run your own model server | internal |
-| litellm | One endpoint for local models and, only if you opt in, Claude | internal |
+| litellm | One endpoint for local models and, only if you opt in, an outside model | internal |
 | victoriametrics, grafana | Only with `--profile obs`; skip if you use your own | 8428, 3000 |
 
 ## Setup on the home server
@@ -247,9 +247,9 @@ are printed.
    docker compose restart worker api mcp
    ```
    The service runs on the CPU and reads the models volume read-only. While it is on and the service doesn't
-   answer, MCP answers and Claude's label tasks are refused rather than sent without it.
-5. Measure again with everything on (`anonymiser-eval --archive`, with the extra check and the service). Claude's
-   label tasks go out only once that measurement catches `anonymiser.gate.min_recall` of the names (95% by
+   answer, MCP answers and the reviewing model's label tasks are refused rather than sent without it.
+5. Measure again with everything on (`anonymiser-eval --archive`, with the extra check and the service). The reviewing
+   model's label tasks go out only once that measurement catches `anonymiser.gate.min_recall` of the names (95% by
    default; set it from the baseline in step 1), the name model and the extra check answer, and your own model is
    on this network. For a trained model only the people it held out of training count. Measure again after you
    retrain, switch models or change the threshold: a measurement of another model doesn't count. The Privacy page
@@ -318,7 +318,7 @@ can't read them.
 
 ## Report notebooks
 
-`tealeaves/notebooks/` holds the first reports (#9): `agreement` (the local model against Claude for each
+`tealeaves/notebooks/` holds the first reports (#9): `agreement` (the local model against the reviewing model for each
 metric a model makes, from the check status) and `stability` (each metric against its own earlier and later
 halves, and trait ratings and topics across repeat passes, from the regression checks). They are
 percent-format scripts, so they open as notebooks in Jupyter or VS Code, and they also run as modules:
@@ -327,26 +327,27 @@ percent-format scripts, so they open as notebooks in Jupyter or VS Code, and the
     docker compose exec api python -m tealeaves.notebooks.stability
 
 Each one connects only as `grafana_ro`, the dashboards' role, which can't read message text, pseudonyms or
-Claude's answers, and refuses any other connection. It prints a Markdown report that names the run it is
+the reviewing model's answers, and refuses any other connection. It prints a Markdown report that names the run it is
 about. From another machine, set `TEALEAVES_RO_URL` to the role's address. Write the question and what you
 expect in the analysis log before you run one, and paste the finding there afterwards.
 
-## Sending work to Claude (off by default)
+## Sending work to an outside model (off by default)
 
-Every job runs locally until you change its route on the Settings page. To use Claude for a job:
-put an Anthropic API key in `secrets/anthropic_api_key`, `docker compose restart litellm`, then set
-the route. With the default "per job type" preview, the first payload of each job type waits on the
+Every job runs locally until you change its route on the Settings page. To use an outside model for a job:
+point the `claude-reader` alias in `litellm/config.yaml` at any model LiteLLM supports, put that provider's API
+key in the secret the alias reads (`secrets/anthropic_api_key` in the shipped file), `docker compose restart
+litellm`, then set the route. With the default "per job type" preview, the first payload of each job type waits on the
 Approvals page; approving the type lets the rest of that type through until you revoke it. Every
 payload that leaves is listed on the Outbound page. Results come back with the pseudonyms swapped
 back to names on the server.
 
-## Connect Claude through MCP
+## Connect an AI client through MCP
 
 The MCP endpoint is `http://<server>:8081/mcp` (streamable HTTP). Make a token for each app on the
 Integrations page: it shows the value once, keeps only a hash, and lets you limit the token to some tools,
 rotate it (the old value works for 10 more minutes) or revoke it. Send it as `Authorization: Bearer <token>`.
 The token in `secrets/mcp_token`, if present, still works as "the server token", with the read tools it had
-before newer ones came (newer tools go only to tokens made on the page with them ticked); once MetaMCP
+before newer ones came (newer tools go only to tokens made on the page with them ticked); once every app
 uses a token made on the page, remove that file and restart the MCP server.
 
 To reach the server from elsewhere, set `MCP_BIND` and `MCP_ALLOWED_HOSTS` (for example
@@ -355,7 +356,8 @@ config.yaml so the Integrations page shows that address. Set `mcp.internal_url` 
 `http://mcp:8081`) too, and the Integrations page asks the server's `/healthz` each time it opens, instead of going by
 the note the server writes every 5 minutes. Everything it returns uses pseudonyms, for every
 token. Each call is recorded on the Integrations page with its token, and what it returned is listed on the
-Privacy page. For Claude Code: `claude mcp add --transport http tealeaves http://<server>:8081/mcp --header "Authorization: Bearer <token>"`.
+Privacy page. Clients that add servers from a terminal take the same three things: the name `tealeaves`, the address
+and the `Authorization` header.
 
 ## Optional: pull straight from Telegram
 
@@ -391,7 +393,7 @@ Tested in a sandbox without a GPU, on a synthetic export (`python -m tealeaves s
 - Sessions, lexicon sentiment, all stats and rollups, metrics push to VictoriaMetrics.
 - Local LLM jobs through LiteLLM (summaries, open loops, topics, labels, Self profile,
   embeddings) against a stand-in for Ollama that returns fixed JSON.
-- The Claude path against a stand-in model: jobs held for approval with nothing sent,
+- The outside model path against a stand-in model: jobs held for approval with nothing sent,
   approve-type releasing the rest, and no real names, phones, NRICs or addresses in what arrived.
 - Anonymiser test set: 100% caught after adding nicknames (88% before), with and without Presidio.
 - MCP: token required, five tools, pseudonymised answers, calls logged.

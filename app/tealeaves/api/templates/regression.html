@@ -12,7 +12,7 @@
 {% for n in rep.notes %}<p class="note">{{ n }}</p>{% endfor %}
 
 <section data-key="labels">
-<h2>Agreement with Claude's labels</h2>
+<h2>Agreement with the reviewing model's labels</h2>
 <p class="prose">{{ rep.labels.note }}</p>
 {% if rep.labels.available %}{% set lb, lc = rep.labels.baseline, rep.labels.candidate %}
 <table class="regression"><tr><th>Label</th><th style="text-align:right">Baseline</th><th style="text-align:right">Candidate</th></tr>

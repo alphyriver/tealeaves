@@ -1750,7 +1750,7 @@ def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
                else f"{local:%-d %b}" if local.year == now.year else f"{local:%-d %b %Y}")
         size = size if size is not None else (n_tokens or 0) * 4
         out.append({"when": f"{day}, {local:%H:%M}",
-                    "to": "Claude API" if dest == "claude" else (f"An app connected over MCP, with the token {token_name}"
+                    "to": "The outside model" if dest == "claude" else (f"An app connected over MCP, with the token {token_name}"
                                                                   if token_name else "An app connected over MCP"),
                     "what": (what or outbound.purpose_label(purpose))
                             + {"preview": ", approved by you", "job_type_approval": ", approved for 30 days"}.get(approved_by or "", ""),

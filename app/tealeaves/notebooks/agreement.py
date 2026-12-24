@@ -38,11 +38,11 @@ def report(conn) -> str:
     rows = latest(conn)
     names = {m.key: m.name for m in check_status.REGISTRY}
     if not rows:
-        return "# The local model against Claude\n\nNo metric a model makes has a check status yet.\n"
+        return "# The local model against the reviewing model\n\nNo metric a model makes has a check status yet.\n"
     run = max((r["run_id"] for r in rows if r["run_id"]), default=None)
     when = max(r["at"] for r in rows)
     counts = {s: sum(r["status"] == s for r in rows) for s in COMPARED}
-    lines = ["# The local model against Claude", "",
+    lines = ["# The local model against the reviewing model", "",
              f"Check status as of run {run}, {when:%-d %b %Y}: {counts['agree']} agree, "
              f"{counts['disagree']} disagree, {counts['unchecked']} not checked yet.", "",
              "| Metric | Status | Compared | Figure | Number |", "| --- | --- | --- | --- | --- |"]

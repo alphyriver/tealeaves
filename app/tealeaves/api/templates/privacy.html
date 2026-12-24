@@ -2,14 +2,14 @@
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 <p class="lede">Everything is read on this server by your own model, which sees {{ 'stand-ins in place of real names' if own_reads == 'stand_ins' else 'real names' }}.
-{% if not claude_on %}Nothing is sent to the Claude API, because Sending to Claude is set to No.
-{%- elif mode == 'never' %}Requests to the Claude API go without asking, because config.yaml sets them to send without a preview.
-{%- else %}Nothing goes to the Claude API until you approve it.{% endif %}
+{% if not claude_on %}Nothing is sent to the outside model, because Sending to an outside model is set to No.
+{%- elif mode == 'never' %}Requests to the outside model go without asking, because config.yaml sets them to send without a preview.
+{%- else %}Nothing goes to the outside model until you approve it.{% endif %}
 Questions you ask about your chats are answered here by your own model and never sent out.
 Anything that leaves, calls from connected apps included, goes out with names, numbers and places replaced. This page
 shows what's waiting, what has left, and what it looks like.</p>
 
-{% if budget %}{% call notice("This month's Claude budget is used up.", (budget.kinds|join(', ')) ~ (' wait' if budget.total > 1 else ' waits') ~ " until the budget resets on " ~ budget.resets ~ ". Nothing is sent before then unless you raise it.", '', 'budget') %}<a class="button-link" href="/settings/privacy#analysis.claude.monthly_token_budget">Raise the budget</a>{% endcall %}{% endif %}
+{% if budget %}{% call notice("This month's outside model budget is used up.", (budget.kinds|join(', ')) ~ (' wait' if budget.total > 1 else ' waits') ~ " until the budget resets on " ~ budget.resets ~ ". Nothing is sent before then unless you raise it.", '', 'budget') %}<a class="button-link" href="/settings/privacy#analysis.claude.monthly_token_budget">Raise the budget</a>{% endcall %}{% endif %}
 
 <h2 id="waiting">Waiting for your OK</h2>
 {% if waiting %}
@@ -17,7 +17,7 @@ shows what's waiting, what has left, and what it looks like.</p>
 <ol class="register asks">
 {% for w in waiting %}<li>
 <span class="who">{{ w.title }}</span>
-<span class="about">Asked {{ w.asked.strftime('%-d %b %H:%M') }}. Would send {{ w.what }}, about {{ "{:,}".format(w.words) }} words, to the Claude API. Names, numbers and places replaced: {{ w.replacements }}.</span>
+<span class="about">Asked {{ w.asked.strftime('%-d %b %H:%M') }}. Would send {{ w.what }}, about {{ "{:,}".format(w.words) }} words, to the outside model. Names, numbers and places replaced: {{ w.replacements }}.</span>
 <details class="peek"><summary>Preview what would be sent</summary><pre>{{ (w.body|pretty)|highlight }}</pre></details>
 <form class="controls" method="post" action="/privacy/waiting/{{ w.id }}">
 <button class="primary" name="action" value="approve">Approve</button>
@@ -27,7 +27,7 @@ shows what's waiting, what has left, and what it looks like.</p>
 </li>{% endfor %}
 </ol>
 {% else %}
-<p class="key">Nothing is waiting.{% if mode == 'never' %} Previews are switched off in Settings, so requests to the Claude API go without asking.{% else %} When a job routed to the Claude API has something to send, it waits here with a preview until you approve it.{% endif %}</p>
+<p class="key">Nothing is waiting.{% if mode == 'never' %} Previews are switched off in Settings, so requests to the outside model go without asking.{% else %} When a job routed to the outside model has something to send, it waits here with a preview until you approve it.{% endif %}</p>
 {% endif %}
 
 <h2 id="approved">Approved for 30 days</h2>
@@ -52,11 +52,11 @@ fingerprint of each send are kept, never the text.</p>
 </table>
 {% if sent_total > sent|length %}<p><a href="/privacy/sent">See all {{ "{:,}".format(sent_total) }} sends</a></p>{% endif %}
 {% else %}
-{{ notice("Nothing has left this server.", "When something is sent to the Claude API or to an app you connected, each send is listed here.", 'calm') }}
+{{ notice("Nothing has left this server.", "When something is sent to the outside model or to an app you connected, each send is listed here.", 'calm') }}
 {% endif %}
 
 <h2 id="checks">Checks before free text goes out</h2>
-<p class="key">Conversations and summaries are where a missed name would leak, so Claude's label tasks go out only while every check below passes.{% if gate_open %} They all pass.{% else %} Until then, those tasks wait and nothing of them is sent.{% endif %}</p>
+<p class="key">Conversations and summaries are where a missed name would leak, so the reviewing model's label tasks go out only while every check below passes.{% if gate_open %} They all pass.{% else %} Until then, those tasks wait and nothing of them is sent.{% endif %}</p>
 <table class="register privacy-table">
 <tr><th>Check</th><th>State</th></tr>
 {% for g in gate_rows %}<tr><td class="name">{{ g.what }}</td><td><span class="{{ 'ok' if g.ok else 'bad' }}">{{ 'Passes' if g.ok else 'Not yet' }}.</span> {{ g.detail }}</td></tr>{% endfor %}
@@ -109,7 +109,7 @@ fingerprint of each send are kept, never the text.</p>
 {% if own_total or own_deleted %}
 <h2 id="own">Ratings and labels you gave earlier</h2>
 {% if own_deleted %}<p class="ok" role="status">Deleted {{ own_deleted }} rating{{ 's' if own_deleted != '1' }} and label{{ 's' if own_deleted != '1' }}.</p>{% endif %}
-{% if own_total %}<p class="key">tealeaves no longer asks for your own ratings or labels: the pages show what the models read from your chats, and Claude does the checking. The ones you gave before stay on this server, unshown and unused, until you delete them: {{ own.mood }} mood check-in{{ 's' if own.mood != 1 }}, {{ own.closeness }} closeness rating{{ 's' if own.closeness != 1 }}, {{ own.traits }} trait rating{{ 's' if own.traits != 1 }} of people and {{ own.labels }} label{{ 's' if own.labels != 1 }} in checks.</p>
+{% if own_total %}<p class="key">tealeaves no longer asks for your own ratings or labels: the pages show what the models read from your chats, and the reviewing model does the checking. The ones you gave before stay on this server, unshown and unused, until you delete them: {{ own.mood }} mood check-in{{ 's' if own.mood != 1 }}, {{ own.closeness }} closeness rating{{ 's' if own.closeness != 1 }}, {{ own.traits }} trait rating{{ 's' if own.traits != 1 }} of people and {{ own.labels }} label{{ 's' if own.labels != 1 }} in checks.</p>
 <form method="post" action="/privacy/own-ratings/delete" class="inline-form" data-confirm="Delete every rating and label you gave? This can&#39;t be undone."><button class="danger">Delete them</button></form>{% endif %}
 {% endif %}
 

@@ -121,7 +121,7 @@ def test_a_batch_takes_english_conversations_where_both_sides_wrote(conn):
     bid = checks.create_politeness_batch(conn, seed=1)
     batch = checks.get_batch(conn, bid)
     assert batch["claude"] and batch["kind"] == "politeness" and batch["unit"] == "conversations"
-    assert batch["title"] == "Claude's labels: politeness in 3 conversations"
+    assert batch["title"] == "The reviewing model's labels: politeness in 3 conversations"
     rows = conn.execute("SELECT session_id, person_ids, subject FROM check_items WHERE batch_id = %s",
                         (bid,)).fetchall()
     assert {r[0] for r in rows} == set(arch["sessions"]) and all(r[1] == [arch["pid"]] for r in rows)
@@ -195,7 +195,7 @@ def test_agreement_per_side_needs_five_conversations_and_sets_the_word_lists_sta
     line = cs.line(cs.latest(conn), cs.PERSON_SECTIONS["wording"])
     assert line["status"] == "agree"
     assert line["text"].startswith("Models agree on politeness in English messages. The word list against "
-                                   "Claude via MCP (claude-test, as the client reported it), over 6 conversations.")
+                                   "the reviewing model, via MCP (claude-test, as the client reported it), over 6 conversations.")
     assert line["text"].endswith("Values words and what the words are about are descriptive.")
 
 
@@ -207,14 +207,14 @@ def test_the_checks_page_shows_each_sides_agreement(conn, keys):
     sessions = _levels_archive(conn)
     level = {sid: k for k, sid in enumerate(sessions)}
     client = TestClient(app)
-    assert "Claude's labels: politeness in 40 conversations" in client.get("/checks").text  # not started yet
+    assert "The reviewing model's labels: politeness in 40 conversations" in client.get("/checks").text  # not started yet
     bid = checks.create_politeness_batch(conn, n=6, seed=1)
     _rate(conn, bid, lambda sid: (1 + level[sid] * 4 // 5, 3))
     conn.commit()
     page = client.get(f"/checks/{bid}").text
-    assert "Claude&#39;s ratings against the politeness word list" in page or \
-        "Claude's ratings against the politeness word list" in page
+    assert "The reviewing model&#39;s ratings against the politeness word list" in page or \
+        "The reviewing model's ratings against the politeness word list" in page
     assert "<td>Your messages</td>" in page and "<td>Agree</td>" in page
     assert "<td>Their messages</td>" in page and "No figure: the scores do not vary" in page  # all a 3
-    assert "Rated by Claude through the MCP server (claude-test" in page
+    assert "Rated by the reviewing model through the MCP server (claude-test" in page
     assert "Danescu-Niculescu-Mizil" in page and "6 of 6 conversations rated" in page

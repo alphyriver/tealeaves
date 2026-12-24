@@ -210,7 +210,7 @@ def test_anonymiser_eval_on_the_archive_counts_misses_of_names_treated_as_unknow
     assert out.splitlines() == [
         "3 mentions of 2 contacts' first names and nicknames in 2 messages, treated as unknown names",
         "  Presidio and the sweep: 0 caught (0.0%), 3 missed (2 of them capitalised)",
-        "  with the capitalised-word pass (Claude's label tasks): 2 caught (66.7%), 1 missed"]
+        "  with the capitalised-word pass (the reviewing model's label tasks): 2 caught (66.7%), 1 missed"]
     assert "sperant" not in out.lower() and "espie" not in out.lower()
     state = cfg.get_state(conn, "anonymiser_archive_recall")
     assert (state["mentions"], state["missed"], state["missed_with_caps"], state["sweep"]) == (3, 3, 1, False)
@@ -302,7 +302,7 @@ def test_anonymiser_eval_on_the_archive_measures_a_name_model(conn, secrets, mon
     assert out.splitlines()[3:] == [
         "  the name model alone (gliner, test/gliner): 2 caught (66.7%); written in lower case 1 of 1 (100.0%)",
         "  with the name model, Presidio and the sweep: 2 caught (66.7%), 1 missed (1 of them capitalised)",
-        "  with the name model and the capitalised-word pass (Claude's label tasks): 3 caught (100.0%); written in "
+        "  with the name model and the capitalised-word pass (the reviewing model's label tasks): 3 caught (100.0%); written in "
         "lower case 1 of 1 (100.0%)",
         f"  people a trained model never saw: {'3 of 3 (100.0%)' if held else 'none'} mentions caught by everything "
         f"together",
@@ -530,12 +530,12 @@ def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkey
     monkeypatch.setattr(tealeaves.llm, "LLM", TwoModels)
     _run("model-bakeoff", "--model-a", "model-a", "--model-b", "model-b", "-n", "5")
     out = capsys.readouterr().out
-    assert "Model comparison ready on the Checks page (/checks/" in out and ": 2 pairs, which Claude judges next." in out
+    assert "Model comparison ready on the Checks page (/checks/" in out and ": 2 pairs, which the reviewing model judges next." in out
     assert "model-b: " in out and "1 of 3 failed or not valid, no agreement figure" in out
     assert "No labelled conversations yet" in out
     (batch,) = [b for b in checks.batches(conn) if b["purpose"] == "model"]  # Claude's label batches start too (#176)
     assert (batch["purpose"], batch["kind"], batch["total"], batch["title"]) == \
-        ("model", "pairs", 2, "Model comparison: 2 conversations (Claude's labels)")
+        ("model", "pairs", 2, "Model comparison: 2 conversations (the reviewing model's labels)")
     assert batch["sides"]["a"]["label"] == "model-a" and batch["sides"]["b"]["failed"] == 1
     rows = conn.execute("SELECT session_id, text_a, text_b, subject FROM check_items WHERE batch_id = %s ORDER BY position",
                         (batch["id"],)).fetchall()

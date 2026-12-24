@@ -201,9 +201,10 @@ RUN_KINDS = {
     "rollups": "Counting messages", "session_summary": "Summarising conversations", "topics": "Finding topics",
     "open_loops": "Finding open loops", "person_labels": "Describing how someone writes",
     "self_profile": "Your own profile", "embed_sessions": "Indexing conversations for search",
-    "check_labels": "Claude labelling conversations", "check_short": "Claude labelling short conversations",
-    "check_pairs": "Claude judging summary pairs", "check_traits": "Claude rating traits",
-    "check_politeness": "Claude rating politeness",
+    "check_labels": "Reviewing model labelling conversations",
+    "check_short": "Reviewing model labelling short conversations",
+    "check_pairs": "Reviewing model judging summary pairs", "check_traits": "Reviewing model rating traits",
+    "check_politeness": "Reviewing model rating politeness",
     "ask": "Answering a question",
 }
 RUN_PAGES = {"self_profile": "/you"}
@@ -260,8 +261,8 @@ def model_label(route: str, model: str, run_models: dict | None) -> str:
     behind = next((r.get("model") for r in ((run_models or {}).get("litellm") or [])
                    if isinstance(r, dict) and r.get("alias") == alias), None)
     label = f"{alias} ({short_model(behind)})" if behind and short_model(behind) != alias else alias
-    if route == "claude" and "claude" not in label.lower():
-        label = f"Claude: {label}"
+    if route == "claude":
+        label = f"Outside model: {label}"
     return label + (", reading stand-ins" if stand_ins else "")
 
 

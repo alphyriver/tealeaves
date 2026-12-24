@@ -10,9 +10,9 @@ shows what you expected before you opened the data.</p>
 <h2 id="new">A new question</h2>
 <form class="eventform logform" method="post" action="/log">
 <label class="field span-all">Question<textarea name="question" rows="2" maxlength="{{ limits.question }}" required
- placeholder="Does the new model agree with Claude on warmth more often than the old one did?"></textarea></label>
+ placeholder="Does the new model agree with the reviewing model on warmth more often than the old one did?"></textarea></label>
 <label class="field span-all">What you expect, before looking<textarea name="expectation" rows="3" maxlength="{{ limits.expectation }}" required
- placeholder="A small gain, a rank agreement about 0.1 higher, since its summaries were closer to Claude's labels."></textarea></label>
+ placeholder="A small gain, a rank agreement about 0.1 higher, since its summaries were closer to the reviewing model's labels."></textarea></label>
 <label class="field span-all runpick">Run it is about<select name="run">
 <option value="">None yet</option>
 {% for c in choices %}<option value="{{ c.id }}"{{ ' selected' if chosen == c.id }}>{{ c.label }}</option>{% endfor %}

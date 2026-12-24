@@ -17,8 +17,8 @@ A short map of how tealeaves fits together. The full design, with every table, m
                           ├────────► VictoriaMetrics ──► Grafana dashboards
                           │
          api (web UI) ◄───┤   settings, tracking, approvals, outbound log, preview
-         mcp server  ◄────┘   pseudonymised answers for Claude
-                               (Claude as an analysis route only if you opt in)
+         mcp server  ◄────┘   pseudonymised answers for AI clients
+                               (an outside model as a route only if you opt in)
 ```
 
 ## Containers
@@ -29,10 +29,10 @@ A short map of how tealeaves fits together. The full design, with every table, m
 | importer | Watches `data/inbox` for exports; optional nightly Telegram pull |
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metric push. Needs the GPU |
 | ollama | Local models and `bge-m3` embeddings. Optional (`--profile ollama`): any OpenAI-compatible model server, such as llama-server, can take its place |
-| litellm | One endpoint for local models and, only if you opt in, Claude |
+| litellm | One endpoint for local models and, only if you opt in, an outside model |
 | api | FastAPI and HTMX web UI, including the Ask page, where your own model answers questions about your chats from the conversation summaries (`ask.py`, the `ask` job) |
 | names | The name-detection model the anonymiser asks (offsets back, never text). Optional (`--profile names`); its one-off training job is `names-job` (`--profile train`) |
-| mcp | MCP server for Claude: five read tools, and three check tools that read conversations with stand-ins and save Claude's labels. Each token, made on the Integrations page, may call only the tools in its scope |
+| mcp | MCP server for AI clients: five read tools, and three check tools that read conversations with stand-ins and save the reviewing model's labels. Each token, made on the Integrations page, may call only the tools in its scope |
 | backup | An encrypted copy of the database every night (`pg_dump` through age to your public key), kept 7 nightly and 4 weekly; Status shows the last one. `docs/backups.md` |
 | victoriametrics, grafana | Optional (`--profile obs`) if you don't already run them |
 
@@ -60,4 +60,4 @@ Ports bind to `127.0.0.1` by default. Setup is in `app/README.md`.
 
 ## Run records and ground truth
 
-Built: an `analysis_runs` table that every rollup and finding points to, and `metric_rollups_history` for earlier rollups (`runs.py`, migration 003). Checks built since: Claude's labels, blind pair judgements and trait ratings (`check_items`, migrations 014, 017 and 024), given through the MCP server's work tools with stand-ins in place of every name, each answer marked with the model Claude reported (`check_jobs.py`). The owner's own mood check-ins (`mood_entries`, migration 009), closeness and TIPI ratings (`ratings`, migration 016) and hand labels are no longer asked for (#39): what was saved stays unshown until the owner deletes it on the Privacy page. Still planned: read-only notebook access.
+Built: an `analysis_runs` table that every rollup and finding points to, and `metric_rollups_history` for earlier rollups (`runs.py`, migration 003). Checks built since: the reviewing model's labels, blind pair judgements and trait ratings (`check_items`, migrations 014, 017 and 024), given through the MCP server's work tools with stand-ins in place of every name, each answer marked with the model the MCP client reported (`check_jobs.py`). The owner's own mood check-ins (`mood_entries`, migration 009), closeness and TIPI ratings (`ratings`, migration 016) and hand labels are no longer asked for (#39): what was saved stays unshown until the owner deletes it on the Privacy page. Still planned: read-only notebook access.
