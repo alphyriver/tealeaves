@@ -219,9 +219,12 @@ def home(request: Request):
         q = conn.execute(
             """SELECT queue, status, count(*) FROM jobs WHERE status <> 'done' OR finished_at > now() - interval '1 day'
                GROUP BY 1, 2 ORDER BY 1, 2""").fetchall()
+        # A failed job whose same work (its dedupe key) has finished since needs no look: it was redone.
         failed = conn.execute(
-            "SELECT id, type, scope, attempts, last_error FROM jobs WHERE status = 'failed' ORDER BY id DESC LIMIT 20"
-        ).fetchall()
+            """SELECT id, type, scope, attempts, last_error FROM jobs f WHERE status = 'failed'
+               AND NOT EXISTS (SELECT 1 FROM jobs d WHERE d.dedupe_key = f.dedupe_key AND d.id > f.id
+                                 AND d.status = 'done')
+               ORDER BY id DESC LIMIT 20""").fetchall()
         counts = conn.execute(
             f"""SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM chats WHERE skipped_reason IS NULL AND NOT excluded AND deleted_at IS NULL),
                       (SELECT count(*) FROM chats WHERE skipped_reason IS NOT NULL),

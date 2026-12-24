@@ -167,6 +167,17 @@ class Ctx:
         return res, route, self.model_for(route)
 
 
+def current_model(c: cfg.Config, job_type: str) -> str:
+    """The model a new finding of this job records now (Ctx.model_for, without a model client): findings that
+    record another one are from before a model change and are being, or will be, written again."""
+    from ..privacy import gate
+
+    if cfg.route(c, job_type) == "claude":
+        return c.get("analysis.models.claude") or "claude-reader"
+    stand_ins = c.get("analysis.own_model_reads") == "stand_ins" or gate.reader_outside(c)
+    return (c.get("analysis.models.local") or "local-reader") + (STAND_INS_MARK if stand_ins else "")
+
+
 def _map_strings(v, fn):
     if isinstance(v, str):
         return fn(v)

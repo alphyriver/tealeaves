@@ -14,7 +14,7 @@ Telegram, or by uploading an export of one chat.</p>
 {{ "{:,}".format(counts[0]) }} messages in the {{counts[1]}} chat{{ 's' if counts[1] != 1 }} you analyse{% if counts[2] %}, with {{counts[2]}} more skipped{% endif %}.
 {% if st.importing %}A {{ 'Telegram pull' if st.importing.what == 'Telegram pull' else 'new import' }} is running: {% if st.importing.chats_total %}{{ st.importing.chats_done }} of {{ st.importing.chats_total }} chat{{ 's' if st.importing.chats_total != 1 }} done, {% endif %}{{ "{:,}".format(st.importing.new) }} new message{{ 's' if st.importing.new != 1 }} so far.
 {% endif -%}
-{% if st.steps[3].busy and st.summaries_left > 0 %}The worker is writing conversation summaries: {{ "{:,}".format(st.summaries_done) }} of {{ "{:,}".format(st.summaries_want) }} done{% if st.eta %}, {{ st.eta }} to go at this pace{% endif %}. Profiles are rebuilt once that finishes.
+{% if st.steps[3].busy and st.summaries_left > 0 %}The worker is writing conversation summaries: {{ "{:,}".format(st.summaries_done) }} of {{ "{:,}".format(st.summaries_want) }} done{% if st.eta %}, {{ st.eta }} to go at this pace{% endif %}.{% if st.summaries_older %} The model changed, so every summary is being written again; until then each conversation shows the earlier model's summary.{% endif %} Profiles are rebuilt once that finishes.
 {%- elif st.steps[2].busy %}The worker is scoring the mood of new messages.
 {%- elif st.steps[0].busy %}The worker is splitting new messages into conversations.
 {%- elif st.steps[4].busy %}The worker is updating profiles.

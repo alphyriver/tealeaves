@@ -99,7 +99,7 @@ def _seed(conn):
     def finding(kind, payload, session_id=None):
         conn.execute(
             """INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version, payload)
-               VALUES (%s, %s, %s, %s, %s, 'local', 'm', 'v1', %s::jsonb)""",
+               VALUES (%s, %s, %s, %s, %s, 'local', 'local-reader', 'v1', %s::jsonb)""",
             (kind, f"{kind}|{session_id}", pid, chat_id, session_id, __import__("json").dumps(payload)))
 
     for sid in sids[:3]:
@@ -139,6 +139,14 @@ def test_people_strips_and_status_steps(conn):
     steps = {s["name"]: s for s in figures.pipeline(conn)["steps"]}
     assert steps["Imported"]["note"] == "840 messages"
     assert steps["Summarised"]["note"].startswith("3 of ")
+    # After a model change: a summary by an earlier model still shows, but no longer counts as done
+    conn.execute("""UPDATE findings SET model = 'earlier-reader' WHERE id = (
+                      SELECT min(id) FROM findings WHERE kind = 'summary')""")
+    st = figures.pipeline(conn)
+    assert (st["summaries_done"], st["summaries_older"]) == (2, 1)
+    assert st["steps"][3]["note"].startswith("2 of ")
+    assert "; 1 by an earlier model shows until each is written again" in st["steps"][3]["note"]
+    conn.execute("UPDATE findings SET model = 'local-reader' WHERE model = 'earlier-reader'")
     cover = figures.coverage(conn, TODAY)
     assert cover["rows"][0]["name"] == "Ana" and len(cover["rows"][0]["squares"]) == 48
     states = {q["state"] for q in cover["rows"][0]["squares"]}

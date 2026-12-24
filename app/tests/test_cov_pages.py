@@ -110,6 +110,19 @@ def test_a_failed_job_names_who_it_was_about_and_try_again_requeues_it(conn):
     assert conn.execute("SELECT status FROM jobs WHERE id = %s", (by_chat,)).fetchone()[0] == "failed"
 
 
+def test_a_failed_job_drops_off_once_the_same_work_has_finished(conn):
+    redone = _job(conn, "topics", scope='{"person_id": 1}', key="topics-p1", error="old failure")
+    _job(conn, "topics", status="done", scope='{"person_id": 1}', key="topics-p1")  # the same work, finished since
+    _job(conn, "self_profile", key="self-1", error="still failing")
+    _job(conn, "self_profile", status="done", key="self-1")
+    _job(conn, "self_profile", key="self-1", error="failed again after that")  # a later failure still shows
+    conn.commit()
+    page = _flat(_client().get("/").text)
+    assert "old failure" not in page and "still failing" not in page
+    assert "failed again after that" in page
+    assert conn.execute("SELECT status FROM jobs WHERE id = %s", (redone,)).fetchone()[0] == "failed"  # kept, only hidden
+
+
 def test_startup_waits_for_the_database_then_migrates(monkeypatch):
     from fastapi.testclient import TestClient
     from tealeaves import db
