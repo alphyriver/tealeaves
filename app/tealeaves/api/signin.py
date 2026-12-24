@@ -9,6 +9,7 @@ page and Sign out.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime
 from urllib.parse import quote, urlparse, urlsplit
 from zoneinfo import ZoneInfo
@@ -115,6 +116,14 @@ async def _send(send, status: int, body: bytes, headers: list) -> None:
                 "headers": headers + [(b"content-length", str(len(body)).encode()),
                                       (b"cache-control", b"no-store")]})
     await send({"type": "http.response.body", "body": body})
+
+
+def origin(url: str) -> str:
+    """https://auth.example.net/application/o/x/ -> https://auth.example.net, for a CSP source; "" if not a plain host."""
+    p = urlparse(url)
+    if p.scheme not in ("https", "http") or not re.fullmatch(r"[A-Za-z0-9.\-]+(:\d{1,5})?", p.netloc):
+        return ""  # not a plain host: nothing extra, so the header can't be bent by what was typed
+    return f"{p.scheme}://{p.netloc}"
 
 
 def safe_next(value: str | None) -> str:

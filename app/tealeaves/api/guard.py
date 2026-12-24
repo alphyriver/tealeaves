@@ -120,3 +120,50 @@ class SameOriginPosts:
                     "headers": [(b"content-type", b"text/plain; charset=utf-8"),
                                 (b"content-length", str(len(body)).encode())]})
         await send({"type": "http.response.body", "body": body})
+
+
+# ---------------------------------------------------------------- response headers (#6)
+
+def csp(form_targets: tuple[str, ...] = ()) -> str:
+    """The Content-Security-Policy for every page: scripts only from /static, no frames, forms post only here.
+
+    style-src keeps 'unsafe-inline' for the style="" attributes on charts and htmx's indicator style. form_targets
+    adds origins a form may lead to: Settings, Sign-in posts Test sign-in and is sent on to the provider."""
+    action = " ".join(("'self'", *form_targets))
+    return ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; "
+            "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "
+            f"form-action {action}")
+
+
+HEADERS = [
+    (b"content-security-policy", csp().encode()),
+    (b"x-content-type-options", b"nosniff"),
+    (b"x-frame-options", b"DENY"),
+    # same-origin, not no-referrer: under no-referrer browsers send Origin: null on form posts, which
+    # SameOriginPosts would refuse
+    (b"referrer-policy", b"same-origin"),
+    (b"cross-origin-opener-policy", b"same-origin"),
+    (b"permissions-policy", b"camera=(), microphone=(), geolocation=()"),
+]
+
+
+class SecurityHeaders:
+    """Adds HEADERS to every response that doesn't set its own (a page can widen form-action with csp())."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            await self.app(scope, receive, send)
+            return
+
+        async def with_headers(message):
+            if message["type"] == "http.response.start":
+                headers = list(message.get("headers", []))
+                have = {k.lower() for k, _ in headers}
+                headers += [(k, v) for k, v in HEADERS if k not in have]
+                message = {**message, "headers": headers}
+            await send(message)
+
+        await self.app(scope, receive, with_headers)

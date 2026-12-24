@@ -152,6 +152,17 @@ def _tries(conn, key: str) -> tuple[int, datetime | None]:
     return row[0], row[1]
 
 
+def use_try(conn, key: str, limit: int) -> datetime | None:
+    """Count one try at key (such as the Telegram login steps), in the same table as failed sign-ins. If limit
+    tries were already used in WINDOW, count nothing and return when the next one opens."""
+    n, first = _tries(conn, key)
+    if n >= limit and first is not None:
+        return first + WINDOW
+    conn.execute("DELETE FROM auth_failures WHERE at < now() - interval '1 day'")
+    conn.execute("INSERT INTO auth_failures (key) VALUES (%s)", (key,))
+    return None
+
+
 def locked_until(conn, username: str, address: str) -> datetime | None:
     """When password sign-in opens again for this username or address, if either has used up its tries."""
     until = None

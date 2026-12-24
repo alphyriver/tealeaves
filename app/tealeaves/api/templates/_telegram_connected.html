@@ -86,5 +86,5 @@ Pull {{ 'them' if waiting|length != 1 else 'it' }} from now on?</p>
 <p>This login can read your whole account. It is stored encrypted with session.key and also shows in Telegram under
 Settings › Devices, where you can end it from your phone. Disconnecting signs tealeaves out of Telegram; messages
 already pulled stay until you delete those chats.</p>
-<form class="inline" action="/telegram/logout" method="post" onsubmit="return confirm('Disconnect from Telegram? Nightly pulls stop until you log in again.')">
+<form class="inline" action="/telegram/logout" method="post" data-confirm="Disconnect from Telegram? Nightly pulls stop until you log in again.">
 <button class="danger">Disconnect</button></form>

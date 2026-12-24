@@ -110,7 +110,7 @@ fingerprint of each send are kept, never the text.</p>
 <h2 id="own">Ratings and labels you gave earlier</h2>
 {% if own_deleted %}<p class="ok" role="status">Deleted {{ own_deleted }} rating{{ 's' if own_deleted != '1' }} and label{{ 's' if own_deleted != '1' }}.</p>{% endif %}
 {% if own_total %}<p class="key">tealeaves no longer asks for your own ratings or labels: the pages show what the models read from your chats, and Claude does the checking. The ones you gave before stay on this server, unshown and unused, until you delete them: {{ own.mood }} mood check-in{{ 's' if own.mood != 1 }}, {{ own.closeness }} closeness rating{{ 's' if own.closeness != 1 }}, {{ own.traits }} trait rating{{ 's' if own.traits != 1 }} of people and {{ own.labels }} label{{ 's' if own.labels != 1 }} in checks.</p>
-<form method="post" action="/privacy/own-ratings/delete" class="inline-form" onsubmit="return confirm('Delete every rating and label you gave? This can\'t be undone.')"><button class="danger">Delete them</button></form>{% endif %}
+<form method="post" action="/privacy/own-ratings/delete" class="inline-form" data-confirm="Delete every rating and label you gave? This can&#39;t be undone."><button class="danger">Delete them</button></form>{% endif %}
 {% endif %}
 
 <h2 id="kept">Kept out entirely</h2>

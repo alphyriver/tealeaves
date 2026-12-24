@@ -34,7 +34,7 @@ Questions go ahead of the model's background work, so an answer comes once the j
 </li>{% endfor %}
 </ul>
 {% if total > rows|length %}<p class="key"><a href="/ask/all">See all {{ "{:,}".format(total) }} questions</a>, 50 to a page.</p>{% endif %}
-<form method="post" action="/ask/delete-all" class="inline-form" onsubmit="return confirm('Delete every question and its answer? This can\'t be undone.')">
+<form method="post" action="/ask/delete-all" class="inline-form" data-confirm="Delete every question and its answer? This can&#39;t be undone.">
 <button class="danger">Delete every question</button></form>
 <p class="key">Questions and answers stay on this server, with the conversations each answer read. Forgetting a person or deleting a chat deletes the answers that read their conversations.</p>
 {% else %}
