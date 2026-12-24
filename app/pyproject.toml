@@ -28,7 +28,7 @@ nlp = ["presidio-analyzer>=2.2", "spacy>=3.7,<4"]
 gpu = ["transformers>=5.27.1", "sentencepiece", "protobuf", "gliner>=0.2.23,<0.2.25"]
 telegram = ["telethon>=1.36,<2"]
 test = ["pytest>=8", "pytest-cov>=6", "telethon>=1.36,<2", "ruff>=0.17,<0.18"]  # telethon: the API pull tests drive the real pull code
-e2e = ["playwright>=1.50", "uvicorn>=0.30"]  # screenshots of every page (app/e2e)
+e2e = ["playwright>=1.66.1", "uvicorn>=0.30"]  # screenshots of every page (app/e2e)
 
 [project.scripts]
 tealeaves = "tealeaves.__main__:main"
