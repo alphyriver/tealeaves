@@ -1,21 +1,21 @@
 {% set s = signin %}{% set o = s.oidc %}
 <h3 class="less" id="accounts">Accounts</h3>
-{% if o.by_groups %}<p class="key">Who may open tealeaves. Groups in {{ s.provider }} decide it at every sign-in:
+{% if o.by_groups %}<p class="key">Who may open tealeaves. Groups in the sign-in provider decide it at every sign-in:
 {% if o.admin_groups %}members of {{ o.admin_groups|join(', ') }} are admins{% endif %}{% if o.admin_groups and o.user_groups %}, and {% endif %}
 {%- if o.user_groups %}members of {{ o.user_groups|join(', ') }} are users, who can read every page but not change anything{% endif %}.
 Anyone else is turned away.</p>
-{% else %}<p class="key">Who may open tealeaves. Accounts from {{ s.provider }} wait here until an admin lets them in as an
+{% else %}<p class="key">Who may open tealeaves. Accounts from single sign-on wait here until an admin lets them in as an
 admin, or as a user who can read every page but not change anything.</p>{% endif %}
 <table class="accounts"><thead><tr><th scope="col">Account</th><th scope="col">Signs in with</th>
 <th scope="col">Access</th><th scope="col"><span class="visually-hidden">Change</span></th></tr></thead>
 <tbody>{% for a in s.accounts %}<tr>
 <th scope="row">{{ a.username }}{% if a.id == s.me.id %} <span class="key">(you)</span>{% endif %}</th>
-<td>{{ 'The admin_password secret' if a.provider == 'builtin' else s.provider }}</td>
+<td>{{ 'The admin_password secret' if a.provider == 'builtin' else 'Single sign-on' }}</td>
 <td>{% if a.provider == 'builtin' %}Admin{{ ', turned off' if not o.builtin_enabled }}
 {%- elif a.access == 'admin' %}Admin{% elif a.access == 'user' %}User, reads only{% elif a.access == 'waiting' %}Waiting since {{ a.created_at.strftime('%-d %b %H:%M') }}
 {%- else %}Turned away{% endif %}{% if a.from_groups and a.provider != 'builtin' %} <span class="key">(from groups)</span>{% endif %}</td>
 <td class="acts">{% if a.provider == 'builtin' %}<a href="#builtin">Turn on or off</a>
-{%- elif o.by_groups %}<span class="key">Change its groups in {{ s.provider }}</span>
+{%- elif o.by_groups %}<span class="key">Change its groups in the sign-in provider</span>
 {%- else %}<form method="post" action="/settings/signin/accounts/{{ a.id }}">
 {% if a.access != 'admin' %}<button class="primary" name="action" value="admin">Make admin</button>{% endif %}
 {% if a.access != 'user' and a.id != s.me.id %}<button name="action" value="user">Make user</button>{% endif %}
@@ -23,29 +23,29 @@ admin, or as a user who can read every page but not change anything.</p>{% endif
 </form>{% endif %}</td></tr>{% endfor %}</tbody></table>
 <p class="key">On the server: <code>tealeaves auth accounts</code> lists them and <code>tealeaves auth make-admin NAME</code> lets one in.</p>
 
-<h3 class="less" id="authentik">{{ s.provider }}</h3>
-<p class="key">Sign in through your {{ s.provider }} server with OpenID Connect.</p>
+<h3 class="less" id="sso">Single sign-on</h3>
+<p class="key">Sign in through any OpenID Connect provider.</p>
 {% if o.from_deploy %}<p class="key">Set in the server's deploy config (<code>TEALEAVES_OIDC_*</code> environment variables or
 <code>auth.oidc</code> in config.yaml), so it is changed there and can't be changed here.</p>
-<div class="set"><div class="what"><h3>Sign in with {{ s.provider }}</h3></div><div class="how"><p>On</p></div></div>
+<div class="set"><div class="what"><h3>Single sign-on</h3></div><div class="how"><p>On, with a button that says Sign in with {{ s.provider }}</p></div></div>
 <div class="set"><div class="what"><h3>Issuer URL</h3></div><div class="how"><p><code>{{ o.issuer }}</code></p></div></div>
 <div class="set"><div class="what"><h3>Client ID</h3></div><div class="how"><p>{% if o.client_id %}<code>{{ o.client_id }}</code>{% else %}<span class="warn">Missing</span>{% endif %}</p></div></div>
 <div class="set"><div class="what"><h3>Client secret</h3></div><div class="how"><p>{% if o.has_secret %}Read from a file, ends in <code>…{{ o.secret_hint }}</code>{% else %}None: a public client, signing in with PKCE alone{% endif %}</p></div></div>
 <div class="set"><div class="what"><h3>Who may sign in</h3></div><div class="how">{% if o.by_groups %}
 {% if o.admin_groups %}<p>Admins: {{ o.admin_groups|join(', ') }}</p>{% endif %}{% if o.user_groups %}<p>Users: {{ o.user_groups|join(', ') }}</p>{% endif %}
 <p class="default">From the <code>{{ o.groups_claim }}</code> claim</p>
-{% else %}<p>Anyone {{ s.provider }} signs in, who then waits until an admin lets them in</p>{% endif %}</div></div>
+{% else %}<p>Anyone the provider signs in, who then waits until an admin lets them in</p>{% endif %}</div></div>
 <div class="set"><div class="what"><h3>Redirect URI</h3><p>Paste this into the provider's Redirect URIs.</p></div>
 <div class="how"><input type="text" readonly id="redirect-uri" value="{{ s.redirect_uri }}" aria-label="Redirect URI">
 <button type="button" data-copy="redirect-uri">Copy</button></div></div>
 {% else %}<form method="post" action="/settings/signin/oidc">
-<div class="set"><div class="what"><h3>Sign in with {{ s.provider }}</h3><p>When on, the sign-in page offers it first.</p>
+<div class="set"><div class="what"><h3>Single sign-on</h3><p>When on, the sign-in page offers it first.</p>
 <p class="default">Default: off</p></div>
 <div class="how"><label class="tick"><input type="checkbox" name="enabled" value="1"{{ ' checked' if o.enabled }}> On</label></div></div>
-<div class="set"><div class="what"><h3>Issuer URL</h3><p>The address of the tealeaves provider in {{ s.provider }}, such as
-https://auth.example.net/application/o/tealeaves/. tealeaves reads the rest of the setup from it.</p></div>
+<div class="set"><div class="what"><h3>Issuer URL</h3><p>The address of the tealeaves client in your sign-in provider, such as
+https://sign-in.example.net/. tealeaves reads the rest of the setup from it.</p></div>
 <div class="how"><input type="text" inputmode="url" name="issuer" value="{{ o.issuer }}" aria-label="Issuer URL" spellcheck="false"></div></div>
-<div class="set"><div class="what"><h3>Client ID</h3><p>From the tealeaves provider.</p></div>
+<div class="set"><div class="what"><h3>Client ID</h3><p>From the tealeaves client in your sign-in provider.</p></div>
 <div class="how"><input type="text" name="client_id" value="{{ o.client_id }}" aria-label="Client ID" spellcheck="false"></div></div>
 <div class="set"><div class="what"><h3>Client secret</h3>
 {% if o.secret_from_file %}<p>Read from the server's <code>oidc_client_secret</code> secret, which wins over one entered here.</p>
@@ -61,22 +61,22 @@ turned away at the sign-in page; those allowed still wait until an admin lets th
 <div class="set"><div class="what"><h3>Redirect URI</h3><p>Paste this into the provider's Redirect URIs.</p></div>
 <div class="how"><input type="text" readonly id="redirect-uri" value="{{ s.redirect_uri }}" aria-label="Redirect URI">
 <button type="button" data-copy="redirect-uri">Copy</button></div></div>
-<p class="save"><button class="primary">Save {{ s.provider }} settings</button></p>
+<p class="save"><button class="primary">Save single sign-on settings</button></p>
 </form>{% endif %}
-<div class="set" id="test"><div class="what"><h3>Test sign-in</h3><p>Signs in to {{ s.provider }} afresh and checks that it returns
+<div class="set" id="test"><div class="what"><h3>Test sign-in</h3><p>Signs in to the provider afresh and checks that it returns
 an account that may sign in, before anyone relies on it. Nobody is signed in to tealeaves by a test.</p></div>
 <div class="how"><form method="post" action="/settings/signin/test"><button{{ ' disabled' if not (o.issuer and o.client_id) }}>Test sign-in</button></form>
-{% if s.test %}{% if s.test.ok %}<p class="ok">Passed at {{ s.test.when }}. {{ s.provider }} returned {{ s.test.username }}, who may sign in.</p>
+{% if s.test %}{% if s.test.ok %}<p class="ok">Passed at {{ s.test.when }}. The provider returned {{ s.test.username }}, who may sign in.</p>
 {% else %}<p class="bad">Failed at {{ s.test.when }}: {{ s.test.words }}{% if s.test.username %} ({{ s.test.username }}){% endif %}.</p>{% endif %}{% endif %}</div></div>
 
 <h3 class="less" id="builtin">Built-in admin</h3>
 <div class="set"><div class="what"><h3>Keep the built-in admin</h3><p>The admin account that ships with tealeaves, signing in
-with the <code>admin_password</code> secret. It can be turned off once an account from {{ s.provider }} is an admin. To bring it
+with the <code>admin_password</code> secret. It can be turned off once an account from single sign-on is an admin. To bring it
 back, run <code>tealeaves auth admin on</code> on the server.</p><p class="default">Default: on</p>
 {% if not s.builtin_ready %}<p class="warn">The <code>admin_password</code> secret is missing or shorter than 12 characters, so the built-in admin can't sign in.</p>{% endif %}</div>
 <div class="how"><form method="post" action="/settings/signin/builtin">
 {% if o.builtin_enabled %}<input type="hidden" name="on" value="0"><button{{ ' disabled' if not s.oidc_admins }}>Turn the built-in admin off</button>
-{% if not s.oidc_admins %}<p class="default">First make an account from {{ s.provider }} an admin.</p>{% endif %}
+{% if not s.oidc_admins %}<p class="default">First make an account from single sign-on an admin.</p>{% endif %}
 {% else %}<input type="hidden" name="on" value="1"><button>Turn the built-in admin on</button>{% endif %}
 </form></div></div>
 
@@ -87,5 +87,5 @@ Using tealeaves renews it. <code>auth.session_days</code></p><p class="default">
 <div class="set"><div class="what"><h3>Signed in now</h3><p>{% for x in s.sessions %}{{ x.device or 'A browser' }}, last used {{ x.last_seen_at.strftime('%-d %b %H:%M') }}{{ '; ' if not loop.last }}{% endfor %}.</p></div>
 <div class="how"><form method="post" action="/sign-out"><button>Sign out on this device</button></form>
 {% if s.sessions|length > 1 %}<form method="post" action="/settings/signin/sign-out-others"><button class="danger">Sign out on other devices</button></form>{% endif %}</div></div>
-<div class="set"><div class="what"><h3>Connected apps</h3><p>Apps such as Claude keep using their own tokens and don't need to sign in.</p></div>
+<div class="set"><div class="what"><h3>Connected apps</h3><p>Apps connected over MCP keep using their own tokens and don't need to sign in.</p></div>
 <div class="how"><a href="/integrations">Manage connected apps</a></div></div>

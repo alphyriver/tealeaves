@@ -1,12 +1,12 @@
 """Who may open the web pages (#6): accounts, sessions and the rate limit on password tries.
 
 tealeaves starts with one account, the built-in admin. Its password is the admin_password secret file, so no
-password is ever typed into a setup page or stored in the database. Accounts from Authentik (OIDC, see
+password is ever typed into a setup page or stored in the database. Accounts from the sign-in provider (OIDC, see
 api/oidc.py) are created on their first sign-in and wait until an admin lets them in. The built-in admin can be
-turned off once an Authentik account is an admin, and turned back on from the server with
+turned off once an OIDC account is an admin, and turned back on from the server with
 `tealeaves auth admin on`.
 
-The Authentik setup can also come from the deploy config (#190): TEALEAVES_OIDC_* environment variables, or
+The single sign-on setup can also come from the deploy config (#190): TEALEAVES_OIDC_* environment variables, or
 auth.oidc in config.yaml, with the environment winning. Then Settings shows it read-only, and when admin or user
 groups are given, each sign-in's groups claim decides the account's access (admin, user or turned away) in place
 of an admin letting accounts in one by one. A user reads every page and changes nothing.
@@ -38,7 +38,7 @@ ADDRESS_TRIES = 20                # per address in WINDOW, so one device can't t
 
 ACCESS = ("waiting", "admin", "user", "turned_away")
 
-# The deploy config's Authentik setup: environment variable, config.yaml key under auth.oidc
+# The deploy config's single sign-on setup: environment variable, config.yaml key under auth.oidc
 DEPLOY_KEYS = {"issuer": "TEALEAVES_OIDC_ISSUER", "client_id": "TEALEAVES_OIDC_CLIENT_ID",
                "client_secret_file": "TEALEAVES_OIDC_CLIENT_SECRET_FILE",
                "admin_groups": "TEALEAVES_OIDC_ADMIN_GROUPS", "user_groups": "TEALEAVES_OIDC_USER_GROUPS",
@@ -56,7 +56,7 @@ def _groups(value) -> list[str]:
 
 
 def deploy_oidc() -> dict | None:
-    """The Authentik setup from the environment and config.yaml (environment first), or None when neither names an
+    """The single sign-on setup from the environment and config.yaml (environment first), or None when neither names an
     issuer. Read on each call: it is two dictionary lookups and a small file, and a changed file is picked up."""
     try:
         yaml_part = (cfg.load_yaml().get("auth") or {}).get("oidc") or {}
@@ -131,7 +131,7 @@ def oidc_admins(conn) -> int:
 
 
 def decide(conn, account_id: int, access: str) -> dict:
-    """Let an Authentik account in (admin) or turn it away. Turning away ends its sessions."""
+    """Let an OIDC account in (admin) or turn it away. Turning away ends its sessions."""
     if access not in ("admin", "user", "turned_away"):
         raise AuthError("Choose Make admin, Make user or Turn away.")
     acc = _account(conn.execute("SELECT id, provider, username, access FROM accounts WHERE id = %s",
@@ -151,7 +151,7 @@ def decide(conn, account_id: int, access: str) -> dict:
 
 
 def oidc_account(conn, subject: str, username: str, access: str | None = None) -> dict:
-    """The account for an Authentik user. Without access it is created as waiting on its first sign-in and keeps
+    """The account for a user of the sign-in provider. Without access it is created as waiting on its first sign-in and keeps
     what an admin chose. With access (from its groups, #190) that is set at every sign-in."""
     if access is None:
         row = conn.execute(
@@ -174,7 +174,7 @@ def oidc_account(conn, subject: str, username: str, access: str | None = None) -
 
 
 def turn_away_subject(conn, subject: str) -> None:
-    """An existing Authentik account whose groups no longer let it in (#190): turned away, its sessions ended.
+    """An existing OIDC account whose groups no longer let it in (#190): turned away, its sessions ended.
     Nobody new is added for a sign-in that isn't allowed."""
     ids = [r[0] for r in conn.execute(
         """UPDATE accounts SET access = 'turned_away', from_groups = true, decided_at = now()
@@ -202,10 +202,10 @@ def builtin_password() -> str | None:
 
 
 def set_builtin(conn, on: bool) -> None:
-    """Turn the built-in admin on or off. Off needs an Authentik account that is an admin, so nobody is locked out;
+    """Turn the built-in admin on or off. Off needs an OIDC account that is an admin, so nobody is locked out;
     it also ends the built-in admin's sessions."""
     if not on and oidc_admins(conn) == 0:
-        raise AuthError("First make an account from Authentik an admin, so someone can still sign in.")
+        raise AuthError("First make an account from single sign-on an admin, so someone can still sign in.")
     _config_row(conn)
     conn.execute("UPDATE auth_config SET builtin_enabled = %s, updated_at = now() WHERE id = 1", (on,))
     if not on:
@@ -309,14 +309,14 @@ def sessions_of(conn, account_id: int) -> list[dict]:
     return [{"id": r[0], "created_at": r[1], "last_seen_at": r[2], "device": r[3]} for r in rows]
 
 
-# ---------------------------------------------------------------- the Authentik setup
+# ---------------------------------------------------------------- the single sign-on setup
 
 def _fernet() -> Fernet:
     return Fernet(cfg.read_secret("session.key").encode())
 
 
 def oidc_config(conn) -> dict:
-    """The Authentik setup in use: the deploy config's when it names an issuer (#190), else the one saved in
+    """The single sign-on setup in use: the deploy config's when it names an issuer (#190), else the one saved in
     Settings."""
     row = conn.execute("""SELECT oidc_enabled, issuer, client_id, client_secret_enc, allow_kind, allow_value,
                                  builtin_enabled, last_test FROM auth_config WHERE id = 1""").fetchone() \
@@ -380,7 +380,7 @@ def save_oidc(conn, *, enabled: bool, issuer: str, client_id: str, allow_kind: s
     if allow_kind not in ("group", "user"):
         raise AuthError("Choose a group or one user.")
     if enabled and not (issuer and client_id.strip() and allow_value.strip()):
-        raise AuthError("Fill in the issuer URL, the client ID and who may sign in before turning Authentik on.")
+        raise AuthError("Fill in the issuer URL, the client ID and who may sign in before turning single sign-on on.")
     _config_row(conn)
     conn.execute("""UPDATE auth_config SET oidc_enabled = %s, issuer = %s, client_id = %s, allow_kind = %s,
                     allow_value = %s, updated_at = now() WHERE id = 1""",

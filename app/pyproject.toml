@@ -16,7 +16,7 @@ dependencies = [
   "croniter>=2",
   "mcp>=2.3,<3",
   "pyarrow>=18",  # run exports (#9)
-  "pyjwt[crypto]>=2.8",  # checks Authentik's ID tokens (#6)
+  "pyjwt[crypto]>=2.8",  # checks the sign-in provider's ID tokens (#6)
 ]
 
 [project.optional-dependencies]

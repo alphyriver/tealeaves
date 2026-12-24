@@ -60,7 +60,7 @@ def test_seven_sections_and_the_first_opens_on_a_computer(conn):
     nav = page.split('aria-label="Settings sections"')[1].split("</nav>")[0]
     assert re.findall(r'<span class="name">([^<]+)</span>', nav) == [
         "You", "Sign-in", "Importing", "Schedule", "Analysis", "Privacy and sharing", "Server and models"]
-    assert "Nothing sent to Claude" in nav and "Pulls at 03:00" in nav and "Authentik off; built-in admin on" in nav  # the lines shown on a phone
+    assert "Nothing sent to Claude" in nav and "Pulls at 03:00" in nav and "single sign-on off; built-in admin on" in nav  # the lines shown on a phone
     assert 'class="settings wide index"' in page and "Your names" in page
     page = _text(client.get("/settings/privacy").text)
     for words in ["Sending to Claude", "Default: no, everything stays on this server", "Asking before a send",

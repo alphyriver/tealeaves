@@ -1,11 +1,11 @@
 """Refuse requests that did not come through the proxy that signs people in.
 
-An extra check in front of the sign-in (#6), for a reverse proxy with forward auth (Authentik, oauth2-proxy, ...).
+An extra check in front of the sign-in (#6), for a reverse proxy with forward auth.
 On a flat LAN anyone can skip the proxy and open the container's address directly, so set:
 
   API_TRUSTED_PROXIES  comma-separated addresses or networks the proxy connects from (10.20.0.1,10.0.0.0/24).
                        A request from anywhere else gets 403.
-  API_AUTH_HEADER      a header the proxy sets once someone has signed in (X-Authentik-Username). A request
+  API_AUTH_HEADER      a header the proxy sets once someone has signed in (such as X-Forwarded-User). A request
                        without it, or with it empty, gets 403.
 
 Both unset: no check; the pages still need a signed-in session. The header without the proxy addresses is

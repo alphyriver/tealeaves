@@ -113,12 +113,12 @@ def _gpu_hold(on: bool) -> None:
 
 
 def _sign_in_setup() -> dict:
-    """Sessions for the pages (#6): the built-in admin for every page, and an Authentik account still waiting for
-    an admin, for the waiting page. Authentik is set up with a demo issuer; no page here contacts it."""
+    """Sessions for the pages (#6): the built-in admin for every page, and a single sign-on account still waiting
+    for an admin, for the waiting page. Single sign-on is set up with a demo issuer; no page here contacts it."""
     from tealeaves import auth, db
     with db.tx() as conn:
         auth.ensure_builtin(conn)
-        auth.save_oidc(conn, enabled=False, issuer="https://auth.example.net/application/o/tealeaves/",
+        auth.save_oidc(conn, enabled=False, issuer="https://sign-in.example.net/",
                        client_id="tealeaves", allow_kind="group", allow_value="tealeaves",
                        secret="demo-client-secret-k7Qz")
         admin = conn.execute("SELECT id FROM accounts WHERE provider = 'builtin'").fetchone()[0]
@@ -129,13 +129,13 @@ def _sign_in_setup() -> dict:
                 "user": auth.start_session(conn, reader["id"], "Chrome on Android")}
 
 
-DEPLOY = {"TEALEAVES_OIDC_ISSUER": "https://auth.example.net/application/o/tealeaves/",
+DEPLOY = {"TEALEAVES_OIDC_ISSUER": "https://sign-in.example.net/",
           "TEALEAVES_OIDC_CLIENT_ID": "tealeaves", "TEALEAVES_OIDC_ADMIN_GROUPS": "tealeaves admins",
           "TEALEAVES_OIDC_USER_GROUPS": "tealeaves readers"}
 
 
 def _deploy(on: bool) -> None:
-    """Authentik from the deploy config with groups (#190), as environment variables, or not."""
+    """Single sign-on from the deploy config with groups (#190), as environment variables, or not."""
     for k, v in DEPLOY.items():
         if on:
             os.environ[k] = v
@@ -202,7 +202,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("checks-traits", f"/checks/{seeded['checks']['traits']}", {}),
         ("checks-politeness", f"/checks/{seeded['checks']['polite']}", {}),
         ("sign-in", "/sign-in", {"session": None}),
-        ("sign-in-authentik", "/sign-in", {"session": None, "oidc": True}),
+        ("sign-in-sso", "/sign-in", {"session": None, "oidc": True}),
         ("sign-in-wrong", "/sign-in?error=wrong", {"session": None}),
         ("signed-out", "/sign-in?out=1", {"session": None, "oidc": True}),
         ("signed-out-banner", "/people", {"banner": True}),

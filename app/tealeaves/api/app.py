@@ -1,7 +1,7 @@
 """Small web UI (FastAPI + HTMX): import status, people to track or exclude, skipped chats, settings,
 Claude payload approvals, the outbound log and life-event annotations.
 
-Every page needs a signed-in session (signin.py, #6): the built-in admin, or an Authentik account an admin has let
+Every page needs a signed-in session (signin.py, #6): the built-in admin, or an OIDC account an admin has let
 in. With API_TRUSTED_PROXIES and API_AUTH_HEADER set, requests that skip the proxy are also refused (see guard.py).
 """
 from __future__ import annotations

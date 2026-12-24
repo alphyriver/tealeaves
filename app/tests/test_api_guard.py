@@ -53,15 +53,15 @@ def test_networks_and_ipv6():
 
 
 def test_signed_in_header_is_required_and_not_empty():
-    mw = guard_with("10.20.0.1", header="X-Authentik-Username")
-    assert call(mw, headers={"X-Authentik-Username": "alph"}) == 200
-    assert call(mw, headers={"x-authentik-username": "alph"}) == 200     # header names are case-insensitive
+    mw = guard_with("10.20.0.1", header="X-Forwarded-User")
+    assert call(mw, headers={"X-Forwarded-User": "alph"}) == 200
+    assert call(mw, headers={"x-forwarded-user": "alph"}) == 200     # header names are case-insensitive
     assert call(mw) == 403
-    assert call(mw, headers={"X-Authentik-Username": "  "}) == 403
+    assert call(mw, headers={"X-Forwarded-User": "  "}) == 403
 
 
 def test_loopback_always_gets_in_for_health_checks():
-    mw = guard_with("10.20.0.1", header="X-Authentik-Username")
+    mw = guard_with("10.20.0.1", header="X-Forwarded-User")
     assert call(mw, client="127.0.0.1", path="/healthz") == 200
     assert call(mw, client="::1", path="/healthz") == 200
 
@@ -81,10 +81,10 @@ def test_bad_trusted_entry_fails_at_start():
 
 def test_from_env(monkeypatch):
     monkeypatch.setenv("API_TRUSTED_PROXIES", "10.20.0.1")
-    monkeypatch.setenv("API_AUTH_HEADER", " X-Authentik-Username ")
+    monkeypatch.setenv("API_AUTH_HEADER", " X-Forwarded-User ")
     conf = guard.from_env()
     assert [str(n) for n in conf["trusted"]] == ["10.20.0.1/32"]
-    assert conf["header"] == "X-Authentik-Username"
+    assert conf["header"] == "X-Forwarded-User"
     monkeypatch.delenv("API_TRUSTED_PROXIES")
     monkeypatch.delenv("API_AUTH_HEADER")
     assert guard.from_env() == {"trusted": [], "header": None}
@@ -93,6 +93,6 @@ def test_from_env(monkeypatch):
 def test_header_without_proxy_addresses_is_refused(monkeypatch):
     """The header alone proves nothing on a LAN, so the API won't start with it but no proxy addresses (#6)."""
     monkeypatch.delenv("API_TRUSTED_PROXIES", raising=False)
-    monkeypatch.setenv("API_AUTH_HEADER", "X-Authentik-Username")
+    monkeypatch.setenv("API_AUTH_HEADER", "X-Forwarded-User")
     with pytest.raises(RuntimeError, match="API_TRUSTED_PROXIES"):
         guard.from_env()

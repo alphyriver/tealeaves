@@ -97,16 +97,17 @@ exports:
 
 auth:
   session_days: 7               # a sign-in lasts this many days without use; using tealeaves renews it (#6)
-  # The built-in admin signs in with secrets/admin_password (at least 12 characters). Authentik is set up in
-  # Settings, Sign-in; secrets/oidc_client_secret, if present, is used in place of a client secret entered there.
+  # The built-in admin signs in with secrets/admin_password (at least 12 characters). Single sign-on (any OpenID
+  # Connect provider) is set up in Settings, Sign-in; secrets/oidc_client_secret, if present, is used in place of a
+  # client secret entered there.
   # Or set it up here (or with TEALEAVES_OIDC_* environment variables, which win) and Settings shows it read-only
   # (#190). With admin_groups or user_groups, each sign-in's groups decide the account's access: admin, user (reads
   # every page, changes nothing) or turned away. Without them, anyone the provider signs in waits for an admin.
   # oidc:
-  #   issuer: https://auth.example.net/application/o/tealeaves/   # TEALEAVES_OIDC_ISSUER; setting it turns this on
+  #   issuer: https://sign-in.example.net/                       # TEALEAVES_OIDC_ISSUER; setting it turns this on
   #   client_id: tealeaves                                         # TEALEAVES_OIDC_CLIENT_ID
   #   client_secret_file: /run/secrets/oidc_client_secret          # TEALEAVES_OIDC_CLIENT_SECRET_FILE; none = public client
   #   admin_groups: [tealeaves admins]                             # TEALEAVES_OIDC_ADMIN_GROUPS, comma-separated
   #   user_groups: [tealeaves users]                               # TEALEAVES_OIDC_USER_GROUPS, comma-separated
   #   groups_claim: groups                                         # TEALEAVES_OIDC_GROUPS_CLAIM
-  #   provider_name: Authentik                                     # TEALEAVES_OIDC_PROVIDER_NAME, on the button
+  #   provider_name: SSO                                           # TEALEAVES_OIDC_PROVIDER_NAME: Sign in with ...

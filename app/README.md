@@ -75,7 +75,7 @@ should list the card.
      message text, pseudonyms or anything waiting for approval.
 7. Open `http://<server>:8080` (only on the server itself by default; set `API_BIND=0.0.0.0` in a `.env`
    file, ideally behind your HTTPS reverse proxy, to reach it from elsewhere) and sign in as `admin` with the
-   password in `secrets/admin_password`. [Signing in](#signing-in) has Authentik and the rest.
+   password in `secrets/admin_password`. [Signing in](#signing-in) has single sign-on and the rest.
 8. Nightly backups: make an age key pair on another computer, keep the private key off the server, and put the
    public key in `secrets/backup_age_recipient` ([backups](../docs/backups.md) has the commands and the restore
    drill). Until then each night is recorded as failed and the Status page says so.
@@ -89,8 +89,8 @@ ends stops refreshing and says so, with a link back to it after signing in again
 - **The built-in admin** (`admin`) signs in with the password in `secrets/admin_password` (at least 12
   characters). Nobody types a password into a setup page, and none is stored in the database. Five wrong tries
   for a username, or twenty from one address, in 15 minutes make it wait until the oldest try is 15 minutes old.
-- **Authentik, or another OpenID Connect provider:** in Authentik, make an OAuth2/OpenID provider for tealeaves
-  (a confidential or public client, the redirect URI that Settings, Sign-in shows, scopes `openid profile
+- **Single sign-on, with any OpenID Connect provider:** in the provider, make a client for tealeaves
+  (confidential or public, the redirect URI that Settings, Sign-in shows, scopes `openid profile
   email`). Then fill in the issuer URL, client ID, client secret (left empty for a public client) and the allowed
   group or user in Settings, Sign-in, and run Test sign-in. The client secret is stored encrypted with
   `secrets/session.key`; a `secrets/oidc_client_secret` file, if present, is used instead. The sign-in uses the
@@ -102,10 +102,10 @@ ends stops refreshing and says so, with a link back to it after signing in again
   `TEALEAVES_OIDC_USER_GROUPS` (comma-separated), the ID token's `groups` claim (`TEALEAVES_OIDC_GROUPS_CLAIM`)
   decides access at every sign-in: admin, user (reads every page but the admin ones, changes nothing) or turned
   away. Removing someone from a group takes effect at their next sign-in. `TEALEAVES_OIDC_PROVIDER_NAME` names
-  the sign-in button.
-- **New Authentik accounts wait.** The first sign-in of an allowed user makes an account that sees only a
+  the sign-in button (default: Sign in with SSO).
+- **New single sign-on accounts wait** (without admin or user groups). The first sign-in of an allowed user makes an account that sees only a
   waiting page, until an admin chooses Make admin in Settings, Sign-in, Accounts (or Turn away).
-- **Then turn the built-in admin off** in Settings, Sign-in. That's allowed only while an Authentik account is an
+- **Then turn the built-in admin off** in Settings, Sign-in. That's allowed only while a single sign-on account is an
   admin, so you can't lock yourself out.
 
 From the server, when no admin can sign in:
@@ -117,8 +117,8 @@ docker compose exec api python -m tealeaves auth turn-away NAME
 docker compose exec api python -m tealeaves auth admin on          # bring the built-in admin back
 ```
 
-Sign out ends the session in tealeaves only; the Authentik session stays, so Sign in with Authentik comes
-straight back in. Connected apps (MCP) keep their own tokens and don't sign in.
+Sign out ends the session in tealeaves only; the provider's own session stays, so signing in with single sign-on
+comes straight back in. Connected apps (MCP) keep their own tokens and don't sign in.
 
 Every response also carries a Content-Security-Policy (scripts only from `/static`, no framing, forms post only
 to tealeaves, plus the provider on Settings, Sign-in for Test sign-in), `X-Content-Type-Options: nosniff` and
