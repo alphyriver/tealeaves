@@ -15,6 +15,7 @@ dependencies = [
   "jsonschema>=4.22",
   "croniter>=2",
   "mcp>=2.3,<3",
+  "pyarrow>=18",  # run exports (#9)
 ]
 
 [project.optional-dependencies]
