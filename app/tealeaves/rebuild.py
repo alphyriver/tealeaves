@@ -11,8 +11,8 @@ from __future__ import annotations
 
 import re
 from datetime import datetime, time
-from zoneinfo import ZoneInfo
 
+from . import config as cfg
 from . import jobs
 
 FALLBACK_SECONDS = 13.0  # one summary on the reference GPU, when there aren't enough recent runs to measure
@@ -33,7 +33,7 @@ def in_llm_hours(c, now: datetime | None = None) -> bool:
     if hours is None:
         return True
     start, end = hours
-    t = (now or datetime.now(ZoneInfo(c.get("timezone") or "Asia/Singapore"))).time()
+    t = (now or datetime.now(cfg.tz(c))).time()
     return start <= t < end if start < end else (t >= start or t < end)
 
 

@@ -170,7 +170,7 @@ def test_the_flagger_unites_presidio_the_capitalised_word_pass_and_a_model_witho
 def test_the_flagger_skips_finds_inside_a_town_name_as_the_anonymiser_does(monkeypatch):
     from tealeaves.privacy import anonymiser as an
     monkeypatch.setattr(an, "shared_presidio", lambda: _Presidio(["Kio"]))
-    f = names_train.Flagger(model=_Finder(["Mo"]))
+    f = names_train.Flagger(model=_Finder(["Mo"]), loc=an.locale(("sg",)))  # a Singapore town (#204)
     text = "near Ang Mo Kio with Ysolde"
     assert f.spans(text) == [(text.index("Ysolde"), len(text))]  # "Mo" and "Kio" lie inside the town's name
 

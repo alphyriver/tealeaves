@@ -3,15 +3,17 @@
 Passes, in order:
 1. Known names: every person's display name (and its parts), Telegram usernames, saved nicknames
    and your names from Settings, You (me.names), which become Self.
-2. Pattern and NER pass: Singapore recognisers (phone numbers, NRIC/FIN, postal codes, block and unit
-   numbers), emails, URLs, then Presidio with spaCy for names, places and organisations when installed.
+2. Pattern and NER pass: emails, URLs, international phone numbers, street addresses, codes and dates; the
+   patterns of each country set in anonymiser.regions (#204), such as Singapore's (sg: towns, phone numbers, NRIC
+   and FIN, postal codes, block and unit numbers); then Presidio with spaCy for names, places and organisations when installed.
    With anonymiser.name_model.enabled on, the name-detection model (names.py, #67) reads the text too, and every
    name it finds is replaced, lower case included.
 3. Local LLM sweep: the local reader model lists anything still identifying; its finds are saved so
    pass 1 catches them next time.
 
 People become stable tokens (Person_017), the account owner is always Self, organisations become Org_004,
-places outside a short allow-list of Singapore towns and countries become Place_003, and numbers, emails,
+places become Place_003 (countries stay as written; the towns of a region that is switched on always become
+one), and numbers, emails,
 URLs and ID numbers become typed placeholders such as [PHONE]. Real values are stored encrypted with a key
 that lives in the secrets folder, never in Postgres.
 """
@@ -22,6 +24,7 @@ import hmac
 import json
 import logging
 import re
+import functools
 import threading
 from dataclasses import dataclass, field
 from collections import OrderedDict
@@ -46,6 +49,7 @@ SG_TOWNS = {
     "singapore", "sg",
 }
 COUNTRIES = {
+    "singapore",
     "malaysia", "indonesia", "thailand", "vietnam", "philippines", "japan", "korea", "south korea", "china",
     "taiwan", "hong kong", "india", "australia", "new zealand", "usa", "us", "america", "united states",
     "uk", "united kingdom", "england", "france", "germany", "italy", "spain", "canada", "cambodia", "myanmar",
@@ -95,8 +99,6 @@ def _phrases(words) -> re.Pattern:
     return re.compile(r"(?<![\w@])(?:" + "|".join(alts) + r")(?!\w)", re.IGNORECASE)
 
 
-PLACE_RE = _phrases(SG_TOWNS | COUNTRIES)
-TOWN_RE = _phrases(SG_TOWNS)  # replaced by a place stand-in wherever the anonymiser runs (#130)
 APP_RE = _phrases(APP_WORDS)
 
 
@@ -129,13 +131,14 @@ def ordinary_phrase(surface: str) -> bool:
     return all(w in ORDINARY_ENGLISH and w not in COMMON_WORDS and w not in CAPS_NAME_WORDS for w in s.split())
 
 
-def refused_find(surface: str) -> bool:
+def refused_find(surface: str, loc: "Locale | None" = None) -> bool:
     """A Presidio or sweep find that is never saved or matched: a single letter (two-letter names such as "Jo" still
     count), a stopword or a run of them, one of the most common English words (#56), a surname or everyday word, a
     town or country on the allow-list, or the app's own wording (#51). Also any find that reaches into a
     transcript's structure (#130): a saved find such as "[Day" or "Ana:" would otherwise be matched in every later
     text, eating line headers and speakers' colons. Finds like that saved before #130 stay in pseudonyms but are
     never matched again. And a code such as a task id or a bus number (#134), which is never a name."""
+    loc = loc or GENERAL
     if STRUCTURE_RE.search(surface) or TOKEN_RE.search(surface):
         return True
     s = " ".join(surface.split()).lower()
@@ -143,7 +146,7 @@ def refused_find(surface: str) -> bool:
         return True
     if CODE_RE.fullmatch(s):
         return True
-    return (s in COMMON_WORDS or s in COMMON_ENGLISH or s in SG_TOWNS or s in COUNTRIES or s in APP_WORDS
+    return (s in COMMON_WORDS or s in COMMON_ENGLISH or s in loc.towns or s in COUNTRIES or s in APP_WORDS
             or all(w in STOPWORDS for w in s.split()))
 
 
@@ -211,21 +214,61 @@ def structure_kept(raw: str, clean: str) -> bool:
 def _inside(s: int, e: int, spans: list[tuple[int, int]]) -> bool:
     return any(ps <= s and e <= pe for ps, pe in spans)
 
-PATTERNS: list[tuple[str, re.Pattern]] = [
-    ("EMAIL", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b")),
-    ("URL", re.compile(r"\bhttps?://\S+|\bwww\.\S+|\b[\w-]+\.(?:com|sg|net|org|io|me|co)(?:/\S*)?\b", re.I)),
-    ("ID", re.compile(r"\b[STFGM]\d{7}[A-Z]\b", re.I)),                 # NRIC and FIN shapes
-    ("PHONE", re.compile(r"(?:\+?65[\s-]?)?\b[3689]\d{3}[\s-]?\d{4}\b")),  # SG mobiles and landlines
-    ("PHONE", re.compile(r"\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}\b")),
+# Each pattern, in the order they are tried, with the country it belongs to (#204): None for the general ones, which
+# always run, or a region code, run only when anonymiser.regions lists it.
+PATTERNS: list[tuple[str, re.Pattern, str | None]] = [
+    ("EMAIL", re.compile(r"\b[\w.+-]+@[\w-]+\.[\w.-]+\b"), None),
+    ("URL", re.compile(r"\bhttps?://\S+|\bwww\.\S+|\b[\w-]+\.(?:com|sg|net|org|io|me|co)(?:/\S*)?\b", re.I), None),
+    ("ID", re.compile(r"\b[STFGM]\d{7}[A-Z]\b", re.I), "sg"),                 # NRIC and FIN shapes
+    ("PHONE", re.compile(r"(?:\+?65[\s-]?)?\b[3689]\d{3}[\s-]?\d{4}\b"), "sg"),  # mobiles and landlines
+    ("PHONE", re.compile(r"\+\d{1,3}[\s-]?\d{2,4}[\s-]?\d{3,4}[\s-]?\d{3,4}\b"), None),
     ("ADDRESS", re.compile(r"\b\d{1,4}[a-z]?\s+(?:[A-Z][a-z]+\s+){1,4}(?:Avenue|Ave|Street|St|Road|Rd|Drive|Dr|"
                            r"Crescent|Cres|Lane|Ln|Way|Walk|Close|Link|Central|Rise|Place|Pl|Terrace|Ter|Grove|View)"
-                           r"\b\.?(?:\s+\d{1,3}[a-z]?\b)?")),  # "456 Ang Mo Kio Ave 3"
-    ("ADDRESS", re.compile(r"\b(?:blk|block)\s*\d{1,4}[a-z]?\b(?:[^\n,.]{0,30}#\d{1,3}-\d{1,5}[a-z]?)?", re.I)),
-    ("ADDRESS", re.compile(r"#\d{1,3}-\d{1,5}[a-z]?\b", re.I)),
-    ("POSTCODE", re.compile(r"\b(?:singapore\s*|s\(?)?\b\d{6}\b\)?", re.I)),
-    ("CODE", re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{8,}\b")),  # booking refs, OTP-like codes
-    ("DATE", re.compile(r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b")),
+                           r"\b\.?(?:\s+\d{1,3}[a-z]?\b)?"), None),  # "221 Baker Street", "456 Kings Road 3"
+    ("ADDRESS", re.compile(r"\b(?:blk|block)\s*\d{1,4}[a-z]?\b(?:[^\n,.]{0,30}#\d{1,3}-\d{1,5}[a-z]?)?", re.I), "sg"),
+    ("ADDRESS", re.compile(r"#\d{1,3}-\d{1,5}[a-z]?\b", re.I), "sg"),
+    ("POSTCODE", re.compile(r"\b(?:singapore\s*|s\(?)?\b\d{6}\b\)?", re.I), "sg"),
+    ("CODE", re.compile(r"\b(?=[A-Z0-9]*\d)(?=[A-Z0-9]*[A-Z])[A-Z0-9]{8,}\b"), None),  # booking refs, OTP-like codes
+    ("DATE", re.compile(r"\b\d{1,2}[/-]\d{1,2}[/-]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b"), None),
 ]
+
+# The towns of each region: each becomes a place stand-in, one per town however it is written (#130), since with
+# where someone lives or works a town narrows them down.
+REGION_TOWNS: dict[str, frozenset[str]] = {"sg": frozenset(SG_TOWNS)}
+REGIONS = frozenset(REGION_TOWNS) | {r for *_x, r in PATTERNS if r}
+ALL_TOWNS = frozenset().union(*REGION_TOWNS.values())
+
+
+@dataclass(frozen=True)
+class Locale:
+    """What the regions switched on add: their towns and patterns (#204)."""
+    regions: tuple[str, ...]
+    towns: frozenset[str]
+    patterns: tuple[tuple[str, re.Pattern], ...]
+    place_re: re.Pattern            # a town or a country: never a name, and no find is replaced inside one
+    town_re: re.Pattern | None      # a town: becomes a place stand-in
+
+
+@functools.lru_cache(maxsize=None)
+def locale(regions: tuple[str, ...] = ()) -> Locale:
+    unknown = sorted(set(regions) - REGIONS)
+    if unknown:
+        raise ValueError(f"anonymiser.regions: no patterns for {', '.join(unknown)} (known: {', '.join(sorted(REGIONS))})")
+    towns = frozenset().union(*(REGION_TOWNS.get(r, frozenset()) for r in regions))
+    return Locale(regions=tuple(regions), towns=towns,
+                  patterns=tuple((k, p) for k, p, r in PATTERNS if r is None or r in regions),
+                  place_re=_phrases(towns | COUNTRIES), town_re=_phrases(towns) if towns else None)
+
+
+def locale_for(c: cfg.Config) -> Locale:
+    """The locale anonymiser.regions asks for; none by default, so only the general patterns run."""
+    regions = c.get("anonymiser.regions") or ()
+    if isinstance(regions, str):
+        regions = [regions]
+    return locale(tuple(sorted({str(r).strip().lower() for r in regions if str(r).strip()})))
+
+
+GENERAL = locale(())
 
 
 @dataclass
@@ -338,13 +381,13 @@ def presidio_finds(engine, text: str, entities) -> list:
     return [r for r in results if r.score >= PRESIDIO_MIN_SCORE]
 
 
-def caps_spans(text: str) -> list[tuple]:
+def caps_spans(text: str, loc: Locale = GENERAL) -> list[tuple]:
     """[NAME] for each capitalised word that isn't a stand-in, a known ordinary word (the common-words list,
     stopwords, the app's own wording, a town or country, a day, a month or a chat word) or part of a town name. A
     word that is also a common name (COMMON_WORDS: Grace, Mark, Will) is replaced even so. A word with 's or 't
     goes by the word before the apostrophe, and the whole of it is replaced (#60)."""
     protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
-    guarded = [(m.start(), m.end()) for r in (PLACE_RE, APP_RE) for m in r.finditer(text)]
+    guarded = [(m.start(), m.end()) for r in (loc.place_re, APP_RE) for m in r.finditer(text)]
     spans = []
     for m in CAPS_RE.finditer(text):
         s, e = m.start(), m.end()
@@ -356,7 +399,7 @@ def caps_spans(text: str) -> list[tuple]:
                 or w in CAPS_WORDS_KEPT or CHAT_WORD_RE.fullmatch(w):
             continue
         name_like = w in COMMON_WORDS or w in CAPS_NAME_WORDS
-        if not name_like and (w in ORDINARY_ENGLISH or w in STOPWORDS or w in APP_WORDS or w in SG_TOWNS
+        if not name_like and (w in ORDINARY_ENGLISH or w in STOPWORDS or w in APP_WORDS or w in loc.towns
                               or w in COUNTRIES):
             continue
         spans.append((s, e, "name", "[NAME]", "caps"))
@@ -372,6 +415,7 @@ class Anonymiser:
         when anonymiser.name_model.enabled is on."""
         self.conn = conn
         self.c = c
+        self.loc = locale_for(c)
         self.keys = keyring or Keyring.load()
         self.llm = llm
         self.name_detector = name_model.for_anonymiser(c) if name_detector is _FROM_CONFIG else name_detector
@@ -483,7 +527,7 @@ class Anonymiser:
                 value = self.keys.dec(enc)
             except Exception:
                 continue
-            if not refused_find(value):
+            if not refused_find(value, self.loc):
                 saved.append((value, tok))
         known = {e[0].lower() for e in entries + saved}
         entries += [(w, "[NAME]") for w in exact if w.lower() not in known]
@@ -541,7 +585,7 @@ class Anonymiser:
         # town) or the app's own wording; one that reaches beyond it (a park named after the town) still counts (#51).
         # Contacts' names, usernames and nicknames are matched everywhere, inside a town name too: over-matching is the
         # safe side.
-        guarded = [(m.start(), m.end()) for r in (PLACE_RE, APP_RE) for m in r.finditer(text)]
+        guarded = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
 
         def free(s, e):
             return not any(s < pe and e > ps for ps, pe in protected)
@@ -550,13 +594,13 @@ class Anonymiser:
             for m in pat.finditer(text):
                 if free(m.start(), m.end()) and not (src == "saved" and _inside(m.start(), m.end(), guarded)):
                     spans.append((m.start(), m.end(), "person", tok, src))
-        # A Singapore town becomes a stable place stand-in, one per town however it is written (#130): with where
-        # someone lives or works, a town narrows them down. Countries stay as written.
-        for m in TOWN_RE.finditer(text):
+        # A town of a region that is switched on becomes a stable place stand-in, one per town however it is written
+        # (#130, #204). Countries stay as written.
+        for m in (self.loc.town_re.finditer(text) if self.loc.town_re else ()):
             if free(m.start(), m.end()):
                 town = " ".join(m.group(0).split()).lower()
                 spans.append((m.start(), m.end(), "place", self.token_for("place", town, "town"), "town"))
-        for kind, pat in PATTERNS:
+        for kind, pat in self.loc.patterns:
             if kind == "DATE" and self.c.get("anonymiser.dates") != "relative":
                 continue
             for m in pat.finditer(text):
@@ -570,7 +614,7 @@ class Anonymiser:
                 if not free(s, e):
                     continue
                 named = r.entity_type in ("PERSON", "LOCATION", "ORGANIZATION")
-                if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface) or _inside(s, e, guarded)
+                if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or _inside(s, e, guarded)
                               or mid_word(text, s, e)):
                     continue  # checked before token_for, so a refused find is never saved
                 if r.entity_type == "PERSON":
@@ -589,7 +633,7 @@ class Anonymiser:
         # words are refused (a stopword, a common English word, a town, the app's own wording).
         for s, e, _score in self._name_model_spans(text):
             surface = text[s:e]
-            if (not free(s, e) or TOKEN_RE.fullmatch(surface) or refused_find(surface) or _inside(s, e, guarded)
+            if (not free(s, e) or TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or _inside(s, e, guarded)
                     or mid_word(text, s, e)):
                 continue
             spans.append((s, e, "person", self.token_for("person", surface, "name_model"), "name_model"))
@@ -622,7 +666,7 @@ class Anonymiser:
                 cleaned, more = self._apply(cleaned, extra)
                 reps += more
         if caps:
-            extra = caps_spans(cleaned)
+            extra = caps_spans(cleaned, self.loc)
             if extra:
                 cleaned, more = self._apply(cleaned, extra)
                 reps += more
@@ -639,11 +683,11 @@ class Anonymiser:
         finds = _sweep_cached(self.llm, text)
         spans = []
         protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
-        inside = [(m.start(), m.end()) for r in (PLACE_RE, APP_RE) for m in r.finditer(text)]
+        inside = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
         for item in finds:
             surface = (item.get("text") or "").strip()
             kind = item.get("kind", "other")
-            if TOKEN_RE.fullmatch(surface) or refused_find(surface):
+            if TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc):
                 continue
             hits = [m for m in re.finditer(re.escape(surface), text)
                     if not any(m.start() < pe and m.end() > ps for ps, pe in protected)
@@ -720,7 +764,7 @@ class Anonymiser:
             except Exception:
                 continue
             # a find refused already (#51, #56) isn't replaced everywhere, so there is nothing to retire
-            if ordinary_phrase(value) and (retired or not refused_find(value)):
+            if ordinary_phrase(value) and (retired or not refused_find(value, self.loc)):
                 out.append((pid, source, " ".join(value.split())))
         return out
 
@@ -728,7 +772,7 @@ class Anonymiser:
         """Whether any name the app knows (a contact's name, its parts and runs, a nickname or username, or a saved
         Presidio or sweep find) is in text outside a stand-in: the last check before a task goes out (#60)."""
         protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
-        guarded = [(m.start(), m.end()) for r in (PLACE_RE, APP_RE) for m in r.finditer(text)]
+        guarded = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
         for pat, _tok, src in self._known_names():
             for m in pat.finditer(text):
                 if not any(m.start() < pe and m.end() > ps for ps, pe in protected) \

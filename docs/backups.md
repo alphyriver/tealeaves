@@ -4,7 +4,7 @@ The backup service in `app/docker-compose.yml` makes an encrypted copy of the da
 
 ## What it does
 
-At `BACKUP_AT` (02:30 by default, in `TZ`), `postgres/backup.sh`:
+At `BACKUP_AT` (02:30 by default, in `TZ`, which is UTC unless `.env` sets it, for example `TZ=Europe/Berlin`), `postgres/backup.sh`:
 
 1. runs `pg_dump -Fc` with zstd compression, from the same Postgres image as the server, so the versions match;
 2. encrypts the dump with [age](https://age-encryption.org) to the public key in `secrets/backup_age_recipient`, and writes it to `backups/daily/tealeaves-YYYY-MM-DD-HHMMSS.dump.age`;

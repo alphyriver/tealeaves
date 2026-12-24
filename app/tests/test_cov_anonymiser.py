@@ -23,8 +23,12 @@ from tealeaves.privacy import names
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
 
+# These tests use Singapore's patterns and towns (anonymiser.regions, #204); tests/test_locale.py covers the default.
+SG = an.locale(("sg",))
+
+
 def _cfg(**anon):
-    return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"presidio": False, **anon}}))
+    return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"presidio": False, "regions": ["sg"], **anon}}))
 
 
 @pytest.fixture()
@@ -245,8 +249,8 @@ def test_a_find_that_ends_inside_a_word_is_skipped_but_chinese_is_not_split_by_s
 
 @pytest.mark.parametrize("surface", ["C379", "c379", "C441.1", "B2", "3pm", "12:30", "12", "blk 5"])
 def test_codes_are_refused_but_names_with_letters_only_are_not(surface):
-    assert an.refused_find(surface) is (surface != "blk 5")
-    assert not an.refused_find("Zorblax")
+    assert an.refused_find(surface, SG) is (surface != "blk 5")
+    assert not an.refused_find("Zorblax", SG)
 
 
 def test_mid_word_tells_a_piece_of_a_word_from_a_whole_one():
@@ -566,7 +570,7 @@ def test_the_sweep_saves_no_stopword_and_nothing_seen_only_inside_a_town(conn, k
     ("toa payoh", True), ("Toa  Payoh", True), ("Tan", True), ("Darren", False), ("payoh", False), ("", True),
 ])
 def test_which_finds_are_refused(surface, refused):
-    assert an.refused_find(surface) is refused
+    assert an.refused_find(surface, SG) is refused
 
 
 # ---------- common English words and fixed text (#56) ----------
@@ -574,9 +578,9 @@ def test_which_finds_are_refused(surface, refused):
 def test_common_english_words_are_refused_but_names_and_name_words_are_not():
     assert len(an.COMMON_ENGLISH) > 3000
     for word in ("integer", "number", "type", "time", "true", "object", "string"):
-        assert an.refused_find(word), word
+        assert an.refused_find(word, SG), word
     for name in ("Darren", "Jo", "Grant", "Summer", "Bill"):  # names, and words that are common names
-        assert not an.refused_find(name), name
+        assert not an.refused_find(name, SG), name
 
 
 def test_a_presidio_find_that_is_a_common_word_is_never_saved(conn, keyring, monkeypatch):
@@ -600,7 +604,7 @@ def test_kept_fields_pass_through_unchanged_and_the_rest_is_cleaned(conn, keyrin
 # ---------- capitalised words that aren't known (#60) ----------
 
 def _caps(text):
-    return [text[s:e] for s, e, *_ in an.caps_spans(text)]
+    return [text[s:e] for s, e, *_ in an.caps_spans(text, SG)]
 
 
 def test_a_capitalised_word_that_is_not_an_ordinary_word_is_taken_for_a_name():
@@ -765,9 +769,9 @@ TRANSCRIPT = ("[Day 0 Fri 10:45] Ottoline Varga: we went to the market\n"
 def test_finds_that_reach_into_a_transcripts_structure_are_refused():
     for surface in ("[Day", "Day 0]", "Ottoline:", "Ottoline: well", "<photo>", "line\nnext", "Person_004 Varga",
                     "Self Brimley", "[NAME]", "Varga:"):
-        assert an.refused_find(surface), surface
+        assert an.refused_find(surface, SG), surface
     for surface in ("Ottoline", "Brimley", "Mrs Varga", "St. Agnes", "O'Brien", "Ah Boy"):
-        assert not an.refused_find(surface), surface
+        assert not an.refused_find(surface, SG), surface
 
 
 def test_saved_finds_saved_across_the_structure_no_longer_eat_headers_or_colons(conn, keyring):

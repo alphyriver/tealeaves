@@ -12,7 +12,6 @@ import logging
 import re
 from datetime import datetime
 from urllib.parse import quote, urlparse, urlsplit
-from zoneinfo import ZoneInfo
 
 import anyio
 from fastapi import APIRouter, Form, Request
@@ -242,7 +241,7 @@ def sign_in(request: Request, username: str = Form(""), password: str = Form("")
     with db.tx() as conn:
         result, value = auth.check_password(conn, username[:200], password[:1000], address)
         ctx = sign_in_context(conn)
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(cfg.Config.load(conn))
     if result == "ok":
         log.info("signed in: the built-in admin")
         return _signed_in(request, value, next)

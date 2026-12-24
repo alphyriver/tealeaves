@@ -609,8 +609,7 @@ def _when(c, at: datetime | None, now: datetime) -> dict:
         return {}
     if (c.get("anonymiser.dates") or "relative") == "relative":
         return {"days_ago": (now - at).days}
-    from zoneinfo import ZoneInfo
-    return {"date": at.astimezone(ZoneInfo(c.get("timezone") or "Asia/Singapore")).date().isoformat()}
+    return {"date": at.astimezone(cfg.tz(c)).date().isoformat()}
 
 
 def _who(conn, c, person: str) -> tuple[int | None, dict | None]:

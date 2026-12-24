@@ -152,7 +152,7 @@ def test_person_and_date_filters_narrow_what_is_read(conn, chat):
     from zoneinfo import ZoneInfo
     starts = {sid: s for sid, s in conn.execute("SELECT id, started_at FROM sessions WHERE chat_id = %s",
                                                 (chat_id,))}
-    middle = starts[sids[1]].astimezone(ZoneInfo("Asia/Singapore")).date()   # dates are in your time zone
+    middle = starts[sids[1]].astimezone(ZoneInfo("UTC")).date()   # dates are in your time zone
     qid = ask.ask(conn, "about 1", pid, middle, middle)
     llm_jobs.job_ask(_ctx(conn, llm=AskLLM()), {"question_id": qid})
     assert ask.get(conn, qid)["read"] == [sids[1]]

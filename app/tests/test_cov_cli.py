@@ -155,7 +155,7 @@ def test_telegram_login_hands_over_the_folder(monkeypatch, argv, expected):
 def testset(tmp_path):
     p = tmp_path / "set.jsonl"
     p.write_text("\n".join(json.dumps(r) for r in [
-        {"text": "my number is 9123 4567, whatsapp me", "must_remove": ["9123 4567"]},
+        {"text": "my number is +44 20 7946 0958, whatsapp me", "must_remove": ["+44 20 7946 0958"]},
         {"text": "mail me at zed.example@example.com", "must_remove": ["zed.example@example.com"]},
         {"text": "Zorblax Quint is coming over", "must_remove": ["Zorblax Quint"]},
     ]) + "\n\n")
@@ -169,7 +169,7 @@ def test_anonymiser_eval_reports_recall_and_misses(conn, secrets, testset, capsy
     assert e.value.code == 0
     out = capsys.readouterr().out
     assert "recall 66.7% on 3 identifying strings" in out
-    assert "missed 'Zorblax Quint'" in out and "9123 4567'" not in out.split("missed", 1)[1]
+    assert "missed 'Zorblax Quint'" in out and "+44 20 7946 0958'" not in out.split("missed", 1)[1]
     state = cfg.get_state(conn, "anonymiser_recall")
     assert state["file"] == "set.jsonl" and state["sweep"] is False and abs(state["recall"] - 2 / 3) < 1e-9
     # the test set's stand-ins are not kept

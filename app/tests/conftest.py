@@ -54,3 +54,13 @@ def _signed_in(request, monkeypatch):
 def real_sign_in():
     """Marks a test that goes through the real sign-in gate (see _signed_in)."""
     yield
+
+
+@pytest.fixture()
+def singapore(tmp_path, monkeypatch):
+    """A config.yaml for tests whose data is set in Singapore: its time zone and the anonymiser's sg patterns. The
+    defaults name no country (#204)."""
+    p = tmp_path / "singapore.yaml"
+    p.write_text("timezone: Asia/Singapore\nanonymiser:\n  regions: [sg]\n")
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(p))
+    return p

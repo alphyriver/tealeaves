@@ -55,7 +55,7 @@ def _job(conn, type_, status="failed", scope="{}", attempts=3, error="boom\nseco
 
 # ---------------------------------------------------------------- status
 
-def test_status_ignores_a_garbled_telegram_wait_and_dates_an_old_model_answer(conn):
+def test_status_ignores_a_garbled_telegram_wait_and_dates_an_old_model_answer(conn, singapore):
     from tealeaves import config as cfg
     cfg.set_state(conn, "telegram_flood_wait", {"until": "not a time"})
     last_ok = NOW - timedelta(days=3)
@@ -68,7 +68,7 @@ def test_status_ignores_a_garbled_telegram_wait_and_dates_an_old_model_answer(co
     assert f"Last answer: {local:%-d %b, %H:%M}." in page  # an earlier day carries its date
 
 
-def test_status_says_when_a_one_off_job_holds_the_gpu(conn):
+def test_status_says_when_a_one_off_job_holds_the_gpu(conn, singapore):
     """#78: while name model training holds the GPU queue, Status says what waits and until when at the latest."""
     from tealeaves import jobs
     assert "GPU jobs are paused" not in _flat(_client().get("/").text)

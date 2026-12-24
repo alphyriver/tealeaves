@@ -10,12 +10,13 @@ import logging
 import os
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import yaml
 
 DEFAULTS: dict[str, Any] = {
     "me": {"display_name": "Me", "telegram_user_id": None, "names": []},
-    "timezone": "Asia/Singapore",
+    "timezone": "UTC",  # an IANA name such as Europe/Berlin; every date, hour and week is counted in it
     "import": {
         "schedule": "0 3 * * *",
         "inbox_dir": "/data/inbox",
@@ -87,6 +88,10 @@ DEFAULTS: dict[str, Any] = {
         "outside": {"enabled": None, "require_preview": "per_job_type", "monthly_token_budget": 2_000_000},
     },
     "anonymiser": {
+        # regions (#204): the countries whose own patterns the anonymiser also runs, such as ["sg"] for Singapore's
+        # towns, phone numbers, NRIC and FIN, postal codes and block and unit numbers. Empty: only the general
+        # patterns (emails, URLs, international phone numbers, street addresses, codes, dates).
+        "regions": [],
         "dates": "relative",
         "llm_sweep": True,
         "llm_sweep_mcp": False,
@@ -200,6 +205,15 @@ def route(c: "Config", job_type: str) -> str:
     """Where a job runs: outside only when its route says so and sending to an outside model is on."""
     wanted = c.get(f"analysis.routes.{job_type}") or "local"
     return "outside" if wanted == "outside" and outside_enabled(c) else "local"
+
+
+def tz_name(c: "Config") -> str:
+    """The time zone every figure is counted in: timezone in config.yaml, UTC when it is unset (#204)."""
+    return c.get("timezone") or DEFAULTS["timezone"]
+
+
+def tz(c: "Config") -> ZoneInfo:
+    return ZoneInfo(tz_name(c))
 
 
 def _deep_merge(base: dict, override: dict) -> dict:

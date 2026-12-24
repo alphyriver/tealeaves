@@ -230,7 +230,7 @@ def home(request: Request):
                       (SELECT count(*) FROM chats WHERE skipped_reason IS NOT NULL),
                       ({TRACKED_PEOPLE}), (SELECT count(*) FROM sessions),
                       (SELECT count(*) FROM findings WHERE superseded_by IS NULL)""").fetchone()
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(cfg.Config.load(conn))
         steps = figures.pipeline(conn)
         cover = figures.coverage(conn, datetime.now(tz).date())
         whose = _job_people(conn, failed)
@@ -260,7 +260,7 @@ def runs_page(request: Request, page: int = 1, show: str = "all"):
     if show not in runs.RUN_SHOWS:
         show = "all"
     with db.tx() as conn:
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(cfg.Config.load(conn))
         total = runs.count_runs(conn, show)
         pages = max(1, -(-total // runs.RUNS_PAGE))
         page = min(max(page, 1), pages)
@@ -276,7 +276,7 @@ def run_page(request: Request, run_id: int):
 
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(c)
         run = runs.get_run(conn, run_id, tz)
         checks = regression.reports_for(conn, run_id) if run else []
         logged = analysis_log.entries(conn, tz, run_id) if run else []
@@ -314,7 +314,7 @@ def run_export_route(run_id: int, back: str | None = Form(None)):
         c = cfg.Config.load(conn)
         try:
             out = run_export.export_run(conn, run_id, c.get("exports.runs_dir") or "/data/runs",
-                                        ZoneInfo(c.get("timezone") or "Asia/Singapore"))
+                                        cfg.tz(c))
         except run_export.ExportError as e:
             return RedirectResponse(f"/runs/{run_id}?error={quote_plus(str(e))}", status_code=303)
     rows = sum(f["rows"] for f in out["files"].values())
@@ -333,7 +333,7 @@ def _int_or_none(value: str | None) -> int | None:
 def log_page(request: Request, run: str | None = None):
     """The analysis log (#9): questions with what you expected, written before looking, and what you found."""
     with db.tx() as conn:
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(cfg.Config.load(conn))
         entries = analysis_log.entries(conn, tz)
         choices = analysis_log.run_choices(conn, tz)
         count = analysis_log.counts(conn)
@@ -382,7 +382,7 @@ def regression_page(request: Request, report_id: int):
         rep = regression.get_report(conn, report_id)
         if rep is None:
             return RedirectResponse("/?error=No+such+regression+check.", status_code=303)
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(cfg.Config.load(conn))
         ids = {x["person_id"] for x in rep["rollups"].get("largest_changes", []) if x.get("person_id")}
         names = dict(conn.execute("SELECT id, display_name FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL",
                                   (sorted(ids),)).fetchall()) if ids else {}
@@ -455,7 +455,7 @@ def _imports(conn, limit: int, offset: int = 0, show: str = "all") -> list[dict]
             FROM imports i LEFT JOIN telegram_dialogs d ON d.platform_chat_id = i.current_chat
             {IMPORT_SHOWS[show]} ORDER BY i.id DESC LIMIT %s OFFSET %s""", (limit, offset))
     names = [c.name for c in cur.description]
-    tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+    tz = cfg.tz(cfg.Config.load(conn))
     rows = [dict(zip(names, r)) for r in cur.fetchall()]
     for r in rows:  # shown in the configured timezone, not the database's
         r["started_at"] = r["started_at"] and r["started_at"].astimezone(tz)
@@ -548,7 +548,7 @@ def import_page(request: Request):
     next_pull = None
     if nightly:
         from croniter import croniter
-        tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(c)
         next_pull = croniter(c.get("import.schedule") or "0 3 * * *", datetime.now(tz)).get_next(datetime)
     return render(request, "import.html", step=step, account=account, picked=picked,
                   mode=c.get("import.platforms.telegram.selection") or "all", running=running, uploads=uploads,
@@ -577,7 +577,7 @@ async def upload(file: UploadFile):
     if verdict != "ok":
         tmp.unlink()
         if verdict == "duplicate":
-            tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+            tz = cfg.tz(c)
             day = when.astimezone(tz).strftime("%-d %b %Y") if when else ""
             return RedirectResponse(f"/import?duplicate={quote_plus(day)}", status_code=303)
         return RedirectResponse(f"/import?upload_error={verdict}", status_code=303)
@@ -595,7 +595,7 @@ async def upload(file: UploadFile):
 # ---------------------------------------------------------------- mood check-in (#51)
 
 def _tz_name(conn) -> str:
-    return cfg.Config.load(conn).get("timezone") or "Asia/Singapore"
+    return cfg.tz_name(cfg.Config.load(conn))
 
 
 def _today(conn):
@@ -766,7 +766,7 @@ def telegram_page(request: Request, msg: str | None = None, error: str | None = 
     q, show = q.strip(), show if show in ("all", "pulled", "not") else "all"
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(c)
         now = datetime.now(tz)
         store = tg.DbStore(conn)
         account = store.load()
@@ -1069,7 +1069,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
     with db.tx() as conn:
         me = db.me_person_id(conn)
         c = cfg.Config.load(conn)
-        tzname = c.get("timezone") or "Asia/Singapore"
+        tzname = cfg.tz_name(c)
         tz = ZoneInfo(tzname)
         now = datetime.now(tz)
         rows = _people_rows(conn, me, tz)
@@ -1205,7 +1205,7 @@ def person(request: Request, pid: int):
                WHERE f.kind = 'summary' AND f.superseded_by IS NULL
                  AND ch.counterpart_person_id = %s AND ch.kind = 'direct'
                ORDER BY s.started_at DESC LIMIT 8""", (pid,)).fetchall()
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(cfg.Config.load(conn))
         today = datetime.now(tz).date()
         monthly = figures.person_monthly(conn, pid, today)
         together = figures.years_together(conn, pid)
@@ -1243,7 +1243,7 @@ def you(request: Request):
     person against your own average, and what you owe. The questionnaire it once planned is out of scope."""
     with db.tx() as conn:
         me = db.me_person_id(conn)
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(cfg.Config.load(conn))
         today = datetime.now(tz).date()
         prof = conn.execute(
             """SELECT payload, confidence, created_at FROM findings
@@ -1341,7 +1341,7 @@ def merge_pick(request: Request, pid: int, q: str = ""):
                            (pid,)).fetchone()
         if row is None or pid == me:
             return RedirectResponse("/people?error=No+such+person.", status_code=303)
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(cfg.Config.load(conn))
         others = [r for r in _people_rows(conn, me, tz) if r["id"] != pid]
     name = row[1].casefold()
     if q:
@@ -1475,7 +1475,7 @@ def chats(request: Request, q: str = "", show: str = "all", page: int = 1, exclu
     out of imports. ?excluded=<id> shows the Undo line after an exclude."""
     q, show = q.strip(), show if show in CHAT_SHOWS else "all"
     with db.tx() as conn:
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(cfg.Config.load(conn))
         rows, kept_out = _chat_list(conn, tz)
     counts = {k: sum(1 for r in rows if k == "all" or r["state"] == k) for k in CHAT_SHOWS}
     found = [r for r in rows if (show == "all" or r["state"] == show)
@@ -1594,7 +1594,7 @@ def _settings(request: Request, section: str, index: bool):
         used = outbound.month_tokens(conn)
         short_effect = tiny.effect_words(conn, c) if section == "analysis" else ""
         signin_summary = signin.summary(conn)
-        signin_ctx = signin.settings_context(request, conn, ZoneInfo(c.get("timezone") or "Asia/Singapore")) \
+        signin_ctx = signin.settings_context(request, conn, cfg.tz(c)) \
             if section == "signin" else None
     values = {f.key: settings_page.current(c, f) for r in sec.rows for f in r.fields}
     r = render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index,
@@ -1607,7 +1607,7 @@ def _settings(request: Request, section: str, index: bool):
                   new_chats={"all": "pull it", "all_except": "pull it", "only": "leave it out"}.get(
                       c.get("import.platforms.telegram.selection") or "ask", "ask me first"),
                   server=settings_page.server_rows(c) if section == "server" else [],
-                  short_effect=short_effect, tz=c.get("timezone") or "Asia/Singapore")
+                  short_effect=short_effect, tz=cfg.tz_name(c))
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
         r.headers["content-security-policy"] = guard.csp((to,))
@@ -1856,7 +1856,7 @@ def privacy(request: Request, text: str = ""):
     text = text.strip()[:2000]
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(c)
         waiting = _waiting(conn, tz)
         approved = [{"kind": k, "title": outbound.purpose_label(k), "since": v.astimezone(tz),
                      "until": (v + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz)}
@@ -1942,7 +1942,7 @@ def privacy_finds(source: str = Form(...), since: str = Form(""), action: str = 
         return RedirectResponse("/privacy?error=" + quote_plus("Choose the first day of the finds to "
                                                                f"{action}.") + "#finds", status_code=303)
     with db.tx() as conn:
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(cfg.Config.load(conn))
         start = datetime(day.year, day.month, day.day, tzinfo=tz)
         if action == "retire":
             n = conn.execute("""UPDATE pseudonyms SET retired_at = now()
@@ -1967,7 +1967,7 @@ def privacy_finds(source: str = Form(...), since: str = Form(""), action: str = 
 def privacy_sent(request: Request, page: int = 1):
     """Every send, newest first, 50 to a page."""
     with db.tx() as conn:
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(cfg.Config.load(conn))
         total = conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0]
         pages = max(1, -(-total // SENT_PAGE))
         page = min(max(page, 1), pages)
@@ -2271,7 +2271,7 @@ def _token_rows(conn, tz) -> list[dict]:
 def _integrations(request: Request, created: dict | None = None, error: str | None = None, form: dict | None = None):
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(c)
         rows = _token_rows(conn, tz)
         calls = _call_rows(conn, tz, INTEGRATION_CALLS_SHOWN)
         total = conn.execute("SELECT count(*) FROM mcp_calls").fetchone()[0]
@@ -2375,7 +2375,7 @@ async def integrations_scope(request: Request, tid: int):
 def integrations_calls(request: Request, page: int = 1):
     """Every call from a connected app, newest first, 50 to a page."""
     with db.tx() as conn:
-        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(cfg.Config.load(conn))
         total = conn.execute("SELECT count(*) FROM mcp_calls").fetchone()[0]
         pages = max(1, -(-total // CALLS_PAGE))
         page = min(max(page, 1), pages)

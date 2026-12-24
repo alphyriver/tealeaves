@@ -48,7 +48,7 @@ LABELS = ("O", "B-PER", "I-PER")
 VERSION = "2"  # of how the training data is built; kept with the weights. 2: other detectors' names ignored (#77)
 # Words a name is never learned from: a contact called Joy or Will would teach the model that every "joy" and
 # "will" is a name.
-ORDINARY = (an.COMMON_WORDS | an.COMMON_ENGLISH | an.ORDINARY_ENGLISH | an.STOPWORDS | an.SG_TOWNS | an.COUNTRIES
+ORDINARY = (an.COMMON_WORDS | an.COMMON_ENGLISH | an.ORDINARY_ENGLISH | an.STOPWORDS | an.ALL_TOWNS | an.COUNTRIES
             | an.APP_WORDS | an.CAPS_ALLOW)
 _CJK = re.compile(r"[\u3400-\u9fff]")
 _PLACEHOLDER = re.compile(r"unknown(?:\s+\S+)?", re.IGNORECASE)
@@ -140,9 +140,10 @@ class Flagger:
     anonymiser, a find that is a refused word (a stopword, a common word, a town, the app's own wording) or lies
     wholly inside a town name or the app's wording doesn't count."""
 
-    def __init__(self, presidio=True, model=None):
+    def __init__(self, presidio=True, model=None, loc: an.Locale = an.GENERAL):
         self.engine = an.shared_presidio() if presidio else None
         self.model = model
+        self.loc = loc
 
     def spans(self, text: str) -> list[tuple[int, int]]:
         return self.spans_many([text])[0]
@@ -152,11 +153,11 @@ class Flagger:
         found = self.model.find(texts) if self.model is not None and texts else [[] for _ in texts]
         result = []
         for text, by_model in zip(texts, found):
-            out = [(s, e) for s, e, *_rest in an.caps_spans(text)]
+            out = [(s, e) for s, e, *_rest in an.caps_spans(text, self.loc)]
             out += [(r.start, r.end) for r in an.presidio_finds(self.engine, text, ["PERSON"])]
             out += [(s, e) for s, e, _p in by_model]
-            guarded = [(m.start(), m.end()) for r in (an.PLACE_RE, an.APP_RE) for m in r.finditer(text)]
-            result.append([(s, e) for s, e in out if not an.refused_find(text[s:e]) and not an._inside(s, e, guarded)])
+            guarded = [(m.start(), m.end()) for r in (self.loc.place_re, an.APP_RE) for m in r.finditer(text)]
+            result.append([(s, e) for s, e in out if not an.refused_find(text[s:e], self.loc) and not an._inside(s, e, guarded)])
         return result
 
 
@@ -452,7 +453,7 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
     with contextlib.ExitStack() as held:
         keep = held.enter_context(gpu) if gpu is not None and st.flag_with_gliner else None
         # GLiNER flags on the training device, and is let go before training, so it never shares the GPU with it.
-        flagger = Flagger(model=names.load(c, "gliner", st.device) if st.flag_with_gliner else None)
+        flagger = Flagger(model=names.load(c, "gliner", st.device) if st.flag_with_gliner else None, loc=an.locale_for(c))
         train_ex, test_ex, counts = collect(conn, forms, st, flagger)
         del flagger
         _free_gpu(st.device)

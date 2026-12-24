@@ -156,7 +156,7 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
     conn.commit()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
-        tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+        tz = cfg.tz(c)
         chats, me_id = parse_export(data, tz, c.get("me.telegram_user_id"))
         if me_id is None:
             log.warning("no account owner id in the export and me.telegram_user_id not set: "

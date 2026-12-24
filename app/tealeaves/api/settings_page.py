@@ -382,12 +382,19 @@ def _outside(c: cfg.Config) -> str:
             "check doesn't run and the reviewing model's label tasks wait")
 
 
+def _regions(c: cfg.Config) -> str:
+    regions = c.get("anonymiser.regions") or []
+    regions = [regions] if isinstance(regions, str) else regions
+    return ", ".join(str(r) for r in regions) if regions else "none, only the general ones"
+
+
 def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
     """Settings the server reads when it starts: (what, now, its config.yaml keys)."""
     ms = c.get("llm.model_server") or {}
     clf = c.get("analysis.classifier") or {}
     return [
-        ("Time zone for every figure", c.get("timezone") or "Asia/Singapore", ("timezone",)),
+        ("Time zone for every figure", cfg.tz_name(c), ("timezone",)),
+        ("Country patterns the anonymiser runs", _regions(c), ("anonymiser.regions",)),
         ("Summary model", f"{c.get('analysis.models.local')}, through the model gateway" + _outside(c),
          ("analysis.models.local",)),
         ("Outside and embedding models", f"{c.get('analysis.models.outside')}, {c.get('analysis.models.embed')}",

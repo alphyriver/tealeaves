@@ -17,7 +17,6 @@ import signal
 import time
 from datetime import datetime
 from pathlib import Path
-from zoneinfo import ZoneInfo
 
 from croniter import croniter
 
@@ -193,7 +192,7 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _on_sigterm)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-    tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+    tz = cfg.tz(c)
     schedule = c.get("import.schedule") or "0 3 * * *"
     it = croniter(schedule, datetime.now(tz))
     next_pull = it.get_next(datetime)

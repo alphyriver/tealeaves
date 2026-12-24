@@ -386,11 +386,11 @@ def test_gate_rows_say_each_state():
 def test_settings_say_why_an_outside_reader_reads_stand_ins(conn, monkeypatch):
     from tealeaves.api.settings_page import server_rows
     _routes(monkeypatch, [{"alias": "local-reader", "model": "anthropic/claude-x"}])
-    (what, now, keys) = server_rows(_cfg())[1]
+    (what, now, keys) = next(r for r in server_rows(_cfg()) if r[0] == "Summary model")
     assert what == "Summary model" and "address outside your network, so it reads stand-ins only" in now
     gate._forget_place()
     _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/q"}])
-    assert server_rows(_cfg())[1][1] == "local-reader, through the model gateway"
+    assert dict((w, n) for w, n, _k in server_rows(_cfg()))["Summary model"] == "local-reader, through the model gateway"
 
 
 # ---------- the worker's record of where your own model runs (#102) ----------

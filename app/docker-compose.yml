@@ -61,7 +61,7 @@ services:
     entrypoint: ["tealeaves-backup.sh"]
     command: ["run"]
     environment:
-      TZ: ${TZ:-Asia/Singapore}           # the time zone BACKUP_AT is in
+      TZ: ${TZ:-UTC}                      # the time zone BACKUP_AT is in: set TZ in .env, for example Europe/Berlin
       BACKUP_AT: ${BACKUP_AT:-02:30}
       PGHOST: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password

@@ -13,7 +13,6 @@ import random
 import re
 from datetime import datetime, timedelta, timezone
 from importlib import resources
-from zoneinfo import ZoneInfo
 
 from psycopg.types.json import Jsonb
 
@@ -102,7 +101,7 @@ def _number(value, default: float) -> float | None:
 class Ctx:
     def __init__(self, conn, c: cfg.Config, llm, job_id: int, run_id: int | None = None):
         self.conn, self.c, self.llm, self.job_id, self.run_id = conn, c, llm, job_id, run_id
-        self.tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
+        self.tz = cfg.tz(c)
         self.me = db.me_person_id(conn)
         row = conn.execute("SELECT display_name FROM persons WHERE id = %s", (self.me,)).fetchone()
         if row is None:
