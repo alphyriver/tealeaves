@@ -264,6 +264,14 @@ answer, or label from a fixed list in a result) and `manifest.json` (the run, ea
 SHA-256, and how many values were left out). Message text, quotes, evidence references, topic names
 and anything else a model wrote in its own words are never written. Exporting again replaces the files.
 
+## The analysis log
+
+Before you look at a run's numbers, open Analysis log in the contents and write the question, what you
+expect to find and the run it is about. Add what you found once you have looked. The question and the
+expectation can't be changed after they are saved, so each entry shows what was expected before the data
+was opened. Entries are kept in the database, so they are backed up with the rest; the dashboards' role
+can't read them.
+
 ## Sending work to Claude (off by default)
 
 Every job runs locally until you change its route on the Settings page. To use Claude for a job:
