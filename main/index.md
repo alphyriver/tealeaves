@@ -96,8 +96,8 @@
 | checks-politeness | `/checks/5` | phone | checks-politeness-phone.png |  |
 | sign-in | `/sign-in` | desktop | sign-in-desktop.png |  |
 | sign-in | `/sign-in` | phone | sign-in-phone.png |  |
-| sign-in-authentik | `/sign-in` | desktop | sign-in-authentik-desktop.png |  |
-| sign-in-authentik | `/sign-in` | phone | sign-in-authentik-phone.png |  |
+| sign-in-sso | `/sign-in` | desktop | sign-in-sso-desktop.png |  |
+| sign-in-sso | `/sign-in` | phone | sign-in-sso-phone.png |  |
 | sign-in-wrong | `/sign-in?error=wrong` | desktop | sign-in-wrong-desktop.png |  |
 | sign-in-wrong | `/sign-in?error=wrong` | phone | sign-in-wrong-phone.png |  |
 | signed-out | `/sign-in?out=1` | desktop | signed-out-desktop.png |  |
