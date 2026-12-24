@@ -188,6 +188,8 @@ MESSAGES = {
                "provider.",
     "invalid": "{provider} answered, but its answer couldn't be checked, so nobody was signed in. Ask the admin "
                "to run Test sign-in in Settings, Sign-in.",
+    "needs_key": "{provider} signs its answers with the client secret, and this server has none, so nobody was "
+                 "signed in. Ask the admin to choose a signing key in the {provider} provider.",
     "not_allowed": "{provider} signed you in as {who}, but that account may not use this server. Ask the "
                    "{provider} admin to add it.",
     "turned_away": "An admin turned this account away. Ask them if you think that's wrong.",
@@ -263,6 +265,8 @@ def oidc_start(request: Request, next: str = "/"):
 
 TEST_WORDS = {"unreachable": "the provider isn't answering", "expired": "the test took longer than 10 minutes",
               "refused": "the provider refused the sign-in", "invalid": "its answer couldn't be checked",
+              "needs_key": "the provider signs with the client secret (HS256) and none is set; choose a signing key "
+                           "in the provider, or add the secret",
               "not_allowed": "that account may not sign in", "off": "the issuer URL or client ID is missing"}
 
 

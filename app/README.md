@@ -90,11 +90,12 @@ ends stops refreshing and says so, with a link back to it after signing in again
   characters). Nobody types a password into a setup page, and none is stored in the database. Five wrong tries
   for a username, or twenty from one address, in 15 minutes make it wait until the oldest try is 15 minutes old.
 - **Authentik, or another OpenID Connect provider:** in Authentik, make an OAuth2/OpenID provider for tealeaves
-  (confidential client, the redirect URI that Settings, Sign-in shows, scopes `openid profile email`). Then fill
-  in the issuer URL, client ID, client secret and the allowed group or user in Settings, Sign-in, and run Test
-  sign-in. The client secret is stored encrypted with `secrets/session.key`; a `secrets/oidc_client_secret`
-  file, if present, is used instead. The sign-in uses the authorization code flow with PKCE, and the ID token's
-  signature, issuer, audience, expiry and nonce are checked.
+  (a confidential or public client, the redirect URI that Settings, Sign-in shows, scopes `openid profile
+  email`). Then fill in the issuer URL, client ID, client secret (left empty for a public client) and the allowed
+  group or user in Settings, Sign-in, and run Test sign-in. The client secret is stored encrypted with
+  `secrets/session.key`; a `secrets/oidc_client_secret` file, if present, is used instead. The sign-in uses the
+  authorization code flow with PKCE, and the ID token's signature, issuer, audience, expiry and nonce are checked.
+  A public client needs a provider signing key (RS256 or ES256), since HS256 tokens are checked with the secret.
 - **New Authentik accounts wait.** The first sign-in of an allowed user makes an account that sees only a
   waiting page, until an admin chooses Make admin in Settings, Sign-in, Accounts (or Turn away).
 - **Then turn the built-in admin off** in Settings, Sign-in. That's allowed only while an Authentik account is an
