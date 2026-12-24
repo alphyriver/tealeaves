@@ -446,3 +446,100 @@ def test_cli(app, conn, provider, capsys):
         main(["auth", "admin", "maybe"])
     with pytest.raises(SystemExit, match="usage"):
         main(["auth", "make-admin"])
+
+
+def test_tokens_that_cant_be_checked(app, conn, provider, monkeypatch):
+    """A malformed token, an algorithm tealeaves doesn't take, a key the provider doesn't list or a key that doesn't
+    fit: each signs nobody in and says the answer couldn't be checked, never an error page."""
+    set_up_oidc(admin(app))
+    for token in ("not-a-jwt", jwt.encode({"sub": "x"}, None, algorithm="none")):
+        monkeypatch.setattr(provider, "id_token", lambda token=token: token)
+        _, r = oidc_sign_in(app, provider)
+        assert r.headers["location"] == "/sign-in?error=invalid"
+    other = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    now = int(time.time())
+    claims = {"iss": ISSUER + "/", "aud": "tealeaves", "sub": "s", "iat": now, "exp": now + 60}
+    monkeypatch.setattr(provider, "id_token", lambda: jwt.encode({**claims, "nonce": provider.nonce}, other,
+                                                                 algorithm="RS256", headers={"kid": "k9"}))
+    _, r = oidc_sign_in(app, provider)
+    assert r.headers["location"] == "/sign-in?error=invalid"          # a key the provider doesn't list
+    monkeypatch.setattr(provider, "id_token", lambda: jwt.encode({**claims, "nonce": provider.nonce}, other,
+                                                                 algorithm="RS256", headers={"kid": "k1"}))
+    _, r = oidc_sign_in(app, provider)
+    assert r.headers["location"] == "/sign-in?error=invalid"          # listed, but not the key that signed it
+    from cryptography.hazmat.primitives.asymmetric import ec
+    eckey = ec.generate_private_key(ec.SECP256R1())
+    monkeypatch.setattr(provider, "id_token", lambda: jwt.encode({**claims, "nonce": provider.nonce}, eckey,
+                                                                 algorithm="ES256", headers={"kid": "k1"}))
+    _, r = oidc_sign_in(app, provider)
+    assert r.headers["location"] == "/sign-in?error=invalid"          # the RSA key can't check an ES256 token
+    conn.rollback()
+    assert conn.execute("SELECT count(*) FROM accounts WHERE provider = 'oidc'").fetchone()[0] == 0
+
+
+def test_discovery_that_doesnt_fit(app, provider, monkeypatch):
+    from tealeaves.api import oidc
+    a = admin(app)
+    set_up_oidc(a)
+    for doc in ([1, 2], {"issuer": "https://elsewhere.example/"}, {"issuer": ISSUER + "/"}):
+        oidc.forget_cache()
+        monkeypatch.setattr(oidc, "client", lambda doc=doc: httpx.Client(
+            transport=httpx.MockTransport(lambda r: httpx.Response(200, json=doc))))
+        assert client(app).get("/auth/oidc/start").headers["location"] == "/sign-in?error=invalid"
+
+
+def test_waiting_and_turned_away_words():
+    from tealeaves.api.signin import MESSAGES
+    assert "turned this account away" in MESSAGES["turned_away"]
+
+
+def test_small_cases(app, conn, secrets, provider, monkeypatch):
+    """The edges: a bad session length, decisions that can't be made, a replaced session.key, another provider's
+    name, a callback with no code, a provider that takes the secret in the form, and an empty allow list."""
+    from types import SimpleNamespace
+
+    from tealeaves import auth
+    from tealeaves.api import oidc
+    assert auth.session_days(SimpleNamespace(get=lambda k: "a week")) == 7
+    assert auth.session(conn, None) == (None, False)
+    with pytest.raises(auth.AuthError, match="Make admin or Turn away"):
+        auth.decide(conn, 1, "viewer")
+    with pytest.raises(auth.AuthError, match="no longer exists"):
+        auth.decide(conn, 999, "admin")
+    assert oidc.provider_name("https://login.example.org/realms/home") == "login.example.org"
+    assert oidc.provider_name("") == "your sign-in provider"
+    assert oidc.pending("not a cookie") is None
+    assert isinstance(oidc.client(), httpx.Client)
+    a = admin(app)
+    set_up_oidc(a)
+    (secrets / "session.key").write_text(Fernet.generate_key().decode())   # the stored secret can't be read now
+    conn.rollback()
+    assert auth.client_secret(conn) is None
+    set_up_oidc(a)
+    c = client(app)
+    state = provider.authorize(c.get("/auth/oidc/start").headers["location"])
+    assert c.get(f"/auth/callback?state={state}").headers["location"] == "/sign-in?error=invalid"   # no code
+    # a provider that takes the client secret in the form, and a token endpoint that isn't answering
+    real = provider.handle
+
+    def form_secret(request):
+        if request.url.path.endswith("/.well-known/openid-configuration"):
+            doc = real(request).json()
+            return httpx.Response(200, json={**doc, "token_endpoint_auth_methods_supported": ["client_secret_post"]})
+        if request.url.path.endswith("/token/"):
+            assert "client_secret=client-secret-0123" in request.content.decode()
+            raise httpx.ConnectError("down")
+        return real(request)
+    oidc.forget_cache()
+    monkeypatch.setattr(oidc, "client", lambda: httpx.Client(transport=httpx.MockTransport(form_secret)))
+    _, r = oidc_sign_in(app, provider)
+    assert r.headers["location"] == "/sign-in?error=unreachable"
+    # keys that can't be fetched
+    oidc.forget_cache()
+    monkeypatch.setattr(oidc, "client", lambda: httpx.Client(transport=httpx.MockTransport(
+        lambda r: httpx.Response(500) if r.url.path.endswith("/jwks/") else real(r))))
+    _, r = oidc_sign_in(app, provider)
+    assert r.headers["location"] == "/sign-in?error=unreachable"
+    conn.execute("UPDATE auth_config SET allow_value = ''")
+    assert oidc.allowed(conn, {"sub": "s", "groups": ["tealeaves"]}) is False
+    conn.rollback()

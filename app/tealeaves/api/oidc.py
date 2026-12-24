@@ -64,6 +64,8 @@ def discovery(issuer: str) -> dict:
             doc = r.json()
     except (httpx.HTTPError, ValueError) as e:
         raise OidcError("unreachable", type(e).__name__) from None
+    if not isinstance(doc, dict):
+        raise OidcError("invalid", "the discovery document isn't an object")
     if str(doc.get("issuer", "")).rstrip("/") != issuer.rstrip("/"):
         raise OidcError("invalid", "the discovery document names another issuer")
     for k in ("authorization_endpoint", "token_endpoint", "jwks_uri"):
@@ -130,7 +132,10 @@ def _jwks(uri: str, refresh: bool = False) -> dict:
 
 
 def _signing_key(token: str, doc: dict, secret: str):
-    header = jwt.get_unverified_header(token)
+    try:
+        header = jwt.get_unverified_header(token)
+    except jwt.PyJWTError:
+        raise OidcError("invalid", "the ID token isn't a JWT") from None
     alg = header.get("alg")
     if alg not in ALGORITHMS:
         raise OidcError("invalid", "the ID token is signed with an algorithm tealeaves doesn't accept")
@@ -140,7 +145,10 @@ def _signing_key(token: str, doc: dict, secret: str):
     for refresh in (False, True):  # the provider may have rotated its keys since they were cached
         for k in _jwks(doc["jwks_uri"], refresh).get("keys", []):
             if kid is None or k.get("kid") == kid:
-                return jwt.PyJWK(k, algorithm=alg).key, alg
+                try:
+                    return jwt.PyJWK(k, algorithm=alg).key, alg
+                except jwt.PyJWTError:
+                    raise OidcError("invalid", "the provider's key doesn't fit the ID token's algorithm") from None
     raise OidcError("invalid", "the ID token is signed with a key the provider doesn't list")
 
 
