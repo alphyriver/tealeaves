@@ -351,14 +351,25 @@ def pipeline(conn) -> dict:
         """SELECT (SELECT count(*) FROM messages),
                   (SELECT count(DISTINCT message_id) FROM message_scores),
                   (SELECT count(*) FROM sessions)""").fetchone()
-    skipped_sql = tiny.skipped_sql(cfg.Config.load(conn))
-    want, done, tiny_n = conn.execute(
+    from ..analysis.llm_jobs import current_model
+
+    c = cfg.Config.load(conn)
+    skipped_sql = tiny.skipped_sql(c)
+    # done: conversations whose summary is by the model in use now. older: those still showing a summary by an
+    # earlier model (after a model change), which stays on the page until it is written again.
+    want, done, older, tiny_n = conn.execute(
         f"""SELECT count(*) FILTER (WHERE NOT {skipped_sql}), count(*) FILTER (WHERE NOT {skipped_sql} AND EXISTS (
                       SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary'
-                        AND f.superseded_by IS NULL)), count(*) FILTER (WHERE {skipped_sql})
+                        AND f.superseded_by IS NULL AND f.model = %(model)s)),
+                  count(*) FILTER (WHERE NOT {skipped_sql} AND EXISTS (
+                      SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary'
+                        AND f.superseded_by IS NULL) AND NOT EXISTS (
+                      SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary'
+                        AND f.superseded_by IS NULL AND f.model = %(model)s)),
+                  count(*) FILTER (WHERE {skipped_sql})
            FROM sessions s JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
            WHERE ch.kind = 'direct' AND NOT ch.excluded AND ch.skipped_reason IS NULL
-             AND p.tracked AND NOT p.excluded""").fetchone()
+             AND p.tracked AND NOT p.excluded""", {"model": current_model(c, "session_summary")}).fetchone()
     tracked, profiled = conn.execute(
         """SELECT count(DISTINCT p.id), count(DISTINCT f.person_id) FROM persons p
            JOIN chats ch ON ch.counterpart_person_id = p.id AND ch.kind = 'direct'
@@ -396,6 +407,8 @@ def pipeline(conn) -> dict:
          "busy": bool(pending.get("classify"))},
         {"name": "Summarised", "pct": pct(done, want),
          "note": ((f"{done:,} of {want:,}" if want else "Track someone to start")
+                  + (f" by the current model; {older:,} by an earlier model show{'s' if older == 1 else ''} until each is written again"
+                     if older else "")
                   + (f"; {tiny_n:,} short one{'s' if tiny_n != 1 else ''} need{'s' if tiny_n == 1 else ''} none"
                      if tiny_n else "")),
          "busy": bool(pending.get("session_summary"))},
@@ -411,7 +424,7 @@ def pipeline(conn) -> dict:
         eta = "under an hour" if hours < 1 else f"about {round(hours)} hour{'s' if round(hours) != 1 else ''}" \
             if hours < 48 else f"about {round(hours / 24)} days"
     return {"steps": steps, "running": running, "importing": importing, "summaries_left": left, "summaries_done": done,
-            "summaries_want": want, "eta": eta, "per_hour": per_hour}
+            "summaries_older": older, "summaries_want": want, "eta": eta, "per_hour": per_hour}
 
 
 def coverage(conn, today: date, months: int = 48, chats: int = 6) -> dict:
