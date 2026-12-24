@@ -188,6 +188,9 @@ def test_agreement_per_side_needs_five_conversations_and_sets_the_word_lists_sta
     conn.execute("UPDATE check_items SET answer = jsonb_set(answer, '{politeness_them}', "
                  "to_jsonb(6 - (answer->>'politeness_them')::int)) WHERE batch_id = %s", (both,))
     assert cs.compute(conn)["politeness_words"]["status"] == "agree"
+    # both sides now have the same figure: the table names each side, so neither is dropped as a repeat
+    fig = {r["key"]: r for r in cs.table(cs.compute(conn))}["politeness_words"]["figure"]
+    assert fig.startswith("your messages: rank agreement ") and "; their messages: rank agreement " in fig
     cs.refresh(conn)
     line = cs.line(cs.latest(conn), cs.PERSON_SECTIONS["wording"])
     assert line["status"] == "agree"

@@ -153,7 +153,7 @@ def _politeness_results(conn) -> dict[str, dict]:
     models = checks.label_models(conn, row[0])
     return {s["key"]: {"batch": row[0], "n": s["conversations"],
                        "rho": None if s["rho"] is None else round(s["rho"], 2), "agree": s["agree"],
-                       "models": models, "unit": "conversations"}
+                       "models": models, "unit": "conversations", "side": s["name"].lower()}
             for s in checks.politeness_agreement(conn, row[0])["sides"]}
 
 
@@ -367,6 +367,8 @@ def table(statuses: dict) -> list[dict]:
                     {"people": "person", "conversations": "conversation"}.get(c.get("unit", "people"), "")
                 text = (f"{what} {v:.2f} over {c['n']}".replace("-", "−") if v is not None
                         else f"{c['n']} {unit} so far")
+                if c.get("side"):  # politeness has one figure per side: name it, so equal figures both show
+                    text = f"{c['side']}: {text}"
                 if text not in parts:
                     parts.append(text)
             figure = "; ".join(parts)
