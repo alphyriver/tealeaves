@@ -96,6 +96,13 @@ ends stops refreshing and says so, with a link back to it after signing in again
   `secrets/session.key`; a `secrets/oidc_client_secret` file, if present, is used instead. The sign-in uses the
   authorization code flow with PKCE, and the ID token's signature, issuer, audience, expiry and nonce are checked.
   A public client needs a provider signing key (RS256 or ES256), since HS256 tokens are checked with the secret.
+- **Or from the deploy config (#190):** set `TEALEAVES_OIDC_ISSUER` and `TEALEAVES_OIDC_CLIENT_ID` on the API
+  container (or `auth.oidc` in `config.yaml`; the environment wins), plus `TEALEAVES_OIDC_CLIENT_SECRET_FILE` for a
+  confidential client. Settings, Sign-in then shows the setup read-only. With `TEALEAVES_OIDC_ADMIN_GROUPS` and/or
+  `TEALEAVES_OIDC_USER_GROUPS` (comma-separated), the ID token's `groups` claim (`TEALEAVES_OIDC_GROUPS_CLAIM`)
+  decides access at every sign-in: admin, user (reads every page but the admin ones, changes nothing) or turned
+  away. Removing someone from a group takes effect at their next sign-in. `TEALEAVES_OIDC_PROVIDER_NAME` names
+  the sign-in button.
 - **New Authentik accounts wait.** The first sign-in of an allowed user makes an account that sees only a
   waiting page, until an admin chooses Make admin in Settings, Sign-in, Accounts (or Turn away).
 - **Then turn the built-in admin off** in Settings, Sign-in. That's allowed only while an Authentik account is an

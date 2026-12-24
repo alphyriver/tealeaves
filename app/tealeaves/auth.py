@@ -6,6 +6,11 @@ api/oidc.py) are created on their first sign-in and wait until an admin lets the
 turned off once an Authentik account is an admin, and turned back on from the server with
 `tealeaves auth admin on`.
 
+The Authentik setup can also come from the deploy config (#190): TEALEAVES_OIDC_* environment variables, or
+auth.oidc in config.yaml, with the environment winning. Then Settings shows it read-only, and when admin or user
+groups are given, each sign-in's groups claim decides the account's access (admin, user or turned away) in place
+of an admin letting accounts in one by one. A user reads every page and changes nothing.
+
 A session is a random token in an HttpOnly cookie. Only its SHA-256 is stored, so reading the database doesn't
 let anyone sign in. Sessions last auth.session_days (7) without use and are renewed at most once an hour while
 in use, so an open page doesn't write on every request.
@@ -14,6 +19,7 @@ from __future__ import annotations
 
 import hashlib
 import hmac
+import os
 import secrets
 from datetime import datetime, timedelta, timezone
 
@@ -30,8 +36,43 @@ USER_TRIES = 5                    # per username in WINDOW, then that username w
 ADDRESS_TRIES = 20                # per address in WINDOW, so one device can't try many usernames
 
 
+ACCESS = ("waiting", "admin", "user", "turned_away")
+
+# The deploy config's Authentik setup: environment variable, config.yaml key under auth.oidc
+DEPLOY_KEYS = {"issuer": "TEALEAVES_OIDC_ISSUER", "client_id": "TEALEAVES_OIDC_CLIENT_ID",
+               "client_secret_file": "TEALEAVES_OIDC_CLIENT_SECRET_FILE",
+               "admin_groups": "TEALEAVES_OIDC_ADMIN_GROUPS", "user_groups": "TEALEAVES_OIDC_USER_GROUPS",
+               "groups_claim": "TEALEAVES_OIDC_GROUPS_CLAIM", "provider_name": "TEALEAVES_OIDC_PROVIDER_NAME"}
+
+
 class AuthError(ValueError):
     """A change that isn't allowed, in words for the page."""
+
+
+def _groups(value) -> list[str]:
+    """A comma-separated string or a YAML list, as lowercased group names."""
+    items = value if isinstance(value, list) else str(value or "").split(",")
+    return [str(g).strip().lower() for g in items if str(g).strip()]
+
+
+def deploy_oidc() -> dict | None:
+    """The Authentik setup from the environment and config.yaml (environment first), or None when neither names an
+    issuer. Read on each call: it is two dictionary lookups and a small file, and a changed file is picked up."""
+    try:
+        yaml_part = (cfg.load_yaml().get("auth") or {}).get("oidc") or {}
+    except (OSError, ValueError):
+        yaml_part = {}
+    if not isinstance(yaml_part, dict):
+        yaml_part = {}
+    got = {k: (os.environ.get(env) or "").strip() or yaml_part.get(k) for k, env in DEPLOY_KEYS.items()}
+    issuer = str(got["issuer"] or "").strip().rstrip("/")
+    if not issuer:
+        return None
+    return {"issuer": issuer, "client_id": str(got["client_id"] or "").strip(),
+            "client_secret_file": str(got["client_secret_file"] or "").strip(),
+            "admin_groups": _groups(got["admin_groups"]), "user_groups": _groups(got["user_groups"]),
+            "groups_claim": str(got["groups_claim"] or "groups").strip(),
+            "provider_name": str(got["provider_name"] or "").strip()[:40]}
 
 
 def _now() -> datetime:
@@ -66,13 +107,13 @@ def _account(row) -> dict | None:
 
 
 def accounts(conn) -> list[dict]:
-    """Every account: the built-in admin first, then admins, those waiting, and those turned away."""
+    """Every account: the built-in admin first, then admins, users, those waiting, and those turned away."""
     rows = conn.execute(
-        """SELECT id, provider, username, access, created_at, decided_at, last_sign_in_at FROM accounts
-           ORDER BY provider <> 'builtin', array_position(ARRAY['admin', 'waiting', 'turned_away'], access),
+        """SELECT id, provider, username, access, created_at, decided_at, last_sign_in_at, from_groups FROM accounts
+           ORDER BY provider <> 'builtin', array_position(ARRAY['admin', 'user', 'waiting', 'turned_away'], access),
                     lower(username), id""").fetchall()
     return [{"id": r[0], "provider": r[1], "username": r[2], "access": r[3], "created_at": r[4],
-             "decided_at": r[5], "last_sign_in_at": r[6]} for r in rows]
+             "decided_at": r[5], "last_sign_in_at": r[6], "from_groups": r[7]} for r in rows]
 
 
 def find(conn, who: str) -> dict | None:
@@ -91,29 +132,55 @@ def oidc_admins(conn) -> int:
 
 def decide(conn, account_id: int, access: str) -> dict:
     """Let an Authentik account in (admin) or turn it away. Turning away ends its sessions."""
-    if access not in ("admin", "turned_away"):
-        raise AuthError("Choose Make admin or Turn away.")
+    if access not in ("admin", "user", "turned_away"):
+        raise AuthError("Choose Make admin, Make user or Turn away.")
     acc = _account(conn.execute("SELECT id, provider, username, access FROM accounts WHERE id = %s",
                                 (account_id,)).fetchone())
     if acc is None:
         raise AuthError("That account no longer exists.")
     if acc["provider"] == "builtin":
         raise AuthError("The built-in admin is turned on or off under Built-in admin.")
-    if access == "turned_away" and acc["access"] == "admin" and oidc_admins(conn) == 1 and not builtin_on(conn):
-        raise AuthError(f"{acc['username']} is the only admin. Turn the built-in admin on before turning it away.")
+    if oidc_config(conn)["by_groups"]:
+        raise AuthError("Groups in the sign-in provider decide each account's access, so change its groups there.")
+    if access != "admin" and acc["access"] == "admin" and oidc_admins(conn) == 1 and not builtin_on(conn):
+        raise AuthError(f"{acc['username']} is the only admin. Turn the built-in admin on before changing that.")
     conn.execute("UPDATE accounts SET access = %s, decided_at = now() WHERE id = %s", (access, account_id))
     if access == "turned_away":
         conn.execute("DELETE FROM auth_sessions WHERE account_id = %s", (account_id,))
     return {**acc, "access": access}
 
 
-def oidc_account(conn, subject: str, username: str) -> dict:
-    """The account for an Authentik user, created as waiting on its first sign-in."""
+def oidc_account(conn, subject: str, username: str, access: str | None = None) -> dict:
+    """The account for an Authentik user. Without access it is created as waiting on its first sign-in and keeps
+    what an admin chose. With access (from its groups, #190) that is set at every sign-in."""
+    if access is None:
+        row = conn.execute(
+            """INSERT INTO accounts (provider, subject, username) VALUES ('oidc', %s, %s)
+               ON CONFLICT (provider, subject) DO UPDATE SET username = EXCLUDED.username
+               RETURNING id, provider, username, access""", (subject, username)).fetchone()
+        return _account(row)
+    if access not in ACCESS:
+        raise AuthError("Unknown access.")
     row = conn.execute(
-        """INSERT INTO accounts (provider, subject, username) VALUES ('oidc', %s, %s)
-           ON CONFLICT (provider, subject) DO UPDATE SET username = EXCLUDED.username
-           RETURNING id, provider, username, access""", (subject, username)).fetchone()
+        """INSERT INTO accounts (provider, subject, username, access, from_groups, decided_at)
+           VALUES ('oidc', %s, %s, %s, true, now())
+           ON CONFLICT (provider, subject) DO UPDATE SET username = EXCLUDED.username, access = EXCLUDED.access,
+               from_groups = true,
+               decided_at = CASE WHEN accounts.access = EXCLUDED.access THEN accounts.decided_at ELSE now() END
+           RETURNING id, provider, username, access""", (subject, username, access)).fetchone()
+    if access == "turned_away":
+        conn.execute("DELETE FROM auth_sessions WHERE account_id = %s", (row[0],))
     return _account(row)
+
+
+def turn_away_subject(conn, subject: str) -> None:
+    """An existing Authentik account whose groups no longer let it in (#190): turned away, its sessions ended.
+    Nobody new is added for a sign-in that isn't allowed."""
+    ids = [r[0] for r in conn.execute(
+        """UPDATE accounts SET access = 'turned_away', from_groups = true, decided_at = now()
+           WHERE provider = 'oidc' AND subject = %s AND access <> 'turned_away' RETURNING id""", (subject,))]
+    if ids:
+        conn.execute("DELETE FROM auth_sessions WHERE account_id = ANY(%s)", (ids,))
 
 
 # ---------------------------------------------------------------- the built-in admin
@@ -249,19 +316,44 @@ def _fernet() -> Fernet:
 
 
 def oidc_config(conn) -> dict:
+    """The Authentik setup in use: the deploy config's when it names an issuer (#190), else the one saved in
+    Settings."""
     row = conn.execute("""SELECT oidc_enabled, issuer, client_id, client_secret_enc, allow_kind, allow_value,
                                  builtin_enabled, last_test FROM auth_config WHERE id = 1""").fetchone() \
         or (False, "", "", None, "group", "", True, None)
-    from_file = bool(cfg.read_secret("oidc_client_secret", required=False))
-    return {"enabled": row[0], "issuer": row[1], "client_id": row[2], "has_secret": from_file or bool(row[3]),
-            "secret_from_file": from_file, "secret_hint": _hint(conn) if (from_file or row[3]) else "",
-            "allow_kind": row[4], "allow_value": row[5], "builtin_enabled": row[6], "last_test": row[7]}
+    d = deploy_oidc()
+    from_file = bool(_secret_from_file(d))
+    out = {"enabled": row[0], "issuer": row[1], "client_id": row[2], "has_secret": from_file or bool(row[3]),
+           "secret_from_file": from_file, "secret_hint": _hint(conn) if (from_file or row[3]) else "",
+           "allow_kind": row[4], "allow_value": row[5], "builtin_enabled": row[6], "last_test": row[7],
+           "from_deploy": False, "admin_groups": [], "user_groups": [], "groups_claim": "groups",
+           "by_groups": False, "provider_name": ""}
+    if d:
+        out.update({"enabled": True, "issuer": d["issuer"], "client_id": d["client_id"], "from_deploy": True,
+                    "admin_groups": d["admin_groups"], "user_groups": d["user_groups"],
+                    "groups_claim": d["groups_claim"], "provider_name": d["provider_name"],
+                    "by_groups": bool(d["admin_groups"] or d["user_groups"]),
+                    "has_secret": from_file, "secret_hint": _hint(conn) if from_file else ""})
+    return out
+
+
+def _secret_from_file(d: dict | None) -> str | None:
+    """The client secret from a file: the deploy config's TEALEAVES_OIDC_CLIENT_SECRET_FILE, else
+    secrets/oidc_client_secret."""
+    if d and d["client_secret_file"]:
+        try:
+            return open(d["client_secret_file"]).read().strip() or None
+        except OSError:
+            return None
+    return cfg.read_secret("oidc_client_secret", required=False)
 
 
 def client_secret(conn) -> str | None:
-    """secrets/oidc_client_secret if it exists, else the one entered in Settings."""
-    s = cfg.read_secret("oidc_client_secret", required=False)
-    if s:
+    """The secret from a file (see _secret_from_file), else the one entered in Settings. A deploy config with no
+    file means a public client, so a secret saved in Settings earlier isn't used with it."""
+    d = deploy_oidc()
+    s = _secret_from_file(d)
+    if s or d:
         return s
     row = conn.execute("SELECT client_secret_enc FROM auth_config WHERE id = 1").fetchone()
     enc = row[0] if row else None
@@ -280,6 +372,8 @@ def _hint(conn) -> str:
 
 def save_oidc(conn, *, enabled: bool, issuer: str, client_id: str, allow_kind: str, allow_value: str,
               secret: str | None = None) -> None:
+    if deploy_oidc():
+        raise AuthError("The sign-in setup comes from the server's deploy config, so it is changed there.")
     issuer = issuer.strip().rstrip("/")
     if issuer and not issuer.startswith("https://") and not issuer.startswith("http://localhost"):
         raise AuthError("The issuer URL has to start with https://.")

@@ -123,8 +123,24 @@ def _sign_in_setup() -> dict:
                        secret="demo-client-secret-k7Qz")
         admin = conn.execute("SELECT id FROM accounts WHERE provider = 'builtin'").fetchone()[0]
         waiting = auth.oidc_account(conn, "demo-sub", "sam")
+        reader = auth.oidc_account(conn, "demo-sub-2", "kim", "user")
         return {"admin": auth.start_session(conn, admin, "Firefox on Linux"),
-                "waiting": auth.start_session(conn, waiting["id"], "Safari on iPhone")}
+                "waiting": auth.start_session(conn, waiting["id"], "Safari on iPhone"),
+                "user": auth.start_session(conn, reader["id"], "Chrome on Android")}
+
+
+DEPLOY = {"TEALEAVES_OIDC_ISSUER": "https://auth.example.net/application/o/tealeaves/",
+          "TEALEAVES_OIDC_CLIENT_ID": "tealeaves", "TEALEAVES_OIDC_ADMIN_GROUPS": "tealeaves admins",
+          "TEALEAVES_OIDC_USER_GROUPS": "tealeaves readers"}
+
+
+def _deploy(on: bool) -> None:
+    """Authentik from the deploy config with groups (#190), as environment variables, or not."""
+    for k, v in DEPLOY.items():
+        if on:
+            os.environ[k] = v
+        else:
+            os.environ.pop(k, None)
 
 
 def _oidc(on: bool) -> None:
@@ -192,6 +208,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("signed-out-banner", "/people", {"banner": True}),
         ("waiting", "/waiting", {"session": "waiting"}),
         ("settings-signin", "/settings/signin", {"oidc": True}),
+        ("settings-signin-deploy", "/settings/signin", {"deploy": True}),
+        ("people-read-only", "/people", {"session": "user", "deploy": True}),
     ]
 
 
@@ -229,6 +247,7 @@ def main(argv=None) -> int:
             _gpu_hold(setup.get("gpu_hold", False))
             _reader(setup.get("reader"))
             _oidc(setup.get("oidc", False))
+            _deploy(setup.get("deploy", False))
             for width_name, (w, h) in WIDTHS.items():
                 context = browser.new_context(viewport={"width": w, "height": h})
                 who = setup.get("session", "admin")

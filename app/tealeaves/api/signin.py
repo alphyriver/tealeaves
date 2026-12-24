@@ -4,7 +4,7 @@ Every request needs a session except the sign-in pages, the Authentik callback, 
 check. Without one, a page load is sent to /sign-in (and comes back to the same page afterwards); a request made
 by a page that is already open (htmx, or live.js refreshing the page) gets 401, and the page says it was signed
 out instead of showing an error. An Authentik account that an admin hasn't let in yet reaches only the waiting
-page and Sign out.
+page and Sign out. A user (from its groups, #190) reads every page but the admin ones and changes nothing.
 """
 from __future__ import annotations
 
@@ -26,6 +26,17 @@ log = logging.getLogger(__name__)
 router = APIRouter()
 
 WAITING_OK = ("/waiting", "/sign-out")
+READ_ONLY = ("GET", "HEAD")
+USER_POSTS = ("/sign-out",)                                       # the only change a user may make (#190)
+ADMIN_PAGES = re.compile(r"^/(settings|integrations)(/|$)|^/chats/\d+/delete$|^/people/\d+/merge(/|$)")
+USER_REFUSED = b"Only an admin can change tealeaves. This account can read every page.\n"
+
+
+def user_may(method: str, path: str) -> bool:
+    """A user (#190) reads every page except the admin ones, and changes nothing but its own sign-out."""
+    if method in READ_ONLY:
+        return not ADMIN_PAGES.match(path)
+    return path in USER_POSTS
 
 
 def lookup(token: str | None) -> tuple[dict | None, bool]:
@@ -90,6 +101,13 @@ class SignInGate:
             else:
                 where = "/waiting"
             await _send(send, 303, b"", [(b"location", where.encode("latin-1"))])
+            return
+        if account["access"] == "user" and not user_may(scope.get("method", "GET"), path):
+            if scope.get("method") in READ_ONLY and not from_page:
+                await _send(send, 303, b"", [(b"location", b"/?msg=" + quote("Only an admin can open that page.")
+                                              .encode("latin-1"))])
+            else:
+                await _send(send, 403, USER_REFUSED, [(b"content-type", b"text/plain; charset=utf-8")])
             return
         scope.setdefault("state", {})["account"] = account
 
@@ -200,7 +218,7 @@ MESSAGES = {
 def sign_in_context(conn) -> dict:
     c = auth.oidc_config(conn)
     on = c["enabled"] and bool(c["issuer"] and c["client_id"])
-    return {"oidc_on": on, "provider": oidc.provider_name(c["issuer"]) if c["issuer"] else "Authentik",
+    return {"oidc_on": on, "provider": oidc.provider_name(c["issuer"], c["provider_name"]) if c["issuer"] else "Authentik",
             "host": urlsplit(c["issuer"]).hostname or "", "builtin_on": c["builtin_enabled"],
             "builtin_ready": auth.builtin_password() is not None}
 
@@ -279,7 +297,11 @@ def oidc_callback(request: Request):
         try:
             p, claims = oidc.finish(conn, params, request.cookies.get(oidc.COOKIE))
             who = oidc.username(claims)
-            if not oidc.allowed(conn, claims):
+            c = auth.oidc_config(conn)
+            role = oidc.group_access(c, claims) if c["by_groups"] else None
+            if not (role is not None if c["by_groups"] else oidc.allowed(conn, claims)):
+                if c["by_groups"] and purpose != "test":
+                    auth.turn_away_subject(conn, str(claims["sub"]))   # out of every group: it can't stay in
                 raise oidc.OidcError("not_allowed", username=who)
         except oidc.OidcError as e:
             log.warning("OIDC %s refused: %s", purpose, e.kind)
@@ -291,7 +313,7 @@ def oidc_callback(request: Request):
         if purpose == "test":
             auth.record_test(conn, True, who, "")
             return _clear(RedirectResponse("/settings/signin#test", status_code=303))
-        account = auth.oidc_account(conn, str(claims["sub"]), who)
+        account = auth.oidc_account(conn, str(claims["sub"]), who, role)
     if account["access"] == "turned_away":
         return _clear(RedirectResponse("/sign-in?error=turned_away", status_code=303))
     log.info("signed in with OIDC: account %s (%s)", account["id"], account["access"])
@@ -341,7 +363,7 @@ def settings_context(request: Request, conn, tz) -> dict:
             "redirect_uri": redirect_uri(request), "oidc_admins": auth.oidc_admins(conn),
             "builtin_ready": auth.builtin_password() is not None,
             "days": auth.session_days(cfg.Config.load(conn)),
-            "provider": oidc.provider_name(c["issuer"]) if c["issuer"] else "Authentik"}
+            "provider": oidc.provider_name(c["issuer"], c["provider_name"]) if c["issuer"] else "Authentik"}
 
 
 def summary(conn) -> str:
@@ -380,10 +402,11 @@ def test_oidc(request: Request):
 def decide(account_id: int, action: str = Form("")):
     with db.tx() as conn:
         try:
-            acc = auth.decide(conn, account_id, {"admin": "admin", "turn_away": "turned_away"}.get(action, ""))
+            acc = auth.decide(conn, account_id,
+                              {"admin": "admin", "user": "user", "turn_away": "turned_away"}.get(action, ""))
         except auth.AuthError as e:
             return _back(error=str(e), anchor="accounts")
-    done = "is an admin now" if acc["access"] == "admin" else "was turned away"
+    done = {"admin": "is an admin now", "user": "is a user now, reading only"}.get(acc["access"], "was turned away")
     return _back(msg=f"{acc['username']} {done}.", anchor="accounts")
 
 

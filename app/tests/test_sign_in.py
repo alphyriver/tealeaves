@@ -529,7 +529,7 @@ def test_small_cases(app, conn, secrets, provider, monkeypatch):
     from tealeaves.api import oidc
     assert auth.session_days(SimpleNamespace(get=lambda k: "a week")) == 7
     assert auth.session(conn, None) == (None, False)
-    with pytest.raises(auth.AuthError, match="Make admin or Turn away"):
+    with pytest.raises(auth.AuthError, match="Make admin, Make user or Turn away"):
         auth.decide(conn, 1, "viewer")
     with pytest.raises(auth.AuthError, match="no longer exists"):
         auth.decide(conn, 999, "admin")
@@ -570,3 +570,141 @@ def test_small_cases(app, conn, secrets, provider, monkeypatch):
     conn.execute("UPDATE auth_config SET allow_value = ''")
     assert oidc.allowed(conn, {"sub": "s", "groups": ["tealeaves"]}) is False
     conn.rollback()
+
+
+# ---------------------------------------------------------------- from the deploy config, with groups (#190)
+
+@pytest.fixture()
+def deploy(monkeypatch, tmp_path):
+    """Authentik set up from the environment: a public client, admins and users from groups."""
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "none.yaml"))
+    for k, v in {"ISSUER": ISSUER + "/", "CLIENT_ID": "tealeaves", "ADMIN_GROUPS": "Home Admins, ops",
+                 "USER_GROUPS": "readers"}.items():
+        monkeypatch.setenv("TEALEAVES_OIDC_" + k, v)
+    return monkeypatch
+
+
+def test_deploy_config_env_wins_over_yaml(monkeypatch, tmp_path, secrets):
+    from tealeaves import auth
+    y = tmp_path / "config.yaml"
+    y.write_text("auth:\n  oidc:\n    issuer: https://yaml.example.net/application/o/x/\n    client_id: from-yaml\n"
+                 "    admin_groups: [Owners]\n    groups_claim: roles\n")
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(y))
+    for k in auth.DEPLOY_KEYS.values():
+        monkeypatch.delenv(k, raising=False)
+    d = auth.deploy_oidc()
+    assert d["issuer"] == "https://yaml.example.net/application/o/x" and d["client_id"] == "from-yaml"
+    assert d["admin_groups"] == ["owners"] and d["user_groups"] == [] and d["groups_claim"] == "roles"
+    monkeypatch.setenv("TEALEAVES_OIDC_CLIENT_ID", "from-env")
+    monkeypatch.setenv("TEALEAVES_OIDC_ADMIN_GROUPS", " A ,b,, ")
+    d = auth.deploy_oidc()
+    assert d["client_id"] == "from-env" and d["admin_groups"] == ["a", "b"] and d["groups_claim"] == "roles"
+    y.write_text("auth:\n  session_days: 7\n")
+    monkeypatch.delenv("TEALEAVES_OIDC_CLIENT_ID")
+    monkeypatch.delenv("TEALEAVES_OIDC_ADMIN_GROUPS")
+    assert auth.deploy_oidc() is None                                   # no issuer: Settings decides, as before
+    # a secret file named by the deploy config
+    monkeypatch.setenv("TEALEAVES_OIDC_ISSUER", ISSUER)
+    f = tmp_path / "oidc_secret"
+    f.write_text("a-deploy-secret-from-a-file-Q3vX\n")
+    monkeypatch.setenv("TEALEAVES_OIDC_CLIENT_SECRET_FILE", str(f))
+    assert auth.client_secret(None) == "a-deploy-secret-from-a-file-Q3vX"
+    monkeypatch.setenv("TEALEAVES_OIDC_CLIENT_SECRET_FILE", str(tmp_path / "missing"))
+    assert auth.client_secret(None) is None
+
+
+def test_groups_decide_access_at_every_sign_in(app, conn, provider, deploy):
+    provider.secret = ""
+    page = client(app).get("/sign-in").text
+    assert "Sign in with Authentik" in page                              # on with no step in Settings
+    provider.groups = ["home admins"]                                     # case doesn't matter
+    c, r = oidc_sign_in(app, provider)
+    assert r.headers["location"] == "/chats"                              # straight in, no waiting
+    assert c.get("/settings").status_code == 200
+    conn.rollback()
+    assert conn.execute("SELECT access, from_groups FROM accounts WHERE provider = 'oidc'").fetchone() == ("admin", True)
+    # moved to the readers group: a user at the next sign-in
+    provider.groups = ["readers", "other"]
+    c, r = oidc_sign_in(app, provider)
+    assert r.headers["location"] == "/chats"
+    conn.rollback()
+    assert conn.execute("SELECT access FROM accounts WHERE provider = 'oidc'").fetchone()[0] == "user"
+    # out of every group: turned away, and its sessions end, so the earlier browser is signed out too
+    provider.groups = ["other"]
+    _, r = oidc_sign_in(app, provider)
+    assert r.headers["location"].startswith("/sign-in?error=not_allowed")
+    conn.rollback()
+    assert conn.execute("SELECT access FROM accounts WHERE provider = 'oidc'").fetchone()[0] == "turned_away"
+    assert c.get("/people").status_code == 303
+    # someone new in no group gets no account at all
+    provider.sub, provider.username = "sub-2", "kim"
+    _, r = oidc_sign_in(app, provider)
+    assert "not_allowed" in r.headers["location"]
+    conn.rollback()
+    assert conn.execute("SELECT count(*) FROM accounts WHERE provider = 'oidc'").fetchone()[0] == 1
+
+
+def test_a_user_reads_but_changes_nothing(app, conn, provider, deploy):
+    provider.secret, provider.groups = "", ["readers"]
+    c, _ = oidc_sign_in(app, provider)
+    for path in ("/", "/people", "/chats", "/privacy", "/log"):
+        assert c.get(path).status_code == 200, path
+    home = c.get("/").text
+    assert 'class="read-only"' in home and "can read tealeaves but not change it" in home
+    assert 'href="/settings"' not in home
+    for path in ("/settings", "/settings/signin", "/integrations", "/chats/1/delete", "/people/1/merge"):
+        r = c.get(path)
+        assert r.status_code == 303 and r.headers["location"].startswith("/?msg="), path
+    assert c.get("/settings", headers={"HX-Request": "true"}).status_code == 403
+    for path in ("/settings/signin/builtin", "/settings/signin/oidc", "/import", "/privacy/waiting/1",
+                 "/settings/signin/accounts/1", "/settings/signin/sign-out-others", "/people/1/merge/2"):
+        r = c.post(path, data={"on": "0"})
+        assert r.status_code == 403 and b"Only an admin" in r.content, path
+    conn.rollback()
+    assert conn.execute("SELECT builtin_enabled FROM auth_config").fetchone()[0] in (True, None)
+    r = c.post("/sign-out")
+    assert r.status_code == 303 and r.headers["location"] == "/sign-in?out=1"
+
+
+def test_deploy_settings_are_read_only(app, conn, provider, deploy):
+    a = admin(app)
+    page = a.get("/settings/signin").text
+    assert "deploy config" in page and 'action="/settings/signin/oidc"' not in page
+    assert "Admins: home admins, ops" in page and "Users: readers" in page and "public client" in page
+    assert "Change its groups in Authentik" not in page                   # no Authentik account yet
+    r = a.post("/settings/signin/oidc", data={"enabled": "1", "issuer": "https://other.example.net",
+                                               "client_id": "x", "allow_kind": "group", "allow_value": "x"})
+    assert "deploy%20config" in r.headers["location"] or "deploy+config" in r.headers["location"]
+    provider.secret, provider.groups = "", ["readers"]
+    oidc_sign_in(app, provider)
+    page = a.get("/settings/signin").text
+    assert "User, reads only" in page and "(from groups)" in page and "Change its groups in Authentik" in page
+    conn.rollback()
+    acc = conn.execute("SELECT id FROM accounts WHERE provider = 'oidc'").fetchone()[0]
+    r = a.post(f"/settings/signin/accounts/{acc}", data={"action": "admin"})
+    assert "error=" in r.headers["location"] and "groups" in r.headers["location"]
+    # the built-in admin stays until a group makes someone an admin
+    assert a.post("/settings/signin/builtin", data={"on": "0"}).headers["location"].startswith("/settings/signin?error=")
+    provider.groups = ["ops"]
+    oidc_sign_in(app, provider)
+    r = a.post("/settings/signin/builtin", data={"on": "0"})
+    assert r.headers["location"] == "/sign-in?out=1"
+
+
+def test_deploy_config_without_groups_lets_anyone_wait(app, conn, provider, deploy):
+    deploy.delenv("TEALEAVES_OIDC_ADMIN_GROUPS")
+    deploy.delenv("TEALEAVES_OIDC_USER_GROUPS")
+    deploy.setenv("TEALEAVES_OIDC_PROVIDER_NAME", "Home sign-in")
+    provider.secret, provider.groups = "", []
+    assert "Sign in with Home sign-in" in client(app).get("/sign-in").text
+    c, r = oidc_sign_in(app, provider)
+    assert r.headers["location"] == "/waiting"
+    a = admin(app)
+    page = a.get("/settings/signin").text
+    assert "who then waits until an admin lets them in" in page and "Make user" in page
+    conn.rollback()
+    acc = conn.execute("SELECT id FROM accounts WHERE provider = 'oidc'").fetchone()[0]
+    r = a.post(f"/settings/signin/accounts/{acc}", data={"action": "user"})
+    assert "reading%20only" in r.headers["location"] or "reading+only" in r.headers["location"]
+    assert c.get("/waiting").headers["location"] == "/"
+    assert c.post("/settings/signin/builtin", data={"on": "0"}).status_code == 403

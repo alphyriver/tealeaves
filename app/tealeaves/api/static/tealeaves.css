@@ -649,3 +649,7 @@ main.door .lede { font-size: 1.15rem; }
 .signed-out-bar span { flex: 1; min-width: 14rem; }
 .signed-out-bar a { font-weight: 500; }
 body.signed-out main, body.signed-out .contents ol { opacity: 0.55; }
+
+/* A user (#190) reads and changes nothing: the server refuses every change, and the controls aren't shown. */
+body.read-only main form[method="post"], body.read-only main [hx-post] { display: none; }
+.set .how code { overflow-wrap: anywhere; }

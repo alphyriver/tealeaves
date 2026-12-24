@@ -80,9 +80,12 @@ def forget_cache() -> None:
     _JWKS.clear()
 
 
-def provider_name(issuer: str) -> str:
-    """What the button says: Authentik for an Authentik issuer, else the issuer's host."""
+def provider_name(issuer: str, given: str = "") -> str:
+    """What the button says: the deploy config's name if it gives one, Authentik for an Authentik issuer, else the
+    issuer's host."""
     from urllib.parse import urlsplit
+    if given:
+        return given
     if "/application/o/" in issuer:
         return "Authentik"
     return urlsplit(issuer).hostname or "your sign-in provider"
@@ -203,8 +206,28 @@ def username(claims: dict) -> str:
     return str(claims.get("preferred_username") or claims.get("email") or claims["sub"])[:100]
 
 
+def group_access(c: dict, claims: dict) -> str | None:
+    """With admin or user groups in the deploy config (#190): admin if the groups claim names an admin group, else
+    user if it names a user group, else None (not allowed). Group names are compared without case."""
+    groups = claims.get(c["groups_claim"]) or []
+    if isinstance(groups, str):
+        groups = [groups]
+    if not isinstance(groups, list):
+        return None
+    have = {str(g).strip().lower() for g in groups}
+    if have & set(c["admin_groups"]):
+        return "admin"
+    if have & set(c["user_groups"]):
+        return "user"
+    return None
+
+
 def allowed(conn, claims: dict) -> bool:
     c = auth.oidc_config(conn)
+    if c["by_groups"]:
+        return group_access(c, claims) is not None
+    if c["from_deploy"]:
+        return True  # the provider's own policy decides who reaches tealeaves; each new account waits for an admin
     want = c["allow_value"].strip().lower()
     if not want:
         return False
