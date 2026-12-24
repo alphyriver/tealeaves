@@ -351,6 +351,18 @@ def _time(conn, ids: list[int]) -> dict:
     return {"by_kind": by_kind, "per_call": per_call}
 
 
+def compare_status(conn, base: list[int], cand: list[int]) -> dict:
+    """How far each metric had been checked (#36) as of the newest run on each side, and which statuses changed.
+    Reported, never a break: a status moves with the checks, not with the analysis."""
+    from . import check_status
+    before, after = check_status.as_of(conn, max(base)), check_status.as_of(conn, max(cand))
+    changed = [{"metric": m.key, "name": m.name, "before": check_status.STATUSES.get(before.get(m.key), "none stored"),
+                "after": check_status.STATUSES.get(after.get(m.key), "none stored")}
+               for m in check_status.REGISTRY if before.get(m.key) != after.get(m.key)]
+    return {"metrics": len(check_status.REGISTRY), "baseline": len(before), "candidate": len(after),
+            "changed": changed}
+
+
 # ---------------------------------------------------------------- the check
 
 def check(conn, baseline: str, candidate: str, tolerances: dict[str, float] | None = None,
@@ -367,6 +379,7 @@ def check(conn, baseline: str, candidate: str, tolerances: dict[str, float] | No
         "rollups": compare_rollups(conn, bside["rollups_run"], cside["rollups_run"], tolerances),
         "findings": compare_findings(conn, base, cand, max_changed),
         "time": {"baseline": _time(conn, base), "candidate": _time(conn, cand)},
+        "status": compare_status(conn, base, cand),
     }
     notes = []
     if not bside["pinned"]:
@@ -482,6 +495,11 @@ def format_text(report: dict) -> str:
                      f"{tr['people']} people, off by {tr['mean_gap']:g} on average")
     if tp.get("people"):
         lines.append(f"  Topics: {tp['overlap']:.0%} of names in common, averaged over {tp['people']} people")
+    st = report.get("status")
+    if st:
+        lines += ["", f"Check status: {len(st['changed'])} of {st['metrics']} metrics changed"
+                  + (":" if st["changed"] else ".")]
+        lines += [f"  {x['name']}: {x['before']} to {x['after']}" for x in st["changed"]]
     lines += ["", "Time and tokens:"]
     t = report["time"]
     for kind in sorted(set(t["baseline"]["by_kind"]) | set(t["candidate"]["by_kind"])):

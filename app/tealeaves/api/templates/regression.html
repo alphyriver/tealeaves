@@ -56,6 +56,16 @@
 {% if f.quotes.baseline.ratings or f.quotes.candidate.ratings %}<p class="prose">Ratings with a quote that passed the check: {{ pct(f.quotes.baseline.share) }} of {{ "{:,}".format(f.quotes.baseline.ratings) }} before, {{ pct(f.quotes.candidate.share) }} of {{ "{:,}".format(f.quotes.candidate.ratings) }} after.</p>{% endif %}
 </section>
 
+{% set st = rep.get('status') %}{% if st %}
+<section class="wide" data-key="status">
+<h2>How far each metric is checked</h2>
+<p class="key">The status of each metric as of the newest run on each side: Descriptive, AI not checked, Models agree or Models disagree. A change is reported, never a break.</p>
+{% if st.changed %}<table class="regression"><tr><th>Metric</th><th>Before</th><th>After</th></tr>
+{% for x in st.changed %}<tr><td>{{ x.name }}</td><td>{{ x.before }}</td><td>{{ x.after }}</td></tr>{% endfor %}</table>
+{% else %}<p class="prose">No status changed between the two sides, across {{ st.metrics }} metrics.</p>{% endif %}
+</section>
+{% endif %}
+
 {% set t = rep.time %}
 <section class="wide" data-key="time">
 <h2>Time and tokens</h2>

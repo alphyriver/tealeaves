@@ -350,10 +350,16 @@ def record_claude(conn, bid: int, iid: int, value: dict, model: str, prompt_vers
 
 
 def finish_if_done(conn, bid: int) -> None:
-    conn.execute(
+    """Mark a batch finished once every item is answered. A batch Claude finished may change how far the metrics
+    have been checked (#36), so the statuses are worked out again."""
+    done = conn.execute(
         """UPDATE check_batches SET finished_at = now() WHERE id = %s AND finished_at IS NULL
              AND EXISTS (SELECT 1 FROM check_items WHERE batch_id = %s)
-             AND NOT EXISTS (SELECT 1 FROM check_items WHERE batch_id = %s AND answered_at IS NULL)""", (bid, bid, bid))
+             AND NOT EXISTS (SELECT 1 FROM check_items WHERE batch_id = %s AND answered_at IS NULL)
+           RETURNING labeller""", (bid, bid, bid)).fetchone()
+    if done and done[0] == "claude":
+        from . import check_status
+        check_status.refresh_quietly(conn, batch_id=bid)
 
 
 def pick_for(shown: str, a_first: bool) -> str:

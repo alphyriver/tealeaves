@@ -27,3 +27,8 @@
 {%- if m.runs %} in {{ run_links(m.runs) }}{% if m.unrecorded %} and earlier, unrecorded work{% endif %}{% else %}, before tealeaves recorded runs{% endif %}
 {%- if m.latest %}{{ ', the latest' if m.count > 1 }} on {{ m.latest.strftime('%-d %b %Y') }}{% endif %}.</p>{% endif -%}
 {%- endmacro %}
+
+{# How far the metrics a section shows have been checked (#36), from check_status.line: one line that stands on its own. #}
+{% macro checked(c) -%}
+{%- if c %}<p class="muted checked" data-status="{{ c.status }}">{{ c.text }}</p>{% endif -%}
+{%- endmacro %}

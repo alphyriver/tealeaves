@@ -1,0 +1,371 @@
+"""How far each metric has been checked (#36), worked out from stored results and never typed in.
+
+Every metric the app shows is in REGISTRY with how it is made:
+- an exact count or ratio, or a count of words from a published word list: **Descriptive**;
+- a model's output (the local LLM, the mood and emotion classifiers): **AI, not checked** until a second model's
+  answers can be set against it, then **Models agree** or **Models disagree** by a stated threshold.
+
+The second model is Claude through the MCP work queue (#41): its trait ratings (#37) against the local model's
+ratings of the same people, and its conversation labels against the counts in the local model's summaries. Its
+model is the one the MCP client reported, which the app can't verify. Two models agreeing shows they are
+consistent, not that they are right.
+
+refresh() works the statuses out and stores a row for each metric whose status or figure changed, with the run
+(and the check batch) it came from, so a page reads the newest row and the regression check can compare the
+statuses as of two runs. Only numbers are stored: no message text, no names.
+"""
+from __future__ import annotations
+
+import fnmatch
+import logging
+from dataclasses import dataclass, field
+from typing import Any
+
+from psycopg.types.json import Jsonb
+
+from . import agreement, checks
+
+log = logging.getLogger(__name__)
+
+STATUSES = {
+    "descriptive": "Descriptive",
+    "unchecked": "AI, not checked",
+    "agree": "Models agree",
+    "disagree": "Models disagree",
+}
+KAPPA_AGREE = 0.4    # Cohen's kappa at which two raters' yes/no answers are said to agree ("moderate" from 0.41,
+                     # Landis and Koch 1977)
+CLAUDE = "Claude via MCP"
+# Runs after which a status may have changed: new summaries move the conversation-label figures, new person
+# labels the trait figures. Claude's answers arriving through MCP refresh too (check_jobs).
+REFRESH_KINDS = ("session_summary", "person_labels")
+
+MAKERS = {
+    "count": "counted exactly from the messages",
+    "words": "counted with published word lists",
+    "llm": "the local model",
+    "classifier": "a classifier model",
+}
+
+
+@dataclass(frozen=True)
+class Metric:
+    key: str
+    name: str
+    made: str                              # a key of MAKERS
+    rollups: tuple[str, ...] = ()          # metric_rollups names it covers (fnmatch patterns)
+    compare: tuple[str, ...] = field(default=())  # what it is checked against: "traits:<field>" or "sessions:<field>"
+
+    @property
+    def descriptive(self) -> bool:
+        return self.made in ("count", "words")
+
+
+def _m(key, name, made, rollups=(), compare=()):
+    return Metric(key, name, made, tuple(rollups), tuple(compare))
+
+
+REGISTRY: list[Metric] = [
+    # Counts and ratios from the messages themselves
+    _m("messages", "Messages, words and turns", "count",
+       ("messages.*", "messages_sent", "words", "words.*", "words_all", "word_share", "turns.*", "msg_length",
+        "msg_length_diff")),
+    _m("share_of_messaging", "Share of your messaging", "count",
+       ("share_of_my_messages", "share_of_my_words", "top*_share", "group_share", "active_contacts")),
+    _m("rhythm", "Days active and conversations", "count",
+       ("active_days", "days_known", "days_since_last", "sessions", "sessions.*", "session_length",
+        "session_length_median", "sessions_started_by_me", "started_by_me", "initiation_ratio")),
+    _m("reply_latency", "Reply time", "count", ("reply_latency", "reply_latency.*", "reply_latency_median", "reply_latency_median.*")),
+    _m("questions", "Questions and unanswered messages", "count",
+       ("questions.*", "question_ratio.*", "unanswered.*", "left_unanswered_rate.*")),
+    _m("emoji", "Emoji", "count", ("emoji", "emoji.*", "emoji_rate", "emoji_rate.*", "emoji_rate_diff")),
+    _m("tie_strength", "Tie strength", "count", ("tie_strength", "tie_*")),
+    # Counts of words from published lists
+    _m("style_matching", "Style matching", "words", ("style_matching", "style_matching*")),
+    _m("formality_words", "Formality words", "words",
+       ("formal", "formal.*", "informal", "informal.*", "formality", "formality.*", "formality_diff")),
+    _m("politeness_words", "Politeness in English messages", "words", ("politeness.*", "politeness_*")),
+    _m("values_words", "Values words", "words", ("values_*",)),
+    _m("word_categories", "What the words are about", "words", ("empath_*",)),
+    # Classifier models
+    _m("sentiment", "Mood of the messages", "classifier",
+       ("sentiment", "sentiment.*", "sentiment_*", "scored.*", "negative", "negative.*")),
+    _m("emotions", "Emotions in the messages", "classifier", ("emotion_*",)),
+    # The local model's conversation summaries, counted up (#82)
+    _m("follow_up_questions", "Follow-up questions in conversations", "llm", ("follow_up_rate.*",),
+       ("sessions:follow_up_questions_me", "sessions:follow_up_questions_them")),
+    _m("sharing_counts", "Personal sharing in conversations", "llm", ("self_disclosure_rate", "self_disclosure_rate.*",
+                                                       "disclosure_share"),
+       ("sessions:self_disclosure_me", "sessions:self_disclosure_them")),
+    _m("disagreement", "Disagreements in conversations", "llm", (), ("sessions:disagreement",)),
+    _m("summaries", "Conversation summaries", "llm"),
+    _m("topics", "Topics", "llm"),
+    _m("open_loops", "Things left open", "llm"),
+    # The local model's reading of each person (person_labels), checked against Claude's ratings (#37)
+    *[_m(key, name, "llm", (), (f"traits:{key}",)) for key, name, _top in checks.TRAIT_FIELDS],
+    _m("interests", "Interests", "llm"),
+    _m("values", "What seems to matter to them", "llm"),
+    _m("humour_styles", "Humour styles", "llm"),
+    _m("conflict_handling", "Conflict handling", "llm"),
+    # Your own profile (self_profile): Claude doesn't rate you, so nothing to compare it with yet
+    _m("self_profile", "Your own profile", "llm"),
+]
+BY_KEY = {m.key: m for m in REGISTRY}
+TRAIT_KEYS = [key for key, _name, _top in checks.TRAIT_FIELDS]
+
+
+def metric_for(rollup: str) -> Metric | None:
+    """The registry entry a metric_rollups name belongs to: the longest matching pattern wins."""
+    best, size = None, -1
+    for m in REGISTRY:
+        for pat in m.rollups:
+            if fnmatch.fnmatchcase(rollup, pat) and len(pat) > size:
+                best, size = m, len(pat)
+    return best
+
+
+# ---------------------------------------------------------------- working the statuses out
+
+def _trait_results(conn) -> dict[str, dict]:
+    """{trait: figure} from the newest finished batch of Claude's trait ratings."""
+    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits' AND labeller = 'claude'
+                            AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1""").fetchone()
+    if not row:
+        return {}
+    bid = row[0]
+    models = checks.label_models(conn, bid)
+    out = {}
+    for t in checks.trait_agreement(conn, bid)["traits"]:
+        out[t["key"]] = {"batch": bid, "n": t["people"], "rho": None if t["rho"] is None else round(t["rho"], 2),
+                         "agree": t["agree"], "models": models, "unit": "people"}
+    return out
+
+
+def _session_results(conn) -> dict[str, dict]:
+    """{field: figure} from Claude's conversation labels against the current summaries of those conversations."""
+    rows = conn.execute(agreement.LABELS_SQL).fetchall()
+    labels = {sid: answer for sid, answer, by, _model in rows if by == "claude"}
+    if not labels:
+        return {}
+    models = sorted({model for _sid, _a, by, model in rows if by == "claude" and model})
+    outputs = {sid: payload for sid, payload in conn.execute(
+        """SELECT session_id, payload FROM findings WHERE kind = 'summary' AND superseded_by IS NULL
+             AND session_id = ANY(%s)""", (list(labels),)).fetchall()}
+    res = agreement.session_agreement(labels, outputs)
+    out = {}
+    for key, f in res["fields"].items():
+        rho = f["spearman"]
+        out[key] = {"n": f["n"], "rho": None if rho is None else round(rho, 2),
+                    "agree": None if rho is None else rho >= checks.AGREE_AT, "models": models, "unit": "conversations"}
+    d = res.get("disagreement")
+    if d:
+        k = d["kappa"] if d["n"] >= agreement.TOO_FEW else None
+        out["disagreement"] = {"n": d["n"], "kappa": None if k is None else round(k, 2),
+                               "agree": None if k is None else k >= KAPPA_AGREE, "models": models,
+                               "unit": "conversations"}
+    else:  # too few labelled conversations with a summary yet: a count, no figure
+        for key in [k for k, _label in checks.SESSION_FIELDS] + ["disagreement"]:
+            out[key] = {"n": res["compared"], "rho": None, "agree": None, "models": models, "unit": "conversations"}
+    return out
+
+
+def compute(conn) -> dict[str, dict]:
+    """{metric key: {"status", "figure"}} for every metric in REGISTRY, from what is stored now."""
+    results = {"traits": _trait_results(conn), "sessions": _session_results(conn)}
+    out: dict[str, dict] = {}
+    for m in REGISTRY:
+        if m.descriptive:
+            out[m.key] = {"status": "descriptive", "figure": None}
+            continue
+        figures = []
+        for ref in m.compare:
+            source, _, key = ref.partition(":")
+            fig = results[source].get(key)
+            if fig is not None:
+                figures.append({"field": key, **fig})
+        verdicts = [f["agree"] for f in figures]
+        if figures and all(v is not None for v in verdicts) and len(figures) == len(m.compare):
+            status = "agree" if all(verdicts) else "disagree"
+        elif any(v is False for v in verdicts):
+            status = "disagree"
+        else:
+            status = "unchecked"
+        out[m.key] = {"status": status, "figure": {"rater": CLAUDE, "checks": figures} if figures else None}
+    return out
+
+
+def latest(conn) -> dict[str, dict]:
+    """{metric key: {"status", "figure", "run_id", "batch_id", "at"}}: the newest stored row of each metric."""
+    rows = conn.execute(
+        """SELECT DISTINCT ON (metric) metric, status, figure, run_id, batch_id, at FROM metric_status
+           ORDER BY metric, id DESC""").fetchall()
+    return {r[0]: {"status": r[1], "figure": r[2], "run_id": r[3], "batch_id": r[4], "at": r[5]} for r in rows}
+
+
+def as_of(conn, run_id: int) -> dict[str, str]:
+    """{metric key: status} as stored up to and including a run: what the regression check compares."""
+    rows = conn.execute(
+        """SELECT DISTINCT ON (metric) metric, status FROM metric_status WHERE run_id <= %s
+           ORDER BY metric, id DESC""", (run_id,)).fetchall()
+    return dict(rows)
+
+
+def refresh(conn, run_id: int | None = None, batch_id: int | None = None) -> int:
+    """Work the statuses out and store a row for each metric whose status or figure changed; returns how many.
+    Without a run, the row is kept with the newest finished run, so as_of() still places it."""
+    if run_id is None:
+        row = conn.execute("SELECT max(id) FROM analysis_runs WHERE status = 'done'").fetchone()
+        run_id = row[0] if row else None
+    now, before = compute(conn), latest(conn)
+    changed = 0
+    for key, v in now.items():
+        old = before.get(key)
+        if old and old["status"] == v["status"] and old["figure"] == v["figure"]:
+            continue
+        conn.execute("""INSERT INTO metric_status (metric, status, figure, run_id, batch_id)
+                        VALUES (%s, %s, %s, %s, %s)""",
+                     (key, v["status"], Jsonb(v["figure"]) if v["figure"] is not None else None, run_id, batch_id))
+        changed += 1
+    return changed
+
+
+def refresh_quietly(conn, run_id: int | None = None, batch_id: int | None = None) -> None:
+    """refresh() for the end of a job or a check: a problem is logged, never raised, so the work it follows is
+    still recorded. The status stays as it was until the next refresh."""
+    try:
+        with conn.transaction():
+            refresh(conn, run_id, batch_id)
+    except Exception as e:  # noqa: BLE001 - a status is never worth failing a finished job for
+        log.warning("could not refresh the check statuses after run %s: %s", run_id, e)
+
+
+# ---------------------------------------------------------------- words for the pages
+
+def _names(keys: list[str]) -> str:
+    lowered = [BY_KEY[k].name[0].lower() + BY_KEY[k].name[1:] for k in keys]
+    return lowered[0] if len(lowered) == 1 else ", ".join(lowered[:-1]) + " and " + lowered[-1]
+
+
+def _models(statuses: dict, keys: list[str]) -> list[str]:
+    seen: list[str] = []
+    for k in keys:
+        for c in ((statuses.get(k) or {}).get("figure") or {}).get("checks", []):
+            for m in c.get("models") or []:
+                if m not in seen:
+                    seen.append(m)
+    return seen
+
+
+def _sample(statuses: dict, keys: list[str]) -> str:
+    """'7 people' or '12 conversations': the largest sample behind the comparisons of these metrics."""
+    best = None
+    for k in keys:
+        for c in ((statuses.get(k) or {}).get("figure") or {}).get("checks", []):
+            if best is None or c["n"] > best["n"]:
+                best = c
+    if not best:
+        return ""
+    unit = best.get("unit", "people")
+    return f"{best['n']} {unit if best['n'] != 1 else {'people': 'person', 'conversations': 'conversation'}[unit]}"
+
+
+def line(statuses: dict, keys: list[str]) -> dict | None:
+    """One line for a section of a page: its overall status and a sentence that stands on its own. statuses is
+    latest(); keys are the metrics the section shows."""
+    keys = [k for k in keys if k in BY_KEY]
+    if not keys:
+        return None
+    got = {k: (statuses.get(k) or {}).get("status") or ("descriptive" if BY_KEY[k].descriptive else "unchecked")
+           for k in keys}
+    groups: dict[str, list[str]] = {}
+    for k in keys:
+        groups.setdefault(got[k], []).append(k)
+    if set(groups) == {"descriptive"}:
+        makers = {BY_KEY[k].made for k in keys}
+        how = MAKERS["words"] if makers == {"words"} else (MAKERS["count"] if makers == {"count"} else
+                                                           "counted from the messages and with published word lists")
+        return {"status": "descriptive", "text": f"Descriptive: {how}, with no model involved."}
+    makers = sorted({MAKERS[BY_KEY[k].made] for k in keys if not BY_KEY[k].descriptive})
+    maker = " and ".join(makers)
+    if set(groups) <= {"unchecked", "descriptive"}:
+        return {"status": "unchecked",
+                "text": f"AI, not checked: made by {maker}, with no second model's answers to compare yet."}
+    models = _models(statuses, keys)
+    who = f"{CLAUDE}" + (f" ({', '.join(models)}, as the client reported it)" if models else "")
+    sample = _sample(statuses, keys)
+    parts = []
+    n = len(keys)
+    if groups.get("agree"):
+        a = len(groups["agree"])
+        parts.append(f"Models agree on {'all ' + str(a) if a == n and n > 1 else ('it' if n == 1 else f'{a} of {n}')}")
+    if groups.get("disagree"):
+        lead = "Models disagree on" if not groups.get("agree") else "disagree on"
+        parts.append(f"{lead} {'it' if n == 1 else _names(groups['disagree'])}")
+    if groups.get("unchecked"):
+        parts.append(f"not compared yet: {_names(groups['unchecked'])}")
+    status = "disagree" if groups.get("disagree") else "agree"
+    text = "; ".join(parts) + f". The local model against {who}" + (f", over {sample}" if sample else "") + \
+        ". Agreeing shows the two are consistent, not that they are right."
+    return {"status": status, "text": text[0].upper() + text[1:]}
+
+
+BIG_FIVE = ["openness", "conscientiousness", "extraversion", "agreeableness", "emotional_stability"]
+STYLE = ["directness", "warmth", "formality", "verbosity", "humour_frequency", "question_asking", "responsiveness",
+         "politeness", "self_disclosure"]
+PERSON_SECTIONS = {  # the metrics each section of a person's page shows
+    "together": ["messages", "rhythm"], "clock": ["messages"], "give": ["messages", "questions"],
+    "topics": ["topics"], "loops": ["open_loops"], "five": BIG_FIVE, "traits": STYLE + ["interests", "values"],
+    "wording": ["politeness_words", "values_words", "word_categories"], "emotions": ["emotions"],
+    "recent": ["summaries"],
+}
+
+
+def person_lines(conn) -> dict[str, dict | None]:
+    """{section: line} for a person's page. The statuses are the same for everyone: they say how far a metric is
+    checked across the people compared, not for one person."""
+    statuses = latest(conn)
+    return {section: line(statuses, keys) for section, keys in PERSON_SECTIONS.items()}
+
+
+def table(statuses: dict) -> list[dict]:
+    """Every metric with its status, for the checks page."""
+    out = []
+    for m in REGISTRY:
+        s = statuses.get(m.key) or {}
+        status = s.get("status") or ("descriptive" if m.descriptive else "unchecked")
+        checks_ = (s.get("figure") or {}).get("checks", [])
+        figure = None
+        if checks_:
+            parts = []
+            for c in checks_:
+                v = c.get("rho", c.get("kappa"))
+                what = "kappa" if "kappa" in c else "rank agreement"
+                parts.append(f"{what} {v:.2f} over {c['n']}" if v is not None else f"{c['n']} so far")
+            figure = "; ".join(parts)
+        out.append({"key": m.key, "name": m.name, "made": MAKERS[m.made][0].upper() + MAKERS[m.made][1:],
+                    "status": status,
+                    "status_name": STATUSES[status], "figure": figure})
+    return out
+
+
+REFERENCE_START = "<!-- check-status: made from tealeaves.check_status.REGISTRY; keep in step with reference_table() -->"
+REFERENCE_END = "<!-- /check-status -->"
+
+
+def reference_table() -> str:
+    """The table in docs/metrics-reference.md: every metric, how it is made and what it can be checked against."""
+    rows = [REFERENCE_START, "", "| Metric | Made by | Status it starts with | Checked against |", "|---|---|---|---|"]
+    for m in REGISTRY:
+        against = "; ".join(_against(ref) for ref in m.compare) or ("not needed" if m.descriptive else "nothing yet")
+        made = MAKERS[m.made][0].upper() + MAKERS[m.made][1:]
+        rows.append(f"| {m.name} | {made} | {STATUSES['descriptive' if m.descriptive else 'unchecked']} "
+                    f"| {against} |")
+    return "\n".join(rows + ["", REFERENCE_END])
+
+
+def _against(ref: str) -> str:
+    source, _, key = ref.partition(":")
+    if source == "traits":
+        return "Claude's trait ratings"
+    names = dict(checks.SESSION_FIELDS) | {"disagreement": "Whether the two sides disagreed"}
+    return f"Claude's conversation labels ({names[key][0].lower() + names[key][1:]})"

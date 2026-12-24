@@ -158,7 +158,7 @@ def test_the_figure_and_the_person_page(conn):
     assert "Politeness, values and topics in the words" in html
     assert "Dee: <b>" in html and "You: <b>" in html
     assert "<th scope=\"row\">Thanks</th>" in html and "Show the other 4 values" in html
-    assert "haven&#39;t been checked against your labels yet" in html or "haven't been checked" in html
+    assert 'data-status="descriptive">Descriptive: counted with published word lists' in html  # #36
 
 
 @needs_db

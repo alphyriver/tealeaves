@@ -14,7 +14,7 @@ import time
 import traceback
 
 from . import config as cfg
-from . import check_jobs, db, health, jobs, rebuild, runs
+from . import check_jobs, check_status, db, health, jobs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelServerDown
 from .metrics import push
@@ -132,6 +132,8 @@ def finish_run(conn, run_id, status, result=None) -> None:
         kind = conn.execute("SELECT kind FROM analysis_runs WHERE id = %s", (run_id,)).fetchone()[0]
         models, versions = runs.finding_provenance(conn, run_id) if kind != "rollups" else ({}, {})
         runs.finish(conn, run_id, status, result=result, models=models, versions=versions)
+        if status == "done" and kind in check_status.REFRESH_KINDS:  # how far each metric is checked (#36)
+            check_status.refresh_quietly(conn, run_id)
     except Exception as e:
         if status == "done":
             raise

@@ -12,6 +12,66 @@ What every number and rating in tealeaves means, the research it rests on, how m
 
 Two rules follow from the research below and are already in the design: compare a person with their own past rather than with other people, and show every rating with its evidence and confidence.
 
+## Check status (built in #36)
+
+Each metric carries a status that says how far it has been checked, worked out from stored results and never set by hand:
+
+- **Descriptive**: an exact count or ratio, or a count of words from a published list. Nothing to check against another rater.
+- **AI, not checked**: made by a model, with no second model's answers to compare yet.
+- **Models agree**: the local model and Claude, through the MCP work queue, agree. For ratings across people, the test is a rank agreement (Spearman) of 0.5 or more. For a yes or no, it is Cohen's kappa of 0.4 or more (moderate from 0.41, Landis and Koch 1977). Either way, over at least 5 people or conversations. Claude's model is the one its MCP client reported, which the app can't verify.
+- **Models disagree**: the same comparison falls short. The figure is shown either way.
+
+Two models agreeing shows they are consistent, not that they are right: models can share the same errors (Peters and Matz 2024). There is no status for the owner's own sample: the app's readings are checked between models, not against the owner's ratings (#39).
+
+The status is worked out again after each conversation-summary or person-label run, and each time a batch Claude answers finishes. A row is stored only when a metric's status or figure changes, with the run (and check batch) it came from. Each section of a person's page shows the status of what it shows in one line, the checks page lists every metric, and the regression check reports the statuses that changed between two runs.
+
+<!-- check-status: made from tealeaves.check_status.REGISTRY; keep in step with reference_table() -->
+
+| Metric | Made by | Status it starts with | Checked against |
+|---|---|---|---|
+| Messages, words and turns | Counted exactly from the messages | Descriptive | not needed |
+| Share of your messaging | Counted exactly from the messages | Descriptive | not needed |
+| Days active and conversations | Counted exactly from the messages | Descriptive | not needed |
+| Reply time | Counted exactly from the messages | Descriptive | not needed |
+| Questions and unanswered messages | Counted exactly from the messages | Descriptive | not needed |
+| Emoji | Counted exactly from the messages | Descriptive | not needed |
+| Tie strength | Counted exactly from the messages | Descriptive | not needed |
+| Style matching | Counted with published word lists | Descriptive | not needed |
+| Formality words | Counted with published word lists | Descriptive | not needed |
+| Politeness in English messages | Counted with published word lists | Descriptive | not needed |
+| Values words | Counted with published word lists | Descriptive | not needed |
+| What the words are about | Counted with published word lists | Descriptive | not needed |
+| Mood of the messages | A classifier model | AI, not checked | nothing yet |
+| Emotions in the messages | A classifier model | AI, not checked | nothing yet |
+| Follow-up questions in conversations | The local model | AI, not checked | Claude's conversation labels (follow-up questions you asked); Claude's conversation labels (follow-up questions they asked) |
+| Personal sharing in conversations | The local model | AI, not checked | Claude's conversation labels (times you shared something personal); Claude's conversation labels (times they shared something personal) |
+| Disagreements in conversations | The local model | AI, not checked | Claude's conversation labels (whether the two sides disagreed) |
+| Conversation summaries | The local model | AI, not checked | nothing yet |
+| Topics | The local model | AI, not checked | nothing yet |
+| Things left open | The local model | AI, not checked | nothing yet |
+| Openness | The local model | AI, not checked | Claude's trait ratings |
+| Conscientiousness | The local model | AI, not checked | Claude's trait ratings |
+| Extraversion | The local model | AI, not checked | Claude's trait ratings |
+| Agreeableness | The local model | AI, not checked | Claude's trait ratings |
+| Emotional stability | The local model | AI, not checked | Claude's trait ratings |
+| Directness | The local model | AI, not checked | Claude's trait ratings |
+| Warmth | The local model | AI, not checked | Claude's trait ratings |
+| Formality | The local model | AI, not checked | Claude's trait ratings |
+| Writes at length | The local model | AI, not checked | Claude's trait ratings |
+| Humour | The local model | AI, not checked | Claude's trait ratings |
+| Asks questions | The local model | AI, not checked | Claude's trait ratings |
+| Responsiveness | The local model | AI, not checked | Claude's trait ratings |
+| Politeness | The local model | AI, not checked | Claude's trait ratings |
+| Self-disclosure | The local model | AI, not checked | Claude's trait ratings |
+| Closeness | The local model | AI, not checked | Claude's trait ratings |
+| Interests | The local model | AI, not checked | nothing yet |
+| What seems to matter to them | The local model | AI, not checked | nothing yet |
+| Humour styles | The local model | AI, not checked | nothing yet |
+| Conflict handling | The local model | AI, not checked | nothing yet |
+| Your own profile | The local model | AI, not checked | nothing yet |
+
+<!-- /check-status -->
+
 ## Activity and rhythm
 
 | Metric | How tealeaves computes it | Research basis | Evidence | Reuse or check with |
@@ -113,6 +173,7 @@ Tausczik and Pennebaker 2010 review what word categories reveal: pronoun use tra
 - Ireland, M. E., & Pennebaker, J. W. (2010). Language style matching in writing: Synchrony in essays, correspondence, and poetry. *Journal of Personality and Social Psychology, 99*(3), 549–571.
 - Ireland, M. E., et al. (2011). Language style matching predicts relationship initiation and stability. *Psychological Science, 22*(1), 39–44. [PDF](https://sites.socsci.uci.edu/~lpearl/courses/readings/IrelandEtAl2011_RelationshipPrediction.pdf)
 - Johnson, J. A. (2014). Measuring thirty facets of the five factor model with a 120-item public domain inventory: Development of the IPIP-NEO-120. *Journal of Research in Personality, 51*, 78–89.
+- Landis, J. R., & Koch, G. G. (1977). The measurement of observer agreement for categorical data. *Biometrics, 33*(1), 159–174.
 - Laurenceau, J.-P., Feldman Barrett, L., & Pietromonaco, P. R. (1998). Intimacy as an interpersonal process. *Journal of Personality and Social Psychology, 74*(5), 1238–1251. [PDF](https://www.affective-science.org/pubs/1998/LaurenFBPl1998.pdf)
 - Martin, R. A., Puhlik-Doris, P., Larsen, G., Gray, J., & Weir, K. (2003). Individual differences in uses of humor: Development of the Humor Styles Questionnaire. *Journal of Research in Personality, 37*(1), 48–75.
 - Müller-Frommeyer, L. C., Frommeyer, N. A. M., & Kauffeld, S. (2019). Introducing rLSM: An integrated metric assessing temporal reciprocity in language style matching. *Behavior Research Methods, 51*, 1343–1359. [Article](https://link.springer.com/article/10.3758/s13428-018-1078-8)
