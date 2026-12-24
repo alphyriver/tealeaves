@@ -1,0 +1,31 @@
+# Findings the security checks (.github/workflows/security.yml, #159) accept, and why. This is the only place an
+# exception goes: the checks read it through app/tools/security_exceptions.py, which fails the build when an entry
+# has no reason or no review date, or when its review date has passed. Look again on or before review_by, then
+# remove the entry or move the date with a new reason.
+#
+#   python app/tools/security_exceptions.py check     # what CI runs first
+
+# pip-audit, over the locked Python packages (app/requirements/*.txt). id: the advisory (GHSA-..., PYSEC-..., CVE-...).
+pip_audit: []
+
+# Trivy, over the built images. id: the vulnerability; optional paths limit it to files in the image.
+trivy: []
+
+# Files in an image that Trivy doesn't look at, for a binary whose findings come from another project's build.
+trivy_skip_files:
+  - path: usr/local/bin/gosu
+    reason: >-
+      The postgres base image (pgvector/pgvector, from the official postgres image) ships gosu built with an old Go,
+      so Trivy reports the Go standard library's CVEs in it. gosu only drops from root to the postgres user once,
+      when the container starts: it parses no network input and uses none of the affected net, crypto or archive
+      code. The fix has to come from upstream rebuilding gosu.
+    review_by: 2027-03-31
+
+# gitleaks, over every commit. fingerprint: as gitleaks prints it (commit:file:rule:line). Made-up values in tests.
+gitleaks:
+  - fingerprint: 74c14d532cc02fe249503c93601e44cfb4320270:app/tests/test_sign_in.py:generic-api-key:349
+    reason: A made-up client secret in a test of the sign-in settings page (it checks only the last four show).
+    review_by: 2027-12-31
+  - fingerprint: f68daa7679baecd635be738c153969c0d8473bb6:app/tests/test_cov_telegram_account.py:generic-api-key:206
+    reason: A made-up two-step password in a test of the Telegram login.
+    review_by: 2027-12-31

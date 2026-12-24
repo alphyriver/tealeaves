@@ -13,19 +13,22 @@ cd "$(dirname "$0")/.."
 mode="${1:-}"
 case "$mode" in "" | --upgrade | --check) ;; *) echo "usage: bash tools/lock.sh [--upgrade | --check]" >&2; exit 2 ;; esac
 PIP_TOOLS="pip-tools==7.7.0"
-LOCKS=(requirements/image.txt requirements/test.txt)
+LOCKS=(requirements/image.txt requirements/test.txt requirements/audit.txt)
 
-compile() {   # compile <output> <extras...>
+compile() {   # compile <output> <extras...>, from pyproject.toml; or compile <output> --from <file.in>
   local out=$1; shift
+  local src=pyproject.toml
+  if [ "${1:-}" = "--from" ]; then src=$2; shift 2; fi
   local args=(--quiet --generate-hashes --allow-unsafe --strip-extras --no-emit-index-url --resolver=backtracking)
   [ "$mode" = "--upgrade" ] && args+=(--upgrade)
   for e in "$@"; do args+=(--extra "$e"); done
-  python3 -m piptools compile "${args[@]}" --output-file "$out" pyproject.toml
+  python3 -m piptools compile "${args[@]}" --output-file "$out" "$src"
 }
 
 run() {
   compile requirements/image.txt nlp telegram   # the images (Dockerfile): the dependencies and two extras
   compile requirements/test.txt test            # CI's tests
+  compile requirements/audit.txt --from requirements/audit.in   # the security workflow's pip-audit (#159)
 }
 
 pins() {   # name==version lines of the lock files, without hashes or comments

@@ -34,9 +34,16 @@ jobs:
     with:
       build-image: false
 
+  security:
+    name: Security
+    if: ${{ github.ref == 'refs/heads/main' }}
+    permissions:
+      contents: read
+    uses: ./.github/workflows/security.yml   # nothing is released while a scan fails (#159)
+
   release-please:
     name: Update the release pull request or create the release
-    needs: checks
+    needs: [checks, security]
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -209,6 +216,26 @@ jobs:
           subject-name: ${{ steps.names.outputs.gpu }}
           subject-digest: ${{ steps.gpu.outputs.digest }}
           push-to-registry: true
+
+      # The security workflow scans the base and Postgres images before the release; the GPU image is only built
+      # here, so it is scanned here, after the push. A report, not a gate: PyTorch's CUDA wheels and the GPU extra
+      # (not locked yet) move on their own schedule, and the image is already pushed.
+      - name: Scan the GPU image (report only)
+        env:
+          GPU_IMAGE: ${{ steps.names.outputs.gpu }}@${{ steps.gpu.outputs.digest }}
+          TRIVY_IMAGE: aquasec/trivy:0.77.0   # as in security.yml
+        run: |
+          python3 -m venv "$RUNNER_TEMP/venv"   # the runner's Python is externally managed
+          py="$RUNNER_TEMP/venv/bin/python"
+          "$py" -m pip install --quiet --require-hashes -r app/requirements/audit.txt
+          "$py" app/tools/security_exceptions.py trivy-ignore "$RUNNER_TEMP/trivyignore.yaml"
+          read -r -a skip <<< "$("$py" app/tools/security_exceptions.py trivy-skip-files)"
+          # The images are public packages, so Trivy reads this one from the registry without a login.
+          docker run --rm -v "$RUNNER_TEMP:/work" "$TRIVY_IMAGE" image --quiet --image-src remote \
+            --scanners vuln --severity HIGH,CRITICAL \
+            --ignorefile /work/trivyignore.yaml "${skip[@]}" --format json --output /work/gpu.json "$GPU_IMAGE"
+          "$py" app/tools/trivy_summary.py "$RUNNER_TEMP/gpu.json" app-gpu --report-only >> "$GITHUB_STEP_SUMMARY"
+        continue-on-error: true
 
       - name: Build and push the Postgres image
         id: postgres

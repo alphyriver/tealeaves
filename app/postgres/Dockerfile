@@ -11,7 +11,10 @@ COPY --from=pg16 /usr/lib/postgresql/16 /usr/lib/postgresql/16
 COPY --from=pg16 /usr/share/postgresql/16 /usr/share/postgresql/16
 COPY entrypoint.sh /usr/local/bin/tealeaves-postgres-entrypoint.sh
 # The backup service (#4) runs this image too, for a pg_dump that matches the server, and encrypts with age.
-RUN apt-get update && apt-get install -y --no-install-recommends age && rm -rf /var/lib/apt/lists/*
+# The upgrade takes Debian's security fixes released since the base image was built (the image scan, #159, fails on
+# a HIGH or CRITICAL finding that has a fix).
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends age \
+ && rm -rf /var/lib/apt/lists/*
 COPY backup.sh /usr/local/bin/tealeaves-backup.sh
 ENTRYPOINT ["tealeaves-postgres-entrypoint.sh"]
 # Fewer writes for one person's analysis database on an SSD (#105): full-page images were most of the WAL bytes,

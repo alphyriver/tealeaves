@@ -1,0 +1,145 @@
+# Security checks (#159): known vulnerabilities in the locked Python packages, in the built images, and secrets in
+# the commits. They run on every pull request and every push to main, weekly (new advisories appear without a code
+# change), and from the release workflow before it publishes. Accepted findings go in one file,
+# .github/security-exceptions.yaml, each with a reason and a date to look again; an expired entry fails the check.
+name: Security
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    - cron: "23 1 * * 1"   # Mondays, 09:23 in Singapore
+  workflow_call:
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: security-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # The scanners run from their release images. Dependabot doesn't see these: bump them by hand.
+  TRIVY_IMAGE: aquasec/trivy:0.77.0
+  GITLEAKS_IMAGE: ghcr.io/gitleaks/gitleaks:v8.30.1
+
+jobs:
+  audit:
+    name: Dependency audit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install pip-audit, at the versions and hashes in its lock file
+        run: python -m pip install --require-hashes -r app/requirements/audit.txt
+
+      - name: Exceptions have a reason and a review date ahead
+        run: python app/tools/security_exceptions.py check
+
+      - name: Audit the locked packages (the images' and the tests')
+        # Every package is pinned with its hashes, so nothing is resolved: the lock files are audited as they are.
+        # Any known vulnerability fails, whatever its severity (PyPI advisories often carry none).
+        run: |
+          set -o pipefail
+          # shellcheck disable=SC2046 # the ignore flags are separate words on purpose
+          python -m pip_audit --progress-spinner off --require-hashes --disable-pip --desc on --format markdown \
+            -r app/requirements/image.txt -r app/requirements/test.txt -r app/requirements/audit.txt \
+            $(python app/tools/security_exceptions.py pip-audit-args) | tee -a "$GITHUB_STEP_SUMMARY"
+
+  images:
+    name: Image scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the exceptions reader, at the versions and hashes in its lock file
+        run: python -m pip install --require-hashes -r app/requirements/audit.txt
+
+      - name: Exceptions for Trivy
+        run: python app/tools/security_exceptions.py trivy-ignore "$RUNNER_TEMP/trivyignore.yaml"
+
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+
+      # The GPU image (PyTorch with CUDA) is scanned by the release workflow after it builds it: it is too large to
+      # build for every pull request.
+      - name: Build the base image (not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app
+          target: base
+          load: true
+          tags: tealeaves-scan/app:ci
+          cache-from: type=gha,scope=ci-base
+
+      - name: Build the Postgres image (not pushed)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: app/postgres
+          load: true
+          tags: tealeaves-scan/app-postgres:ci
+
+      - name: Scan both images
+        run: |
+          set -o pipefail
+          read -r -a skip <<< "$(python app/tools/security_exceptions.py trivy-skip-files)"
+          failed=0
+          for image in app app-postgres; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock -v "$RUNNER_TEMP:/work" \
+              -v "$HOME/.cache/trivy:/root/.cache/trivy" "$TRIVY_IMAGE" image --quiet \
+              --scanners vuln --severity HIGH,CRITICAL --ignorefile /work/trivyignore.yaml "${skip[@]}" \
+              --format json --output "/work/$image.json" "tealeaves-scan/$image:ci"
+            python app/tools/trivy_summary.py "$RUNNER_TEMP/$image.json" "$image" >> "$GITHUB_STEP_SUMMARY" \
+              || failed=1
+          done
+          exit "$failed"
+
+  secrets:
+    name: Secret scan
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0   # every commit, not only the last
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install the exceptions reader, at the versions and hashes in its lock file
+        run: python -m pip install --require-hashes -r app/requirements/audit.txt
+
+      - name: Exceptions for gitleaks
+        run: python app/tools/security_exceptions.py gitleaks-ignore "$RUNNER_TEMP/gitleaksignore"
+
+      - name: Scan the commits
+        # A pull request's own commits; otherwise the whole history. --redact keeps a found value out of the log.
+        env:
+          RANGE: ${{ github.event_name == 'pull_request' && format('{0}..{1}', github.event.pull_request.base.sha, github.event.pull_request.head.sha) || '' }}
+        run: |
+          opts=()
+          if [ -n "$RANGE" ]; then opts=(--log-opts "$RANGE"); fi
+          docker run --rm -v "$PWD:/repo:ro" -v "$RUNNER_TEMP:/work:ro" -w /repo "$GITLEAKS_IMAGE" \
+            git --redact --no-banner --verbose --gitleaks-ignore-path /work/gitleaksignore "${opts[@]}" .
