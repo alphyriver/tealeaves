@@ -108,3 +108,7 @@
 | waiting | `/waiting` | phone | waiting-phone.png |  |
 | settings-signin | `/settings/signin` | desktop | settings-signin-desktop.png |  |
 | settings-signin | `/settings/signin` | phone | settings-signin-phone.png |  |
+| settings-signin-deploy | `/settings/signin` | desktop | settings-signin-deploy-desktop.png |  |
+| settings-signin-deploy | `/settings/signin` | phone | settings-signin-deploy-phone.png |  |
+| people-read-only | `/people` | desktop | people-read-only-desktop.png |  |
+| people-read-only | `/people` | phone | people-read-only-phone.png |  |
