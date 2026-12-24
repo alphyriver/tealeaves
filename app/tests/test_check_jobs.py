@@ -527,7 +527,6 @@ def test_instructions_and_answer_schema_go_out_exactly_as_written(conn, keys, mo
     change a task's fixed text: only the conversation and the summaries are pseudonymised."""
     from tealeaves import check_jobs, config as cfg
     from tealeaves.analysis import llm_jobs
-    from tealeaves.mcp_server import server
     from tealeaves.privacy import anonymiser as an
     monkeypatch.setattr(an, "COMMON_ENGLISH", frozenset())  # so these words count as finds, as on a server before #56
     arch = _archive(conn)

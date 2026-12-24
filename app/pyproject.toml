@@ -26,7 +26,7 @@ nlp = ["presidio-analyzer>=2.2", "spacy>=3.7,<4"]
 # GLiNER's DeBERTa (it uses torch.jit.script, which 2.16 dropped).
 gpu = ["transformers>=4.57.3", "sentencepiece", "protobuf", "gliner>=0.2.23,<0.2.25"]
 telegram = ["telethon>=1.36,<2"]
-test = ["pytest>=8", "pytest-cov>=6", "telethon>=1.36,<2"]  # telethon: the API pull tests drive the real pull code
+test = ["pytest>=8", "pytest-cov>=6", "telethon>=1.36,<2", "ruff>=0.17,<0.18"]  # telethon: the API pull tests drive the real pull code
 e2e = ["playwright>=1.50", "uvicorn>=0.30"]  # screenshots of every page (app/e2e)
 
 [project.scripts]
@@ -54,3 +54,15 @@ include = ["tealeaves*"]
 "tealeaves.privacy" = ["common_words.txt", "ordinary_words.txt"]
 "tealeaves.analysis" = ["lexicons/empath_categories.tsv", "lexicons/EMPATH-LICENSE.txt"]
 "tealeaves.api" = ["templates/*.html", "static/*"]
+
+[tool.ruff]
+target-version = "py312"
+line-length = 120
+
+[tool.ruff.lint]
+# Ruff's classic defaults, written out so a new ruff release doesn't widen them (#32): syntax errors, undefined
+# and unused names, and statement layout. No formatter and no wider rule set yet.
+select = ["E4", "E7", "E9", "F"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/*" = ["F811"]  # pytest fixtures imported into a test module read as redefinitions
