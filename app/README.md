@@ -272,6 +272,21 @@ expectation can't be changed after they are saved, so each entry shows what was 
 was opened. Entries are kept in the database, so they are backed up with the rest; the dashboards' role
 can't read them.
 
+## Report notebooks
+
+`tealeaves/notebooks/` holds the first reports (#9): `agreement` (the local model against Claude for each
+metric a model makes, from the check status) and `stability` (each metric against its own earlier and later
+halves, and trait ratings and topics across repeat passes, from the regression checks). They are
+percent-format scripts, so they open as notebooks in Jupyter or VS Code, and they also run as modules:
+
+    docker compose exec api python -m tealeaves.notebooks.agreement
+    docker compose exec api python -m tealeaves.notebooks.stability
+
+Each one connects only as `grafana_ro`, the dashboards' role, which can't read message text, pseudonyms or
+Claude's answers, and refuses any other connection. It prints a Markdown report that names the run it is
+about. From another machine, set `TEALEAVES_RO_URL` to the role's address. Write the question and what you
+expect in the analysis log before you run one, and paste the finding there afterwards.
+
 ## Sending work to Claude (off by default)
 
 Every job runs locally until you change its route on the Settings page. To use Claude for a job:
