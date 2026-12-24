@@ -237,8 +237,7 @@ def test_people_shows_the_spread_and_circles(conn):
     assert "your closest 5 got <b>" in html and "your closest 15 got" not in html  # 7 people: 15 is everyone
     assert "Group chats took" in html
     assert "Dunbar 2020" in html and "a reference, not a target" in html
-    assert "Once 10 people have a closeness rating, this shows how closely each person&#39;s share matches it" in html \
-        or "Once 10 people have a closeness rating, this shows how closely each person's share matches it" in html
+    assert "Once 10 people have the local model's closeness reading, this shows how closely each person's share of your words matches it" in html
     assert "<th class=\"circle\">Circle</th>" in html
     rows = c.get("/people?sort=circle").text
     order = [rows.index(f">Person {i}<") for i in range(7)]
@@ -299,26 +298,35 @@ def test_the_dashboards_show_the_shares():
 
 
 @needs_db
-def test_the_spread_is_checked_against_closeness_once_ten_are_rated(conn):
-    """#198: each person's share of your words against your latest closeness rating, from 10 rated people."""
-    from tealeaves import ratings
+def test_the_spread_is_set_against_the_models_closeness_once_ten_are_read(conn):
+    """#198, #39: each person's share of your words against the local model's closeness reading, from 10 people."""
     from tealeaves.agreement import spearman
     from tealeaves.api import figures
     today = date(2026, 12, 20)
     ids = _seed_rollups(conn, {f"P{i}": 10 * (i + 1) for i in range(11)}, 700, today)
     unshared = conn.execute("INSERT INTO persons (display_name) VALUES ('No words') RETURNING id").fetchone()[0]
-    ratings.save_closeness(conn, unshared, 7)  # rated, but no share: left out
+    _read_closeness(conn, unshared, 7)  # read, but no share: left out
     for i in range(9):
-        ratings.save_closeness(conn, ids[f"P{i}"], 1 + i % 7)
+        _read_closeness(conn, ids[f"P{i}"], 1 + i % 7)
     sp = figures.spread(conn, today)
     assert sp["agreement"] is None and sp["rated"] == 9
-    ratings.save_closeness(conn, ids["P9"], 7)
-    ratings.save_closeness(conn, ids["P0"], 6)  # the latest rating counts
+    _read_closeness(conn, ids["P9"], 7)
+    _read_closeness(conn, ids["P0"], 6)  # the newest reading counts
     sp = figures.spread(conn, today)
     assert sp["rated"] == 10
     latest = [6] + [1 + i % 7 for i in range(1, 9)] + [7]
     assert sp["agreement"] == pytest.approx(spearman([float(10 * (i + 1)) for i in range(10)], [float(v) for v in latest]))
     conn.commit()
     html = _client().get("/people").text
-    assert "Across the 10 people you&#39;ve rated" in html or "Across the 10 people you've rated" in html
+    assert "Across the 10 people the local model has read for closeness" in html
     assert f"<b>{sp['agreement']:.2f}</b>" in html
+
+
+def _read_closeness(conn, pid, score):
+    """The local model's closeness reading of pid (person_labels v4, #39); a newer one replaces the earlier."""
+    new = conn.execute(
+        """INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload)
+           VALUES ('label', 'label|' || %s || '|' || gen_random_uuid(), %s, 'local', 'local-reader', 'v4', %s::jsonb)
+           RETURNING id""", (pid, pid, json.dumps({"closeness": {"score": score, "confidence": 0.6}}))).fetchone()[0]
+    conn.execute("""UPDATE findings SET superseded_by = %s WHERE kind = 'label' AND person_id = %s AND id <> %s
+                      AND superseded_by IS NULL""", (new, pid, new))

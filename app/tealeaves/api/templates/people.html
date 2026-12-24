@@ -23,8 +23,8 @@ Tracked people get summaries and a profile; everyone else is counted, so you can
 </div>
 <p class="key">The bar is every word you sent one to one in the last 12 months, split by the people you wrote most to. The ticks above it are Dunbar's figures from many personal networks (Dunbar 2020): about 40% of social effort goes to the closest 5 and 60% to the closest 15. They are a reference, not a target.</p>
 {% if sp.spark5 %}<p class="key">Your closest 5's share by quarter, over the last {{ sp.quarters }}: {{ fig.spark(sp.spark5, 'you', 'Share held by your closest 5, by quarter') }}{% if sp.spark15 and sp.people > 15 %}; your closest 15's: {{ fig.spark(sp.spark15, 'you', 'Share held by your closest 15, by quarter') }}{% endif %}</p>{% endif %}
-{% if sp.agreement is not none %}<p class="key">Across the {{ sp.rated }} people you've rated, the rank agreement between each person's share of your words and your closeness rating of them is <b>{{ '%.2f'|format(sp.agreement) }}</b> (Spearman; 1 is the same order, 0 is no relation).</p>
-{% else %}<p class="muted">These figures describe how your words are spread. Once {{ sp.agreement_from }} people have a closeness rating, this shows how closely each person's share matches it. {{ sp.rated }} so far.</p>{% endif %}
+{% if sp.agreement is not none %}<p class="key">Across the {{ sp.rated }} people the local model has read for closeness, the rank agreement between each person's share of your words and the model's closeness is <b>{{ '%.2f'|format(sp.agreement) }}</b> (Spearman; 1 is the same order, 0 is no relation). It sets a count against a model's reading, so it shows how far the model's closeness follows where your words go, not whether either is right.</p>
+{% else %}<p class="key">Once {{ sp.agreement_from }} people have the local model's closeness reading, this shows how closely each person's share of your words matches it. {{ sp.rated }} so far.</p>{% endif %}
 </section>
 {% endif %}
 

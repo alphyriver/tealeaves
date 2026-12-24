@@ -4,6 +4,7 @@ are rated, and the page itself, folded until you've rated closeness. Synthetic d
 
 The cue and score tests need nothing; the rest need DATABASE_URL (see conftest.py) and skip without it.
 """
+import json
 import os
 from datetime import date, datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
@@ -166,8 +167,7 @@ def test_the_figure_ranks_and_compares_with_the_middle(conn):
 
 
 @needs_db
-def test_rank_agreement_with_closeness_once_ten_are_rated(conn):
-    from tealeaves import ratings
+def test_rank_agreement_with_the_models_closeness_once_ten_are_read(conn):
     from tealeaves.api import figures
     _me, ids = _people(conn, n=4)
     pids = []
@@ -177,10 +177,10 @@ def test_rank_agreement_with_closeness_once_ten_are_rated(conn):
                         VALUES ('person', %s, 'all', '1970-01-01', 'tie_strength', %s)""", (pid, float(i)))
         pids.append(pid)
     for i, pid in enumerate(pids[:9]):
-        ratings.save_closeness(conn, pid, 1 + i % 7)
-    assert figures.tie_strength(conn, pids[0])["agreement"] is None  # nine rated
-    ratings.save_closeness(conn, pids[9], 7)
-    ratings.save_closeness(conn, pids[0], 7)  # the latest rating counts
+        _read_closeness(conn, pid, 1 + i % 7)
+    assert figures.tie_strength(conn, pids[0])["agreement"] is None  # nine read
+    _read_closeness(conn, pids[9], 7)
+    _read_closeness(conn, pids[0], 7)  # the newest reading counts
     t = figures.tie_strength(conn, pids[0])
     assert t["rated"] == 10 and -1 <= t["agreement"] <= 1
     from tealeaves.agreement import spearman
@@ -189,22 +189,20 @@ def test_rank_agreement_with_closeness_once_ten_are_rated(conn):
 
 
 @needs_db
-def test_the_person_page_folds_it_until_closeness_is_rated(conn):
-    from tealeaves import ratings
+def test_the_person_page_shows_it_beside_the_models_closeness(conn):
     _me, ids = _people(conn)
     pid = ids["Person 0"]
     conn.commit()
     html = _client().get(f"/people/{pid}").text
-    assert "Show the tie strength from your messages" in html
-    assert "It stays folded until you&#39;ve rated closeness" in html or \
-        "It stays folded until you've rated closeness" in html
+    assert "Show the tie strength" not in html and "stays folded" not in html
     assert "Tie strength from your messages: <b>1st of 4</b>" in html
-    assert "Once 10 people have a closeness rating" in html and "0 so far" in html
-    assert "hasn&#39;t been checked against your labels yet" in html or "hasn't been checked" in html
-    ratings.save_closeness(conn, pid, 5)
+    assert "Once 10 people have the local model's closeness reading" in html and "0 so far" in html
+    assert "hasn't read how close you and Person 0 are yet" in html
+    assert 'data-status="descriptive">Descriptive: counted exactly from the messages' in html
+    _read_closeness(conn, pid, 5)
     conn.commit()
     html = _client().get(f"/people/{pid}").text
-    assert "Show the tie strength from your messages" not in html
+    assert "<b>5 of 7</b> by the local model, 60% confident." in html
     assert "<th scope=\"row\">Words exchanged, last 90 days</th>" in html
     assert "1 so far" in html
 
@@ -219,3 +217,13 @@ def test_no_score_no_section(conn):
     pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Solo'").fetchone()[0]
     conn.commit()
     assert "Tie strength" not in _client().get(f"/people/{pid}").text  # one person: nothing to rank against
+
+
+def _read_closeness(conn, pid, score):
+    """The local model's closeness reading of pid (person_labels v4, #39); a newer one replaces the earlier."""
+    new = conn.execute(
+        """INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload)
+           VALUES ('label', 'label|' || %s || '|' || gen_random_uuid(), %s, 'local', 'local-reader', 'v4', %s::jsonb)
+           RETURNING id""", (pid, pid, json.dumps({"closeness": {"score": score, "confidence": 0.6}}))).fetchone()[0]
+    conn.execute("""UPDATE findings SET superseded_by = %s WHERE kind = 'label' AND person_id = %s AND id <> %s
+                      AND superseded_by IS NULL""", (new, pid, new))

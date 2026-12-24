@@ -13,7 +13,7 @@ def test_traits_names_and_order():
               "communication_style": {"warmth": r(5, quote="see you soon")},
               "responsiveness": r(3), "politeness": "not a rating", "values": [{"value": "benevolence"}]}
     out = _traits(labels)
-    # The Big Five are left out: "How you see them" shows them next to your own ratings (#54).
+    # The Big Five are left out: "How the models read them" shows them with Claude's (#39).
     assert [t["name"] for t in out] == ["Warm", "Responsive"]
     assert out[0]["quote"] == "see you soon"
 

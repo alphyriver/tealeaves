@@ -316,7 +316,7 @@ PERSON_SECTIONS = {  # the metrics each section of a person's page shows
     "together": ["messages", "rhythm"], "clock": ["messages"], "give": ["messages", "questions"],
     "topics": ["topics"], "loops": ["open_loops"], "five": BIG_FIVE, "traits": STYLE + ["interests", "values"],
     "wording": ["politeness_words", "values_words", "word_categories"], "emotions": ["emotions"],
-    "recent": ["summaries"],
+    "recent": ["summaries"], "closeness": ["closeness"], "tie": ["tie_strength"],
 }
 
 

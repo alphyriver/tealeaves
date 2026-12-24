@@ -74,11 +74,6 @@ def test_import_telegram_lines_use_the_section_style():
     assert lines == ["key", "key", "key"]
 
 
-def test_status_mood_line_matches_the_line_above():
-    src = (TEMPLATES / "home.html").read_text()
-    assert '<p class="key aside" data-key="mood">' in src
-
-
 def test_bold_leads_in_telegram_cards_are_whole_sentences():
     src = (TEMPLATES / "telegram.html").read_text()
     leads = re.findall(r"<b>([^<]+)</b>(.)", src)

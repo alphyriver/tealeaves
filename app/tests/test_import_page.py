@@ -24,7 +24,7 @@ def _groups(page: str) -> list[list[str]]:
 
 def test_contents_list_has_three_groups(conn):
     page = _client().get("/import").text
-    assert _groups(page) == [["Status", "People", "You", "Ask", "Life events", "Mood check-in", "Checks"], ["Chats", "Telegram", "Import"],
+    assert _groups(page) == [["Status", "People", "You", "Ask", "Life events", "Checks"], ["Chats", "Telegram", "Import"],
                              ["Privacy", "Integrations", "Settings"]]
     assert re.search(r'href="/import" aria-current="page"', page)
     assert "People counts are" not in page  # the counts say what they count, beside each entry
