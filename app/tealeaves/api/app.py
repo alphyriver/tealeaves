@@ -2264,7 +2264,7 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
                       server_token=bool(cfg.read_secret("mcp_token", required=False)),
                       server_used=_since_words(server_used.astimezone(tz) if server_used else None, now),
                       server_scope=tokens.scope_label(tokens.SERVER_TOOLS),
-                      tools=tokens.TOOLS, check_tools=tokens.WORK_TOOLS, presets=tokens.PRESETS,
+                      tools=tokens.TOOLS, check_tools={**tokens.TEXT_TOOLS, **tokens.WORK_TOOLS}, presets=tokens.PRESETS,
                       expiry=tokens.EXPIRY_CHOICES,
                       created=created, error=error, form=form or {}, mcp_down=down,
                       mcp_beat=(f"{beat:%H:%M}" if beat.date() == now.date() else f"{beat:%-d %b, %H:%M}") if beat else None)
