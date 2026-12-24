@@ -1,4 +1,4 @@
-"""Sign in with Authentik, or any OpenID Connect provider (#6): the authorization code flow with PKCE.
+"""Single sign-on with any OpenID Connect provider (#6): the authorization code flow with PKCE.
 
 start() sends the browser to the provider with a fresh state, nonce and PKCE verifier, kept in a short-lived
 cookie encrypted with secrets/session.key (so nothing is written to the database for a sign-in that is never
@@ -27,6 +27,7 @@ COOKIE = "tl_oidc"
 TTL = 600                              # seconds a sign-in may take before it is cancelled
 ALGORITHMS = ["RS256", "RS384", "RS512", "ES256", "ES384", "PS256", "HS256"]
 _DISCOVERY: dict[str, tuple[float, dict]] = {}
+DEFAULT_NAME = "SSO"
 _JWKS: dict[str, tuple[float, dict]] = {}
 CACHE = 3600
 
@@ -81,14 +82,9 @@ def forget_cache() -> None:
 
 
 def provider_name(issuer: str, given: str = "") -> str:
-    """What the button says: the deploy config's name if it gives one, Authentik for an Authentik issuer, else the
-    issuer's host."""
-    from urllib.parse import urlsplit
-    if given:
-        return given
-    if "/application/o/" in issuer:
-        return "Authentik"
-    return urlsplit(issuer).hostname or "your sign-in provider"
+    """What the button says (Sign in with ...): the deploy config's TEALEAVES_OIDC_PROVIDER_NAME, else SSO. The
+    rest of the wording speaks of the sign-in provider in general, whichever OpenID Connect server it is."""
+    return given or DEFAULT_NAME
 
 
 def start(conn, redirect_uri: str, purpose: str = "sign_in", next_path: str = "/") -> tuple[str, str]:

@@ -1,6 +1,6 @@
-"""Sign-in (#6): every page needs a session; the built-in admin signs in with the admin_password secret; Authentik
+"""Sign-in (#6): every page needs a session; the built-in admin signs in with the admin_password secret; single sign-on
 accounts (OIDC, against a fake provider here) wait until an admin lets them in; the built-in admin can be turned
-off only while an Authentik account is an admin. Against a real Postgres, through the real sign-in gate."""
+off only while an OIDC account is an admin. Against a real Postgres, through the real sign-in gate."""
 import base64
 import hashlib
 import os
@@ -162,7 +162,7 @@ def test_device_words():
     assert _device(SimpleNamespace(headers={})) == "A browser"
 
 
-# ---------------------------------------------------------------- Authentik (a fake provider)
+# ---------------------------------------------------------------- single sign-on (a fake OIDC provider)
 
 class Provider:
     """An OIDC provider in a box: discovery, JWKS and a token endpoint that checks the PKCE verifier."""
@@ -242,11 +242,11 @@ def oidc_sign_in(app, provider, code="the-code", state=None):
     return c, c.get(f"/auth/callback?code={code}&state={state or got_state}")
 
 
-def test_authentik_account_waits_then_gets_in(app, conn, provider):
+def test_sso_account_waits_then_gets_in(app, conn, provider):
     a = admin(app)
     set_up_oidc(a)
     page = client(app).get("/sign-in").text
-    assert "Sign in with Authentik" in page and "or as the built-in admin" in page
+    assert "Sign in with SSO" in page and "or as the built-in admin" in page
     c, r = oidc_sign_in(app, provider)
     assert r.status_code == 303 and r.headers["location"] == "/waiting"
     assert "tl_oidc=;" in r.headers["set-cookie"] or "tl_oidc=; " in str(r.headers.get_list("set-cookie"))
@@ -406,14 +406,14 @@ def test_test_sign_in_records_without_signing_in(app, conn, provider):
     oidc.forget_cache()
     assert a.post("/settings/signin/test").headers["location"] == "/settings/signin#test"
     assert "isn&#39;t answering" in a.get("/settings/signin").text
-    # with Authentik off, the sign-in page offers only the built-in admin
-    assert "Sign in with Authentik" not in client(app).get("/sign-in").text
+    # with single sign-on off, the sign-in page offers only the built-in admin
+    assert "Sign in with SSO" not in client(app).get("/sign-in").text
     assert client(app).get("/auth/oidc/start").headers["location"] == "/sign-in?error=oidc_off"
 
 
 # ---------------------------------------------------------------- turning the built-in admin off
 
-def test_built_in_admin_off_only_with_an_authentik_admin(app, conn, provider):
+def test_built_in_admin_off_only_with_an_sso_admin(app, conn, provider):
     a = admin(app)
     r = a.post("/settings/signin/builtin", data={"on": "0"})
     assert "error=" in r.headers["location"]
@@ -463,7 +463,7 @@ def test_cli(app, conn, provider, capsys):
     assert "built-in admin: on" in capsys.readouterr().out
     main(["auth", "turn-away", "sam"])
     assert "turned away" in capsys.readouterr().out
-    with pytest.raises(SystemExit, match="First make an account from Authentik an admin"):
+    with pytest.raises(SystemExit, match="First make an account from single sign-on an admin"):
         main(["auth", "admin", "off"])
     with pytest.raises(SystemExit, match="no account"):
         main(["auth", "make-admin", "nobody"])
@@ -533,8 +533,9 @@ def test_small_cases(app, conn, secrets, provider, monkeypatch):
         auth.decide(conn, 1, "viewer")
     with pytest.raises(auth.AuthError, match="no longer exists"):
         auth.decide(conn, 999, "admin")
-    assert oidc.provider_name("https://login.example.org/realms/home") == "login.example.org"
-    assert oidc.provider_name("") == "your sign-in provider"
+    assert oidc.provider_name("https://login.example.org/realms/home") == "SSO"       # no product named
+    assert oidc.provider_name(ISSUER) == "SSO"
+    assert oidc.provider_name(ISSUER, "Home sign-in") == "Home sign-in"
     assert oidc.pending("not a cookie") is None
     assert isinstance(oidc.client(), httpx.Client)
     a = admin(app)
@@ -576,7 +577,7 @@ def test_small_cases(app, conn, secrets, provider, monkeypatch):
 
 @pytest.fixture()
 def deploy(monkeypatch, tmp_path):
-    """Authentik set up from the environment: a public client, admins and users from groups."""
+    """Single sign-on set up from the environment: a public client, admins and users from groups."""
     monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "none.yaml"))
     for k, v in {"ISSUER": ISSUER + "/", "CLIENT_ID": "tealeaves", "ADMIN_GROUPS": "Home Admins, ops",
                  "USER_GROUPS": "readers"}.items():
@@ -616,7 +617,7 @@ def test_deploy_config_env_wins_over_yaml(monkeypatch, tmp_path, secrets):
 def test_groups_decide_access_at_every_sign_in(app, conn, provider, deploy):
     provider.secret = ""
     page = client(app).get("/sign-in").text
-    assert "Sign in with Authentik" in page                              # on with no step in Settings
+    assert "Sign in with SSO" in page                              # on with no step in Settings
     provider.groups = ["home admins"]                                     # case doesn't matter
     c, r = oidc_sign_in(app, provider)
     assert r.headers["location"] == "/chats"                              # straight in, no waiting
@@ -671,14 +672,14 @@ def test_deploy_settings_are_read_only(app, conn, provider, deploy):
     page = a.get("/settings/signin").text
     assert "deploy config" in page and 'action="/settings/signin/oidc"' not in page
     assert "Admins: home admins, ops" in page and "Users: readers" in page and "public client" in page
-    assert "Change its groups in Authentik" not in page                   # no Authentik account yet
+    assert "Change its groups in the sign-in provider" not in page                   # no single sign-on account yet
     r = a.post("/settings/signin/oidc", data={"enabled": "1", "issuer": "https://other.example.net",
                                                "client_id": "x", "allow_kind": "group", "allow_value": "x"})
     assert "deploy%20config" in r.headers["location"] or "deploy+config" in r.headers["location"]
     provider.secret, provider.groups = "", ["readers"]
     oidc_sign_in(app, provider)
     page = a.get("/settings/signin").text
-    assert "User, reads only" in page and "(from groups)" in page and "Change its groups in Authentik" in page
+    assert "User, reads only" in page and "(from groups)" in page and "Change its groups in the sign-in provider" in page
     conn.rollback()
     acc = conn.execute("SELECT id FROM accounts WHERE provider = 'oidc'").fetchone()[0]
     r = a.post(f"/settings/signin/accounts/{acc}", data={"action": "admin"})

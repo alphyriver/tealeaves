@@ -6,7 +6,7 @@ you are first.</p>{% endif %}
 <div class="door-form">
 {% if oidc_on %}
 <a class="button-link primary" href="/auth/oidc/start{{ '?next=' ~ (next|urlencode) if next != '/' }}">Sign in with {{ provider }}</a>
-<p class="key">Opens {{ provider }}, then brings you back here.</p>
+<p class="key">Opens your sign-in provider, then brings you back here.</p>
 {% endif %}
 {% if builtin_on %}
 {% if oidc_on %}<p class="or">or as the built-in admin</p>{% endif %}
@@ -21,9 +21,9 @@ you are first.</p>{% endif %}
 <p class="key">{% if builtin_ready %}The built-in admin's password is the <code>admin_password</code> secret on the server.
 {%- else %}The built-in admin has no password yet: put one of at least 12 characters in the server's <code>admin_password</code> secret and restart tealeaves.{% endif %}</p>
 {% elif not oidc_on %}
-<p class="bad">Nobody can sign in: the built-in admin and {{ provider }} are both off. On the server, run <code>tealeaves auth admin on</code>.</p>
+<p class="bad">Nobody can sign in: the built-in admin and single sign-on are both off. On the server, run <code>tealeaves auth admin on</code>.</p>
 {% else %}
-<p class="key">The built-in admin is turned off in Settings. If {{ provider }} is down, turn it back on from the server with <code>tealeaves auth admin on</code>.</p>
+<p class="key">The built-in admin is turned off in Settings. If the sign-in provider is down, turn it back on from the server with <code>tealeaves auth admin on</code>.</p>
 {% endif %}
 </div>
 {% endblock %}

@@ -1,9 +1,9 @@
 """Sign-in pages and the gate in front of every other page (#6).
 
-Every request needs a session except the sign-in pages, the Authentik callback, static files and the health
+Every request needs a session except the sign-in pages, the sign-in provider's callback, static files and the health
 check. Without one, a page load is sent to /sign-in (and comes back to the same page afterwards); a request made
 by a page that is already open (htmx, or live.js refreshing the page) gets 401, and the page says it was signed
-out instead of showing an error. An Authentik account that an admin hasn't let in yet reaches only the waiting
+out instead of showing an error. An account from the sign-in provider that an admin hasn't let in yet reaches only the waiting
 page and Sign out. A user (from its groups, #190) reads every page but the admin ones and changes nothing.
 """
 from __future__ import annotations
@@ -137,7 +137,7 @@ async def _send(send, status: int, body: bytes, headers: list) -> None:
 
 
 def origin(url: str) -> str:
-    """https://auth.example.net/application/o/x/ -> https://auth.example.net, for a CSP source; "" if not a plain host."""
+    """https://sign-in.example.net/realm/x/ -> https://sign-in.example.net, for a CSP source; "" if not a plain host."""
     p = urlparse(url)
     if p.scheme not in ("https", "http") or not re.fullmatch(r"[A-Za-z0-9.\-]+(:\d{1,5})?", p.netloc):
         return ""  # not a plain host: nothing extra, so the header can't be bent by what was typed
@@ -198,27 +198,27 @@ def _templates():
 MESSAGES = {
     "wrong": "That username and password don't match. Check both and try again.",
     "off": "Signing in as the built-in admin is turned off. Sign in with {provider}.",
-    "unreachable": "{provider} isn't answering at {host}. Sign in as the built-in admin for now; tealeaves tries "
-                   "{provider} again on the next sign-in.",
+    "unreachable": "The sign-in provider isn't answering at {host}. Sign in as the built-in admin for now; tealeaves "
+                   "tries it again on the next sign-in.",
     "expired": "The sign-in started more than 10 minutes ago, or in another browser, so it was cancelled. "
                "Start it again.",
-    "refused": "{provider} didn't sign you in. Start again, or ask the {provider} admin to check the tealeaves "
-               "provider.",
-    "invalid": "{provider} answered, but its answer couldn't be checked, so nobody was signed in. Ask the admin "
+    "refused": "The sign-in provider didn't sign you in. Start again, or ask its admin to check the tealeaves "
+               "client.",
+    "invalid": "The sign-in provider answered, but its answer couldn't be checked, so nobody was signed in. Ask the admin "
                "to run Test sign-in in Settings, Sign-in.",
-    "needs_key": "{provider} signs its answers with the client secret, and this server has none, so nobody was "
-                 "signed in. Ask the admin to choose a signing key in the {provider} provider.",
-    "not_allowed": "{provider} signed you in as {who}, but that account may not use this server. Ask the "
-                   "{provider} admin to add it.",
+    "needs_key": "The sign-in provider signs its answers with the client secret, and this server has none, so "
+                 "nobody was signed in. Ask its admin to choose a signing key for the tealeaves client.",
+    "not_allowed": "The sign-in provider signed you in as {who}, but that account may not use this server. Ask "
+                   "its admin to add it.",
     "turned_away": "An admin turned this account away. Ask them if you think that's wrong.",
-    "oidc_off": "Sign-in with {provider} is turned off. Sign in as the built-in admin.",
+    "oidc_off": "Single sign-on is turned off. Sign in as the built-in admin.",
 }
 
 
 def sign_in_context(conn) -> dict:
     c = auth.oidc_config(conn)
     on = c["enabled"] and bool(c["issuer"] and c["client_id"])
-    return {"oidc_on": on, "provider": oidc.provider_name(c["issuer"], c["provider_name"]) if c["issuer"] else "Authentik",
+    return {"oidc_on": on, "provider": oidc.provider_name(c["issuer"], c["provider_name"]) if c["issuer"] else oidc.DEFAULT_NAME,
             "host": urlsplit(c["issuer"]).hostname or "", "builtin_on": c["builtin_enabled"],
             "builtin_ready": auth.builtin_password() is not None}
 
@@ -363,13 +363,13 @@ def settings_context(request: Request, conn, tz) -> dict:
             "redirect_uri": redirect_uri(request), "oidc_admins": auth.oidc_admins(conn),
             "builtin_ready": auth.builtin_password() is not None,
             "days": auth.session_days(cfg.Config.load(conn)),
-            "provider": oidc.provider_name(c["issuer"], c["provider_name"]) if c["issuer"] else "Authentik"}
+            "provider": oidc.provider_name(c["issuer"], c["provider_name"]) if c["issuer"] else oidc.DEFAULT_NAME}
 
 
 def summary(conn) -> str:
     c = auth.oidc_config(conn)
     waiting = conn.execute("SELECT count(*) FROM accounts WHERE access = 'waiting'").fetchone()[0]
-    return ("Authentik on" if c["enabled"] else "Authentik off") + \
+    return ("single sign-on on" if c["enabled"] else "single sign-on off") + \
         ("; built-in admin on" if c["builtin_enabled"] else "; built-in admin off") + \
         (f"; {waiting} waiting" if waiting else "")
 
@@ -388,9 +388,9 @@ def save_oidc(request: Request, enabled: str = Form(""), issuer: str = Form(""),
                            allow_kind=allow_kind, allow_value=allow_value[:200],
                            secret=client_secret[:1000] or None)
         except auth.AuthError as e:
-            return _back(error=str(e), anchor="authentik")
+            return _back(error=str(e), anchor="sso")
     oidc.forget_cache()
-    return _back(msg="Authentik settings saved.", anchor="authentik")
+    return _back(msg="Single sign-on settings saved.", anchor="sso")
 
 
 @router.post("/settings/signin/test")
@@ -420,7 +420,7 @@ def builtin(request: Request, on: str = Form("1")):
             return _back(error=str(e), anchor="builtin")
     if not turn_on and request.state.account["provider"] == "builtin":
         return RedirectResponse("/sign-in?out=1", status_code=303)
-    return _back(msg="The built-in admin is " + ("on." if turn_on else "off. Only Authentik signs in now."),
+    return _back(msg="The built-in admin is " + ("on." if turn_on else "off. Only single sign-on signs in now."),
                  anchor="builtin")
 
 

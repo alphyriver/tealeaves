@@ -696,7 +696,7 @@ def cmd_auth(a):
         try:
             if a.action == "accounts":
                 for acc in auth.accounts(conn):
-                    kind = "built-in" if acc["provider"] == "builtin" else "Authentik"
+                    kind = "built-in" if acc["provider"] == "builtin" else "single sign-on"
                     print(f"{acc['id']:>4}  {acc['username']:<30} {kind:<10} {acc['access']}")
                 print("built-in admin: " + ("on" if auth.builtin_on(conn) else "off"))
             elif a.action in ("make-admin", "turn-away"):
