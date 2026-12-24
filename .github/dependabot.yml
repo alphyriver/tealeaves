@@ -33,6 +33,15 @@ updates:
       - dependency-name: python
         update-types: [version-update:semver-major, version-update:semver-minor]
 
+  # The images app/docker-compose.yml runs beside tealeaves (ollama, litellm, VictoriaMetrics, Grafana), pinned to
+  # versions so an update is a reviewed pull request, not whatever "latest" was on the day of a pull.
+  - package-ecosystem: docker-compose
+    directory: /app
+    schedule:
+      interval: weekly
+    commit-message:
+      prefix: deps
+
   # The tealeaves Postgres image: pgvector on Postgres 16 and 19. pg_upgrade needs the same pgvector version on both,
   # so they move together. The workflows' Postgres service images (ci.yml, screenshots.yml) and the quick start's
   # (app/quickstart/compose.yaml) aren't covered by Dependabot: bump them by hand in the same PR.

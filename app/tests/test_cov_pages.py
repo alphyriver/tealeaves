@@ -568,3 +568,21 @@ def test_rotating_a_revoked_token_and_a_scope_with_no_tools_are_refused(conn, se
     assert "Tick+at+least+one+tool" in res.headers["location"]
     scope = conn.execute("SELECT scope FROM mcp_tokens WHERE id = %s", (tid2,)).fetchone()[0]
     assert sorted(scope) == sorted(tokens.PRESETS["all"][1])  # unchanged
+
+
+def test_telegram_login_steps_have_a_limit(conn, fake_telegram):
+    """#6: three phone numbers in 15 minutes (each makes Telegram send a code), eight codes or passwords."""
+    client = _client()
+    for _ in range(3):
+        assert _loc(client.post("/telegram/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))[1] == {}
+    _, q = _loc(client.post("/telegram/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))
+    assert q == {"error": "Too many tries. Try again in 15 minutes."}
+    assert len([c for c in fake_telegram if c[0] == "phone"]) == 3  # the fourth never reached Telegram
+    for _ in range(8):
+        client.post("/telegram/login/code", data={"code": "00000"})
+    _, q = _loc(client.post("/telegram/login/password", data={"password": "hunter2"}, follow_redirects=False))
+    assert q["error"].startswith("Too many tries.")
+    conn.execute("UPDATE auth_failures SET at = at - interval '15 minutes'")
+    conn.commit()
+    _, q = _loc(client.post("/telegram/login/password", data={"password": "hunter2"}, follow_redirects=False))
+    assert q["msg"].startswith("Logged in.")  # the window moved on

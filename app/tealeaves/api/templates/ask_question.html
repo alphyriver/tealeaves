@@ -51,7 +51,7 @@
 <p class="key live-note" data-key="live-note" data-live-every="off" hidden></p>
 {% endif %}
 
-<form method="post" action="/ask/{{ q.id }}/delete" class="inline-form" data-key="delete" onsubmit="return confirm('Delete this question and its answer?')">
+<form method="post" action="/ask/{{ q.id }}/delete" class="inline-form" data-key="delete" data-confirm="Delete this question and its answer?">
 <button class="danger">Delete this question</button></form>
 <script src="{{ asset('live.js') }}" defer data-key="live-script"></script>
 {% endblock %}

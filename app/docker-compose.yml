@@ -164,7 +164,7 @@ services:
   # leave the profile off and point LiteLLM at it (LITELLM_CONFIG, see litellm/config.openai-compatible.yaml).
   ollama:
     profiles: [ollama]
-    image: ollama/ollama:latest
+    image: ollama/ollama:0.40.25
     restart: unless-stopped
     volumes: [ollama:/root/.ollama]
     environment:
@@ -181,7 +181,7 @@ services:
     runtime: nvidia
 
   litellm:
-    image: ghcr.io/berriai/litellm:main-stable
+    image: ghcr.io/berriai/litellm:1.114.2
     restart: unless-stopped
     group_add: ["10001"]
     volumes:
@@ -200,7 +200,7 @@ services:
 
   victoriametrics:
     profiles: [obs]
-    image: victoriametrics/victoria-metrics:latest
+    image: victoriametrics/victoria-metrics:v1.158.0
     restart: unless-stopped
     command: ["-retentionPeriod=100y", "-storageDataPath=/storage"]
     volumes: [vmdata:/storage]
@@ -208,7 +208,7 @@ services:
 
   grafana:
     profiles: [obs]
-    image: grafana/grafana:latest
+    image: grafana/grafana:13.4.0
     restart: unless-stopped
     group_add: ["10001"]
     environment:

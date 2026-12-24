@@ -112,6 +112,11 @@ docker compose exec api python -m tealeaves auth admin on          # bring the b
 Sign out ends the session in tealeaves only; the Authentik session stays, so Sign in with Authentik comes
 straight back in. Connected apps (MCP) keep their own tokens and don't sign in.
 
+Every response also carries a Content-Security-Policy (scripts only from `/static`, no framing, forms post only
+to tealeaves, plus the provider on Settings, Sign-in for Test sign-in), `X-Content-Type-Options: nosniff` and
+`Referrer-Policy: same-origin`. The Telegram login steps have their own limit: three phone numbers (each makes
+Telegram send a code) and eight codes or two-step passwords in 15 minutes.
+
 Behind a forward-auth proxy you can still refuse requests that skip it: set `API_TRUSTED_PROXIES` (the
 addresses the proxy connects from) and `API_AUTH_HEADER` (the header it sets once someone has signed in) in
 `.env`. Anything else then gets 403. The header without the addresses is refused at start, since anything on the

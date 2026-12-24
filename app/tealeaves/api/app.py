@@ -46,6 +46,7 @@ app = FastAPI(title="tealeaves", docs_url=None, redoc_url=None)
 app.add_middleware(signin.SignInGate)          # innermost: runs after the two checks below
 app.add_middleware(guard.SameOriginPosts)
 app.add_middleware(guard.ProxyGuard, **guard.from_env())
+app.add_middleware(guard.SecurityHeaders)       # outermost: every response gets them, refusals included
 app.include_router(signin.router)
 
 
@@ -914,18 +915,38 @@ async def _telegram_step(fn, *args, done: str | None = None):
     return _telegram_redirect(msg=done if step == "logged_in" else None, error=error)
 
 
+# Tries per 15 minutes (#6). Each phone number sent makes Telegram send a code, and too many codes can get the
+# account limited by Telegram; codes and the two-step password share one count, so neither can be guessed at.
+TELEGRAM_TRIES = {"phone": 3, "answer": 8}
+
+
+def _telegram_wait(kind: str) -> str | None:
+    with db.tx() as conn:
+        until = auth.use_try(conn, f"telegram:{kind}", TELEGRAM_TRIES[kind])
+    if until is None:
+        return None
+    minutes = max(1, -(-int((until - auth._now()).total_seconds()) // 60))
+    return f"Too many tries. Try again in {minutes} minute{'s' if minutes != 1 else ''}."
+
+
 @app.post("/telegram/login/phone")
 async def telegram_phone(phone: str = Form(...)):
+    if wait := _telegram_wait("phone"):
+        return _telegram_redirect(error=wait)
     return await _telegram_step(tg.start_login, phone)
 
 
 @app.post("/telegram/login/code")
 async def telegram_code(code: str = Form(...)):
+    if wait := _telegram_wait("answer"):
+        return _telegram_redirect(error=wait)
     return await _telegram_step(tg.submit_code, code, done="Logged in. Refresh the chat list to choose what to pull.")
 
 
 @app.post("/telegram/login/password")
 async def telegram_password(password: str = Form(...)):
+    if wait := _telegram_wait("answer"):
+        return _telegram_redirect(error=wait)
     return await _telegram_step(tg.submit_password, password,
                                 done="Logged in. Refresh the chat list to choose what to pull.")
 
@@ -1576,7 +1597,7 @@ def _settings(request: Request, section: str, index: bool):
         signin_ctx = signin.settings_context(request, conn, ZoneInfo(c.get("timezone") or "Asia/Singapore")) \
             if section == "signin" else None
     values = {f.key: settings_page.current(c, f) for r in sec.rows for f in r.fields}
-    return render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index,
+    r = render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index,
                   values=values, sp=settings_page, approved=approved, used=used,
                   summaries={**{s.id: settings_page.summary(s, c, approved) for s in settings_page.SECTIONS},
                              "signin": signin_summary},
@@ -1587,6 +1608,10 @@ def _settings(request: Request, section: str, index: bool):
                       c.get("import.platforms.telegram.selection") or "ask", "ask me first"),
                   server=settings_page.server_rows(c) if section == "server" else [],
                   short_effect=short_effect, tz=c.get("timezone") or "Asia/Singapore")
+    if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
+        # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
+        r.headers["content-security-policy"] = guard.csp((to,))
+    return r
 
 
 @app.get("/settings", response_class=HTMLResponse)
