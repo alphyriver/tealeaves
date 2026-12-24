@@ -5,7 +5,7 @@ work_submit in mcp_server/server.py). The app never calls out: someone starts a 
 
 The queue is Claude's batches on the Checks page (#50): each item belongs to a batch, which is the run it was made
 in, and is of one kind of work (KINDS), with its prompt, its prompt version and the JSON schema its answer must
-follow. Each kind has a switch on the Settings page (analysis.routes.<kind>, off until switched on). Four kinds so
+follow. Each kind has a switch on the Settings page (analysis.routes.<kind>, off until switched on). Five kinds so
 far:
 - check_labels: the 50 conversations (follow-up questions and sharing on each side, and disagreement);
 - check_short: the 100 short conversations (#89: a plan, something personal, a disagreement);
@@ -13,6 +13,8 @@ far:
   tends to favour one position; two different picks count as About the same.
 - check_traits: trait ratings (#37), one per tracked person, from the same summaries the local model's label
   finding was made from (never its raw messages), so the two raters can be compared trait by trait.
+- check_politeness: politeness ratings (#38), 1 to 5 for each side of an English conversation, set against the
+  politeness word list's score for the same side.
 
 What is served, and how:
 - Each task is built from a fixed list: the instructions, the conversation's transcript and, for a pair, the two
@@ -78,6 +80,8 @@ class Kind:
         if self.job == "check_traits":
             return {k: {"score": int(answer[k]["score"]), "confidence": round(float(answer[k]["confidence"]), 2)}
                     for k, _n, _t in checks.TRAIT_FIELDS}
+        if self.job == "check_politeness":
+            return {k: int(answer[k]) for k, _ in checks.POLITENESS_FIELDS}
         out = {k: int(answer[k]) for k, _ in checks.SESSION_FIELDS}
         out["disagreement"] = bool(answer["disagreement"])
         return out
@@ -96,6 +100,9 @@ KINDS = {k.job: k for k in (
     Kind("check_traits", "traits", "trait rating",
          {"type": "object", "required": [k for k, _n, _t in checks.TRAIT_FIELDS],
           "properties": {k: _rating(top) for k, _n, top in checks.TRAIT_FIELDS}}),
+    Kind("check_politeness", "politeness", "politeness rating",
+         {"type": "object", "required": [k for k, _ in checks.POLITENESS_FIELDS],
+          "properties": {k: {"type": "integer", "minimum": 1, "maximum": 5} for k, _ in checks.POLITENESS_FIELDS}}),
 )}
 assert {k.job: k.batch_kind for k in KINDS.values()} == cfg.CHECK_JOB_TYPES
 JOB_FOR_KIND = {k.batch_kind: k.job for k in KINDS.values()}
@@ -159,7 +166,8 @@ def start(conn, c: cfg.Config) -> dict:
             note = f"{len(claimed)} batch(es) taken"
         elif not conn.execute("""SELECT 1 FROM check_batches WHERE kind = %s AND purpose = 'labels'
                                    AND labeller = 'claude' LIMIT 1""", (kind,)).fetchone():  # yours don't count (#39)
-            make = checks.create_session_batch if kind == "session_labels" else checks.create_short_batch
+            make = {"session_labels": checks.create_session_batch, "short_sessions": checks.create_short_batch,
+                    "politeness": checks.create_politeness_batch}[kind]
             try:
                 note = f"batch {make(conn, labeller='claude')} made"
             except checks.CheckError as e:
@@ -176,7 +184,7 @@ def _take_unanswered(conn, kind: str) -> list[int]:
            WHERE b.kind = %s AND b.purpose = 'labels' AND b.labeller = 'you' AND b.finished_at IS NULL
              AND NOT EXISTS (SELECT 1 FROM check_items i WHERE i.batch_id = b.id AND i.answered_at IS NOT NULL)
            ORDER BY b.id""", (kind,)).fetchall()
-    what = "conversations" if kind == "session_labels" else "short conversations"
+    what = {"session_labels": "conversations", "short_sessions": "short conversations"}.get(kind, "conversations")
     for bid, n in rows:
         conn.execute("UPDATE check_batches SET labeller = 'claude', title = %s WHERE id = %s",
                      (checks._labels_title("claude", f"{n} {what}"), bid))

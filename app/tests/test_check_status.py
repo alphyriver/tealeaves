@@ -203,14 +203,19 @@ def test_pages_show_the_status_of_what_they_show(seeded):  # noqa: F811
     c = TestClient(app)
     page = c.get(f"/people/{mei}").text
     assert '<p class="muted checked" data-status="disagree">Models agree on 4 of 5; disagree on emotional stability.' in page
-    assert '<p class="muted checked" data-status="descriptive">Descriptive: counted with published word lists' in page
+    # the demo's politeness batch (#38): Claude follows the word list on your messages, less on theirs
+    assert ('<p class="muted checked" data-status="disagree">Models disagree on politeness in English messages. '
+            'The word list against Claude via MCP') in page
     assert ('<p class="muted checked" data-status="unchecked">AI, not checked: made by a classifier model' in page)
     assert "haven't been checked" not in page
     checks_page = c.get(f"/checks/{seeded['checks']['traits']}").text
     assert 'data-key="status"' in checks_page and "How far each metric is checked" in checks_page
     assert '<tr data-status="disagree"><td>Emotional stability</td><td>The local model</td><td>Models disagree</td>' \
         in checks_page
-    assert "politeness in English messages" in checks_page  # only the first letter of each name lowered
+    assert "values words, what the words are about." in checks_page  # the descriptive ones, first letter lowered
+    # politeness is checked by Claude in the demo (#38), so it has a row of its own, not a place in that list
+    assert ('<tr data-status="disagree"><td>Politeness in English messages</td><td>Counted with published word lists'
+            '</td><td>Models disagree</td>') in checks_page
 
 
 @needs_db

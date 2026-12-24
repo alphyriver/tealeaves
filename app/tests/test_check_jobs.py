@@ -220,10 +220,10 @@ def test_start_makes_a_claude_batch_for_each_kind_with_none(conn):
     assert checks.get_batch(conn, judged)["labeller"] == "you"  # kept as it was, unlisted
     assert out["check_pairs"] == "1 model comparison(s) taken" and out["check_labels"].startswith("batch ")
     assert check_jobs.start(conn, _cfg()) == {"check_labels": "nothing to do", "check_short": "nothing to do",
-                                              "check_pairs": "nothing to do", "check_traits": "off"}
+                                              "check_pairs": "nothing to do", "check_traits": "off", "check_politeness": "off"}
     assert len(checks.batches(conn)) == 3  # Claude's only
     assert check_jobs.start(conn, _cfg(mcp={"enabled": False})) == {
-        "check_labels": "off", "check_short": "off", "check_pairs": "off", "check_traits": "off"}
+        "check_labels": "off", "check_short": "off", "check_pairs": "off", "check_traits": "off", "check_politeness": "off"}
     assert {b["id"] for b in check_jobs.unfinished(conn)} == {b["id"] for b in batches.values()}
 
 
@@ -256,7 +256,7 @@ def test_start_takes_your_batches_of_labels_that_nobody_has_answered(conn):
     begun = _yours(conn, checks.create_session_batch(conn, n=1, seed=2), answered=True)
     out = check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none"}))
     assert out == {"check_labels": "1 batch(es) taken", "check_short": "1 batch(es) taken", "check_pairs": "off",
-                   "check_traits": "off"}
+                   "check_traits": "off", "check_politeness": "off"}
     assert checks.get_batch(conn, empty)["labeller"] == "claude"
     assert checks.get_batch(conn, empty)["title"] == "Claude's labels: 2 conversations"
     assert checks.get_batch(conn, short)["title"] == "Claude's labels: 3 short conversations"
@@ -542,7 +542,7 @@ def test_instructions_and_answer_schema_go_out_exactly_as_written(conn, keys, mo
     conn.commit()
     tasks = [t for out in _label_all(_caller(conn)) for t in out["tasks"]]
     # trait ratings are off here and read summaries, not a conversation: test_check_traits covers their fixed text
-    assert {t["kind"] for t in tasks} == set(check_jobs.KIND_WORDS.values()) - {"trait rating"}
+    assert {t["kind"] for t in tasks} == set(check_jobs.KIND_WORDS.values()) - {"trait rating", "politeness rating"}
     for task in tasks:
         job = {v: k for k, v in check_jobs.KIND_WORDS.items()}[task["kind"]]
         assert task["instructions"] == llm_jobs.fill(llm_jobs.load_prompt(job)[1], owner="Self")
@@ -709,8 +709,7 @@ def test_checks_page_shows_claudes_progress_and_whose_labels_they_are(conn, keys
     arch = _archive(conn)
     (keys / "config.yaml").write_text(ON_YAML + "mcp:\n  enabled: false\n")
     page = client.get("/checks").text
-    assert page.count("It starts once Claude&#39;s labelling is switched on.") == 3 or \
-        page.count("It starts once Claude's labelling is switched on.") == 3
+    assert page.count("It starts once Claude's labelling is switched on.") == 4
     (keys / "config.yaml").write_text(NEVER_YAML)
     check_jobs.start(conn, _cfg())
     conn.commit()
@@ -908,9 +907,9 @@ def test_settings_switch_each_kind_of_work_and_start_off(conn, keys):
     fields = [f for f in sp.BY_ID["privacy"].rows if f.id == "work"][0].fields
     assert [f.key for f in fields] == [f"analysis.routes.{j}" for j in cfg.CHECK_JOB_TYPES]
     c = cfg.Config.load(conn)
-    assert [sp.current(c, f) for f in fields] == ["none"] * 4
+    assert [sp.current(c, f) for f in fields] == ["none"] * 5
     assert sp.parse(fields[0], "mcp", "none") == "mcp" and sp.words(fields[0], "mcp") == "On"
     cfg.set_ui_setting(conn, "analysis.routes.check_short", "mcp")
     c = cfg.Config.load(conn)
-    assert [sp.current(c, f) for f in fields] == ["none", "mcp", "none", "none"]
-    assert [cfg.check_route(c, j) for j in cfg.CHECK_JOB_TYPES] == ["none", "mcp", "none", "none"]
+    assert [sp.current(c, f) for f in fields] == ["none", "mcp", "none", "none", "none"]
+    assert [cfg.check_route(c, j) for j in cfg.CHECK_JOB_TYPES] == ["none", "mcp", "none", "none", "none"]

@@ -58,6 +58,8 @@ class Metric:
 
     @property
     def descriptive(self) -> bool:
+        """Counted, or from a published word list: no model involved. Such a metric is descriptive unless Claude
+        rates the same thing (politeness, #38) and the two can be compared."""
         return self.made in ("count", "words")
 
 
@@ -84,7 +86,8 @@ REGISTRY: list[Metric] = [
     _m("style_matching", "Style matching", "words", ("style_matching", "style_matching*")),
     _m("formality_words", "Formality words", "words",
        ("formal", "formal.*", "informal", "informal.*", "formality", "formality.*", "formality_diff")),
-    _m("politeness_words", "Politeness in English messages", "words", ("politeness.*", "politeness_*")),
+    _m("politeness_words", "Politeness in English messages", "words", ("politeness.*", "politeness_*"),
+       ("politeness:politeness_me", "politeness:politeness_them")),
     _m("values_words", "Values words", "words", ("values_*",)),
     _m("word_categories", "What the words are about", "words", ("empath_*",)),
     # Classifier models
@@ -141,6 +144,19 @@ def _trait_results(conn) -> dict[str, dict]:
     return out
 
 
+def _politeness_results(conn) -> dict[str, dict]:
+    """{side: figure} from the newest finished batch of Claude's politeness ratings (#38) against the word list."""
+    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'politeness' AND labeller = 'claude'
+                            AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1""").fetchone()
+    if not row:
+        return {}
+    models = checks.label_models(conn, row[0])
+    return {s["key"]: {"batch": row[0], "n": s["conversations"],
+                       "rho": None if s["rho"] is None else round(s["rho"], 2), "agree": s["agree"],
+                       "models": models, "unit": "conversations"}
+            for s in checks.politeness_agreement(conn, row[0])["sides"]}
+
+
 def _session_results(conn) -> dict[str, dict]:
     """{field: figure} from Claude's conversation labels against the current summaries of those conversations."""
     labels = agreement.session_labels(conn)
@@ -170,10 +186,11 @@ def _session_results(conn) -> dict[str, dict]:
 
 def compute(conn) -> dict[str, dict]:
     """{metric key: {"status", "figure"}} for every metric in REGISTRY, from what is stored now."""
-    results = {"traits": _trait_results(conn), "sessions": _session_results(conn)}
+    results = {"traits": _trait_results(conn), "sessions": _session_results(conn),
+               "politeness": _politeness_results(conn)}
     out: dict[str, dict] = {}
     for m in REGISTRY:
-        if m.descriptive:
+        if m.descriptive and not m.compare:
             out[m.key] = {"status": "descriptive", "figure": None}
             continue
         figures = []
@@ -188,7 +205,7 @@ def compute(conn) -> dict[str, dict]:
         elif any(v is False for v in verdicts):
             status = "disagree"
         else:
-            status = "unchecked"
+            status = "descriptive" if m.descriptive else "unchecked"  # a word list stays descriptive until compared
         out[m.key] = {"status": status, "figure": {"rater": CLAUDE, "checks": figures} if figures else None}
     return out
 
@@ -291,20 +308,27 @@ def line(statuses: dict, keys: list[str]) -> dict | None:
                 "text": f"AI, not checked: made by {maker}, with no second model's answers to compare yet."}
     models = _models(statuses, keys)
     who = f"{CLAUDE}" + (f" ({', '.join(models)}, as the client reported it)" if models else "")
-    sample = _sample(statuses, keys)
+    compared = [k for k in keys if got[k] != "descriptive"]
+    sample = _sample(statuses, compared)
     parts = []
-    n = len(keys)
+    n = len(compared)
+    mixed = n < len(keys)  # descriptive metrics beside them: name the compared ones
     if groups.get("agree"):
         a = len(groups["agree"])
-        parts.append(f"Models agree on {'all ' + str(a) if a == n and n > 1 else ('it' if n == 1 else f'{a} of {n}')}")
+        parts.append("Models agree on " + (_names(groups["agree"]) if mixed else
+                                           ('all ' + str(a) if a == n and n > 1 else ('it' if n == 1 else f'{a} of {n}'))))
     if groups.get("disagree"):
         lead = "Models disagree on" if not groups.get("agree") else "disagree on"
-        parts.append(f"{lead} {'it' if n == 1 else _names(groups['disagree'])}")
+        parts.append(f"{lead} {'it' if n == 1 and not mixed else _names(groups['disagree'])}")
     if groups.get("unchecked"):
         parts.append(f"not compared yet: {_names(groups['unchecked'])}")
     status = "disagree" if groups.get("disagree") else "agree"
-    text = "; ".join(parts) + f". The local model against {who}" + (f", over {sample}" if sample else "") + \
+    first = "The local model" if any(BY_KEY[k].made in ("llm", "classifier") for k in compared) else "The word list"
+    text = "; ".join(parts) + f". {first} against {who}" + (f", over {sample}" if sample else "") + \
         ". Agreeing shows the two are consistent, not that they are right."
+    if mixed and groups.get("descriptive"):
+        rest = _names(groups["descriptive"])
+        text += f" {rest[0].upper() + rest[1:]} {'is' if len(groups['descriptive']) == 1 else 'are'} descriptive."
     return {"status": status, "text": text[0].upper() + text[1:]}
 
 
@@ -371,5 +395,7 @@ def _against(ref: str) -> str:
     source, _, key = ref.partition(":")
     if source == "traits":
         return "Claude's trait ratings"
+    if source == "politeness":
+        return "Claude's politeness ratings (" + dict(checks.POLITENESS_FIELDS)[key].lower() + ")"
     names = dict(checks.SESSION_FIELDS) | {"disagreement": "Whether the two sides disagreed"}
     return f"Claude's conversation labels ({names[key][0].lower() + names[key][1:]})"

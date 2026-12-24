@@ -233,7 +233,7 @@ def seed(today: date | None = None) -> dict:
         laptop, _ = tokens.create(conn, "laptop", list(tokens.READ_TOOLS))
         tokens.create(conn, "phone", ["list_people", "person_profile"], days=90)
         tokens.create(conn, "labelling", list(tokens.WORK_TOOLS))  # Claude's ratings and picks (#41)
-        for job in ("check_labels", "check_short", "check_pairs", "check_traits"):  # on, as for Claude's batches below
+        for job in ("check_labels", "check_short", "check_pairs", "check_traits", "check_politeness"):  # on, as for Claude's batches below
             cfg.set_ui_setting(conn, f"analysis.routes.{job}", "mcp")
         conn.execute("UPDATE mcp_tokens SET last_used_at = now() - interval '2 hours' WHERE id = %s", (laptop,))
         for tool, status in (("list_people", "ok"), ("person_profile", "ok"), ("open_loops", "refused")):
@@ -293,6 +293,17 @@ def seed(today: date | None = None) -> dict:
         for value in ({"plan": False, "personal": False, "disagreement": False},
                       {"plan": False, "personal": True, "disagreement": False}):
             checks.record_claude(conn, short, first_open(short), value, "claude-opus-5-5", "check_short.v1", None)
+
+        # Claude's politeness ratings (#38): English conversations, each side rated 1 to 5, close to the word list
+        # for your messages and less so for theirs, so the page shows both an agreement and a weaker figure.
+        polite = checks.create_politeness_batch(conn, n=8, seed=1)
+        for n, (iid, sid) in enumerate(conn.execute(
+                "SELECT id, session_id FROM check_items WHERE batch_id = %s ORDER BY position", (polite,)).fetchall()):
+            words = checks.politeness_scores(conn, sid)
+            me = max(1, min(5, round(3 + 1.5 * (words["politeness_me"]["score"] or 0))))
+            them = max(1, min(5, round(3 + 1.5 * (words["politeness_them"]["score"] or 0)) + (1 if n % 3 == 0 else 0)))
+            checks.record_claude(conn, polite, iid, {"politeness_me": me, "politeness_them": them},
+                                 "claude-opus-5-5", "check_politeness.v1", None)
 
         # Claude's labels (#176): a conversations batch Claude is labelling through the MCP server, three of five done,
         # each answer marked with the model Claude reported and the prompt
@@ -376,7 +387,7 @@ def seed(today: date | None = None) -> dict:
                 "chat": people["Mei Ling Tan"][1],
                 "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
                 "conversation": read[0],
-                "checks": {"yours": yours, "events": events, "model": model, "short": short, "traits": traits,
+                "checks": {"yours": yours, "polite": polite, "events": events, "model": model, "short": short, "traits": traits,
                            "claude": claude}}
 
 
