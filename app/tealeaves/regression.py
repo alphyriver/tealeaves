@@ -8,8 +8,8 @@ and its PR attaches this check against a pinned baseline run. A run here is a ro
 job is its own run, either side may name several runs (ranges and commas), compared as one set.
 
 The report compares:
-- Agreement with your hand labels, for both sides: how the summaries each side wrote compare with the
-  conversations you labelled on the Checks page (#50). It is reported, not a tolerance: a speed-up that changes
+- Agreement with Claude's labels, for both sides: how the summaries each side wrote compare with the
+  conversations Claude labelled for the Checks page (#50, #176). It is reported, not a tolerance: a speed-up that changes
   the output already shows in the model's output below.
 - Every metric rollup of the newest rollups run on each side: the change per metric and per person, broken when a
   value moves more than its tolerance. Tolerances are exact (0) unless given with --tolerance METRIC=X, where
@@ -103,20 +103,20 @@ def _side(conn, ids: list[int]) -> dict:
     }
 
 
-# ---------------------------------------------------------------- hand labels
+# ---------------------------------------------------------------- Claude's labels
 
 def label_agreement(conn, base: list[int], cand: list[int]) -> dict:
-    """Agreement with the conversations you labelled on the Checks page (#50), for the summaries each side wrote.
+    """Agreement with the conversations Claude labelled for the Checks page (#50), for the summaries each side wrote.
     A side that wrote no summaries of labelled conversations has no figure."""
     from . import agreement
     labels = agreement.session_labels(conn)
     if not labels:
-        return {"available": False, "note": "No labelled conversations yet. Label some on the Checks page."}
+        return {"available": False, "note": "Claude hasn't labelled any conversations yet."}
     sides = {"baseline": agreement.session_agreement(labels, agreement.summaries_from_runs(conn, base)),
              "candidate": agreement.session_agreement(labels, agreement.summaries_from_runs(conn, cand))}
     if not any(s.get("score") is not None for s in sides.values()):
         return {"available": False, "labelled": len(labels),
-                "note": "Neither side summarised enough of the conversations you labelled to compare."}
+                "note": "Neither side summarised enough of the conversations Claude labelled to compare."}
     b, c = sides["baseline"].get("score"), sides["candidate"].get("score")
     out = {"available": True, "labelled": len(labels), **sides,
            "whose": agreement.whose(agreement.label_sources(conn))}
@@ -134,8 +134,8 @@ def _side_words(side: dict) -> str:
 
 def labels_note(labels: dict) -> str:
     """One line on agreement: the average rank agreement (Spearman) of the four counts, 1 being the same order as
-    yours."""
-    who = labels.get("whose") or "your labels"
+    the labels."""
+    who = labels.get("whose") or "Claude's labels"
     words = (f"Rank agreement with {who} for {labels['labelled']} conversations (1 is the same order as the labels): "
              f"baseline {_side_words(labels['baseline'])}, candidate {_side_words(labels['candidate'])}")
     if "change" in labels:
@@ -456,7 +456,7 @@ def format_text(report: dict) -> str:
              ("Passed: every tolerance held." if report["passed"]
               else f"Failed: {len(report['broken'])} tolerance{'s' if len(report['broken']) != 1 else ''} broken."), ""]
     lines += [f"Note: {n}" for n in report["notes"]] + ([""] if report["notes"] else [])
-    lines += [f"Hand labels: {report['labels']['note']}", ""]
+    lines += [f"Claude's labels: {report['labels']['note']}", ""]
     r = report["rollups"]
     if r["compared"]:
         lines.append(f"Counts (rollups run {r['baseline_run']} against {r['candidate_run']}), {r['rows']:,} values:")

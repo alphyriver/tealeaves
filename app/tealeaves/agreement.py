@@ -1,26 +1,22 @@
-"""Agreement with your hand labels (#82, #86): how closely a model's output matches what you labelled on the
-Checks page (#50).
+"""Agreement with Claude's labels (#82, #86, #176): how closely a model's output matches what Claude labelled
+through the MCP server for the Checks page (#50).
 
 - Conversations: each model's session summary has counts of follow-up questions and personal sharing on each side,
-  and whether the two sides disagreed. For every conversation you labelled, the counts are compared by rank
+  and whether the two sides disagreed. For every conversation Claude labelled, the counts are compared by rank
   (Spearman) and by the average gap, and the yes/no for disagreement by Cohen's kappa.
-- Messages: the mood model's label for each message you labelled (Positive, Neutral, Negative; Can't tell is left
-  out) is compared by Cohen's kappa and the share that match, overall and per language.
 
-The model that agrees better with your labels is picked; which summary reads better only breaks a tie.
-Labels may be Claude's (#176): where you and Claude both labelled a conversation, yours is used, and label_sources()
-says whose labels a figure was worked out against, so it is never passed off as yours.
+The model that agrees better with Claude's labels is picked; which summary reads better only breaks a tie. Your own
+labels from before #39 are kept but not used: tealeaves shows what the models read, not your ratings.
 Only numbers leave this module: no message text and no summary.
 """
 from __future__ import annotations
 
 import math
-from collections import Counter, defaultdict
+from collections import Counter
 from typing import Any, Iterable
 
-from .checks import LANGUAGES, SESSION_FIELDS
+from .checks import SESSION_FIELDS
 
-SENTIMENT_VALUES = ("positive", "neutral", "negative")
 TOO_FEW = 5  # fewer labelled items than this and a figure isn't given
 
 
@@ -75,34 +71,29 @@ def _round(v: float | None, places: int = 3) -> float | None:
     return None if v is None else round(v, places)
 
 
-# ---------------------------------------------------------------- your labels
+# ---------------------------------------------------------------- Claude's labels
 
-LABELS_SQL = """SELECT i.session_id, i.answer, coalesce(i.labelled_by, 'you'), i.label_model
+LABELS_SQL = """SELECT i.session_id, i.answer, i.label_model
                 FROM check_items i JOIN check_batches b ON b.id = i.batch_id
-                WHERE b.kind = 'session_labels' AND i.answered_at IS NOT NULL AND i.session_id IS NOT NULL
-                ORDER BY coalesce(i.labelled_by, 'you') = 'you', i.answered_at"""
+                WHERE b.kind = 'session_labels' AND b.labeller = 'claude' AND i.labelled_by = 'claude'
+                  AND i.answered_at IS NOT NULL AND i.session_id IS NOT NULL
+                ORDER BY i.answered_at, i.id"""
 
 
 def session_labels(conn) -> dict[int, dict]:
-    """{session id: answer} for every labelled conversation. Your answer wins over Claude's for the same one, and
-    a later answer wins over an earlier one by the same labeller."""
-    return {sid: answer for sid, answer, _by, _model in conn.execute(LABELS_SQL).fetchall()}
+    """{session id: answer} for every conversation Claude labelled; a later answer wins over an earlier one."""
+    return {sid: answer for sid, answer, _model in conn.execute(LABELS_SQL).fetchall()}
 
 
 def label_sources(conn) -> dict:
-    """Whose labels session_labels() gives: counts for you and for Claude, and Claude's models."""
-    used: dict[int, tuple[str, str | None]] = {}
-    for sid, _answer, by, model in conn.execute(LABELS_SQL).fetchall():
-        used[sid] = (by, model)
-    claude = [m for by, m in used.values() if by == "claude"]
-    return {"you": len(used) - len(claude), "claude": len(claude), "models": sorted({m for m in claude if m})}
+    """How many conversations session_labels() gives, and the models Claude reported for them."""
+    used = {sid: model for sid, _answer, model in conn.execute(LABELS_SQL).fetchall()}
+    return {"claude": len(used), "models": sorted({m for m in used.values() if m})}
 
 
 def whose(sources: dict) -> str:
-    """'your labels', "Claude's labels" or "your and Claude's labels", for a line about agreement."""
-    if sources.get("claude") and sources.get("you"):
-        return "your and Claude's labels"
-    return "Claude's labels" if sources.get("claude") else "your labels"
+    """Whose labels an agreement figure was worked out against, for a line about it."""
+    return "Claude's labels"
 
 
 def _count(payload: dict, key: str) -> float | None:
@@ -114,11 +105,11 @@ def _count(payload: dict, key: str) -> float | None:
 
 
 def session_agreement(labels: dict[int, dict], outputs: dict[int, dict]) -> dict:
-    """How a model's summaries (outputs: {session id: summary payload}) agree with your conversation labels."""
+    """How a model's summaries (outputs: {session id: summary payload}) agree with Claude's conversation labels."""
     shared = sorted(set(labels) & set(outputs))
     out: dict[str, Any] = {"labelled": len(labels), "compared": len(shared), "fields": {}}
     if len(shared) < TOO_FEW:
-        out["note"] = (f"Only {len(shared)} of your labelled conversations have a summary from this model; "
+        out["note"] = (f"Only {len(shared)} of the conversations Claude labelled have a summary from this model; "
                        f"agreement needs {TOO_FEW} or more.")
         return out
     for key, label in SESSION_FIELDS:
@@ -140,31 +131,6 @@ def session_agreement(labels: dict[int, dict], outputs: dict[int, dict]) -> dict
     return out
 
 
-def sentiment_agreement(conn) -> list[dict]:
-    """For each mood model that scored the messages you labelled: kappa and the share that match, overall and by
-    language. Can't tell is left out."""
-    rows = conn.execute(
-        """SELECT ms.model, ms.model_version, i.language, i.answer->>'label', ms.sentiment_label
-           FROM check_items i JOIN check_batches b ON b.id = i.batch_id
-           JOIN message_scores ms ON ms.message_id = i.message_id
-           WHERE b.kind = 'sentiment' AND i.answered_at IS NOT NULL AND i.answer->>'label' = ANY(%s)""",
-        (list(SENTIMENT_VALUES),)).fetchall()
-    by_model: dict[tuple, list] = defaultdict(list)
-    for model, version, lang, mine, theirs in rows:
-        by_model[(model, version)].append((lang or "english", mine, theirs))
-    out = []
-    for (model, version), items in sorted(by_model.items()):
-        pairs = [(m, t) for _, m, t in items]
-        langs = {}
-        for lang in LANGUAGES:
-            sub = [(m, t) for lg, m, t in items if lg == lang]
-            langs[lang] = {"n": len(sub), "share_same": _round(sum(m == t for m, t in sub) / len(sub)) if sub else None}
-        out.append({"model": model, "version": version, "n": len(pairs), "kappa": _round(kappa(pairs)),
-                    "share_same": _round(sum(m == t for m, t in pairs) / len(pairs)), "by_language": langs,
-                    "enough": len(pairs) >= TOO_FEW})
-    return out
-
-
 def summaries_from_runs(conn, run_ids: list[int]) -> dict[int, dict]:
     """{session id: summary payload} written by these runs (the newest when a session was summarised twice)."""
     rows = conn.execute(
@@ -174,7 +140,7 @@ def summaries_from_runs(conn, run_ids: list[int]) -> dict[int, dict]:
 
 
 def better(a: dict, b: dict) -> str | None:
-    """'a', 'b' or None (no figure on one side, or the same score): which side agrees better with your labels."""
+    """'a', 'b' or None (no figure on one side, or the same score): which side agrees better with Claude's labels."""
     sa, sb = a.get("score"), b.get("score")
     if sa is None or sb is None or sa == sb:
         return None

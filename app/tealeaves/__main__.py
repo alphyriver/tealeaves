@@ -332,7 +332,7 @@ def cmd_names_train(a):
 
 def cmd_model_bakeoff(a):
     """#82: run the same conversations through two local models, put both summaries on the Checks page as a blind
-    model comparison (#50), and score each model against the conversations you labelled there. Conversations are
+    model comparison (#50), and score each model against the conversations Claude labelled there. Conversations are
     picked across English, Singlish and Chinese where the archive has them. Real chat text stays in the database,
     never in a file. Where Claude labels the Checks batches (#176), it starts any that are missing first, says when
     Claude's conversation labels aren't finished, and hands the new comparison's pairs to Claude to judge."""
@@ -455,14 +455,14 @@ def cmd_model_bakeoff(a):
         judged = check_jobs.start(conn, c).get("check_pairs") != "off"  # Claude judges the new pairs, where on
         conn.commit()
     print(f"Model comparison ready on the Checks page (/checks/{bid}): {len(pairs)} pairs"
-          f"{', which Claude judges next' if judged else ''}. "
+          f"{', which Claude judges next' if judged else ', which Claude judges once its work is switched on'}. "
           f"{a.model_a}: {sides['a']['notes']}; {a.model_b}: {sides['b']['notes']}.")
     for b in waiting:
         print(f"Claude is still labelling conversations ({b['done']} of {b['total']} done), so scoring used only "
               "those; run this again once they are done.")
     if not labels:
-        print("No labelled conversations yet: label some on the Checks page, or let Claude label them, then run this "
-              "again to score both models against them.")
+        print("No labelled conversations yet: switch on Claude's labelling under Settings, Privacy, let Claude label "
+              "them, then run this again to score both models against them.")
     elif winner:
         print(f"{sides[winner]['label']} agrees better with {who} for {len(labels)} conversations.")
     else:

@@ -26,13 +26,19 @@ def test_a_config_sync_with_nothing_changed_writes_nothing(conn, monkeypatch):
     conn.execute("SELECT count(*) FROM settings").fetchone()   # the first read of new rows sets hint bits, once
     _next_tx(conn)
     before = conn.execute("SELECT key, xmin::text FROM settings WHERE source = 'yaml' ORDER BY key").fetchall()
-    lsn = conn.execute("SELECT pg_current_wal_lsn()").fetchone()[0]
-    cfg.sync_yaml_to_settings(conn)
-    _next_tx(conn)
-    after = conn.execute("SELECT key, xmin::text FROM settings WHERE source = 'yaml' ORDER BY key").fetchall()
-    assert len(before) > 50 and after == before   # every yaml row left as it was
-    written = conn.execute("SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), %s)", (lsn,)).fetchone()[0]
-    assert written == 0   # it used to write a new version of every row: 21 KB of WAL for the defaults alone
+    # The WAL position is the whole server's, so autovacuum or a checkpoint can move it during a sync that wrote
+    # nothing (CI saw 16 KB once). A sync that writes rows writes on every try: one quiet try of three is the proof.
+    written = []
+    for _try in range(3):
+        lsn = conn.execute("SELECT pg_current_wal_lsn()").fetchone()[0]
+        cfg.sync_yaml_to_settings(conn)
+        _next_tx(conn)
+        after = conn.execute("SELECT key, xmin::text FROM settings WHERE source = 'yaml' ORDER BY key").fetchall()
+        assert len(before) > 50 and after == before   # every yaml row left as it was
+        written.append(conn.execute("SELECT pg_wal_lsn_diff(pg_current_wal_lsn(), %s)", (lsn,)).fetchone()[0])
+        if written[-1] == 0:
+            break
+    assert 0 in written, written   # it used to write a new version of every row: 21 KB of WAL for the defaults alone
     yaml["llm"]["timeout_seconds"] = 900
     cfg.sync_yaml_to_settings(conn)
     _next_tx(conn)

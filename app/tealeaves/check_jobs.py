@@ -134,7 +134,7 @@ def on(c: cfg.Config) -> bool:
 
 def start(conn, c: cfg.Config) -> dict:
     """Make Claude's batches where its labelling is on: take your batches of labels and model comparisons that nobody
-    has answered yet (#190), and make one for each kind of labels that has no batch at all. Safe to run again. Returns what it did, by kind of labelling."""
+    has answered yet (#190), and make one for each kind of labels Claude has no batch of. Safe to run again. Returns what it did, by kind of labelling."""
     out: dict[str, str] = {}
     for job, kind in cfg.CHECK_JOB_TYPES.items():
         if cfg.check_route(c, job) != "mcp":
@@ -157,8 +157,8 @@ def start(conn, c: cfg.Config) -> dict:
                 note = f"not yet: {e}"
         elif claimed := _take_unanswered(conn, kind):
             note = f"{len(claimed)} batch(es) taken"
-        elif not conn.execute("SELECT 1 FROM check_batches WHERE kind = %s AND purpose = 'labels' LIMIT 1",
-                              (kind,)).fetchone():
+        elif not conn.execute("""SELECT 1 FROM check_batches WHERE kind = %s AND purpose = 'labels'
+                                   AND labeller = 'claude' LIMIT 1""", (kind,)).fetchone():  # yours don't count (#39)
             make = checks.create_session_batch if kind == "session_labels" else checks.create_short_batch
             try:
                 note = f"batch {make(conn, labeller='claude')} made"

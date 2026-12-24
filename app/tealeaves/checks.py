@@ -1,16 +1,16 @@
-"""Checks (#50): judging two versions blind, and hand labels, on the Checks page.
+"""Checks (#50): Claude's checks of the local model, on the Checks page.
 
 A batch is one check: pairs (two versions of the same thing, judged without knowing which is which: the model
-comparison, later #45's life events), sentiment labels for 200 of your messages, or labels for 50 conversations
-(follow-up questions, self-disclosure, disagreement). Each item is one pair or one thing to label. The page shows
-the first unanswered item, so a batch can be judged over several visits.
+comparison, #45's life events), labels for 50 conversations (follow-up questions, self-disclosure, disagreement),
+short conversations (#89) or the traits of the people the local model described (#37). Each item is one pair or one
+thing to label.
 
-Pairs are shown in a shuffled order, and each pair's sides in a random order, because people favour the first
-option shown. Nothing on the page says which side is which until every pair in the batch is judged.
+Pairs are served in a shuffled order, and each pair's sides in a random order, because judges favour the first option
+shown. Nothing says which side is which until every pair in the batch is judged.
 
-A batch is labelled by you, or by Claude through the MCP server (#176, check_jobs): Claude's batches are titled
-"Claude's labels", every answer records who gave it (labelled_by, and for Claude's the model, prompt version and MCP
-token), and the page shows their progress instead of a form, so an item never gets two answers.
+Claude labels every batch through the MCP server (#176, check_jobs). Batches are titled "Claude's labels", and every
+answer records the model, prompt version and MCP token. tealeaves no longer asks you for labels (#39): batches you
+labelled before (labeller 'you') stay on this server, unshown and unused, until you delete them on the Privacy page.
 
 The tables stay on this server: they aren't readable by the Grafana role and Forget deletes every item that shows the
 forgotten person. Only the MCP check tools serve anything from them, to a token allowed to label checks: the
@@ -24,10 +24,7 @@ from typing import Any
 
 from psycopg.types.json import Jsonb
 
-from .analysis.text import language
 
-SENTIMENT_LABELS = [("positive", "Positive"), ("neutral", "Neutral"), ("negative", "Negative"),
-                    ("unclear", "Can't tell")]
 SESSION_FIELDS = [  # what a labelled conversation records, as the session summary counts it
     ("follow_up_questions_me", "Follow-up questions you asked"),
     ("follow_up_questions_them", "Follow-up questions they asked"),
@@ -39,11 +36,13 @@ SHORT_FIELDS = [  # what a short conversation may hold that a summary should kee
     ("personal", "Something personal"),
     ("disagreement", "A disagreement"),
 ]
-LANGUAGES = ("english", "singlish", "chinese")
-SENTIMENT_COUNT, SESSION_COUNT, SHORT_COUNT = 200, 50, 100
-LABELLERS = ("you", "claude")
+LANGUAGES = ("english", "singlish", "chinese")  # what model-bakeoff samples across
+SESSION_COUNT, SHORT_COUNT = 50, 100
+LABELLERS = ("you", "claude")  # 'you': your own labels from before #39, kept but not shown or used
 KIND_NAMES = {"pairs": "pairs", "sentiment": "messages", "session_labels": "conversations",
               "short_sessions": "short conversations", "traits": "people"}
+OWN_LABELS_GONE = ("That check holds your own labels, which tealeaves no longer uses. They stay on this server "
+                   "until you delete them on the Privacy page.")
 # What Claude rates for each person (#37): (key, name, top of the scale), and where the local model's label finding
 # holds the same rating (a key of big_five or communication_style, or the payload itself).
 TRAIT_FIELDS = [
@@ -76,14 +75,15 @@ def _labels_title(labeller: str, what: str) -> str:
 
 def create_pairs(conn, purpose: str, title: str, question: str, sides: dict, pairs: list[dict],
                  rule: dict | None = None, seed: int | None = None) -> int:
-    """A batch of pairs. Each pair: subject, text_a, text_b, and optionally person_ids and session_id. The order of
-    the pairs and which side shows as Version A are shuffled."""
+    """A batch of pairs for Claude to judge. Each pair: subject, text_a, text_b, and optionally person_ids and
+    session_id. The order of the pairs and which side is served first are shuffled."""
     if not pairs:
         raise CheckError("no pairs to judge")
     rng = random.Random(seed)
     bid = conn.execute(
-        """INSERT INTO check_batches (kind, purpose, title, question, rule, sides) VALUES ('pairs', %s, %s, %s, %s, %s)
-           RETURNING id""", (purpose, title, question, Jsonb(rule or {}), Jsonb(sides))).fetchone()[0]
+        """INSERT INTO check_batches (kind, purpose, title, question, rule, sides, labeller)
+           VALUES ('pairs', %s, %s, %s, %s, %s, 'claude') RETURNING id""",
+        (purpose, f"{title} (Claude's labels)", question, Jsonb(rule or {}), Jsonb(sides))).fetchone()[0]
     order = list(pairs)
     rng.shuffle(order)
     for pos, p in enumerate(order, 1):
@@ -100,37 +100,7 @@ def _analysed_direct_chats() -> str:
               AND p.forgotten_at IS NULL AND NOT p.excluded"""
 
 
-def create_sentiment_batch(conn, n: int = SENTIMENT_COUNT, seed: int | None = None) -> int:
-    """Your messages to label for sentiment, as evenly as the archive allows across English, Singlish and Chinese,
-    from one-to-one chats with people you analyse."""
-    rng = random.Random(seed)
-    rows = conn.execute(
-        f"""SELECT m.id, m.body, ch.counterpart_person_id, p.display_name FROM messages m
-            JOIN chats ch ON ch.id = m.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
-            WHERE m.is_me AND m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service' AND m.word_count >= 3
-              AND {_analysed_direct_chats()}
-            ORDER BY md5(m.id::text || %s) LIMIT 20000""", (str(seed),)).fetchall()
-    if not rows:
-        raise CheckError("none of your messages can be labelled yet: import a one-to-one chat first")
-    by_lang: dict[str, list] = {lang: [] for lang in LANGUAGES}
-    for row in rows:
-        by_lang[language(row[1])].append(row)
-    chosen, per = [], -(-n // len(LANGUAGES))
-    for lang in LANGUAGES:
-        chosen += [(lang, r) for r in by_lang[lang][:per]]
-    rest = [(language(r[1]), r) for r in rows if r[0] not in {c[1][0] for c in chosen}]
-    chosen = (chosen + rest)[:n]
-    rng.shuffle(chosen)
-    bid = conn.execute(
-        """INSERT INTO check_batches (kind, purpose, title) VALUES ('sentiment', 'labels', %s) RETURNING id""",
-        (f"Your labels: {len(chosen)} messages",)).fetchone()[0]
-    for pos, (lang, (mid, _body, pid, name)) in enumerate(chosen, 1):
-        conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, message_id, language, subject)
-                        VALUES (%s, %s, %s, %s, %s, %s)""", (bid, pos, [pid], mid, lang, f"to {name}"))
-    return bid
-
-
-def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None, labeller: str = "you") -> int:
+def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None, labeller: str = "claude") -> int:
     """Conversations to label for follow-up questions, self-disclosure and disagreement: at least six messages,
     from one-to-one chats with people you analyse, tracked people first. The subject line names the person for the
     page only: Claude's labelling job never reads it."""
@@ -154,7 +124,7 @@ def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None, 
 
 
 def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, below: int | None = None,
-                       labeller: str = "you") -> int:
+                       labeller: str = "claude") -> int:
     """Short conversations to check (#89): the ones a minimum of `below` messages would leave without a summary
     (the suggested 4 by default), from one-to-one chats with people you analyse."""
     from .analysis import tiny
@@ -168,8 +138,7 @@ def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, belo
             ORDER BY md5(s.id::text || %s) LIMIT %s""", (str(seed), n)).fetchall()
     if not rows:
         raise CheckError(f"no conversation of fewer than {below} messages would go without a summary")
-    title = (_labels_title(labeller, f"{len(rows)} short conversations") if labeller == "claude"
-             else f"Short conversations: {len(rows)}")
+    title = _labels_title(labeller, f"{len(rows)} short conversations")
     bid = conn.execute(
         """INSERT INTO check_batches (kind, purpose, title, rule, labeller)
            VALUES ('short_sessions', 'labels', %s, %s, %s) RETURNING id""",
@@ -251,90 +220,15 @@ def _batch(row) -> dict:
 
 
 def batches(conn) -> list[dict]:
-    """Every batch, unfinished ones first, newest first."""
-    rows = conn.execute(f"SELECT {BATCH_COLUMNS} FROM check_batches b ORDER BY b.finished_at IS NOT NULL, b.id DESC")
+    """Claude's batches, unfinished ones first, newest first. Your own from before #39 aren't listed."""
+    rows = conn.execute(f"""SELECT {BATCH_COLUMNS} FROM check_batches b WHERE b.labeller = 'claude'
+                            ORDER BY b.finished_at IS NOT NULL, b.id DESC""")
     return [_batch(r) for r in rows.fetchall()]
 
 
 def get_batch(conn, bid: int) -> dict | None:
     row = conn.execute(f"SELECT {BATCH_COLUMNS} FROM check_batches b WHERE b.id = %s", (bid,)).fetchone()
     return _batch(row) if row else None
-
-
-def next_item(conn, bid: int) -> dict | None:
-    """The first unanswered item of a batch, ready to show: a pair's versions in the order they are shown, or the
-    message or conversation to label."""
-    row = conn.execute(
-        """SELECT id, position, session_id, message_id, language, subject, text_a, text_b, a_first
-           FROM check_items WHERE batch_id = %s AND answered_at IS NULL ORDER BY position LIMIT 1""",
-        (bid,)).fetchone()
-    if row is None:
-        return None
-    iid, pos, sid, mid, lang, subject, text_a, text_b, a_first = row
-    item: dict[str, Any] = {"id": iid, "position": pos, "subject": subject, "language": lang}
-    if text_a is not None:
-        item["shown"] = [text_a, text_b] if a_first else [text_b, text_a]
-    if mid is not None:
-        item["message"], item["context"] = _message_with_context(conn, mid)
-    if sid is not None and text_a is None:
-        item["lines"] = _session_lines(conn, sid)
-    return item
-
-
-def _message_with_context(conn, mid: int) -> tuple[dict, list[dict]]:
-    row = conn.execute("SELECT chat_id, sent_at, body FROM messages WHERE id = %s", (mid,)).fetchone()
-    chat_id, sent_at, body = row
-    before = conn.execute(
-        """SELECT m.is_me, p.display_name, m.body, m.media_type FROM messages m
-           LEFT JOIN persons p ON p.id = m.sender_person_id
-           WHERE m.chat_id = %s AND (m.sent_at, m.id) < (%s, %s) AND coalesce(m.media_type, '') <> 'service'
-           ORDER BY m.sent_at DESC, m.id DESC LIMIT %s""", (chat_id, sent_at, mid, CONTEXT_MESSAGES)).fetchall()
-    context = [{"me": me, "who": name, "text": text or f"<{media or 'media'}>"} for me, name, text, media in before]
-    return {"at": sent_at, "text": body}, context[::-1]
-
-
-def _session_lines(conn, sid: int) -> list[dict]:
-    from .analysis.sessions import session_messages
-    return [{"me": r[3], "who": r[5], "at": r[1], "text": r[4] or f"<{r[6] or 'media'}>"}
-            for r in session_messages(conn, sid, SESSION_LINES)]
-
-
-# ---------------------------------------------------------------- answering
-
-def answer(conn, bid: int, iid: int, form: dict) -> None:
-    """Record your answer to one item from the page's form, then mark the batch finished when nothing is left."""
-    row = conn.execute(
-        """SELECT b.kind, i.a_first, b.labeller FROM check_items i JOIN check_batches b ON b.id = i.batch_id
-           WHERE i.id = %s AND i.batch_id = %s""", (iid, bid)).fetchone()
-    if row is None:
-        raise CheckError("no such item in this check")
-    kind, a_first, labeller = row
-    if labeller == "claude":
-        raise CheckError("Claude labels this check, so its answers can't be given here")
-    if kind == "pairs":
-        shown = form.get("pick")
-        if shown not in ("first", "second", "same"):
-            raise CheckError("pick Version A, Version B or About the same")
-        pick = pick_for(shown, a_first)
-        value: dict = {"pick": pick}
-    elif kind == "sentiment":
-        if form.get("label") not in dict(SENTIMENT_LABELS):
-            raise CheckError("pick one of the labels")
-        value = {"label": form["label"]}
-    elif kind == "short_sessions":
-        value = {key: form.get(key) == "yes" for key, _label in SHORT_FIELDS}
-    else:
-        value = {}
-        for key, _label in SESSION_FIELDS:
-            raw = str(form.get(key, "0") or "0").strip()
-            if not raw.isdigit() or int(raw) > 99:
-                raise CheckError("each count is a whole number from 0 to 99")
-            value[key] = int(raw)
-        value["disagreement"] = form.get("disagreement") == "yes"
-    note = (form.get("note") or "").strip()[:500] or None
-    conn.execute("""UPDATE check_items SET answer = %s, note = %s, answered_at = now(), labelled_by = 'you'
-                    WHERE id = %s""", (Jsonb(value), note, iid))
-    finish_if_done(conn, bid)
 
 
 def record_claude(conn, bid: int, iid: int, value: dict, model: str, prompt_version: str,
@@ -433,16 +327,8 @@ def pair_result(conn, batch: dict) -> dict:
 
 
 def label_result(conn, batch: dict) -> dict:
-    """What the labels say so far: labels by language for messages, averages for conversations. Agreement with the
+    """What the labels say so far: what short conversations held, averages for conversations, trait agreement. Agreement with the
     models is worked out where it's used (#82, #86)."""
-    if batch["kind"] == "sentiment":
-        rows = conn.execute(
-            """SELECT language, answer->>'label', count(*) FROM check_items
-               WHERE batch_id = %s AND answered_at IS NOT NULL GROUP BY 1, 2""", (batch["id"],)).fetchall()
-        table: dict[str, dict[str, int]] = {lang: {} for lang in LANGUAGES}
-        for lang, label, n in rows:
-            table.setdefault(lang or "english", {})[label] = n
-        return {"by_language": table}
     if batch["kind"] == "traits":
         return trait_agreement(conn, batch["id"])
     rows = conn.execute("SELECT answer FROM check_items WHERE batch_id = %s AND answered_at IS NOT NULL",
@@ -461,8 +347,20 @@ def unit_words(batch: dict) -> str:
         ("judged" if batch["kind"] == "pairs" else "rated" if batch["kind"] == "traits" else "labelled")
 
 
-def started_label_batches(conn) -> set[str]:
-    return {r[0] for r in conn.execute("SELECT DISTINCT kind FROM check_batches WHERE purpose = 'labels'").fetchall()}
+NOT_STARTED = [  # (kind, what the batch holds, what it checks), for the kinds of labels Claude has no batch of yet
+    ("session_labels", f"{SESSION_COUNT} conversations",
+     "The measure the summary model is picked by: follow-up questions, personal sharing and disagreements."),
+    ("short_sessions", f"{SHORT_COUNT} short conversations",
+     "Before conversations of a few messages go without a summary, Claude checks they hold nothing a summary "
+     "should keep."),
+    ("traits", "traits of the people described", "Claude rates each person again from the same summaries."),
+]
+
+
+def not_started(conn) -> list[tuple[str, str, str]]:
+    """The kinds of labels Claude has no batch of yet, for the Checks page."""
+    have = {r[0] for r in conn.execute("SELECT DISTINCT kind FROM check_batches WHERE labeller = 'claude'").fetchall()}
+    return [row for row in NOT_STARTED if row[0] not in have]
 
 
 def summary_text(payload: dict) -> str:

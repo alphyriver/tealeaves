@@ -244,22 +244,26 @@ def seed(today: date | None = None) -> dict:
                                                   approved_by, preview_shown, what, size_bytes, token_id)
                         VALUES ('mcp', 'mcp:person_profile', 'demo', NULL, 4, 'token', false,
                                 'MCP person profile: 6 traits', 812, %s)""", (laptop,))
-        # Checks (#50): labels started, a finished pairs check with a rule, and a model comparison under way.
+        # Checks (#50): every batch is Claude's (#39). A finished pairs check with a rule, a model comparison under
+        # way and short conversations being checked; your own labels from before #39 kept, unshown, for Privacy.
+        from psycopg.types.json import Jsonb
+
         from tealeaves import checks
-        sent = checks.create_sentiment_batch(conn, n=12, seed=1)
-        sess = checks.create_session_batch(conn, n=5, seed=1)
-        mood_model = "cardiffnlp/twitter-xlm-roberta-base-sentiment"
-        for bid, form, model_says in (
-                (sent, {"label": "positive"}, "positive"), (sent, {"label": "neutral"}, "neutral"),
-                (sent, {"label": "positive"}, "neutral"), (sent, {"label": "negative"}, "negative"),
-                (sent, {"label": "neutral"}, "neutral"), (sent, {"label": "positive"}, "positive"),
-                (sess, {"follow_up_questions_me": "2", "self_disclosure_them": "1", "disagreement": "no"}, None)):
-            item = checks.next_item(conn, bid)
-            checks.answer(conn, bid, item["id"], form)
-            if model_says:  # the mood model's own label for the same message, so the page can show agreement
-                conn.execute("""INSERT INTO message_scores (message_id, model, model_version, sentiment, sentiment_label)
-                                SELECT message_id, %s, '1', 0, %s FROM check_items WHERE id = %s""",
-                             (mood_model, model_says, item["id"]))
+
+        def first_open(bid):
+            return conn.execute("""SELECT id FROM check_items WHERE batch_id = %s AND answered_at IS NULL
+                                   ORDER BY position LIMIT 1""", (bid,)).fetchone()[0]
+
+        def judge(bid, pick):  # as check_jobs.submit stores Claude's pick: each pair judged twice, sides swapped
+            orders = [pick, pick] if pick != "same" else ["a", "b"]
+            checks.record_claude(conn, bid, first_open(bid), {"pick": pick, "orders": orders},
+                                 "claude-opus-5-5", "check_pairs.v1", None)
+
+        yours = checks.create_session_batch(conn, n=5, seed=1, labeller="you")  # labelled by you before #39
+        conn.execute("""UPDATE check_items SET answer = %s, answered_at = now() - interval '9 days', labelled_by = 'you'
+                        WHERE id = %s""",
+                     (Jsonb({"follow_up_questions_me": 2, "self_disclosure_them": 1, "disagreement": False}),
+                      first_open(yours)))
         events = checks.create_pairs(
             conn, "life_events", "Life events in summaries", "Which reads truer to what happened?",
             {"a": {"label": "Without life events"}, "b": {"label": "With life events"}},
@@ -267,14 +271,11 @@ def seed(today: date | None = None) -> dict:
               "text_b": "After the new job started, they planned the weekend."} for i in range(23)],
             {"side": "b", "share": 0.74, "min_decided": 15, "max_ties": 8,
              "text": "Summaries start using life events only if the version with events is preferred in at least "
-                     "74% of the pairs you could tell apart (17 of 23 when there are no ties), with at least 15 such "
-                     "pairs. Pairs marked About the same are counted on their own and left out of that share."},
+                     "74% of the pairs Claude could tell apart (17 of 23 when there are no ties), with at least 15 "
+                     "such pairs. Pairs judged About the same are counted on their own and left out of that share."},
             seed=1)
         for n in range(23):
-            item = checks.next_item(conn, events)
-            with_events = "second" if item["shown"][1].startswith("After") else "first"
-            pick = "same" if n % 7 == 6 else (with_events if n % 5 else ("second" if with_events == "first" else "first"))
-            checks.answer(conn, events, item["id"], {"pick": pick})
+            judge(events, "same" if n % 7 == 6 else ("b" if n % 5 else "a"))
         model = checks.create_pairs(
             conn, "model", "Model comparison: 6 conversations", "Which summary reads truer to the conversation?",
             {"a": {"label": "local-reader", "notes": "74 s in all, 0 failed"},
@@ -284,19 +285,20 @@ def seed(today: date | None = None) -> dict:
               "text_b": f"{name.split()[0]} and you settle on Saturday lunch and who books. Mood: warm. Topics: lunch."}
              for name, d in (("Mei Ling Tan", 3), ("Darren Koh", 5), ("Priya Nair", 8), ("Mei Ling Tan", 11),
                              ("Darren Koh", 14), ("Priya Nair", 16))],
-            {"note": "The model is picked by how well it agrees with your labels; this only breaks a tie."}, seed=2)
-        for pick in ("first", "same"):
-            checks.answer(conn, model, checks.next_item(conn, model)["id"], {"pick": pick})
+            {"note": "The model is picked by how well it agrees with Claude's labels; this only breaks a tie."}, seed=2)
+        for pick in ("b", "same"):
+            judge(model, pick)
 
         short = checks.create_short_batch(conn, n=8, seed=1)  # #89: short conversations, two checked
-        for form in ({"plan": "no"}, {"personal": "yes"}):
-            checks.answer(conn, short, checks.next_item(conn, short)["id"], form)
+        for value in ({"plan": False, "personal": False, "disagreement": False},
+                      {"plan": False, "personal": True, "disagreement": False}):
+            checks.record_claude(conn, short, first_open(short), value, "claude-opus-5-5", "check_short.v1", None)
 
         # Claude's labels (#176): a conversations batch Claude is labelling through the MCP server, three of five done,
         # each answer marked with the model Claude reported and the prompt
         claude = checks.create_session_batch(conn, n=5, seed=2, labeller="claude")
         for mine, theirs, me_share, them_share, disagree in ((2, 1, 1, 2, False), (0, 2, 0, 1, False), (3, 1, 2, 1, True)):
-            checks.record_claude(conn, claude, checks.next_item(conn, claude)["id"], {
+            checks.record_claude(conn, claude, first_open(claude), {
                 "follow_up_questions_me": mine, "follow_up_questions_them": theirs, "self_disclosure_me": me_share,
                 "self_disclosure_them": them_share, "disagreement": disagree},
                 "claude-opus-5-5", "check_labels.v2", None)
@@ -374,7 +376,7 @@ def seed(today: date | None = None) -> dict:
                 "chat": people["Mei Ling Tan"][1],
                 "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
                 "conversation": read[0],
-                "checks": {"sentiment": sent, "sessions": sess, "events": events, "model": model, "short": short, "traits": traits,
+                "checks": {"yours": yours, "events": events, "model": model, "short": short, "traits": traits,
                            "claude": claude}}
 
 
