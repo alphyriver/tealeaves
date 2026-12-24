@@ -44,6 +44,12 @@
 {% else %}<p class="key">Not checked yet. To see whether this run gives the same results as a pinned run, run <code>tealeaves regression --baseline N --candidate {{ r.id }}</code> on the server, with N the pinned run.</p>{% endif %}
 </section>
 
+<section data-key="log">
+<h2>In the analysis log</h2>
+{% if logged %}<ul>{% for e in logged %}<li><a href="/log#entry-{{ e.id }}">{{ e.question }}</a><span class="muted">, written {{ e.created.strftime('%-d %b %Y') }}{{ '; found ' ~ e.found.strftime('%-d %b %Y') if e.found else '; no finding yet' }}</span></li>{% endfor %}</ul>{% endif %}
+<p class="key"><a href="/log?run={{ r.id }}#new">Write a question about this run</a>, with what you expect, before you look at its numbers.</p>
+</section>
+
 <section class="wide" data-key="how">
 <h2>How it was made</h2>
 <table class="facts">

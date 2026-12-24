@@ -7,7 +7,8 @@
 <p class="lede">Every time the worker counts your messages or asks the model something, it records a run: the code,
 settings, models and prompts it used. Each number and summary on the other pages names the run that made it.</p>
 <p class="key">Pin a run to keep it as a baseline to compare later runs with. A pinned run keeps its counts and
-the model's output after later runs replace them; unpinning lets them go.</p>
+the model's output after later runs replace them; unpinning lets them go. Before you look at a run's numbers,
+<a href="/log">write the question and what you expect in the analysis log</a>.</p>
 
 <p class="filters">{% for key, label in [('all', 'All'), ('pinned', 'Pinned')] + kinds %}
 {% if show == key %}<span aria-current="true">{{ label }}</span>{% else %}<a href="/runs{{ '?show=' ~ key if key != 'all' }}">{{ label }}</a>{% endif %}

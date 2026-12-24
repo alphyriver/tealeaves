@@ -57,7 +57,7 @@ def test_each_chat_says_where_it_came_from_and_how_far_it_is(conn):
 def test_the_filter_and_search_narrow_the_table(conn):
     _seed(conn)
     client = _client()
-    page = client.get("/chats?show=partly").text
+    page = client.get("/chats?show=partly").text.split("</nav>", 1)[1]  # the page, not the contents list
     assert "Ben" in page and "Cleo" not in page and "Ana" not in page
     assert '<option value="partly" selected>Partly imported (1)</option>' in page
     page = client.get("/chats?q=cle").text

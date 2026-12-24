@@ -1,0 +1,49 @@
+{% extends "base.html" %}{% block title %}Analysis log{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/">Status</a> / <a href="/runs">Analysis runs</a></p>{% endblock %}
+{% block body %}
+{% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
+{% if msg %}<p class="ok" role="status">{{ msg }}</p>{% endif %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+<p class="lede">Before you look at a run's numbers, write down the question and what you expect to find. Once you have
+looked, add what you found. The question and the expectation can't be changed after they are saved, so the log
+shows what you expected before you opened the data.</p>
+
+<h2 id="new">A new question</h2>
+<form class="eventform logform" method="post" action="/log">
+<label class="field span-all">Question<textarea name="question" rows="2" maxlength="{{ limits.question }}" required
+ placeholder="Does the new model agree with Claude on warmth more often than the old one did?"></textarea></label>
+<label class="field span-all">What you expect, before looking<textarea name="expectation" rows="3" maxlength="{{ limits.expectation }}" required
+ placeholder="A small gain, a rank agreement about 0.1 higher, since its summaries were closer to Claude's labels."></textarea></label>
+<label class="field">Run it is about<select name="run">
+<option value="">None yet</option>
+{% for c in choices %}<option value="{{ c.id }}"{{ ' selected' if chosen == c.id }}>{{ c.label }}</option>{% endfor %}
+</select></label>
+<button class="primary">Save the question</button>
+</form>
+
+<h2 id="entries">Entries</h2>
+{% if entries %}
+<p class="key">{{ "{:,}".format(counts.entries) }} entr{{ 'ies' if counts.entries != 1 else 'y' }}{% if counts.open %}, {{ "{:,}".format(counts.open) }} without a finding yet{% endif %}. Newest first.</p>
+{% for e in entries %}<article class="logentry" id="entry-{{ e.id }}" data-entry="{{ e.id }}"{% if not e.finding %} data-open{% endif %}>
+<h3>{{ e.question }}</h3>
+<p class="muted">Written {{ e.created.strftime('%-d %b %Y, %H:%M') }}{% if e.run_id %}, about <a href="/runs/{{ e.run_id }}">run {{ e.run_id }}</a>{% endif %}.</p>
+<p class="said">Expected</p>
+<p class="prose">{{ e.expectation }}</p>
+{% if e.finding %}<p class="said">Found <span class="muted">{{ e.found.strftime('%-d %b %Y, %H:%M') }}</span></p>
+<p class="prose">{{ e.finding }}</p>{% endif %}
+<details{% if not e.finding %} open{% endif %}><summary>{{ 'Change the finding' if e.finding else 'Write what you found' }}</summary>
+<form class="stack" method="post" action="/log/{{ e.id }}/finding">
+<label class="field">What you found<textarea name="finding" rows="3" maxlength="{{ limits.finding }}">{{ e.finding or '' }}</textarea></label>
+{% if not e.run_id %}<label class="field">The run it came from<select name="run">
+<option value="">None</option>
+{% for c in choices %}<option value="{{ c.id }}">{{ c.label }}</option>{% endfor %}
+</select></label>{% endif %}
+<div><button class="primary">Save the finding</button></div>
+</form>
+<form class="stack" method="post" action="/log/{{ e.id }}/delete" onsubmit="return confirm('Delete this entry? This can\'t be undone.')">
+<div><button class="danger">Delete this entry</button></div></form>
+</details>
+</article>{% endfor %}
+{% else %}<p class="key">No entries yet. Write the first question above, before you open the numbers it is about.</p>{% endif %}
+<p class="key">Entries stay on this server in their own table. The dashboards' database role can't read them, and no
+connected app can.</p>
+{% endblock %}

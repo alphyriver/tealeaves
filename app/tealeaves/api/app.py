@@ -32,7 +32,7 @@ from ..privacy import forget as forget_store
 from .. import checks as check_store
 from .. import ask as ask_store
 from .. import llm as llm_client
-from .. import check_status, db, health, jobs, mood, ratings, rebuild, regression, runs
+from .. import analysis_log, check_status, db, health, jobs, mood, ratings, rebuild, regression, runs
 from ..analysis import tiny
 from ..mcp_server import tokens
 from ..metrics import push
@@ -273,13 +273,14 @@ def run_page(request: Request, run_id: int):
         tz = ZoneInfo(c.get("timezone") or "Asia/Singapore")
         run = runs.get_run(conn, run_id, tz)
         checks = regression.reports_for(conn, run_id) if run else []
+        logged = analysis_log.entries(conn, tz, run_id) if run else []
     if run is None:
         return RedirectResponse("/runs?error=No+such+run.", status_code=303)
     for ch in checks:
         ch["at"] = ch["at"].astimezone(tz)
     runs_dir = c.get("exports.runs_dir") or "/data/runs"
-    return render(request, "run.html", r=run, note_max=runs.NOTE_MAX, checks=checks, runs_dir=runs_dir,
-                  exported=run_export.exported(runs_dir, run_id))
+    return render(request, "run.html", r=run, note_max=runs.NOTE_MAX, checks=checks, logged=logged,
+                  runs_dir=runs_dir, exported=run_export.exported(runs_dir, run_id))
 
 
 @app.post("/runs/{run_id}/pin")
@@ -315,6 +316,57 @@ def run_export_route(run_id: int, back: str | None = Form(None)):
     to, _, frag = _local_back(back, f"/runs/{run_id}").partition("#")
     to = f"{to}{'&' if '?' in to else '?'}msg={quote_plus(said)}" + (f"#{frag}" if frag else "")
     return RedirectResponse(to, status_code=303)
+
+
+def _int_or_none(value: str | None) -> int | None:
+    value = (value or "").strip()
+    return int(value) if value.isdigit() else None
+
+
+@app.get("/log", response_class=HTMLResponse)
+def log_page(request: Request, run: str | None = None):
+    """The analysis log (#9): questions with what you expected, written before looking, and what you found."""
+    with db.tx() as conn:
+        tz = ZoneInfo(cfg.Config.load(conn).get("timezone") or "Asia/Singapore")
+        entries = analysis_log.entries(conn, tz)
+        choices = analysis_log.run_choices(conn, tz)
+        count = analysis_log.counts(conn)
+    return render(request, "log.html", entries=entries, choices=choices, counts=count, chosen=_int_or_none(run),
+                  limits={"question": analysis_log.QUESTION_MAX, "expectation": analysis_log.EXPECTATION_MAX,
+                          "finding": analysis_log.FINDING_MAX})
+
+
+def _log_back(said: str, key: str = "msg", entry: int | None = None) -> RedirectResponse:
+    return RedirectResponse(f"/log?{key}={quote_plus(said)}" + (f"#entry-{entry}" if entry else ""), status_code=303)
+
+
+@app.post("/log")
+def log_add(question: str = Form(""), expectation: str = Form(""), run: str | None = Form(None)):
+    try:
+        with db.tx() as conn:
+            eid = analysis_log.add(conn, question, expectation, _int_or_none(run))
+    except analysis_log.LogError as e:
+        return _log_back(str(e), "error")
+    return _log_back("Saved. Write what you found once you have looked.", entry=eid)
+
+
+@app.post("/log/{entry_id}/finding")
+def log_finding(entry_id: int, finding: str = Form(""), run: str | None = Form(None)):
+    try:
+        with db.tx() as conn:
+            found = analysis_log.record_finding(conn, entry_id, finding, _int_or_none(run))
+    except analysis_log.LogError as e:
+        return _log_back(str(e), "error", entry_id)
+    if not found:
+        return _log_back("No such entry.", "error")
+    return _log_back("Finding saved." if finding.strip() else "Finding cleared.", entry=entry_id)
+
+
+@app.post("/log/{entry_id}/delete")
+def log_delete(entry_id: int):
+    with db.tx() as conn:
+        gone = analysis_log.delete(conn, entry_id)
+    return _log_back("Entry deleted." if gone else "No such entry.", "msg" if gone else "error")
 
 
 @app.get("/regression/{report_id}", response_class=HTMLResponse)

@@ -73,7 +73,7 @@ Nothing has been read yet. The first import is listed below as it runs.
 <h2>Analysis runs</h2>
 <p class="key">Each time the worker counts messages or asks the model something, it records a run with the models and prompts it used. These are the latest run of each kind and the runs you pinned. Pin a run to keep it as a baseline: its counts and the model's output stay after later runs replace them.</p>
 {{ runs_table(runs, '/#runs') }}
-<p class="muted" data-live-skip>{% if runs_total > runs|length %}<a href="/runs">See all {{ "{:,}".format(runs_total) }} runs</a>, 50 to a page.{% endif %}</p>
+<p class="muted" data-live-skip>{% if runs_total > runs|length %}<a href="/runs">See all {{ "{:,}".format(runs_total) }} runs</a>, 50 to a page. {% endif %}<a href="/log">Write a question in the analysis log</a> before you look at a run's numbers.</p>
 </section>
 {% endif %}
 

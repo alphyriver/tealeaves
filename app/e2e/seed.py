@@ -401,6 +401,17 @@ def seed(today: date | None = None) -> dict:
 
         from tealeaves import regression  # the second count checked against the pinned first, as a speed-up would be
         regression.save(conn, regression.check(conn, "1", "2"))
+
+        # The analysis log (#9): a question answered after the second count, and one still waiting for its finding.
+        from tealeaves import analysis_log
+        first = analysis_log.add(conn, "Does counting with the faster code give the same figures?",
+                                 "The same figures to the last digit: only the order of the work changed.", 1)
+        analysis_log.record_finding(conn, first, "Every figure matched run 1 within its tolerance (run 2's check).", 2)
+        conn.execute("UPDATE analysis_log SET created_at = now() - interval '3 days', "
+                     "found_at = now() - interval '2 days' WHERE id = %s", (first,))
+        analysis_log.add(conn, "Do the people Claude rates as warmer also get longer replies from you?",
+                         "A weak link at most, a rank correlation under 0.3: reply length follows the topic more "
+                         "than the person.")
         conn.commit()
         return {"people": {n: p for n, (p, _) in people.items()},
                 "chat": people["Mei Ling Tan"][1],

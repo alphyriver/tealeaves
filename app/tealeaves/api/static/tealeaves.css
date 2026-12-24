@@ -587,6 +587,15 @@ table.regression tr.broken td:first-child { color: var(--ume); font-weight: 600;
 /* Ask (#68): the question form, the list of questions, and a conversation's messages. */
 .askform .span-all { grid-column: 1 / -1; }
 .askform textarea { width: 100%; font: inherit; color: var(--ink); resize: vertical; }
+/* The analysis log (#9): each entry reads question, then what was expected, then what was found. */
+.logform .span-all { grid-column: 1 / -1; }
+.logform textarea, .logentry textarea { width: 100%; font: inherit; color: var(--ink); resize: vertical; }
+.logentry { max-width: 54rem; border-top: 1px solid var(--vein); padding: 0.25rem 0 1rem; }
+.logentry h3 { font-style: normal; margin-top: 1rem; }
+.logentry .said { margin: 0.9rem 0 0.1rem; font-size: 0.85rem; color: var(--ink-soft); }
+.logentry .said + .prose { margin-top: 0; white-space: pre-line; }
+.logentry details { margin-top: 0.75rem; }
+.logentry .field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
 .asked li { grid-template-columns: 6.5rem minmax(0, 1fr) auto; }
 .asked .state { font-size: 0.85rem; color: var(--ink-soft); white-space: nowrap; }
 .asked .state.failed { color: var(--ume); }
