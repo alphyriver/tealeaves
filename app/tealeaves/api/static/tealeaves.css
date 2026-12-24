@@ -599,7 +599,7 @@ table.regression tr.broken td:first-child { color: var(--ume); font-weight: 600;
 .checkcounts input[type=number] { width: 5rem; }
 .checkcounts fieldset { border: 0; padding: 0.5rem 0; margin: 0; }
 .checkresult { max-width: 30rem; }
-.checkresult.traits { max-width: 46rem; } /* five columns: trait, rank agreement, people, gap, verdict */
+.checkresult.raters { max-width: 46rem; } /* five columns: trait, rank agreement, people, gap, verdict */
 /* Ask (#68): the question form, the list of questions, and a conversation's messages. */
 .askform .span-all { grid-column: 1 / -1; }
 .askform textarea { width: 100%; font: inherit; color: var(--ink); resize: vertical; }
