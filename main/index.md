@@ -12,8 +12,6 @@
 | people | `/people` | phone | people-phone.png |  |
 | person | `/people/2` | desktop | person-desktop.png |  |
 | person | `/people/2` | phone | person-phone.png |  |
-| person-rated | `/people/3` | desktop | person-rated-desktop.png |  |
-| person-rated | `/people/3` | phone | person-rated-phone.png |  |
 | you | `/you` | desktop | you-desktop.png |  |
 | you | `/you` | phone | you-phone.png |  |
 | you-style | `/you/style` | desktop | you-style-desktop.png |  |
@@ -36,8 +34,6 @@
 | ask-all | `/ask/all` | phone | ask-all-phone.png |  |
 | conversation | `/conversations/127` | desktop | conversation-desktop.png |  |
 | conversation | `/conversations/127` | phone | conversation-phone.png |  |
-| mood | `/mood` | desktop | mood-desktop.png |  |
-| mood | `/mood` | phone | mood-phone.png |  |
 | chats | `/chats` | desktop | chats-desktop.png |  |
 | chats | `/chats` | phone | chats-phone.png |  |
 | chat-delete | `/chats/1/delete` | desktop | chat-delete-desktop.png |  |
