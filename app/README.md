@@ -254,6 +254,16 @@ Your labels for 200 messages score the mood model the same way: the Checks page 
 your label, per language. Every regression check (`tealeaves regression`) shows both sides' agreement with
 your labelled conversations.
 
+## Export a run
+
+Pin a run on Status or its page, then press Export there, or run `tealeaves export-run N` in the app
+container. The run's figures and results go to Parquet files in `./data/runs/<day it started>-run-N/`
+(`exports.runs_dir` in the config): `rollups.parquet`, `findings.parquet` (who and what each result is
+about, the model and prompt version), `finding_values.parquet` (one row per number, true or false
+answer, or label from a fixed list in a result) and `manifest.json` (the run, each file's rows and
+SHA-256, and how many values were left out). Message text, quotes, evidence references, topic names
+and anything else a model wrote in its own words are never written. Exporting again replaces the files.
+
 ## Sending work to Claude (off by default)
 
 Every job runs locally until you change its route on the Settings page. To use Claude for a job:

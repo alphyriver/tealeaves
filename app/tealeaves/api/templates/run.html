@@ -2,6 +2,7 @@
 {% block crumb %}<p class="crumb"><a href="/">Status</a> / <a href="/runs">Analysis runs</a> / Run {{ r.id }}</p>{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% if msg %}<p class="ok">{{msg}}</p>{% endif %}
+{% set error = request.query_params.get('error') %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 <p class="lede">{{ r.what }}{% if r.who %} for {{ r.who }}{% endif %}.
 {% if r.status == 'running' %}Started {{ r.started.strftime('%-d %B %Y at %H:%M') }} and still running.
 {%- else %}{{ r.status_word }} on {{ (r.finished or r.started).strftime('%-d %B %Y at %H:%M') }}{% if r.took %}, after {{ r.took }}{% endif %}.{% endif %}
@@ -18,6 +19,13 @@
 {% if r.pinned %}<form method="post" action="/runs/{{ r.id }}/pin" class="stack"><input type="hidden" name="pinned" value="no"><button>Unpin</button></form>{% endif %}
 </section>
 
+{% if r.pinned and r.status == 'done' %}<section data-key="export">
+<h2>Export</h2>
+<p class="key">Writes this run's figures and the numbers and fixed labels in its results to Parquet files on the server, in a folder under {{ runs_dir }}, with a manifest. Message text, quotes and anything else a model wrote in its own words stay out. Exporting again replaces the files.</p>
+{% if exported %}<p class="muted" data-exported>Last exported to {{ exported }}.</p>{% endif %}
+<form method="post" action="/runs/{{ r.id }}/export" class="stack"><button>{{ 'Export again' if exported else 'Export this run' }}</button></form>
+</section>
+{% endif %}
 <section data-key="made">
 <h2>What it made</h2>
 {% set m = r.made %}

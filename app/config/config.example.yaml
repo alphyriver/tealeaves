@@ -90,3 +90,6 @@ metrics:
 mcp:
   enabled: true
   # public_url: https://tealeaves-mcp.example.lan/mcp   # the address apps use, shown on the Integrations page
+
+exports:
+  runs_dir: /data/runs          # `tealeaves export-run N` and the Export button write Parquet files here (./data/runs on the server)

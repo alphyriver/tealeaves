@@ -647,6 +647,23 @@ def cmd_pin(a):
             raise SystemExit(f"no run {a.run}")
         conn.commit()
     print(f"{'unpinned' if a.off else 'pinned'} run {a.run}")
+def cmd_export_run(a):
+    from zoneinfo import ZoneInfo
+
+    from . import config as cfg, db, run_export
+
+    with db.connect() as conn:
+        c = cfg.Config.load(conn)
+        try:
+            out = run_export.export_run(conn, a.run, a.to or c.get("exports.runs_dir") or "/data/runs",
+                                        ZoneInfo(c.get("timezone") or "Asia/Singapore"))
+        except run_export.ExportError as e:
+            raise SystemExit(str(e))
+    files = ", ".join(f"{name} ({f['rows']} rows)" for name, f in out["files"].items())
+    print(f"exported run {a.run} to {out['folder']}: {files}; "
+          f"{out['payload_values_left_out']} payload values left out (text, not numbers or fixed labels)")
+
+
 def cmd_regression(a):
     from . import db, regression
 
@@ -744,6 +761,10 @@ def main(argv=None):
     s.add_argument("--note", help="why it is pinned (replaces the run's note)")
     s.add_argument("--off", action="store_true", help="unpin it instead, letting go of what the pin kept")
     s.set_defaults(fn=cmd_pin)
+    s = sub.add_parser("export-run", help="write a pinned run's rollups and findings to Parquet files (#9)")
+    s.add_argument("run", type=int)
+    s.add_argument("--to", help="folder to write the run's folder in (default: exports.runs_dir, /data/runs)")
+    s.set_defaults(fn=cmd_export_run)
     s = sub.add_parser("regression", help="compare analysis runs with a pinned baseline run (#86)")
     s.add_argument("--baseline", required=True, help="run number, range or list, e.g. 41 or 40-52,60")
     s.add_argument("--candidate", required=True, help="run number, range or list")

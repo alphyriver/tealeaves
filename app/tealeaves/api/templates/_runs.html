@@ -11,7 +11,8 @@
 <td style="overflow-wrap:anywhere">{{ r.made_with or '' }}</td>
 <td class="acts"><form class="inline" method="post" action="/runs/{{ r.id }}/pin">
 <input type="hidden" name="pinned" value="{{ 'no' if r.pinned else 'yes' }}"><input type="hidden" name="back" value="{{ back }}">
-<button>{{ 'Unpin' if r.pinned else 'Pin' }}</button></form></td></tr>
+<button>{{ 'Unpin' if r.pinned else 'Pin' }}</button></form>
+{%- if r.pinned and r.status == 'done' %} <form class="inline" method="post" action="/runs/{{ r.id }}/export"><input type="hidden" name="back" value="{{ back }}"><button>Export</button></form>{% endif %}</td></tr>
 {% else %}<tr><td colspan=4 class="muted">{{ empty }}</td></tr>{% endfor %}</table>
 {% endmacro %}
 
