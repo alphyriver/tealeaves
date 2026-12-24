@@ -242,11 +242,13 @@ def home(request: Request):
         recent_runs = runs.status_runs(conn, tz)
         runs_total = conn.execute("SELECT count(*) FROM analysis_runs").fetchone()[0]
         backup = _backup(conn, tz)
+        collation = [f"{n}: set up with {old}, the server has {new}" for n, old, new in db.collation_mismatches(conn)]
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
                  "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "home.html", imports=imports, imports_total=imports_total, queues=q, failed=problems,
                   counts=counts, steps=steps, cover=cover, last_pull=last_pull, pull_waiting=pull_waiting,
-                  paused=paused, creds=creds, runs=recent_runs, runs_total=runs_total, backup=backup)
+                  paused=paused, creds=creds, runs=recent_runs, runs_total=runs_total, backup=backup,
+                  collation=collation)
 
 
 def _local_back(back: str | None, default: str) -> str:

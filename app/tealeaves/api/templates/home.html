@@ -26,6 +26,7 @@ Nothing has been read yet. The first import is listed below as it runs.
 </p>
 {% endif %}
 {{ problems(paused) }}
+{% if collation %}{{ notice("The database's text indexes may sort in an old order.", "Postgres now runs on a newer system library than the one these databases were set up with (" ~ collation|join('; ') ~ "), so an index on text can give wrong answers, and Postgres warns on every connection. Rebuild the indexes once and record the new version, as Collation versions in docs/upgrading-postgres.md shows.", 'bad', 'collation') }}{% endif %}
 {% if backup.kind == 'failed' %}{{ notice("The last backup failed: " ~ backup.error ~ ".", ("The newest good backup is from " ~ backup.last_ok ~ ", " ~ backup.size ~ ". " if backup.last_ok else "There is no good backup yet. ") ~ "The backup service tries again tonight; its log says more.", 'bad', 'backup') }}
 {% elif backup.kind == 'stale' %}{{ notice("The newest backup is " ~ backup.days ~ " days old.", "The last good one finished " ~ backup.last_ok ~ ", " ~ backup.size ~ ". Backups run every night, so check that the backup service is running.", 'bad', 'backup') }}
 {% endif %}
