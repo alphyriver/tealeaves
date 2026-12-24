@@ -181,7 +181,7 @@ services:
     runtime: nvidia
 
   litellm:
-    image: ghcr.io/berriai/litellm:1.114.2
+    image: ghcr.io/berriai/litellm:1.115.0
     restart: unless-stopped
     group_add: ["10001"]
     volumes:
