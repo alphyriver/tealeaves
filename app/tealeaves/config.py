@@ -60,6 +60,7 @@ DEFAULTS: dict[str, Any] = {
         "classifier": {
             "backend": "transformers",  # transformers or lexicon (no-GPU fallback, for tests)
             "sentiment_model": "cardiffnlp/twitter-xlm-roberta-base-sentiment",
+            # e.g. tabularisai/multilingual-emotion-classification (#19); then `tealeaves rescore`
             "emotion_model": None,
             "batch_size": 64,
             "device": "auto",

@@ -44,6 +44,31 @@ def _big_five(name, rating) -> dict:
             "agreeableness": rating(a, "happy to help anytime"), "emotional_stability": rating(s)}
 
 
+# Emotions for the demo (#19): a few words of the synthetic lines stand in for the emotion model, which the demo
+# doesn't run (a message without one of them counts as having no clear emotion).
+DEMO_EMOTIONS = (("haha", "joy"), ("哈哈", "joy"), ("happy", "joy"), ("nice", "joy"), ("shiok", "joy"),
+                 ("thank", "gratitude"), ("appreciate", "gratitude"), ("谢谢", "gratitude"), ("miss you", "love"),
+                 ("tired", "sadness"), ("累", "sadness"), ("rough", "sadness"), ("wah lao", "frustration"),
+                 ("failed", "frustration"), ("jialat", "frustration"), ("really?", "surprise"), ("bo jio", "anger"))
+
+
+def _demo_scores(conn) -> None:
+    """Mood and emotion scores for every message with text: the word-list classifier's sentiment and an emotion
+    from DEMO_EMOTIONS, under the demo's model name, standing in for the GPU models."""
+    from tealeaves.analysis.classifier import LexiconClassifier
+
+    rows = conn.execute("""SELECT id, body FROM messages WHERE body IS NOT NULL
+                           AND coalesce(media_type, '') <> 'service' ORDER BY id""").fetchall()
+    scores = LexiconClassifier().score([b for _, b in rows])
+    with conn.cursor() as cur:
+        cur.executemany(
+            """INSERT INTO message_scores (message_id, model, model_version, sentiment, sentiment_label, emotion,
+                                          language) VALUES (%s, %s, '1', %s, %s, %s, %s)""",
+            [(mid, DEMO_SENTIMENT, sc["sentiment"], sc["sentiment_label"],
+              next((e for word, e in DEMO_EMOTIONS if word in body.lower()), "neutral"), sc["language"])
+             for (mid, body), sc in zip(rows, scores)])
+
+
 def _empty(conn) -> None:
     tables = [r[0] for r in conn.execute(
         "SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'schema_migrations'")]
@@ -73,6 +98,7 @@ def seed(today: date | None = None) -> dict:
             people[name] = (pid, chat_id)
         for (chat_id,) in conn.execute("SELECT id FROM chats WHERE deleted_at IS NULL AND NOT excluded").fetchall():
             build_sessions(conn, chat_id, 3)
+        _demo_scores(conn)
         # Two counts of the messages, the first pinned as a baseline, as after a model switch. Values words (#94) are
         # counted with a made-up demo list standing in for the Personal Values Dictionary, which isn't in the repository.
         demo_values = str(Path(__file__).with_name("demo_values_synthetic.dic"))

@@ -1,4 +1,4 @@
-"""Per-message sentiment (and optionally emotion) scores.
+"""Per-message sentiment and, when analysis.classifier.emotion_model is set, emotion scores.
 
 Backends:
 - transformers: the multilingual XLM-T sentiment model on the GPU (default; worker-gpu image).
@@ -52,6 +52,17 @@ class LexiconClassifier:
         return out
 
 
+EMOTION_MIN = 0.5  # the model's own threshold for a label (tabularisai/multilingual-emotion-classification)
+
+
+def strongest_emotion(scores) -> str:
+    """The one emotion a message is counted under (#19): the label with the highest probability, when that reaches
+    EMOTION_MIN; otherwise neutral. A message holding two emotions counts under the stronger one only."""
+    scores = scores if isinstance(scores, list) else [scores]
+    best = max(scores, key=lambda d: d["score"])
+    return best["label"].lower() if best["score"] >= EMOTION_MIN else "neutral"
+
+
 class TransformersClassifier:
     """The XLM-T sentiment model through a transformers pipeline. Texts are scored shortest first, so each batch
     pads to similar lengths (#88); half=True loads the model in half precision on the GPU (ignored on the CPU)."""
@@ -74,7 +85,9 @@ class TransformersClassifier:
                              top_k=None, truncation=True, max_length=256, **extra)
         self.emo = None
         if emotion_model:
-            self.emo = pipeline("text-classification", model=emotion_model, device=dev, top_k=1,
+            # every label's own probability (a multi-label model scores each with a sigmoid), so the strongest
+            # can be held to EMOTION_MIN (#19)
+            self.emo = pipeline("text-classification", model=emotion_model, device=dev, top_k=None,
                                 truncation=True, max_length=256, **extra)
         log.info("classifier %s loaded on %s%s", model_name, "cuda" if dev >= 0 else "cpu",
                  " in half precision" if self.half else "")
@@ -91,10 +104,7 @@ class TransformersClassifier:
             neg = probs.get("negative", probs.get("label_0", 0.0))
             label = max(probs, key=probs.get)
             label = {"label_0": "negative", "label_1": "neutral", "label_2": "positive"}.get(label, label)
-            emotion = None
-            if e:
-                e0 = e[0] if isinstance(e, list) else e
-                emotion = e0["label"].lower()
+            emotion = strongest_emotion(e) if e else None
             out[i] = {"sentiment": float(pos - neg), "sentiment_label": label, "emotion": emotion,
                       "language": detect_language(t)}
         return out

@@ -61,8 +61,8 @@ FORMAL = {"please", "kindly", "regards", "thank", "would", "could", "appreciate"
 # Bump when a metric's definition changes, so runs before and after can be told apart (analysis_runs.versions).
 # 2: Chinese multi-character function words (我们, 但是, 没有...) are matched as one word.
 # 3: share of your messaging per person and in your top 5, 15 and 50 (#91). 4: tie strength per person (#92).
-# 5: style matching turn by turn (#93). 6: politeness and values (#94).
-STATS_VERSION = "6"
+# 5: style matching turn by turn (#93). 6: politeness and values (#94). 7: emotions per quarter and all time (#19).
+STATS_VERSION = "7"
 
 TOKENIZER = Tokenizer([w for vocab in FUNCTION_WORDS.values() for w in vocab] + sorted(INFORMAL | FORMAL | PARTICLES))
 
@@ -174,6 +174,9 @@ class Acc:
 SHARE_TOPS = (5, 15, 50)
 EPOCH = date(1970, 1, 1)  # period_start of the 'all' period
 WORDING_PERIODS = ("month", "quarter", "all")
+# Emotions (#19) are counted per quarter and over all time only: eleven labels a side would make the monthly rows
+# many times larger, and the pages read the totals.
+EMOTION_PERIODS = ("quarter", "all")
 
 # Tie strength (#92): the cues Gilbert and Karahalios 2009 found mattered most, standardised across everyone you
 # talk to one to one and averaged with equal weights (Dawes 1979). The score is descriptive: it ranks people, and
@@ -351,7 +354,8 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
         if counterpart in excluded_people:
             continue
         rows = conn.execute(
-            """SELECT m.id, m.sent_at, m.is_me, m.sender_person_id, m.body, ms.sentiment, ms.sentiment_label
+            """SELECT m.id, m.sent_at, m.is_me, m.sender_person_id, m.body, ms.sentiment, ms.sentiment_label,
+                      ms.emotion
                FROM messages m
                LEFT JOIN message_scores ms ON ms.message_id = m.id AND ms.model = %s AND ms.model_version = %s
                WHERE m.chat_id = %s AND coalesce(m.media_type, '') <> 'service'
@@ -370,7 +374,7 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
             scopes.append(("person", counterpart))
 
         # Per-message day metrics.
-        for mid, sent_at, is_me, sender, body, sentiment, slabel in rows:
+        for mid, sent_at, is_me, sender, body, sentiment, slabel, emotion in rows:
             if sender in excluded_people:
                 continue
             d = sent_at.astimezone(tz).date()
@@ -399,6 +403,12 @@ def rebuild_rollups(conn, c, me_pid: int, run_id: int | None = None) -> dict:
                     if scope == "all" and is_direct:
                         for per, start in (("day", d), ("week", week_start(d)), ("month", month_start(d))):
                             active_contacts[(per, start)].add(counterpart)
+            # Emotions (#19): how many messages were scored, and how many came out under each emotion.
+            if emotion is not None:
+                for scope, pid in these:
+                    for per, start in zip(EMOTION_PERIODS, (quarter_start(d), EPOCH)):
+                        sums[(scope, pid, per, start, f"emotion_scored.{direction}")] += 1
+                        sums[(scope, pid, per, start, f"emotion_{emotion}_count.{direction}")] += 1
             # Politeness in English messages and values words (#94): month, quarter and all time.
             english = bool(body) and language(body) == "english"
             found = wording.strategies(body) if english else set()

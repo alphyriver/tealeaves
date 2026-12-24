@@ -250,6 +250,24 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 </section>
 {% endif %}
 
+{% if p.emotions and not p.excluded %}{% set e = p.emotions %}
+<section class="wide" id="emotions">
+<h2>Emotions in the messages</h2>
+<p class="key">Each message, in English, Chinese or a mix, gets the emotion a model reads in it most strongly, or none if no emotion is clear. {% if e.them %}{{ p.name }}: {{ '{:,}'.format(e.them) }} message{{ 's' if e.them != 1 }}, {{ '%d%%'|format((e.neutral.them * 100)|round) }} with no clear emotion.{% endif %}{% if e.you %} You: {{ '{:,}'.format(e.you) }}, {{ '%d%%'|format((e.neutral.you * 100)|round) }} with none.{% endif %}</p>
+{% if e.rows %}
+{% macro emotion_rows(rows) %}{% for r in rows %}<tr><th scope="row">{{ r.name }}</th><td>{{ '%d%%'|format((r.them * 100)|round) if r.them is not none else '' }}</td><td>{{ '%d%%'|format((r.you * 100)|round) if r.you is not none else '' }}</td></tr>{% endfor %}{% endmacro %}
+<table class="wording">
+<thead><tr><th scope="col">Share of messages</th><th scope="col">{{ p.name }}</th><th scope="col">You</th></tr></thead>
+<tbody>{{ emotion_rows(e.rows[:5]) }}</tbody>
+</table>
+{% if e.rows|length > 5 %}<details class="folded"><summary>Show the other {{ e.rows|length - 5 }} emotion{{ 's' if e.rows|length - 5 != 1 }}</summary>
+<table class="wording"><tbody>{{ emotion_rows(e.rows[5:]) }}</tbody></table></details>{% endif %}
+{% endif %}
+<p class="key">The model (tabularisai's multilingual emotion classifier) was trained on example messages written by language models in 23 languages, not on real chats, and its makers give no accuracy figures for each language. Sarcasm and Singlish can fool it, so a share is a rough guide to tone, not a measure of how anyone felt.</p>
+<p class="muted">These figures come from a model and haven't been checked yet.</p>
+</section>
+{% endif %}
+
 {% if p.recent %}
 <section class="wide">
 <h2>Recent conversations</h2>

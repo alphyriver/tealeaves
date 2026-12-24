@@ -1179,6 +1179,7 @@ def person(request: Request, pid: int):
         rated = ratings.section(conn, pid, label[0] if label else None, today)
         tie = figures.tie_strength(conn, pid)
         words = figures.wording(conn, pid)
+        emotions = figures.emotions(conn, pid)
     now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
     total, theirs, first, last = stats
     profile = {
@@ -1191,6 +1192,7 @@ def person(request: Request, pid: int):
         "traits": _traits(label[0]) if label else [],
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
         "split": split, "today": today, "made": made, "rated": rated, "tie": tie, "wording": words,
+        "emotions": emotions,
     }
     return render(request, "person.html", p=profile)
 
