@@ -11,8 +11,8 @@ else that has left this server.</p>
 {% if mcp_down %}<div class="asknew" role="alert"><p><b>The MCP server isn't answering.</b> Connected apps can't reach tealeaves until it is back.
 {% if mcp_beat %}Last answer: {{ mcp_beat }}.{% else %}It hasn't answered since it was last started.{% endif %}</p>
 <a class="button-link" href="/integrations">Reload to check again</a></div>{% endif %}
-<p class="key">Through the MCP server on your network. Claude Code can list people, read profiles, open loops and
-metrics, always as stand-ins such as Person_001. Real names never leave this server, whatever the token.</p>
+<p class="key">Through the MCP server on your network. Claude Code can list people, read profiles, open loops,
+metrics and import status, always as stand-ins such as Person_001. Real names never leave this server, whatever the token.</p>
 <p class="key" id="ratings-and-picks">A token given Ratings and picks also lets Claude read the conversations of the checks
 titled Claude's labels, with stand-ins in place of every name, and save its answers there. Each kind of work is
 switched on in <a href="/settings/privacy#work">Settings</a>, and you approve the first conversation of each kind before
@@ -59,7 +59,7 @@ it goes. No other preset includes these tools.</p>
 </tr>{% endfor %}
 {% if server_token %}<tr>
 <td class="name">The server token<br><span class="muted">Set in secrets/mcp_token on the server.</span></td>
-<td>{{ server_used }}</td><td>All read tools</td>
+<td>{{ server_used }}</td><td>{{ server_scope }}</td>
 <td class="acts muted">Retire it on the server</td>
 </tr>{% endif %}
 </table>
@@ -90,8 +90,8 @@ a new one.</p>
 <p class="key">The web and phone apps.</p>
 <table class="register token-table">
 <tr><th>App</th><th>State</th><th>What it needs</th></tr>
-<tr><td class="name">Claude</td><td>Not available yet</td><td>A custom connector reaches the server over the internet, so it needs tealeaves to have a sign-in of its own first.</td></tr>
-<tr><td class="name">ChatGPT</td><td>Not available yet</td><td>A connector reaches the server over the internet, so it needs tealeaves to have a sign-in of its own first.</td></tr>
+<tr><td class="name">Claude</td><td>Not available yet</td><td>A custom connector reaches the MCP server over the internet, so the MCP server needs a sign-in of its own first (OAuth), not only a token.</td></tr>
+<tr><td class="name">ChatGPT</td><td>Not available yet</td><td>A connector reaches the MCP server over the internet, so the MCP server needs a sign-in of its own first (OAuth), not only a token.</td></tr>
 </table>
 <p class="muted">Until then, an MCP proxy on your network, such as MetaMCP, can pass tealeaves on to other apps using a token made here.</p>
 </section>

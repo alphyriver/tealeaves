@@ -2263,6 +2263,7 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
                       address=address, guessed=guessed, mcp_on=c.get("mcp.enabled", True),
                       server_token=bool(cfg.read_secret("mcp_token", required=False)),
                       server_used=_since_words(server_used.astimezone(tz) if server_used else None, now),
+                      server_scope=tokens.scope_label(tokens.SERVER_TOOLS),
                       tools=tokens.TOOLS, check_tools=tokens.WORK_TOOLS, presets=tokens.PRESETS,
                       expiry=tokens.EXPIRY_CHOICES,
                       created=created, error=error, form=form or {}, mcp_down=down,

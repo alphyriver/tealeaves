@@ -140,7 +140,7 @@ def test_tokens_scope_and_call_record_through_the_server(conn, secrets):
         assert refused["result"]["isError"] and "may not use list_people" in refused["result"]["content"][0]["text"]
         ok = _rpc(mcp, full_value, "tools/call", {"name": "open_loops", "arguments": {"person": "all"}}).json()
         assert not ok["result"]["isError"]
-        assert len(_rpc(mcp, "server-secret", "tools/list").json()["result"]["tools"]) == len(tokens.READ_TOOLS)
+        assert len(_rpc(mcp, "server-secret", "tools/list").json()["result"]["tools"]) == len(tokens.SERVER_TOOLS)
         _rpc(mcp, "server-secret", "tools/call", {"name": "list_people", "arguments": {}})
     calls = conn.execute("SELECT token_id, tool, args, status, outbound_id FROM mcp_calls ORDER BY id").fetchall()
     assert calls[0][:4] == (narrow, "list_people", {"limit": 3}, "refused") and calls[0][4] is None
@@ -154,6 +154,9 @@ def test_tokens_scope_and_call_record_through_the_server(conn, secrets):
     page = _flat(c.get("/integrations").text)
     assert "open_loops, person all" in page and "Refused: this token may not use that tool" in page
     assert "the server token" in page and "The server token" in page
+    # the server token keeps its first five tools, so its row names them rather than "All read tools" (#1)
+    assert ("List people (as stand-ins), A person&#39;s profile, Your own profile, Metrics over time, Open loops "
+            "Retire it on the server") in page
     assert 'An app connected over MCP, with the token laptop' in _flat(c.get("/privacy").text)
     assert "Every call" in c.get("/integrations/calls").text
 
