@@ -1,24 +1,44 @@
 {% set s = signin %}{% set o = s.oidc %}
 <h3 class="less" id="accounts">Accounts</h3>
-<p class="key">Who may open tealeaves. Accounts from {{ s.provider }} wait here until an admin lets them in.</p>
+{% if o.by_groups %}<p class="key">Who may open tealeaves. Groups in {{ s.provider }} decide it at every sign-in:
+{% if o.admin_groups %}members of {{ o.admin_groups|join(', ') }} are admins{% endif %}{% if o.admin_groups and o.user_groups %}, and {% endif %}
+{%- if o.user_groups %}members of {{ o.user_groups|join(', ') }} are users, who can read every page but not change anything{% endif %}.
+Anyone else is turned away.</p>
+{% else %}<p class="key">Who may open tealeaves. Accounts from {{ s.provider }} wait here until an admin lets them in as an
+admin, or as a user who can read every page but not change anything.</p>{% endif %}
 <table class="accounts"><thead><tr><th scope="col">Account</th><th scope="col">Signs in with</th>
 <th scope="col">Access</th><th scope="col"><span class="visually-hidden">Change</span></th></tr></thead>
 <tbody>{% for a in s.accounts %}<tr>
 <th scope="row">{{ a.username }}{% if a.id == s.me.id %} <span class="key">(you)</span>{% endif %}</th>
 <td>{{ 'The admin_password secret' if a.provider == 'builtin' else s.provider }}</td>
 <td>{% if a.provider == 'builtin' %}Admin{{ ', turned off' if not o.builtin_enabled }}
-{%- elif a.access == 'admin' %}Admin{% elif a.access == 'waiting' %}Waiting since {{ a.created_at.strftime('%-d %b %H:%M') }}
-{%- else %}Turned away{% endif %}</td>
+{%- elif a.access == 'admin' %}Admin{% elif a.access == 'user' %}User, reads only{% elif a.access == 'waiting' %}Waiting since {{ a.created_at.strftime('%-d %b %H:%M') }}
+{%- else %}Turned away{% endif %}{% if a.from_groups and a.provider != 'builtin' %} <span class="key">(from groups)</span>{% endif %}</td>
 <td class="acts">{% if a.provider == 'builtin' %}<a href="#builtin">Turn on or off</a>
+{%- elif o.by_groups %}<span class="key">Change its groups in {{ s.provider }}</span>
 {%- else %}<form method="post" action="/settings/signin/accounts/{{ a.id }}">
 {% if a.access != 'admin' %}<button class="primary" name="action" value="admin">Make admin</button>{% endif %}
+{% if a.access != 'user' and a.id != s.me.id %}<button name="action" value="user">Make user</button>{% endif %}
 {% if a.access != 'turned_away' and a.id != s.me.id %}<button class="link" name="action" value="turn_away">Turn away</button>{% endif %}
 </form>{% endif %}</td></tr>{% endfor %}</tbody></table>
 <p class="key">On the server: <code>tealeaves auth accounts</code> lists them and <code>tealeaves auth make-admin NAME</code> lets one in.</p>
 
 <h3 class="less" id="authentik">{{ s.provider }}</h3>
 <p class="key">Sign in through your {{ s.provider }} server with OpenID Connect.</p>
-<form method="post" action="/settings/signin/oidc">
+{% if o.from_deploy %}<p class="key">Set in the server's deploy config (<code>TEALEAVES_OIDC_*</code> environment variables or
+<code>auth.oidc</code> in config.yaml), so it is changed there and can't be changed here.</p>
+<div class="set"><div class="what"><h3>Sign in with {{ s.provider }}</h3></div><div class="how"><p>On</p></div></div>
+<div class="set"><div class="what"><h3>Issuer URL</h3></div><div class="how"><p><code>{{ o.issuer }}</code></p></div></div>
+<div class="set"><div class="what"><h3>Client ID</h3></div><div class="how"><p>{% if o.client_id %}<code>{{ o.client_id }}</code>{% else %}<span class="warn">Missing</span>{% endif %}</p></div></div>
+<div class="set"><div class="what"><h3>Client secret</h3></div><div class="how"><p>{% if o.has_secret %}Read from a file, ends in <code>…{{ o.secret_hint }}</code>{% else %}None: a public client, signing in with PKCE alone{% endif %}</p></div></div>
+<div class="set"><div class="what"><h3>Who may sign in</h3></div><div class="how">{% if o.by_groups %}
+{% if o.admin_groups %}<p>Admins: {{ o.admin_groups|join(', ') }}</p>{% endif %}{% if o.user_groups %}<p>Users: {{ o.user_groups|join(', ') }}</p>{% endif %}
+<p class="default">From the <code>{{ o.groups_claim }}</code> claim</p>
+{% else %}<p>Anyone {{ s.provider }} signs in, who then waits until an admin lets them in</p>{% endif %}</div></div>
+<div class="set"><div class="what"><h3>Redirect URI</h3><p>Paste this into the provider's Redirect URIs.</p></div>
+<div class="how"><input type="text" readonly id="redirect-uri" value="{{ s.redirect_uri }}" aria-label="Redirect URI">
+<button type="button" data-copy="redirect-uri">Copy</button></div></div>
+{% else %}<form method="post" action="/settings/signin/oidc">
 <div class="set"><div class="what"><h3>Sign in with {{ s.provider }}</h3><p>When on, the sign-in page offers it first.</p>
 <p class="default">Default: off</p></div>
 <div class="how"><label class="tick"><input type="checkbox" name="enabled" value="1"{{ ' checked' if o.enabled }}> On</label></div></div>
@@ -42,7 +62,7 @@ turned away at the sign-in page; those allowed still wait until an admin lets th
 <div class="how"><input type="text" readonly id="redirect-uri" value="{{ s.redirect_uri }}" aria-label="Redirect URI">
 <button type="button" data-copy="redirect-uri">Copy</button></div></div>
 <p class="save"><button class="primary">Save {{ s.provider }} settings</button></p>
-</form>
+</form>{% endif %}
 <div class="set" id="test"><div class="what"><h3>Test sign-in</h3><p>Signs in to {{ s.provider }} afresh and checks that it returns
 an account that may sign in, before anyone relies on it. Nobody is signed in to tealeaves by a test.</p></div>
 <div class="how"><form method="post" action="/settings/signin/test"><button{{ ' disabled' if not (o.issuer and o.client_id) }}>Test sign-in</button></form>
