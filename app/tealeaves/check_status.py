@@ -56,7 +56,8 @@ class Metric:
     name: str
     made: str                              # a key of MAKERS
     rollups: tuple[str, ...] = ()          # metric_rollups names it covers (fnmatch patterns)
-    # what it is checked against: "traits:<field>", "sessions:<field>" or "politeness:<side>" (Claude's answers), or
+    # what it is checked against: "traits:<field>", "sessions:<field>", "politeness:<side>" or "formality:<measure>"
+    # (Claude's answers), or
     # "halves:<rollup>" (its own earlier and later halves, for a descriptive metric: stable or not)
     compare: tuple[str, ...] = field(default=())
 
@@ -90,7 +91,8 @@ REGISTRY: list[Metric] = [
     _m("style_matching", "Style matching", "words", ("style_matching", "style_matching*"),
        ("halves:style_matching_turn_halves",)),
     _m("formality_words", "Formality words", "words",
-       ("formal", "formal.*", "informal", "informal.*", "formality", "formality.*", "formality_diff")),
+       ("formal", "formal.*", "informal", "informal.*", "formality", "formality.*", "formality_diff"),
+       ("formality:words",)),
     _m("politeness_words", "Politeness in English messages", "words", ("politeness.*", "politeness_*"),
        ("politeness:politeness_me", "politeness:politeness_them")),
     _m("values_words", "Values words", "words", ("values_*",)),
@@ -99,6 +101,8 @@ REGISTRY: list[Metric] = [
     _m("sentiment", "Mood of the messages", "classifier",
        ("sentiment", "sentiment.*", "sentiment_*", "scored.*", "negative", "negative.*")),
     _m("emotions", "Emotions in the messages", "classifier", ("emotion_*",)),
+    _m("formality_model", "Formality from a classifier model", "classifier", ("formality_model*",),
+       ("formality:model",)),
     # The local model's conversation summaries, counted up (#82)
     _m("follow_up_questions", "Follow-up questions in conversations", "llm", ("follow_up_rate.*",),
        ("sessions:follow_up_questions_me", "sessions:follow_up_questions_them")),
@@ -165,6 +169,34 @@ def _halves_results(conn) -> dict[str, dict]:
     return out
 
 
+def _formality_results(conn) -> dict[str, dict]:
+    """{measure: figure} from Claude's formality ratings in the newest finished traits batch (#18), against the word
+    list's and the model's formality of each person."""
+    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits' AND labeller = 'claude'
+                            AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1""").fetchone()
+    if not row:
+        return {}
+    models = checks.label_models(conn, row[0])
+    return {s["key"]: {"batch": row[0], "n": s["people"], "rho": None if s["rho"] is None else round(s["rho"], 2),
+                       "agree": s["agree"], "models": models, "unit": "people"}
+            for s in checks.formality_agreement(conn, row[0])["sources"]}
+
+
+def formality_source(statuses: dict) -> str:
+    """Which formality the figures report (#18): "model" once the classifier's agrees with Claude's ratings, and
+    agrees better than the word list's; "words" until then. Both stay in the rollups, so a switch shows as a change
+    in the check status, never a silent jump."""
+    def rho(key):
+        s = statuses.get(key) or {}
+        figs = (s.get("figure") or {}).get("checks") or [{}]
+        return s.get("status"), figs[0].get("rho")
+    m_status, m_rho = rho("formality_model")
+    _w_status, w_rho = rho("formality_words")
+    if m_status == "agree" and m_rho is not None and (w_rho is None or m_rho > w_rho):
+        return "model"
+    return "words"
+
+
 def _politeness_results(conn) -> dict[str, dict]:
     """{side: figure} from the newest finished batch of Claude's politeness ratings (#38) against the word list."""
     row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'politeness' AND labeller = 'claude'
@@ -208,7 +240,8 @@ def _session_results(conn) -> dict[str, dict]:
 def compute(conn) -> dict[str, dict]:
     """{metric key: {"status", "figure"}} for every metric in REGISTRY, from what is stored now."""
     results = {"traits": _trait_results(conn), "sessions": _session_results(conn),
-               "politeness": _politeness_results(conn), "halves": _halves_results(conn)}
+               "politeness": _politeness_results(conn), "halves": _halves_results(conn),
+               "formality": _formality_results(conn)}
     out: dict[str, dict] = {}
     for m in REGISTRY:
         if m.descriptive and not m.compare:
@@ -437,5 +470,7 @@ def _against(ref: str) -> str:
         return "Its own earlier and later halves of each history (stability)"
     if source == "politeness":
         return "Claude's politeness ratings (" + dict(checks.POLITENESS_FIELDS)[key].lower() + ")"
+    if source == "formality":
+        return "Claude's formality rating of each person, from the traits check"
     names = dict(checks.SESSION_FIELDS) | {"disagreement": "Whether the two sides disagreed"}
     return f"Claude's conversation labels ({names[key][0].lower() + names[key][1:]})"

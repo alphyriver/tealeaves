@@ -62,6 +62,8 @@ DEFAULTS: dict[str, Any] = {
             "sentiment_model": "cardiffnlp/twitter-xlm-roberta-base-sentiment",
             # e.g. tabularisai/multilingual-emotion-classification (#19); then `tealeaves rescore`
             "emotion_model": None,
+            # e.g. s-nlp/mdistilbert-base-formality-ranker (#18), read on English messages; then `tealeaves rescore`
+            "formality_model": None,
             "batch_size": 64,
             "device": "auto",
             "half_precision": False,  # on the GPU only; turn on once `tealeaves sentiment-check` agrees (#88)

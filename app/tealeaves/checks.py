@@ -274,6 +274,39 @@ def politeness_agreement(conn, bid: int) -> dict:
     return {"sides": out, "conversations": len(rows)}
 
 
+FORMALITY_SOURCES = [("words", "The formality word list"), ("model", "The formality model")]
+
+
+def formality_agreement(conn, bid: int) -> dict:
+    """Claude's formality ratings in a traits batch (#18) against each person's formality as the word list and the
+    classifier model measure it over all their messages to you: per measure, the rank agreement (Spearman) across
+    people, how many, and whether the two agree (AGREE_AT); no figure from fewer than AGREE_FROM people. The model
+    replaces the word list only if it agrees better (check_status.formality_source)."""
+    from .agreement import spearman
+
+    rows = conn.execute("""SELECT person_ids[1], answer FROM check_items WHERE batch_id = %s
+                             AND answered_at IS NOT NULL AND cardinality(person_ids) = 1""", (bid,)).fetchall()
+    claude = {pid: float(a["formality"]["score"]) for pid, a in rows
+              if isinstance((a or {}).get("formality"), dict) and a["formality"].get("score") is not None}
+    # the word list's share of formal words is kept per quarter, not over all time: add its counts up
+    words = conn.execute(
+        """SELECT person_id, sum(value) FILTER (WHERE metric = 'formal.received'), sum(value) FROM metric_rollups
+           WHERE scope = 'person' AND period = 'quarter' AND metric IN ('formal.received', 'informal.received')
+             AND person_id = ANY(%s) GROUP BY person_id""", (list(claude),)).fetchall()
+    model = conn.execute(
+        """SELECT person_id, value FROM metric_rollups WHERE scope = 'person' AND period = 'all'
+             AND metric = 'formality_model.received' AND person_id = ANY(%s)""", (list(claude),)).fetchall()
+    by = {"words": {pid: (formal or 0) / both for pid, formal, both in words if both},
+          "model": {pid: v for pid, v in model if v is not None}}
+    out = []
+    for key, name in FORMALITY_SOURCES:
+        pairs = [(v, claude[pid]) for pid, v in by[key].items()]
+        rho = spearman([a for a, _ in pairs], [b for _, b in pairs]) if len(pairs) >= AGREE_FROM else None
+        out.append({"key": key, "name": name, "people": len(pairs), "rho": rho,
+                    "agree": None if rho is None else rho >= AGREE_AT})
+    return {"sources": out, "people": len(claude)}
+
+
 # ---------------------------------------------------------------- reading batches
 
 BATCH_COLUMNS = """b.id, b.kind, b.purpose, b.title, b.question, b.rule, b.sides, b.created_at, b.finished_at,

@@ -204,6 +204,27 @@ def test_self_profile_compares_style_and_lists_what_self_owes(archive, conn):
     assert set(only_ben) == {ben}
 
 
+def test_self_profile_reports_the_formality_model_once_it_agrees_better(archive, conn):
+    """#18: the word list until the model's check agrees with Claude better; then the model's all-time figures."""
+    from psycopg.types.json import Jsonb
+    from tealeaves.mcp_server.server import self_profile
+    ana, ben = _token(conn, archive["ana"]), _token(conn, archive["ben"])
+    assert "a word list" in self_profile(window_days=90)["style_notes"]
+    for metric, status, rho in (("formality_words", "agree", 0.6), ("formality_model", "agree", 0.8)):
+        conn.execute("INSERT INTO metric_status (metric, status, figure) VALUES (%s, %s, %s)",
+                     (metric, status, Jsonb({"rater": "Claude via MCP", "checks": [{"rho": rho, "n": 6}]})))
+    for pid, value, diff in ((archive["ana"], 0.3, -0.1), (archive["ben"], 0.7, 0.3)):
+        for metric, v in (("formality_model", value), ("formality_model_diff", diff)):
+            conn.execute("""INSERT INTO metric_rollups (scope, person_id, period, period_start, metric, value)
+                            VALUES ('self_by_person', %s, 'all', '1970-01-01', %s, %s)""", (pid, metric, v))
+    conn.commit()
+    out = self_profile(window_days=90)
+    shift = out["style_shift_by_contact"]
+    assert (shift[ana]["formality"], shift[ana]["formality_diff"]) == (0.3, -0.1)
+    assert (shift[ben]["formality"], shift[ben]["formality_diff"]) == (0.7, 0.3)
+    assert "classifier model" in out["style_notes"] and "over all time" in out["style_notes"]
+
+
 def test_style_shift_is_empty_without_messages_from_self(conn):
     from tealeaves import config as cfg
     from tealeaves.mcp_server.server import _style_shift

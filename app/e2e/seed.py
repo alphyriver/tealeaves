@@ -52,9 +52,17 @@ DEMO_EMOTIONS = (("haha", "joy"), ("哈哈", "joy"), ("happy", "joy"), ("nice", 
                  ("failed", "frustration"), ("jialat", "frustration"), ("really?", "surprise"), ("bo jio", "anger"))
 
 
+def _demo_formality(body: str) -> float:
+    """Stands in for the formality model (#18), which the demo doesn't run: a written-out sentence, capitalised and
+    ending in a full stop, reads as formal."""
+    text = body.strip()
+    return 0.9 if text[:1].isupper() and text.endswith(".") else 0.2 if text[:1].isupper() else 0.05
+
+
 def _demo_scores(conn) -> None:
-    """Mood and emotion scores for every message with text: the word-list classifier's sentiment and an emotion
-    from DEMO_EMOTIONS, under the demo's model name, standing in for the GPU models."""
+    """Mood, emotion and formality scores for every message with text: the word-list classifier's sentiment, an
+    emotion from DEMO_EMOTIONS and, on English messages, _demo_formality, under the demo's model name, standing in
+    for the GPU models."""
     from tealeaves.analysis.classifier import LexiconClassifier
 
     rows = conn.execute("""SELECT id, body FROM messages WHERE body IS NOT NULL
@@ -63,9 +71,10 @@ def _demo_scores(conn) -> None:
     with conn.cursor() as cur:
         cur.executemany(
             """INSERT INTO message_scores (message_id, model, model_version, sentiment, sentiment_label, emotion,
-                                          language) VALUES (%s, %s, '1', %s, %s, %s, %s)""",
+                                          formality, language) VALUES (%s, %s, '1', %s, %s, %s, %s, %s)""",
             [(mid, DEMO_SENTIMENT, sc["sentiment"], sc["sentiment_label"],
-              next((e for word, e in DEMO_EMOTIONS if word in body.lower()), "neutral"), sc["language"])
+              next((e for word, e in DEMO_EMOTIONS if word in body.lower()), "neutral"),
+              _demo_formality(body) if sc["language"] == "en" else None, sc["language"])
              for (mid, body), sc in zip(rows, scores)])
 
 
