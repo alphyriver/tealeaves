@@ -655,7 +655,8 @@ def wording(conn, pid: int) -> dict | None:
     from .. import config as cfg
     return {"them": side["received"], "you": side["sent"], "strategies": used[:6], "more": max(0, len(used) - 6),
             "value_rows": values, "values_error": cfg.get_state(conn, "values_dictionary_error"),
-            "categories": categories, "category_words": {"them": int(words["received"]), "you": int(words["sent"])}}
+            "categories": categories, "category_total": len(empath.CATEGORIES),
+            "category_words": {"them": int(words["received"]), "you": int(words["sent"])}}
 
 
 EMOTION_NAMES = {"anger": "Anger", "contempt": "Contempt", "disgust": "Disgust", "fear": "Fear",

@@ -253,9 +253,9 @@ document.querySelectorAll('#together .mirror span[data-start]').forEach(function
 <thead><tr><th scope="col">Per 1,000 words</th><th scope="col">{{ p.name }}</th><th scope="col">You</th></tr></thead>
 <tbody>{{ category_rows(w.categories[:6]) }}</tbody>
 </table>
-{% if w.categories|length > 6 %}<details class="folded"><summary>Show the other {{ w.categories|length - 6 }} categories</summary>
+{% if w.categories|length > 6 %}<details class="folded"><summary>Show the other {{ w.categories|length - 6 }} categor{{ 'ies' if w.categories|length - 6 != 1 else 'y' }}</summary>
 <table class="wording"><tbody>{{ category_rows(w.categories[6:]) }}</tbody></table></details>{% endif %}
-<p class="key">Words from Empath's open word lists (Fast et al. 2016), {{ w.categories|length }} of its categories, counted in English messages only: {{ '{:,}'.format(w.category_words.them) }} words from {{ p.name }} and {{ '{:,}'.format(w.category_words.you) }} from you. Its categories agreed closely with the matching ones in LIWC, the licensed standard (0.906 on average), but neither has been tested on chats or Singlish, and a word counts whatever its sense.</p>
+<p class="key">Words from Empath's open word lists (Fast et al. 2016), counted for {{ w.category_total }} of its categories in English messages only, listing those that came up: {{ '{:,}'.format(w.category_words.them) }} words from {{ p.name }} and {{ '{:,}'.format(w.category_words.you) }} from you. Its categories agreed closely with the matching ones in LIWC, the licensed standard (0.906 on average), but neither has been tested on chats or Singlish, and a word counts whatever its sense.</p>
 {% endif %}
 <p class="muted">These figures describe; they haven't been checked against your labels yet.</p>
 </section>

@@ -66,3 +66,6 @@ def test_the_figure_and_the_person_page(conn):
     html = " ".join(_client().get(f"/people/{kit}").text.split())
     assert "What the words are about" in html and "Show the other" in html
     assert "6 words from Kit and 9 from you" in html
+    assert "counted for 16 of its categories in English messages only, listing those that came up" in html
+    folded = len(w["categories"]) - 6
+    assert folded >= 1 and f"Show the other {folded} categor{'y' if folded == 1 else 'ies'}</summary>" in html
