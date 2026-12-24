@@ -4,6 +4,23 @@ Release notes for each version, newest first. The release pull request adds each
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 
+## [0.10.1](https://github.com/alphyriver/tealeaves/compare/v0.10.0...v0.10.1) (2026-12-24)
+
+
+### New features
+
+* **sign-in:** set up Authentik from environment variables, with admin and user groups ([#194](https://github.com/alphyriver/tealeaves/issues/194)) ([12bd2de](https://github.com/alphyriver/tealeaves/commit/12bd2de2d35617a13c3e765227fa616ed0206e62))
+
+
+### Fixes
+
+* **sign-in:** allow a public OIDC client with no client secret ([#192](https://github.com/alphyriver/tealeaves/issues/192)) ([4bd6606](https://github.com/alphyriver/tealeaves/commit/4bd6606f919d062fccab587d9e116dd25cf95725))
+
+
+### Docs
+
+* **release:** a patch milestone with a feat needs Release-As ([#195](https://github.com/alphyriver/tealeaves/issues/195)) ([25a4755](https://github.com/alphyriver/tealeaves/commit/25a4755c993aa3055bcd61deed2dcc12299bbbeb))
+
 ## [0.10.0](https://github.com/alphyriver/tealeaves/compare/v0.9.0...v0.10.0) (2026-12-24)
 
 
