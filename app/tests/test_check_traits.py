@@ -31,11 +31,14 @@ def keys(tmp_path, monkeypatch):
     return tmp_path
 
 
-def _label(conn, pid, sessions, scores: dict, closeness=None):
+def _label(conn, pid, sessions, scores: dict, closeness=None, conflict=None):
     """The local model's label finding for pid, made from `sessions`' summaries."""
     payload = {"big_five": {k: {"score": v, "confidence": 0.6, "evidence": sessions[:1]} for k, v in scores.items()}}
     if closeness is not None:
         payload["closeness"] = {"score": closeness, "confidence": 0.5, "evidence": sessions[:1]}
+    if conflict is not None:
+        payload["conflict_handling"] = {"style": conflict, "confidence": 0.5, "evidence": sessions[:1],
+                                        "support": "weak"}
     return conn.execute(
         """INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload, input_ref)
            VALUES ('label', %s, %s, 'local', 'local-reader-alt', 'person_labels.v4', %s, %s) RETURNING id""",
@@ -52,11 +55,12 @@ def _summaries(conn, arch):
              json.dumps({"summary": f"{NICK} told Self about the trip with the {NAME.split()[1]} family, part {k}."})))
 
 
-def _answer(top_open=3, closeness=5):
+def _answer(top_open=3, closeness=5, conflict="unclear"):
     from tealeaves import checks
     out = {k: {"score": 3, "confidence": 0.4} for k, _n, _t in checks.TRAIT_FIELDS}
     out["openness"] = {"score": top_open, "confidence": 0.6}
     out["closeness"] = {"score": closeness, "confidence": 0.3}
+    out["conflict_handling"] = conflict
     return out
 
 
@@ -82,8 +86,14 @@ def test_the_answer_schema_holds_every_rating_on_its_own_scale():
     with pytest.raises(jsonschema.ValidationError):
         jsonschema.validate(bad, schema)
     jsonschema.validate(_answer(closeness=7), schema)
-    assert len(schema["required"]) == len(checks.TRAIT_FIELDS) == 15
+    assert len(schema["required"]) == len(checks.TRAIT_FIELDS) + 1 == 16  # the conflict style too (#18)
     assert check_jobs.KINDS["check_traits"].value(_answer())["closeness"] == {"score": 5, "confidence": 0.3}
+    jsonschema.validate(_answer(conflict="avoiding"), schema)
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(_answer(conflict="sulking"), schema)  # one of the five styles, or unclear
+    assert check_jobs.KINDS["check_traits"].value(_answer(conflict="competing"))["conflict_handling"] == "competing"
+    version, template = __import__("tealeaves.analysis.llm_jobs", fromlist=["x"]).load_prompt("check_traits")
+    assert version.endswith("v2") and "Give unclear rather than guess" in template
 
 
 @needs_db
@@ -135,7 +145,7 @@ def test_claude_rates_over_mcp_from_the_summaries_and_no_real_name_is_served(con
     assert res["left"] == 0
     answer, by, model, version, finding = conn.execute(
         "SELECT answer, labelled_by, label_model, prompt_version, finding_id FROM check_items").fetchone()
-    assert (by, model, finding) == ("claude", "claude-opus-5-5", fid) and version.endswith("v1")
+    assert (by, model, finding) == ("claude", "claude-opus-5-5", fid) and version.endswith("v2")
     assert answer["openness"] == {"score": 3, "confidence": 0.6}
     logged = " ".join(w for (w,) in conn.execute("SELECT what FROM outbound_log").fetchall()).lower()
     assert not any(s.lower() in logged for s in SECRETS)
@@ -160,7 +170,7 @@ def test_agreement_per_trait_needs_five_people_and_says_whether_the_two_agree(co
         k = people.index(pid)
         answer = _answer(top_open=1 + k % 5, closeness=min(7, 1 + k))
         answer["extraversion"] = {"score": 1 + k % 5, "confidence": 0.5}  # the reverse of the local order
-        checks.record_claude(conn, bid, iid, answer, "claude-opus-5-5", "check_traits.v1", None)
+        checks.record_claude(conn, bid, iid, answer, "claude-opus-5-5", "check_traits.v2", None)
         if n == 3:
             early = {t["key"]: t for t in checks.trait_agreement(conn, bid)["traits"]}
             assert early["openness"]["rho"] is None and early["openness"]["people"] == 4  # too few yet
@@ -175,3 +185,61 @@ def test_agreement_per_trait_needs_five_people_and_says_whether_the_two_agree(co
     assert "Claude's ratings against the local model's" in page
     assert "<td>Openness</td>" in page and "Agree" in page and "Disagree" in page and "Too few people yet" in page
     assert "consistent, not that they are right" in page
+
+
+@needs_db
+def test_the_conflict_style_is_set_against_the_local_models_by_kappa_with_how_often_claude_cant_tell(conn):
+    """#18: conflict handling is kept, with a check status from Claude's style for the people the local model
+    labelled. Claude finding many of them unclear is the sign the label claims more than the conversations show."""
+    from tealeaves import check_status as cs
+    from tealeaves import checks
+    from tealeaves import config as cfg
+    me = conn.execute("INSERT INTO persons (display_name, tracked) VALUES ('Test Owner', true) RETURNING id"
+                      ).fetchone()[0]
+    cfg.set_state(conn, "me_person_id", me)
+    styles = ["avoiding", "avoiding", "competing", "collaborating", "accommodating", "compromising", None, "avoiding"]
+    people = [conn.execute("INSERT INTO persons (display_name, tracked) VALUES (%s, true) RETURNING id",
+                           (f"P{k}",)).fetchone()[0] for k in range(len(styles))]
+    for pid, style in zip(people, styles):
+        _label(conn, pid, [], {"openness": 3}, conflict=style)
+    assert cs.compute(conn)["conflict_handling"] == {"status": "unchecked", "figure": None}
+    bid = checks.create_traits_batch(conn)
+    items = conn.execute("SELECT id, person_ids[1] FROM check_items WHERE batch_id = %s ORDER BY position",
+                         (bid,)).fetchall()
+    # Claude agrees on five of the six with a style, can't tell for the last labelled one, and gives a style for
+    # the person the local model left without one (not counted: nothing to compare with)
+    claude = {0: "avoiding", 1: "avoiding", 2: "competing", 3: "collaborating", 4: "accommodating",
+              5: "avoiding", 6: "avoiding", 7: "unclear"}
+    for iid, pid in items:
+        checks.record_claude(conn, bid, iid, _answer(conflict=claude[people.index(pid)]), "claude-opus-5-5",
+                             "check_traits.v2", None)
+    res = checks.conflict_agreement(conn, bid)
+    assert (res["people"], res["labelled"], res["unclear"]) == (6, 7, 1)
+    assert res["kappa"] == pytest.approx(0.78, abs=0.01)
+    s = cs.compute(conn)["conflict_handling"]
+    assert s["status"] == "agree"
+    (fig,) = s["figure"]["checks"]
+    assert (fig["kappa"], fig["n"], fig["unclear"], fig["labelled"]) == (0.78, 6, 1, 7)
+    cs.refresh(conn)
+    row = next(r for r in cs.table(cs.latest(conn)) if r["key"] == "conflict_handling")
+    assert row["status_name"] == "Models agree"
+    assert row["figure"] == "kappa 0.78 over 6, unclear to Claude for 1 of 7 people the model labelled"
+
+
+@needs_db
+def test_a_traits_batch_from_before_the_conflict_style_gives_no_conflict_figure(conn):
+    from tealeaves import check_status as cs
+    from tealeaves import checks
+    from tealeaves import config as cfg
+    me = conn.execute("INSERT INTO persons (display_name, tracked) VALUES ('Test Owner', true) RETURNING id"
+                      ).fetchone()[0]
+    cfg.set_state(conn, "me_person_id", me)
+    pid = conn.execute("INSERT INTO persons (display_name, tracked) VALUES ('P', true) RETURNING id").fetchone()[0]
+    _label(conn, pid, [], {"openness": 3}, conflict="avoiding")
+    bid = checks.create_traits_batch(conn)
+    (iid,) = conn.execute("SELECT id FROM check_items WHERE batch_id = %s", (bid,)).fetchone()
+    old = _answer()
+    del old["conflict_handling"]  # answered with check_traits.v1
+    checks.record_claude(conn, bid, iid, old, "claude-opus-5-5", "check_traits.v1", None)
+    assert checks.conflict_agreement(conn, bid) == {"people": 0, "kappa": None, "labelled": 0, "unclear": 0}
+    assert cs.compute(conn)["conflict_handling"] == {"status": "unchecked", "figure": None}

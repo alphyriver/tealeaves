@@ -68,7 +68,7 @@ The status is worked out again after each conversation-summary or person-label r
 | Interests | The local model | AI, not checked | nothing yet |
 | What seems to matter to them | The local model | AI, not checked | nothing yet |
 | Humour styles | The local model | AI, not checked | nothing yet |
-| Conflict handling | The local model | AI, not checked | nothing yet |
+| Conflict handling | The local model | AI, not checked | Claude's conflict style for each person, from the traits check |
 | Your own profile | The local model | AI, not checked | nothing yet |
 
 <!-- /check-status -->
@@ -126,7 +126,7 @@ Since #37 a second model can rate the same people. When the `check_traits` route
 | Self-disclosure | Collins and Miller 1994 meta-analysis: disclosure and liking feed each other. Laurenceau et al. 1998: emotional disclosure predicts intimacy more than factual | Moderate to strong for the construct; frequency is easier to judge than depth | Hand-label disclosure in 50 sessions |
 | Personal values (Schwartz) (dictionary built, archived issue 94) | Boyd et al. 2015. Ponizovskiy et al. 2020: the Personal Values Dictionary correlated with self-reported values for 7 of 10 values, at about 0.1 to 0.3 in essays | Weak to moderate | Counted in `analysis/wording.py` per 1,000 words of English messages (the dictionary is English), per person (both sides) and for you, month, quarter and all time (`values_<value>.sent`, `.received`). The authors publish the dictionary with their study materials but state no licence, so it isn't in the repository: download it and name the .dic file in `analysis.values_dictionary`; without one, values aren't counted, and a file that can't be read leaves values out (the person page says why) while every other count goes on. The LLM's values reading stays on the person page, marked as the local model's (it is AI-derived, which the owner chose to keep on 2026-12-20). Compare with your own values questionnaire if you take one |
 | Humour styles | Martin et al. 2003 (Humor Styles Questionnaire). Ruch and Heintz 2017: the questionnaire's construct validity is limited and it adds nothing to well-being once non-humour content is controlled | Weak, even as a self-report | Keep experimental, or drop |
-| Conflict handling | Five-style models (Thomas-Kilmann, Rahim's ROCI-II) are self-report questionnaires; none is validated for reading from chat text | None for text | Drop, or show only the disagreement count |
+| Conflict handling (#18) | Five-style models (Thomas-Kilmann, Rahim's ROCI-II) are self-report questionnaires; none is validated for reading from chat text | None for text | Kept, since it is AI-derived (owner, 2026-12-20), with a check: in the traits check Claude also picks the person's style from the same summaries, or says it can't tell. Cohen's kappa between the two styles over the people both gave one (at least 5); at 0.4 or more they agree. The check also counts how many of the people the local model labelled Claude found unclear: if that is most of them, the label claims more than the conversations show, and it is renamed to what it measures |
 
 **Left out on purpose** (from the design doc): MBTI, dark-triad traits, attachment style and anything diagnostic.
 

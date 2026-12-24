@@ -78,8 +78,9 @@ class Kind:
         if self.job == "check_short":
             return {k: bool(answer[k]) for k, _ in checks.SHORT_FIELDS}
         if self.job == "check_traits":
-            return {k: {"score": int(answer[k]["score"]), "confidence": round(float(answer[k]["confidence"]), 2)}
-                    for k, _n, _t in checks.TRAIT_FIELDS}
+            return {**{k: {"score": int(answer[k]["score"]), "confidence": round(float(answer[k]["confidence"]), 2)}
+                       for k, _n, _t in checks.TRAIT_FIELDS},
+                    "conflict_handling": str(answer["conflict_handling"])}
         if self.job == "check_politeness":
             return {k: int(answer[k]) for k, _ in checks.POLITENESS_FIELDS}
         out = {k: int(answer[k]) for k, _ in checks.SESSION_FIELDS}
@@ -98,8 +99,10 @@ KINDS = {k.job: k for k in (
          {"type": "object", "required": ["pick"],
           "properties": {"pick": {"type": "string", "enum": ["first", "second", "same"]}}}, looks=(1, 2)),
     Kind("check_traits", "traits", "trait rating",
-         {"type": "object", "required": [k for k, _n, _t in checks.TRAIT_FIELDS],
-          "properties": {k: _rating(top) for k, _n, top in checks.TRAIT_FIELDS}}),
+         {"type": "object", "required": [k for k, _n, _t in checks.TRAIT_FIELDS] + ["conflict_handling"],
+          "properties": {**{k: _rating(top) for k, _n, top in checks.TRAIT_FIELDS},
+                         "conflict_handling": {"type": "string",
+                                               "enum": [*checks.CONFLICT_STYLES, checks.CONFLICT_UNCLEAR]}}}),
     Kind("check_politeness", "politeness", "politeness rating",
          {"type": "object", "required": [k for k, _ in checks.POLITENESS_FIELDS],
           "properties": {k: {"type": "integer", "minimum": 1, "maximum": 5} for k, _ in checks.POLITENESS_FIELDS}}),

@@ -56,8 +56,8 @@ class Metric:
     name: str
     made: str                              # a key of MAKERS
     rollups: tuple[str, ...] = ()          # metric_rollups names it covers (fnmatch patterns)
-    # what it is checked against: "traits:<field>", "sessions:<field>", "politeness:<side>" or "formality:<measure>"
-    # (Claude's answers), or
+    # what it is checked against: "traits:<field>", "sessions:<field>", "politeness:<side>", "formality:<measure>"
+    # or "conflict:style" (Claude's answers), or
     # "halves:<rollup>" (its own earlier and later halves, for a descriptive metric: stable or not)
     compare: tuple[str, ...] = field(default=())
 
@@ -118,7 +118,7 @@ REGISTRY: list[Metric] = [
     _m("interests", "Interests", "llm"),
     _m("values", "What seems to matter to them", "llm"),
     _m("humour_styles", "Humour styles", "llm"),
-    _m("conflict_handling", "Conflict handling", "llm"),
+    _m("conflict_handling", "Conflict handling", "llm", (), ("conflict:style",)),
     # Your own profile (self_profile): Claude doesn't rate you, so nothing to compare it with yet
     _m("self_profile", "Your own profile", "llm"),
 ]
@@ -197,6 +197,23 @@ def formality_source(statuses: dict) -> str:
     return "words"
 
 
+def _conflict_results(conn) -> dict[str, dict]:
+    """{"style": figure} from Claude's conflict styles in the newest finished traits batch (#18) against the local
+    model's: Cohen's kappa, agreeing at KAPPA_AGREE, and how many people the local model labelled that Claude found
+    unclear."""
+    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits' AND labeller = 'claude'
+                            AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1""").fetchone()
+    if not row:
+        return {}
+    res = checks.conflict_agreement(conn, row[0])
+    if not res["labelled"]:
+        return {}
+    k = res["kappa"]
+    return {"style": {"batch": row[0], "n": res["people"], "kappa": None if k is None else round(k, 2),
+                      "agree": None if k is None else k >= KAPPA_AGREE, "models": checks.label_models(conn, row[0]),
+                      "unit": "people", "labelled": res["labelled"], "unclear": res["unclear"]}}
+
+
 def _politeness_results(conn) -> dict[str, dict]:
     """{side: figure} from the newest finished batch of Claude's politeness ratings (#38) against the word list."""
     row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'politeness' AND labeller = 'claude'
@@ -241,7 +258,7 @@ def compute(conn) -> dict[str, dict]:
     """{metric key: {"status", "figure"}} for every metric in REGISTRY, from what is stored now."""
     results = {"traits": _trait_results(conn), "sessions": _session_results(conn),
                "politeness": _politeness_results(conn), "halves": _halves_results(conn),
-               "formality": _formality_results(conn)}
+               "formality": _formality_results(conn), "conflict": _conflict_results(conn)}
     out: dict[str, dict] = {}
     for m in REGISTRY:
         if m.descriptive and not m.compare:
@@ -438,6 +455,8 @@ def table(statuses: dict) -> list[dict]:
                         else f"{c['n']} {unit} so far")
                 if c.get("side"):  # politeness has one figure per side: name it, so equal figures both show
                     text = f"{c['side']}: {text}"
+                if c.get("labelled"):  # conflict handling: how often Claude couldn't tell a style (#18)
+                    text += f", unclear to Claude for {c['unclear']} of {c['labelled']} people the model labelled"
                 if text not in parts:
                     parts.append(text)
             figure = "; ".join(parts)
@@ -468,6 +487,8 @@ def _against(ref: str) -> str:
         return "Claude's trait ratings"
     if source == "halves":
         return "Its own earlier and later halves of each history (stability)"
+    if source == "conflict":
+        return "Claude's conflict style for each person, from the traits check"
     if source == "politeness":
         return "Claude's politeness ratings (" + dict(checks.POLITENESS_FIELDS)[key].lower() + ")"
     if source == "formality":
