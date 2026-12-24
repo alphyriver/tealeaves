@@ -336,11 +336,16 @@ def table(statuses: dict) -> list[dict]:
         checks_ = (s.get("figure") or {}).get("checks", [])
         figure = None
         if checks_:
-            parts = []
+            parts: list[str] = []
             for c in checks_:
                 v = c.get("rho", c.get("kappa"))
                 what = "kappa" if "kappa" in c else "rank agreement"
-                parts.append(f"{what} {v:.2f} over {c['n']}" if v is not None else f"{c['n']} so far")
+                unit = c.get("unit", "people") if c["n"] != 1 else \
+                    {"people": "person", "conversations": "conversation"}.get(c.get("unit", "people"), "")
+                text = (f"{what} {v:.2f} over {c['n']}".replace("-", "−") if v is not None
+                        else f"{c['n']} {unit} so far")
+                if text not in parts:
+                    parts.append(text)
             figure = "; ".join(parts)
         out.append({"key": m.key, "name": m.name, "made": MAKERS[m.made][0].upper() + MAKERS[m.made][1:],
                     "status": status,

@@ -153,6 +153,6 @@ conversations, so tealeaves can check its models against you. Nothing here leave
 <table class="checks"><tr><th scope="col">Metric</th><th scope="col">Made by</th><th scope="col">Status</th><th scope="col">Figure</th></tr>
 {% for m in made %}<tr data-status="{{ m.status }}"><td>{{ m.name }}</td><td>{{ m.made }}</td><td>{{ m.status_name }}</td><td class="muted">{{ m.figure or '' }}</td></tr>{% endfor %}
 </table>
-<p class="key">Descriptive, with no model involved: {{ status_table|selectattr('status', 'equalto', 'descriptive')|map(attribute='name')|map('lower')|join(', ') }}.</p>
+<p class="key">Descriptive, with no model involved: {% for n in status_table|selectattr('status', 'equalto', 'descriptive')|map(attribute='name') %}{{ n[0]|lower }}{{ n[1:] }}{{ ', ' if not loop.last }}{% endfor %}.</p>
 </section>
 {% endblock %}

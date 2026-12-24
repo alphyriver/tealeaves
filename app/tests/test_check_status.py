@@ -184,6 +184,14 @@ def test_the_checks_page_table_gives_each_figure():
     rows = {r["key"]: r for r in cs.table(_st(openness=("agree", 7)))}
     assert rows["openness"]["status_name"] == "Models agree" and rows["openness"]["figure"] == "rank agreement 0.70 over 7"
     assert rows["warmth"]["status_name"] == "AI, not checked" and rows["warmth"]["figure"] is None
+    few = {"status": "unchecked", "figure": {"rater": cs.CLAUDE, "checks": [
+        {"n": 0, "rho": None, "agree": None, "unit": "conversations"},
+        {"n": 0, "rho": None, "agree": None, "unit": "conversations"}]}}
+    assert {r["key"]: r for r in cs.table({"follow_up_questions": few})}["follow_up_questions"]["figure"] == \
+        "0 conversations so far"
+    low = _st(emotional_stability=("disagree", 7))
+    low["emotional_stability"]["figure"]["checks"][0]["rho"] = -1.0
+    assert {r["key"]: r for r in cs.table(low)}["emotional_stability"]["figure"] == "rank agreement −1.00 over 7"
     assert rows["messages"]["made"] == "Counted exactly from the messages"
 
 
@@ -206,6 +214,7 @@ def test_pages_show_the_status_of_what_they_show(seeded):  # noqa: F811
     assert 'data-key="status"' in checks_page and "How far each metric is checked" in checks_page
     assert '<tr data-status="disagree"><td>Emotional stability</td><td>The local model</td><td>Models disagree</td>' \
         in checks_page
+    assert "politeness in English messages" in checks_page  # only the first letter of each name lowered
 
 
 @needs_db
