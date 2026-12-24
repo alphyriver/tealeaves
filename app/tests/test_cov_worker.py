@@ -11,8 +11,7 @@ Needs DATABASE_URL (see conftest.py); skipped without it.
 """
 import os
 import threading
-from datetime import datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
@@ -337,7 +336,7 @@ def test_loop_leaves_model_jobs_outside_the_llm_hours(conn, fake_llm):
     from test_cov_llm_jobs import _seed
     from tealeaves import jobs
     chat_id, _ = _seed(conn, sessions=1)
-    now = datetime.now(ZoneInfo("Asia/Singapore"))
+    now = datetime.now(timezone.utc)  # the default time zone
     later, after = now + timedelta(hours=2), now + timedelta(hours=3)
     _set(conn, analysis__llm_hours=f"{later:%H}:00-{after:%H}:00")
     jid = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})

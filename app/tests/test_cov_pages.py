@@ -142,8 +142,8 @@ def test_import_page_says_when_the_next_nightly_pull_starts(conn, logged_in):
     cfg.set_ui_setting(conn, "import.schedule", "15 4 * * *")
     conn.commit()
     page = _flat(_client().get("/import").text)
-    nxt = croniter("15 4 * * *", datetime.now(SG)).get_next(datetime)
-    assert f"the next pull starts {nxt:%-d %b} at 04:15." in page  # in this server's time zone
+    nxt = croniter("15 4 * * *", datetime.now(timezone.utc)).get_next(datetime)
+    assert f"the next pull starts {nxt:%-d %b} at 04:15." in page  # in the default time zone, UTC
 
 
 # ---------------------------------------------------------------- telegram
