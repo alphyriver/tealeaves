@@ -40,13 +40,24 @@ def test_saved_ratings_show_only_as_counts_on_privacy_and_go_on_your_word(conn):
     c = _client()
     assert 'id="own"' not in c.get("/privacy").text  # nothing saved, nothing to say
     _saved(conn)
+    yours = conn.execute("""INSERT INTO check_batches (kind, purpose, title, labeller)
+                            VALUES ('session_labels', 'labels', 'Your labels: 2 conversations', 'you')
+                            RETURNING id""").fetchone()[0]  # a check you labelled yourself before #39
+    conn.execute("""INSERT INTO check_items (batch_id, position, subject, answer, answered_at, labelled_by)
+                    VALUES (%s, 1, 'demo', '{}', now(), 'you'), (%s, 2, 'demo', NULL, NULL, NULL)""", (yours, yours))
+    claude = conn.execute("""INSERT INTO check_batches (kind, purpose, title, labeller)
+                             VALUES ('short_sessions', 'labels', 't', 'claude') RETURNING id""").fetchone()[0]
+    conn.commit()
     page = c.get("/privacy").text
-    assert 'id="own"' in page and "1 mood check-in, 1 closeness rating and 1 trait rating of people" in page
+    assert 'id="own"' in page
+    assert ("1 mood check-in, 1 closeness rating, 1 trait rating of people and 1 label in checks") in page
     assert "demo" not in page  # counts only
     r = c.post("/privacy/own-ratings/delete", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/privacy?own_deleted=3#own"
+    assert r.status_code == 303 and r.headers["location"] == "/privacy?own_deleted=4#own"
     assert mood.count(conn) == 0 and conn.execute("SELECT count(*) FROM ratings").fetchone()[0] == 0
-    assert "Deleted 3 ratings." in c.get("/privacy?own_deleted=3").text
+    assert conn.execute("SELECT array_agg(id) FROM check_batches").fetchone()[0] == [claude]  # Claude's stays
+    assert conn.execute("SELECT count(*) FROM check_items WHERE batch_id = %s", (yours,)).fetchone()[0] == 0
+    assert "Deleted 4 ratings and labels." in c.get("/privacy?own_deleted=4").text
 
 
 def test_check_ins_stay_inside_the_app(conn):

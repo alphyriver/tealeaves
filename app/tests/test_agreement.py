@@ -1,6 +1,6 @@
-"""Agreement with your hand labels (#82, #86): kappa and rank agreement, conversations you labelled against a
-model's summaries, messages you labelled against the mood model, the regression check's label section and page,
-and the bake-off scoring both models against your labels.
+"""Agreement with Claude's labels (#82, #86, #176): kappa and rank agreement, conversations Claude labelled against a
+model's summaries, the regression check's label section and page, and the bake-off scoring both models against
+Claude's labels.
 
 The database tests need DATABASE_URL (see conftest.py) and are skipped without it.
 """
@@ -64,7 +64,7 @@ def test_session_agreement_compares_counts_and_disagreement():
 # ---------------------------------------------------------------- with the database
 
 def _labelled_sessions(conn, n=6):
-    """n conversations labelled on the Checks page, with your follow-up counts 0..n-1."""
+    """n conversations Claude labelled for the Checks page, with follow-up counts 1..n."""
     from test_checks import _archive
     from tealeaves import checks
     arch = _archive(conn)
@@ -82,8 +82,9 @@ def _labelled_sessions(conn, n=6):
     conn.execute("UPDATE check_batches SET kind = 'session_labels' WHERE id = %s", (bid,))
     conn.execute("DELETE FROM check_items WHERE batch_id = %s", (bid,))
     for pos, sid in enumerate(sids, 1):
-        conn.execute("""INSERT INTO check_items (batch_id, position, session_id, subject, answer, answered_at)
-                        VALUES (%s, %s, %s, 's', %s, now())""",
+        conn.execute("""INSERT INTO check_items (batch_id, position, session_id, subject, answer, answered_at,
+                                                 labelled_by, label_model)
+                        VALUES (%s, %s, %s, 's', %s, now(), 'claude', 'claude-test')""",
                      (bid, pos, sid, json.dumps({"follow_up_questions_me": pos, "follow_up_questions_them": 0,
                                                  "self_disclosure_me": pos % 2, "self_disclosure_them": 0,
                                                  "disagreement": pos % 3 == 0})))
@@ -103,7 +104,7 @@ def test_regression_reports_agreement_for_both_sides(conn):
         _finding(conn, cand, "summary", {"summary": "s", "counts": {"follow_up_questions_me": 7 - pos}}, session=sid)
     labels = rg.label_agreement(conn, [base], [cand])
     assert labels["available"] is True and labels["labelled"] == 6 and labels["change"] == -2.0
-    assert labels["note"] == ("Rank agreement with your labels for 6 conversations (1 is the same order as the "
+    assert labels["note"] == ("Rank agreement with Claude's labels for 6 conversations (1 is the same order as the "
                               "labels): "
                               "baseline 1.00 over 6 conversations, candidate -1.00 over 6 conversations, "
                               "a change of -2.00.")
@@ -113,7 +114,7 @@ def test_regression_reports_agreement_for_both_sides(conn):
     nobody = rg.label_agreement(conn, [_run(conn, "topics")], [_run(conn, "topics")])
     assert nobody["available"] is False and nobody["note"].startswith("Neither side summarised")
     rep = rg.check(conn, str(base), str(cand))
-    assert "Rank agreement with your labels for 6" in rg.format_text(rep)
+    assert "Rank agreement with Claude's labels for 6" in rg.format_text(rep)
     rid = rg.save(conn, rep)
     conn.commit()
     from cryptography.fernet import Fernet
@@ -133,34 +134,7 @@ def test_regression_reports_agreement_for_both_sides(conn):
 
 
 @needs_db
-def test_mood_model_agreement_on_the_checks_page(conn, tmp_path, monkeypatch):
-    from tealeaves import agreement, checks
-    from test_checks import _archive
-    _archive(conn)
-    bid = checks.create_sentiment_batch(conn, n=6, seed=3)
-    said = ["positive", "neutral", "negative", "positive", "neutral", "unclear"]
-    model = ["positive", "neutral", "positive", "positive", "neutral", "neutral"]
-    for mine, theirs in zip(said, model):
-        item = checks.next_item(conn, bid)
-        checks.answer(conn, bid, item["id"], {"label": mine})
-        conn.execute("""INSERT INTO message_scores (message_id, model, model_version, sentiment, sentiment_label)
-                        SELECT message_id, 'org/mood-model', '1', 0, %s FROM check_items WHERE id = %s""",
-                     (theirs, item["id"]))
-    conn.commit()
-    (m,) = agreement.sentiment_agreement(conn)
-    assert (m["model"], m["n"], m["share_same"], m["enough"]) == ("org/mood-model", 5, 0.8, True)
-    assert m["kappa"] is not None and sum(x["n"] for x in m["by_language"].values()) == 5
-    from cryptography.fernet import Fernet
-    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
-    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
-    from fastapi.testclient import TestClient
-    from tealeaves.api.app import app
-    page = TestClient(app).get(f"/checks/{bid}").text
-    assert "The mood model mood-model gives your label for 80% of the 5 messages you labelled (kappa" in page
-
-
-@needs_db
-def test_bakeoff_scores_both_models_against_your_labels(conn, monkeypatch, capsys, tmp_path):
+def test_bakeoff_scores_both_models_against_claudes_labels(conn, monkeypatch, capsys, tmp_path):
     import tealeaves.llm
     from cryptography.fernet import Fernet
     from tealeaves import checks
@@ -203,8 +177,8 @@ def test_bakeoff_scores_both_models_against_your_labels(conn, monkeypatch, capsy
     monkeypatch.setattr(llm_jobs, "transcript", tagged)
     main(["model-bakeoff", "-n", "2"])
     out = capsys.readouterr().out
-    assert "local-reader-alt agrees better with your labels for 6 conversations." in out
-    assert "rank agreement with your labels 1.00" in out and "rank agreement with your labels -1.00" in out
+    assert "local-reader-alt agrees better with Claude's labels for 6 conversations." in out
+    assert "rank agreement with Claude's labels 1.00" in out and "rank agreement with Claude's labels -1.00" in out
     (batch,) = [b for b in checks.batches(conn) if b["purpose"] == "model"]
     assert batch["sides"]["labelled"] == 6 and batch["sides"]["b"]["agreement"]["score"] == 1.0
     assert batch["sides"]["a"]["calls"] == batch["sides"]["b"]["calls"] >= 6
@@ -250,7 +224,7 @@ def test_bakeoff_with_a_tie_skips_empty_conversations_and_counts_shortened_ones(
     monkeypatch.setattr(tb, "keep_ends", lambda items, render, budget: (items[1:], render(items[1:])))
     main(["model-bakeoff", "-n", "8"])
     out = capsys.readouterr().out
-    assert "Neither model agrees better with your labels for 6 conversations; the blind comparison decides." in out
+    assert "Neither model agrees better with Claude's labels for 6 conversations; the blind comparison decides." in out
     assert "conversations were too long for the window and lost messages from the middle." in out
     (batch,) = [b for b in checks.batches(conn) if b["purpose"] == "model"]
     assert batch["sides"]["a"]["failed"] == 1 and batch["rule"]["note"].endswith("so this comparison decides.")

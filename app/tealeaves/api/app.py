@@ -98,10 +98,7 @@ def render(request: Request, name: str, **ctx):
                       ({TRACKED_PEOPLE}),
                       (SELECT count(*) FROM chats WHERE NOT excluded AND deleted_at IS NULL),
                       (SELECT count(*) FROM annotations WHERE kind = 'life_event')""").fetchone()
-        checks_left = conn.execute(  # yours to do: Claude's batches (#176) label themselves
-            """SELECT count(*) FROM check_items i JOIN check_batches b ON b.id = i.batch_id
-               WHERE i.answered_at IS NULL AND b.labeller = 'you'""").fetchone()[0]
-    nav = {"tracked": tracked, "chats": chats, "events": events, "checks_left": checks_left}
+    nav = {"tracked": tracked, "chats": chats, "events": events}
     return templates.TemplateResponse(request, name, {"pending_approvals": pending, "nav": nav, **ctx})
 
 
@@ -315,23 +312,18 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
     from .. import check_jobs
     every = check_store.batches(conn)
     c = cfg.Config.load(conn)
-    item = check_store.next_item(conn, batch["id"]) if batch and not batch["claude"] else None
     result = None
-    # a pairs result shows once every pair is judged; Claude judges blind too, so its own progress shows meanwhile
-    if batch and batch["kind"] == "pairs" and (batch["finished"] or not (item or batch["claude"])):
+    # a pairs result shows once every pair is judged (Claude judges blind, so only its progress shows meanwhile)
+    if batch and batch["kind"] == "pairs" and batch["finished"]:
         result = check_store.pair_result(conn, batch)
     elif batch and batch["kind"] != "pairs" and batch["done"]:
         result = check_store.label_result(conn, batch)
-        if batch["kind"] == "sentiment":
-            from .. import agreement
-            result["models"] = [m for m in agreement.sentiment_agreement(conn) if m["enough"]]
     judged = (check_store.judged_pairs(conn, batch["id"])
               if result is not None and batch["kind"] == "pairs" and batch["finished"] else [])
-    return render(request, "checks.html", batch=batch, item=item, result=result, batches=every, judged=judged,
-                  started=check_store.started_label_batches(conn), error=error,
-                  sentiment_labels=check_store.SENTIMENT_LABELS, session_fields=check_store.SESSION_FIELDS,
-                  words=check_store.unit_words, sentiment_count=check_store.SENTIMENT_COUNT,
-                  session_count=check_store.SESSION_COUNT, short_fields=check_store.SHORT_FIELDS,
+    return render(request, "checks.html", batch=batch, result=result, batches=every, judged=judged,
+                  not_started=check_store.not_started(conn), error=error, session_fields=check_store.SESSION_FIELDS,
+                  words=check_store.unit_words, session_count=check_store.SESSION_COUNT,
+                  short_fields=check_store.SHORT_FIELDS,
                   short_count=check_store.SHORT_COUNT,
                   chance=lambda k, n: check_store.chance_words(check_store.chance_at_least(k, n)),
                   needed=check_store.needed, agree_at=check_store.AGREE_AT, agree_from=check_store.AGREE_FROM,
@@ -341,13 +333,13 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
                   if batch and batch["claude"] else [],
                   claude_on=check_jobs.on(c),
                   claude_waiting=check_jobs.waiting(conn, c), claude_prompt=check_jobs.PASTE_PROMPT,
-                  any_claude=any(b["claude"] for b in every),
                   status_table=check_status.table(check_status.latest(conn)))
 
 
 @app.get("/checks", response_class=HTMLResponse)
 def checks_page(request: Request):
-    """Blind pair checks and hand labels (#50). Shows the first unfinished check where it stopped."""
+    """Claude's checks of the local model (#50, #176): blind pairs, labels and ratings. Shows the first unfinished
+    one. Your own labels from before #39 aren't listed: they stay on this server until you delete them."""
     with db.tx() as conn:
         every = check_store.batches(conn)
         open_ones = [b for b in every if not b["finished"]]
@@ -360,35 +352,9 @@ def check_page(request: Request, bid: int):
         batch = check_store.get_batch(conn, bid)
         if batch is None:
             return RedirectResponse("/checks?error=No+such+check.", status_code=303)
+        if not batch["claude"]:  # your own labels from before #39: kept, not shown
+            return RedirectResponse("/checks?error=" + quote_plus(check_store.OWN_LABELS_GONE), status_code=303)
         return _check_page(request, conn, batch, request.query_params.get("error"))
-
-
-@app.post("/checks/{bid}/items/{iid}")
-async def check_answer(request: Request, bid: int, iid: int):
-    form = dict(await request.form())
-    with db.tx() as conn:
-        try:
-            check_store.answer(conn, bid, iid, form)
-        except check_store.CheckError as e:
-            return RedirectResponse(f"/checks/{bid}?error={quote_plus(str(e))}", status_code=303)
-    return RedirectResponse(f"/checks/{bid}", status_code=303)
-
-
-@app.post("/checks/start/{kind}")
-def check_start(kind: str):
-    """Start a labels batch: 200 of your messages, or 50 conversations."""
-    makers = {"sentiment": check_store.create_sentiment_batch, "session_labels": check_store.create_session_batch,
-              "short_sessions": check_store.create_short_batch}
-    if kind not in makers:
-        return RedirectResponse("/checks?error=No+such+kind+of+check.", status_code=303)
-    with db.tx() as conn:
-        if kind in check_store.started_label_batches(conn):
-            return RedirectResponse("/checks?error=Those+labels+are+already+started.", status_code=303)
-        try:
-            bid = makers[kind](conn)
-        except check_store.CheckError as e:
-            return RedirectResponse(f"/checks?error={quote_plus(str(e))}", status_code=303)
-    return RedirectResponse(f"/checks/{bid}", status_code=303)
 
 
 STATUS_IMPORTS = 6  # rows of the imports table on Status; the rest are on /imports
@@ -554,12 +520,20 @@ def _today(conn):
     return datetime.now(ZoneInfo(_tz_name(conn))).date()
 
 
+# your answers in the checks you labelled yourself before #39
+OWN_LABELS_SQL = """SELECT count(*) FROM check_items i JOIN check_batches b ON b.id = i.batch_id
+                    WHERE b.labeller = 'you' AND i.answered_at IS NOT NULL"""
+
+
 @app.post("/privacy/own-ratings/delete")
 def own_ratings_delete():
-    """Delete the ratings you gave before #39 took them off the pages: mood check-ins and your closeness and trait
-    ratings of people. Only on your word: they are kept, unshown, until then."""
+    """Delete the ratings and labels you gave before #39 took them off the pages: mood check-ins, your closeness and
+    trait ratings of people, and the checks you labelled yourself. Only on your word: they are kept, unshown, until
+    then."""
     with db.tx() as conn:
-        n = mood.delete_all(conn) + conn.execute("DELETE FROM ratings").rowcount
+        labels = conn.execute(OWN_LABELS_SQL).fetchone()[0]
+        conn.execute("DELETE FROM check_batches WHERE labeller = 'you'")  # their items go with them
+        n = mood.delete_all(conn) + conn.execute("DELETE FROM ratings").rowcount + labels
     return RedirectResponse(f"/privacy?own_deleted={n}#own", status_code=303)
 
 
@@ -1786,9 +1760,9 @@ def privacy(request: Request, text: str = ""):
         kept = conn.execute(
             """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
                ORDER BY forgotten_at DESC NULLS LAST, display_name""").fetchall()
-        own = dict(zip(("mood", "closeness", "traits"), conn.execute(
-            """SELECT (SELECT count(*) FROM mood_entries), (SELECT count(*) FROM ratings WHERE instrument = 'ios'),
-                      (SELECT count(*) FROM ratings WHERE instrument <> 'ios')""").fetchone()))
+        own = dict(zip(("mood", "closeness", "traits", "labels"), conn.execute(
+            f"""SELECT (SELECT count(*) FROM mood_entries), (SELECT count(*) FROM ratings WHERE instrument = 'ios'),
+                       (SELECT count(*) FROM ratings WHERE instrument <> 'ios'), ({OWN_LABELS_SQL})""").fetchone()))
     kept_rows = [{"id": k[0], "name": k[1], "forgotten": k[2].astimezone(tz) if k[2] else None} for k in kept]
     return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
                   sample=sample, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),

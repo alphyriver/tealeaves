@@ -1,7 +1,7 @@
-"""Checks (#50): blind pairs and hand labels on the Checks page. Making batches (shuffled pairs, messages spread
-across languages, conversations of six or more messages), answering (which shown side maps to which version,
-bad answers refused), results (the rule's verdict and its chance line, labels by language, conversation
-averages), the pages, Forget, and the Grafana role's lack of access.
+"""Checks (#50): Claude's blind pairs and labels on the Checks page. Making batches (shuffled pairs, conversations of
+six or more messages), Claude's answers, results (the rule's verdict and its chance line, conversation averages),
+the pages (only Claude's checks, #39: your own labels from before stay unlisted), Forget, and the Grafana role's
+lack of access.
 
 The database tests need DATABASE_URL (see conftest.py) and are skipped without it.
 """
@@ -44,8 +44,8 @@ def test_summary_text_and_unit_words():
         "planned dinner Mood: warm. Topics: food, 3."
     assert checks.summary_text({"summary": "just this"}) == "just this"
     assert checks.summary_text({}) == ""
-    assert checks.unit_words({"done": 3, "total": 1200, "unit": "messages", "kind": "sentiment"}) == \
-        "3 of 1,200 messages labelled"
+    assert checks.unit_words({"done": 3, "total": 1200, "unit": "conversations", "kind": "session_labels"}) == \
+        "3 of 1,200 conversations labelled"
     assert checks.unit_words({"done": 0, "total": 6, "unit": "pairs", "kind": "pairs"}) == "0 of 6 pairs judged"
 
 
@@ -112,6 +112,24 @@ def _archive(conn):
     return {"me": me, "ana": ana, "ben": ben, "chats": (a, b, excluded), "sessions": sessions, "excluded": x}
 
 
+def _first_open(conn, bid):
+    row = conn.execute("SELECT id FROM check_items WHERE batch_id = %s AND answered_at IS NULL ORDER BY position LIMIT 1",
+                       (bid,)).fetchone()
+    return row[0] if row else None
+
+
+def _claude(conn, bid, value, model="claude-test"):
+    """Claude's answer to the next open item of a batch, as check_jobs.submit stores it."""
+    from tealeaves import checks
+    iid = _first_open(conn, bid)
+    checks.record_claude(conn, bid, iid, value, model, "test.v1", None)
+    return iid
+
+
+def _judge(conn, bid, pick):
+    return _claude(conn, bid, {"pick": pick, "orders": [pick, pick] if pick != "same" else ["a", "b"]})
+
+
 def _pairs(n=4):
     return [{"subject": f"conversation {k}", "text_a": f"A{k}", "text_b": f"B{k}", "session_id": None}
             for k in range(n)]
@@ -120,48 +138,39 @@ def _pairs(n=4):
 # ---------------------------------------------------------------- making and answering pairs
 
 @needs_db
-def test_pairs_are_shuffled_and_each_answer_maps_back_to_its_version(conn):
+def test_pairs_are_shuffled_and_judged_by_claude(conn):
     from tealeaves import checks
     bid = checks.create_pairs(conn, "model", "Model comparison: 4 conversations", "Which summary is truer?",
                               {"a": {"label": "model-a"}, "b": {"label": "model-b"}}, _pairs(), seed=3)
+    batch = checks.get_batch(conn, bid)
+    assert batch["claude"] and batch["title"] == "Model comparison: 4 conversations (Claude's labels)"
     rows = conn.execute("SELECT position, subject, a_first FROM check_items WHERE batch_id = %s ORDER BY position",
                         (bid,)).fetchall()
     assert [r[0] for r in rows] == [1, 2, 3, 4]
     assert {r[1] for r in rows} == {f"conversation {k}" for k in range(4)}
     assert [r[1] for r in rows] != [f"conversation {k}" for k in range(4)] or len({r[2] for r in rows}) == 2
-    picks = []
-    for shown in ("first", "second", "same", "first"):
-        item = checks.next_item(conn, bid)
-        a_first = conn.execute("SELECT a_first FROM check_items WHERE id = %s", (item["id"],)).fetchone()[0]
-        k = item["subject"].split()[-1]
-        assert item["shown"] == ([f"A{k}", f"B{k}"] if a_first else [f"B{k}", f"A{k}"])
-        checks.answer(conn, bid, item["id"], {"pick": shown, "note": "  close call  " if shown == "same" else ""})
-        picked = item["shown"][0] if shown == "first" else item["shown"][1]
-        picks.append("same" if shown == "same" else picked[0].lower())
+    for pick in ("a", "b", "same", "a"):
+        _judge(conn, bid, pick)
     stored = [r[0]["pick"] for r in conn.execute(
-        "SELECT answer FROM check_items WHERE batch_id = %s ORDER BY answered_at, id", (bid,)).fetchall()]
-    assert stored == picks
-    assert conn.execute("SELECT note FROM check_items WHERE answer->>'pick' = 'same'").fetchone()[0] == "close call"
+        "SELECT answer FROM check_items WHERE batch_id = %s ORDER BY position", (bid,)).fetchall()]
+    assert stored == ["a", "b", "same", "a"]
+    assert conn.execute("SELECT DISTINCT labelled_by FROM check_items WHERE batch_id = %s", (bid,)).fetchall() == \
+        [("claude",)]
     batch = checks.get_batch(conn, bid)
-    assert batch["finished"] and batch["finished_at"] is not None and checks.next_item(conn, bid) is None
+    assert batch["finished"] and batch["finished_at"] is not None and _first_open(conn, bid) is None
     res = checks.pair_result(conn, batch)
-    assert res["a"] + res["b"] == 3 and res["same"] == 1 and "verdict" not in res  # no rule, no verdict
+    assert res["a"] == 2 and res["b"] == 1 and res["same"] == 1 and "verdict" not in res  # no rule, no verdict
 
 
 @needs_db
-def test_bad_answers_are_refused(conn):
+def test_nothing_to_judge_or_find_is_refused(conn):
     from tealeaves import checks
-    bid = checks.create_pairs(conn, "model", "t", "q", {}, _pairs(1))
-    other = checks.create_pairs(conn, "model", "t", "q", {}, _pairs(1))
-    iid = checks.next_item(conn, bid)["id"]
-    with pytest.raises(checks.CheckError, match="pick Version A"):
-        checks.answer(conn, bid, iid, {"pick": "both"})
-    with pytest.raises(checks.CheckError, match="no such item"):
-        checks.answer(conn, other, iid, {"pick": "first"})
     with pytest.raises(checks.CheckError, match="no pairs"):
         checks.create_pairs(conn, "model", "t", "q", {}, [])
     assert checks.get_batch(conn, 999) is None
-    assert checks.get_batch(conn, bid)["finished_at"] is None
+    with pytest.raises(checks.CheckError, match="six messages or more"):
+        checks.create_session_batch(conn)
+    assert not hasattr(checks, "answer") and not hasattr(checks, "create_sentiment_batch")  # gone with #39
 
 
 @needs_db
@@ -170,13 +179,13 @@ def test_pair_result_follows_the_rule(conn):
     rule = {"side": "a", "share": 0.74, "min_decided": 15, "max_ties": 8}
     bid = checks.create_pairs(conn, "events", "Life events", "q", {}, _pairs(23), rule=rule, seed=1)
 
-    def answer_with(picks):
-        conn.execute("UPDATE check_items SET answer = NULL, answered_at = NULL WHERE batch_id = %s", (bid,))
-        ids = [r[0] for r in conn.execute("SELECT id FROM check_items WHERE batch_id = %s ORDER BY id", (bid,))]
+    def answer_with(picks, batch=bid):
+        conn.execute("UPDATE check_items SET answer = NULL, answered_at = NULL WHERE batch_id = %s", (batch,))
+        ids = [r[0] for r in conn.execute("SELECT id FROM check_items WHERE batch_id = %s ORDER BY id", (batch,))]
         for iid, pick in zip(ids, picks):
             conn.execute("UPDATE check_items SET answer = jsonb_build_object('pick', %s::text), answered_at = now() "
                          "WHERE id = %s", (pick, iid))
-        return checks.pair_result(conn, checks.get_batch(conn, bid))
+        return checks.pair_result(conn, checks.get_batch(conn, batch))
 
     met = answer_with(["a"] * 17 + ["b"] * 6)
     assert (met["wins"], met["needed"], met["passed"], met["verdict"]) == (17, 17, True, "the rule is met")
@@ -190,93 +199,30 @@ def test_pair_result_follows_the_rule(conn):
     nothing = answer_with([])
     assert nothing["share"] is None and nothing["decided"] == 0
     b_side = checks.create_pairs(conn, "events", "t", "q", {}, _pairs(2), rule={"side": "b"})
-    for item_id in [r[0] for r in conn.execute("SELECT id FROM check_items WHERE batch_id = %s", (b_side,))]:
-        checks.answer(conn, b_side, item_id, {"pick": "same"})
-    res = checks.pair_result(conn, checks.get_batch(conn, b_side))
+    res = answer_with(["same", "same"], b_side)
     assert res["wins"] == 0 and res["passed"] is False and res["needed"] == 1
 
 
 # ---------------------------------------------------------------- labels
 
 @needs_db
-def test_sentiment_batch_samples_my_messages_across_languages(conn):
-    from tealeaves import checks
-    arch = _archive(conn)
-    bid = checks.create_sentiment_batch(conn, n=6, seed=2)
-    rows = conn.execute(
-        """SELECT i.language, i.subject, i.person_ids, m.body, m.is_me, m.chat_id FROM check_items i
-           JOIN messages m ON m.id = i.message_id WHERE i.batch_id = %s ORDER BY i.position""", (bid,)).fetchall()
-    assert len(rows) == 6 and all(r[4] for r in rows)
-    assert {r[0] for r in rows} == {"english", "singlish", "chinese"}
-    assert all(r[3] and r[3] != "ok" for r in rows)
-    assert arch["chats"][2] not in {r[5] for r in rows}  # the excluded chat
-    assert {r[1] for r in rows} <= {"to Ana Example", "to Ben Sample"}
-    assert all(len(r[2]) == 1 for r in rows)
-    assert checks.get_batch(conn, bid)["title"] == "Your labels: 6 messages"
-    item = checks.next_item(conn, bid)
-    assert item["message"]["text"] and "shown" not in item and "lines" not in item
-    assert len(item["context"]) <= checks.CONTEXT_MESSAGES
-    # earliest first, and media shown as a placeholder
-    if len(item["context"]) > 1:
-        assert all(c["text"] for c in item["context"])
-    with pytest.raises(checks.CheckError, match="pick one of the labels"):
-        checks.answer(conn, bid, item["id"], {"label": "angry"})
-    checks.answer(conn, bid, item["id"], {"label": "positive"})
-    res = checks.label_result(conn, checks.get_batch(conn, bid))
-    assert sum(sum(v.values()) for v in res["by_language"].values()) == 1
-    assert res["by_language"][item["language"]] == {"positive": 1}
-    assert checks.started_label_batches(conn) == {"sentiment"}
-
-
-@needs_db
-def test_message_context_shows_media_and_skips_service_lines(conn):
-    from tealeaves import checks
-    me, ana, _ben = _people(conn)
-    chat = _chat(conn, ana, "c")
-    _msg(conn, chat, me, ana, 1, None, is_me=False, media="photo")
-    _msg(conn, chat, me, ana, 2, "joined", media="service")
-    _msg(conn, chat, me, ana, 3, "that looks lovely, where was it")
-    conn.commit()
-    bid = checks.create_sentiment_batch(conn, n=5)
-    item = checks.next_item(conn, bid)
-    assert item["message"]["text"] == "that looks lovely, where was it"
-    assert item["context"] == [{"me": False, "who": "Ana Example", "text": "<photo>"}]
-
-
-@needs_db
-def test_nothing_to_label_says_so(conn):
-    from tealeaves import checks
-    with pytest.raises(checks.CheckError, match="import a one-to-one chat first"):
-        checks.create_sentiment_batch(conn)
-    with pytest.raises(checks.CheckError, match="six messages or more"):
-        checks.create_session_batch(conn)
-
-
-@needs_db
-def test_session_batch_picks_long_conversations_and_records_counts(conn):
+def test_session_batch_picks_long_conversations_and_averages_claudes_counts(conn):
     from tealeaves import checks
     arch = _archive(conn)
     bid = checks.create_session_batch(conn, n=3, seed=5)
+    batch = checks.get_batch(conn, bid)
+    assert batch["claude"] and batch["title"] == "Claude's labels: 3 conversations"
     rows = conn.execute("SELECT session_id, subject, person_ids FROM check_items WHERE batch_id = %s",
                         (bid,)).fetchall()
     assert len(rows) == 3 and {r[0] for r in rows} <= set(arch["sessions"])
+    assert arch["excluded"] and not ({r[0] for r in rows} - set(arch["sessions"]))  # never the excluded chat
     # Ana is tracked, so both her conversations come first
     assert sum(1 for r in rows if r[2] == [arch["ana"]]) == 2
     assert all(r[1].startswith("a conversation with ") and "Nov 2026" in r[1] for r in rows)
-    item = checks.next_item(conn, bid)
-    assert len(item["lines"]) == 7 and "shown" not in item and "message" not in item
-    assert item["lines"][0]["text"] and isinstance(item["lines"][0]["me"], bool)
-    assert any(line["text"] == "<media>" for line in item["lines"])
-    for bad in ({"follow_up_questions_me": "x"}, {"self_disclosure_them": "100"}, {"self_disclosure_me": "-1"}):
-        with pytest.raises(checks.CheckError, match="whole number from 0 to 99"):
-            checks.answer(conn, bid, item["id"], bad)
-    checks.answer(conn, bid, item["id"], {"follow_up_questions_me": "2", "follow_up_questions_them": " 1 ",
-                                          "self_disclosure_me": "", "disagreement": "yes"})
-    second = checks.next_item(conn, bid)
-    checks.answer(conn, bid, second["id"], {"follow_up_questions_me": "0"})
-    stored = conn.execute("SELECT answer FROM check_items WHERE id = %s", (item["id"],)).fetchone()[0]
-    assert stored == {"follow_up_questions_me": 2, "follow_up_questions_them": 1, "self_disclosure_me": 0,
-                      "self_disclosure_them": 0, "disagreement": True}
+    zero = {"follow_up_questions_me": 0, "follow_up_questions_them": 0, "self_disclosure_me": 0,
+            "self_disclosure_them": 0, "disagreement": False}
+    _claude(conn, bid, {**zero, "follow_up_questions_me": 2, "follow_up_questions_them": 1, "disagreement": True})
+    _claude(conn, bid, zero)
     res = checks.label_result(conn, checks.get_batch(conn, bid))
     assert res["means"]["follow_up_questions_me"] == 1 and res["disagreements"] == 1
     empty = checks.create_pairs(conn, "x", "t", "q", {}, _pairs(1))
@@ -291,12 +237,12 @@ def test_forget_removes_every_item_showing_the_person_and_grafana_cannot_read_ch
     from tealeaves import checks
     from tealeaves.privacy import forget
     arch = _archive(conn)
-    checks.create_sentiment_batch(conn, n=6, seed=1)
+    checks.create_session_batch(conn, n=4, seed=1, labeller="you")  # your own labels from before #39 go too
     checks.create_session_batch(conn, n=4, seed=1)
     checks.create_pairs(conn, "model", "t", "q", {}, [{"subject": "s", "text_a": "a", "text_b": "b",
                                                       "person_ids": [arch["ben"]]}])
     before = conn.execute("SELECT count(*) FROM check_items WHERE %s = ANY(person_ids)", (arch["ben"],)).fetchone()[0]
-    assert before >= 2
+    assert before >= 3
     forget.forget(conn, arch["ben"])
     assert conn.execute("SELECT count(*) FROM check_items WHERE %s = ANY(person_ids)",
                         (arch["ben"],)).fetchone()[0] == 0
@@ -319,45 +265,43 @@ def client(conn, tmp_path, monkeypatch):
 
 
 @needs_db
-def test_empty_checks_page_offers_to_start_labels(client):
+def test_empty_checks_page_says_what_claude_hasnt_started(client):
     page = client.get("/checks").text
-    assert "<h1>Checks</h1>" in page and "Start" in page
-    assert 'action="/checks/start/sentiment"' in page and 'action="/checks/start/session_labels"' in page
+    assert "<h1>Checks</h1>" in page and "Claude checks the local model" in page
+    for what in ("Claude's labels: 50 conversations", "Claude's labels: 100 short conversations",
+                 "Claude's labels: traits of the people described"):
+        assert what in page
+    assert page.count("It starts once Claude's labelling is switched on.") == 3
+    assert 'href="/settings/privacy#work">Switch it on in Settings</a>' in page
     assert "tealeaves model-bakeoff" in page
-    r = client.post("/checks/start/sentiment", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/checks?error=")
-    assert "import a one-to-one chat first" in client.get(r.headers["location"]).text
-    r = client.post("/checks/start/nonsense", follow_redirects=False)
-    assert r.headers["location"] == "/checks?error=No+such+kind+of+check."
+    assert "/checks/start" not in page and "<form" not in page.split("<main", 1)[-1].split("</main>")[0]
+    assert "label your own" not in page.lower() and "your label is used" not in page
+    assert client.post("/checks/start/sentiment", follow_redirects=False).status_code in (404, 405)
     r = client.get("/checks/999", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/checks?error=No+such+check."
 
 
 @needs_db
-def test_labelling_on_the_page_keeps_its_place(conn, client):
-    from tealeaves import db
+def test_your_own_labels_from_before_are_kept_but_not_listed_or_answerable(conn, client):
+    from tealeaves import checks
     _archive(conn)
-    r = client.post("/checks/start/session_labels", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/checks/")
-    bid = int(r.headers["location"].rsplit("/", 1)[1])
-    again = client.post("/checks/start/session_labels", follow_redirects=False)
-    assert again.headers["location"] == "/checks?error=Those+labels+are+already+started."
-    page = client.get("/checks").text  # the unfinished batch opens where it stopped
-    assert "0 of 4 conversations labelled" in page and "Follow-up questions you asked" in page
-    assert '<span>Checks</span><span class="count">4 to do</span>' in client.get("/").text
-    with db.tx() as c2:
-        from tealeaves import checks
-        iid = checks.next_item(c2, bid)["id"]
-    bad = client.post(f"/checks/{bid}/items/{iid}", data={"follow_up_questions_me": "lots"}, follow_redirects=False)
-    assert bad.headers["location"].startswith(f"/checks/{bid}?error=each+count")
-    assert "each count is a whole number" in client.get(bad.headers["location"]).text
-    ok = client.post(f"/checks/{bid}/items/{iid}", data={"follow_up_questions_me": "1"}, follow_redirects=False)
-    assert ok.headers["location"] == f"/checks/{bid}"
-    page = client.get(f"/checks/{bid}").text
-    assert "1 of 4 conversations labelled" in page
-    client.post("/checks/start/sentiment")
-    listing = client.get(f"/checks/{bid}").text
-    assert "Your labels: 4 conversations" in listing and "messages" in listing
+    yours = checks.create_session_batch(conn, n=2, seed=1, labeller="you")
+    iid = _first_open(conn, yours)
+    conn.execute("UPDATE check_items SET answer = '{}', answered_at = now(), labelled_by = 'you' WHERE id = %s", (iid,))
+    claude = checks.create_session_batch(conn, n=2, seed=2)
+    conn.commit()
+    assert [b["id"] for b in checks.batches(conn)] == [claude]
+    page = client.get("/checks").text
+    assert "Claude&#39;s labels: 2 conversations" in page and "Your labels" not in page
+    assert "Claude's labels: 50 conversations" not in page  # Claude has a batch of that kind
+    assert '<span class="count">' not in client.get("/").text.split("/checks", 1)[1].split("</li>", 1)[0]
+    r = client.get(f"/checks/{yours}", follow_redirects=False)
+    assert r.status_code == 303 and r.headers["location"].startswith("/checks?error=")
+    assert "which tealeaves no longer uses" in client.get(r.headers["location"]).text
+    assert client.post(f"/checks/{yours}/items/{_first_open(conn, yours)}", data={},
+                       follow_redirects=False).status_code in (404, 405)
+    assert conn.execute("SELECT count(*) FROM check_items WHERE batch_id = %s AND answered_at IS NOT NULL",
+                        (yours,)).fetchone()[0] == 1  # kept, until you delete it on the Privacy page
 
 
 @needs_db
@@ -368,14 +312,13 @@ def test_finished_pairs_show_which_side_was_which(conn, client):
                               rule={"note": "Model B is the candidate."}, seed=4)
     conn.commit()
     page = client.get(f"/checks/{bid}").text
-    assert "Which summary is truer?" in page and "model-a" not in page and "model-b" not in page
+    assert "0 of 2 pairs judged" in page and "model-a" not in page and "model-b" not in page
     for _ in range(2):
-        item = checks.next_item(conn, bid)
-        client.post(f"/checks/{bid}/items/{item['id']}", data={"pick": "first"})
-        conn.rollback()
+        _judge(conn, bid, "a")
+    conn.commit()
     page = client.get(f"/checks/{bid}").text
     assert "model-a" in page and "model-b" in page and "2 of 2 pairs judged" in page
-    assert "Model B is the candidate." in page
+    assert "Model B is the candidate." in page and "claude-test" in page
 
 
 @needs_db
@@ -384,22 +327,18 @@ def test_finished_pairs_list_every_pair_with_each_version_named(conn, client):
     bid = checks.create_pairs(conn, "model", "Model comparison: 3 conversations", "Which summary is truer?",
                               {"a": {"label": "model-a"}, "b": {"label": "model-b"}}, _pairs(3), seed=7)
     conn.commit()
-    picks = ["first", "second", "same"]
-    for k, shown in enumerate(picks):
-        page = client.get(f"/checks/{bid}").text
-        assert "Show every pair" not in page  # nothing is named while pairs are still to judge
-        item = checks.next_item(conn, bid)
-        client.post(f"/checks/{bid}/items/{item['id']}", data={"pick": shown, "note": "close call" if k == 2 else ""})
-        conn.rollback()
+    for pick in ("a", "b", "same"):
+        conn.commit()
+        assert "Show every pair" not in client.get(f"/checks/{bid}").text  # nothing named while pairs are left
+        _judge(conn, bid, pick)
+    conn.commit()
     pairs = checks.judged_pairs(conn, bid)
     assert [p["position"] for p in pairs] == [1, 2, 3]
     assert sorted(p["a"] for p in pairs) == ["A0", "A1", "A2"] and sorted(p["b"] for p in pairs) == ["B0", "B1", "B2"]
-    assert pairs[2]["pick"] == "same" and pairs[2]["note"] == "close call"
-    assert {p["pick"] for p in pairs[:2]} <= {"a", "b"}
+    assert [p["pick"] for p in pairs] == ["a", "b", "same"]
     page = client.get(f"/checks/{bid}").text
     assert "Show every pair, with each version named (3)" in page
     for p in pairs:
         assert f"Pair {p['position']}: {p['subject']}" in page and p["a"] in page and p["b"] in page
-    assert page.count("(picked)") == 2 and "About the same. Note: close call" in page
-    picked = [p for p in pairs if p["pick"] in ("a", "b")]
-    assert all(f"Picked: model-{p['pick']}" in page for p in picked)
+    assert page.count("(picked)") == 2 and "About the same" in page
+    assert "Picked: model-a" in page and "Picked: model-b" in page

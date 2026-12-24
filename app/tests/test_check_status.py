@@ -89,19 +89,16 @@ def test_claudes_conversation_labels_check_the_counts_in_the_summaries(seeded): 
     with db.connect() as conn:
         bid = checks.create_session_batch(conn, n=6, seed=5, labeller="claude")
         for n in range(6):
-            item = checks.next_item(conn, bid) or conn.execute(
+            iid = conn.execute(
                 "SELECT id FROM check_items WHERE batch_id = %s AND answered_at IS NULL ORDER BY position LIMIT 1",
-                (bid,)).fetchone()
-            iid = item["id"] if isinstance(item, dict) else item[0]
+                (bid,)).fetchone()[0]
             checks.record_claude(conn, bid, iid, {
                 "follow_up_questions_me": n, "follow_up_questions_them": 5 - n, "self_disclosure_me": n % 3,
                 "self_disclosure_them": (n + 1) % 3, "disagreement": n % 2 == 0}, "claude-opus-5-5", "check_labels.v2",
                 None)
         assert checks.get_batch(conn, bid)["finished"]
         # the local model's summaries count the same as Claude did, conversation by conversation
-        for sid, answer, by, _model in conn.execute(agreement.LABELS_SQL).fetchall():
-            if by != "claude":
-                continue
+        for sid, answer in agreement.session_labels(conn).items():
             payload = json.dumps({"counts": {k: answer.get(k, 0) for k, _ in checks.SESSION_FIELDS},
                                   "disagreement": bool(answer.get("disagreement"))})
             if not conn.execute("""UPDATE findings SET payload = payload || %s WHERE kind = 'summary'
@@ -115,12 +112,11 @@ def test_claudes_conversation_labels_check_the_counts_in_the_summaries(seeded): 
         assert [s[k]["status"] for k in ("follow_up_questions", "sharing_counts", "disagreement")] == ["agree"] * 3
         assert {c["unit"] for c in s["follow_up_questions"]["figure"]["checks"]} == {"conversations"}
         # then the summaries count the follow-up questions you asked the other way round
-        for sid, answer, by, _model in conn.execute(agreement.LABELS_SQL).fetchall():
-            if by == "claude":
-                conn.execute("""UPDATE findings SET payload = jsonb_set(payload, '{counts,follow_up_questions_me}',
-                                                                        to_jsonb(10 - %s::int))
-                                WHERE kind = 'summary' AND superseded_by IS NULL AND session_id = %s""",
-                             (int(answer.get("follow_up_questions_me", 0)), sid))
+        for sid, answer in agreement.session_labels(conn).items():
+            conn.execute("""UPDATE findings SET payload = jsonb_set(payload, '{counts,follow_up_questions_me}',
+                                                                    to_jsonb(10 - %s::int))
+                            WHERE kind = 'summary' AND superseded_by IS NULL AND session_id = %s""",
+                         (int(answer.get("follow_up_questions_me", 0)), sid))
         assert cs.refresh(conn) == 1
         assert cs.latest(conn)["follow_up_questions"]["status"] == "disagree"
 

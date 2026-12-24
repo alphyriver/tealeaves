@@ -143,11 +143,10 @@ def _trait_results(conn) -> dict[str, dict]:
 
 def _session_results(conn) -> dict[str, dict]:
     """{field: figure} from Claude's conversation labels against the current summaries of those conversations."""
-    rows = conn.execute(agreement.LABELS_SQL).fetchall()
-    labels = {sid: answer for sid, answer, by, _model in rows if by == "claude"}
+    labels = agreement.session_labels(conn)
     if not labels:
         return {}
-    models = sorted({model for _sid, _a, by, model in rows if by == "claude" and model})
+    models = agreement.label_sources(conn)["models"]
     outputs = {sid: payload for sid, payload in conn.execute(
         """SELECT session_id, payload FROM findings WHERE kind = 'summary' AND superseded_by IS NULL
              AND session_id = ANY(%s)""", (list(labels),)).fetchall()}
