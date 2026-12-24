@@ -76,6 +76,8 @@
 | run-checked | `/runs/2` | phone | run-checked-phone.png |  |
 | regression | `/regression/1` | desktop | regression-desktop.png |  |
 | regression | `/regression/1` | phone | regression-phone.png |  |
+| log | `/log` | desktop | log-desktop.png |  |
+| log | `/log` | phone | log-phone.png |  |
 | checks | `/checks` | desktop | checks-desktop.png |  |
 | checks | `/checks` | phone | checks-phone.png |  |
 | checks-result | `/checks/2` | desktop | checks-result-desktop.png |  |
