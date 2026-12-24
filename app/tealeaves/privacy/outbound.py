@@ -41,6 +41,7 @@ PURPOSES = {
     "check_labels": "Claude's labels for a conversation", "check_short": "Claude's labels for a short conversation",
     "check_pairs": "Claude's pick between two summaries",
     "check_traits": "Claude's trait ratings for a person, from summaries",
+    "check_politeness": "Claude's politeness ratings for a conversation",
 }
 
 

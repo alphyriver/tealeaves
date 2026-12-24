@@ -128,6 +128,7 @@ UI_KEYS = {
     "analysis.routes.check_short",
     "analysis.routes.check_pairs",
     "analysis.routes.check_traits",
+    "analysis.routes.check_politeness",
     "me.names",
     "me.telegram_user_id",
     "import.platforms.telegram.api_pull",
@@ -176,7 +177,7 @@ def claude_enabled(c: "Config") -> bool:
 # so there is no local choice), switched on the Settings page and off until you switch it on. There is no Anthropic
 # API key: the Claude API route stays off.
 CHECK_JOB_TYPES = {"check_labels": "session_labels", "check_short": "short_sessions", "check_pairs": "pairs",
-                   "check_traits": "traits"}
+                   "check_traits": "traits", "check_politeness": "politeness"}
 
 
 def check_route(c: "Config", job_type: str) -> str:

@@ -2,7 +2,8 @@
 
 A batch is one check: pairs (two versions of the same thing, judged without knowing which is which: the model
 comparison, #45's life events), labels for 50 conversations (follow-up questions, self-disclosure, disagreement),
-short conversations (#89) or the traits of the people the local model described (#37). Each item is one pair or one
+short conversations (#89), the traits of the people the local model described (#37) or the politeness of each
+side of English conversations (#38). Each item is one pair or one
 thing to label.
 
 Pairs are served in a shuffled order, and each pair's sides in a random order, because judges favour the first option
@@ -40,7 +41,12 @@ LANGUAGES = ("english", "singlish", "chinese")  # what model-bakeoff samples acr
 SESSION_COUNT, SHORT_COUNT = 50, 100
 LABELLERS = ("you", "claude")  # 'you': your own labels from before #39, kept but not shown or used
 KIND_NAMES = {"pairs": "pairs", "sentiment": "messages", "session_labels": "conversations",
-              "short_sessions": "short conversations", "traits": "people"}
+              "short_sessions": "short conversations", "traits": "people", "politeness": "conversations"}
+# What Claude rates in a politeness batch (#38): each side of an English conversation, 1 (rude or curt) to 5 (very
+# polite), set against the word-list score of the same side's English messages there.
+POLITENESS_FIELDS = [("politeness_me", "Your messages"), ("politeness_them", "Their messages")]
+POLITENESS_COUNT = 40
+POLITENESS_MIN = 2  # English messages with text each side needs in a conversation for it to be rated
 OWN_LABELS_GONE = ("That check holds your own labels, which tealeaves no longer uses. They stay on this server "
                    "until you delete them on the Privacy page.")
 # What Claude rates for each person (#37): (key, name, top of the scale), and where the local model's label finding
@@ -203,6 +209,71 @@ def trait_agreement(conn, bid: int) -> dict:
     return {"traits": out, "people": len(rows)}
 
 
+def politeness_scores(conn, sid: int) -> dict[str, dict]:
+    """The word-list politeness of each side of one conversation (#38): the mean score of that side's English
+    messages (wording.politeness, from Danescu-Niculescu-Mizil et al. 2013), over the messages Claude is served, and
+    how many there were. {field: {"score": mean or None, "messages": n}}."""
+    from .analysis import wording
+    from .analysis.sessions import session_messages
+    from .analysis.text import language
+    from .check_jobs import TRANSCRIPT_MESSAGES
+
+    got: dict[str, list[float]] = {"politeness_me": [], "politeness_them": []}
+    for row in session_messages(conn, sid, TRANSCRIPT_MESSAGES):
+        body = row[4]
+        if body and language(body) == "english":
+            got["politeness_me" if row[3] else "politeness_them"].append(wording.politeness(wording.strategies(body)))
+    return {k: {"score": sum(v) / len(v) if v else None, "messages": len(v)} for k, v in got.items()}
+
+
+def create_politeness_batch(conn, n: int = POLITENESS_COUNT, seed: int | None = None,
+                            labeller: str = "claude") -> int:
+    """English conversations for Claude to rate for politeness (#38): six messages or more, from one-to-one chats
+    with people you analyse, where each side wrote at least POLITENESS_MIN English messages with text. Tracked
+    people first. The subject line names the person for the page only: Claude's job never reads it."""
+    candidates = conn.execute(
+        f"""SELECT s.id, s.started_at, ch.counterpart_person_id, p.display_name FROM sessions s
+            JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
+            WHERE s.message_count >= 6 AND {_analysed_direct_chats()}
+            ORDER BY p.tracked DESC, md5(s.id::text || %s) LIMIT %s""", (str(seed), n * 10)).fetchall()
+    rows = []
+    for row in candidates:
+        if len(rows) >= n:
+            break
+        if all(v["messages"] >= POLITENESS_MIN for v in politeness_scores(conn, row[0]).values()):
+            rows.append(row)
+    if not rows:
+        raise CheckError(f"no conversation where each side wrote {POLITENESS_MIN} English messages or more yet")
+    random.Random(seed).shuffle(rows)
+    bid = conn.execute(
+        """INSERT INTO check_batches (kind, purpose, title, labeller) VALUES ('politeness', 'labels', %s, %s)
+           RETURNING id""", (_labels_title(labeller, f"politeness in {len(rows)} conversations"), labeller)).fetchone()[0]
+    for pos, (sid, started, pid, name) in enumerate(rows, 1):
+        conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, session_id, subject)
+                        VALUES (%s, %s, %s, %s, %s)""",
+                     (bid, pos, [pid], sid, f"a conversation with {name}, {started:%-d %b %Y}"))
+    return bid
+
+
+def politeness_agreement(conn, bid: int) -> dict:
+    """Claude's politeness ratings in a batch against the word-list score of the same side of each conversation:
+    per side, the rank agreement (Spearman) across conversations, how many, and whether the two agree (AGREE_AT);
+    no figure from fewer than AGREE_FROM conversations. A side with no English message left is skipped."""
+    from .agreement import spearman
+
+    rows = conn.execute("""SELECT session_id, answer FROM check_items WHERE batch_id = %s AND answered_at IS NOT NULL
+                             AND session_id IS NOT NULL ORDER BY position""", (bid,)).fetchall()
+    scores = {sid: politeness_scores(conn, sid) for sid, _a in rows}
+    out = []
+    for key, name in POLITENESS_FIELDS:
+        pairs = [(scores[sid][key]["score"], float(answer[key])) for sid, answer in rows
+                 if isinstance((answer or {}).get(key), (int, float)) and scores[sid][key]["score"] is not None]
+        rho = spearman([a for a, _ in pairs], [b for _, b in pairs]) if len(pairs) >= AGREE_FROM else None
+        out.append({"key": key, "name": name, "conversations": len(pairs), "rho": rho,
+                    "agree": None if rho is None else rho >= AGREE_AT})
+    return {"sides": out, "conversations": len(rows)}
+
+
 # ---------------------------------------------------------------- reading batches
 
 BATCH_COLUMNS = """b.id, b.kind, b.purpose, b.title, b.question, b.rule, b.sides, b.created_at, b.finished_at,
@@ -331,6 +402,8 @@ def label_result(conn, batch: dict) -> dict:
     models is worked out where it's used (#82, #86)."""
     if batch["kind"] == "traits":
         return trait_agreement(conn, batch["id"])
+    if batch["kind"] == "politeness":
+        return politeness_agreement(conn, batch["id"])
     rows = conn.execute("SELECT answer FROM check_items WHERE batch_id = %s AND answered_at IS NOT NULL",
                         (batch["id"],)).fetchall()
     answers = [r[0] for r in rows]
@@ -344,7 +417,7 @@ def label_result(conn, batch: dict) -> dict:
 
 def unit_words(batch: dict) -> str:
     return f"{batch['done']:,} of {batch['total']:,} {batch['unit']} " + \
-        ("judged" if batch["kind"] == "pairs" else "rated" if batch["kind"] == "traits" else "labelled")
+        ("judged" if batch["kind"] == "pairs" else "rated" if batch["kind"] in ("traits", "politeness") else "labelled")
 
 
 NOT_STARTED = [  # (kind, what the batch holds, what it checks), for the kinds of labels Claude has no batch of yet
@@ -354,6 +427,8 @@ NOT_STARTED = [  # (kind, what the batch holds, what it checks), for the kinds o
      "Before conversations of a few messages go without a summary, Claude checks they hold nothing a summary "
      "should keep."),
     ("traits", "traits of the people described", "Claude rates each person again from the same summaries."),
+    ("politeness", f"politeness in {POLITENESS_COUNT} conversations",
+     "Claude rates how polite each side of an English conversation is, against the politeness word list."),
 ]
 
 

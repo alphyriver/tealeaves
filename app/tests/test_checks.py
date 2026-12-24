@@ -269,9 +269,9 @@ def test_empty_checks_page_says_what_claude_hasnt_started(client):
     page = client.get("/checks").text
     assert "<h1>Checks</h1>" in page and "Claude checks the local model" in page
     for what in ("Claude's labels: 50 conversations", "Claude's labels: 100 short conversations",
-                 "Claude's labels: traits of the people described"):
+                 "Claude's labels: traits of the people described", "Claude's labels: politeness in 40 conversations"):
         assert what in page
-    assert page.count("It starts once Claude's labelling is switched on.") == 3
+    assert page.count("It starts once Claude's labelling is switched on.") == 4
     assert 'href="/settings/privacy#work">Switch it on in Settings</a>' in page
     assert "tealeaves model-bakeoff" in page
     assert "/checks/start" not in page and "<form" not in page.split("<main", 1)[-1].split("</main>")[0]

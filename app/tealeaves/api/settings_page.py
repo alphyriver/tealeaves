@@ -51,7 +51,8 @@ ROUTE_ROWS = [("session_summary", "Summaries"), ("person_labels", "How someone c
               ("ask", "Questions you ask")]
 
 WORK_ROWS = [("check_labels", "Conversation labels"), ("check_short", "Short conversations"),
-             ("check_pairs", "Model comparison pairs"), ("check_traits", "Trait ratings")]
+             ("check_pairs", "Model comparison pairs"), ("check_traits", "Trait ratings"),
+             ("check_politeness", "Politeness ratings")]
 WORK_CHOICES = (("none", "Off"), ("mcp", "On"))
 
 SECTIONS = [
