@@ -11,7 +11,7 @@
 | people | `/people` | desktop | people-desktop.png |  |
 | people | `/people` | phone | people-phone.png |  |
 | person | `/people/2` | desktop | person-desktop.png |  |
-| person | `/people/2` | phone | person-phone.png |  |
+| person | `/people/2` | phone | person-phone.png | yes |
 | you | `/you` | desktop | you-desktop.png |  |
 | you | `/you` | phone | you-phone.png |  |
 | you-style | `/you/style` | desktop | you-style-desktop.png |  |
