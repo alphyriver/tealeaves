@@ -23,7 +23,12 @@ CHUNK = 1 << 20
 
 
 class ExportArchiveError(ValueError):
-    """The zip is not a Telegram Desktop export this app can read, or it is unsafe to extract."""
+    """The zip is not a Telegram Desktop export this app can read, or it is unsafe to extract. reason says which, for
+    the Import page: not_export, locked, damaged, too_big or other (#240)."""
+
+    def __init__(self, message: str, reason: str = "other"):
+        super().__init__(message)
+        self.reason = reason
 
 
 def _safe_parts(name: str) -> tuple[str, ...] | None:
@@ -43,7 +48,7 @@ def _choose(members: list[zipfile.ZipInfo]) -> tuple[str, list[tuple[zipfile.Zip
     if pages:
         return "html", pages
     raise ExportArchiveError(
-        "no result.json or messages.html in this zip: is it a Telegram Desktop export?")
+        "no result.json or messages.html in this zip: is it a Telegram Desktop export?", "not_export")
 
 
 def _strip_root(chosen: list[tuple[zipfile.ZipInfo, tuple[str, ...]]]) -> list[tuple[zipfile.ZipInfo, tuple[str, ...]]]:
@@ -71,16 +76,16 @@ def extract_export(zip_path: Path, dest: Path, max_bytes: int) -> tuple[str, Pat
     try:
         zf = zipfile.ZipFile(zip_path)
     except zipfile.BadZipFile as e:
-        raise ExportArchiveError(f"not a readable zip file: {e}") from e
+        raise ExportArchiveError(f"not a readable zip file: {e}", "damaged") from e
     with zf:
         kind, chosen = _choose(zf.infolist())
         if any(m.flag_bits & 0x1 for m, _ in chosen):
-            raise ExportArchiveError("the zip is password-protected")
+            raise ExportArchiveError("the zip is password-protected", "locked")
         declared = sum(m.file_size for m, _ in chosen)
         if declared > max_bytes:
             raise ExportArchiveError(
                 f"the chat files in this zip come to {declared} bytes, over the limit of {max_bytes} "
-                "(import.max_extract_bytes)")
+                "(import.max_extract_bytes)", "too_big")
         written = 0
         try:
             for m, rel in _strip_root(chosen):
@@ -92,11 +97,11 @@ def extract_export(zip_path: Path, dest: Path, max_bytes: int) -> tuple[str, Pat
                         if written > max_bytes:
                             raise ExportArchiveError(
                                 f"the chat files in this zip expand past the limit of {max_bytes} bytes "
-                                "(import.max_extract_bytes)")
+                                "(import.max_extract_bytes)", "too_big")
                         dst.write(chunk)
         except (zipfile.BadZipFile, zlib.error, EOFError) as e:  # a chat file inside is damaged
             shutil.rmtree(part, ignore_errors=True)
-            raise ExportArchiveError(f"a chat file in this zip is damaged: {e}") from e
+            raise ExportArchiveError(f"a chat file in this zip is damaged: {e}", "damaged") from e
         except BaseException:
             shutil.rmtree(part, ignore_errors=True)
             raise

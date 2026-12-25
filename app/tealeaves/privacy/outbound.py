@@ -108,10 +108,12 @@ def revoke_type(conn, job_type: str) -> None:
 
 
 def month_tokens(conn) -> int:
+    """Outside model tokens used this month, the month as it runs where you are (#240)."""
+    tz = cfg.tz_name(cfg.Config.load(conn))
     return conn.execute(
         """SELECT coalesce(sum(coalesce(prompt_tokens,0) + coalesce(completion_tokens,0)), 0) FROM llm_usage
-           WHERE route = 'outside' AND at >= date_trunc('month', now())"""
-    ).fetchone()[0]
+           WHERE route = 'outside' AND at >= date_trunc('month', now() AT TIME ZONE %s) AT TIME ZONE %s""",
+        (tz, tz)).fetchone()[0]
 
 
 def release_budget_waits(conn, c: cfg.Config) -> int:

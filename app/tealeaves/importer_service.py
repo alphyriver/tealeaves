@@ -54,14 +54,14 @@ def import_path(path: Path, c: cfg.Config, work: Path) -> dict:
             _kind, root = export_archive.extract_export(path, dest, int(c.get("import.max_extract_bytes") or 2 * 1024 ** 3))
             found = _find_export(root)
             if found is None:  # extract_export only returns folders that hold an export
-                raise export_archive.ExportArchiveError("nothing to import after extracting the zip")
+                raise export_archive.ExportArchiveError("nothing to import after extracting the zip", "not_export")
             return _import_found(found, c)
         finally:
             shutil.rmtree(dest, ignore_errors=True)
     if path.is_dir():
         found = _find_export(path)
         if found is None:
-            raise export_archive.ExportArchiveError(f"{path.name} holds no result.json or messages.html")
+            raise export_archive.ExportArchiveError(f"{path.name} holds no result.json or messages.html", "not_export")
         return _import_found(found, c)
     return _import_found(("json", path), c)
 
@@ -86,12 +86,10 @@ def _candidates(inbox: Path) -> list[Path]:
     return out
 
 
-REFUSED = {"no result.json or messages.html": "not a Telegram export: no result.json or messages.html in it",
-           "password-protected": "the zip is password-protected: make it again without a password",
-           "not a readable zip": "the zip can't be opened: it may be cut short or damaged",
-           "is damaged": "the zip can't be opened: it may be cut short or damaged",
-           "over the limit": "too big to unpack here (import.max_extract_bytes); copy the export folder into the inbox",
-           "expand past the limit": "too big to unpack here (import.max_extract_bytes); copy the export folder into the inbox"}
+REFUSED = {"not_export": "not a Telegram export: no result.json or messages.html in it",
+           "locked": "the zip is password-protected: make it again without a password",
+           "damaged": "the zip can't be opened: it may be cut short or damaged",
+           "too_big": "too big to unpack here (import.max_extract_bytes); copy the export folder into the inbox"}
 
 
 def _record_refused(path: Path, e: Exception) -> None:
@@ -99,10 +97,11 @@ def _record_refused(path: Path, e: Exception) -> None:
     with why, so the Import page and Status show it instead of the file quietly moving to inbox/failed."""
     from .importers.common import finish_import, start_import
 
-    why = next((plain for key, plain in REFUSED.items() if key in str(e)), str(e)[:200])
+    why = REFUSED.get(getattr(e, "reason", ""), str(e)[:200])
+    source = "desktop_html" if path.is_dir() and telegram_html.chat_dirs(path) else "desktop_json"
     try:
         with db.tx() as conn:
-            iid = start_import(conn, "telegram", "desktop_json", path.name, None)
+            iid = start_import(conn, "telegram", source, path.name, None)
             finish_import(conn, iid, None, "failed", why)
     except Exception as e:
         log.error("could not record the refused import of %s: %s", path.name, logs.what(e))
