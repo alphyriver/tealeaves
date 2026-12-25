@@ -398,11 +398,13 @@ you. Off until you log in:
 4. "Pull now" starts a pull within a minute; tick "Pull every night" for the 03:00 run. Each pull
    fetches messages newer than the last one stored and rechecks the last 7 days for edits. Messages
    are only read, never sent or marked as read.
+5. Each pull also fetches the profile pictures of the people you track, and your own, when they have
+   changed. They stay on the server and show beside the names; Settings, Importing turns them off.
 
 ## Forgetting someone
 
-A person's profile page (People, then their name), Forget: blanks their message text, deletes their scores, findings, pseudonyms and
-metrics, and excludes them from future imports. It cannot be undone.
+A person's profile page (People, then their name), Forget: blanks their message text, deletes their profile picture, scores, findings,
+pseudonyms and metrics, and excludes them from future imports. It cannot be undone.
 
 ## Tested before handover, and what was not
 

@@ -13,6 +13,9 @@ then fetch messages newer than the last stored id per chat (less a 7-day recheck
 picked up), oldest first, 100 at a time,
 sleeping through FloodWait. Each page is written in its own transaction.
 
+Once the messages are in, the profile pictures of the people you track or analyse, and your own, are fetched over
+the same connection (photos.py), each only when its Telegram photo id has changed.
+
 A SIGTERM (docker stop, a redeploy) cancels the run cleanly: the page in hand is written, the import is closed
 as stopped with what it kept, and its analysis is queued. Because every chat restarts from its last stored
 message, the next pull carries on where this one stopped; the importer asks for one when it starts again.
@@ -28,6 +31,7 @@ from pathlib import Path
 from cryptography.fernet import Fernet
 
 from .. import config as cfg
+from .. import photos
 from .common import (ImportStats, ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import,
                      write_chats)
 from .telegram_desktop import KIND_MAP  # noqa: F401
@@ -61,6 +65,12 @@ def set_flood_wait(conn, seconds: int | None) -> None:
         value = {"until": until.isoformat(), "seconds": int(seconds)}
     cfg.set_state(conn, "telegram_flood_wait", value)
     conn.commit()
+
+
+async def _wait_out_flood(conn, seconds: int) -> None:
+    set_flood_wait(conn, seconds + 15)
+    await asyncio.sleep(seconds + 15)
+    set_flood_wait(conn, None)
 
 
 def _fernet() -> Fernet:
@@ -209,6 +219,8 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
 
             # The whole chat list first, so Status can say how many chats this pull covers.
             dialogs = [d async for d in client.iter_dialogs()]
+            seen = {me_id: me}  # the accounts this pull met, for their pictures
+            seen.update((f"user{d.entity.id}", d.entity) for d in dialogs if _kind(d.entity) == "direct")
             conn.execute("UPDATE imports SET chats_total = %s WHERE id = %s",
                          (sum(1 for d in dialogs if _wanted(d.entity)), iid))
             conn.commit()
@@ -255,6 +267,8 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                         async for m in client.iter_messages(ent, min_id=min_id, reverse=True, limit=None,
                                                             wait_time=1):
                             page.append(_msg(m))
+                            if page[-1].sender_platform_id and getattr(m, "sender", None) is not None:
+                                seen.setdefault(page[-1].sender_platform_id, m.sender)
                             if len(page) >= 100:
                                 _write_page(conn, base, page, me_id, iid, c, total)
                                 min_id = int(page[-1].platform_message_id)
@@ -266,16 +280,16 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                             _write_page(conn, base, page, me_id, iid, c, total)
                             min_id = int(page[-1].platform_message_id)
                             page = []
-                        set_flood_wait(conn, e.seconds + 15)
-                        await asyncio.sleep(e.seconds + 15)
-                        set_flood_wait(conn, None)
+                        await _wait_out_flood(conn, e.seconds)
                 if page:
                     _write_page(conn, base, page, me_id, iid, c, total)
                     page = []
-        _progress_end(conn, iid, done)
-        finish_import(conn, iid, total, "done")
-        queue_post_import(conn, iid, total)
-        conn.commit()
+            _progress_end(conn, iid, done)
+            finish_import(conn, iid, total, "done")
+            queue_post_import(conn, iid, total)
+            conn.commit()
+            # Last, so pictures never hold up messages or their analysis.
+            await _pull_photos(client, conn, seen)
         return {"import_id": iid, "status": "done", "messages_new": total.messages_new}
     except asyncio.CancelledError:
         log.warning("Telegram pull stopped for a restart; keeping what it fetched")
@@ -309,6 +323,65 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
         except Exception:  # never let clearing a note hide the pull's own outcome
             conn.rollback()
         restore()
+
+
+async def _pull_photos(client, conn, seen: dict) -> None:
+    """Delete the stored pictures of people no longer wanted (photos.wanted), then fetch the ones that changed for the
+    wanted people among seen ({Telegram user id: account}), and delete those Telegram no longer shows. The messages
+    are in by now, so nothing here fails the pull: a picture that can't be fetched is tried again by the next one, and
+    a restart just ends it."""
+    from telethon.errors import FloodWaitError
+
+    try:
+        wanted = photos.wanted(conn, cfg.Config.load(conn))  # as set now: the pull may have started hours ago
+        photos.keep_only(conn, wanted.values())
+        accounts: dict[int, list] = {}
+        for uid, pid in wanted.items():
+            if uid in seen:
+                accounts.setdefault(pid, []).append(seen[uid])
+        have = photos.stored(conn)
+        conn.commit()
+        for pid, entities in accounts.items():
+            current = {i: e for e in entities if (i := _photo_id(e)) is not None}
+            if have.get(pid) in current:  # someone with two accounts keeps the picture they have
+                continue
+            if not current:
+                # Telegram sends some group members as a short record ("min") that can leave the picture out.
+                if pid in have and not any(getattr(e, "min", False) for e in entities):
+                    photos.delete(conn, pid)
+                    conn.commit()
+                continue
+            photo_id, entity = next(iter(current.items()))
+            while True:
+                try:
+                    data = await client.download_profile_photo(entity, file=bytes, download_big=False)
+                    if not photos.on(cfg.Config.load(conn)):  # switched off meanwhile: saving the setting deleted them
+                        conn.commit()
+                        return
+                    if data and not photos.save(conn, pid, photo_id, data):
+                        log.warning("a profile picture was left out: over the size limit, or not a JPEG or PNG")
+                    conn.commit()
+                    break
+                except FloodWaitError as e:
+                    log.warning("FloodWait %ss on profile pictures; sleeping", e.seconds)
+                    await _wait_out_flood(conn, e.seconds)
+                except Exception as e:
+                    conn.rollback()
+                    if signed_out_error(e):
+                        raise
+                    log.warning("a profile picture could not be fetched (%s)", type(e).__name__)
+                    break
+    except asyncio.CancelledError:
+        log.warning("stopped for a restart while fetching profile pictures; the next pull fetches the rest")
+        conn.rollback()
+    except Exception as e:
+        log.warning("profile pictures stopped early (%s); the next pull tries again", type(e).__name__)
+        conn.rollback()
+
+
+def _photo_id(entity) -> int | None:
+    """Telegram's id for an account's current picture; None without one."""
+    return getattr(getattr(entity, "photo", None), "photo_id", None)
 
 
 def _progress_end(conn, iid: int, done: int) -> None:

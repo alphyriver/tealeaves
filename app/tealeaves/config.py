@@ -28,7 +28,9 @@ DEFAULTS: dict[str, Any] = {
                          # which chats the API pull fetches (telegram_account.SELECTION_MODES): each chat is
                          # switched on or off on the Telegram page; a new chat is pulled under all_except,
                          # left out under only, and left out but asked about under ask (the default)
-                         "selection": "ask"},
+                         "selection": "ask",
+                         # fetch and show the pictures of the people you track or analyse, and your own (#156)
+                         "profile_pictures": True},
         },
     },
     "filters": {
@@ -148,6 +150,7 @@ UI_KEYS = {
     "me.telegram_user_id",
     "import.platforms.telegram.api_pull",
     "import.platforms.telegram.selection",
+    "import.platforms.telegram.profile_pictures",
     "import.schedule",
     "import.edit_recheck_days",
     "filters.group_size_limit",

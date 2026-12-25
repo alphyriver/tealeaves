@@ -5,7 +5,8 @@ same contact arriving through the Telegram pull or a JSON export (a numeric id) 
 Merging moves everything from one person onto the other and deletes the emptied one.
 
 What moves: their handles (so later imports from either source land on the kept person), messages, chats,
-group memberships, conversation summaries, life events and pseudonyms (both names stay anonymised).
+group memberships, conversation summaries, life events and pseudonyms (both names stay anonymised), and their
+profile picture when the kept person has none (an excluded person keeps none).
 What is rebuilt: the profile made from summaries (topics, labels, open loops) and the counted figures, since
 both were worked out for each person separately. The other person's VictoriaMetrics series are the caller's
 to delete, after commit.
@@ -15,7 +16,7 @@ from __future__ import annotations
 import logging
 import re
 
-from . import db, jobs
+from . import db, jobs, photos
 
 log = logging.getLogger(__name__)
 
@@ -106,6 +107,8 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
                      AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'failed')"""):
         conn.execute(sql, p | {"gs": str(gone)})
 
+    photos.move(conn, gone, keep)
+
     kept_name = name or k[1]
     other = g[1] if kept_name == k[1] else k[1]
     nicknames = list(dict.fromkeys([*(k[2] or []), *(g[2] or []), *([other] if other != kept_name else [])]))
@@ -116,6 +119,8 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
         """UPDATE persons SET display_name = %s, nicknames = %s, notes = %s,
                   relationship_tag = coalesce(relationship_tag, %s), tracked = %s, excluded = %s
            WHERE id = %s""", (kept_name, nicknames, notes, g[4], tracked, excluded, keep))
+    if excluded:
+        photos.delete(conn, keep)
     conn.execute("DELETE FROM persons WHERE id = %s", (gone,))
 
     if tracked:
@@ -178,6 +183,8 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int) -> dic
                 """DELETE FROM jobs WHERE scope->>'person_id' = %(gs)s
                      AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'failed')"""):
         conn.execute(sql, p | {"gs": str(gone)})
+
+    photos.move(conn, gone, me)
 
     # Their names were your names: kept as your nicknames so the anonymiser replaces them with Self. A
     # placeholder like "Unknown 123" is no name.

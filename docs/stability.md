@@ -31,7 +31,7 @@ Some keys take a map or list of your own: `llm.model_server.ids` (any alias), `f
 - auth: `auth.session_days`, `auth.session_max_days`
 - exports: `exports.runs_dir`
 - filters: `filters.exclude`, `filters.group_size_limit`, `filters.history_from`, `filters.include_bots`, `filters.include_channels`, `filters.include_saved_messages`
-- import: `import.edit_recheck_days`, `import.inbox_dir`, `import.inbox_poll_seconds`, `import.max_extract_bytes`, `import.platforms.telegram.api_pull`, `import.platforms.telegram.selection`, `import.schedule`
+- import: `import.edit_recheck_days`, `import.inbox_dir`, `import.inbox_poll_seconds`, `import.max_extract_bytes`, `import.platforms.telegram.api_pull`, `import.platforms.telegram.profile_pictures`, `import.platforms.telegram.selection`, `import.schedule`
 - llm: `llm.base_url`, `llm.cache_prompt`, `llm.json_schema`, `llm.model_server.ids`, `llm.model_server.kind`, `llm.model_server.url`, `llm.rating_temperature`, `llm.temperature`, `llm.thinking`, `llm.timeout_seconds`
 - mcp: `mcp.calls_keep_days`, `mcp.enabled`, `mcp.internal_url`, `mcp.public_url`, `mcp.rate_limit_per_minute`
 - me: `me.display_name`, `me.names`, `me.telegram_user_id`

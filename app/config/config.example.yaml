@@ -13,6 +13,7 @@ import:
     telegram:
       api_pull: false           # the nightly pull; log in on the Telegram page first
       selection: ask            # what happens to a new chat: all_except (pulled), ask (waits for your answer on the Telegram page) or only (left out)
+      profile_pictures: true    # fetch the Telegram pictures of the people you track or analyse, and yours; false shows initials
 
 filters:
   group_size_limit: 50
