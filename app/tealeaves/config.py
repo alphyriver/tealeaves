@@ -111,8 +111,8 @@ DEFAULTS: dict[str, Any] = {
         "gate": {"min_recall": 0.95, "min_mentions": 100, "max_age_days": 30},
     },
     # model_server: where the local models run, read on each LLM run to record which weights were used.
-    # kind: ollama (the bundled one), openai (any OpenAI-compatible server) or none. ollama_url is the
-    # older name for the Ollama URL, used when model_server.url is not set.
+    # kind: ollama (the bundled one), openai (any OpenAI-compatible server) or none. url: the server's address;
+    # unset, the bundled Ollama (http://ollama:11434) for kind ollama. llm.ollama_url is its retired name (#162).
     # temperature: every call but ratings; rating_temperature: person labels and your profile (ratings
     # use 0). json_schema, cache_prompt and thinking come with the model switch (#82) and act on the local
     # route only: the job's JSON schema in response_format, so the server keeps the answer to it; llama-server's
@@ -120,7 +120,7 @@ DEFAULTS: dict[str, Any] = {
     # model_server.ids: the model server's own id for a LiteLLM alias, when LiteLLM can't say (#187), e.g.
     # {"local-reader": "tealeaves-reader"}; a shared llama-server router lists other apps' models too.
     "llm": {"base_url": "http://litellm:4000/v1", "model_server": {"kind": "ollama", "url": None, "ids": {}},
-            "ollama_url": "http://ollama:11434", "timeout_seconds": 600,
+            "timeout_seconds": 600,
             "temperature": 0.2, "rating_temperature": 0.0, "json_schema": False, "cache_prompt": False,
             "thinking": None},
     "metrics": {
@@ -282,16 +282,32 @@ def read_secret(name: str, required: bool = True) -> str | None:
     return value
 
 
-# Names config.yaml used before #203, read as the new ones: analysis.claude (now analysis.outside),
-# analysis.models.claude (analysis.models.outside) and the route value claude (outside).
+# Retired config keys (docs/stability.md): the old key -> (the key it is read as, the release that retired it). A
+# retired key keeps working, with a warning, for at least one minor release after the one that retired it. The
+# route value claude (now outside) was retired with analysis.claude.
+RETIRED_KEYS = {
+    "analysis.claude": ("analysis.outside", "0.10.2"),
+    "analysis.models.claude": ("analysis.models.outside", "0.10.2"),
+    "llm.ollama_url": ("llm.model_server.url", "0.12.0"),
+}
 _OLD_ROUTE = "claude"
 _warned_old_names = False
+_warned_unknown = False
 
 
 def upgrade_old_names(data: dict) -> list[str]:
-    """Rename the keys and route values of an older config.yaml in place. A new key set beside its old one wins.
-    Returns the old names found, so the caller can say so."""
+    """Rename the retired keys and route values of an older config.yaml in place (RETIRED_KEYS). A new key set beside
+    its old one wins. Returns the old names found, so the caller can say so."""
     found: list[str] = []
+    llm = data.get("llm")
+    if isinstance(llm, dict) and "ollama_url" in llm:
+        found.append("llm.ollama_url")
+        old = llm.pop("ollama_url")
+        server = llm.get("model_server")
+        server = server if isinstance(server, dict) else {}
+        # it was only ever read for the bundled kind, so it says nothing about another kind's server
+        if old and not server.get("url") and (server.get("kind") or "ollama") == "ollama":
+            llm["model_server"] = {**server, "url": old}
     analysis = data.get("analysis")
     if not isinstance(analysis, dict):
         return found
@@ -314,16 +330,56 @@ def upgrade_old_names(data: dict) -> list[str]:
     return found
 
 
+def public_keys() -> set[str]:
+    """The config keys 1.x keeps (docs/stability.md): every key with a default, and the Settings page's keys."""
+    return set(flatten(DEFAULTS)) | UI_KEYS
+
+
+def _open(dotted: str) -> bool:
+    """Whether any key may go under dotted: a map with no default keys (llm.model_server.ids) or an exclude list."""
+    value = get_path(DEFAULTS, dotted)
+    return dotted.endswith("exclude") or (isinstance(value, dict) and not value)
+
+
+def unknown_keys(data: dict) -> list[str]:
+    """The keys in a config.yaml (after upgrade_old_names) that tealeaves doesn't read: a misspelling, or a key
+    retired so long ago that it is no longer read as its new name."""
+    known = public_keys()
+    out: list[str] = []
+
+    def walk(d: dict, prefix: str) -> None:
+        for k, v in d.items():
+            key = f"{prefix}{k}"
+            if key in known:
+                continue
+            if any(key.startswith(f"{o}.") for o in known if _open(o)):
+                continue
+            if isinstance(v, dict) and v and any(p.startswith(f"{key}.") for p in known):
+                walk(v, key + ".")
+            else:
+                out.append(key)
+
+    walk(data or {}, "")
+    return sorted(out)
+
+
 def load_yaml() -> dict:
-    global _warned_old_names
+    global _warned_old_names, _warned_unknown
     p = config_path()
     data = yaml.safe_load(p.read_text()) if p.exists() else {}
     found = upgrade_old_names(data or {})
+    log = logging.getLogger(__name__)
     if found and not _warned_old_names:
         _warned_old_names = True
-        logging.getLogger(__name__).warning(
-            "config.yaml uses names from before 0.10.2, read as the new ones: %s. Rename them: analysis.outside, "
-            "analysis.models.outside and the route value outside.", ", ".join(found))
+        log.warning("config.yaml uses retired names, read as the new ones: %s. Rename them; a retired name stops "
+                    "working in a later release (docs/stability.md).",
+                    ", ".join(f"{k} (now {RETIRED_KEYS[k][0]})" if k in RETIRED_KEYS else f"{k} (now outside)"
+                              for k in found))
+    unknown = unknown_keys(data or {})
+    if unknown and not _warned_unknown:
+        _warned_unknown = True
+        log.warning("config.yaml has keys tealeaves doesn't read: %s. Check their spelling against "
+                    "config.example.yaml.", ", ".join(unknown))
     return _deep_merge(DEFAULTS, data or {})
 
 
