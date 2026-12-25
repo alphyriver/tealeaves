@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="../docs/logo/tealeaves-dark.svg">
+  <img src="../docs/logo/tealeaves-light.svg" alt="tealeaves" height="48">
+</picture>
+
 # tealeaves: Telegram proof of concept
 
 A self-hosted service that imports your Telegram history, works out per-person and whole-history
