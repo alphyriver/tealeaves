@@ -112,6 +112,7 @@ The People page's Forget action deletes everything about a person and keeps them
 - Their messages in group chats are deleted, with their scores and embeddings. The summaries of the group conversations they took part in go too, and those conversations are rebuilt from what is left.
 - Their profile picture, findings, rollups, pseudonyms, annotations, chat memberships and metric series are deleted.
 - Questions you asked about them on the Ask page are deleted, and so are questions whose answers read a conversation they were in, since an answer can repeat what was said.
+- Requests on the Privacy page made from their conversations or showing their stand-in are deleted, whether they are still waiting or you already approved or declined them, and so are the reviewing model's check items that show them or a group conversation they wrote in. The outbound log keeps only what it records for anything sent: a hash of the payload, the token and replacement counts, and when it went, never the text.
 
 What remains is a tombstone ("Forgotten person", hidden from the People page) and their platform ids, stored only as SHA-256 hashes. An import that meets one of those ids recognises it without knowing who it was: it stores none of their messages and never brings back a direct chat with them. The Telegram pull doesn't even fetch those chats.
 
@@ -125,7 +126,7 @@ The Ask page answers a question with your own model, from the conversation summa
 
 ## Deleting a chat
 
-The Chats page's Delete action removes a chat's messages and everything made from them: scores, conversations, summaries, embeddings, the chat's rollups and the answers to your questions that read its conversations. Metrics are recalculated without it. People who appear in no other chat are deleted with it, including their notes, nicknames and profile picture. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes before you type *delete*. It can't be undone.
+The Chats page's Delete action removes a chat's messages and everything made from them: scores, conversations, summaries, embeddings, the chat's rollups, the answers to your questions that read its conversations, and the requests on the Privacy page made from its conversations, waiting or decided. Metrics are recalculated without it. People who appear in no other chat are deleted with it, including their notes, nicknames and profile picture. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes before you type *delete*. It can't be undone.
 
 By default a stub of the chat stays so that later pulls and uploads skip it. The stub holds only the chat's platform id and kind: no title, members or messages. The Telegram page lists it without its title too. "Include again" under Deleted chats lets it back in. Untick "Keep it out of future imports" (or Remove a stub) to drop the chat completely, so that the next import that includes it brings it back. Once every chat from an upload is deleted, uploading the same file again imports it instead of reporting a duplicate.
 

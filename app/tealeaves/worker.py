@@ -259,9 +259,11 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         conn.commit()
         log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
     except outbound.HeldForApproval as e:
-        conn.commit()  # keep the pending preview row
-        finish_run(conn, run_id, "held", {"reason": str(e)})
+        # Kept with the pending preview row, in one commit: a Forget that deletes the row then finds the job waiting
+        # for it, and lets it run again (#275).
         jobs.finish(conn, job_id, "awaiting_approval", str(e))
+        conn.commit()
+        finish_run(conn, run_id, "held", {"reason": str(e)})
         conn.commit()
         log.info("[%s] %s held: %s", queue, job_type, e)
     except ModelServerDown as e:

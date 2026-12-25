@@ -2206,10 +2206,11 @@ def privacy_sent(request: Request, page: int = 1):
 def _decide(pid: int, action: str) -> str:
     """Approve, approve the kind for 30 days, or decline one waiting request. Returns what to say."""
     with db.tx() as conn:
-        row = conn.execute("SELECT job_id, job_type FROM outbound_pending WHERE id = %s AND status = 'pending'",
-                           (pid,)).fetchone()
-        if not row:
-            return "That request was already decided."
+        # Locked: a Forget deleting this request right now (#275) finishes first, and then there is nothing to approve.
+        row = conn.execute("""SELECT job_id, job_type FROM outbound_pending WHERE id = %s AND status = 'pending'
+                              FOR UPDATE""", (pid,)).fetchone()
+        if not row:  # decided already, or deleted with what it was made from
+            return "That request is no longer waiting."
         job_id, job_type = row
         label = outbound.purpose_label(job_type)
         if action in ("approve", "approve_type"):

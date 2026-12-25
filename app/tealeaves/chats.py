@@ -11,6 +11,7 @@ later pull or upload brings the chat back.
 from __future__ import annotations
 
 from . import ask, db, jobs
+from .privacy import outbound
 
 # Jobs that are not running yet; a job that is already running finishes or fails on its own.
 _WAITING = ("pending", "awaiting_approval", "waiting_budget", "failed")
@@ -75,6 +76,9 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
            WHERE (scope = 'message' AND ref_id IN (SELECT id FROM messages WHERE chat_id = %(c)s))
               OR (scope = 'session' AND ref_id IN (SELECT id FROM sessions WHERE chat_id = %(c)s))""",
         {"c": chat_id})
+    # Requests on the Privacy page made from this chat's conversations or showing a stand-in of someone deleted with
+    # it, waiting or decided (#275); before the pseudonyms cascade away.
+    outbound.purge_previews(conn, people, sessions)
     # Waiting jobs for this chat (summaries and the like); outbound_pending rows go with them.
     conn.execute("DELETE FROM jobs WHERE scope->>'chat_id' = %s AND status = ANY(%s)",
                  (str(chat_id), list(_WAITING)))

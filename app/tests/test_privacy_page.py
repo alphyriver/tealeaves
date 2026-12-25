@@ -79,7 +79,7 @@ def test_a_waiting_request_can_be_approved_for_its_kind(conn, key):
     assert re.search(r"Topics Approved on \d+ \w+\. Asks again from \d+ \w+\.", page)
     res = client.post("/privacy/approved/topics/stop", follow_redirects=False)
     assert "Stopped" in res.headers["location"] and outbound.approved_types(conn) == []
-    assert "already+decided" in client.post(f"/privacy/waiting/{pid}", data={"action": "reject"},
+    assert "no+longer+waiting" in client.post(f"/privacy/waiting/{pid}", data={"action": "reject"},
                                             follow_redirects=False).headers["location"]
 
 

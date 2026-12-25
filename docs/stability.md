@@ -70,6 +70,7 @@ The route value `claude` (now `outside`) was retired with `analysis.claude`.
 | `011_settings_tidy.sql` | Settings rows for keys that were no longer read |
 | `020_message_rescore.sql` | The `messages.needs_rescore` flag, moved to a table of its own |
 | `037_drop_human_input.sql` | The mood check-in and own-rating tables, self-labelled Checks batches and the labeller columns, all unused since human input was removed |
+| `044_outbound_pending_sources.sql` | Approval previews of the reviewing model's check tasks whose check item is already gone (deleted, by Forget perhaps), which nothing can serve and which may show a forgotten person; and outside model requests about someone already forgotten or a chat already deleted |
 
 ## MCP tools
 
