@@ -248,6 +248,49 @@ def test_a_chat_deleted_during_the_model_call_leaves_no_reading(conn, job):
     assert conn.execute("SELECT count(*) FROM findings WHERE kind <> 'summary'").fetchone()[0] == before == 0
 
 
+def _claimed(conn, job_type, scope):
+    from tealeaves import jobs
+    conn.execute("DELETE FROM jobs")
+    jid = jobs.enqueue(conn, job_type, scope)
+    conn.execute("UPDATE jobs SET status = 'running', attempts = 1, started_at = now() WHERE id = %s", (jid,))
+    conn.commit()
+    return jid
+
+
+def _states(conn, job_type):
+    return [r[0] for r in conn.execute("SELECT status FROM jobs WHERE type = %s ORDER BY id", (job_type,))]
+
+
+@pytest.mark.parametrize("queued", [True, False], ids=["already queued again", "not queued"])
+def test_the_worker_runs_a_job_again_when_its_chat_was_deleted_meanwhile(conn, monkeypatch, queued):
+    """The delete has usually queued a copy already; a second waiting copy isn't allowed."""
+    from tealeaves import jobs, worker
+    from tealeaves.privacy.outbound import SourceGone
+    _chat, pid = _seed(conn, sessions=1)
+    scope = {"person_id": pid}
+    jid = _claimed(conn, "topics", scope)
+
+    def gone(*a, **k):
+        if queued:
+            jobs.enqueue(conn, "topics", scope)
+            conn.commit()
+        raise SourceGone("deleted meanwhile")
+
+    monkeypatch.setattr(worker, "run_job", gone)
+    worker._run("gpu", conn, _cfg(), jid, "topics", scope, 1)
+    assert _states(conn, "topics") == ["done", "pending"]
+
+
+@pytest.mark.parametrize("ends", ["fail", "wait_for_model"])
+def test_a_job_that_goes_back_in_the_queue_gives_way_to_a_newer_copy(conn, ends):
+    from tealeaves import jobs
+    jid = _claimed(conn, "rollups", {})
+    jobs.enqueue(conn, "rollups", {})
+    getattr(jobs, ends)(conn, jid, *((1, "boom") if ends == "fail" else ("down", 60)))
+    conn.commit()
+    assert _states(conn, "rollups") == ["done", "pending"]
+
+
 def test_keeping_a_chat_out_has_your_own_profile_read_again(conn):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app

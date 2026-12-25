@@ -72,8 +72,29 @@ def finish(conn, job_id: int, status: str = "done", error: str | None = None) ->
     )
 
 
+def _copy_queued(conn, job_id: int, error: str) -> bool:
+    """Close a running job that was to go back in the queue when the same work was queued again meanwhile: two
+    waiting copies aren't allowed, and the newer one does the work (#307)."""
+    if not conn.execute(
+            """SELECT 1 FROM jobs j JOIN jobs l ON l.dedupe_key = j.dedupe_key AND l.id <> j.id
+               WHERE j.id = %s AND l.status IN ('pending', 'awaiting_approval', 'waiting_budget') LIMIT 1""",
+            (job_id,)).fetchone():
+        return False
+    finish(conn, job_id, "done", f"{error[:3900]}; a newer copy is queued")
+    return True
+
+
+def again(conn, job_id: int, why: str) -> None:
+    """Run a job's work again from the start, when what it read went away while it ran: not a failed try."""
+    job_type, scope = conn.execute("SELECT type, scope FROM jobs WHERE id = %s", (job_id,)).fetchone()
+    enqueue(conn, job_type, scope)
+    finish(conn, job_id, "done", f"{why}; a newer copy is queued")
+
+
 def wait_for_model(conn, job_id: int, error: str, seconds: int) -> None:
     """Back to pending for a model server that isn't answering: the try doesn't count."""
+    if _copy_queued(conn, job_id, error):
+        return
     conn.execute(
         """UPDATE jobs SET status = 'pending', attempts = greatest(attempts - 1, 0), last_error = %s,
                   run_after = now() + make_interval(secs => %s) WHERE id = %s""", (error[:4000], seconds, job_id))
@@ -82,7 +103,7 @@ def wait_for_model(conn, job_id: int, error: str, seconds: int) -> None:
 def fail(conn, job_id: int, attempts: int, error: str, max_attempts: int = 3) -> None:
     if attempts >= max_attempts:
         finish(conn, job_id, "failed", error[:4000])
-    else:
+    elif not _copy_queued(conn, job_id, error):
         conn.execute(
             """UPDATE jobs SET status = 'pending', last_error = %s,
                       run_after = now() + make_interval(secs => %s) WHERE id = %s""",
