@@ -1,10 +1,10 @@
-{% extends "base.html" %}{% block title %}Question{% endblock %}
+{% extends "base.html" %}{% from "_coverage.html" import summary_read %}{% block title %}Question{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/ask">Ask</a></p>{% endblock %}
 {% macro conv(c) -%}
 <div class="day">
 <div class="when">{{ c.started.strftime('%-d %b %Y') }}</div>
 <div><p class="what"><a href="/conversations/{{ c.id }}">{{ 'In ' if c.group else 'With ' }}{{ c.who }}</a>, {{ c.messages }} message{{ 's' if c.messages != 1 }}</p>
-<p class="topics">{{ c.summary or 'No summary.' }}</p></div>
+<p class="topics">{{ c.summary or 'No summary.' }} {{ summary_read(c.read) }}</p></div>
 </div>
 {%- endmacro %}
 {% macro ask_again(q, primary=True) -%}

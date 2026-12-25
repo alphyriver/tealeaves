@@ -34,6 +34,7 @@ from .. import ask as ask_store
 from .. import llm as llm_client
 from .. import analysis_log, auth, check_status, db, health, jobs, photos, rebuild, regression, runs, traits
 from ..analysis import tiny
+from ..analysis.sessions import SUMMARY_READ
 from ..mcp_server import tokens
 from ..metrics import push
 from ..privacy import gate, outbound
@@ -1230,7 +1231,8 @@ def person(request: Request, pid: int):
             """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
                ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
         loops = conn.execute(
-            """SELECT f.payload, s.started_at FROM findings f LEFT JOIN sessions s ON s.id = f.session_id
+            """SELECT f.payload, s.started_at, f.input_ref->'read' FROM findings f
+               LEFT JOIN sessions s ON s.id = f.session_id
                WHERE f.kind = 'open_loop' AND f.person_id = %s AND f.superseded_by IS NULL
                  AND coalesce(f.payload->>'status', 'open') = 'open'
                ORDER BY s.started_at DESC NULLS LAST LIMIT 20""", (pid,)).fetchall()
@@ -1239,7 +1241,7 @@ def person(request: Request, pid: int):
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
                ORDER BY created_at DESC LIMIT 1""", (pid,)).fetchone()
         recent = conn.execute(
-            """SELECT s.started_at, s.message_count, f.payload, s.id FROM findings f
+            f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ} FROM findings f
                JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
                WHERE f.kind = 'summary' AND f.superseded_by IS NULL
                  AND ch.counterpart_person_id = %s AND ch.kind = 'direct'
@@ -1254,6 +1256,7 @@ def person(request: Request, pid: int):
         when = figures.clock(conn, pid, tz)
         give = figures.give_and_take(conn, pid, today)
         topics = figures.topic_months(conn, topics, today)
+        loops_read = figures.loops_read(conn, pid)
         split = figures.session_split(conn, [r[3] for r in recent])
         made = runs.person_provenance(conn, pid, [r[3] for r in recent], tz)
         readings = figures.model_readings(conn, pid, label[0] if label else None)
@@ -1267,7 +1270,7 @@ def person(request: Request, pid: int):
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
         "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
         "sessions": sess[0], "i_started": sess[1],
-        "topics": topics, "loops": loops, "recent": recent,
+        "topics": topics, "loops": loops, "loops_read": loops_read, "recent": recent,
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
         "label_made": label[2] if label else None,
         "traits": _traits(label[0]) if label else [],

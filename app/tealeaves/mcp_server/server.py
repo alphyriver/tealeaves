@@ -36,6 +36,7 @@ from .. import check_jobs, check_status
 from .. import config as cfg
 from .. import db
 from ..analysis import llm_jobs
+from ..analysis.sessions import SUMMARY_READ
 from ..api import guard
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
@@ -382,7 +383,7 @@ def _topics(conn, pid: int, n: int = 10, text: bool = True) -> list[dict]:
 def _loops(conn, pid: int | None, owner: str, status: str, me: int, text: bool = True) -> list[dict]:
     """Open loops; text=False leaves each loop's words out (#234)."""
     rows = conn.execute(
-        """SELECT f.person_id, f.payload, s.started_at FROM findings f
+        """SELECT f.person_id, f.payload, s.started_at, f.input_ref->'read' FROM findings f
            LEFT JOIN sessions s ON s.id = f.session_id
            JOIN persons p ON p.id = f.person_id AND NOT p.excluded
            WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL
@@ -395,7 +396,9 @@ def _loops(conn, pid: int | None, owner: str, status: str, me: int, text: bool =
     return [{"person_id": p, **({"text": pl.get("text")} if text else {}),
              "owed_by": "Self" if pl.get("owner") == "me" else "them",
              "kind": pl.get("kind"), "status": pl.get("status"),
-             "age_days": (today - started).days if started else None} for p, pl, started in rows]
+             "age_days": (today - started).days if started else None,
+             "conversation_messages": (read or {}).get("original"), "messages_read": (read or {}).get("sent")}
+            for p, pl, started, read in rows]
 
 
 def _tokenise_ids(conn, c, items: list[dict]) -> list[dict]:
@@ -550,8 +553,9 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
 
 @server.tool(description="Open loops (promises, questions, plans) with who owes them, oldest first. person: token or "
                          "all. owner: me (Self owes), them, or any. status: open, done, dropped or any. 20 come a "
-                         "page; pass next_cursor as cursor for the next. Each loop's words come only while every privacy "
-                         "check passes; else withheld says why.")
+                         "page; pass next_cursor as cursor for the next. messages_read below conversation_messages means "
+                         "the middle of that conversation wasn't read, so a later change may be missing. Each loop's "
+                         "words come only while every privacy check passes; else withheld says why.")
 def open_loops(person: str = "all", owner: str = "any", status: str = "open", cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -689,15 +693,16 @@ _SUMMARY_FROM = """FROM findings f JOIN sessions s ON s.id = f.session_id JOIN c
 
 
 def _summary_item(c, anon, row, now: datetime) -> dict:
-    sid, started, count, pid, text = row[:5]
-    return {"session": sid, **_when(c, started, now), "messages": count, "person": anon.person_token(pid),
-            "summary": (text or "")[:SUMMARY_CHARS]}
+    sid, started, count, pid, text, read = row[:6]
+    return {"session": sid, **_when(c, started, now), "messages": count, "messages_read": read["sent"],
+            "person": anon.person_token(pid), "summary": (text or "")[:SUMMARY_CHARS]}
 
 
 @server.tool(description="Conversation summaries, newest first, with stand-ins: one per conversation (a session of "
                          "messages) in the last window_days (default 30). person: a token from list_people, or all for "
-                         "every tracked person. 20 come a page; pass next_cursor as cursor for the next. Answers only "
-                         "while the privacy checks in tealeaves pass.")
+                         "every tracked person. messages_read below messages means the summary was written from the "
+                         "start and end of a long conversation. 20 come a page; pass next_cursor as cursor for the next. "
+                         "Answers only while the privacy checks in tealeaves pass.")
 def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -707,7 +712,8 @@ def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> d
             return _respond("summaries", error)
         now = datetime.now(timezone.utc)
         rows = conn.execute(
-            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary' {_SUMMARY_FROM}
+            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary', {SUMMARY_READ}
+                  {_SUMMARY_FROM}
                   AND s.started_at >= %s ORDER BY s.started_at DESC, s.id DESC LIMIT 2000""",
             (pid, pid, now - timedelta(days=max(1, min(int(window_days), MAX_WINDOW_DAYS))))).fetchall()
         page, more = _page(rows, cursor)
@@ -790,7 +796,7 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
             llm.http.close()
         now = datetime.now(timezone.utc)
         rows = conn.execute(
-            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary',
+            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary', {SUMMARY_READ},
                        e.vector <=> %s::vector AS distance
                 FROM embeddings e JOIN ({_replace_select(_SUMMARY_FROM)}) q ON q.sid = e.ref_id AND q.fid = e.finding_id
                 JOIN findings f ON f.id = q.fid JOIN sessions s ON s.id = q.sid
@@ -799,7 +805,7 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
             (json.dumps(vector), pid, pid, llm.embed_alias, SEARCH_MATCHES)).fetchall()
         page, more = _page(rows, cursor)
         anon = Anonymiser(conn, c)
-        items = [{**_summary_item(c, anon, r, now), "closeness": round(1 - float(r[5]), 3)} for r in page]
+        items = [{**_summary_item(c, anon, r, now), "closeness": round(1 - float(r[6]), 3)} for r in page]
     return _respond("search", {"query": query, "matches": items, "total": len(rows), "next_cursor": more,
                                "notes": "closeness is 1 minus the cosine distance between the query's embedding and "
                                         "the summary's: higher is closer."}, keep=frozenset({"notes"}))
