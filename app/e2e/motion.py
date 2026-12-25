@@ -168,7 +168,8 @@ class Checks:
             box = p.locator("main a[href^='/people/']").first.bounding_box()
             p.mouse.click(box["x"] + 5, box["y"] + 5)
             p.wait_for_timeout(1000)
-            self.check("a press during the fade reaches the new page", fading and "/people/" in p.url, (fading, p.url))
+            self.check("a second press during the fade presses nothing on the new page",
+                       fading and p.url.endswith("/people"), (fading, p.url))
         p.context.close()
 
     def ready_for_settings(self, width: str, still: bool) -> None:

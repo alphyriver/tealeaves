@@ -601,10 +601,10 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
 }
 /* From one page to the next, a cross-fade where the browser has cross-document view transitions; the Contents stay
-   still, and a click during the fade reaches the new page. Other browsers change pages as before. */
+   still. The browser takes no presses during it, so the second of two quick ones does nothing on the new page. Other
+   browsers change pages as before. */
 @media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }
 .contents { view-transition-name: contents; }
-::view-transition { pointer-events: none; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--motion-move); animation-timing-function: var(--motion-ease); }
 ::view-transition-group(contents), ::view-transition-new(contents) { animation: none; }
 ::view-transition-old(contents) { display: none; }
