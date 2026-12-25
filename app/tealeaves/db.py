@@ -96,15 +96,15 @@ def migrate() -> list[str]:
 def grafana_search_path(conn) -> bool:
     """Point the dashboards' role at the views in schema grafana in this database, if it isn't already (#276).
     Migration 035 sets it, but the setting belongs to the server, not the database, so a restored database (a new
-    server, or a restore renamed over the live one) comes without it and the dashboards' queries find no tables.
-    Written only when missing; says whether it was."""
+    server, or a restore renamed over the live one) comes without it, and queries typed in Grafana's Explore find no
+    tables. Written only when the role has none here, so one you set yourself stays; says whether it was."""
     missing = conn.execute(
         """SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'grafana_ro')
               AND EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'grafana')
               AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s
                               JOIN pg_roles r ON r.oid = s.setrole JOIN pg_database d ON d.oid = s.setdatabase
                               WHERE r.rolname = 'grafana_ro' AND d.datname = current_database()
-                                AND 'search_path=grafana' = ANY (s.setconfig))""").fetchone()[0]
+                                AND array_to_string(s.setconfig, ' ') ~ '(^| )search_path=')""").fetchone()[0]
     if missing:
         conn.execute(sql.SQL("ALTER ROLE grafana_ro IN DATABASE {} SET search_path = grafana").format(
             sql.Identifier(conn.execute("SELECT current_database()").fetchone()[0])))

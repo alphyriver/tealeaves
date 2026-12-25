@@ -126,8 +126,10 @@ NEW_VERSION=$(q "$NEW" "SHOW server_version_num")
 [ "${NEW_VERSION:0:2}" = 19 ] || die "the new server reports version $NEW_VERSION, not 19"
 
 say "Restoring roles and the database"
-# The tealeaves role already exists in the new server (POSTGRES_USER); every other role is created as it was.
-grep -v -E "^CREATE ROLE $USER_;$" "$ROLES" | docker exec -i "$NEW" psql -U "$USER_" -d postgres -Xq -v ON_ERROR_STOP=1 >/dev/null
+# The roles the new server already has are left out: tealeaves (POSTGRES_USER), and from the tealeaves image
+# grafana_ro too (postgres/roles.sql, #276). Every other role is created as it was; all get their settings and password.
+HAVE=$(q "$NEW" "SELECT string_agg(rolname, '|') FROM pg_roles")
+grep -v -E "^CREATE ROLE ($HAVE);$" "$ROLES" | docker exec -i "$NEW" psql -U "$USER_" -d postgres -Xq -v ON_ERROR_STOP=1 >/dev/null
 docker exec -i "$NEW" pg_restore -U "$USER_" -d "$DB" --exit-on-error < "$DUMP"
 q "$NEW" "ANALYZE" >/dev/null
 

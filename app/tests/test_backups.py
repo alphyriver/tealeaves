@@ -105,13 +105,20 @@ def test_a_new_server_gets_every_role_the_database_grants_to():
     assert "start the postgres service once, so the database and the `grafana_ro` role exist" not in docs
 
 
+def test_the_scripted_upgrade_is_checked_with_the_image_that_makes_the_roles():
+    # The script replays the old server's roles; the image has made grafana_ro by then, so making it again failed (#276).
+    script = (APP / "tools" / "upgrade_postgres.sh").read_text()
+    assert 'grep -v -E "^CREATE ROLE ($HAVE);$"' in script
+    assert 'script_upgrade "$PG_IMAGE" "$OWN_VOL"' in (APP / "tools" / "check_postgres_upgrade.sh").read_text()
+
+
 def test_the_drill_restores_on_a_second_empty_server():
     sh = (APP / "tools" / "check_backup.sh").read_text()
     section = sh.split("== Restore on a new, empty server")[1].split("== Only the newest")[0]
     assert '"$RUN-new"' in section and "PORT2" in sh
     assert "-f /usr/local/share/tealeaves/roles.sql" in section
-    assert "pg_restore -U tealeaves -d tealeaves --exit-on-error" in section
-    assert "psql -h 127.0.0.1 -U grafana_ro" in section and "SELECT body FROM public.messages" in section
+    assert "pg_restore -U tealeaves -d tealeaves --single-transaction" in section
+    assert 'user="grafana_ro"' in section and "SELECT count(body) FROM public.messages" in section
     assert '"/sign-in"' in section and "import-file" in section
     assert 'docker rm -fv "$RUN-db" "$RUN-new"' in sh   # no volumes left behind
 

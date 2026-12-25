@@ -79,28 +79,29 @@ docker compose exec -T postgres psql -U tealeaves -d postgres \
 docker compose up -d
 ```
 
-When the app starts, it points the dashboards' role at its views in the restored database again. That setting belongs to the server, not the database, so a backup doesn't carry it. Keep `tealeaves_old` until the app has run well on the restored data, then drop it.
+When the app starts, it points the dashboards' role at its views in the restored database again, for queries typed in Grafana's Explore. That setting belongs to the server, not the database, so a backup doesn't carry it. Keep `tealeaves_old` until the app has run well on the restored data, then drop it.
 
 ### On a new server
 
 A backup holds one database: its tables, and what each role may read in them. It doesn't hold the roles, which belong to the whole Postgres server, so a restore stops at the first grant to the dashboards' role, `grafana_ro`, unless that role exists first. The tealeaves Postgres image makes it on its first start with an empty data folder. The step below makes it on any other server, and does nothing where it exists.
 
-1. Set up the install as [installing](install.md) describes, up to the first start, or with `app/docker-compose.yml` up to `tools/make_secrets.sh`.
-2. Before the first start, put your copies of `pseudonym.key` and `session.key` in `secrets/` (see [Keeping the keys](#keeping-the-keys)). Also copy `grafana_db_password` if your Grafana should keep the password it has. The other secrets can be new: the backup doesn't hold the database passwords. With `app/docker-compose.yml`, run `sudo bash tools/make_secrets.sh` after copying them in; it keeps them.
-3. Start only the database, make the roles, and restore into the empty `tealeaves` database:
+1. If the old server still runs, stop tealeaves there: Telegram can sign out a login that is used from two places.
+2. Set up the install as [installing](install.md) describes, or with `app/docker-compose.yml` as [its setup](../app/README.md#setup-on-the-home-server) describes, up to but not including the first start. Bring over your `.env`, and `config/config.yaml` if you have one: a backup holds neither.
+3. Before the first start, put your copies of `pseudonym.key` and `session.key` in `secrets/` (see [Keeping the keys](#keeping-the-keys)). Also copy `grafana_db_password` if your Grafana should keep the password it has. The other secrets can be new: the backup doesn't hold the database passwords. With `compose.yaml`, let the `keys` service read the copies through its group: `sudo chgrp 10001 secrets/* && sudo chmod 640 secrets/*`. With `app/docker-compose.yml`, run `sudo bash tools/make_secrets.sh` after copying them in; it keeps them.
+4. Start only the database, make the roles, and restore into the empty `tealeaves` database:
 
    ```bash
    docker compose up -d --wait postgres
    docker compose exec -T postgres psql -U tealeaves -d postgres -v ON_ERROR_STOP=1 -f /usr/local/share/tealeaves/roles.sql
-   docker compose exec -T postgres pg_restore -U tealeaves -d tealeaves --exit-on-error < tealeaves.dump
+   docker compose exec -T postgres pg_restore -U tealeaves -d tealeaves --single-transaction < tealeaves.dump
    ```
 
-   Images before 0.12.0 don't have `roles.sql`. With one of those, run `-c "CREATE ROLE grafana_ro LOGIN"` in place of `-f ...` once.
+   If the restore stops, it leaves the database empty, so it can be run again. Images before 0.12.0 don't have `roles.sql`. With one of those, run `-c "CREATE ROLE grafana_ro LOGIN"` in place of `-f ...` once.
 
-4. Start the rest: `docker compose up -d`. On its first start the app applies no migrations, because the backup already has them. It sets the dashboards' password from `secrets/grafana_db_password` and points the role at its views.
-5. Sign in. The Chats page should show the chats and messages you had.
+5. Start the rest: `docker compose up -d`. If the backup is from an older release, the app applies the migrations since then. It sets the dashboards' password from `secrets/grafana_db_password` and points the role at its views.
+6. Sign in. The Chats page should show the chats and messages you had. Then delete `tealeaves.dump`, which isn't encrypted, here and on the computer that decrypted it.
 
-If you started the new install before copying the keys in, it has made new ones. Nothing is lost yet, because its database is empty. Stop it with `docker compose down`, remove its database volume (`pgdata` for `compose.yaml`, `pgdata19` for `app/docker-compose.yml`) and, with `compose.yaml`, its `keys` volume. Then go back to step 2. `docker volume ls` shows the names; each has the folder's name in front.
+If you started the new install before copying the keys in, it has made new ones. Nothing is lost yet, because its database is empty. Stop it with `docker compose down`, remove its database volume (`pgdata` for `compose.yaml`, `pgdata19` for `app/docker-compose.yml`) and, with `compose.yaml`, its `keys` volume. Then go back to step 3. `docker volume ls` shows the names. With `compose.yaml` they start with `tealeaves_` in every folder (or with `COMPOSE_PROJECT_NAME`), so on a computer that also runs your real install these are the real install's volumes: set another `COMPOSE_PROJECT_NAME` in `.env` before trying a restore there.
 
 ## Keeping the keys
 
@@ -124,7 +125,7 @@ To recover it, put the copy in `secrets/pseudonym.key` on the new server before 
 1. starts the Postgres image, applies the migrations, and imports a synthetic export with embeddings;
 2. runs the backup service's `once` as uid 999 with only its two secrets and a key it has just made, and checks the daily and weekly files, that only uid 999 can read them, and the `done` row;
 3. decrypts the file, restores it into a new database, and checks the row counts and the vector index against the original;
-4. starts a second, empty Postgres from the image, as on a new server. It checks that the dashboards' role is there, runs `roles.sql` again, restores the backup with `--exit-on-error`, and compares the row counts. Then it starts the app on it and checks four things. The dashboards' role reads the counts through its views. It is refused message text. Signing in as the admin shows the chats and their messages. An import adds new messages;
+4. starts a second, empty Postgres from the image, as on a new server. It checks that the dashboards' role is there, runs `roles.sql` again, restores the backup in one transaction, and compares the row counts. Then it starts the app on it and checks four things. The dashboards' role reads the counts through its views. It is refused message text. Signing in as the admin shows the chats and their messages. An import adds new messages;
 5. adds old copies and backs up again, and checks that only the newest 7 daily and 4 weekly are left;
 6. leaves a half-written `.part` file and backs up again, and checks that it is gone;
 7. runs `once` without a key, and with a post-quantum key, and checks that each try is recorded as failed and no file is written.

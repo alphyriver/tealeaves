@@ -104,7 +104,7 @@ psql_new() { docker exec "$RUN-new" psql -U tealeaves -d "$1" -XAtc "$2"; }
 docker exec "$RUN-new" psql -U tealeaves -d postgres -Xq -v ON_ERROR_STOP=1 -f /usr/local/share/tealeaves/roles.sql \
   || { echo "roles.sql failed when run again"; exit 1; }
 docker run --rm -v "$WORK:/work" --entrypoint age "$PG_IMAGE" -d -i /work/key.txt "/work/backups/daily/$FILE" \
-  | docker exec -i "$RUN-new" pg_restore -U tealeaves -d tealeaves --exit-on-error \
+  | docker exec -i "$RUN-new" pg_restore -U tealeaves -d tealeaves --single-transaction \
   || { echo "the backup didn't restore on a new server"; exit 1; }
 NEW=$(docker exec "$RUN-new" psql -U tealeaves -d tealeaves -XAtc "SELECT (SELECT count(*) FROM persons),
   (SELECT count(*) FROM chats), (SELECT count(*) FROM messages), (SELECT count(*) FROM embeddings),
@@ -112,16 +112,26 @@ NEW=$(docker exec "$RUN-new" psql -U tealeaves -d tealeaves -XAtc "SELECT (SELEC
 [ "$BEFORE" = "$NEW" ] || { echo "the data restored on a new server differs"; exit 1; }
 NEW_URL="postgresql://tealeaves:$PW@127.0.0.1:$PORT2/tealeaves"
 # The app's start: nothing to migrate, and it sets the dashboards' password and their search_path in this database.
-[ -z "$(DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets python3 -c 'from tealeaves import db; print(*db.migrate())')" ] \
-  || { echo "the restored database still had migrations to apply"; exit 1; }
-as_grafana() {
-  docker exec -e PGPASSWORD="$(cat "$WORK/secrets/grafana_db_password")" "$RUN-new" \
-    psql -h 127.0.0.1 -U grafana_ro -d tealeaves -XAtc "$1"
+APPLIED=$(DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets python3 -c 'from tealeaves import db; print(*db.migrate())')
+[ -z "$APPLIED" ] || { echo "the restored database still had migrations to apply: $APPLIED"; exit 1; }
+as_grafana() {  # through the published port, where Postgres asks for the password (inside the container it doesn't)
+  PORT2=$PORT2 PWFILE=$WORK/secrets/grafana_db_password python3 - "$1" <<'PY'
+import os
+import sys
+
+import psycopg
+with psycopg.connect(host="127.0.0.1", port=os.environ["PORT2"], user="grafana_ro", dbname="tealeaves",
+                     password=open(os.environ["PWFILE"]).read()) as c:
+    try:
+        print(c.execute(sys.argv[1]).fetchone()[0])
+    except psycopg.errors.InsufficientPrivilege:
+        print("refused")
+PY
 }
 SEEN=$(as_grafana "SELECT count(*) FROM persons" || true)   # the view grafana.persons, through the search_path
 [ "${SEEN:-0}" -gt 0 ] && [ "$SEEN" = "$(psql_db tealeaves "SELECT count(*) FROM grafana.persons")" ] \
   || { echo "the dashboards' role can't read the counts on the new server"; exit 1; }
-! as_grafana "SELECT body FROM public.messages LIMIT 1" >/dev/null 2>&1 \
+[ "$(as_grafana "SELECT count(body) FROM public.messages")" = refused ] \
   || { echo "the dashboards' role can read message text on the new server"; exit 1; }
 DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets MESSAGES=$(cut -d'|' -f3 <<<"$NEW") python3 - <<'PY'
 import os
