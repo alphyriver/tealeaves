@@ -10,8 +10,7 @@ Pairs are served in a shuffled order, and each pair's sides in a random order, b
 shown. Nothing says which side is which until every pair in the batch is judged.
 
 The reviewing model labels every batch through the MCP server (#176, check_jobs). Batches are titled "the reviewing model's labels", and every
-answer records the model, prompt version and MCP token. tealeaves no longer asks you for labels (#39): batches you
-labelled before (labeller 'you') stay on this server, unshown and unused, until you delete them on the Privacy page.
+answer records the model, prompt version and MCP token. tealeaves doesn't ask you for labels (#39, #232).
 
 The tables stay on this server: they aren't readable by the Grafana role and Forget deletes every item that shows the
 forgotten person. Only the MCP check tools serve anything from them, to a token allowed to label checks: the
@@ -39,7 +38,6 @@ SHORT_FIELDS = [  # what a short conversation may hold that a summary should kee
 ]
 LANGUAGES = ("english", "singlish", "chinese")  # what model-bakeoff samples across
 SESSION_COUNT, SHORT_COUNT = 50, 100
-LABELLERS = ("you", "reviewer")  # 'you': your own labels from before #39, kept but not shown or used
 KIND_NAMES = {"pairs": "pairs", "sentiment": "messages", "session_labels": "conversations",
               "short_sessions": "short conversations", "traits": "people", "politeness": "conversations"}
 # What the reviewing model rates in a politeness batch (#38): each side of an English conversation, 1 (rude or curt) to 5 (very
@@ -47,8 +45,6 @@ KIND_NAMES = {"pairs": "pairs", "sentiment": "messages", "session_labels": "conv
 POLITENESS_FIELDS = [("politeness_me", "Your messages"), ("politeness_them", "Their messages")]
 POLITENESS_COUNT = 40
 POLITENESS_MIN = 2  # English messages with text each side needs in a conversation for it to be rated
-OWN_LABELS_GONE = ("That check holds your own labels, which tealeaves no longer uses. They stay on this server "
-                   "until you delete them on the Privacy page.")
 # What the reviewing model rates for each person (#37): (key, name, top of the scale), and where the local model's label finding
 # holds the same rating (a key of big_five or communication_style, or the payload itself).
 TRAIT_FIELDS = [
@@ -77,8 +73,8 @@ class CheckError(ValueError):
     """Something a check can't do: no messages to sample, an answer that isn't one of the choices."""
 
 
-def _labels_title(labeller: str, what: str) -> str:
-    return f"{'The reviewing model' + chr(39) + 's' if labeller == 'reviewer' else 'Your'} labels: {what}"
+def _labels_title(what: str) -> str:
+    return f"The reviewing model's labels: {what}"
 
 
 # ---------------------------------------------------------------- making batches
@@ -91,8 +87,8 @@ def create_pairs(conn, purpose: str, title: str, question: str, sides: dict, pai
         raise CheckError("no pairs to judge")
     rng = random.Random(seed)
     bid = conn.execute(
-        """INSERT INTO check_batches (kind, purpose, title, question, rule, sides, labeller)
-           VALUES ('pairs', %s, %s, %s, %s, %s, 'reviewer') RETURNING id""",
+        """INSERT INTO check_batches (kind, purpose, title, question, rule, sides)
+           VALUES ('pairs', %s, %s, %s, %s, %s) RETURNING id""",
         (purpose, f"{title} (the reviewing model's labels)", question, Jsonb(rule or {}), Jsonb(sides))).fetchone()[0]
     order = list(pairs)
     rng.shuffle(order)
@@ -110,7 +106,7 @@ def _analysed_direct_chats() -> str:
               AND p.forgotten_at IS NULL AND NOT p.excluded"""
 
 
-def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None, labeller: str = "reviewer") -> int:
+def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None) -> int:
     """Conversations to label for follow-up questions, self-disclosure and disagreement: at least six messages,
     from one-to-one chats with people you analyse, tracked people first. The subject line names the person for the
     page only: The reviewing model's labelling job never reads it."""
@@ -124,8 +120,8 @@ def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None, 
     rows = list(rows)
     random.Random(seed).shuffle(rows)
     bid = conn.execute(
-        """INSERT INTO check_batches (kind, purpose, title, labeller) VALUES ('session_labels', 'labels', %s, %s)
-           RETURNING id""", (_labels_title(labeller, f"{len(rows)} conversations"), labeller)).fetchone()[0]
+        """INSERT INTO check_batches (kind, purpose, title) VALUES ('session_labels', 'labels', %s)
+           RETURNING id""", (_labels_title(f"{len(rows)} conversations"),)).fetchone()[0]
     for pos, (sid, started, pid, name) in enumerate(rows, 1):
         conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, session_id, subject)
                         VALUES (%s, %s, %s, %s, %s)""",
@@ -133,8 +129,7 @@ def create_session_batch(conn, n: int = SESSION_COUNT, seed: int | None = None, 
     return bid
 
 
-def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, below: int | None = None,
-                       labeller: str = "reviewer") -> int:
+def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, below: int | None = None) -> int:
     """Short conversations to check (#89): the ones a minimum of `below` messages would leave without a summary
     (the suggested 4 by default), from one-to-one chats with people you analyse."""
     from .analysis import tiny
@@ -148,11 +143,11 @@ def create_short_batch(conn, n: int = SHORT_COUNT, seed: int | None = None, belo
             ORDER BY md5(s.id::text || %s) LIMIT %s""", (str(seed), n)).fetchall()
     if not rows:
         raise CheckError(f"no conversation of fewer than {below} messages would go without a summary")
-    title = _labels_title(labeller, f"{len(rows)} short conversations")
+    title = _labels_title(f"{len(rows)} short conversations")
     bid = conn.execute(
-        """INSERT INTO check_batches (kind, purpose, title, rule, labeller)
-           VALUES ('short_sessions', 'labels', %s, %s, %s) RETURNING id""",
-        (title, Jsonb({"below": below}), labeller)).fetchone()[0]
+        """INSERT INTO check_batches (kind, purpose, title, rule)
+           VALUES ('short_sessions', 'labels', %s, %s) RETURNING id""",
+        (title, Jsonb({"below": below}))).fetchone()[0]
     for pos, (sid, started, pid, name) in enumerate(rows, 1):
         conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, session_id, subject)
                         VALUES (%s, %s, %s, %s, %s)""",
@@ -167,7 +162,7 @@ def local_score(payload: dict, key: str) -> float | None:
     return float(r["score"]) if isinstance(r, dict) and isinstance(r.get("score"), (int, float)) else None
 
 
-def create_traits_batch(conn, labeller: str = "reviewer") -> int | None:
+def create_traits_batch(conn) -> int | None:
     """The reviewing model's trait ratings (#37): one item for each tracked person whose current label finding from the local
     model has no item yet, so a new set of labels gets a new batch. None when every finding has one. The subject
     line names the person for the page only: the work queue never reads it."""
@@ -183,8 +178,8 @@ def create_traits_batch(conn, labeller: str = "reviewer") -> int | None:
             raise CheckError("no one tracked has been described by the local model yet")
         return None
     bid = conn.execute(
-        """INSERT INTO check_batches (kind, purpose, title, labeller) VALUES ('traits', 'labels', %s, %s)
-           RETURNING id""", (_labels_title(labeller, f"traits of {len(rows)} people"), labeller)).fetchone()[0]
+        """INSERT INTO check_batches (kind, purpose, title) VALUES ('traits', 'labels', %s)
+           RETURNING id""", (_labels_title(f"traits of {len(rows)} people"),)).fetchone()[0]
     for pos, (fid, pid, name) in enumerate(rows, 1):
         conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, finding_id, subject)
                         VALUES (%s, %s, %s, %s, %s)""", (bid, pos, [pid], fid, f"how {name} writes to you"))
@@ -249,8 +244,7 @@ def politeness_scores(conn, sid: int) -> dict[str, dict]:
     return {k: {"score": sum(v) / len(v) if v else None, "messages": len(v)} for k, v in got.items()}
 
 
-def create_politeness_batch(conn, n: int = POLITENESS_COUNT, seed: int | None = None,
-                            labeller: str = "reviewer") -> int:
+def create_politeness_batch(conn, n: int = POLITENESS_COUNT, seed: int | None = None) -> int:
     """English conversations for the reviewing model to rate for politeness (#38): six messages or more, from one-to-one chats
     with people you analyse, where each side wrote at least POLITENESS_MIN English messages with text. Tracked
     people first. The subject line names the person for the page only: The reviewing model's job never reads it."""
@@ -269,8 +263,8 @@ def create_politeness_batch(conn, n: int = POLITENESS_COUNT, seed: int | None = 
         raise CheckError(f"no conversation where each side wrote {POLITENESS_MIN} English messages or more yet")
     random.Random(seed).shuffle(rows)
     bid = conn.execute(
-        """INSERT INTO check_batches (kind, purpose, title, labeller) VALUES ('politeness', 'labels', %s, %s)
-           RETURNING id""", (_labels_title(labeller, f"politeness in {len(rows)} conversations"), labeller)).fetchone()[0]
+        """INSERT INTO check_batches (kind, purpose, title) VALUES ('politeness', 'labels', %s)
+           RETURNING id""", (_labels_title(f"politeness in {len(rows)} conversations"),)).fetchone()[0]
     for pos, (sid, started, pid, name) in enumerate(rows, 1):
         conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, session_id, subject)
                         VALUES (%s, %s, %s, %s, %s)""",
@@ -333,22 +327,20 @@ def formality_agreement(conn, bid: int) -> dict:
 # ---------------------------------------------------------------- reading batches
 
 BATCH_COLUMNS = """b.id, b.kind, b.purpose, b.title, b.question, b.rule, b.sides, b.created_at, b.finished_at,
-                   b.labeller,
                    (SELECT count(*) FROM check_items i WHERE i.batch_id = b.id),
                    (SELECT count(*) FROM check_items i WHERE i.batch_id = b.id AND i.answered_at IS NOT NULL)"""
 
 
 def _batch(row) -> dict:
-    (bid, kind, purpose, title, question, rule, sides, created, finished, labeller, total, done) = row
+    (bid, kind, purpose, title, question, rule, sides, created, finished, total, done) = row
     return {"id": bid, "kind": kind, "purpose": purpose, "title": title, "question": question, "rule": rule or {},
             "sides": sides or {}, "created_at": created, "finished_at": finished, "total": total, "done": done,
-            "finished": total > 0 and done == total, "unit": KIND_NAMES[kind], "labeller": labeller,
-            "reviewer": labeller == "reviewer"}
+            "finished": total > 0 and done == total, "unit": KIND_NAMES[kind]}
 
 
 def batches(conn) -> list[dict]:
-    """The reviewing model's batches, unfinished ones first, newest first. Your own from before #39 aren't listed."""
-    rows = conn.execute(f"""SELECT {BATCH_COLUMNS} FROM check_batches b WHERE b.labeller = 'reviewer'
+    """The reviewing model's batches, unfinished ones first, newest first."""
+    rows = conn.execute(f"""SELECT {BATCH_COLUMNS} FROM check_batches b
                             ORDER BY b.finished_at IS NOT NULL, b.id DESC""")
     return [_batch(r) for r in rows.fetchall()]
 
@@ -363,7 +355,7 @@ def record_reviewer(conn, bid: int, iid: int, value: dict, model: str, prompt_ve
     """Store the reviewing model's answer to one item of a reviewing model batch, with the model (as the MCP client reported it), the
     prompt version and the MCP token it came through."""
     conn.execute(
-        """UPDATE check_items SET answer = %s, answered_at = now(), labelled_by = 'reviewer', label_model = %s,
+        """UPDATE check_items SET answer = %s, answered_at = now(), label_model = %s,
                   prompt_version = %s, label_token_id = %s
            WHERE id = %s AND batch_id = %s AND answered_at IS NULL""",
         (Jsonb(value), model, prompt_version, token_id, iid, bid))
@@ -377,8 +369,8 @@ def finish_if_done(conn, bid: int) -> None:
         """UPDATE check_batches SET finished_at = now() WHERE id = %s AND finished_at IS NULL
              AND EXISTS (SELECT 1 FROM check_items WHERE batch_id = %s)
              AND NOT EXISTS (SELECT 1 FROM check_items WHERE batch_id = %s AND answered_at IS NULL)
-           RETURNING labeller""", (bid, bid, bid)).fetchone()
-    if done and done[0] == "reviewer":
+           RETURNING id""", (bid, bid, bid)).fetchone()
+    if done:
         from . import check_status
         check_status.refresh_quietly(conn, batch_id=bid)
 
@@ -402,8 +394,8 @@ def judged_pairs(conn, bid: int) -> list[dict]:
 def label_models(conn, bid: int) -> list[str]:
     """The models that gave the reviewing model's answers in a batch."""
     return [r[0] for r in conn.execute(
-        """SELECT DISTINCT label_model FROM check_items WHERE batch_id = %s AND labelled_by = 'reviewer'
-             AND label_model IS NOT NULL ORDER BY 1""", (bid,)).fetchall()]
+        """SELECT DISTINCT label_model FROM check_items WHERE batch_id = %s AND label_model IS NOT NULL
+           ORDER BY 1""", (bid,)).fetchall()]
 
 
 # ---------------------------------------------------------------- results
@@ -490,7 +482,7 @@ NOT_STARTED = [  # (kind, what the batch holds, what it checks), for the kinds o
 
 def not_started(conn) -> list[tuple[str, str, str]]:
     """The kinds of labels the reviewing model has no batch of yet, for the Checks page."""
-    have = {r[0] for r in conn.execute("SELECT DISTINCT kind FROM check_batches WHERE labeller = 'reviewer'").fetchall()}
+    have = {r[0] for r in conn.execute("SELECT DISTINCT kind FROM check_batches").fetchall()}
     return [row for row in NOT_STARTED if row[0] not in have]
 
 

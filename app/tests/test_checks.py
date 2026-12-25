@@ -143,7 +143,7 @@ def test_pairs_are_shuffled_and_judged_by_the_reviewer(conn):
     bid = checks.create_pairs(conn, "model", "Model comparison: 4 conversations", "Which summary is truer?",
                               {"a": {"label": "model-a"}, "b": {"label": "model-b"}}, _pairs(), seed=3)
     batch = checks.get_batch(conn, bid)
-    assert batch["reviewer"] and batch["title"] == "Model comparison: 4 conversations (the reviewing model's labels)"
+    assert batch["title"] == "Model comparison: 4 conversations (the reviewing model's labels)"
     rows = conn.execute("SELECT position, subject, a_first FROM check_items WHERE batch_id = %s ORDER BY position",
                         (bid,)).fetchall()
     assert [r[0] for r in rows] == [1, 2, 3, 4]
@@ -154,8 +154,6 @@ def test_pairs_are_shuffled_and_judged_by_the_reviewer(conn):
     stored = [r[0]["pick"] for r in conn.execute(
         "SELECT answer FROM check_items WHERE batch_id = %s ORDER BY position", (bid,)).fetchall()]
     assert stored == ["a", "b", "same", "a"]
-    assert conn.execute("SELECT DISTINCT labelled_by FROM check_items WHERE batch_id = %s", (bid,)).fetchall() == \
-        [("reviewer",)]
     batch = checks.get_batch(conn, bid)
     assert batch["finished"] and batch["finished_at"] is not None and _first_open(conn, bid) is None
     res = checks.pair_result(conn, batch)
@@ -211,7 +209,7 @@ def test_session_batch_picks_long_conversations_and_averages_reviewers_counts(co
     arch = _archive(conn)
     bid = checks.create_session_batch(conn, n=3, seed=5)
     batch = checks.get_batch(conn, bid)
-    assert batch["reviewer"] and batch["title"] == "The reviewing model's labels: 3 conversations"
+    assert batch["title"] == "The reviewing model's labels: 3 conversations"
     rows = conn.execute("SELECT session_id, subject, person_ids FROM check_items WHERE batch_id = %s",
                         (bid,)).fetchall()
     assert len(rows) == 3 and {r[0] for r in rows} <= set(arch["sessions"])
@@ -237,12 +235,11 @@ def test_forget_removes_every_item_showing_the_person_and_grafana_cannot_read_ch
     from tealeaves import checks
     from tealeaves.privacy import forget
     arch = _archive(conn)
-    checks.create_session_batch(conn, n=4, seed=1, labeller="you")  # your own labels from before #39 go too
     checks.create_session_batch(conn, n=4, seed=1)
     checks.create_pairs(conn, "model", "t", "q", {}, [{"subject": "s", "text_a": "a", "text_b": "b",
                                                       "person_ids": [arch["ben"]]}])
     before = conn.execute("SELECT count(*) FROM check_items WHERE %s = ANY(person_ids)", (arch["ben"],)).fetchone()[0]
-    assert before >= 3
+    assert before >= 2
     forget.forget(conn, arch["ben"])
     assert conn.execute("SELECT count(*) FROM check_items WHERE %s = ANY(person_ids)",
                         (arch["ben"],)).fetchone()[0] == 0
@@ -279,29 +276,6 @@ def test_empty_checks_page_says_what_outside_hasnt_started(client):
     assert client.post("/checks/start/sentiment", follow_redirects=False).status_code in (404, 405)
     r = client.get("/checks/999", follow_redirects=False)
     assert r.status_code == 303 and r.headers["location"] == "/checks?error=No+such+check."
-
-
-@needs_db
-def test_your_own_labels_from_before_are_kept_but_not_listed_or_answerable(conn, client):
-    from tealeaves import checks
-    _archive(conn)
-    yours = checks.create_session_batch(conn, n=2, seed=1, labeller="you")
-    iid = _first_open(conn, yours)
-    conn.execute("UPDATE check_items SET answer = '{}', answered_at = now(), labelled_by = 'you' WHERE id = %s", (iid,))
-    reviewer = checks.create_session_batch(conn, n=2, seed=2)
-    conn.commit()
-    assert [b["id"] for b in checks.batches(conn)] == [reviewer]
-    page = client.get("/checks").text
-    assert "The reviewing model&#39;s labels: 2 conversations" in page and "Your labels" not in page
-    assert "The reviewing model's labels: 50 conversations" not in page  # Claude has a batch of that kind
-    assert '<span class="count">' not in client.get("/").text.split("/checks", 1)[1].split("</li>", 1)[0]
-    r = client.get(f"/checks/{yours}", follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/checks?error=")
-    assert "which tealeaves no longer uses" in client.get(r.headers["location"]).text
-    assert client.post(f"/checks/{yours}/items/{_first_open(conn, yours)}", data={},
-                       follow_redirects=False).status_code in (404, 405)
-    assert conn.execute("SELECT count(*) FROM check_items WHERE batch_id = %s AND answered_at IS NOT NULL",
-                        (yours,)).fetchone()[0] == 1  # kept, until you delete it on the Privacy page
 
 
 @needs_db

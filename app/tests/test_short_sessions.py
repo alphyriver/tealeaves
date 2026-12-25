@@ -107,8 +107,8 @@ def test_short_conversation_check_on_the_checks_page(conn, tmp_path, monkeypatch
         checks.create_short_batch(conn, below=2)
     bid = checks.create_short_batch(conn)
     batch = checks.get_batch(conn, bid)
-    assert (batch["kind"], batch["total"], batch["title"], batch["rule"], batch["reviewer"]) == \
-        ("short_sessions", 1, "The reviewing model's labels: 1 short conversations", {"below": 4}, True)
+    assert (batch["kind"], batch["total"], batch["title"], batch["rule"]) == \
+        ("short_sessions", 1, "The reviewing model's labels: 1 short conversations", {"below": 4})
     iid = conn.execute("SELECT id FROM check_items WHERE batch_id = %s", (bid,)).fetchone()[0]
     checks.record_reviewer(conn, bid, iid, {"plan": True, "personal": False, "disagreement": False},
                          "reviewer-test", "check_short.v1", None)

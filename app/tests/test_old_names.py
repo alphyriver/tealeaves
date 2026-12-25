@@ -41,8 +41,10 @@ def test_a_current_config_says_nothing():
 
 
 def test_migration_034_renames_stored_values(conn):
-    for table, check in (("findings", "findings_route_check"), ("outbound_log", "outbound_log_destination_check"),
-                         ("check_batches", "check_batches_labeller_check"), ("check_items", "check_items_labelled_by_check")):
+    # the columns 037 dropped (#232), back as they were before 034, so the old values go in
+    conn.execute("ALTER TABLE check_batches ADD COLUMN labeller text NOT NULL DEFAULT 'you'")
+    conn.execute("ALTER TABLE check_items ADD COLUMN labelled_by text")
+    for table, check in (("findings", "findings_route_check"), ("outbound_log", "outbound_log_destination_check")):
         conn.execute(f"ALTER TABLE {table} DROP CONSTRAINT {check}")  # as before 034, so the old values go in
     bid = conn.execute("""INSERT INTO check_batches (kind, purpose, title, labeller)
                           VALUES ('pairs', 'model', 't', 'claude') RETURNING id""").fetchone()[0]

@@ -574,7 +574,7 @@ def tie_strength(conn, pid: int) -> dict | None:
     TIE_AGREEMENT_FROM people have both, the rank agreement (Spearman) between the score and the local model's
     closeness reading of each. None before the score has been computed for pid."""
     from ..analysis.stats import TIE_FEATURES
-    from ..ratings import _rank
+    from ..traits import rank as _rank
     rows = conn.execute(
         """SELECT r.person_id, r.metric, r.value, r.run_id FROM metric_rollups r JOIN persons p ON p.id = r.person_id
            WHERE r.scope = 'person' AND r.period = 'all' AND r.metric LIKE 'tie\\_%%'
@@ -604,7 +604,7 @@ def tie_strength(conn, pid: int) -> dict | None:
 def closeness_agreement(conn, scores: dict[int, float]) -> tuple[float | None, int]:
     """The rank agreement (Spearman) between a score per person and the local model's closeness reading of each
     (1 to 7, person_labels v4, #39), over the people who have both, and how many that is. None until
-    TIE_AGREEMENT_FROM people have both. Your own closeness ratings (#54) stay saved but aren't used."""
+    TIE_AGREEMENT_FROM people have both."""
     from .. import agreement
     closeness = dict(conn.execute(
         """SELECT person_id, (payload->'closeness'->>'score')::float FROM findings
@@ -633,7 +633,7 @@ def model_readings(conn, pid: int, labels: dict | None) -> dict | None:
     five_local = labels.get("big_five") or {}
     row = conn.execute(
         """SELECT i.answer, i.label_model, i.answered_at FROM check_items i JOIN check_batches b ON b.id = i.batch_id
-           WHERE b.kind = 'traits' AND b.labeller = 'reviewer' AND i.answered_at IS NOT NULL AND %s = ANY(i.person_ids)
+           WHERE b.kind = 'traits' AND i.answered_at IS NOT NULL AND %s = ANY(i.person_ids)
            ORDER BY i.answered_at DESC, i.id DESC LIMIT 1""", (pid,)).fetchone()
     reviewer = row[0] if row and isinstance(row[0], dict) else {}
     five = [{"key": k, "name": name, "local": _score(five_local.get(k), 5), "reviewer": _score(reviewer.get(k), 5),

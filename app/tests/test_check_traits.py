@@ -106,7 +106,7 @@ def test_a_batch_has_one_item_per_tracked_person_and_new_labels_get_a_new_batch(
     out = check_jobs.start(conn, _cfg(analysis__routes=TRAITS_ON))
     assert out["check_traits"].startswith("batch ")
     (batch,) = [b for b in checks.batches(conn) if b["kind"] == "traits"]
-    assert batch["reviewer"] and batch["total"] == 1 and batch["title"] == "The reviewing model's labels: traits of 1 people"
+    assert batch["total"] == 1 and batch["title"] == "The reviewing model's labels: traits of 1 people"
     assert check_jobs.start(conn, _cfg(analysis__routes=TRAITS_ON))["check_traits"] == "nothing to do"
     assert check_jobs.drop_unsendable(conn, batch["id"]) == 0  # a person's item has no conversation, and stays
     new = _label(conn, arch["pid"], arch["sessions"], {"openness": 2, "extraversion": 3})
@@ -143,9 +143,9 @@ def test_outside_rates_over_mcp_from_the_summaries_and_no_real_name_is_served(co
     assert "person_" in text
     res = _as(caller, server.work_submit, task["task"], _answer(), model="example-reviewer-1")
     assert res["left"] == 0
-    answer, by, model, version, finding = conn.execute(
-        "SELECT answer, labelled_by, label_model, prompt_version, finding_id FROM check_items").fetchone()
-    assert (by, model, finding) == ("reviewer", "example-reviewer-1", fid) and version.endswith("v2")
+    answer, model, version, finding = conn.execute(
+        "SELECT answer, label_model, prompt_version, finding_id FROM check_items").fetchone()
+    assert (model, finding) == ("example-reviewer-1", fid) and version.endswith("v2")
     assert answer["openness"] == {"score": 3, "confidence": 0.6}
     logged = " ".join(w for (w,) in conn.execute("SELECT what FROM outbound_log").fetchall()).lower()
     assert not any(s.lower() in logged for s in SECRETS)

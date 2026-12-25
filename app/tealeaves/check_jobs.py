@@ -24,8 +24,8 @@ What is served, and how:
   a last check that no display name of the people in it, or yours, is left; an item that fails it is left out.
 - The first task of each kind waits for your approval on the Privacy page (outbound.hold_for_mcp), and the tool's
   whole answer passes through the MCP server's _respond: pseudonymised again and written to the outbound log.
-- Answers come back as numbers, yes or no, or a pick, checked against the kind's schema and stored in check_items like
-  yours, with labelled_by 'reviewer', the model as the client reported it, the prompt version and the MCP token.
+- Answers come back as numbers, yes or no, or a pick, checked against the kind's schema and stored in check_items with
+  the model as the client reported it, the prompt version and the MCP token.
 
 A new kind adds an entry to KINDS, its prompt and how its answer is stored.
 """
@@ -111,7 +111,6 @@ assert {k.job: k.batch_kind for k in KINDS.values()} == cfg.CHECK_JOB_TYPES
 JOB_FOR_KIND = {k.batch_kind: k.job for k in KINDS.values()}
 KIND_WORDS = {k.job: k.words for k in KINDS.values()}
 SCHEMAS = {k.job: k.schema for k in KINDS.values()}
-REVIEWER_TAG = " (the reviewing model's labels)"
 # What the Checks page offers to paste into the reviewing model: the app never starts an MCP client session itself.
 PASTE_PROMPT = ("Use the tealeaves MCP server's work tools to do the ratings and picks waiting in tealeaves: call "
                 "work_list, then work_next for tasks and work_submit for each answer, following each task's "
@@ -143,60 +142,35 @@ def on(c: cfg.Config) -> bool:
 
 
 def start(conn, c: cfg.Config) -> dict:
-    """Make the reviewing model's batches where its labelling is on: take your batches of labels and model comparisons that nobody
-    has answered yet (#190), and make one for each kind of labels the reviewing model has no batch of. Safe to run again. Returns what it did, by kind of labelling."""
+    """Make one batch for each kind of labels the reviewing model has no batch of, where its labelling is on. Safe to
+    run again. Returns what it did, by kind of labelling."""
     out: dict[str, str] = {}
     for job, kind in cfg.CHECK_JOB_TYPES.items():
         if cfg.check_route(c, job) != "mcp":
             out[job] = "off"
             continue
         note = "nothing to do"
-        if kind == "pairs":
-            claimed = conn.execute(
-                """UPDATE check_batches b SET labeller = 'reviewer', title = b.title || %s
-                   WHERE b.kind = 'pairs' AND b.purpose = 'model' AND b.labeller = 'you' AND b.finished_at IS NULL
-                     AND NOT EXISTS (SELECT 1 FROM check_items i WHERE i.batch_id = b.id AND i.answered_at IS NOT NULL)
-                   RETURNING b.id""", (REVIEWER_TAG,)).fetchall()
-            if claimed:
-                note = f"{len(claimed)} model comparison(s) taken"
-        elif kind == "traits":
+        if kind == "traits":
             try:
                 bid = checks.create_traits_batch(conn)
                 note = f"batch {bid} made" if bid else "nothing to do"
             except checks.CheckError as e:
                 note = f"not yet: {e}"
-        elif claimed := _take_unanswered(conn, kind):
-            note = f"{len(claimed)} batch(es) taken"
-        elif not conn.execute("""SELECT 1 FROM check_batches WHERE kind = %s AND purpose = 'labels'
-                                   AND labeller = 'reviewer' LIMIT 1""", (kind,)).fetchone():  # yours don't count (#39)
+        elif kind != "pairs" and not conn.execute(
+                "SELECT 1 FROM check_batches WHERE kind = %s AND purpose = 'labels' LIMIT 1", (kind,)).fetchone():
             make = {"session_labels": checks.create_session_batch, "short_sessions": checks.create_short_batch,
                     "politeness": checks.create_politeness_batch}[kind]
             try:
-                note = f"batch {make(conn, labeller='reviewer')} made"
+                note = f"batch {make(conn)} made"
             except checks.CheckError as e:
                 note = f"not yet: {e}"
         out[job] = note
     return out
 
 
-def _take_unanswered(conn, kind: str) -> list[int]:
-    """Your unfinished batches of a kind of labels that you haven't answered any of (#190): The reviewing model labels them, under
-    the reviewing model's title. A batch with any of your answers stays yours."""
-    rows = conn.execute(
-        """SELECT b.id, (SELECT count(*) FROM check_items i WHERE i.batch_id = b.id) FROM check_batches b
-           WHERE b.kind = %s AND b.purpose = 'labels' AND b.labeller = 'you' AND b.finished_at IS NULL
-             AND NOT EXISTS (SELECT 1 FROM check_items i WHERE i.batch_id = b.id AND i.answered_at IS NOT NULL)
-           ORDER BY b.id""", (kind,)).fetchall()
-    what = {"session_labels": "conversations", "short_sessions": "short conversations"}.get(kind, "conversations")
-    for bid, n in rows:
-        conn.execute("UPDATE check_batches SET labeller = 'reviewer', title = %s WHERE id = %s",
-                     (checks._labels_title("reviewer", f"{n} {what}"), bid))
-    return [r[0] for r in rows]
-
-
 def unfinished(conn) -> list[dict]:
     """reviewing model batches still being labelled, for a command that should wait for them (model-bakeoff)."""
-    return [b for b in checks.batches(conn) if b["reviewer"] and not b["finished"]]
+    return [b for b in checks.batches(conn) if not b["finished"]]
 
 
 def open_batches(conn, c: cfg.Config, kind: Kind | None = None) -> list[dict]:
@@ -412,11 +386,11 @@ def submit(conn, c: cfg.Config, task: str, answer: dict, model: str, token_id: i
         raise TaskError("unknown task: use the task value from work_next")
     iid, look = int(m.group(1)), int(m.group(2)) if m.group(2) else None
     row = conn.execute(
-        """SELECT b.id, b.kind, b.labeller, i.answered_at, i.a_first, i.answer FROM check_items i
+        """SELECT b.id, b.kind, i.answered_at, i.a_first, i.answer FROM check_items i
            JOIN check_batches b ON b.id = i.batch_id WHERE i.id = %s""", (iid,)).fetchone()
-    if row is None or row[2] != "reviewer":
+    if row is None:
         raise TaskError("unknown task: use the task value from work_next")
-    bid, kind, _labeller, answered, a_first, stored = row
+    bid, kind, answered, a_first, stored = row
     job = JOB_FOR_KIND[kind]
     work = KINDS[job]
     if cfg.check_route(c, job) != "mcp":
@@ -471,9 +445,9 @@ def waiting(conn, c: cfg.Config) -> int:
 
 
 def state(conn, c: cfg.Config, batch: dict) -> str | None:
-    """Where an unfinished reviewing model batch stands: off, held (a task waits for your approval) or waiting (for the reviewing model
-    to ask for tasks). None for any other batch."""
-    if not batch.get("reviewer") or batch["finished"]:
+    """Where an unfinished batch stands: off, held (a task waits for your approval) or waiting (for the reviewing model
+    to ask for tasks). None once it is finished."""
+    if batch["finished"]:
         return None
     job = JOB_FOR_KIND[batch["kind"]]
     if cfg.check_route(c, job) != "mcp":

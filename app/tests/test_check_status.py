@@ -87,7 +87,7 @@ def test_reviewers_finished_trait_batch_sets_each_traits_status(seeded):  # noqa
 def test_reviewers_conversation_labels_check_the_counts_in_the_summaries(seeded):  # noqa: F811
     from tealeaves import agreement, checks, db
     with db.connect() as conn:
-        bid = checks.create_session_batch(conn, n=6, seed=5, labeller="reviewer")
+        bid = checks.create_session_batch(conn, n=6, seed=5)
         for n in range(6):
             iid = conn.execute(
                 "SELECT id FROM check_items WHERE batch_id = %s AND answered_at IS NULL ORDER BY position LIMIT 1",
