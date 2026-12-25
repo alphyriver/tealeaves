@@ -57,12 +57,14 @@ def test_the_signer_matches_the_signature_v4_test_suite_get_vanilla():
 
 class FakeS3:
     """One bucket, "pictures" on http://s3.test. It checks each request's signature against what was sent, so the
-    client signs exactly the address, host and body it sends. fail: the methods that answer 500."""
+    client signs exactly the address, host and body it sends. fail: the methods that answer 500. trouble: what every
+    request gets instead of an answer from the bucket, a response or an exception."""
 
     def __init__(self):
         self.objects: dict[str, bytes] = {}
         self.calls: list[tuple[str, str]] = []
         self.fail: set[str] = set()
+        self.trouble: httpx.Response | Exception | None = None
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         assert request.url.host == "s3.test" and request.url.raw_path.startswith(b"/pictures/")
@@ -73,15 +75,33 @@ class FakeS3:
             access_key="AKTEST", secret_key="SKTEST", region="eu-test-1")
         name = request.url.raw_path.decode()[len("/pictures/"):]
         self.calls.append((request.method, name))
+        if isinstance(self.trouble, Exception):
+            raise self.trouble
+        if self.trouble is not None:
+            return self.trouble
         if request.method in self.fail:
             return httpx.Response(500)
         if request.method == "PUT":
             self.objects[name] = request.content
             return httpx.Response(200)
         if request.method == "GET":
-            return httpx.Response(200, content=self.objects[name]) if name in self.objects else httpx.Response(404)
+            return httpx.Response(200, content=self.objects[name]) if name in self.objects else _s3_404("NoSuchKey")
         self.objects.pop(name, None)
         return httpx.Response(204)
+
+
+def _s3_404(code: str) -> httpx.Response:
+    return httpx.Response(404, text='<?xml version="1.0" encoding="UTF-8"?>\n'
+                                    f"<Error><Code>{code}</Code><Message>Not found.</Message></Error>")
+
+
+# What S3, or whatever stands in front of it, may answer for a while with every picture still in the bucket.
+PASSING = {
+    "503": lambda: httpx.Response(503), "403": lambda: httpx.Response(403),
+    "timeout": lambda: httpx.ReadTimeout("slow"), "connection refused": lambda: httpx.ConnectError("refused"),
+    "404 for the bucket": lambda: _s3_404("NoSuchBucket"),
+    "404 from a proxy": lambda: httpx.Response(404, text="404 page not found"),
+}
 
 
 def _config(tmp_path, monkeypatch, **storage):
@@ -150,6 +170,15 @@ def test_the_client_raises_on_failure_and_never_says_its_keys(fake_s3, monkeypat
     b.transport = httpx.MockTransport(down)
     with pytest.raises(s3.S3Error, match="could not reach S3"):
         b.get("n")
+
+
+@pytest.mark.parametrize("trouble", PASSING.values(), ids=PASSING)
+def test_only_s3_saying_so_means_an_object_is_gone(fake_s3, trouble):
+    b = photos.bucket(_c())
+    assert b.get("photos/none") is None
+    fake_s3.trouble = trouble()
+    with pytest.raises(s3.S3Error):
+        b.get("photos/none")
 
 
 # --- where pictures go -----------------------------------------------------------------------------------
@@ -430,6 +459,61 @@ def test_a_pull_that_cannot_upload_keeps_the_import_and_tries_next_time(conn, pu
     assert photos.stored(conn) == {} and "could not be fetched or stored (S3Error)" in caplog.text
     fake_s3.fail = set()
     assert pull(me, [ann], {10: JPEG}) == [10] and len(photos.stored(conn)) == 1
+
+
+@needs_db
+def test_a_picture_s3_lost_is_fetched_again_by_the_next_pull(conn, pull, fake_s3):
+    me, ann = _user(1, 10, is_self=True), _user(42, 20)
+    pull(me, [ann], {10: PNG})
+    _track(conn, 42)
+    assert pull(me, [ann], {20: JPEG}) == [20]
+    pid = conn.execute("SELECT person_id FROM person_photos WHERE telegram_photo_id = 20").fetchone()[0]
+    lost = _row(conn, pid)[1]
+    del fake_s3.objects[lost]
+    assert pull(me, [ann], {}) == []  # no page has asked for it yet, so nobody knows
+    res = _client().get(f"/people/{pid}/photo?v=20")
+    assert res.status_code == 404 and res.headers["cache-control"] == "no-store"
+    assert f"/people/{pid}/photo" not in _client().get(f"/people/{pid}").text  # initials until it is back
+    assert pull(me, [ann], {20: JPEG}) == [20]  # hers only: yours is still there
+    assert _row(conn, pid)[1] not in (None, lost) and _client().get(f"/people/{pid}/photo?v=20").content == JPEG
+    assert _queue(conn) == [] and len(fake_s3.objects) == 2
+
+
+@needs_db
+@pytest.mark.parametrize("trouble", PASSING.values(), ids=PASSING)
+def test_a_picture_s3_cannot_give_for_now_is_kept(conn, fake_s3, trouble):
+    pid = _person(conn, picture=JPEG)
+    before = _row(conn, pid)
+    fake_s3.trouble = trouble()
+    res = _client().get(f"/people/{pid}/photo")
+    assert res.status_code == 503 and res.headers["cache-control"] == "no-store"
+    assert _row(conn, pid) == before and _queue(conn) == []
+    fake_s3.trouble = None
+    assert _client().get(f"/people/{pid}/photo").content == JPEG
+
+
+@needs_db
+def test_a_picture_that_does_not_open_with_its_key_is_fetched_again(conn, fake_s3, caplog):
+    pid = _person(conn, picture=JPEG)
+    name = _row(conn, pid)[1]
+    fake_s3.objects[name] = Fernet(Fernet.generate_key()).encrypt(JPEG)
+    assert _client().get(f"/people/{pid}/photo").status_code == 404
+    assert photos.stored(conn) == {} and _queue(conn) == [name]  # not held, so the next pull fetches it
+    assert "the next pull fetches it again" in caplog.text
+
+
+@needs_db
+def test_a_picture_replaced_while_the_old_one_was_read_is_kept(conn, fake_s3):
+    """A page can read the row just before a pull replaces the picture, and ask S3 for the old object after it went."""
+    pid = _person(conn, picture=JPEG)
+    read = photos.load(conn, pid)
+    assert photos.save(conn, pid, PHOTO_ID + 1, PNG)
+    conn.commit()
+    photos.run_deletes(conn, _c(conn))
+    with pytest.raises(photos.Lost):
+        photos.image(_c(conn), read)
+    assert not photos.delete_lost(conn, pid, read)
+    assert photos.stored(conn) == {pid: PHOTO_ID + 1}
 
 
 # --- what reaches what ------------------------------------------------------------------------------------------
