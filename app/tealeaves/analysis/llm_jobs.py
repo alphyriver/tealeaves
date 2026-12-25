@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, jobs
+from .. import db, eligible, jobs
 from ..llm import LLMError, ModelServerDown
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
@@ -149,6 +149,7 @@ class Ctx:
         self.budget(job_type, system, schema).check(user)
         schema = answer_schema or SCHEMAS[schema or job_type]
         if route == "outside":
+            outbound.check_gate(self.conn, self.c)  # before the work of replacing names; send_to_outside checks again
             clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"outside:{job_type}")
             msgs = [{"role": "system", "content": clean.payload["system"]},
                     {"role": "user", "content": clean.payload["user"]}]
@@ -960,8 +961,8 @@ def ask_sessions(c) -> int:
 
 def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, limit: int) -> list[tuple]:
     """The summarised conversations closest to the question, closest first: (session id, started, chat name,
-    payload, summary id). Excluded and deleted chats, excluded or forgotten people and superseded summaries are left
-    out, and so is a vector made from an earlier version of a summary (#278) until the indexer makes it again. With a
+    payload, summary id). Conversations that may not be analysed (eligible.py) and superseded summaries are left out,
+    and so is a vector made from an earlier version of a summary (#278) until the indexer makes it again. With a
     person, only their direct chat and group chats they are in; with dates, only conversations started in them.
 
     The distances are worked out for every conversation that passes the filters, and only then sorted (an exact
@@ -969,17 +970,16 @@ def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, l
     afterwards, so a question narrowed to one person or a few weeks would read only the handful of those that are
     theirs. The table holds one vector per conversation, so the exact search stays quick."""
     return ctx.conn.execute(
-        """WITH candidates AS MATERIALIZED (
+        f"""WITH candidates AS MATERIALIZED (
                SELECT s.id, s.started_at, coalesce(p.display_name, ch.title, 'a chat') AS who, f.payload,
                       f.id AS summary_id, e.vector <=> %(v)s::vector AS distance
                FROM embeddings e
                JOIN sessions s ON s.id = e.ref_id
-               JOIN chats ch ON ch.id = s.chat_id AND NOT ch.excluded AND ch.deleted_at IS NULL
+               JOIN chats ch ON ch.id = s.chat_id
                LEFT JOIN persons p ON p.id = ch.counterpart_person_id
                JOIN findings f ON f.id = e.finding_id AND f.session_id = s.id AND f.kind = 'summary'
                     AND f.superseded_by IS NULL
-               WHERE e.scope = 'session' AND e.model = %(model)s
-                 AND (p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))
+               WHERE e.scope = 'session' AND e.model = %(model)s AND {eligible.CONVERSATION}
                  AND (%(pid)s::bigint IS NULL OR ch.counterpart_person_id = %(pid)s OR EXISTS (
                       SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(pid)s))
                  AND (%(start)s::date IS NULL OR s.started_at >= %(start)s::date::timestamp AT TIME ZONE %(tz)s)
@@ -1032,11 +1032,10 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
                         (scope["question_id"],)).fetchone() is None:
         return {"skipped": "the question was deleted while it was being answered"}
     still = ctx.conn.execute(
-        """SELECT f.id FROM findings f JOIN sessions s ON s.id = f.session_id
-           JOIN chats ch ON ch.id = s.chat_id AND NOT ch.excluded AND ch.deleted_at IS NULL
+        f"""SELECT f.id FROM findings f JOIN sessions s ON s.id = f.session_id
+           JOIN chats ch ON ch.id = s.chat_id
            LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND f.id = ANY(%s)
-             AND (p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))
+           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND f.id = ANY(%s) AND {eligible.CONVERSATION}
            FOR SHARE OF f""",
         (summary_ids,)).fetchall()
     if len({r[0] for r in still}) < len(summary_ids):

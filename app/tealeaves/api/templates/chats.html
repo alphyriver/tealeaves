@@ -50,7 +50,7 @@
 <td class="num">{% if c.messages %}{{ "{:,}".format(c.messages) }}<span class="narrow"> message{{ 's' if c.messages != 1 }}{% if c.when %}. {{ c.when }}{% endif %}</span>{% else %}<span class="wide">0</span>{% endif %}</td>
 <td class="wide when">{{ c.when }}</td>
 <td class="acts">{% if c.choices %}{{ pull_form(c, choices, q, show, paged.page) }}
-{%- elif c.deleted and not c.forgotten and can_edit %}<form class="inline" method="post" action="/chats/{{ c.id }}/include-again"><button>Allow again</button></form>{% endif %}</td>
+{%- elif c.deleted and not c.forgotten and can_edit %}<form class="inline" method="post" action="/chats/{{ c.id }}/include-again"><button>Include again</button></form>{% endif %}</td>
 </tr>{% endfor %}
 </table>
 {{ pager_of('/chats', paged, {'q': q, 'show': show if show != 'all' else ''}, anchor='#chatlist') }}

@@ -32,7 +32,7 @@ from ..privacy import forget as forget_store
 from .. import checks as check_store
 from .. import ask as ask_store
 from .. import llm as llm_client
-from .. import analysis_log, auth, check_status, db, health, jobs, photos, rebuild, regression, runs, traits
+from .. import analysis_log, auth, check_status, db, eligible, health, jobs, photos, rebuild, regression, runs, traits
 from ..analysis import tiny
 from ..mcp_server import tokens
 from ..metrics import push
@@ -551,7 +551,8 @@ def retry_job(job_id: int):
             return RedirectResponse("/status?msg=" + quote_plus("That job isn't waiting to be tried again."), status_code=303)
         if row[1] and conn.execute(
                 """SELECT 1 FROM jobs WHERE dedupe_key = %s AND id <> %s
-                   AND status IN ('pending', 'awaiting_approval', 'waiting_budget')""", (row[1], job_id)).fetchone():
+                   AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')""",
+                (row[1], job_id)).fetchone():
             conn.execute("DELETE FROM jobs WHERE id = %s", (job_id,))
             return RedirectResponse("/status?msg=" + quote_plus("The same work is already queued again, so the failed "
                                                          "copy was cleared."), status_code=303)
@@ -649,44 +650,59 @@ def _ask_people(conn) -> list[tuple[int, str]]:
              AND id IS DISTINCT FROM %s ORDER BY lower(display_name), id""", (db.me_person_id(conn),)).fetchall()
 
 
-def _ask_coverage(conn) -> tuple[int, int]:
-    """(conversations a question can reach, conversations with a summary): a summary is reachable once embedded."""
+def _ask_coverage(conn) -> tuple[int, int, int]:
+    """(conversations a question can reach, summarised conversations that may be searched, summarised ones left out
+    because their chat or person is kept out): a summary is reachable once embedded."""
     embed = llm_client.embed_alias(cfg.Config.load(conn))
     return conn.execute(
-        """SELECT count(e.id), count(*) FROM findings f
+        f"""SELECT count(e.id) FILTER (WHERE {eligible.CONVERSATION}), count(*) FILTER (WHERE {eligible.CONVERSATION}),
+                   count(*) FILTER (WHERE NOT {eligible.CONVERSATION})
+           FROM findings f JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
+           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
            LEFT JOIN embeddings e ON e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
                 AND e.finding_id = f.id
            WHERE f.kind = 'summary' AND f.superseded_by IS NULL""", (embed,)).fetchone()
 
 
 @app.get("/ask", response_class=HTMLResponse)
-def ask_page(request: Request, error: str | None = None, deleted: str | None = None, q: str = "",
-             person: str = "", date_from: str = "", date_to: str = ""):
+def ask_page(request: Request, error: str | None = None, deleted: str | None = None):
+    return _ask_form(request, error=error, deleted=deleted)
+
+
+def _ask_form(request: Request, error: str | None = None, deleted: str | None = None, draft: dict | None = None,
+              status: int = 200):
+    """The Ask page; draft fills the form with what was typed when a question couldn't be asked."""
     with db.tx() as conn:
         tz = ZoneInfo(_tz_name(conn))
         rows, total = ask_store.recent(conn), ask_store.count(conn)
         people = _ask_people(conn)
-        reachable, summarised = _ask_coverage(conn)
+        reachable, summarised, kept_out = _ask_coverage(conn)
         # questions run on the GPU queue: while a one-off job holds it, say so where a question waits
         hold = _gpu_paused(conn, tz) if any(r["state"] == "waiting" for r in rows) else None
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
-    return render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
-                  summarised=summarised, error=error, deleted=deleted, hold=hold,
-                  form={"q": q, "person": person, "date_from": date_from, "date_to": date_to})
+    page = render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
+                  summarised=summarised, kept_out=kept_out, error=error, deleted=deleted, hold=hold,
+                  form=draft or {"q": "", "person": "", "date_from": "", "date_to": ""})
+    page.status_code = status
+    return page
 
 
 @app.post("/ask")
-def ask_submit(question: str = Form(""), person: str = Form(""), date_from: str = Form(""), date_to: str = Form("")):
+def ask_submit(request: Request, question: str = Form(""), person: str = Form(""), date_from: str = Form(""),
+               date_to: str = Form("")):
+    """A question that can't be asked comes back in this answer with what was typed, never through an address: those
+    are kept in the browser's history and in access logs (#280)."""
+    problem = None
     with db.tx() as conn:
         try:
             qid = ask_store.ask(conn, question, person, date_from, date_to)
         except ask_store.QuestionError as e:
             conn.rollback()
-            from urllib.parse import urlencode
-            keep = {"error": str(e), "q": question[:ask_store.MAX_QUESTION], "person": person,
-                    "date_from": date_from, "date_to": date_to}
-            return RedirectResponse("/ask?" + urlencode({k: v for k, v in keep.items() if v}), status_code=303)
+            problem = str(e)
+    if problem:
+        return _ask_form(request, error=problem, status=422,
+                         draft={"q": question, "person": person, "date_from": date_from, "date_to": date_to})
     return RedirectResponse(f"/ask/{qid}", status_code=303)
 
 
@@ -1476,7 +1492,7 @@ def include_deleted_chat(chat_id: int):
         conn.execute(
             """UPDATE chats SET deleted_at = NULL, excluded = false, skipped_reason = NULL
                WHERE id = %s AND skipped_reason = 'deleted'""", (chat_id,))
-    return _chats_back(show="out", msg="Allowed again. The next import that has this chat brings it back.")
+    return _chats_back(show="out", msg="Included again. The next import that has this chat brings it back.")
 
 
 @app.get("/chats/{chat_id}", response_class=HTMLResponse)
@@ -1767,16 +1783,25 @@ def _sample(conn, c, text: str):
     return {"stored": text, "sent": clean.payload, "replaced": len(clean.replacements)}
 
 
-def _budget_wait(conn, c, tz) -> dict | None:
-    """Requests waiting because this month's the reviewing model budget is used up: which kinds, and when it resets."""
-    rows = conn.execute("""SELECT type, count(*) FROM jobs WHERE status = 'waiting_budget'
-                           GROUP BY type ORDER BY count(*) DESC""").fetchall()
+def _held_kinds(conn, status: str) -> dict | None:
+    """The requests waiting in a status: {"kinds": which, in words, "total"}, or None when none wait."""
+    rows = conn.execute("SELECT type, count(*) FROM jobs WHERE status = %s GROUP BY type ORDER BY count(*) DESC, type",
+                        (status,)).fetchall()
     if not rows:
+        return None
+    kinds = [outbound.purpose_label(t) + (f" ({n:,} requests)" if n > 1 else "") for t, n in rows]
+    return {"kinds": " and ".join(filter(None, [", ".join(kinds[:-1]), kinds[-1]])),
+            "total": sum(n for _t, n in rows)}
+
+
+def _budget_wait(conn, c, tz) -> dict | None:
+    """Requests waiting because this month's outside model budget is used up: which kinds, and when it resets."""
+    held = _held_kinds(conn, "waiting_budget")
+    if not held:
         return None
     now = datetime.now(tz)
     first = (now.replace(day=1) + timedelta(days=32)).replace(day=1)
-    kinds = [outbound.purpose_label(t) + (f" ({n:,} requests)" if n > 1 else "") for t, n in rows]
-    return {"kinds": kinds, "total": sum(n for _t, n in rows), "resets": f"{first:%-d %b}",
+    return {**held, "resets": f"{first:%-d %b}",
             "budget": int(c.get("analysis.outside.monthly_token_budget") or 0), "used": outbound.month_tokens(conn)}
 
 
@@ -1852,13 +1877,15 @@ def privacy(request: Request, text: str = "", sample: bool = False):
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
         budget = _budget_wait(conn, c, tz)
         gate_st = gate.status(conn, c)
+        gate_wait = _held_kinds(conn, "waiting_gate")
         finds = _finds(conn, tz)
         ordinary = _ordinary_finds(conn, c)
     return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
                   sample=example, asked=asked, has_messages=has_messages, text=text,
                   mode=c.get("analysis.outside.require_preview") or "per_job_type", budget=budget,
                   reviewer_on=cfg.outside_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
-                  gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, tz), finds=finds, ordinary=ordinary,
+                  gate_open=gate_st["open"], gate_wait=gate_wait, gate_reasons=gate.reasons(gate_st),
+                  gate_rows=_gate_rows(gate_st, tz), finds=finds, ordinary=ordinary,
                   today=datetime.now(tz).date())
 
 

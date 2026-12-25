@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo/tealeaves-dark.svg">
+  <img src="logo/tealeaves-light.svg" alt="tealeaves" height="48">
+</picture>
+
 # Installing with Docker Compose
 
 This guide sets up tealeaves from the released images, starting in an empty folder. It needs no copy of the

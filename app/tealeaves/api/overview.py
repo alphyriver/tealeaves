@@ -9,7 +9,7 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
-from .. import check_status, db
+from .. import check_status, db, eligible
 from .. import telegram_account as tg
 
 VISIT_GAP = timedelta(hours=1)   # a page opened again within this is the same visit: no write
@@ -94,11 +94,12 @@ def since_visit(conn, since: datetime, limit: int = PEOPLE_ROWS) -> tuple[list[d
         return [], 0
     ids = [p[0] for p in people]
     talk = {pid: (new, usual) for pid, new, usual in conn.execute(
-        """SELECT ch.counterpart_person_id,
+        f"""SELECT ch.counterpart_person_id,
                   count(*) FILTER (WHERE s.started_at >= %(since)s),
                   count(*) FILTER (WHERE s.started_at < %(since)s AND s.started_at >= %(back)s)
            FROM sessions s JOIN chats ch ON ch.id = s.chat_id
-           WHERE ch.kind = 'direct' AND ch.deleted_at IS NULL AND ch.counterpart_person_id = ANY(%(ids)s)
+           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE ch.kind = 'direct' AND {eligible.CONVERSATION} AND ch.counterpart_person_id = ANY(%(ids)s)
              AND s.started_at >= %(back)s
            GROUP BY 1""", {"since": since, "back": since - timedelta(weeks=USUAL_WEEKS), "ids": ids})}
     loops = dict(conn.execute(

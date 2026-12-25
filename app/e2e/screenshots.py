@@ -145,6 +145,24 @@ def _kept_out(on: bool) -> None:
                             VALUES ('telegram', 'demo-deleted', 'direct', true, 'deleted', now() - interval '9 days')""")
 
 
+def _keep_out(chat_id: int, out: bool) -> None:
+    """One chat kept out, as choosing Keep out does it, or let in again."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("UPDATE chats SET excluded = %s, skipped_reason = %s WHERE id = %s",
+                     (out, "excluded" if out else None, chat_id))
+
+
+def _held(held: tuple = ()) -> None:
+    """Jobs for the outside model set aside in a waiting status: (type, status) each, or none (#235)."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'held|%%'")
+        for n, (job_type, status) in enumerate(held):
+            conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', %s, %s, %s)",
+                         (job_type, f"held|{n}", status))
+
+
 def _sign_in_setup() -> dict:
     """Sessions for the pages (#6): the built-in admin for every page, and a single sign-on account still waiting
     for an admin, for the waiting page. Single sign-on is set up with a demo issuer; no page here contacts it."""
@@ -222,6 +240,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-answered", "/ask/1", {}),
         ("ask-answered-dark", "/ask/1", {"dark": True}),
         ("ask-answered-outdated", "/ask/3", {}),
+        ("ask-kept-out", "/ask", {"keep_out": True}),
+        ("ask-refused", "/ask", {"fill": {"[name=question]": "When did we last talk about moving?",
+                                          "[name=date_from]": "2026-06-30", "[name=date_to]": "2026-06-01"},
+                                 "press": ".askform button"}),
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
@@ -247,6 +269,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("add-chats-not-connected", "/add-chats", {"telegram": "logged_out"}),
         ("add-chats-wrong-file", "/add-chats?upload_error=not_export", {"telegram": "logged_in"}),
         ("privacy", "/privacy", {}),
+        ("privacy-gate-wait", "/privacy", {"held": (("person_labels", "waiting_gate"), ("topics", "waiting_gate")),
+                                           "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true"}}),
         ("privacy-sent", "/privacy/sent", {}),
         ("settings-you", "/settings/you", {}),
         ("settings-importing", "/settings/importing", {}),
@@ -328,6 +352,8 @@ def main(argv=None) -> int:
             _backup(setup.get("backup", "ok"))
             _gpu_hold(setup.get("gpu_hold", False))
             _reader(setup.get("reader"))
+            _keep_out(seeded["chat"], setup.get("keep_out", False))
+            _held(setup.get("held", ()))
             _oidc(setup.get("oidc", False))
             _deploy(setup.get("deploy", False))
             _env(setup.get("env"))
@@ -354,6 +380,11 @@ def main(argv=None) -> int:
                 if status >= 400:
                     problems.append(f"{name} ({width_name}): HTTP {status}")
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
+                for field, value in setup.get("fill", {}).items():
+                    page.fill(field, value)
+                if setup.get("press"):  # a form sent, for the page that comes back
+                    page.click(setup["press"])
+                    page.wait_for_load_state("networkidle")
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
                 page.screenshot(path=str(out / file), full_page=True)

@@ -57,7 +57,7 @@ def test_every_part_explains_itself_when_empty(conn, key):
         assert part in page, part
 
 
-def test_a_waiting_request_can_be_approved_for_its_kind(conn, key):
+def test_a_waiting_request_can_be_approved_for_its_kind(conn, key, gate_open):
     from tealeaves.privacy import outbound
     jid = conn.execute("INSERT INTO jobs (queue, type, scope, dedupe_key, status) VALUES ('gpu', 'topics', '{}', 'k1', "
                        "'awaiting_approval') RETURNING id").fetchone()[0]

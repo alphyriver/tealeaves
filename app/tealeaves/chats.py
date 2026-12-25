@@ -17,7 +17,7 @@ from . import ask, db, jobs
 from .privacy import outbound
 
 # Jobs that are not running yet; a job that is already running finishes or fails on its own.
-_WAITING = ("pending", "awaiting_approval", "waiting_budget", "failed")
+_WAITING = ("pending", "awaiting_approval", "waiting_budget", "waiting_gate", "failed")
 
 # Why an import leaves a chat out by its kind (chats.skipped_reason); a group over the limit says group_size>N.
 LEFT_OUT = ("channel", "bot", "saved_messages")
@@ -145,7 +145,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         conn.execute("DELETE FROM metric_rollups_history WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM chat_members WHERE chat_id = %s", (chat_id,))
         # The stub keeps only what an importer needs to recognise the chat (platform and platform id;
-        # an HTML export's id is a hash of the title). Importers skip it until "Allow again".
+        # an HTML export's id is a hash of the title). Importers skip it until "Include again".
         conn.execute(
             """UPDATE chats SET excluded = true, skipped_reason = %s, deleted_at = now(), title = NULL,
                       member_count = NULL, member_count_source = NULL, counterpart_person_id = NULL,

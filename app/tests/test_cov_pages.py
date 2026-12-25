@@ -416,7 +416,7 @@ def test_every_chat_state_has_its_reason(conn):
     assert "Channels aren't conversations with people" in page
 
 
-def test_a_deleted_chat_can_be_allowed_again(conn):
+def test_a_deleted_chat_can_be_included_again(conn):
     _import(conn, [_direct("55", "Lin")])
     cid = conn.execute("SELECT id FROM chats WHERE platform_chat_id = '55'").fetchone()[0]
     conn.execute("UPDATE chats SET deleted_at = now(), excluded = true, skipped_reason = 'deleted' WHERE id = %s", (cid,))
@@ -425,7 +425,7 @@ def test_a_deleted_chat_can_be_allowed_again(conn):
     res = client.get(f"/chats/{cid}/delete", follow_redirects=False)
     assert "already+deleted" in res.headers["location"]
     res = client.post(f"/chats/{cid}/include-again", follow_redirects=False)
-    assert res.headers["location"].startswith("/chats?show=out&msg=Allowed+again")
+    assert res.headers["location"].startswith("/chats?show=out&msg=Included+again")
     assert conn.execute("SELECT deleted_at, excluded, skipped_reason FROM chats WHERE id = %s", (cid,)).fetchone() == \
         (None, False, None)
 

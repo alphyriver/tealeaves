@@ -305,7 +305,7 @@ def test_group_chat_summary_queues_no_reduce_steps_for_a_person(conn):
 
 
 @needs_db
-def test_outside_route_sends_only_stand_ins_and_stores_real_names(conn, tmp_path, monkeypatch):
+def test_outside_route_sends_only_stand_ins_and_stores_real_names(conn, tmp_path, monkeypatch, gate_open):
     from cryptography.fernet import Fernet
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
@@ -340,7 +340,7 @@ def test_own_model_on_stand_ins_reads_no_names_and_marks_the_model(conn, tmp_pat
 
 
 @needs_db
-def test_outside_route_never_runs_for_an_excluded_person(conn, tmp_path, monkeypatch):
+def test_outside_route_never_runs_for_an_excluded_person(conn, tmp_path, monkeypatch, gate_open):
     from cryptography.fernet import Fernet
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))

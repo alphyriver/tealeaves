@@ -1,4 +1,9 @@
-# tealeaves
+<h1>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/logo/tealeaves-dark.svg">
+  <img src="docs/logo/tealeaves-light.svg" alt="tealeaves" height="84">
+</picture>
+</h1>
 
 tealeaves is a self-hosted app for studying your own chat history: who you talk to, how, and how that changes over time. You run it on your own server. It imports your chat exports, works out conversation statistics, has a local language model write summaries and ratings, and shows the results in a web app and Grafana dashboards. Message text stays on your server.
 
@@ -98,11 +103,12 @@ The roadmap lives in the [milestones](https://github.com/alphyriver/tealeaves/mi
 | 0.7.0 (released) | Faster and just as accurate, with more metrics: run provenance and a regression check, a token budget, one model switch | [#5](https://github.com/alphyriver/tealeaves/issues/5) |
 | 0.8.0 (released) | The privacy gate and local analysis: a trained name-detection model, topic grouping, questions answered locally, backups, the Postgres upgrade | [#10](https://github.com/alphyriver/tealeaves/issues/10) |
 | 0.9.0 (released) | The reviewing model's labels and picks through the MCP work queue, the anonymiser fixes they needed, locked packages, fewer metrics pushes | [#14](https://github.com/alphyriver/tealeaves/issues/14) |
-| 0.10.0 | The second round of metrics: emotions and word categories, a trained formality model, a check status for every metric with a reviewing model as a second rater, and the models' readings in place of your ratings. Then sign-in and hardening, MCP for outside clients, faster model jobs | [#125](https://github.com/alphyriver/tealeaves/issues/125) |
-| 0.11.0 | Security: the security review and its fixes, dependency, image and secret scans in CI | [#166](https://github.com/alphyriver/tealeaves/issues/166) |
-| 0.12.0 | Quality, efficiency and polish, then the feature freeze: a code review pass, fewer SSD writes and faster pages, stable config and migrations, a logo, profile pictures, accessibility | [#167](https://github.com/alphyriver/tealeaves/issues/167) |
-| 1.0.0 | The first release, Telegram only: release candidates soaked on the server, install, upgrade and restore docs, a versioning policy, an end-to-end release check | [#31](https://github.com/alphyriver/tealeaves/issues/31) |
-| 1.1.0 | More sources: WhatsApp, Instagram, one person across sources, an n8n webhook | |
+| 0.10.0 (released) | The second round of metrics: emotions and word categories, a trained formality model, a check status for every metric with a reviewing model as a second rater, and the models' readings in place of your ratings. Then sign-in and hardening, MCP for outside clients, faster model jobs | [#125](https://github.com/alphyriver/tealeaves/issues/125) |
+| 0.11.0 (released) | Security: the security review and its fixes, dependency, image and secret scans in CI | [#166](https://github.com/alphyriver/tealeaves/issues/166) |
+| 0.12.0 | Quality, efficiency and the 1.0 blockers: profile pictures, optional S3 storage, settings from the environment, the stability rules, the logo | [#167](https://github.com/alphyriver/tealeaves/issues/167) |
+| 0.13.0 | Conversations first: follow-ups and recent conversations lead Overview, Person and You, with saved follow-ups. Then the feature freeze | [#297](https://github.com/alphyriver/tealeaves/issues/297) |
+| 1.0.0 | The release checks: upgrade and restore tests, a seven-day trial, the docs | [#31](https://github.com/alphyriver/tealeaves/issues/31) |
+| 1.1.0 | More sources (WhatsApp, Instagram), a weekly review, one communication habit at a time | |
 | Later | Voice notes and calls, the social graph, relationship tagging, social deduction game videos | |
 
 What each release changed is in the [release notes](CHANGELOG.md).

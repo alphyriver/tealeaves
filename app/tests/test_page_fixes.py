@@ -25,7 +25,7 @@ def test_a_deleted_chat_offers_allow_again_and_cannot_be_deleted_twice(conn):
     client = _client()
     page = client.get("/chats?show=out").text
     kept = page.split('id="chatlist"')[1].split("</table>")[0]
-    assert f'action="/chats/{chat_id}/include-again"' in kept and "Allow again" in kept
+    assert f'action="/chats/{chat_id}/include-again"' in kept and "Include again" in kept
     assert f"/chats/{chat_id}/delete" not in kept and "Remove" not in kept
     res = client.get(f"/chats/{chat_id}/delete", follow_redirects=False)
     assert res.status_code == 303 and "already+deleted" in res.headers["location"]
