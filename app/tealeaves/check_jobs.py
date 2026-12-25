@@ -343,9 +343,11 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
                 tasks = [t for t in tasks if not t["task"].startswith(f"C{item[0]}.")]
                 notes.append("A task was left out: a name was still in it after the stand-ins.")
                 continue
-            held = outbound.hold_for_mcp(ctx.conn, ctx.c, job, clean)
-            if held == "rejected":
-                _leave_out(ctx.conn, bid, item[0], "declined")
+            held = outbound.hold_for_mcp(ctx.conn, ctx.c, job, clean, check_item_id=item[0], person_ids=item[2] or (),
+                                         session_ids=[item[1]] if item[1] else ())
+            if held in ("rejected", "gone"):  # gone: Forget deleted the item meanwhile (#275)
+                if held == "rejected":
+                    _leave_out(ctx.conn, bid, item[0], "declined")
                 gone.add(item[0])
                 tasks = [t for t in tasks if not t["task"].startswith(f"C{item[0]}.")]
                 continue

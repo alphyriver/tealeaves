@@ -176,10 +176,10 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         if not row or row[1] == "pending":
             if not row:
                 conn.execute(
-                    """INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements)
-                       VALUES (%s, %s, 'outside', %s, %s)""",
+                    """INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, person_ids)
+                       VALUES (%s, %s, 'outside', %s, %s, %s)""",
                     (job_id, job_type, Jsonb({"hash": clean.hash(), "body": clean.payload, "messages": messages}),
-                     Jsonb(clean.replacements)),
+                     Jsonb(clean.replacements), [int(p) for p in person_ids or ()]),
                 )
             raise HeldForApproval(f"{job_type} payload waits for your approval in the web UI")
         if row[1] == "rejected":
@@ -194,10 +194,13 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     return llm.complete_json(job_type, messages, schema, route="outside", gate=GATE)
 
 
-def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload) -> str:
+def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_item_id: int | None = None,
+                 person_ids=(), session_ids=()) -> str:
     """Whether an MCP item that carries conversation text may go: "go", "held" (it waits for your approval on the
-    Privacy page, which it is put on now) or "rejected" (you declined it). The same approval as the outside route:
-    approving the kind lasts APPROVAL_DAYS; with "Ask about every request", every item waits."""
+    Privacy page, which it is put on now), "rejected" (you declined it) or "gone" (its check item was deleted, by
+    Forget perhaps, before it could be held). The same approval as the outside route: approving the kind lasts
+    APPROVAL_DAYS; with "Ask about every request", every item waits. The held row names what it was made from (the
+    check item, its people and conversation), so Forget and deleting a chat delete it (purge_previews, #275)."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("only a pseudonymised payload can be served over MCP")
     row = conn.execute(
@@ -211,11 +214,41 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload) -> str
     if mode == "never" or (mode == "per_job_type" and job_type in approved_types(conn)):
         return "go"
     if not row:
+        # Lock the item while the preview is stored: a Forget deleting it right now finishes first, and then there is
+        # nothing to hold.
+        if check_item_id is not None and not conn.execute(
+                "SELECT 1 FROM check_items WHERE id = %s FOR KEY SHARE", (check_item_id,)).fetchone():
+            return "gone"
         conn.execute(
-            """INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements)
-               VALUES (NULL, %s, 'mcp', %s, %s)""",
-            (job_type, Jsonb({"hash": clean.hash(), "body": clean.payload}), Jsonb(clean.replacements)))
+            """INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, check_item_id,
+                                             person_ids, session_ids)
+               VALUES (NULL, %s, 'mcp', %s, %s, %s, %s, %s)""",
+            (job_type, Jsonb({"hash": clean.hash(), "body": clean.payload}), Jsonb(clean.replacements), check_item_id,
+             [int(p) for p in person_ids or ()], [int(x) for x in session_ids or ()]))
     return "held"
+
+
+def purge_previews(conn, person_ids=(), session_ids=()) -> int:
+    """Delete the requests on the Privacy page made from these people's or conversations' text, waiting or decided
+    (#275): a row linked to one of them, an outside model request of a job about one of these people or about a
+    chat these conversations are in, or a row whose replacements hold a stand-in of one of these people. Run before
+    their pseudonyms and conversations go. The outbound log keeps what was sent as a hash, counts and size only.
+    Returns the rows deleted."""
+    p = [int(x) for x in person_ids or ()]
+    s = [int(x) for x in session_ids or ()]
+    if not p and not s:
+        return 0
+    return conn.execute(
+        """DELETE FROM outbound_pending o
+            WHERE o.person_ids && %(p)s::bigint[] OR o.session_ids && %(s)s::bigint[]
+               OR o.job_id IN (SELECT j.id FROM jobs j
+                                WHERE j.scope->>'person_id' = ANY(%(p)s::bigint[]::text[])
+                                   OR j.scope->>'chat_id' IN (SELECT chat_id::text FROM sessions
+                                                               WHERE id = ANY(%(s)s::bigint[])))
+               OR (jsonb_typeof(o.replacements) = 'array' AND EXISTS (
+                       SELECT 1 FROM jsonb_array_elements(o.replacements) r
+                         JOIN pseudonyms ps ON ps.token = r->>'token'
+                        WHERE ps.person_id = ANY(%(p)s::bigint[])))""", {"p": p, "s": s}).rowcount
 
 
 def log_mcp(conn, clean: CleanPayload, tool: str, token_id: int | None = None) -> int:
