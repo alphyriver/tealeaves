@@ -202,6 +202,7 @@ services:
     environment:
       <<: *appenv
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:8081,127.0.0.1:8081}
+      MCP_TRUSTED_PROXIES: ${MCP_TRUSTED_PROXIES:-}
     ports: ["${MCP_BIND:-127.0.0.1}:8081:8081"]
     volumes:   # the service outside apps reach: no session.key, Telegram, sign-in or outside model keys.
                # The gateway key is for search, which embeds the query with the local model.

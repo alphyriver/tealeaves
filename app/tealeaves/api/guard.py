@@ -4,7 +4,8 @@ An extra check in front of the sign-in (#6), for a reverse proxy with forward au
 On a flat LAN anyone can skip the proxy and open the container's address directly, so set:
 
   API_TRUSTED_PROXIES  comma-separated addresses or networks the proxy connects from (10.20.0.1,10.0.0.0/24).
-                       A request from anywhere else gets 403.
+                       A request from anywhere else gets 403. Through the proxy, the limit on password tries
+                       counts the client's address from X-Forwarded-For (client_address).
   API_AUTH_HEADER      a header the proxy sets once someone has signed in (such as X-Forwarded-User). A request
                        without it, or with it empty, gets 403.
 
@@ -30,6 +31,32 @@ def parse_networks(text: str | None) -> list[Network]:
         if part:
             nets.append(ipaddress.ip_network(part, strict=False))  # a bad entry fails at start, not silently
     return nets
+
+
+def client_address(scope, trusted: list[Network]) -> str:
+    """The address a request came from, for limits and logs (#211). When the connection is from a trusted proxy,
+    the client is the right-most address in X-Forwarded-For that isn't a trusted proxy, since the proxy appends
+    the address it saw and anything to its left is the client's own claim. Otherwise, or when the header is missing
+    or malformed, it is the connecting address. uvicorn's own forwarded-header handling isn't used for this:
+    it would change the address ProxyGuard checks, so requests through the proxy would look like they skipped it."""
+    client = scope.get("client")
+    peer = client[0] if client else "unknown"
+    try:
+        ip = ipaddress.ip_address(peer)
+    except ValueError:
+        return peer
+    if not any(ip in net for net in trusted):
+        return peer
+    forwarded = b", ".join(v for k, v in scope.get("headers") or [] if k == b"x-forwarded-for").decode("latin-1")
+    hops = [h.strip() for h in forwarded.split(",") if h.strip()]
+    for hop in reversed(hops):
+        try:
+            hop_ip = ipaddress.ip_address(hop)
+        except ValueError:
+            return peer
+        if not any(hop_ip in net for net in trusted):
+            return str(hop_ip)
+    return str(ipaddress.ip_address(hops[0])) if hops else peer
 
 
 def from_env() -> dict:

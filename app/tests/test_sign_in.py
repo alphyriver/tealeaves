@@ -120,6 +120,26 @@ def test_tries_per_address(app, conn):
     assert client(app).post("/sign-in", data={"username": "admin", "password": PASSWORD}).status_code == 429
 
 
+def test_tries_per_client_behind_a_trusted_proxy(app, conn, monkeypatch):
+    """Through the proxy, each client has its own count (#211), and the header counts only from the proxy."""
+    from tealeaves import auth
+    monkeypatch.setenv("API_TRUSTED_PROXIES", "10.20.0.1")
+    proxy = client(app, client=("10.20.0.1", 4000))
+    wrong = {"username": "admin", "password": "wrong"}
+    for _ in range(auth.ADDRESS_TRIES):
+        conn.execute("INSERT INTO auth_failures (key) VALUES ('ip:192.168.1.9')")
+    conn.commit()
+    assert proxy.post("/sign-in", data=wrong, headers={"x-forwarded-for": "192.168.1.9"}).status_code == 429
+    assert proxy.post("/sign-in", data=wrong, headers={"x-forwarded-for": "192.168.1.10"}).status_code == 401
+    keys = [r[0] for r in conn.execute("SELECT key FROM auth_failures WHERE key LIKE 'ip:%' AND key <> "
+                                       "'ip:192.168.1.9'")]
+    assert keys == ["ip:192.168.1.10"]
+    # from anywhere else the header is ignored: the count is the connecting address's
+    direct = client(app, client=("192.168.1.50", 4000))
+    assert direct.post("/sign-in", data=wrong, headers={"x-forwarded-for": "192.168.1.9"}).status_code == 401
+    assert conn.execute("SELECT count(*) FROM auth_failures WHERE key = 'ip:192.168.1.50'").fetchone()[0] == 1
+
+
 def test_no_or_short_secret_means_no_sign_in(app, secrets):
     (secrets / "admin_password").unlink()
     r = client(app).post("/sign-in", data={"username": "admin", "password": ""})
