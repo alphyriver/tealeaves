@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block title %}Run {{ r.id }}{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/">Status</a> / <a href="/runs">Analysis runs</a> / Run {{ r.id }}</p>{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/log">Analysis log</a> / <a href="/runs">Analysis runs</a> / Run {{ r.id }}</p>{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% if msg %}<p class="ok">{{msg}}</p>{% endif %}
 {% set error = request.query_params.get('error') %}{% if error %}<p class="bad">{{error}}</p>{% endif %}

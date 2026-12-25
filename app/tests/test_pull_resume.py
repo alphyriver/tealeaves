@@ -146,12 +146,12 @@ def test_status_offers_to_resume_the_last_stopped_pull(conn):
         conn.execute("INSERT INTO imports (platform, source, status, error, messages_new) VALUES "
                      "('telegram', 'api', 'failed', 'interrupted: stopped for a restart', %s)", (new,))
     conn.commit()
-    page = TestClient(app).get("/").text
+    page = TestClient(app).get("/chats").text
     assert page.count("Stopped for a restart") == 2
     assert page.count("Carried on by the next pull.") == 1  # the older one: a later pull picked it up
     assert page.count('action="/imports/resume"') == 1  # only the latest pull can be resumed
 
     cfg.set_state(conn, "telegram_pull_requested_at", "2026-12-19T20:00:00")
     conn.commit()
-    page = TestClient(app).get("/").text
+    page = TestClient(app).get("/chats").text
     assert "Resuming now." in page and 'action="/imports/resume"' not in page

@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_runs.html" import runs_table %}{% from "_pager.html" import pager %}
 {% block title %}Analysis runs{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/">Status</a></p>{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/log">Analysis log</a></p>{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}

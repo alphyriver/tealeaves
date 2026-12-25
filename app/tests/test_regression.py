@@ -238,12 +238,12 @@ def test_report_is_kept_with_the_candidate_run_and_shown(conn, pair, tmp_path, m
     assert "New in the candidate, so not compared: politeness." in page
     assert "Replies that were valid JSON: 75.0% of 4 calls before" in page
     assert TestClient(app).get("/regression/999999", follow_redirects=False).headers["location"] == \
-        "/?error=No+such+regression+check."
+        "/log?error=No+such+regression+check."
     run_page = TestClient(app).get(f"/runs/{cand_llm}").text
     assert f'<a href="/regression/{rid}">Check {rid}</a> against runs {pair["base"]}' in run_page
     assert "1 tolerance broken" in run_page
     assert "Not checked yet" in TestClient(app).get(f"/runs/{pair['ids'][0]}").text
-    status = TestClient(app).get("/").text
+    status = TestClient(app).get("/log").text
     assert f'<a href="/regression/{rid}" class="bad">Differs from runs {pair["base"]}</a>' in status
 
 

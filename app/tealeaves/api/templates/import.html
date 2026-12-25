@@ -18,7 +18,7 @@ upload. Both end up in the same place, and the same message is never stored twic
 {% elif step == 'logged_in' %}
 <p class="key">Connected{% if account.phone_hint %} as {{ account.phone_hint }}{% endif %}.
 {% if mode == 'all' %}Pulls every chat{% else %}Pulls the {{ "{:,}".format(picked) }} chat{{ 's' if picked != 1 }} you picked{% endif %}{% if nightly and next_pull %}; the next pull starts {{ next_pull.strftime('%-d %b at %H:%M') }}{% elif not nightly %}, when you ask{% endif %}.</p>
-{% if running %}<p>A pull is running now: {{ "{:,}".format(running[1]) }} new message{{ 's' if running[1] != 1 }} so far. <a href="/">Follow its progress</a></p>{% endif %}
+{% if running %}<p>A pull is running now: {{ "{:,}".format(running[1]) }} new message{{ 's' if running[1] != 1 }} so far. <a href="/chats#imports">Follow its progress</a></p>{% endif %}
 <form class="inline" action="/telegram/pull" method="post"><button class="primary" {{ 'disabled' if running or pull_waiting }}>Pull now</button></form>
 <a class="button-link" href="/telegram">Choose chats</a>
 {% if running %}<p class="muted">Pull now waits until the running pull ends.</p>{% elif pull_waiting %}<p class="muted">Queued: the importer starts it within a minute.</p>{% endif %}

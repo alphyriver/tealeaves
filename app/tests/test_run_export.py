@@ -201,13 +201,13 @@ def test_export_command_and_button(conn, tmp_path, monkeypatch, capsys):
 
     monkeypatch.setitem(cfg.DEFAULTS["exports"], "runs_dir", str(tmp_path / "web"))
     c = TestClient(app)
-    status = c.get("/").text
+    status = c.get("/log").text
     assert f'action="/runs/{count}/export"' in status and f'action="/runs/{later}/export"' not in status
     page = c.get(f"/runs/{count}").text
     assert 'data-key="export"' in page and "Export this run" in page and "data-exported" not in page
     assert 'data-key="export"' not in c.get(f"/runs/{later}").text
-    r = c.post(f"/runs/{count}/export", data={"back": "/#runs"}, follow_redirects=False)
-    assert re.fullmatch(rf"/\?msg=Exported\+run\+{count}%3A\+3\+rows\+in\+\d{{4}}-\d\d-\d\d-run-{count}\.#runs",
+    r = c.post(f"/runs/{count}/export", data={"back": "/log#runs"}, follow_redirects=False)
+    assert re.fullmatch(rf"/log\?msg=Exported\+run\+{count}%3A\+3\+rows\+in\+\d{{4}}-\d\d-\d\d-run-{count}\.#runs",
                         r.headers["location"])
     page = c.get(f"/runs/{count}").text
     assert "data-exported" in page and "Export again" in page and str(tmp_path / "web") in page

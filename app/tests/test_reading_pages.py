@@ -168,6 +168,6 @@ def test_pages_render_the_figures(conn):
     assert 'href="/static/tealeaves.css?v=' in page
     people = client.get("/people").text
     assert "You track 1 person, out of 1 you have messages with." in " ".join(people.split()) and 'class="mirror small"' in people
-    status = client.get("/").text
+    status = client.get("/status").text
     assert "Reading through your chats" in status and "What has been read" in status
     assert "840 messages in the 1 chat you analyse" in status

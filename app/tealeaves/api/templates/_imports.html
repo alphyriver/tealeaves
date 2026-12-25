@@ -1,4 +1,4 @@
-{# One table of imports and Telegram pulls, newest first. Used on Status (the latest few) and on /imports. #}
+{# One table of imports and Telegram pulls, newest first. Used on Chats (the latest few) and on /imports. #}
 {% macro imports_table(imports, last_pull, pull_waiting, empty='No imports yet.') %}
 <table class="imports"><tr><th>Started</th><th>From</th><th>Result</th><th style="text-align:right">New</th></tr>
 {% for i in imports %}{% set pull = i.source == 'api' %}{% set stopped = i.status == 'failed' and (i.error or '').startswith('interrupted') %}
