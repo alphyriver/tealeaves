@@ -89,8 +89,8 @@
 | phone | on Chats it fades in with a tint | yes |
 | phone | the failed job that is new is marked on Status | yes |
 | phone | on Status it fades in with a tint | yes |
-| phone, reduced motion | the new import, and only it, is marked as new | **no**: `[[3, '', ''], [2, '', ''], [1, '', '']]` |
-| phone, reduced motion | the count that grew is tinted | **no**: `[[3, '', ''], [2, '', ''], [1, '', '']]` |
+| phone, reduced motion | the new import, and only it, is marked as new | yes |
+| phone, reduced motion | the count that grew is tinted | yes |
 | phone, reduced motion | on Chats nothing moves | yes |
 | phone, reduced motion | the failed job that is new is marked on Status | yes |
 | phone, reduced motion | on Status nothing moves | yes |
