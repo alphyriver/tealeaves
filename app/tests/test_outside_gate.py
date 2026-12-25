@@ -121,6 +121,10 @@ def test_the_privacy_page_and_mcp_say_what_waits_and_why(conn, fake_llm, outside
             "itself once every check passes.")
     assert said in page() and 'data-key="gate-wait"' in page()
     assert import_status()["jobs"]["waiting_for_privacy_checks"] == {"session_summary": 1}
+    _job(conn, "topics", status="waiting_gate")
+    _job(conn, "topics", status="waiting_gate")
+    conn.commit()
+    assert "Topics (2 requests) and Conversation summary wait, and nothing of them is sent" in page()
     lever["open"] = True
     assert 'data-key="gate-wait"' not in page() and "They all pass." in page()
 

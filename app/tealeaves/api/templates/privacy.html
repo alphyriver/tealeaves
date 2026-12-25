@@ -9,8 +9,8 @@ Questions you ask about your chats are answered here by your own model and never
 Anything that leaves, calls from connected apps included, goes out with names, numbers and places replaced. This page
 shows what's waiting, what has left, and what it looks like.</p>
 
-{% if budget %}{% call notice("This month's outside model budget is used up.", (budget.kinds|join(', ')) ~ (' wait' if budget.total > 1 else ' waits') ~ " until the budget resets on " ~ budget.resets ~ ". Nothing is sent before then unless you raise it.", '', 'budget') %}<a class="button-link" href="/settings/privacy#analysis.outside.monthly_token_budget">Raise the budget</a>{% endcall %}{% endif %}
-{% if gate_wait and not gate_open %}{% call notice("Requests to the outside model wait for the privacy checks.", (gate_wait.kinds|join(', ')) ~ (' wait' if gate_wait.total > 1 else ' waits') ~ ", and nothing of " ~ ('them' if gate_wait.total > 1 else 'it') ~ " is sent, because " ~ (gate_reasons|join('; ')) ~ ". This carries on by itself once every check passes.", '', 'gate-wait') %}<a class="button-link" href="#checks">See the checks</a>{% endcall %}{% endif %}
+{% if budget %}{% call notice("This month's outside model budget is used up.", budget.kinds ~ (' wait' if budget.total > 1 else ' waits') ~ " until the budget resets on " ~ budget.resets ~ ". Nothing is sent before then unless you raise it.", '', 'budget') %}<a class="button-link" href="/settings/privacy#analysis.outside.monthly_token_budget">Raise the budget</a>{% endcall %}{% endif %}
+{% if gate_wait and not gate_open %}{% call notice("Requests to the outside model wait for the privacy checks.", gate_wait.kinds ~ (' wait' if gate_wait.total > 1 else ' waits') ~ ", and nothing of " ~ ('them' if gate_wait.total > 1 else 'it') ~ " is sent, because " ~ (gate_reasons|join('; ')) ~ ". This carries on by itself once every check passes.", '', 'gate-wait') %}<a class="button-link" href="#checks">See the checks</a>{% endcall %}{% endif %}
 
 <h2 id="waiting">Waiting for your OK</h2>
 {% if waiting %}

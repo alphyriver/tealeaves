@@ -1921,12 +1921,13 @@ def _sample(conn, c, text: str):
 
 
 def _held_kinds(conn, status: str) -> dict | None:
-    """The requests waiting in a status, by kind: {"kinds": in words, "total"}, or None when none wait."""
+    """The requests waiting in a status: {"kinds": which, in words, "total"}, or None when none wait."""
     rows = conn.execute("SELECT type, count(*) FROM jobs WHERE status = %s GROUP BY type ORDER BY count(*) DESC, type",
                         (status,)).fetchall()
     if not rows:
         return None
-    return {"kinds": [outbound.purpose_label(t) + (f" ({n:,} requests)" if n > 1 else "") for t, n in rows],
+    kinds = [outbound.purpose_label(t) + (f" ({n:,} requests)" if n > 1 else "") for t, n in rows]
+    return {"kinds": " and ".join(filter(None, [", ".join(kinds[:-1]), kinds[-1]])),
             "total": sum(n for _t, n in rows)}
 
 
