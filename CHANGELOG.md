@@ -4,6 +4,23 @@ Release notes for each version, newest first. The release pull request adds each
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 
+## [0.11.0](https://github.com/alphyriver/tealeaves/compare/v0.10.2...v0.11.0) (2026-12-25)
+
+
+### Fixes
+
+* count password tries and refused MCP tokens per real client ([#218](https://github.com/alphyriver/tealeaves/issues/218)) ([a377272](https://github.com/alphyriver/tealeaves/commit/a3772728bf31b2c5f94ff9af092abe9a472c7339))
+* drop capabilities and privilege gain in the compose file ([#216](https://github.com/alphyriver/tealeaves/issues/216)) ([53f9b69](https://github.com/alphyriver/tealeaves/commit/53f9b6993afe2a712d7fff8d1f0e0f045efe257b))
+* give each service only the secret files it reads ([#213](https://github.com/alphyriver/tealeaves/issues/213)) ([3b56829](https://github.com/alphyriver/tealeaves/commit/3b56829220cd3fda3d9b7e9b8f123d5846b4f736))
+* give the Grafana role views of numbers and labels, not tables ([#217](https://github.com/alphyriver/tealeaves/issues/217)) ([3725cef](https://github.com/alphyriver/tealeaves/commit/3725cef439c50154606556db1f9a07940e394e17))
+* keep error messages out of container logs ([#215](https://github.com/alphyriver/tealeaves/issues/215)) ([ad9464b](https://github.com/alphyriver/tealeaves/commit/ad9464b4d8ac07671bafbc521143ecfa0cf7dcc0))
+
+
+### Docs
+
+* a threat model, with what is left to you and how to rotate each secret ([#219](https://github.com/alphyriver/tealeaves/issues/219)) ([6904b4f](https://github.com/alphyriver/tealeaves/commit/6904b4fc3a1d06035973fa605102f95b8dadf1b6))
+* **privacy:** what a fresh database does to the name-model gate ([#233](https://github.com/alphyriver/tealeaves/issues/233)) ([11faf30](https://github.com/alphyriver/tealeaves/commit/11faf30b3dbc059b9c2a6b129507ce018a6136bf))
+
 ## [0.10.2](https://github.com/alphyriver/tealeaves/compare/v0.10.1...v0.10.2) (2026-12-24)
 
 
