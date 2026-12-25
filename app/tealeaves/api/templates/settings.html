@@ -24,19 +24,19 @@ what it starts as. Changes apply from the next run.</p>
 {% for val, w in f.choices %}<label class="tick"><input type="radio" name="{{ f.key }}" value="{{ val }}"{{ ' checked' if val == v }}> {{ w }}</label>{% endfor %}
 </fieldset>
 {%- elif f.kind == 'choice' -%}
-<select name="{{ f.key }}" aria-label="{{ f.label }}"{{ ' disabled' if f.key.startswith('analysis.routes.') and not reviewer_on }}>
+<select id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" aria-label="{{ f.label }}"{{ ' disabled' if f.key.startswith('analysis.routes.') and not reviewer_on }}>
 {% for val, w in sp.choices(f, v) %}<option value="{{ val }}"{{ ' selected' if val == v }}>{{ w }}</option>{% endfor %}
 </select>
 {%- elif f.kind == 'int' -%}
-<span class="unit"><input type="text" inputmode="numeric" name="{{ f.key }}" value="{{ '{:,}'.format(v) if v is not none }}" aria-label="{{ f.label }}"> {{ f.unit }}</span>
+<span class="unit"><input type="text" inputmode="numeric" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ '{:,}'.format(v) if v is not none }}" aria-label="{{ f.label }}"> {{ f.unit }}</span>
 {%- elif f.kind == 'date' -%}
-<input type="date" name="{{ f.key }}" value="{{ v or '' }}" aria-label="{{ f.label }}">
+<input type="date" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ v or '' }}" aria-label="{{ f.label }}">
 {%- elif f.kind == 'time' -%}
-<input type="time" name="{{ f.key }}" value="{{ sp.daily_time(v) or '' }}" aria-label="{{ f.label }}">
+<input type="time" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ sp.daily_time(v) or '' }}" aria-label="{{ f.label }}">
 {%- elif f.kind == 'text_list' -%}
-<input type="text" name="{{ f.key }}" value="{{ (v or [])|join(', ') }}" aria-label="{{ f.label }}">
+<input type="text" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ (v or [])|join(', ') }}" aria-label="{{ f.label }}">
 {%- else -%}
-<input type="text" inputmode="numeric" name="{{ f.key }}" value="{{ v if v is not none }}" aria-label="{{ f.label }}">
+<input type="text" inputmode="numeric" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ v if v is not none }}" aria-label="{{ f.label }}">
 {%- endif -%}
 {%- endmacro %}
 
@@ -59,9 +59,10 @@ what it starts as. Changes apply from the next run.</p>
 <p>New chats: {{ new_chats }}.</p><a href="/telegram#chats">Choose which chats to pull</a>
 {%- elif r.id == 'events' -%}
 <label class="tick off"><input type="checkbox" disabled> Not available yet</label>
-{%- elif r.id == 'routes' -%}
-<table class="routes"><tbody>{% for f in r.fields %}<tr><th scope="row">{{ f.label }}</th><td>{{ control(f) }}</td></tr>{% endfor %}</tbody></table>
-{% if not reviewer_on %}<p class="default">Sending to an outside model is No, so every job runs on your own model.</p>{% endif %}
+{%- elif r.fields|length > 1 -%}
+{# Several values in one row: each gets its own visible label, so no control is a bare "On" or a bare number. #}
+<table class="routes"><tbody>{% for f in r.fields %}{% if f.kind in ('bool', 'radio') %}<tr><td colspan="2">{{ control(f) }}</td></tr>{% else %}<tr><th scope="row"><label for="f-{{ f.key|replace('.', '-') }}">{{ f.label }}</label></th><td>{{ control(f) }}</td></tr>{% endif %}{% endfor %}</tbody></table>
+{% if r.id == 'routes' and not reviewer_on %}<p class="default">Sending to an outside model is No, so every job runs on your own model.</p>{% endif %}
 {%- else -%}
 {% for f in r.fields %}{{ control(f) }}{% endfor %}
 {%- if r.id == 'pull_time' %}<p class="default">{{ tz }} time. Nightly pulls are {{ 'on' if nightly else 'off' }}. <a href="/telegram">Turn nightly pulls on or off</a></p>{% endif %}

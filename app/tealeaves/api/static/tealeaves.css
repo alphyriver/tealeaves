@@ -471,6 +471,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .settings .routes { width: 100%; border-collapse: collapse; }
 .settings .routes th { text-align: left; font: 0.95rem var(--serif); padding: 0.3rem 0.75rem 0.3rem 0; border: 0; }
 .settings .routes td { padding: 0.3rem 0; border: 0; width: 1%; }
+.settings .routes td[colspan] { width: auto; }
 .settings .set .how .routes select { width: auto; }
 .settings h3.less { margin: 2rem 0 0; font-style: normal; color: var(--ink-soft); }
 .settings .save { margin: 1.25rem 0 0; }
