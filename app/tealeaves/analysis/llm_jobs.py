@@ -149,6 +149,7 @@ class Ctx:
         self.budget(job_type, system, schema).check(user)
         schema = answer_schema or SCHEMAS[schema or job_type]
         if route == "outside":
+            outbound.check_gate(self.conn, self.c)  # before the work of replacing names; send_to_outside checks again
             clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"outside:{job_type}")
             msgs = [{"role": "system", "content": clean.payload["system"]},
                     {"role": "user", "content": clean.payload["user"]}]

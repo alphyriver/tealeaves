@@ -332,7 +332,7 @@ def test_privacy_lists_each_check_in_words(conn, secrets, monkeypatch):
     _routes(monkeypatch, None)
     conn.commit()
     page = _flat(_client().get("/privacy").text)
-    assert "Checks before free text goes out" in page and "those tasks wait and nothing of them is sent" in page
+    assert "Checks before free text goes out" in page and "they wait and nothing of them is sent" in page
     assert "Names caught on your own chats Not yet. Not measured yet" in page
     assert "Name model Not yet. Off. Train it" in page
     assert "Your own model Not yet. Where it runs couldn't be checked" in page
