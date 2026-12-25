@@ -3,7 +3,7 @@
 Three calls don't warrant boto3 and botocore, tens of megabytes in the image, so this signs requests itself over the
 httpx client the app already has. It uses path-style addresses (endpoint/bucket/object), which S3-compatible servers
 such as SeaweedFS, MinIO and Garage take, and AWS too. The signer is tested against the examples AWS publishes
-(tests/test_s3.py). Only photos.py uses it, and only when storage.photos is s3.
+(tests/test_photos_s3.py). Only photos.py uses it, and only when storage.photos is s3.
 """
 from __future__ import annotations
 
