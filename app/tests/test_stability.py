@@ -136,13 +136,24 @@ def _tools() -> dict[str, str]:
 
 
 def test_the_page_lists_every_mcp_tool_with_its_parameters():
-    on_page = {r[0].strip("`"): r[1] for r in _rows(_section("MCP tools"))}
-    assert on_page == _tools()
+    from tealeaves.mcp_server import tokens
+    current, retired = _section("MCP tools").split("### Retired MCP tools")
+    on_page = {r[0].strip("`"): r[1] for r in _rows(current)}
+    assert on_page == {name: params for name, params in _tools().items() if name not in tokens.RETIRED_TOOLS}
+    assert {r[0].strip("`"): r[1].strip("`") for r in _rows(retired)} == tokens.RETIRED_TOOLS
 
 
 def test_every_tool_on_the_page_is_one_a_token_can_be_given():
     from tealeaves.mcp_server import tokens
-    assert set(_tools()) == set(tokens.TOOLS)
+    assert set(_tools()) == set(tokens.TOOLS) | set(tokens.RETIRED_TOOLS)
+    assert set(tokens.RETIRED_TOOLS.values()) <= set(tokens.TOOLS)
+
+
+def test_a_retired_tool_takes_the_same_parameters_as_its_new_name():
+    from tealeaves.mcp_server import tokens
+    tools = _tools()
+    for old, new in tokens.RETIRED_TOOLS.items():
+        assert tools[old] == tools[new], old
 
 
 @pytest.mark.parametrize("kind", ["ollama", None])

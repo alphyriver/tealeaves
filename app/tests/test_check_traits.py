@@ -126,9 +126,9 @@ def test_outside_rates_over_mcp_from_the_summaries_and_no_real_name_is_served(co
                                                   "check_pairs": "none", **TRAITS_ON}))
     conn.commit()
     caller = _caller(conn)
-    listed = _as(caller, server.work_list)["batches"]
+    listed = _as(caller, server.check_list)["batches"]
     assert [(b["kind"], b["to_label"]) for b in listed] == [("trait rating", 1)]
-    out = _as(caller, server.work_next, kind="trait rating")
+    out = _as(caller, server.check_next, kind="trait rating")
     (task,) = out["tasks"]
     assert set(task) == {"task", "kind", "instructions", "answer_schema", "summaries"}
     assert task["summaries"].startswith("S1: ") and task["summaries"].count("\nS") == 2  # three summaries
@@ -141,7 +141,7 @@ def test_outside_rates_over_mcp_from_the_summaries_and_no_real_name_is_served(co
     for secret in SECRETS:
         assert secret.lower() not in text
     assert "person_" in text
-    res = _as(caller, server.work_submit, task["task"], _answer(), model="example-reviewer-1")
+    res = _as(caller, server.check_submit, task["task"], _answer(), model="example-reviewer-1")
     assert res["left"] == 0
     answer, model, version, finding = conn.execute(
         "SELECT answer, label_model, prompt_version, finding_id FROM check_items").fetchone()

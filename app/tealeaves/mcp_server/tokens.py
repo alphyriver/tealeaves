@@ -6,10 +6,11 @@ enough (a slow password hash protects guessable secrets, which these are not). R
 keeps the old hash working for ROTATE_GRACE, so the app using it can be updated. Revoking stops it at once.
 
 Each token may call only the tools in its scope. Every token sees stand-ins (Person_017) and never names: there
-is no option to send real names to any outside app (#46, 2026-12-19). The work tools (#41) read conversation text
-with stand-ins and save the reviewing model's ratings and picks, so they are in no preset but their own ("Ratings and picks"),
-and the server token doesn't get them: you give them to a token on purpose. Tokens given the check tools before
-they were renamed keep them (migration 022).
+is no option to send real names to any outside app (#46, 2026-12-19). The check tools (#41) read conversation text
+with stand-ins and save the reviewing model's checks of the local model's work, so they are in no preset but their
+own ("Checks by the reviewing model"), and the server token doesn't get them: you give them to a token on purpose.
+They were the work tools from migration 022 until 0.12.0 (#162); tokens given those keep them under the check names
+(migration 040), and the old names still answer, with a warning, until 0.13.0 (RETIRED_TOOLS).
 
 The token in secrets/mcp_token (TEALEAVES_MCP_TOKEN) still works, as "the server token", until it is removed.
 """
@@ -42,7 +43,7 @@ READ_TOOLS = {
 # or changed on the Integrations page with it ticked, as tokens made before it don't list it either.
 SERVER_TOOLS = ("list_people", "person_profile", "self_profile", "get_metrics", "open_loops")
 # Free text with stand-ins (#1): conversation summaries, topic names, life events and search over summaries. A name
-# the anonymiser misses would go out with them, so they have their own preset, like the work tools, and every one
+# the anonymiser misses would go out with them, so they have their own preset, like the check tools, and every one
 # of them refuses while the privacy gate (#3, privacy/gate.py) is shut.
 TEXT_TOOLS = {
     "summaries": "Conversation summaries (free text with stand-ins)",
@@ -50,17 +51,21 @@ TEXT_TOOLS = {
     "life_events": "Life events (free text with stand-ins)",
     "search": "Search the conversation summaries",
 }
-WORK_TOOLS = {
-    "work_list": "Work waiting for the reviewing model",
-    "work_next": "Work to do (conversation text with stand-ins)",
-    "work_submit": "Save the reviewing model's ratings and picks",
+CHECK_TOOLS = {
+    "check_list": "Checks waiting for the reviewing model",
+    "check_next": "Checks to do (conversation text with stand-ins)",
+    "check_submit": "Save the reviewing model's answers to checks",
 }
-TOOLS = {**READ_TOOLS, **TEXT_TOOLS, **WORK_TOOLS}
+# Every kind of task the reviewing model does is a check of the local model's work, named check_* in config, jobs
+# and pages, so the MCP tools say so too (#162). The old names answer as the new ones, with a warning in the log,
+# until 0.13.0 (docs/stability.md).
+RETIRED_TOOLS = {"work_list": "check_list", "work_next": "check_next", "work_submit": "check_submit"}
+TOOLS = {**READ_TOOLS, **TEXT_TOOLS, **CHECK_TOOLS}
 # Ready-made scopes offered when making a token. "custom" lets you tick tools one by one.
 PRESETS = {
     "all": ("All read tools", tuple(READ_TOOLS)),
     "text": ("Summaries and search", tuple(TEXT_TOOLS)),
-    "work": ("Ratings and picks", tuple(WORK_TOOLS)),
+    "checks": ("Checks by the reviewing model", tuple(CHECK_TOOLS)),
     "metrics": ("Metrics only", ("get_metrics",)),
 }
 EXPIRY_CHOICES = {"": "Never", "30": "After 30 days", "90": "After 90 days", "365": "After a year"}
@@ -87,8 +92,13 @@ def new_value() -> str:
     return PREFIX + secrets.token_urlsafe(32)
 
 
+def current_names(tools) -> list[str]:
+    """Tool names as they are now: a retired name read as the name that replaced it."""
+    return [RETIRED_TOOLS.get(t, t) for t in tools or ()]
+
+
 def scope_label(scope) -> str:
-    scope = tuple(t for t in TOOLS if t in set(scope or ()))
+    scope = tuple(t for t in TOOLS if t in set(current_names(scope)))
     for label, tools in PRESETS.values():
         if scope == tools:
             return label
@@ -97,7 +107,7 @@ def scope_label(scope) -> str:
 
 def clean_scope(tools) -> list[str]:
     """The tools asked for, known ones only, in page order."""
-    wanted = set(tools or ())
+    wanted = set(current_names(tools))
     return [t for t in TOOLS if t in wanted]
 
 
@@ -157,7 +167,7 @@ def lookup(conn, value: str) -> Caller | None:
     # The lookup is by hash; compare again in constant time so no code path compares the raw value.
     if not (hmac.compare_digest(current, h) or (prev and hmac.compare_digest(prev, h))):
         return None
-    return Caller(tid, name, tuple(scope))
+    return Caller(tid, name, tuple(current_names(scope)))
 
 
 def server_token_matches(value: str, secret: str | None) -> bool:

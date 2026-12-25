@@ -1,10 +1,10 @@
-"""The work queue (#41): The reviewing model does ratings and picks through the tealeaves MCP server, so the model switch and the
+"""The reviewing model's checks (#41): the reviewing model checks the local model's work through the tealeaves MCP server, so the model switch and the
 short-conversation threshold need no hand work. No outside model API key is needed: the reviewing model is the MCP client, on the
-owner's own account, and reaches tealeaves only through the MCP server's work tools (work_list, work_next and
-work_submit in mcp_server/server.py). The app never calls out: someone starts an MCP client session and asks it.
+owner's own account, and reaches tealeaves only through the MCP server's check tools (check_list, check_next and
+check_submit in mcp_server/server.py). The app never calls out: someone starts an MCP client session and asks it.
 
 The queue is the reviewing model's batches on the Checks page (#50): each item belongs to a batch, which is the run it was made
-in, and is of one kind of work (KINDS), with its prompt, its prompt version and the JSON schema its answer must
+in, and is of one kind of check (KINDS), with its prompt, its prompt version and the JSON schema its answer must
 follow. Each kind has a switch on the Settings page (analysis.routes.<kind>, off until switched on). Five kinds so
 far:
 - check_labels: the 50 conversations (follow-up questions and sharing on each side, and disagreement);
@@ -64,7 +64,7 @@ def _rating(top: int) -> dict:
 
 @dataclass(frozen=True)
 class Kind:
-    """A kind of work on the queue: its key (the switch analysis.routes.<job>, its prompt, and the job type of a
+    """A kind of check on the queue: its key (the switch analysis.routes.<job>, its prompt, and the job type of a
     request held for your approval), the Checks batches it labels, what the tools call it, the schema an answer
     must match, and whether each item is served once (looks (None,)) or twice with the summaries swapped."""
     job: str
@@ -112,9 +112,9 @@ JOB_FOR_KIND = {k.batch_kind: k.job for k in KINDS.values()}
 KIND_WORDS = {k.job: k.words for k in KINDS.values()}
 SCHEMAS = {k.job: k.schema for k in KINDS.values()}
 # What the Checks page offers to paste into the reviewing model: the app never starts an MCP client session itself.
-PASTE_PROMPT = ("Use the tealeaves MCP server's work tools to do the ratings and picks waiting in tealeaves: call "
-                "work_list, then work_next for tasks and work_submit for each answer, following each task's "
-                "instructions and answer_schema exactly, until work_next has nothing left. Give the model you are "
+PASTE_PROMPT = ("Use the tealeaves MCP server's check tools to do the checks waiting in tealeaves: call "
+                "check_list, then check_next for tasks and check_submit for each answer, following each task's "
+                "instructions and answer_schema exactly, until check_next has nothing left. Give the model you are "
                 "as model.")
 TASK_RE = re.compile(r"C(\d+)(?:\.([12]))?")
 
@@ -132,7 +132,7 @@ def kind_for(value: str | None) -> Kind | None:
     for k in KINDS.values():
         if v in (k.job, k.words, k.words + "s"):
             return k
-    raise TaskError("unknown kind: use one from work_list (" + ", ".join(k.words for k in KINDS.values()) + ")")
+    raise TaskError("unknown kind: use one from check_list (" + ", ".join(k.words for k in KINDS.values()) + ")")
 
 
 # ---------------------------------------------------------------- starting
@@ -174,7 +174,7 @@ def unfinished(conn) -> list[dict]:
 
 
 def open_batches(conn, c: cfg.Config, kind: Kind | None = None) -> list[dict]:
-    """The reviewing model's unfinished batches whose kind of work is switched on (only of `kind` if given), oldest first, with
+    """The reviewing model's unfinished batches whose kind of check is switched on (only of `kind` if given), oldest first, with
     what each kind is called."""
     out = []
     for b in sorted(unfinished(conn), key=lambda b: b["id"]):
@@ -316,7 +316,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
                 continue
             # conversation text: swept by the local model where anonymiser.llm_sweep is on, as anything sent to the reviewing model
             raw = _raw_task(ctx, job, item, look)
-            clean = ctx.anon.pseudonymise(raw, purpose="mcp:work_next",
+            clean = ctx.anon.pseudonymise(raw, purpose="mcp:check_next",
                                           sweep=bool(ctx.c.get("anonymiser.llm_sweep")), keep=FIXED_FIELDS,
                                           caps=True)
             # The conversation's layout must come through as it was (#132): a stand-in that ate a line header, a
@@ -383,22 +383,22 @@ def submit(conn, c: cfg.Config, task: str, answer: dict, model: str, token_id: i
     """Save the reviewing model's answer to one task. Returns what was saved and how many tasks its batch has left."""
     m = TASK_RE.fullmatch(str(task or "").strip())
     if not m:
-        raise TaskError("unknown task: use the task value from work_next")
+        raise TaskError("unknown task: use the task value from check_next")
     iid, look = int(m.group(1)), int(m.group(2)) if m.group(2) else None
     row = conn.execute(
         """SELECT b.id, b.kind, i.answered_at, i.a_first, i.answer FROM check_items i
            JOIN check_batches b ON b.id = i.batch_id WHERE i.id = %s""", (iid,)).fetchone()
     if row is None:
-        raise TaskError("unknown task: use the task value from work_next")
+        raise TaskError("unknown task: use the task value from check_next")
     bid, kind, answered, a_first, stored = row
     job = JOB_FOR_KIND[kind]
     work = KINDS[job]
     if cfg.check_route(c, job) != "mcp":
-        raise TaskError("this kind of work is switched off in tealeaves")
+        raise TaskError("this kind of check is switched off in tealeaves")
     if answered is not None:
         raise TaskError("this task is already answered")
     if look not in work.looks:
-        raise TaskError("unknown task: use the task value from work_next")
+        raise TaskError("unknown task: use the task value from check_next")
     if drop_unsendable(conn, bid):
         if not conn.execute("SELECT 1 FROM check_items WHERE id = %s", (iid,)).fetchone():
             raise TaskError("this task is no longer available")
@@ -430,10 +430,10 @@ def _left(conn, bid: int) -> int:
     return row[1] if row else 0
 
 
-# ---------------------------------------------------------------- for the page and work_list
+# ---------------------------------------------------------------- for the page and check_list
 
 def listing(conn, c: cfg.Config, kind: Kind | None = None) -> list[dict]:
-    """The reviewing model's open batches as work_list shows them: no subject lines, no names."""
+    """The reviewing model's open batches as check_list shows them: no subject lines, no names."""
     return [{"batch": b["id"], "kind": KINDS[b["job"]].words, "title": b["title"], "labelled": b["done"],
              "to_label": b["total"] - b["done"]} for b in open_batches(conn, c, kind)]
 

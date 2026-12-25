@@ -13,7 +13,7 @@ doc (snapshots in `../docs/`).
 | importer | Watches `data/inbox` for Telegram exports (JSON, HTML or a zip of either); optional nightly pull (off) | none |
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metrics push (GPU) | none |
 | api | Settings, tracking, exclusions, approvals, outbound log, anonymiser preview | 127.0.0.1:8080 |
-| mcp | MCP server for AI clients: list_people, person_profile, self_profile, get_metrics, open_loops, import_status; summaries, topics, life_events and search (free text, behind the privacy gate); and the work tools work_list, work_next and work_submit for ratings and picks | 127.0.0.1:8081 |
+| mcp | MCP server for AI clients: list_people, person_profile, self_profile, get_metrics, open_loops, import_status; summaries, topics, life_events and search (free text, behind the privacy gate); and the check tools check_list, check_next and check_submit for the reviewing model's checks | 127.0.0.1:8081 |
 | backup | An encrypted copy of the database every night into `backups/`, kept 7 nightly and 4 weekly ([backups](../docs/backups.md)) | none |
 | names | The name-detection model the anonymiser asks. Only with `--profile names`, once trained (below) | none |
 | ollama | Local models on a local GPU. Only with `--profile ollama`; skip if you run your own model server | internal |

@@ -5,7 +5,7 @@ Every metric the app shows is in REGISTRY with how it is made:
 - a model's output (the local LLM, the mood and emotion classifiers): **AI, not checked** until a second model's
   answers can be set against it, then **Models agree** or **Models disagree** by a stated threshold.
 
-The second model is the reviewing model through the MCP work queue (#41): its trait ratings (#37) against the local model's
+The second model is the reviewing model through the MCP check tools (#41): its trait ratings (#37) against the local model's
 ratings of the same people, and its conversation labels against the counts in the local model's summaries. Its
 model is the one the MCP client reported, which the app can't verify. Two models agreeing shows they are
 consistent, not that they are right.

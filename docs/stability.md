@@ -80,6 +80,17 @@ optional ones may be added, and the fields of its answer may be added to but are
 | `topics` | `person`?, `cursor`? |
 | `life_events` | `person`?, `cursor`? |
 | `search` | `query`, `person`?, `cursor`? |
-| `work_list` | `kind`? |
-| `work_next` | `kind`?, `batch`?, `limit`? |
-| `work_submit` | `task`, `answer`, `model`? |
+| `check_list` | `kind`? |
+| `check_next` | `kind`?, `batch`?, `limit`? |
+| `check_submit` | `task`, `answer`, `model`? |
+
+### Retired MCP tools
+
+Each answers as the tool that replaced it, with a warning in the MCP server's log, until it is removed. Tokens given
+a retired tool were moved to its new name by the migration that retired it.
+
+| Retired tool | Answers as | Retired in | Removed in |
+| --- | --- | --- | --- |
+| `work_list` | `check_list` | 0.12.0 | 0.13.0 |
+| `work_next` | `check_next` | 0.12.0 | 0.13.0 |
+| `work_submit` | `check_submit` | 0.12.0 | 0.13.0 |

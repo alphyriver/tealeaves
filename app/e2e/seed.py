@@ -250,7 +250,7 @@ def seed(today: date | None = None) -> dict:
 
         laptop, _ = tokens.create(conn, "laptop", list(tokens.READ_TOOLS))
         tokens.create(conn, "phone", ["list_people", "person_profile"], days=90)
-        tokens.create(conn, "labelling", list(tokens.WORK_TOOLS))  # Claude's ratings and picks (#41)
+        tokens.create(conn, "labelling", list(tokens.CHECK_TOOLS))  # Claude's checks (#41)
         for job in ("check_labels", "check_short", "check_pairs", "check_traits", "check_politeness"):  # on, as for Claude's batches below
             cfg.set_ui_setting(conn, f"analysis.routes.{job}", "mcp")
         conn.execute("UPDATE mcp_tokens SET last_used_at = now() - interval '2 hours' WHERE id = %s", (laptop,))
