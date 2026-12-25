@@ -627,7 +627,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   .pulls select, .chatlist .pulls select { min-height: 44px; }
   .chatlist .pulls select { width: 8.25rem; }
   .picker a { min-height: 44px; }
-  .showfind .find, .showfind .find input[type=search] { flex: 1 1 8rem; min-height: 44px; }
+  .showfind .find input[type=search] { flex: 1 1 0; min-width: 0; min-height: 44px; }
   .showfind .find { flex-wrap: nowrap; flex-basis: 100%; }
   .showfind .find label { flex: none; }
   .chatlist td.num { text-align: left; }
