@@ -610,7 +610,7 @@ def import_status() -> dict:
         waiting: dict[str, dict[str, int]] = {}
         for typ, status, n in conn.execute(
                 """SELECT type, status, count(*) FROM jobs
-                   WHERE status IN ('running', 'pending', 'awaiting_approval', 'waiting_budget')
+                   WHERE status IN ('running', 'pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')
                    GROUP BY 1, 2 ORDER BY 1, 2""").fetchall():
             waiting.setdefault(status, {})[typ] = n
         failed = dict(conn.execute(
@@ -626,7 +626,8 @@ def import_status() -> dict:
                      "nightly_pull": bool(c.get("import.platforms.telegram.api_pull"))},
         "jobs": {"running": waiting.get("running", {}), "waiting": waiting.get("pending", {}),
                  "waiting_for_approval": waiting.get("awaiting_approval", {}),
-                 "waiting_for_budget": waiting.get("waiting_budget", {}), "failed_last_day": failed},
+                 "waiting_for_budget": waiting.get("waiting_budget", {}),
+                 "waiting_for_privacy_checks": waiting.get("waiting_gate", {}), "failed_last_day": failed},
         "notes": "Times are hours ago. Job types are tealeaves' own names for its analysis steps. A failed job's "
                  "error isn't given: it can hold text from the chats.",
     }

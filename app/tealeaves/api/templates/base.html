@@ -1,6 +1,9 @@
 <!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>tealeaves{% if self.title() != "tealeaves" %}: {{ self.title() }}{% endif %}</title>
+<link rel="icon" href="{{ asset('favicon.ico') }}" sizes="16x16 32x32">
+<link rel="icon" href="{{ asset('favicon.svg') }}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{{ asset('apple-touch-icon.png') }}">
 <link rel="preload" href="/static/fonts/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ asset('tealeaves.css') }}">
 <script src="{{ asset('htmx.min.js') }}"></script>
@@ -13,7 +16,7 @@
 <span>{{label}}</span>{% if count %}<span class="count{{' waiting' if waiting}}">{{count}}{{ ' ' ~ unit if unit }}</span>{% endif %}</a></li>
 {%- endmacro %}
 <nav class="contents" aria-label="Contents">
-<a class="wordmark" href="/">tealeaves</a>
+<a class="wordmark" href="/"><img src="{{ asset('logo.svg') }}" alt="" width="27" height="27">tealeaves</a>
 <details open id="contents"><summary>Contents</summary>
 {% set editor = not (request.state.account and request.state.account.access == 'user') %}
 {% macro group(key, label) -%}

@@ -192,6 +192,9 @@
    "waiting_for_budget": {
     "*": "number"
    },
+   "waiting_for_privacy_checks": {
+    "*": "number"
+   },
    "failed_last_day": {
     "*": "number"
    }

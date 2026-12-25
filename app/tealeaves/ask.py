@@ -49,7 +49,7 @@ def ask(conn, question: str, person_id: str | int | None = None, date_from: str 
             raise QuestionError("Pick the person again.") from None
         row = conn.execute("SELECT excluded OR forgotten_at IS NOT NULL FROM persons WHERE id = %s", (pid,)).fetchone()
         if row is None or row[0]:
-            raise QuestionError("That person is excluded or forgotten, so their conversations can't be asked about.")
+            raise QuestionError("That person is kept out or forgotten, so their conversations can't be asked about.")
     start, end = _day(date_from, "from"), _day(date_to, "to")
     if start and end and start > end:
         raise QuestionError("The from date is after the to date. Swap them, or leave one empty.")
