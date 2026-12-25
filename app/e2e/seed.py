@@ -1,5 +1,5 @@
 """The demo seed for screenshots: the synthetic export (invented people only), three tracked people with summaries,
-topics, open loops and the app's ratings, your own ratings of six people (#54), the analysis runs that made them (one pinned, with a regression check against it), life events, mood check-ins, the Telegram chat list, a connected-app token and a
+topics, open loops and the app's ratings, four more people the local model described, the analysis runs that made them (one pinned, with a regression check against it), life events, the Telegram chat list, a connected-app token and a
 few sends. Nothing here is real.
 
     DATABASE_URL=... python -m e2e.seed        # from the app folder; empties the database first
@@ -19,21 +19,13 @@ from tealeaves.importers import telegram_desktop
 from tealeaves.mcp_server import tokens
 
 TRACKED = ("Mei Ling Tan", "Darren Koh", "Priya Nair")
-# The app's Big Five per person (1-5) and your ratings (#54): TIPI answers in item order and closeness as
-# (days ago, 1-7). Invented, varied enough that the ranks by you and by the app differ.
+# The app's Big Five per person (1-5). Invented, varied enough that the ranks differ.
 MODEL_BIG_FIVE = {
     "Mei Ling Tan": (4, 3, 4, 5, 3), "Darren Koh": (2, 4, 2, 3, 4), "Priya Nair": (4, 4, 3, 4, 3),
     "Wei Jie Lim": (3, 2, 5, 4, 3), "Siew Hua Ong": (3, 4, 2, 4, 4), "Marcus Teo": (3, 5, 3, 2, 4),
     "Aisyah Rahman": (5, 3, 4, 5, 2),
 }
-RATED = {
-    "Darren Koh": ([3, 3, 6, 2, 4, 6, 5, 2, 6, 4], [(130, 3), (12, 5)]),
-    "Priya Nair": ([5, 2, 6, 3, 6, 3, 6, 2, 5, 2], [(100, 6)]),
-    "Wei Jie Lim": ([7, 3, 3, 3, 5, 1, 5, 5, 4, 3], [(12, 4)]),
-    "Siew Hua Ong": ([3, 2, 5, 4, 4, 5, 6, 3, 4, 4], [(12, 5)]),
-    "Marcus Teo": ([4, 4, 7, 3, 4, 4, 3, 1, 5, 5], [(12, 2)]),
-    "Aisyah Rahman": ([6, 1, 4, 5, 6, 2, 7, 4, 3, 2], [(12, 6)]),
-}
+DESCRIBED = ("Darren Koh", "Priya Nair", "Wei Jie Lim", "Siew Hua Ong", "Marcus Teo", "Aisyah Rahman")
 DEMO_SENTIMENT = "cardiffnlp/twitter-xlm-roberta-base-sentiment@demo"
 DEMO_ROUTES = [{"alias": "local-reader", "model": "openai/qwen2.5-14b-instruct"}]  # what LiteLLM would report
 
@@ -180,9 +172,8 @@ def seed(today: date | None = None) -> dict:
             conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', %s)",
                          (datetime.combine(today - timedelta(days=150), datetime.min.time(), timezone.utc), pid,
                           f"{name.split()[0]} starts a new job"))
-        # Four more people with the local model's reading, and the ratings you gave six people before #39 stopped
-        # asking (kept, unshown; the Privacy page counts them).
-        for name in RATED:
+        # Four more people with the local model's reading
+        for name in DESCRIBED:
             if name in people:
                 continue
             pid, chat_id = conn.execute(
@@ -213,25 +204,10 @@ def seed(today: date | None = None) -> dict:
                 "style_by_contact": [{"person": "Mei Ling Tan", "note": "Longer messages and more questions."},
                                      {"person": "Darren Koh", "note": "Short replies, mostly about plans."}]}), run))
         end_run(run)
-        for name, (tipi, closeness) in RATED.items():
-            pid = people[name][0]
-            at = datetime.combine(today - timedelta(days=12), datetime.min.time(), timezone.utc)
-            conn.execute("INSERT INTO ratings (person_id, instrument, items, created_at) VALUES (%s, 'tipi', %s, %s)",
-                         (pid, tipi, at))
-            for days, value in closeness:
-                conn.execute("""INSERT INTO ratings (person_id, instrument, items, created_at)
-                                VALUES (%s, 'ios', %s, %s)""",
-                             (pid, [value], datetime.combine(today - timedelta(days=days), datetime.min.time(),
-                                                             timezone.utc)))
         conn.execute("INSERT INTO annotations (at, kind, text) VALUES (%s, 'life_event', 'Moved to Tampines')",
                      (datetime.combine(today - timedelta(days=300), datetime.min.time(), timezone.utc),))
         conn.execute("INSERT INTO annotations (at, kind, text) VALUES (%s, 'life_event', 'Trip to Kyoto')",
                      (datetime.combine(today - timedelta(days=520), datetime.min.time(), timezone.utc),))
-
-        # A mood check-in saved before #39 stopped asking: the Privacy page counts it and offers to delete it
-        conn.execute("""INSERT INTO mood_entries (day, valence, upset, hostile, alert, ashamed, inspired, nervous,
-                                                  determined, attentive, afraid, active, note)
-                        VALUES (%s, 64, 2, 2, 2, 2, 2, 2, 2, 2, 2, 2, 'A calm day')""", (today - timedelta(days=1),))
 
         for chat_id, platform_chat_id, kind, title, members, last in conn.execute(
                 """SELECT ch.id, ch.platform_chat_id, ch.kind, ch.title, ch.member_count, max(m.sent_at)
@@ -260,8 +236,7 @@ def seed(today: date | None = None) -> dict:
                         VALUES ('mcp', 'mcp:person_profile', 'demo', NULL, 4, 'token', false,
                                 'MCP person profile: 6 traits', 812, %s)""", (laptop,))
         # Checks (#50): every batch is Claude's (#39). A finished pairs check with a rule, a model comparison under
-        # way and short conversations being checked; your own labels from before #39 kept, unshown, for Privacy.
-        from psycopg.types.json import Jsonb
+        # way and short conversations being checked.
 
         def first_open(bid):
             return conn.execute("""SELECT id FROM check_items WHERE batch_id = %s AND answered_at IS NULL
@@ -272,11 +247,6 @@ def seed(today: date | None = None) -> dict:
             checks.record_reviewer(conn, bid, first_open(bid), {"pick": pick, "orders": orders},
                                  "example-reviewer-1", "check_pairs.v1", None)
 
-        yours = checks.create_session_batch(conn, n=5, seed=1, labeller="you")  # labelled by you before #39
-        conn.execute("""UPDATE check_items SET answer = %s, answered_at = now() - interval '9 days', labelled_by = 'you'
-                        WHERE id = %s""",
-                     (Jsonb({"follow_up_questions_me": 2, "self_disclosure_them": 1, "disagreement": False}),
-                      first_open(yours)))
         events = checks.create_pairs(
             conn, "life_events", "Life events in summaries", "Which reads truer to what happened?",
             {"a": {"label": "Without life events"}, "b": {"label": "With life events"}},
@@ -320,7 +290,7 @@ def seed(today: date | None = None) -> dict:
 
         # Claude's labels (#176): a conversations batch Claude is labelling through the MCP server, three of five done,
         # each answer marked with the model Claude reported and the prompt
-        reviewer = checks.create_session_batch(conn, n=5, seed=2, labeller="reviewer")
+        reviewer = checks.create_session_batch(conn, n=5, seed=2)
         for mine, theirs, me_share, them_share, disagree in ((2, 1, 1, 2, False), (0, 2, 0, 1, False), (3, 1, 2, 1, True)):
             checks.record_reviewer(conn, reviewer, first_open(reviewer), {
                 "follow_up_questions_me": mine, "follow_up_questions_them": theirs, "self_disclosure_me": me_share,
@@ -329,8 +299,8 @@ def seed(today: date | None = None) -> dict:
 
         # Claude's trait ratings (#37): every described person rated again from the same summaries, so the checks page
         # can set the two raters side by side. Close to the local model on most traits, the other way round on one.
-        traits = checks.create_traits_batch(conn, labeller="reviewer")
-        conn.execute(  # the four people described for your ratings aren't tracked here: rated too, for a figure
+        traits = checks.create_traits_batch(conn)
+        conn.execute(  # the four more people described aren't tracked here: rated too, for a figure
             """INSERT INTO check_items (batch_id, position, person_ids, finding_id, subject)
                SELECT %s, 3 + row_number() OVER (ORDER BY p.id), ARRAY[p.id], f.id,
                       'how ' || p.display_name || ' writes to you'
@@ -338,7 +308,7 @@ def seed(today: date | None = None) -> dict:
                WHERE f.kind = 'label' AND NOT p.tracked""", (traits,))
         rated = conn.execute("SELECT count(*) FROM check_items WHERE batch_id = %s", (traits,)).fetchone()[0]
         conn.execute("UPDATE check_batches SET title = %s WHERE id = %s",
-                     (checks._labels_title("reviewer", f"traits of {rated} people"), traits))
+                     (checks._labels_title(f"traits of {rated} people"), traits))
         items = conn.execute("""SELECT i.id, f.payload FROM check_items i JOIN findings f ON f.id = i.finding_id
                                 WHERE i.batch_id = %s ORDER BY i.position""", (traits,)).fetchall()
         for n, (iid, payload) in enumerate(items):
@@ -417,7 +387,7 @@ def seed(today: date | None = None) -> dict:
                 "chat": people["Mei Ling Tan"][1],
                 "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
                 "conversation": read[0],
-                "checks": {"yours": yours, "polite": polite, "events": events, "model": model, "short": short, "traits": traits,
+                "checks": {"polite": polite, "events": events, "model": model, "short": short, "traits": traits,
                            "reviewer": reviewer}}
 
 

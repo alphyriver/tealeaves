@@ -5,8 +5,7 @@ through the MCP server for the Checks page (#50).
   and whether the two sides disagreed. For every conversation the reviewing model labelled, the counts are compared by rank
   (Spearman) and by the average gap, and the yes/no for disagreement by Cohen's kappa.
 
-The model that agrees better with the reviewing model's labels is picked; which summary reads better only breaks a tie. Your own
-labels from before #39 are kept but not used: tealeaves shows what the models read, not your ratings.
+The model that agrees better with the reviewing model's labels is picked; which summary reads better only breaks a tie.
 Only numbers leave this module: no message text and no summary.
 """
 from __future__ import annotations
@@ -75,7 +74,7 @@ def _round(v: float | None, places: int = 3) -> float | None:
 
 LABELS_SQL = """SELECT i.session_id, i.answer, i.label_model
                 FROM check_items i JOIN check_batches b ON b.id = i.batch_id
-                WHERE b.kind = 'session_labels' AND b.labeller = 'reviewer' AND i.labelled_by = 'reviewer'
+                WHERE b.kind = 'session_labels'
                   AND i.answered_at IS NOT NULL AND i.session_id IS NOT NULL
                 ORDER BY i.answered_at, i.id"""
 

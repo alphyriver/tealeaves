@@ -126,13 +126,12 @@ def test_rollups_average_the_models_formality_per_side_and_against_your_own(conn
 
 
 def _traits_batch(conn, ratings: dict[int, int]) -> int:
-    bid = conn.execute("""INSERT INTO check_batches (kind, purpose, title, labeller, finished_at)
-                          VALUES ('traits', 'labels', 'The reviewing model''s labels: traits', 'reviewer', now()) RETURNING id"""
+    bid = conn.execute("""INSERT INTO check_batches (kind, purpose, title, finished_at)
+                          VALUES ('traits', 'labels', 'The reviewing model''s labels: traits', now()) RETURNING id"""
                        ).fetchone()[0]
     for pos, (pid, score) in enumerate(ratings.items()):
-        conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, answer, answered_at, labelled_by,
-                                                 label_model)
-                        VALUES (%s, %s, %s, %s, now(), 'reviewer', 'reviewer-test')""",
+        conn.execute("""INSERT INTO check_items (batch_id, position, person_ids, answer, answered_at, label_model)
+                        VALUES (%s, %s, %s, %s, now(), 'reviewer-test')""",
                      (bid, pos, [pid], __import__("json").dumps({"formality": {"score": score}})))
     return bid
 

@@ -1,6 +1,6 @@
 """Small pieces around the pages: job retries and counts, a long conversation cut to its start and end, form
 posts from another site refused, the model server's state when garbled or fresh, config lookups, the timing
-of summaries, upload checks, figures with nothing to show, who stays in a merge, mood check-in limits, the
+of summaries, upload checks, figures with nothing to show, who stays in a merge, the
 Telegram switch for the chats a search shows, and how the web server is started.
 
 Database tests need DATABASE_URL (see conftest.py) and are skipped without it; the rest run anywhere.
@@ -75,14 +75,12 @@ def test_a_long_conversation_is_read_from_its_start_and_end(conn):
 
 @needs_db
 def test_a_form_posted_from_another_site_is_refused(conn):
-    conn.execute("""INSERT INTO mood_entries (day, valence, upset, hostile, alert, ashamed, inspired, nervous,
-                                              determined, attentive, afraid, active)
-                    VALUES (current_date, 60, 3, 3, 3, 3, 3, 3, 3, 3, 3, 3)""")
+    pid = conn.execute("INSERT INTO persons (display_name) VALUES ('Ana') RETURNING id").fetchone()[0]
     conn.commit()
-    res = _client().post("/privacy/own-ratings/delete", headers={"origin": "https://evil.example"},
+    res = _client().post(f"/people/{pid}/forget", headers={"origin": "https://evil.example"},
                          follow_redirects=False)
     assert res.status_code == 403 and res.text == "Forbidden: this form was sent from another site.\n"
-    assert conn.execute("SELECT count(*) FROM mood_entries").fetchone()[0] == 1
+    assert conn.execute("SELECT forgotten_at FROM persons WHERE id = %s", (pid,)).fetchone()[0] is None
 
 
 # ---------------------------------------------------------------- model server state
@@ -197,7 +195,7 @@ def test_with_no_platform_ids_on_either_side_the_one_seen_first_stays(conn):
     assert people_merge.which_stays(conn, a, b) == (a, b)
 
 
-# ---------------------------------------------------------------- mood
+# ---------------------------------------------------------------- Telegram chat switch
 
 @needs_db
 def test_switching_the_chats_a_search_shows_skips_ones_that_cannot_be_pulled(conn):

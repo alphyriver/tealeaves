@@ -1,6 +1,6 @@
 """The models' readings first (#39): a person's page shows the local model's five traits and closeness, and
 Claude's where it rated the person through the MCP work queue (#37), each naming its rater. No form asks for your
-own rating, and ratings saved before stay unshown. Synthetic data; needs DATABASE_URL, skipped without it."""
+own rating (#232). Synthetic data; needs DATABASE_URL, skipped without it."""
 from __future__ import annotations
 
 import json
@@ -34,7 +34,7 @@ def _person(conn, name="Ana Lim", five=FIVE, closeness=None):
 
 def _reviewer_rates(conn, pid, scores: dict):
     from tealeaves import checks
-    bid = checks.create_traits_batch(conn, labeller="reviewer")
+    bid = checks.create_traits_batch(conn)
     iid = conn.execute("SELECT id FROM check_items WHERE batch_id = %s AND %s = ANY(person_ids)", (bid, pid)).fetchone()[0]
     checks.record_reviewer(conn, bid, iid, {k: {"score": v, "confidence": 0.6} for k, v in scores.items()},
                          "provider/example-reviewer-1", "check_traits.v1", None)
@@ -58,7 +58,7 @@ def test_the_readings_name_each_rater_and_need_a_reading(conn):
 
 
 @needs_db
-def test_the_page_shows_the_models_reading_with_or_without_your_saved_ratings(conn):
+def test_the_page_shows_the_models_reading_and_no_form_for_yours(conn):
     pid = _person(conn, closeness=5)
     conn.commit()
     c = _client()
@@ -68,13 +68,6 @@ def test_the_page_shows_the_models_reading_with_or_without_your_saved_ratings(co
     assert "<span>Openness</span><small>local model 4 of 5</small>" in page
     assert "How you see them" not in page and 'name="closeness"' not in page and 'name="tipi1"' not in page
     assert "Claude" not in page.split('id="readings"')[1].split("</section>")[0]  # The reviewing model hasn't rated Ana
-    # ratings you gave before #39 stay unshown and change nothing on the page
-    conn.execute("INSERT INTO ratings (person_id, instrument, items) VALUES (%s, 'ios', '{2}'), (%s, 'tipi', %s)",
-                 (pid, pid, [7] * 10))
-    conn.commit()
-    again = c.get(f"/people/{pid}").text
-    section = lambda html: html.split('id="readings"')[1].split("</section>")[0]  # noqa: E731
-    assert section(again) == section(page)
     assert c.post(f"/people/{pid}/closeness", data={"closeness": "4"}).status_code in (404, 405)
     assert c.post(f"/people/{pid}/traits", data={"tipi1": "4"}).status_code in (404, 405)
 

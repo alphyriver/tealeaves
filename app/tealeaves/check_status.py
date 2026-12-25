@@ -139,7 +139,7 @@ def metric_for(rollup: str) -> Metric | None:
 
 def _trait_results(conn) -> dict[str, dict]:
     """{trait: figure} from the newest finished batch of the reviewing model's trait ratings."""
-    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits' AND labeller = 'reviewer'
+    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits'
                             AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1""").fetchone()
     if not row:
         return {}
@@ -171,7 +171,7 @@ def _halves_results(conn) -> dict[str, dict]:
 def _formality_results(conn) -> dict[str, dict]:
     """{measure: figure} from the reviewing model's formality ratings in the newest finished traits batch (#18), against the word
     list's and the model's formality of each person."""
-    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits' AND labeller = 'reviewer'
+    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits'
                             AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1""").fetchone()
     if not row:
         return {}
@@ -200,7 +200,7 @@ def _conflict_results(conn) -> dict[str, dict]:
     """{"style": figure} from the reviewing model's conflict styles in the newest finished traits batch (#18) against the local
     model's: Cohen's kappa, agreeing at KAPPA_AGREE, and how many people the local model labelled that the reviewing model found
     unclear."""
-    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits' AND labeller = 'reviewer'
+    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'traits'
                             AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1""").fetchone()
     if not row:
         return {}
@@ -215,7 +215,7 @@ def _conflict_results(conn) -> dict[str, dict]:
 
 def _politeness_results(conn) -> dict[str, dict]:
     """{side: figure} from the newest finished batch of the reviewing model's politeness ratings (#38) against the word list."""
-    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'politeness' AND labeller = 'reviewer'
+    row = conn.execute("""SELECT id FROM check_batches WHERE kind = 'politeness'
                             AND finished_at IS NOT NULL ORDER BY finished_at DESC, id DESC LIMIT 1""").fetchone()
     if not row:
         return {}

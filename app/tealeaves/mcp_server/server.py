@@ -46,7 +46,7 @@ log = logging.getLogger(__name__)
 INSTRUCTIONS = """Access to the owner's personal chat analysis. People appear as stable tokens such as Person_017;
 the owner is Self. Tokens are stable across conversations. Ratings are model guesses from text with evidence and
 confidence, not measurements; compare a person with their own past rather than with others. With the work tools,
-do the owner's ratings and picks: work_list, then work_next for tasks and work_submit for each answer, following
+check the local model's work with ratings and picks: work_list, then work_next for tasks and work_submit for each answer, following
 each task's instructions and answer_schema, until work_next has nothing left."""
 
 # What the tool running now has sent back: {"outbound_id": ..., "size": ...}, filled in by _respond.

@@ -120,7 +120,7 @@ def test_a_batch_takes_english_conversations_where_both_sides_wrote(conn):
     arch = _archive(conn)  # three long conversations, three of two messages
     bid = checks.create_politeness_batch(conn, seed=1)
     batch = checks.get_batch(conn, bid)
-    assert batch["reviewer"] and batch["kind"] == "politeness" and batch["unit"] == "conversations"
+    assert batch["kind"] == "politeness" and batch["unit"] == "conversations"
     assert batch["title"] == "The reviewing model's labels: politeness in 3 conversations"
     rows = conn.execute("SELECT session_id, person_ids, subject FROM check_items WHERE batch_id = %s",
                         (bid,)).fetchall()
@@ -154,10 +154,10 @@ def test_outside_rates_over_mcp_from_the_conversation_and_no_real_name_is_served
         _as(caller, server.work_submit, task["task"], {"politeness_me": 6, "politeness_them": 3})
     for t in got["tasks"]:
         _as(caller, server.work_submit, t["task"], {"politeness_me": 4, "politeness_them": 3}, model="example-reviewer-1")
-    answer, by, model, version = conn.execute(
-        "SELECT answer, labelled_by, label_model, prompt_version FROM check_items LIMIT 1").fetchone()
+    answer, model, version = conn.execute(
+        "SELECT answer, label_model, prompt_version FROM check_items LIMIT 1").fetchone()
     assert answer == {"politeness_me": 4, "politeness_them": 3}
-    assert (by, model) == ("reviewer", "example-reviewer-1") and version.endswith("v1")
+    assert model == "example-reviewer-1" and version.endswith("v1")
     assert checks.get_batch(conn, listed[0]["batch"])["finished"]
     logged = " ".join(w for (w,) in conn.execute("SELECT what FROM outbound_log").fetchall()).lower()
     assert not any(s.lower() in logged for s in SECRETS)

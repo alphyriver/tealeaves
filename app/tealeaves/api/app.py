@@ -32,7 +32,7 @@ from ..privacy import forget as forget_store
 from .. import checks as check_store
 from .. import ask as ask_store
 from .. import llm as llm_client
-from .. import analysis_log, auth, check_status, db, health, jobs, mood, ratings, rebuild, regression, runs
+from .. import analysis_log, auth, check_status, db, health, jobs, rebuild, regression, runs, traits
 from ..analysis import tiny
 from ..mcp_server import tokens
 from ..metrics import push
@@ -415,7 +415,7 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
                   kappa_agree=check_status.KAPPA_AGREE,
                   reviewer_state=check_jobs.state(conn, c, batch) if batch else None,
                   reviewer_models=[m.split("/")[-1] for m in check_store.label_models(conn, batch["id"])]
-                  if batch and batch["reviewer"] else [],
+                  if batch else [],
                   reviewer_on=check_jobs.on(c),
                   reviewer_waiting=check_jobs.waiting(conn, c), reviewer_prompt=check_jobs.PASTE_PROMPT,
                   status_table=check_status.table(check_status.latest(conn)))
@@ -437,8 +437,6 @@ def check_page(request: Request, bid: int):
         batch = check_store.get_batch(conn, bid)
         if batch is None:
             return RedirectResponse("/checks?error=No+such+check.", status_code=303)
-        if not batch["reviewer"]:  # your own labels from before #39: kept, not shown
-            return RedirectResponse("/checks?error=" + quote_plus(check_store.OWN_LABELS_GONE), status_code=303)
         return _check_page(request, conn, batch, request.query_params.get("error"))
 
 
@@ -600,7 +598,7 @@ async def upload(file: UploadFile):
     return RedirectResponse("/import?uploaded=1", status_code=303)
 
 
-# ---------------------------------------------------------------- mood check-in (#51)
+# ---------------------------------------------------------------- dates in the configured timezone
 
 def _tz_name(conn) -> str:
     return cfg.tz_name(cfg.Config.load(conn))
@@ -608,23 +606,6 @@ def _tz_name(conn) -> str:
 
 def _today(conn):
     return datetime.now(ZoneInfo(_tz_name(conn))).date()
-
-
-# your answers in the checks you labelled yourself before #39
-OWN_LABELS_SQL = """SELECT count(*) FROM check_items i JOIN check_batches b ON b.id = i.batch_id
-                    WHERE b.labeller = 'you' AND i.answered_at IS NOT NULL"""
-
-
-@app.post("/privacy/own-ratings/delete")
-def own_ratings_delete():
-    """Delete the ratings and labels you gave before #39 took them off the pages: mood check-ins, your closeness and
-    trait ratings of people, and the checks you labelled yourself. Only on your word: they are kept, unshown, until
-    then."""
-    with db.tx() as conn:
-        labels = conn.execute(OWN_LABELS_SQL).fetchone()[0]
-        conn.execute("DELETE FROM check_batches WHERE labeller = 'you'")  # their items go with them
-        n = mood.delete_all(conn) + conn.execute("DELETE FROM ratings").rowcount + labels
-    return RedirectResponse(f"/privacy?own_deleted={n}#own", status_code=303)
 
 
 # ---------------------------------------------------------------- ask (#68)
@@ -1262,7 +1243,7 @@ def you(request: Request):
         style, style_total = figures.self_style(conn)
         owe, owe_total = figures.owed(conn)
     labels = prof[0] if prof else None
-    big_five = [{"name": ratings.TRAIT_NAMES[t], "score": v} for t, v in ratings.model_big_five(labels).items()]
+    big_five = [{"name": traits.TRAIT_NAMES[t], "score": v} for t, v in traits.model_big_five(labels).items()]
     return render(request, "you.html", labels=labels, confidence=prof[1] if prof else None,
                   made_at=prof[2] if prof else None, made=made, summary=summary,
                   traits=_traits(labels) if labels else [], big_five=big_five,
@@ -1902,16 +1883,13 @@ def privacy(request: Request, text: str = ""):
         kept = conn.execute(
             """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
                ORDER BY forgotten_at DESC NULLS LAST, display_name""").fetchall()
-        own = dict(zip(("mood", "closeness", "traits", "labels"), conn.execute(
-            f"""SELECT (SELECT count(*) FROM mood_entries), (SELECT count(*) FROM ratings WHERE instrument = 'ios'),
-                       (SELECT count(*) FROM ratings WHERE instrument <> 'ios'), ({OWN_LABELS_SQL})""").fetchone()))
     kept_rows = [{"id": k[0], "name": k[1], "forgotten": k[2].astimezone(tz) if k[2] else None} for k in kept]
     return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
                   sample=sample, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
                   mode=c.get("analysis.outside.require_preview") or "per_job_type", budget=budget,
                   reviewer_on=cfg.outside_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
                   gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, tz), finds=finds, ordinary=ordinary,
-                  today=datetime.now(tz).date(), own=own)
+                  today=datetime.now(tz).date())
 
 
 # Who saves finds that are then replaced in every later text, as the Privacy page names them (#132).

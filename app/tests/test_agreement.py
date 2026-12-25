@@ -82,9 +82,8 @@ def _labelled_sessions(conn, n=6):
     conn.execute("UPDATE check_batches SET kind = 'session_labels' WHERE id = %s", (bid,))
     conn.execute("DELETE FROM check_items WHERE batch_id = %s", (bid,))
     for pos, sid in enumerate(sids, 1):
-        conn.execute("""INSERT INTO check_items (batch_id, position, session_id, subject, answer, answered_at,
-                                                 labelled_by, label_model)
-                        VALUES (%s, %s, %s, 's', %s, now(), 'reviewer', 'reviewer-test')""",
+        conn.execute("""INSERT INTO check_items (batch_id, position, session_id, subject, answer, answered_at, label_model)
+                        VALUES (%s, %s, %s, 's', %s, now(), 'reviewer-test')""",
                      (bid, pos, sid, json.dumps({"follow_up_questions_me": pos, "follow_up_questions_them": 0,
                                                  "self_disclosure_me": pos % 2, "self_disclosure_them": 0,
                                                  "disagreement": pos % 3 == 0})))
