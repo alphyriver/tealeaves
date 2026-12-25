@@ -246,7 +246,7 @@ def test_session_summary_writes_one_finding_per_session_and_queues_the_reduce_st
     first = ctx.llm.calls[0]["messages"]
     assert first[0]["content"].startswith("You read one conversation") and "Me is the archive's owner" in first[0]["content"]
     assert re.match(r"\[Day 0 \w{3} \d\d:\d\d\] Me: I think", first[1]["content"]) and "] Ana: Yes" in first[1]["content"]
-    assert _jobs(conn) == sorted([("open_loops", json.dumps({"person_id": pid})),
+    assert _jobs(conn) == sorted([("embed_sessions", "{}"), ("open_loops", json.dumps({"person_id": pid})),
                                   ("topics", json.dumps({"person_id": pid})),
                                   ("person_labels", json.dumps({"person_id": pid})),
                                   ("self_profile", "{}"), ("rollups", "{}")])
@@ -301,7 +301,7 @@ def test_group_chat_summary_queues_no_reduce_steps_for_a_person(conn):
     chat_id, _ = _seed(conn, sessions=1)
     conn.execute("UPDATE chats SET kind = 'group' WHERE id = %s", (chat_id,))
     _summarise(conn, chat_id)
-    assert _jobs(conn) == [("rollups", "{}"), ("self_profile", "{}")]
+    assert _jobs(conn) == [("embed_sessions", "{}"), ("rollups", "{}"), ("self_profile", "{}")]
 
 
 @needs_db

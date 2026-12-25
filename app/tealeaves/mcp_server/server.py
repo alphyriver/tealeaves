@@ -792,7 +792,7 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
         rows = conn.execute(
             f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary',
                        e.vector <=> %s::vector AS distance
-                FROM embeddings e JOIN ({_replace_select(_SUMMARY_FROM)}) q ON q.sid = e.ref_id
+                FROM embeddings e JOIN ({_replace_select(_SUMMARY_FROM)}) q ON q.sid = e.ref_id AND q.fid = e.finding_id
                 JOIN findings f ON f.id = q.fid JOIN sessions s ON s.id = q.sid
                 WHERE e.scope = 'session' AND e.model = %s
                 ORDER BY distance, s.id LIMIT %s""",

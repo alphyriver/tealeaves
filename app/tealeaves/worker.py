@@ -16,7 +16,7 @@ import traceback
 from . import config as cfg
 from . import check_jobs, check_status, db, health, jobs, logs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
-from .llm import LLM, ModelServerDown
+from .llm import LLM, ModelServerDown, embed_alias
 from .metrics import push
 from .privacy import gate, outbound
 
@@ -79,6 +79,16 @@ def h_metrics_push(conn, c, job_id, scope):
     """A push that fails (VictoriaMetrics down) fails this job only: it is tried again like any job and shows on
     Status, and no other job waits for it."""
     return push.push(conn, c)
+
+
+def _queue_indexing(conn, c) -> None:
+    """Index summaries that have no vector made from them, at start: after the upgrade that records which summary a
+    vector was made from (#278), nothing else would until the next import."""
+    if c.get("analysis.embeddings", True) and conn.execute(
+            """SELECT 1 FROM findings f WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
+                 SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
+                   AND e.finding_id = f.id) LIMIT 1""", (embed_alias(c),)).fetchone():
+        jobs.enqueue(conn, "embed_sessions", {}, priority=95)
 
 
 def _queue_check_start(conn, c) -> None:
@@ -315,6 +325,7 @@ def main(once: bool = False) -> None:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         slots = model_slots(c)
+        _queue_indexing(conn, c)
         _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,
                                  name=f"worker-gpu-{n}") for n in range(2, slots + 1)]
