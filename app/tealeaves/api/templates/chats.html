@@ -46,9 +46,9 @@
 {%- if c.confirm and c.pull in ('night', 'no') and can_edit %}<form class="size" method="post" action="/chats/{{ c.id }}/confirm-size">
 <label for="size-{{ c.id }}">{{ c.members }} people spoke here, close to the limit. How many are in it?</label>
 <input id="size-{{ c.id }}" name="members" type="number" min="1" size="5" required> <button>Save size</button></form>{% endif %}</td>
-<td>{{ c.kind }}</td>
+<td class="kind">{{ c.kind }}</td>
 <td class="num">{% if c.messages %}{{ "{:,}".format(c.messages) }}<span class="narrow"> message{{ 's' if c.messages != 1 }}{% if c.when %}. {{ c.when }}{% endif %}</span>{% else %}<span class="wide">0</span>{% endif %}</td>
-<td class="wide">{{ c.when }}</td>
+<td class="wide when">{{ c.when }}</td>
 <td class="acts">{% if c.choices %}{{ pull_form(c, choices, q, show, paged.page) }}
 {%- elif c.deleted and not c.forgotten and can_edit %}<form class="inline" method="post" action="/chats/{{ c.id }}/include-again"><button>Allow again</button></form>{% endif %}</td>
 </tr>{% endfor %}

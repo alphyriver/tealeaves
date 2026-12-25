@@ -375,20 +375,24 @@ p.aside { margin: 0.5rem 0 0; }
 .asknew .row p { margin: 0; }
 .asknew .row b { font-weight: 600; }
 .asknew .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; }
+#chatlist { overflow-anchor: none; }  /* the list is swapped whole, and the browser would scroll by its height */
 #chatlist > * { max-width: 60rem; }
 #chatlist .key { max-width: var(--measure); }
 #chatlist .said { margin: 0 0 1rem; padding: 0.6rem 0.9rem; border-left: 3px solid var(--sencha); background: var(--paper-deep); max-width: var(--measure); }
 .showfind { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem 1.5rem; margin: 0 0 1rem; }
 .showfind .find { margin: 0; }
-.picker { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-left: -0.75rem; font: 0.95rem var(--sans); }
+.picker { display: flex; flex-wrap: wrap; gap: 0.25rem; font: 0.95rem var(--sans); }
 .picker a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 0.75rem; border-radius: 3px; color: var(--ink); text-decoration: none; }
 .picker a:hover { color: var(--sencha); }
 .picker a[aria-current] { background: var(--paper-deep); font-weight: 500; }
 .chatlist tr { scroll-margin-top: 30vh; }
 .chatlist .name a { color: var(--ink); text-decoration: none; }
 .chatlist .name a:hover { color: var(--sencha); text-decoration: underline; }
+.chatlist td { vertical-align: middle; }
 .chatlist .num { text-align: right; }
-.chatlist .acts { white-space: nowrap; }
+.chatlist .narrow { display: none; }
+.chatlist .acts, .chatlist .kind, .chatlist .when { white-space: nowrap; }
+.pulls + .muted { margin-top: 0.75rem; }
 .chatlist .pulls select { width: 11.875rem; min-height: 40px; }
 .pulls { display: flex; gap: 0.5rem; margin: 0; }
 .chatlist .note-line { display: block; font: 0.85rem/1.45 var(--sans); color: var(--ink-soft); }
@@ -398,6 +402,8 @@ p.aside { margin: 0.5rem 0 0; }
 /* Add chats (#223): a row a fact, with its action at the right, then the three steps of an export. */
 .addrow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem 1.5rem; max-width: 48rem; padding: 0.85rem 0; border-bottom: 1px solid var(--vein); }
 .addrow p { margin: 0; flex: 1 1 20rem; }
+.addrow + .folded, #pulls + .folded, .numbered + .key { margin-top: 1rem; }
+.folded + .muted { margin-top: 0.6rem; }
 .addrow .tag { margin-right: 0.6rem; vertical-align: 1px; }
 .numbered { list-style: none; counter-reset: step; margin: 1rem 0 0; padding: 0; max-width: 48rem; border-top: 1px solid var(--vein); }
 .numbered li { counter-increment: step; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); padding: 0.9rem 0; border-bottom: 1px solid var(--vein); }
@@ -621,6 +627,11 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   .pulls select, .chatlist .pulls select { min-height: 44px; }
   .chatlist .pulls select { width: 8.25rem; }
   .picker a { min-height: 44px; }
+  .showfind .find, .showfind .find input[type=search] { flex: 1 1 8rem; min-height: 44px; }
+  .showfind .find { flex-wrap: nowrap; flex-basis: 100%; }
+  .showfind .find label { flex: none; }
+  .chatlist td.num { text-align: left; }
+  .chatlist td.name:has(> .avatar) ~ td:not(.acts) { padding-left: calc(36px + 0.7rem); }  /* under the name */
   .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
 }
 /* From one page to the next, a cross-fade where the browser has cross-document view transitions; the Contents stay

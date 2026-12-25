@@ -126,9 +126,9 @@ def _new_chats(on: bool) -> None:
                                                           first_seen_at)
                             VALUES ('demo-new-2', 'group', 'Sunday hikers', 12, now() - interval '3 hours',
                                     now() - interval '1 hour')""")
-            conn.execute("""INSERT INTO imports (platform, source, file_name, status, started_by, chats_total, chats_done,
+            conn.execute("""INSERT INTO imports (platform, source, file_name, status, started_by, chats_total, chats_done, messages_new,
                                                  started_at, finished_at)
-                            VALUES ('telegram', 'api', 'demo-first-pull', 'done', 'schedule', 12, 12,
+                            VALUES ('telegram', 'api', 'demo-first-pull', 'done', 'schedule', 12, 12, 214,
                                     now() - interval '1 day', now() - interval '1 day')""")
 
 
