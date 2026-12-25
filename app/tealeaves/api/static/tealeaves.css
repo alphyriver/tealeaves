@@ -616,6 +616,7 @@ table.regression tr.broken td:first-child { color: var(--ume); font-weight: 600;
 .logentry details { margin-top: 0.75rem; }
 .logentry .field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
 .asked li { grid-template-columns: 6.5rem minmax(0, 1fr) auto; }
+.asked + .key { margin-top: 0.9rem; }
 .asked .state { font-size: 0.85rem; color: var(--ink-soft); white-space: nowrap; }
 .asked .state.failed { color: var(--ume); }
 .ask-q { font-style: italic; }
