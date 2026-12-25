@@ -579,6 +579,12 @@ def test_main_ends_the_worker_when_a_queue_thread_stops(conn, monkeypatch, caplo
     monkeypatch.setattr(jobs, "take_worker_lock", lambda: None)
     monkeypatch.setattr(worker, "loop", fake_loop)
     monkeypatch.setattr(worker.time, "sleep", lambda s: threading.Event().wait(0.05))
+    from test_cov_llm_jobs import _seed
+    chat_id, pid = _seed(conn, sessions=1)  # a summary with no vector: starting queues its indexing (#278)
+    conn.execute("""INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version,
+                                          payload)
+                    SELECT 'summary', 'k', %s, %s, id, 'local', 'local-reader', 'v1', '{"summary": "words"}'
+                      FROM sessions""", (pid, chat_id))
     conn.commit()
     with pytest.raises(SystemExit) as stopped:
         worker.main()
@@ -586,3 +592,4 @@ def test_main_ends_the_worker_when_a_queue_thread_stops(conn, monkeypatch, caplo
         if t.name.startswith("worker-"):
             t.join(5)
     assert stopped.value.code == 1 and "worker-gpu stopped" in caplog.text
+    assert "embed_sessions" in _types(conn)

@@ -296,12 +296,13 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
                rows=[{"person_id": chat[1], "chat_id": chat_id, "session_id": sid, "window_start": started,
                       "window_end": rows[-1][1], "route": route, "model": model, "prompt_version": version,
                       "input_ref": ref, "payload": res}])
+        if ctx.c.get("analysis.embeddings", True):
+            # A new summary has no vector yet, and one written again has lost its own (#278). Queued with each one, so
+            # a job that fails later leaves none behind. With retrieval on, the reduce steps below choose by them, so
+            # they come first; otherwise indexing runs once, after everything else.
+            jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=55 if retrieval.on(ctx.c) else 95)
         ctx.conn.commit()  # checkpoint after every session: a crash loses at most one
         done += 1
-    if done and ctx.c.get("analysis.embeddings", True):
-        # A new summary has no vector yet, and one written again has lost its own (#278). With retrieval on, the
-        # reduce steps below choose by them, so they come first; otherwise indexing runs once, after everything else.
-        jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=55 if retrieval.on(ctx.c) else 95)
     # Reduce steps for this person, and the Self profile, once the map step is done.
     if chat[0] == "direct" and chat[1]:
         for t in ("open_loops", "topics", "person_labels"):

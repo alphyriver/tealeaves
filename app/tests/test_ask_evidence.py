@@ -124,7 +124,7 @@ def test_an_answer_records_the_summaries_it_read_and_says_when_they_are_written_
     page = _client().get(f"/ask/{qid}").text
     assert 'data-key="outdated"' in page and "based on an earlier version of one of the summaries it read" in page
     # Not indexed yet: asking again now would leave that conversation out, so the page doesn't offer it.
-    assert "Asking again will find it once the worker has indexed the new text." in page
+    assert "The new version isn't indexed yet, so asking again would miss it for now." in page
     assert "Ask again" not in page
     llm_jobs.job_embed_sessions(_ctx(conn, llm=EmbedLLM()), {})
     conn.commit()
@@ -133,7 +133,9 @@ def test_an_answer_records_the_summaries_it_read_and_says_when_they_are_written_
     assert "They moved the walk to Sunday." in page   # the citation shows the current summary, never a kept old one
     _rewrite(conn, q["read"][1], "prompt")
     conn.commit()
-    assert "based on earlier versions of 2 of the summaries it read" in _client().get(f"/ask/{qid}").text
+    page = _client().get(f"/ask/{qid}").text
+    assert "based on earlier versions of 2 of the summaries it read" in page
+    assert "One of the new versions isn't indexed yet, so asking again would miss it for now." in page
 
 
 def test_an_answer_saved_before_revisions_were_recorded_says_nothing_about_them(conn, chat):
@@ -207,12 +209,12 @@ def test_coverage_and_retrieval_leave_out_a_vector_of_an_older_summary(conn, cha
     assert tuple(webapp._ask_coverage(conn)) == (4, 4)
     _rewrite(conn, sids[1], "reader")
     assert tuple(webapp._ask_coverage(conn)) == (3, 4)
-    for sid in sids[2:]:
+    for sid in (sids[0], *sids[2:]):
         _rewrite(conn, sid, "reader")
     llm = EmbedLLM()
     llm.embed_alias = "local-embed"
     _chosen, note = retrieval.choose(conn, llm, "person_labels", [(s, None) for s in sids], 3)
-    assert note["by_match"] == 1   # only the first one's vector is current; the rest come from the spread
+    assert note["by_match"] == 0   # no vector is of a current summary: all come from the spread
 
 
 @pytest.mark.parametrize("gone", ["UPDATE persons SET excluded = true WHERE id = %(p)s",
@@ -232,3 +234,19 @@ def test_an_answer_isnt_saved_when_what_it_read_is_excluded_meanwhile(conn, chat
     out = llm_jobs.job_ask(_ctx(conn, llm=AskLLM(meanwhile)), {"question_id": qid})
     assert "asked again" in out["skipped"]
     assert conn.execute("SELECT count(*) FROM findings WHERE kind = 'answer'").fetchone()[0] == 0
+
+
+def test_a_summary_job_that_fails_partway_still_queues_indexing(conn):
+    from test_cov_llm_jobs import _seed, _summarise
+
+    class FailsSecond(FakeLLM):
+        def complete_json(self, *args, **kw):
+            if len(self.calls) == 1:
+                raise ValueError("no answer in the schema")
+            return super().complete_json(*args, **kw)
+    chat_id, _pid = _seed(conn, sessions=2)
+    with pytest.raises(ValueError):
+        _summarise(conn, chat_id, llm=FailsSecond())
+    conn.rollback()
+    assert conn.execute("SELECT count(*) FROM findings WHERE kind = 'summary'").fetchone()[0] == 1
+    assert _indexing(conn) == [(95,)]
