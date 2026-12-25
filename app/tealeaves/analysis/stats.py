@@ -23,6 +23,7 @@ from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
+from .. import logs
 from . import classifier, empath, wording
 from .text import Tokenizer, language
 
@@ -327,7 +328,7 @@ def _values_dictionary(conn, c):
     try:
         values = wording.load_values(c.get("analysis.values_dictionary"))
     except wording.DictionaryError as e:
-        log.warning("values aren't counted: %s", e)
+        log.warning("values aren't counted: %s", logs.what(e))
         cfg.set_state(conn, "values_dictionary_error", str(e))
         return None
     cfg.set_state(conn, "values_dictionary_error", None)

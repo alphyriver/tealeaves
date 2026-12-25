@@ -14,7 +14,7 @@ import time
 import traceback
 
 from . import config as cfg
-from . import check_jobs, check_status, db, health, jobs, rebuild, runs
+from . import check_jobs, check_status, db, health, jobs, logs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelServerDown
 from .metrics import push
@@ -138,7 +138,7 @@ def finish_run(conn, run_id, status, result=None) -> None:
         if status == "done":
             raise
         conn.rollback()
-        log.warning("could not record run %s as %s: %s", run_id, status, e)
+        log.warning("could not record run %s as %s: %s", run_id, status, logs.what(e))
 
 
 def run_job(conn, c, llm, job_id, job_type, scope, run_id=None):
@@ -227,7 +227,9 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
             finish_run(conn, run_id, "failed", {"error": str(e)[:500]})
             jobs.fail(conn, job_id, attempts, f"{e}\n{traceback.format_exc()[-1500:]}")
             conn.commit()
-            log.error("[%s] %s %s failed (attempt %s): %s", queue, job_type, scope, attempts, e)
+            # the whole message is in jobs.last_error; the log gets its kind and where (#212)
+            log.error("[%s] %s job %s failed (attempt %s): %s\n%s", queue, job_type, job_id, attempts,
+                      logs.what(e), logs.where(e))
         finally:
             llm.http.close()
         ran += 1
