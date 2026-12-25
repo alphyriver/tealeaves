@@ -97,11 +97,11 @@ def test_sending_to_outside_no_keeps_routes_but_sends_nothing(conn):
     from tealeaves import config as cfg
     client = _client()
     page = client.get("/settings/privacy").text
-    assert re.search(r'<select name="analysis.routes.topics"[^>]*disabled', page)
+    assert re.search(r'<select [^>]*name="analysis.routes.topics"[^>]*disabled', page)
     client.post("/settings/privacy", data={"analysis.outside.enabled": "True",
                                            "analysis.outside.require_preview": "per_job_type"})
     page = client.get("/settings/privacy").text
-    assert not re.search(r'<select name="analysis.routes.topics"[^>]*disabled', page)
+    assert not re.search(r'<select [^>]*name="analysis.routes.topics"[^>]*disabled', page)
     client.post("/settings/privacy", data={"analysis.outside.enabled": "True", "analysis.routes.topics": "outside",
                                            "analysis.outside.require_preview": "per_job_type"})
     assert cfg.route(cfg.Config.load(conn), "topics") == "outside"
@@ -186,3 +186,28 @@ def test_model_answer_settings_in_words():
     c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"llm": {"json_schema": True, "cache_prompt": True,
                                                           "thinking": "off", "temperature": 0}}))
     assert _sampling(c) == "temperature 0, ratings 0; JSON schema on, prompt cache on, thinking off"
+
+
+@needs_db
+def test_every_value_in_a_row_of_several_has_a_visible_label(conn):
+    """A row with several values names each one beside its control (#220): no bare "On", no bare number."""
+    from tealeaves.api.settings_page import SECTIONS
+    client = _client()
+    for sec in SECTIONS:
+        multi = [r for r in sec.rows if len(r.fields) > 1]
+        if not multi:
+            continue
+        html = client.get(f"/settings/{sec.id}").text
+        for r in multi:
+            for f in r.fields:
+                fid = "f-" + f.key.replace(".", "-")
+                if f.kind in ("bool", "radio"):
+                    assert f.label in html, (sec.id, f.key)
+                    continue
+                assert re.search(rf'<label for="{fid}">{re.escape(f.label)}</label>', html), (sec.id, f.key)
+                assert re.search(rf'<(select|input)[^>]*id="{fid}"', html), (sec.id, f.key)
+    # The reviewing model's kinds were five bare selects before: each now has its own name beside it.
+    html = client.get("/settings/privacy").text
+    for name in ("Conversation labels", "Short conversations", "Model comparison pairs", "Trait ratings",
+                 "Politeness ratings"):
+        assert re.search(rf'<label for="f-analysis-routes-check_[a-z]+">{name}</label>', html), name
