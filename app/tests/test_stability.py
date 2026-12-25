@@ -246,7 +246,8 @@ def test_the_read_tools_answer_with_the_recorded_fields(archive, keys, conn, mon
     from datetime import datetime, timedelta, timezone
 
     from test_cov_mcp_server import _fake_embedder, _token
-    from tealeaves import config as cfg
+    from tealeaves import llm
+    from tealeaves.analysis import llm_jobs
     from tealeaves.mcp_server import server as s
     from tealeaves.privacy import gate
     now = datetime.now(timezone.utc)
@@ -260,13 +261,13 @@ def test_the_read_tools_answer_with_the_recorded_fields(archive, keys, conn, mon
     for person in (archive["ana"], None):
         conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', 'moved house')",
                      (now, person))
-    conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'bge-m3', %s::vector)",
-                 (archive["session"], json.dumps([1.0] + [0.0] * 1023)))
     conn.execute("""INSERT INTO handles (platform, platform_user_id, person_id)
                     SELECT 'telegram', 'u' || id, id FROM persons""")
     cfg.set_state(conn, "telegram_signed_out", "ended")
     ana = _token(conn, archive["ana"])
     _fake_embedder(monkeypatch)
+    c = cfg.Config.load(conn)
+    llm_jobs.job_embed_sessions(llm_jobs.Ctx(conn, c, llm.LLM(c), job_id=None), {})  # search reads the summaries' vectors
     monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True, "checks": []})
     got = {"list_people": s.list_people(), "person_profile": s.person_profile(ana), "self_profile": s.self_profile(),
            "get_metrics": s.get_metrics(["messages"], ana), "open_loops": s.open_loops(),
