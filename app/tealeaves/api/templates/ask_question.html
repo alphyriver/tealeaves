@@ -7,6 +7,12 @@
 <p class="topics">{{ c.summary or 'No summary.' }}</p></div>
 </div>
 {%- endmacro %}
+{% macro ask_again(q, primary=True) -%}
+<form method="post" action="/ask" class="inline-form">
+<input type="hidden" name="question" value="{{ q.question }}"><input type="hidden" name="person" value="{{ q.person_id or '' }}">
+<input type="hidden" name="date_from" value="{{ q.date_from or '' }}"><input type="hidden" name="date_to" value="{{ q.date_to or '' }}">
+<button{% if primary %} class="primary"{% endif %}>Ask again</button></form>
+{%- endmacro %}
 {% block body %}
 <p class="lede ask-q" data-key="question">{{ q.question }}</p>
 <p class="key" data-key="filters">Asked {{ q.asked.strftime('%-d %b %Y at %H:%M') }}, about {{ 'conversations with ' ~ q.person if q.person else 'all your conversations' }}{% if q.date_from and q.date_to %} from {{ q.date_from.strftime('%-d %b %Y') }} to {{ q.date_to.strftime('%-d %b %Y') }}{% elif q.date_from %} from {{ q.date_from.strftime('%-d %b %Y') }} on{% elif q.date_to %} up to {{ q.date_to.strftime('%-d %b %Y') }}{% endif %}.</p>
@@ -22,10 +28,7 @@
 <section data-key="failed">
 <h2>Answer</h2>
 <p class="bad">The question couldn't be answered{% if q.attempts %} after {{ q.attempts }} tr{{ 'y' if q.attempts == 1 else 'ies' }}{% endif %}.{% if q.error %} <span class="muted">{{ q.error }}</span>{% endif %}</p>
-<form method="post" action="/ask" class="inline-form">
-<input type="hidden" name="question" value="{{ q.question }}"><input type="hidden" name="person" value="{{ q.person_id or '' }}">
-<input type="hidden" name="date_from" value="{{ q.date_from or '' }}"><input type="hidden" name="date_to" value="{{ q.date_to or '' }}">
-<button class="primary">Ask again</button></form>
+{{ ask_again(q) }}
 </section>
 {% else %}
 <section data-key="answer">
@@ -34,6 +37,9 @@
 {% elif q.read %}<p class="prose">Your model gave no answer.</p>
 {% else %}<p class="prose">No summarised conversation matches, so nothing was read. Widen the dates or pick someone else, or wait until more conversations are summarised.</p>{% endif %}
 <p class="key">Answered {{ q.answered.strftime('%-d %b %Y at %H:%M') }} by {{ q.model }} ({{ q.prompt_version }}){% if q.run_id %}, <a href="/runs/{{ q.run_id }}">run {{ q.run_id }}</a>{% endif %}. The answer comes from summaries your model wrote, not from the messages themselves, so open a conversation to check it.</p>
+{% if q.outdated %}<div class="outdated" data-key="outdated">
+<p class="key">{% if q.outdated == 1 %}This answer is based on an earlier version of one of the summaries it read. That summary has been written again since, so what it says below may differ from what the answer read.{% else %}This answer is based on earlier versions of {{ q.outdated }} of the summaries it read. Those summaries have been written again since, so what they say below may differ from what the answer read.{% endif %} {% if q.unindexed %}{% if q.outdated == 1 %}The new version isn't{% elif q.unindexed == 1 %}One of the new versions isn't{% else %}{{ q.unindexed }} of the new versions aren't{% endif %} indexed yet, so asking again would miss {{ 'it' if q.unindexed == 1 else 'them' }} for now.{% else %}Ask again for an answer from the current summaries.{% endif %}</p>
+{% if not q.unindexed %}{{ ask_again(q, primary=False) }}{% endif %}</div>{% endif %}
 </section>
 {% if cited %}
 <section class="wide" data-key="cited">

@@ -257,15 +257,15 @@ def test_loop_runs_a_summary_and_marks_the_model_server_up(conn, fake_llm):
     from tealeaves import health, jobs
     chat_id, _ = _seed(conn, sessions=2)
     jid = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
-    # the summary, then the three reduce steps it queues for the person; the Self profile waits a while
-    assert _run_once(conn, "gpu") == 4
+    # the summary, then the three reduce steps it queues for the person and the indexing; the Self profile waits a while
+    assert _run_once(conn, "gpu") == 5
     assert _job(conn, jid)[0] == "done"
-    assert _types(conn, "done") == ["open_loops", "person_labels", "session_summary", "topics"]
+    assert _types(conn, "done") == ["embed_sessions", "open_loops", "person_labels", "session_summary", "topics"]
     assert conn.execute("SELECT count(*) FROM findings WHERE kind = 'summary'").fetchone()[0] == 2
     run = conn.execute("SELECT kind, status, models->'summary' FROM analysis_runs WHERE job_id = %s",
                        (jid,)).fetchall()
     assert run == [("session_summary", "done", ["local:local-reader"])]
-    assert conn.execute("SELECT count(*) FROM analysis_runs WHERE status = 'done'").fetchone()[0] == 4
+    assert conn.execute("SELECT count(*) FROM analysis_runs WHERE status = 'done'").fetchone()[0] == 5
     assert conn.execute("SELECT count(*) FROM findings WHERE run_id IS NULL").fetchone()[0] == 0
     assert health.state(conn)["last_ok"] is not None and health.state(conn)["down_since"] is None
 
@@ -579,6 +579,12 @@ def test_main_ends_the_worker_when_a_queue_thread_stops(conn, monkeypatch, caplo
     monkeypatch.setattr(jobs, "take_worker_lock", lambda: None)
     monkeypatch.setattr(worker, "loop", fake_loop)
     monkeypatch.setattr(worker.time, "sleep", lambda s: threading.Event().wait(0.05))
+    from test_cov_llm_jobs import _seed
+    chat_id, pid = _seed(conn, sessions=1)  # a summary with no vector: starting queues its indexing (#278)
+    conn.execute("""INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version,
+                                          payload)
+                    SELECT 'summary', 'k', %s, %s, id, 'local', 'local-reader', 'v1', '{"summary": "words"}'
+                      FROM sessions""", (pid, chat_id))
     conn.commit()
     with pytest.raises(SystemExit) as stopped:
         worker.main()
@@ -586,3 +592,4 @@ def test_main_ends_the_worker_when_a_queue_thread_stops(conn, monkeypatch, caplo
         if t.name.startswith("worker-"):
             t.join(5)
     assert stopped.value.code == 1 and "worker-gpu stopped" in caplog.text
+    assert "embed_sessions" in _types(conn)

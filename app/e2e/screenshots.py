@@ -194,6 +194,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-dark", "/ask", {"dark": True}),
         ("ask-answered", "/ask/1", {}),
         ("ask-answered-dark", "/ask/1", {"dark": True}),
+        ("ask-answered-outdated", "/ask/3", {}),
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
