@@ -298,6 +298,11 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
                rows=[{"person_id": chat[1], "chat_id": chat_id, "session_id": sid, "window_start": started,
                       "window_end": rows[-1][1], "route": route, "model": model, "prompt_version": version,
                       "input_ref": ref, "payload": res}])
+        if ctx.c.get("analysis.embeddings", True):
+            # A new summary has no vector yet, and one written again has lost its own (#278). Queued with each one, so
+            # a job that fails later leaves none behind. With retrieval on, the reduce steps below choose by them, so
+            # they come first; otherwise indexing runs once, after everything else.
+            jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=55 if retrieval.on(ctx.c) else 95)
         ctx.conn.commit()  # checkpoint after every session: a crash loses at most one
         done += 1
     # Reduce steps for this person, and the Self profile, once the map step is done.
@@ -913,23 +918,28 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
 # ---------------------------------------------------------------- embeddings
 
 def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
+    """Embed each current summary that has no vector made from it (#278): new ones, and those written again since
+    their vector was made, by another reader model or prompt. A vector records the summary it was made from, and
+    replaces the conversation's older one; a summary deleted meanwhile gets none."""
     rows = ctx.conn.execute(
-        """SELECT f.session_id, f.payload->>'summary' FROM findings f
+        """SELECT f.id, f.session_id, f.payload->>'summary' FROM findings f
            WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
-             SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s)
-           LIMIT 500""", (ctx.llm.embed_alias,)).fetchall()
+             SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
+               AND e.finding_id = f.id)
+           ORDER BY f.id LIMIT 500""", (ctx.llm.embed_alias,)).fetchall()
     n = 0
     for i in range(0, len(rows), 32):
         batch = rows[i:i + 32]
-        vecs = ctx.llm.embed([t or "" for _s, t in batch])
-        for (sid, _t), v in zip(batch, vecs):
+        vecs = ctx.llm.embed([t or "" for _f, _s, t in batch])
+        for (fid, sid, _t), v in zip(batch, vecs):
             if len(v) != 1024:
                 raise ValueError(f"embedding model returned {len(v)} dimensions; the schema expects 1024 (bge-m3)")
-            ctx.conn.execute(
-                """INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, %s, %s::vector)
-                   ON CONFLICT (scope, ref_id, model) DO UPDATE SET vector = EXCLUDED.vector""",
-                (sid, ctx.llm.embed_alias, json.dumps(v)))
-            n += 1
+            n += ctx.conn.execute(
+                """INSERT INTO embeddings (scope, ref_id, model, vector, finding_id)
+                   SELECT 'session', %s, %s, %s::vector, f.id FROM findings f WHERE f.id = %s
+                   ON CONFLICT (scope, ref_id, model) DO UPDATE SET vector = EXCLUDED.vector,
+                       finding_id = EXCLUDED.finding_id, created_at = now()""",
+                (sid, ctx.llm.embed_alias, json.dumps(v), fid)).rowcount
         ctx.conn.commit()
     if len(rows) == 500:
         jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=90)
@@ -950,7 +960,8 @@ def ask_sessions(c) -> int:
 
 def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, limit: int) -> list[tuple]:
     """The summarised conversations closest to the question, closest first: (session id, started, chat name,
-    payload). Excluded and deleted chats, excluded or forgotten people and superseded summaries are left out. With a
+    payload, summary id). Excluded and deleted chats, excluded or forgotten people and superseded summaries are left
+    out, and so is a vector made from an earlier version of a summary (#278) until the indexer makes it again. With a
     person, only their direct chat and group chats they are in; with dates, only conversations started in them.
 
     The distances are worked out for every conversation that passes the filters, and only then sorted (an exact
@@ -960,19 +971,20 @@ def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, l
     return ctx.conn.execute(
         """WITH candidates AS MATERIALIZED (
                SELECT s.id, s.started_at, coalesce(p.display_name, ch.title, 'a chat') AS who, f.payload,
-                      e.vector <=> %(v)s::vector AS distance
+                      f.id AS summary_id, e.vector <=> %(v)s::vector AS distance
                FROM embeddings e
                JOIN sessions s ON s.id = e.ref_id
                JOIN chats ch ON ch.id = s.chat_id AND NOT ch.excluded AND ch.deleted_at IS NULL
                LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-               JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+               JOIN findings f ON f.id = e.finding_id AND f.session_id = s.id AND f.kind = 'summary'
+                    AND f.superseded_by IS NULL
                WHERE e.scope = 'session' AND e.model = %(model)s
                  AND (p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))
                  AND (%(pid)s::bigint IS NULL OR ch.counterpart_person_id = %(pid)s OR EXISTS (
                       SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(pid)s))
                  AND (%(start)s::date IS NULL OR s.started_at >= %(start)s::date::timestamp AT TIME ZONE %(tz)s)
                  AND (%(end)s::date IS NULL OR s.started_at < (%(end)s::date + 1)::timestamp AT TIME ZONE %(tz)s))
-           SELECT id, started_at, who, payload FROM candidates ORDER BY distance, id LIMIT %(n)s""",
+           SELECT id, started_at, who, payload, summary_id FROM candidates ORDER BY distance, id LIMIT %(n)s""",
         {"model": ctx.llm.embed_alias, "pid": person_id, "start": start, "end": end, "tz": str(ctx.tz),
          "v": json.dumps(vector), "n": limit}).fetchall()
 
@@ -1010,18 +1022,24 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
         payload = {"answer": str(res.get("answer", "")).strip(), "cited": cited,
                    "made_up_refs": sum(1 for r in res.get("refs", []) if r not in ref_map)}
     read = [r[0] for r in kept]
-    # The model took a while. Store nothing if, meanwhile, the question was deleted, or a conversation it read was
-    # deleted or summarised again (a person forgotten, a chat deleted): the answer could repeat what is gone. The
-    # question row and the summaries are locked until this commits, so a delete that starts now waits and then sees
-    # the conversations this answer read.
+    summary_ids = [r[4] for r in kept]
+    # The model took a while. Store nothing if, meanwhile, the question was deleted, or a summary it read stopped
+    # being the current one or became one it may not read: its conversation deleted or summarised again (by another
+    # reader model or prompt too, #278), its chat excluded or deleted, its person excluded or forgotten. The answer
+    # could repeat what is gone, or cite text it never read. The question row and the summaries are locked until this
+    # commits, so a delete that starts now waits and then sees the conversations this answer read.
     if ctx.conn.execute("SELECT 1 FROM questions WHERE id = %s FOR UPDATE",
                         (scope["question_id"],)).fetchone() is None:
         return {"skipped": "the question was deleted while it was being answered"}
     still = ctx.conn.execute(
-        """SELECT f.session_id FROM findings f JOIN sessions s ON s.id = f.session_id
-           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND f.session_id = ANY(%s) FOR SHARE""",
-        (read,)).fetchall()
-    if len({r[0] for r in still}) < len(read):
+        """SELECT f.id FROM findings f JOIN sessions s ON s.id = f.session_id
+           JOIN chats ch ON ch.id = s.chat_id AND NOT ch.excluded AND ch.deleted_at IS NULL
+           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND f.id = ANY(%s)
+             AND (p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))
+           FOR SHARE OF f""",
+        (summary_ids,)).fetchall()
+    if len({r[0] for r in still}) < len(summary_ids):
         job = jobs.enqueue(ctx.conn, "ask", {"question_id": scope["question_id"]}, priority=ask_store.PRIORITY,
                            delay_seconds=5)
         ctx.conn.execute("UPDATE questions SET job_id = %s WHERE id = %s", (job, scope["question_id"]))
@@ -1033,7 +1051,8 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
                  rows=[{"person_id": pid, "window_start": min((r[1] for r in kept), default=None),
                         "window_end": max((r[1] for r in kept), default=None), "route": "local", "model": model,
                         "prompt_version": version, "payload": payload,
-                        "input_ref": {"question_id": scope["question_id"], "session_ids": read, "fit": fit}}])
+                        "input_ref": {"question_id": scope["question_id"], "session_ids": read,
+                                      "summary_ids": summary_ids, "fit": fit}}])
     ctx.conn.execute("UPDATE questions SET finding_id = %s, read_session_ids = %s WHERE id = %s",
                      (ids[0], read, scope["question_id"]))
     return {"question_id": scope["question_id"], "read": len(read), "cited": len(payload["cited"])}
@@ -1042,7 +1061,7 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
 def _ask_lines(ctx: Ctx, rows) -> str:
     return "\n".join(f"S{i} ({started.astimezone(ctx.tz):%Y-%m-%d}, with {who}): {p.get('summary', '')}"
                      + (f" [topics: {', '.join(map(str, p.get('topics', [])))}]" if p.get("topics") else "")
-                     for i, (_sid, started, who, p) in enumerate(rows, 1))
+                     for i, (_sid, started, who, p, *_rest) in enumerate(rows, 1))
 
 
 HANDLERS = {
