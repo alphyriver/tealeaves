@@ -16,27 +16,27 @@ what it starts as. Changes apply from the next run.</p>
 {% if msg %}<p class="ok">{{ msg }}</p>{% endif %}{% if error %}<p class="bad">{{ error }}</p>{% endif %}
 
 {% macro control(f) -%}
-{% set v = values[f.key] %}
+{% set v = values[f.key] %}{% set off = ' disabled' if f.key in env else '' %}
 {%- if f.kind == 'bool' -%}
-<label class="tick"><input type="checkbox" name="{{ f.key }}"{{ ' checked' if v }}> {{ f.label }}</label>
+<label class="tick"><input type="checkbox" name="{{ f.key }}"{{ ' checked' if v }}{{ off }}> {{ f.label }}</label>
 {%- elif f.kind == 'radio' -%}
 <fieldset class="radios"><legend class="visually-hidden">{{ f.label }}</legend>
-{% for val, w in f.choices %}<label class="tick"><input type="radio" name="{{ f.key }}" value="{{ val }}"{{ ' checked' if val == v }}> {{ w }}</label>{% endfor %}
+{% for val, w in f.choices %}<label class="tick"><input type="radio" name="{{ f.key }}" value="{{ val }}"{{ ' checked' if val == v }}{{ off }}> {{ w }}</label>{% endfor %}
 </fieldset>
 {%- elif f.kind == 'choice' -%}
-<select id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" aria-label="{{ f.label }}"{{ ' disabled' if f.key.startswith('analysis.routes.') and not reviewer_on }}>
+<select id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" aria-label="{{ f.label }}"{{ ' disabled' if (f.key.startswith('analysis.routes.') and not reviewer_on) or f.key in env }}>
 {% for val, w in sp.choices(f, v) %}<option value="{{ val }}"{{ ' selected' if val == v }}>{{ w }}</option>{% endfor %}
 </select>
 {%- elif f.kind == 'int' -%}
-<span class="unit"><input type="text" inputmode="numeric" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ '{:,}'.format(v) if v is not none }}" aria-label="{{ f.label }}"> {{ f.unit }}</span>
+<span class="unit"><input type="text" inputmode="numeric" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ '{:,}'.format(v) if v is not none }}" aria-label="{{ f.label }}"{{ off }}> {{ f.unit }}</span>
 {%- elif f.kind == 'date' -%}
-<input type="date" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ v or '' }}" aria-label="{{ f.label }}">
+<input type="date" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ v or '' }}" aria-label="{{ f.label }}"{{ off }}>
 {%- elif f.kind == 'time' -%}
-<input type="time" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ sp.daily_time(v) or '' }}" aria-label="{{ f.label }}">
+<input type="time" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ sp.daily_time(v) or '' }}" aria-label="{{ f.label }}"{{ off }}>
 {%- elif f.kind == 'text_list' -%}
-<input type="text" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ (v or [])|join(', ') }}" aria-label="{{ f.label }}">
+<input type="text" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ (v or [])|join(', ') }}" aria-label="{{ f.label }}"{{ off }}>
 {%- else -%}
-<input type="text" inputmode="numeric" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ v if v is not none }}" aria-label="{{ f.label }}">
+<input type="text" inputmode="numeric" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ v if v is not none }}" aria-label="{{ f.label }}"{{ off }}>
 {%- endif -%}
 {%- endmacro %}
 
@@ -51,7 +51,8 @@ what it starts as. Changes apply from the next run.</p>
 {%- if r.id == 'short' and short_effect %}. {{ short_effect }}{% endif %}</p>
 {% if r.id == 'pull_time' and sp.daily_time(values[r.fields[0].key]) is none %}<p class="default">config.yaml runs it on the schedule <code>{{ values[r.fields[0].key] }}</code>. Pick a time to run it once a day instead.</p>{% endif %}
 {% if r.note %}<p class="warn">{{ r.note }}</p>{% endif %}
-{% for f in r.fields %}{% if f.key in changed %}<p class="warn">{% if r.fields|length > 1 %}{{ f.label }}: changed{% else %}Changed{% endif %} here. config.yaml says {{ changed[f.key] }}.
+{% for f in r.fields %}{% if f.key in env %}<p class="default">{% if r.fields|length > 1 %}{{ f.label }}: set{% else %}Set{% endif %} in the server's environment (<code>{{ env[f.key] }}</code>), so it can't be changed here.</p>
+{% elif f.key in changed %}<p class="warn">{% if r.fields|length > 1 %}{{ f.label }}: changed{% else %}Changed{% endif %} here. config.yaml says {{ changed[f.key] }}.
 <button class="link" formaction="/settings/{{ sec.id }}/reset/{{ f.key }}">Use the config.yaml value</button></p>{% endif %}{% endfor %}
 </div>
 <div class="how">
@@ -84,11 +85,14 @@ what it starts as. Changes apply from the next run.</p>
 
 {% if sec.id == 'server' %}
 <h3 class="less">Set on the server</h3>
-<p class="key">These change how the server itself runs, so they are read from config.yaml when tealeaves starts.
-Change them there and restart. Passwords and keys are files in the secrets folder and never show here.</p>
-<table class="server-table"><thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">Key in config.yaml</th></tr></thead>
+<p class="key">These change how the server itself runs, so they are read from config.yaml, or the server's
+environment, when tealeaves starts. Change them there and restart. In the environment, each key is
+<code>TEALEAVES__</code> and its path in capitals, each dot written as a double underscore. Passwords and keys are
+files in the secrets folder and never show here.</p>
+<table class="server-table"><thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">Config key</th></tr></thead>
 <tbody>{% for what, now, keys in server %}<tr><th scope="row">{{ what }}</th><td>{{ now }}</td>
-<td>{% for k in keys %}<span class="cfgkey"><code>{{ k }}</code>{% if not loop.last %},{% endif %}</span>{% if not loop.last %} {% endif %}{% endfor %}</td></tr>{% endfor %}</tbody></table>
+<td>{% for k in keys %}<span class="cfgkey"><code>{{ k }}</code>{% if not loop.last %},{% endif %}</span>{% if not loop.last %} {% endif %}{% endfor %}
+{%- if sp.in_env(env, keys) %}<br><span class="muted">Set in the server's environment</span>{% endif %}</td></tr>{% endfor %}</tbody></table>
 {% endif %}
 </section>
 </div>

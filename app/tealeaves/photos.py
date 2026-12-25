@@ -11,9 +11,11 @@ anyone else no longer wanted, such as someone you stopped tracking.
 Where (#270): in the database (storage.photos database, the default), or in S3 (storage.photos s3). A picture in S3 is
 encrypted with a key of its own that stays in its person_photos row, under a random object name, so S3 holds nothing
 readable and nothing that links a picture to a person. Deleting the row leaves the object unreadable at once, and a
-trigger queues its deletion in photo_deletes, which run_deletes() tries until S3 confirms it. Until S3 is fully set
-(endpoint, bucket and both secret files), pictures stay in the database. A picture kept anywhere but where
-storage.photos says is deleted by housekeep(), and the next pull fetches it into the right place.
+trigger queues its deletion in photo_deletes, which run_deletes() tries until S3 confirms it. A picture kept anywhere
+but where storage.photos says is deleted by housekeep(), and the next pull fetches it into the right place. While S3
+is asked for but not fully set (endpoint, bucket and both secret files), or storage.photos has a value it doesn't
+take, nothing is fetched, shown or deleted for its place: pages show initials and Status says why, so a secret file
+missing for a moment doesn't empty the store.
 """
 from __future__ import annotations
 
@@ -92,8 +94,10 @@ def _and(items: list[str]) -> str:
     return items[0] if len(items) == 1 else ", ".join(items[:-1]) + " and " + items[-1]
 
 
-def place(c: cfg.Config) -> tuple[str, str | None]:
-    """(where new pictures go: database or s3, the reason S3 is asked for but not used, or None)."""
+def place(c: cfg.Config) -> tuple[str | None, str | None]:
+    """(where pictures are kept and read: database or s3, and None) or, while storage.photos asks for something that
+    can't be used, (None, the reason). Then no picture is kept, shown or deleted for being in the wrong place: a
+    secret file missing for a moment, or a misspelt value, mustn't empty the store."""
     asked = c.get(STORAGE) or "database"
     if asked not in PLACES:
         problem = f"The setting storage.photos is {asked!r}, and it takes database or s3"
@@ -108,19 +112,23 @@ def place(c: cfg.Config) -> tuple[str, str | None]:
             (" is" if len(missing) == 1 else " are") + " not set"
     if problem not in _warned:
         _warned.add(problem)
-        log.warning("%s; profile pictures are kept in the database until it is (docs/privacy.md)", problem)
-    return "database", problem
+        log.warning("%s; until it is, no profile picture is fetched or shown, and none is deleted (docs/privacy.md)",
+                    problem)
+    return None, problem
 
 
 def save(conn, pid: int, photo_id: int, data: bytes, c: cfg.Config | None = None) -> bool:
     """Keep a person's picture in place of any earlier one, where place() says. False, and nothing kept, for one that
-    is too large or neither a JPEG nor a PNG. Someone forgotten or excluded since the pull began gets none: the lock
+    is too large or neither a JPEG nor a PNG, or while place() says nowhere. Someone forgotten or excluded since the pull began gets none: the lock
     waits for a Forget or an exclusion under way. An S3 upload that fails raises s3.S3Error."""
     mime = sniff(data)
     if mime is None or len(data) > MAX_BYTES:
         return False
     c = c or cfg.Config.load(conn)
-    if place(c)[0] == "s3":
+    where = place(c)[0]
+    if where is None:
+        return False
+    if where == "s3":
         return _save_s3(conn, c, pid, photo_id, mime, data)
     conn.execute(
         """INSERT INTO person_photos (person_id, telegram_photo_id, mime, bytes)
@@ -185,9 +193,10 @@ def stored(conn, pids=None, where: str | None = None) -> dict[int, int]:
 
 
 def shown(conn, c: cfg.Config, pids) -> dict[int, int]:
-    """stored() for a page: only the pictures kept where storage.photos says, and none while pictures are off, so
-    everyone else gets initials."""
-    return stored(conn, list(pids), place(c)[0]) if on(c) else {}
+    """stored() for a page: only the pictures kept where storage.photos says, and none while pictures are off or
+    storage.photos can't be used, so everyone else gets initials."""
+    where = place(c)[0]
+    return stored(conn, list(pids), where) if on(c) and where else {}
 
 
 class Stored(NamedTuple):
@@ -210,9 +219,10 @@ def load(conn, pid: int) -> Stored | None:
 def image(c: cfg.Config, found: Stored) -> bytes | None:
     """The picture's bytes: from the row, or fetched from S3 and decrypted with the row's key. None when it is kept
     somewhere storage.photos doesn't say or S3 no longer has it; s3.S3Error when S3 can't be reached."""
+    where = place(c)[0]
     if found.object_name is None:
-        return found.data if place(c)[0] == "database" else None
-    if place(c)[0] != "s3":
+        return found.data if where == "database" else None
+    if where != "s3":
         return None
     token = bucket(c).get(found.object_name)
     if token is None:
@@ -226,8 +236,12 @@ def image(c: cfg.Config, found: Stored) -> bytes | None:
 
 def housekeep(conn, c: cfg.Config) -> int:
     """Delete the pictures kept anywhere but where storage.photos says (the next pull fetches them into the right
-    place), then try the S3 deletes that are due. Says how many pictures it deleted. Commits as it goes."""
+    place), then try the S3 deletes that are due. Says how many pictures it deleted. Commits as it goes. While
+    storage.photos can't be used (place() says nowhere), no picture is deleted for its place."""
     here = place(c)[0]
+    if here is None:
+        run_deletes(conn, c)
+        return 0
     gone = conn.execute("DELETE FROM person_photos WHERE (object_name IS NULL) <> %s",
                         (here == "database",)).rowcount
     conn.commit()

@@ -22,6 +22,11 @@ doc (snapshots in `../docs/`).
 
 ## Setup on the home server
 
+To run the released images without this folder, from one compose file and `.env`, see
+[installing with Docker Compose](../docs/install.md). Any config key can also be set in `.env` here, as
+`TEALEAVES__` and the key in capitals with a double underscore for each dot; such a line wins over `config.yaml`
+and the Settings page.
+
 Needs Docker with the NVIDIA container toolkit, and its `nvidia` runtime registered with Docker:
 the worker and Ollama get the GPU through `runtime: nvidia` (the compose file says why). If
 `docker info | grep -i runtimes` doesn't list `nvidia`, run

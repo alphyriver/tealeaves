@@ -1,13 +1,20 @@
-"""Configuration: config.yaml seeds the settings table; values changed in the web UI win.
+"""Configuration: defaults <- config.yaml <- values changed on the Settings page <- the server's environment.
 
-Secrets are files in SECRETS_DIR (default /run/secrets/tealeaves), never in config.yaml.
+config.yaml seeds the settings table, and a value changed on the Settings page wins over it. A key set in the
+server's environment (TEALEAVES__ and the key's path, #271) wins over both, so a deployment kept in git stays the
+source of truth; the Settings page shows such a key and can't change it.
+
+Secrets are files in SECRETS_DIR (default /run/secrets/tealeaves), never in config.yaml or the environment.
 """
 from __future__ import annotations
 
 import copy
+import datetime as _dt
 import json
 import logging
 import os
+import re
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -270,12 +277,21 @@ def secrets_dir() -> Path:
     return Path(os.environ.get("SECRETS_DIR", "/run/secrets/tealeaves"))
 
 
+def secret_env_name(name: str) -> str:
+    """The environment variable that may give a secret file's path instead (#271): TEALEAVES_SECRET_<NAME>_FILE, with
+    the name in capitals and anything but letters and digits as an underscore (session.key: TEALEAVES_SECRET_SESSION_KEY_FILE)."""
+    return "TEALEAVES_SECRET_" + re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_FILE"
+
+
 def read_secret(name: str, required: bool = True) -> str | None:
-    """The secret in SECRETS_DIR/<name>. A name with dots (pseudonym.key) is also found with underscores
-    (pseudonym_key), for secret stores that only allow letters, digits and underscores in file names.
-    The name as given wins when both exist. An empty file counts as not set."""
-    p = secrets_dir() / name
-    if not p.exists() and "." in name:
+    """The secret in SECRETS_DIR/<name>, or in the file TEALEAVES_SECRET_<NAME>_FILE names (secret_env_name), for a
+    secret kept elsewhere. A secret's value never comes from the environment itself, which docker inspect and logs can
+    show. A name with dots (pseudonym.key) is also found with underscores (pseudonym_key), for secret stores that only
+    allow letters, digits and underscores in file names. The name as given wins when both exist. An empty file counts
+    as not set."""
+    elsewhere = (os.environ.get(secret_env_name(name)) or "").strip()
+    p = Path(elsewhere) if elsewhere else secrets_dir() / name
+    if not elsewhere and not p.exists() and "." in name:
         alt = secrets_dir() / name.replace(".", "_")
         if alt.exists():
             p = alt
@@ -388,11 +404,142 @@ def load_yaml() -> dict:
     return _deep_merge(DEFAULTS, data or {})
 
 
-class Config:
-    """Effective config: defaults <- config.yaml <- settings rows with source='ui'."""
+# --------------------------------------------------------------------------------------------------- environment
+# Any config key can be set in the server's environment (#271), so a docker compose file can set up and own a
+# deployment: TEALEAVES__ and the key's dotted path in capitals, each dot written as a double underscore
+# (storage.photos is TEALEAVES__STORAGE__PHOTOS; single underscores stay part of a name). Values are read as YAML
+# (true, 42, [a, b]); a key whose default is text keeps exactly what was written. The environment wins over
+# config.yaml and the Settings page. docs/install.md has examples, and docs/stability.md keeps these names with the
+# keys.
+ENV_PREFIX = "TEALEAVES__"
+_warned_env: set[str] = set()
 
-    def __init__(self, data: dict):
+
+def env_name(dotted: str) -> str:
+    """The environment variable that sets a config key: TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM for
+    analysis.tracked_only_llm."""
+    return ENV_PREFIX + dotted.upper().replace(".", "__")
+
+
+@dataclass
+class EnvSettings:
+    """What the environment sets: {key: value}, and the names it couldn't use, for the log and for Status."""
+    values: dict[str, Any] = field(default_factory=dict)
+    names: dict[str, str] = field(default_factory=dict)      # key -> the variable that set it
+    retired: list[str] = field(default_factory=list)          # "OLD (now NEW)"
+    unknown: list[str] = field(default_factory=list)
+    problems: list[str] = field(default_factory=list)
+
+
+def _env_value(dotted: str, raw: str) -> Any:
+    """A variable's text as the key's value, or ValueError saying what is wrong with it."""
+    default = get_path(DEFAULTS, dotted, _ABSENT)
+    if isinstance(default, str):
+        return raw  # text as written: a schedule, a time zone or an address isn't read as YAML
+    try:
+        value = yaml.safe_load(raw) if raw.strip() else None
+    except yaml.YAMLError:
+        raise ValueError("isn't valid YAML") from None
+    if isinstance(value, (_dt.date, _dt.datetime)):
+        return raw  # a date such as 2024-01-01 stays the text the settings use
+    want = {bool: "true or false", int: "a whole number", float: "a number", list: "a list such as [a, b]",
+            dict: "a map such as {a: b}"}
+    if default is _ABSENT or default is None or value is None:
+        return value
+    kind = bool if isinstance(default, bool) else type(default)
+    ok = (isinstance(value, bool) if kind is bool
+          else isinstance(value, int) and not isinstance(value, bool) if kind is int
+          else isinstance(value, (int, float)) and not isinstance(value, bool) if kind is float
+          else isinstance(value, kind))
+    if not ok:
+        raise ValueError(f"takes {want.get(kind, kind.__name__)}")
+    return value
+
+
+def _env_key(name: str) -> str:
+    return name[len(ENV_PREFIX):].lower().replace("__", ".")
+
+
+def _retired_as(dotted: str) -> str | None:
+    """The key a retired key (or a key under one) is read as now, or None."""
+    for old, (new, _) in RETIRED_KEYS.items():
+        if dotted == old or dotted.startswith(old + "."):
+            return new + dotted[len(old):]
+    return None
+
+
+def from_env(environ=None) -> EnvSettings:
+    """The config keys the environment sets (TEALEAVES__*), read afresh each time: a few dictionary lookups."""
+    environ = os.environ if environ is None else environ
+    out = EnvSettings()
+    known = public_keys()
+    names = [n for n in environ if n.startswith(ENV_PREFIX) and n != ENV_PREFIX]
+    # current names first, so a new name set beside its retired one wins
+    for name in sorted(names, key=lambda n: (_retired_as(_env_key(n)) is not None, n)):
+        raw, dotted = str(environ[name]), _env_key(name)
+        if (new := _retired_as(dotted)) is not None:
+            out.retired.append(f"{name} (now {env_name(new)})")
+            if new in out.values:
+                continue
+            dotted = new
+        if dotted not in known and not any(dotted.startswith(f"{o}.") for o in known if _open(o)):
+            out.unknown.append(name)
+            continue
+        try:
+            value = _env_value(dotted, raw)
+        except ValueError as e:
+            out.problems.append(f"{name} {e}")
+            continue
+        if dotted.startswith("analysis.routes.") and value == _OLD_ROUTE:
+            out.retired.append(f"{name}={_OLD_ROUTE} (now outside)")
+            value = "outside"
+        out.values[dotted] = value
+        out.names[dotted] = name
+    return out
+
+
+def _warn_env(env: EnvSettings) -> None:
+    log = logging.getLogger(__name__)
+    for kind, items, words in (
+            ("retired", env.retired, "The environment uses retired names, read as the new ones: %s. Rename them; a "
+                                     "retired name stops working in a later release (docs/stability.md)."),
+            ("unknown", env.unknown, "The environment sets names tealeaves doesn't read: %s. Check their spelling "
+                                     "against docs/install.md."),
+            ("problems", env.problems, "The environment sets values tealeaves can't use, so those keys keep their "
+                                       "config.yaml or Settings value: %s.")):
+        text = ", ".join(items)
+        if items and f"{kind}:{text}" not in _warned_env:
+            _warned_env.add(f"{kind}:{text}")
+            log.warning(words, text)
+
+
+def env_lines(c: "Config") -> list[str]:
+    """TEALEAVES__* lines for every key whose effective value differs from its default, to move a config.yaml (and
+    the Settings page's values) into a compose file. Secrets are files and never config keys, so none is printed."""
+    lines = []
+    defaults = flatten(DEFAULTS)
+    for key in sorted(public_keys()):
+        value = c.get(key, defaults.get(key))
+        if key in defaults and json.dumps(value, default=str) == json.dumps(defaults[key], default=str):
+            continue
+        if key not in defaults and value is None:
+            continue
+        text = value if isinstance(value, str) else yaml.safe_dump(value, default_flow_style=True, width=10 ** 6).strip()
+        if text.endswith("\n..."):
+            text = text[:-4].strip()
+        if isinstance(value, str) and (not value or value != value.strip() or "\n" in value):
+            text = json.dumps(value)  # quoted, so compose keeps it exactly
+        lines.append(f"{env_name(key)}={text}")
+    return lines
+
+
+class Config:
+    """Effective config: defaults <- config.yaml <- settings rows with source='ui' <- the environment (TEALEAVES__*).
+    env holds the keys the environment set, {key: variable name}."""
+
+    def __init__(self, data: dict, env: dict[str, str] | None = None):
         self.data = data
+        self.env = env or {}
 
     def get(self, dotted: str, default: Any = None) -> Any:
         return get_path(self.data, dotted, default)
@@ -407,7 +554,11 @@ class Config:
             rows = conn.execute("SELECT key, value FROM settings WHERE source = 'ui'").fetchall()
             for key, value in rows:
                 set_path(data, key, value)
-        return cls(data)
+        env = from_env()
+        _warn_env(env)
+        for key, value in env.values.items():
+            set_path(data, key, value)
+        return cls(data, env.names)
 
 
 def sync_yaml_to_settings(conn) -> None:
@@ -431,6 +582,8 @@ def sync_yaml_to_settings(conn) -> None:
 def set_ui_setting(conn, key: str, value: Any) -> None:
     if key not in UI_KEYS:
         raise ValueError(f"setting {key} cannot be changed from the web UI")
+    if key in from_env().values:
+        raise ValueError(f"setting {key} is set in the server's environment ({env_name(key)})")
     conn.execute(  # a save that changes nothing writes nothing (#104)
         """INSERT INTO settings (key, value, source) VALUES (%s, %s, 'ui')
            ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, source = 'ui', updated_at = now()

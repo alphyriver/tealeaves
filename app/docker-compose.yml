@@ -28,6 +28,7 @@ x-app: &app
   image: ${TEALEAVES_IMAGE:-tealeaves}:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
   restart: unless-stopped
   group_add: ["10001"]
+  env_file: [{ path: .env, required: false }]   # TEALEAVES__* lines in .env set any config key (docs/install.md)
   environment: &appenv
     TEALEAVES_CONFIG: /config/config.yaml
     SECRETS_DIR: /run/secrets/tealeaves

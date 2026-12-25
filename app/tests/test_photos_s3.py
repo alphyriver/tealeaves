@@ -165,20 +165,20 @@ def test_the_database_is_the_default_and_needs_nothing_else(tmp_path, monkeypatc
     ({}, (), "storage.s3.endpoint, storage.s3.bucket, the secret file s3_access_key and the secret file "
              "s3_secret_key are not set"),
 ])
-def test_half_set_s3_is_reported_and_pictures_stay_in_the_database(tmp_path, monkeypatch, secrets, caplog,  # noqa: F811
-                                                                   s3_keys, secret_files, missing):
+def test_half_set_s3_is_reported_and_pictures_pause(tmp_path, monkeypatch, secrets, caplog,  # noqa: F811
+                                                    s3_keys, secret_files, missing):
     for name in secret_files:
         (secrets / name).write_text("value\n")
     _config(tmp_path, monkeypatch, s3=s3_keys)
     where, problem = photos.place(_c())
-    assert where == "database" and problem.startswith("S3 is asked for (storage.photos: s3), but ")
+    assert where is None and problem.startswith("S3 is asked for (storage.photos: s3), but ")
     assert missing in problem
-    assert "kept in the database until it is" in caplog.text
+    assert "no profile picture is fetched or shown, and none is deleted" in caplog.text
 
 
 def test_an_unknown_place_is_reported(tmp_path, monkeypatch, secrets):  # noqa: F811
     _config(tmp_path, monkeypatch, photos="disk")
-    assert photos.place(_c()) == ("database", "The setting storage.photos is 'disk', and it takes database or s3")
+    assert photos.place(_c()) == (None, "The setting storage.photos is 'disk', and it takes database or s3")
 
 
 # --- pictures in S3 ----------------------------------------------------------------------------------------
@@ -360,8 +360,40 @@ def test_deletes_wait_while_s3_is_not_set_and_status_says_why(conn, fake_s3, tmp
 def test_status_says_when_s3_is_asked_for_but_not_set(conn, tmp_path, monkeypatch, secrets):  # noqa: F811
     _config(tmp_path, monkeypatch, s3={"endpoint": "http://s3.test"})
     page = _client().get("/status").text
-    assert "Profile pictures are kept in the database for now." in page
+    assert "Profile pictures are paused." in page
     assert "storage.s3.bucket, the secret file s3_access_key and the secret file s3_secret_key are not set" in page
+
+
+@needs_db
+def test_a_missing_key_file_pauses_pictures_and_deletes_none(conn, fake_s3, secrets):  # noqa: F811
+    """S3 asked for but not usable for a while (a secret file missing, say): pages show initials and nothing is
+    fetched, kept or deleted; once the file is back, the same pictures show again with nothing fetched anew."""
+    pid = _person(conn, picture=JPEG)
+    name = _row(conn, pid)[1]
+    key = (secrets / "s3_secret_key").read_text()
+    (secrets / "s3_secret_key").unlink()
+    c = _c(conn)
+    assert photos.place(c)[0] is None
+    assert photos.housekeep(conn, c) == 0 and photos.stored(conn) == {pid: PHOTO_ID} and _queue(conn) == []
+    assert photos.shown(conn, c, [pid]) == {}
+    assert not photos.save(conn, pid, PHOTO_ID + 1, PNG, c)  # nothing kept while paused
+    assert _client().get(f"/people/{pid}/photo").status_code == 404
+    (secrets / "s3_secret_key").write_text(key)
+    c = _c(conn)
+    assert photos.housekeep(conn, c) == 0 and photos.shown(conn, c, [pid]) == {pid: PHOTO_ID}
+    assert _row(conn, pid)[1] == name and _client().get(f"/people/{pid}/photo").content == JPEG
+
+
+@needs_db
+def test_a_misspelt_place_deletes_none_of_the_database_pictures(conn, tmp_path, monkeypatch, secrets):  # noqa: F811
+    _config(tmp_path, monkeypatch, photos="database", s3={})
+    pid = _person(conn, picture=JPEG)
+    _config(tmp_path, monkeypatch, photos="databse", s3={})
+    c = _c(conn)
+    assert photos.housekeep(conn, c) == 0 and photos.stored(conn) == {pid: PHOTO_ID}
+    assert photos.shown(conn, c, [pid]) == {}
+    _config(tmp_path, monkeypatch, photos="database", s3={})
+    assert photos.shown(conn, _c(conn), [pid]) == {pid: PHOTO_ID}
 
 
 @needs_db

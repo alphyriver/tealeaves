@@ -1,4 +1,7 @@
 # Copy to config/config.yaml and edit. Values you change later in the settings page win over this file.
+# Any key here can also be set in the server's environment, which wins over both: TEALEAVES__ and the key in
+# capitals, with a double underscore for each dot, such as TEALEAVES__STORAGE__PHOTOS=s3 (docs/install.md).
+# `python -m tealeaves config env` prints those lines for the settings in use.
 me:
   display_name: "Me"            # your name as these pages show it; anything sent out says Self
   telegram_user_id: null        # only needed for single-chat exports; full exports carry it
@@ -131,5 +134,5 @@ storage:
     bucket: ""                  # an existing bucket; turn its versioning off, or old copies stay (encrypted) until it expires them
     prefix: photos/             # put before each object's random name
     region: us-east-1           # what the server expects in signatures; most S3-compatible servers take any
-    # The keys go in secrets/s3_access_key and secrets/s3_secret_key, never here. Until endpoint, bucket and both
-    # keys are set, pictures stay in the database and Status says what is missing.
+    # The keys go in secrets/s3_access_key and secrets/s3_secret_key, never here. While s3 is chosen but endpoint,
+    # bucket or a key is missing, pictures pause (none fetched, shown or deleted) and Status says what is missing.

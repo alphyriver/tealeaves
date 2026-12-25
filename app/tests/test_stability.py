@@ -161,3 +161,29 @@ def test_the_bundled_ollama_is_the_url_when_none_is_set(kind):
     from tealeaves import runs
     c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"llm": {"model_server": {"kind": kind}}}))
     assert runs.model_server(c) == ("ollama", runs.BUNDLED_OLLAMA)
+
+
+def test_every_documented_key_has_a_working_environment_name():
+    # docs/stability.md: the environment name follows the key, TEALEAVES__ and the path with __ for each dot (#271)
+    keys_part = _section("Config keys").split("### Retired config keys")[0]
+    assert "TEALEAVES__STORAGE__PHOTOS" in keys_part
+    listed = {k for line in re.findall(r"^- \w+: (.*)$", keys_part, re.MULTILINE) for k in re.findall(r"`([^`]+)`", line)}
+    sample = {bool: "true", int: "3", float: "0.5", list: "[a]", dict: "{a: b}", str: "text"}
+    for key in sorted(listed):
+        default = cfg.get_path(cfg.DEFAULTS, key, None)
+        name = cfg.env_name(key)
+        assert name == "TEALEAVES__" + key.upper().replace(".", "__")
+        env = cfg.from_env({name: sample.get(type(default), "null")})
+        assert env.names == {key: name} and not (env.unknown or env.retired or env.problems), key
+
+
+def test_a_retired_key_keeps_its_environment_name():
+    for old, (new, _) in cfg.RETIRED_KEYS.items():
+        under = cfg.get_path(cfg.DEFAULTS, new, None)
+        if isinstance(under, dict):  # a retired section: the keys inside it keep their names under the old one
+            leaf = next(iter(under))
+            old, new = f"{old}.{leaf}", f"{new}.{leaf}"
+        default = cfg.get_path(cfg.DEFAULTS, new, None)
+        sample = {bool: "true", int: "3"}.get(type(default), "example")
+        env = cfg.from_env({cfg.env_name(old): sample})
+        assert new in env.values and env.retired == [f"{cfg.env_name(old)} (now {cfg.env_name(new)})"], old
