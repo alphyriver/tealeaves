@@ -159,7 +159,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("status-backup-failed", "/status", {"backup": "failed"}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("people", "/people", {}),
+        ("people-dark", "/people", {"dark": True}),
         ("person", f"/people/{mei}", {}),
+        ("person-dark", f"/people/{mei}", {"dark": True}),
         ("you", "/you", {}),
         ("you-style", "/you/style", {}),
         ("person-merge", f"/people/{mei}/merge", {}),
@@ -252,7 +254,8 @@ def main(argv=None) -> int:
             _oidc(setup.get("oidc", False))
             _deploy(setup.get("deploy", False))
             for width_name, (w, h) in WIDTHS.items():
-                context = browser.new_context(viewport={"width": w, "height": h})
+                context = browser.new_context(viewport={"width": w, "height": h},
+                                              color_scheme="dark" if setup.get("dark") else "light")
                 who = setup.get("session", "admin")
                 if who:
                     context.add_cookies([{"name": "tl_session", "value": sessions[who],

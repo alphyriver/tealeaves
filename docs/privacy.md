@@ -49,8 +49,11 @@ People become stable tokens (`Person_017`), you are always `Self`, organisations
 The Telegram pull also fetches profile pictures, over the connection it already has to Telegram: your own and those of the people you track. If summaries are written for everyone (Settings, Analysis, Who gets summaries), it fetches one for everyone whose one-to-one chat is analysed. People you excluded or forgot are never asked about.
 
 - **What is kept:** Telegram's small version (160 pixels), its Telegram photo id and when it was fetched, in the `person_photos` table. Only JPEG and PNG up to 64 KB are accepted. A picture is fetched again only when its id changes, and deleted at the next pull once Telegram no longer shows one.
-- **Where it shows:** on the web pages, to someone signed in, and nowhere else. The MCP server, the reviewing model's label tasks, the outbound gate and the dashboards have no path to it. The browser may keep its copy for up to 7 days, also after you forget the person; clear its cache to remove it sooner.
-- **Turning them off:** Settings, Importing, Profile pictures (`import.platforms.telegram.profile_pictures`). None are fetched or shown then, and everyone gets their initials. Pictures already fetched stay stored until the person is forgotten or deleted.
+- **Where it shows:** on the web pages, to someone signed in, and nowhere else. The MCP server, the reviewing model's label tasks, the outbound gate and the dashboards have no path to it. The browser may keep its copy for up to a day, also after you forget the person; clear its cache to remove it sooner.
+- **When they are deleted:** a picture is kept only while its person is one of those above.
+  - Forgetting or excluding someone, or deleting the only chat they are in, deletes theirs at once.
+  - Once you stop tracking someone, or summaries go back to tracked people only, the next pull deletes theirs.
+- **Turning them off:** Settings, Importing, Profile pictures (`import.platforms.telegram.profile_pictures`). Turning it off there deletes every picture at once; turned off in config.yaml, the next pull does. None are fetched or shown while it is off, and everyone gets their initials.
 
 A Telegram Desktop export holds no profile pictures, so people known only from one get their initials.
 

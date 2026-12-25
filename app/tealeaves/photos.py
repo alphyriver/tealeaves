@@ -1,8 +1,12 @@
 """Profile pictures (#156): the small Telegram picture of each tracked or analysed person, and your own.
 
 They are kept in person_photos and shown only on the web pages. Nothing here is imported by the MCP server, the work
-tasks or anything that sends data out. The Telegram pull fetches them (importers/telegram_api.py); without one, or
-with import.platforms.telegram.profile_pictures off, a page shows the initials from initials().
+tasks or anything that sends data out. The Telegram pull fetches them (importers/telegram_api.py); without one, a
+page shows the initials from initials().
+
+A picture is stored only for the people wanted() returns. Forget and excluding someone delete theirs at once, and
+so does switching import.platforms.telegram.profile_pictures off for all of them; the next pull deletes the picture of
+anyone else no longer wanted, such as someone you stopped tracking.
 """
 from __future__ import annotations
 
@@ -11,6 +15,7 @@ from . import db
 
 SETTING = "import.platforms.telegram.profile_pictures"
 MAX_BYTES = 64 * 1024
+BROWSER_SECONDS = 24 * 3600  # how long a browser may keep a picture, also after Forget (docs/privacy.md)
 # The types served, by their first bytes. Never SVG, which can carry a script.
 _MAGIC = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"))
 
@@ -35,7 +40,9 @@ def initials(name: str | None) -> str:
 def wanted(conn, c: cfg.Config) -> dict[str, int]:
     """{Telegram user id: person} for everyone whose picture is fetched: you, the people you track, and, when
     summaries are written for everyone (analysis.tracked_only_llm off), whoever you have a one-to-one chat with that
-    is analysed. Never excluded or forgotten people."""
+    is analysed. Never excluded or forgotten people, and nobody while pictures are off."""
+    if not on(c):
+        return {}
     return dict(conn.execute(
         """SELECT h.platform_user_id, p.id FROM handles h JOIN persons p ON p.id = h.person_id
            WHERE h.platform = 'telegram' AND p.forgotten_at IS NULL
@@ -48,13 +55,15 @@ def wanted(conn, c: cfg.Config) -> dict[str, int]:
 
 def save(conn, pid: int, photo_id: int, data: bytes) -> bool:
     """Keep a person's picture in place of any earlier one. False, and nothing kept, for one that is too large or
-    neither a JPEG nor a PNG. Someone forgotten since the pull began gets none: the lock waits for a Forget under way."""
+    neither a JPEG nor a PNG. Someone forgotten or excluded since the pull began gets none: the lock waits for a
+    Forget or an exclusion under way."""
     mime = sniff(data)
     if mime is None or len(data) > MAX_BYTES:
         return False
     conn.execute(
         """INSERT INTO person_photos (person_id, telegram_photo_id, mime, bytes)
-           SELECT id, %s, %s, %s FROM persons WHERE id = %s AND forgotten_at IS NULL FOR SHARE
+           SELECT id, %s, %s, %s FROM persons
+           WHERE id = %s AND forgotten_at IS NULL AND NOT excluded FOR SHARE
            ON CONFLICT (person_id) DO UPDATE SET telegram_photo_id = EXCLUDED.telegram_photo_id,
                mime = EXCLUDED.mime, bytes = EXCLUDED.bytes, fetched_at = now()""", (photo_id, mime, data, pid))
     return True
@@ -62,6 +71,11 @@ def save(conn, pid: int, photo_id: int, data: bytes) -> bool:
 
 def delete(conn, pid: int) -> None:
     conn.execute("DELETE FROM person_photos WHERE person_id = %s", (pid,))
+
+
+def keep_only(conn, pids) -> int:
+    """Delete every picture but those of pids, and say how many went."""
+    return conn.execute("DELETE FROM person_photos WHERE NOT person_id = ANY(%s)", (list(pids),)).rowcount
 
 
 def move(conn, gone: int, keep: int) -> None:

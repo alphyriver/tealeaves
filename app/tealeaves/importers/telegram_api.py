@@ -289,7 +289,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
             queue_post_import(conn, iid, total)
             conn.commit()
             # Last, so pictures never hold up messages or their analysis.
-            await _pull_photos(client, conn, c, seen)
+            await _pull_photos(client, conn, seen)
         return {"import_id": iid, "status": "done", "messages_new": total.messages_new}
     except asyncio.CancelledError:
         log.warning("Telegram pull stopped for a restart; keeping what it fetched")
@@ -325,17 +325,18 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
         restore()
 
 
-async def _pull_photos(client, conn, c: cfg.Config, seen: dict) -> None:
-    """Fetch the profile pictures that changed, for the wanted people among seen ({Telegram user id: account}), and
-    delete the stored picture of anyone who no longer has one. The messages are in by now, so nothing here fails the
-    pull: a picture that can't be fetched is tried again by the next one, and a restart just ends it."""
+async def _pull_photos(client, conn, seen: dict) -> None:
+    """Delete the stored pictures of people no longer wanted (photos.wanted), then fetch the ones that changed for the
+    wanted people among seen ({Telegram user id: account}), and delete those Telegram no longer shows. The messages
+    are in by now, so nothing here fails the pull: a picture that can't be fetched is tried again by the next one, and
+    a restart just ends it."""
     from telethon.errors import FloodWaitError
 
-    if not photos.on(c):
-        return
     try:
+        wanted = photos.wanted(conn, cfg.Config.load(conn))  # as set now: the pull may have started hours ago
+        photos.keep_only(conn, wanted.values())
         accounts: dict[int, list] = {}
-        for uid, pid in photos.wanted(conn, c).items():
+        for uid, pid in wanted.items():
             if uid in seen:
                 accounts.setdefault(pid, []).append(seen[uid])
         have = photos.stored(conn)
@@ -354,6 +355,9 @@ async def _pull_photos(client, conn, c: cfg.Config, seen: dict) -> None:
             while True:
                 try:
                     data = await client.download_profile_photo(entity, file=bytes, download_big=False)
+                    if not photos.on(cfg.Config.load(conn)):  # switched off meanwhile: saving the setting deleted them
+                        conn.commit()
+                        return
                     if data and not photos.save(conn, pid, photo_id, data):
                         log.warning("a profile picture was left out: over the size limit, or not a JPEG or PNG")
                     conn.commit()

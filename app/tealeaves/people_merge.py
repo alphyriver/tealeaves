@@ -6,7 +6,7 @@ Merging moves everything from one person onto the other and deletes the emptied 
 
 What moves: their handles (so later imports from either source land on the kept person), messages, chats,
 group memberships, conversation summaries, life events and pseudonyms (both names stay anonymised), and their
-profile picture when the kept person has none.
+profile picture when the kept person has none (an excluded person keeps none).
 What is rebuilt: the profile made from summaries (topics, labels, open loops) and the counted figures, since
 both were worked out for each person separately. The other person's VictoriaMetrics series are the caller's
 to delete, after commit.
@@ -119,6 +119,8 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
         """UPDATE persons SET display_name = %s, nicknames = %s, notes = %s,
                   relationship_tag = coalesce(relationship_tag, %s), tracked = %s, excluded = %s
            WHERE id = %s""", (kept_name, nicknames, notes, g[4], tracked, excluded, keep))
+    if excluded:
+        photos.delete(conn, keep)
     conn.execute("DELETE FROM persons WHERE id = %s", (gone,))
 
     if tracked:

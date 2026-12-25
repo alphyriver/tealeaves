@@ -248,12 +248,47 @@ def test_a_restart_during_the_pictures_leaves_a_finished_import(conn, telegram):
 @needs_db
 def test_switched_off_nothing_is_fetched_or_shown(conn, pull):
     cfg.set_ui_setting(conn, photos.SETTING, False)
-    ann = _person(conn, picture=JPEG, tracked=True)
-    assert pull(_user(1, 10, is_self=True), [_user(42)], {}) == []
+    ann = _person(conn, picture=JPEG, tracked=True)  # as after switching off in config.yaml, before the next pull
     client = _client()
     assert client.get(f"/people/{ann}/photo").status_code == 404
     page = client.get(f"/people/{ann}").text
     assert "<img" not in page and 'data-initials="AE"' in page
+    assert pull(_user(1, 10, is_self=True), [_user(42)], {}) == []
+    assert photos.stored(conn) == {}
+
+
+@needs_db
+def test_switching_off_during_a_pull_saves_nothing_more(conn, pull, monkeypatch):
+    from telethon.errors import FloodWaitError
+    real_sleep = asyncio.sleep
+
+    async def switched_off_meanwhile(seconds, *a, **kw):
+        if seconds < 1:
+            return await real_sleep(seconds, *a, **kw)
+        cfg.set_ui_setting(conn, photos.SETTING, False)
+        conn.commit()
+    monkeypatch.setattr(ta.asyncio, "sleep", switched_off_meanwhile)
+    assert pull(_user(1, 10, is_self=True), [_user(42)], {10: [FloodWaitError(request=None, capture=5), PNG]}) == [10, 10]
+    assert photos.stored(conn) == {}
+
+
+@needs_db
+def test_the_next_pull_deletes_the_picture_of_someone_you_stopped_tracking(conn, pull):
+    me, ann, ben = _user(1, 10, is_self=True), _user(42, 20), _user(43, 30, "Ben")
+    pull(me, [ann, ben], {10: PNG})
+    _track(conn, 42)
+    cfg.set_ui_setting(conn, "analysis.tracked_only_llm", False)  # summaries for everyone: Ben too
+    conn.commit()
+    pull(me, [ann, ben], {20: JPEG, 30: JPEG})
+    own, ann_id, ben_id = db.me_person_id(conn), _pid(conn, 42), _pid(conn, 43)
+    assert photos.stored(conn) == {own: 10, ann_id: 20, ben_id: 30}
+    cfg.set_ui_setting(conn, "analysis.tracked_only_llm", True)
+    conn.commit()
+    pull(me, [ann, ben], {})
+    assert photos.stored(conn) == {own: 10, ann_id: 20}
+    _track(conn, 42, tracked=False)
+    pull(me, [ann, ben], {})
+    assert photos.stored(conn) == {own: 10}
 
 
 # --- storage and deletion ---------------------------------------------------------------------------
@@ -273,6 +308,18 @@ def test_forget_deletes_the_picture_though_the_tombstone_stays(conn):
     pid, other = _person(conn, picture=JPEG), _person(conn, "Ben Example", picture=PNG)
     forget(conn, pid)
     assert conn.execute("SELECT forgotten_at IS NOT NULL FROM persons WHERE id = %s", (pid,)).fetchone()[0]
+    assert photos.stored(conn) == {other: PHOTO_ID}
+    photos.save(conn, pid, PHOTO_ID, JPEG)  # a pull that had their picture in hand
+    assert photos.stored(conn) == {other: PHOTO_ID}
+
+
+@needs_db
+def test_excluding_someone_deletes_their_picture_at_once(conn):
+    pid, other = _person(conn, picture=JPEG, tracked=True), _person(conn, "Ben Example", picture=PNG)
+    client = _client()
+    client.post(f"/people/{pid}/toggle", data={"field": "tracked"})
+    assert photos.stored(conn) == {pid: PHOTO_ID, other: PHOTO_ID}  # no longer tracked: the next pull's to delete
+    client.post(f"/people/{pid}/toggle", data={"field": "excluded"})
     assert photos.stored(conn) == {other: PHOTO_ID}
     photos.save(conn, pid, PHOTO_ID, JPEG)  # a pull that had their picture in hand
     assert photos.stored(conn) == {other: PHOTO_ID}
@@ -299,6 +346,8 @@ def test_merging_keeps_a_picture(conn):
     third = _person(conn, "Annie", picture=PNG)
     people_merge.merge(conn, keep, third)  # the kept person has one: theirs stays
     assert photos.load(conn, keep)[2] == JPEG and photos.stored(conn) == {keep: PHOTO_ID}
+    people_merge.merge(conn, keep, _person(conn, "Anna", excluded=True))  # merged with someone excluded: excluded
+    assert photos.stored(conn) == {}
 
 
 @needs_db
@@ -375,7 +424,7 @@ def test_the_route_serves_the_picture_for_this_browser_only(conn):
     client = _client()
     res = client.get(f"/people/{pid}/photo?v={PHOTO_ID}")
     assert res.status_code == 200 and res.content == JPEG and res.headers["content-type"] == "image/jpeg"
-    assert res.headers["cache-control"] == "private, max-age=604800" and res.headers["etag"] == f'"{PHOTO_ID}"'
+    assert res.headers["cache-control"] == "private, max-age=86400" and res.headers["etag"] == f'"{PHOTO_ID}"'
     assert res.headers["x-content-type-options"] == "nosniff"
     for tag in (res.headers["etag"], f'"other", W/"{PHOTO_ID}"'):
         again = client.get(f"/people/{pid}/photo", headers={"If-None-Match": tag})
@@ -422,17 +471,35 @@ def test_every_page_with_names_shows_the_picture_or_the_initials(conn, pull):
 
 
 @needs_db
-def test_the_switch_is_on_the_settings_page_and_rebuilds_no_figures(conn):
+def test_the_switch_deletes_every_picture_and_rebuilds_no_figures(conn, tmp_path, monkeypatch):
     client = _client()
+    _person(conn, picture=JPEG)
+    _person(conn, "Ben Example", picture=PNG)
+    client.post("/settings/importing", data={"import.edit_recheck_days": "30", photos.SETTING: "True"})
+    assert len(photos.stored(conn)) == 2  # saving something else, with pictures on, deletes nothing
+    conn.execute("DELETE FROM jobs")
+    conn.commit()
     page = client.get("/settings/importing").text
     assert re.search(rf'<select [^>]*name="{re.escape(photos.SETTING)}"[^>]*>\s*<option value="True" selected>On', page)
     res = client.post("/settings/importing", data={photos.SETTING: "False"}, follow_redirects=False)
     assert res.headers["location"].endswith("msg=Saved.")
-    assert not photos.on(cfg.Config.load(conn))
+    assert not photos.on(cfg.Config.load(conn)) and photos.stored(conn) == {}
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'rollups'").fetchone()[0] == 0
     res = client.post("/settings/importing", data={photos.SETTING: "True", "filters.include_bots": "on"},
                       follow_redirects=False)
     assert "figures+are+being+rebuilt" in res.headers["location"]
+
+    # Going back to a config.yaml that has them off is switching them off too.
+    (tmp_path / "config.yaml").write_text("import: {platforms: {telegram: {profile_pictures: false}}}\n")
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
+    _person(conn, "Cat Example", picture=JPEG)
+    client.post(f"/settings/importing/reset/{photos.SETTING}")
+    assert photos.stored(conn) == {}
+
+
+def test_the_docs_say_how_long_a_browser_keeps_a_picture():
+    docs = (Path(__file__).resolve().parents[2] / "docs" / "privacy.md").read_text()
+    assert photos.BROWSER_SECONDS == 24 * 3600 and "may keep its copy for up to a day" in docs
 
 
 @needs_db

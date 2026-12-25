@@ -1241,9 +1241,6 @@ def person(request: Request, pid: int):
     return render(request, "person.html", p=profile)
 
 
-PHOTO_KEPT_SECONDS = 7 * 24 * 3600  # how long a browser may keep a picture, also after Forget
-
-
 @app.get("/people/{pid}/photo")
 def person_photo(request: Request, pid: int):
     """A person's profile picture (#156), yours included. The pages link it with ?v=<Telegram photo id>, so a new
@@ -1253,7 +1250,7 @@ def person_photo(request: Request, pid: int):
     if found is None:
         return Response(status_code=404, headers={"Cache-Control": "no-store"})
     photo_id, mime, data = found
-    headers = {"Cache-Control": f"private, max-age={PHOTO_KEPT_SECONDS}", "ETag": f'"{photo_id}"'}
+    headers = {"Cache-Control": f"private, max-age={photos.BROWSER_SECONDS}", "ETag": f'"{photo_id}"'}
     if headers["ETag"] in re.split(r"\s*,\s*", request.headers.get("if-none-match", "").replace("W/", "")):
         return Response(status_code=304, headers=headers)
     return Response(data, media_type=mime, headers=headers)
@@ -1326,6 +1323,7 @@ def toggle_person(request: Request, pid: int, field: str = Form(...), compact: s
             jobs.enqueue(conn, "track_changed", {"person_id": pid}, priority=15)
         if field == "excluded" and new:
             conn.execute("UPDATE persons SET tracked = false WHERE id = %s", (pid,))
+            photos.delete(conn, pid)
         jobs.enqueue(conn, "rollups", {}, priority=30)
         row = conn.execute("SELECT tracked, excluded FROM persons WHERE id = %s", (pid,)).fetchone()
     return templates.TemplateResponse(request, "_person_flags.html",
@@ -1730,6 +1728,8 @@ async def save_settings(request: Request, section: str):
             jobs.enqueue(conn, "rollups", {}, priority=30)
         after = cfg.Config.load(conn)
         notes = []
+        if photos.SETTING in changes and not photos.on(after):
+            photos.keep_only(conn, [])
         if "analysis.session_gap_hours" in changes:
             n = rebuild.regroup_all(conn)
             notes.append(f"{n:,} chats are being grouped into conversations again.")
@@ -1787,7 +1787,10 @@ def reset_setting(section: str, key: str):
     with db.tx() as conn:
         conn.execute("DELETE FROM settings WHERE key = %s AND source = 'ui'", (key,))
         cfg.sync_yaml_to_settings(conn)
-        if section in REBUILDS_FIGURES:
+        if key == photos.SETTING:
+            if not photos.on(cfg.Config.load(conn)):
+                photos.keep_only(conn, [])
+        elif section in REBUILDS_FIGURES:
             jobs.enqueue(conn, "rollups", {}, priority=30)
     return RedirectResponse(f"/settings/{section}?msg={quote_plus(f.label + ' uses the config.yaml value again.')}",
                             status_code=303)
