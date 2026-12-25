@@ -830,3 +830,16 @@ def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, 
     _fake_embedder(monkeypatch, fail=True)
     with pytest.raises(ToolError, match="search model isn't answering"):
         _call("search", {"query": "dinner"}, caller)
+
+
+def test_old_call_records_are_dropped_after_the_days_set(conn):
+    from tealeaves.config import Config
+    from tealeaves.mcp_server.server import prune_calls
+    conn.execute("INSERT INTO mcp_calls (tool, status, at) VALUES ('search', 'ok', now() - interval '200 days'), "
+                 "('search', 'ok', now() - interval '10 days'), ('search', 'ok', now())")
+    assert prune_calls(conn, Config({"mcp": {"calls_keep_days": 0}})) == 0     # 0 keeps them all
+    assert prune_calls(conn, Config({"mcp": {"calls_keep_days": "x"}})) == 0
+    assert conn.execute("SELECT count(*) FROM mcp_calls").fetchone()[0] == 3
+    assert prune_calls(conn, Config({"mcp": {"calls_keep_days": 180}})) == 1
+    assert prune_calls(conn, Config({"mcp": {"calls_keep_days": 7}})) == 1
+    assert conn.execute("SELECT count(*) FROM mcp_calls").fetchone()[0] == 1

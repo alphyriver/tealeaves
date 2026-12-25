@@ -141,7 +141,7 @@ def oidc_admins(conn) -> int:
 
 
 def decide(conn, account_id: int, access: str) -> dict:
-    """Let an OIDC account in (admin) or turn it away. Turning away ends its sessions."""
+    """Let an OIDC account in, as an admin or a user, or turn it away. Turning away ends its sessions."""
     if access not in ("admin", "user", "turned_away"):
         raise AuthError("Choose Make admin, Make user or Turn away.")
     acc = _account(conn.execute("SELECT id, provider, username, access FROM accounts WHERE id = %s",
@@ -275,6 +275,7 @@ def check_password(conn, username: str, password: str, address: str) -> tuple[st
 # ---------------------------------------------------------------- sessions
 
 def start_session(conn, account_id: int, device: str | None = None, days: int = 7) -> str:
+    conn.execute("DELETE FROM auth_sessions WHERE expires_at < now()")  # ended sessions go as new ones start (#252)
     token = secrets.token_urlsafe(32)
     conn.execute("""INSERT INTO auth_sessions (token_hash, account_id, expires_at, device)
                     VALUES (%s, %s, %s, %s)""", (_hash(token), account_id, _now() + timedelta(days=days),
