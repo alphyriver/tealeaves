@@ -63,12 +63,13 @@ def test_entrypoint_upgrades_only_once_and_safely():
 
 
 def test_the_image_keeps_writes_low():
-    """#105: WAL compression on, checkpoints every 15 minutes, and the CI check reads both back."""
+    """#105: WAL compression on, checkpoints every 15 minutes; #161: 256 MB of shared buffers. The CI check reads
+    them back."""
     dockerfile = (APP / "postgres" / "Dockerfile").read_text()
     assert ('CMD ["postgres", "-c", "wal_compression=zstd", "-c", "checkpoint_timeout=15min", '
-            '"-c", "log_checkpoints=off"]') in dockerfile
+            '"-c", "log_checkpoints=off", \\\n     "-c", "shared_buffers=256MB"]') in dockerfile
     sh = (APP / "tools" / "check_postgres_upgrade.sh").read_text()
-    assert '= "zstd 15min " ]' in sh and '"Operation not permitted"' in sh
+    assert '= "zstd 15min 256MB " ]' in sh and '"Operation not permitted"' in sh
 
 
 def test_entrypoint_needs_no_fowner():

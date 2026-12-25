@@ -20,4 +20,8 @@ ENTRYPOINT ["tealeaves-postgres-entrypoint.sh"]
 # Fewer writes for one person's analysis database on an SSD (#105): full-page images were most of the WAL bytes,
 # so they're compressed, and a checkpoint every 15 minutes rather than 5 makes fewer of them (a crash takes a
 # little longer to recover). Checkpoints aren't logged each time; Postgres still warns when they come too often.
-CMD ["postgres", "-c", "wal_compression=zstd", "-c", "checkpoint_timeout=15min", "-c", "log_checkpoints=off"]
+# 256 MB of shared buffers instead of the default 128 MB (#161): during an import the background writer flushed
+# about as much as the checkpoints did, evicting pages that were dirtied again soon after; a page kept in memory
+# until the next checkpoint is written once.
+CMD ["postgres", "-c", "wal_compression=zstd", "-c", "checkpoint_timeout=15min", "-c", "log_checkpoints=off", \
+     "-c", "shared_buffers=256MB"]

@@ -54,8 +54,8 @@ checks() {  # $1: the container
     || { echo "a database records an old collation version"; exit 1; }
 }
 write_settings() {  # $1: a container of the tealeaves image (#105)
-  [ "$(docker exec "$1" psql -U tealeaves -d tealeaves -XAtc "SHOW wal_compression; SHOW checkpoint_timeout" \
-       | tr '\n' ' ')" = "zstd 15min " ] || { echo "the image's write settings aren't on"; exit 1; }
+  [ "$(docker exec "$1" psql -U tealeaves -d tealeaves -XAtc "SHOW wal_compression; SHOW checkpoint_timeout; SHOW shared_buffers" \
+       | tr '\n' ' ')" = "zstd 15min 256MB " ] || { echo "the image's write settings aren't on"; exit 1; }
 }
 counts() { python3 - <<'EOF'
 from tealeaves import db
