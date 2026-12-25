@@ -162,79 +162,134 @@ def model_slots(c) -> int:
         return 1
 
 
+RECONNECT_SECONDS = (3, 10, 30, 60)  # waits before each try to reach the database again, then every minute
+
+
+def _reconnect(conn, tries: int):
+    """A fresh connection after a database error, once the backoff for this try has passed (#236)."""
+    try:
+        conn.close()
+    except Exception:  # already broken: nothing to close cleanly
+        pass
+    time.sleep(RECONNECT_SECONDS[min(tries, len(RECONNECT_SECONDS) - 1)])
+    return db.connect()
+
+
+def _put_back(conn, job_id: int, attempts: int, e: Exception) -> None:
+    """The job a lost connection interrupted goes back to pending (or fails after its tries), so it doesn't stay
+    marked running until the worker restarts. Best effort: if the database is still away, a restart takes it back."""
+    try:
+        jobs.fail(conn, job_id, attempts, f"the connection to the database was lost during this job: {logs.what(e)}")
+        conn.commit()
+    except Exception as again:
+        log.warning("could not put job %s back after the database came back: %s", job_id, logs.what(again))
+
+
 def loop(queue: str, stop: threading.Event, once: bool = False, models_only: bool = False) -> int:
     """Run jobs from one queue. With once=True, return when the queue is empty (for tests and backfills).
     models_only: an extra model slot (#90), which leaves the GPU's other jobs (mood scoring, embeddings) to the
-    first, so the GPU never loads two of those at once."""
+    first, so the GPU never loads two of those at once. A database error outside a job's own handling (the database
+    restarting, say) doesn't end the loop: it reconnects, puts the job it was on back, and carries on (#236)."""
     ran = 0
     conn = db.connect()
-    budget_checked = 0.0
+    state = {"budget_checked": 0.0}
+    tries = 0
     while not stop.is_set():
-        c = cfg.Config.load(conn)
-        conn.commit()
-        if queue == "cpu" and time.time() - budget_checked > 60:  # one thread is enough
-            budget_checked = time.time()
-            if (n := outbound.release_budget_waits(conn, c)):
-                log.info("the outside model budget has room again: %s waiting requests queued", n)
-            gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
-            conn.commit()
-        # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
-        leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
-        if models_only:
-            leave = tuple(set(leave) | (jobs.GPU_TYPES - jobs.CHAT_TYPES))
-        held = queue == "gpu" and jobs.gpu_hold(conn) is not None  # a one-off job has the GPU (#78)
-        conn.commit()
-        row = None if held else jobs.claim(conn, queue, leave)
-        if not row:
-            if once:
-                break
-            time.sleep(3)
-            continue
-        job_id, job_type, scope, attempts = row
-        t0 = time.time()
-        llm = LLM(c, conn)
-        run_id = None
         try:
-            run_id = start_run(conn, c, job_id, job_type)
-            llm.run_id = run_id
-            res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
-            finish_run(conn, run_id, "done", res)
-            jobs.finish(conn, job_id, "done")
-            if job_type in jobs.MODEL_TYPES:
-                health.mark_ok(conn)
-            conn.commit()
-            log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
-        except outbound.HeldForApproval as e:
-            conn.commit()  # keep the pending preview row
-            finish_run(conn, run_id, "held", {"reason": str(e)})
-            jobs.finish(conn, job_id, "awaiting_approval", str(e))
-            conn.commit()
-            log.info("[%s] %s held: %s", queue, job_type, e)
-        except ModelServerDown as e:
-            conn.rollback()
-            finish_run(conn, run_id, "held", {"reason": str(e)})
-            jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
-            health.mark_down(conn, str(e))
-            conn.commit()
-            log.warning("[%s] %s waits: %s", queue, job_type, e)
-        except outbound.OverBudget as e:
-            conn.rollback()
-            finish_run(conn, run_id, "held", {"reason": str(e)})
-            jobs.finish(conn, job_id, "waiting_budget", str(e))
-            conn.commit()
+            outcome = _pass(queue, conn, once, models_only, state)
         except Exception as e:
-            conn.rollback()
-            finish_run(conn, run_id, "failed", {"error": str(e)[:500]})
-            jobs.fail(conn, job_id, attempts, f"{e}\n{traceback.format_exc()[-1500:]}")
-            conn.commit()
-            # the whole message is in jobs.last_error; the log gets its kind and where (#212)
-            log.error("[%s] %s job %s failed (attempt %s): %s\n%s", queue, job_type, job_id, attempts,
-                      logs.what(e), logs.where(e))
-        finally:
-            llm.http.close()
-        ran += 1
+            log.error("[%s] lost the database: %s; connecting again", queue, logs.what(e))
+            conn = _reconnect(conn, tries)
+            tries += 1
+            if (job := getattr(e, "tealeaves_job", None)) is not None:
+                _put_back(conn, *job, e)
+            continue
+        tries = 0
+        if outcome == "empty":
+            break
+        ran += outcome == "ran"
     conn.close()
     return ran
+
+
+def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
+    """One pass of loop(): "ran" a job, "waited" (nothing to do), or "empty" when once=True and nothing is left.
+    state carries when this thread last checked the outside model budget."""
+    c = cfg.Config.load(conn)
+    conn.commit()
+    if queue == "cpu" and time.time() - state["budget_checked"] > 60:  # one thread is enough
+        state["budget_checked"] = time.time()
+        if (n := outbound.release_budget_waits(conn, c)):
+            log.info("the outside model budget has room again: %s waiting requests queued", n)
+        gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
+        conn.commit()
+    # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
+    leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
+    if models_only:
+        leave = tuple(set(leave) | (jobs.GPU_TYPES - jobs.CHAT_TYPES))
+    held = queue == "gpu" and jobs.gpu_hold(conn) is not None  # a one-off job has the GPU (#78)
+    conn.commit()
+    row = None if held else jobs.claim(conn, queue, leave)
+    if not row:
+        if once:
+            return "empty"
+        time.sleep(3)
+        return "waited"
+    job_id, job_type, scope, attempts = row
+    try:
+        _run(queue, conn, c, job_id, job_type, scope, attempts)
+    except Exception as e:  # the job couldn't be recorded (the database went): loop() puts it back once reconnected
+        e.tealeaves_job = (job_id, attempts)
+        raise
+    return "ran"
+
+
+def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
+    """Run one claimed job and record how it ended. A failure of the job itself is recorded here; only a failure to
+    record it (the database gone) is raised."""
+    t0 = time.time()
+    llm = LLM(c, conn)
+    run_id = None
+    try:
+        run_id = start_run(conn, c, job_id, job_type)
+        llm.run_id = run_id
+        res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
+        finish_run(conn, run_id, "done", res)
+        jobs.finish(conn, job_id, "done")
+        if job_type in jobs.MODEL_TYPES:
+            health.mark_ok(conn)
+        conn.commit()
+        log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
+    except outbound.HeldForApproval as e:
+        conn.commit()  # keep the pending preview row
+        finish_run(conn, run_id, "held", {"reason": str(e)})
+        jobs.finish(conn, job_id, "awaiting_approval", str(e))
+        conn.commit()
+        log.info("[%s] %s held: %s", queue, job_type, e)
+    except ModelServerDown as e:
+        conn.rollback()
+        finish_run(conn, run_id, "held", {"reason": str(e)})
+        jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
+        health.mark_down(conn, str(e))
+        conn.commit()
+        log.warning("[%s] %s waits: %s", queue, job_type, e)
+    except outbound.OverBudget as e:
+        conn.rollback()
+        finish_run(conn, run_id, "held", {"reason": str(e)})
+        jobs.finish(conn, job_id, "waiting_budget", str(e))
+        conn.commit()
+    except Exception as e:
+        if conn.broken:  # the database went away mid-job: loop() reconnects and puts the job back
+            raise
+        conn.rollback()
+        finish_run(conn, run_id, "failed", {"error": str(e)[:500]})
+        jobs.fail(conn, job_id, attempts, f"{e}\n{traceback.format_exc()[-1500:]}")
+        conn.commit()
+        # the whole message is in jobs.last_error; the log gets its kind and where (#212)
+        log.error("[%s] %s job %s failed (attempt %s): %s\n%s", queue, job_type, job_id, attempts,
+                  logs.what(e), logs.where(e))
+    finally:
+        llm.http.close()
 
 
 def main(once: bool = False) -> None:
@@ -268,7 +323,14 @@ def main(once: bool = False) -> None:
     for t in threads:
         t.start()
     try:
-        while any(t.is_alive() for t in threads):
+        while all(t.is_alive() for t in threads):
             time.sleep(5)
     except KeyboardInterrupt:
         stop.set()
+        return
+    # A queue whose thread has ended would sit still while the process looks alive (#236): end the worker instead,
+    # and the container's restart policy starts it again with every queue.
+    dead = [t.name for t in threads if not t.is_alive()]
+    log.error("%s stopped; ending the worker so that it starts again with every queue", ", ".join(dead))
+    stop.set()
+    raise SystemExit(1)

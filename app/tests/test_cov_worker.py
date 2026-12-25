@@ -503,3 +503,86 @@ def test_main_adds_a_model_slot_per_setting(conn, monkeypatch):
         if t.name.startswith("worker-"):
             t.join(5)
     assert sorted(started) == [("cpu", False), ("gpu", False), ("gpu", True), ("gpu", True)]
+
+
+# ---------------------------------------------------------------- losing the database (#236)
+
+def test_a_database_error_between_jobs_reconnects_and_carries_on(conn, fake_llm, monkeypatch):
+    import psycopg
+    from test_cov_llm_jobs import _seed
+    from tealeaves import config as cfg
+    from tealeaves import jobs, worker
+    _, pid = _seed(conn, sessions=1)
+    _set(conn, analysis__embeddings=False)
+    jid = jobs.enqueue(conn, "track_changed", {"person_id": pid})
+    real, calls, waits = cfg.Config.load, [], []
+
+    def flaky(c=None):
+        calls.append(1)
+        if len(calls) == 1:
+            raise psycopg.OperationalError("server closed the connection unexpectedly")
+        return real(c)
+    monkeypatch.setattr(cfg.Config, "load", staticmethod(flaky))
+    monkeypatch.setattr(worker.time, "sleep", waits.append)
+    assert _run_once(conn, "cpu") == 1
+    assert _job(conn, jid) == ("done", 1, None) and waits == [worker.RECONNECT_SECONDS[0]]
+
+
+def test_a_job_whose_connection_is_lost_goes_back_to_pending(conn, fake_llm, monkeypatch, caplog):
+    import psycopg
+    from tealeaves import jobs, worker
+    jid = jobs.enqueue(conn, "metrics_push", {})
+
+    def cut_off(wconn, c, llm, job_id, job_type, scope, run_id=None):
+        with psycopg.connect(os.environ["DATABASE_URL"], autocommit=True) as other:
+            other.execute("SELECT pg_terminate_backend(%s)", (wconn.info.backend_pid,))
+        wconn.execute("SELECT 1")
+    monkeypatch.setattr(worker, "run_job", cut_off)
+    monkeypatch.setattr(worker.time, "sleep", lambda s: None)
+    assert _run_once(conn, "cpu") == 0  # put back to try again in a minute, so nothing more to run now
+    status, attempts, err = _job(conn, jid)
+    assert (status, attempts) == ("pending", 1) and "connection to the database was lost" in err
+    assert "lost the database" in caplog.text
+
+
+def test_putting_a_job_back_while_the_database_is_still_away_is_logged(conn, monkeypatch, caplog):
+    from tealeaves import jobs, worker
+
+    def down(*a, **k):
+        raise OSError("still down")
+    monkeypatch.setattr(jobs, "fail", down)
+    worker._put_back(conn, 1, 1, OSError("gone"))
+    assert "could not put job 1 back" in caplog.text
+
+
+def test_reconnect_backs_off_and_survives_a_connection_that_cannot_close(monkeypatch):
+    from tealeaves import db, worker
+    waits = []
+
+    class Broken:
+        def close(self):
+            raise OSError("already gone")
+    monkeypatch.setattr(worker.time, "sleep", waits.append)
+    monkeypatch.setattr(db, "connect", lambda: "fresh")
+    assert [worker._reconnect(Broken(), n) for n in (0, 1, 9)] == ["fresh"] * 3
+    assert waits == [3, 10, 60]
+
+
+def test_main_ends_the_worker_when_a_queue_thread_stops(conn, monkeypatch, caplog):
+    from tealeaves import db, jobs, worker
+
+    def fake_loop(queue, stop, once=False):
+        if queue == "cpu":
+            stop.wait(10)
+        return 0  # the gpu loop ends at once, as an uncaught error would end it
+    monkeypatch.setattr(db, "migrate", lambda: None)
+    monkeypatch.setattr(jobs, "take_worker_lock", lambda: None)
+    monkeypatch.setattr(worker, "loop", fake_loop)
+    monkeypatch.setattr(worker.time, "sleep", lambda s: threading.Event().wait(0.05))
+    conn.commit()
+    with pytest.raises(SystemExit) as stopped:
+        worker.main()
+    for t in threading.enumerate():
+        if t.name.startswith("worker-"):
+            t.join(5)
+    assert stopped.value.code == 1 and "worker-gpu stopped" in caplog.text
