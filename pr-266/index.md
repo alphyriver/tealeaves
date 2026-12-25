@@ -14,8 +14,12 @@
 | status-gpu-held | `/status` | phone | status-gpu-held-phone.png |  |
 | people | `/people` | desktop | people-desktop.png |  |
 | people | `/people` | phone | people-phone.png |  |
+| people-dark | `/people` | desktop | people-dark-desktop.png |  |
+| people-dark | `/people` | phone | people-dark-phone.png |  |
 | person | `/people/2` | desktop | person-desktop.png |  |
 | person | `/people/2` | phone | person-phone.png | yes |
+| person-dark | `/people/2` | desktop | person-dark-desktop.png |  |
+| person-dark | `/people/2` | phone | person-dark-phone.png | yes |
 | you | `/you` | desktop | you-desktop.png |  |
 | you | `/you` | phone | you-phone.png |  |
 | you-style | `/you/style` | desktop | you-style-desktop.png |  |
@@ -58,6 +62,8 @@
 | privacy-sent | `/privacy/sent` | phone | privacy-sent-phone.png |  |
 | settings-you | `/settings/you` | desktop | settings-you-desktop.png |  |
 | settings-you | `/settings/you` | phone | settings-you-phone.png |  |
+| settings-importing | `/settings/importing` | desktop | settings-importing-desktop.png |  |
+| settings-importing | `/settings/importing` | phone | settings-importing-phone.png |  |
 | settings-analysis | `/settings/analysis` | desktop | settings-analysis-desktop.png |  |
 | settings-analysis | `/settings/analysis` | phone | settings-analysis-phone.png |  |
 | settings-privacy | `/settings/privacy` | desktop | settings-privacy-desktop.png |  |
