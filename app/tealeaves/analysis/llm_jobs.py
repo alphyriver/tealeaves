@@ -138,11 +138,13 @@ class Ctx:
         return tb.Budget(self.llm, self.route(job_type), kind or job_type, system)
 
     def run(self, job_type: str, system: str, user: str, person_ids: list[int],
-            schema: str | None = None, answer_schema: dict | None = None) -> tuple[dict, str, str]:
+            schema: str | None = None, answer_schema: dict | None = None,
+            session_ids=()) -> tuple[dict, str, str]:
         """Run one LLM call on the configured route. Returns (result, route, model). A prompt over the token
         budget is never sent: PromptTooLong. schema names a call other than the job's main one (period notes),
         which still runs on the job's route. answer_schema replaces the named schema for this one call (topics
-        sets the batch size in it, #59)."""
+        sets the batch size in it, #59). session_ids: the conversations the prompt was made from, so that deleting
+        one deletes a request held from it (#275)."""
         route = self.route(job_type)
         self.budget(job_type, system, schema).check(user)
         schema = answer_schema or SCHEMAS[schema or job_type]
@@ -151,7 +153,7 @@ class Ctx:
             msgs = [{"role": "system", "content": clean.payload["system"]},
                     {"role": "user", "content": clean.payload["user"]}]
             res = outbound.send_to_outside(self.conn, self.c, self.llm, self.job_id, job_type, clean, msgs, schema,
-                                          person_ids)
+                                          person_ids, session_ids)
             res = _map_strings(res, self.anon.detokenise)
             return res, route, self.llm.outside_alias
         if self.stand_ins:
@@ -289,7 +291,7 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
         if len(sent) < len(rows):
             ref["fit"] = {"messages": [len(sent), len(rows)]}
             trimmed += 1
-        res, route, model = ctx.run("session_summary", system, user, person_ids)
+        res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid])
         _store(ctx, kind="summary",
                job_key=_job_key("session_summary", f"session:{sid}", chash, model, version),
                supersede_prefix=f"session_summary|session:{sid}|",
@@ -395,7 +397,7 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
     chunks = ["\n\n".join(blocks[i] for i in idx) for idx in tb.pack(blocks, bud)]
     loops, route, model = [], "local", ctx.llm.local_alias
     for ch in chunks:
-        res, route, model = ctx.run("open_loops", system, ch, [pid])
+        res, route, model = ctx.run("open_loops", system, ch, [pid], session_ids=ref_map.values())
         loops += res.get("loops", [])
     fit = {"chunks": len(chunks), "sessions_shortened": shortened}
     if chosen:
@@ -491,7 +493,8 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     for n, idx in enumerate(batches, 1):
         body = "\n".join(texts[i] for i in idx)
         try:
-            res, route, model = ctx.run("topics", system, body, [pid], answer_schema=topics_schema(len(idx)))
+            res, route, model = ctx.run("topics", system, body, [pid], answer_schema=topics_schema(len(idx)),
+                                        session_ids=ref_map.values())
         except LLMError as e:
             if isinstance(e, ModelServerDown):
                 raise
@@ -571,7 +574,8 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
                     break
                 listed.append(m)
             try:
-                res, _route, _model = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group")
+                res, _route, _model = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group",
+                                              session_ids=set().union(*(merged[m] for m in listed)))
                 given = str(res.get("name", "")).strip().lower()[:TOPIC_NAME_CHARS]
             except LLMError as e:
                 if isinstance(e, ModelServerDown):
@@ -728,7 +732,8 @@ SAMPLE_FLOOR = 40      # sample messages a profile keeps before it drops any sum
 SUMMARY_SHARE = 0.5    # share of the summaries a profile keeps before it reads period notes instead
 
 
-def _period_notes(ctx: Ctx, job_type: str, other: str, lines: list[str], person_ids: list[int]) -> list[str]:
+def _period_notes(ctx: Ctx, job_type: str, other: str, lines: list[str], person_ids: list[int],
+                  session_ids=()) -> list[str]:
     """Summaries too many for one call, read in chunks that fit and turned into shorter notes that keep their
     session references (map); the profile then reads the notes (reduce)."""
     _version, template = load_prompt("period_notes")
@@ -738,7 +743,7 @@ def _period_notes(ctx: Ctx, job_type: str, other: str, lines: list[str], person_
     notes = []
     for idx in tb.pack(texts, bud, sep="\n"):
         res, _route, _model = ctx.run(job_type, system, "\n".join(texts[i] for i in idx), person_ids,
-                                      schema="period_notes")
+                                      schema="period_notes", session_ids=session_ids)
         for n in res.get("notes", []):
             refs = [str(r) for r in n.get("refs", []) if str(r).strip()]
             if str(n.get("text", "")).strip():
@@ -747,7 +752,8 @@ def _period_notes(ctx: Ctx, job_type: str, other: str, lines: list[str], person_
 
 
 def _fit_profile(ctx: Ctx, job_type: str, system: str, other: str, summaries: list[str], sample_head: str,
-                 samples: list[str], extra: str, person_ids: list[int]) -> tuple[str, str, dict]:
+                 samples: list[str], extra: str, person_ids: list[int],
+                 session_ids=()) -> tuple[str, str, dict]:
     """The profile prompt, fitted to the model's context (#81): all of it if it fits; else fewer sample messages,
     down to SAMPLE_FLOOR; else fewer of the oldest summaries, down to SUMMARY_SHARE of them; else period notes
     made from all the summaries, with as many sample messages as then fit. Returns (body, the sample text sent,
@@ -790,7 +796,7 @@ def _fit_profile(ctx: Ctx, job_type: str, system: str, other: str, summaries: li
     if kept is not None:
         fit["summaries"][0] = len(kept[0])
         return done(sums(kept[0]), samples[:floor])
-    notes = _period_notes(ctx, job_type, other, summaries, person_ids)
+    notes = _period_notes(ctx, job_type, other, summaries, person_ids, session_ids)
     fit["period_notes"] = len(notes)
     head = "Notes on the conversations, each with the sessions that show it:"
     kept = tb.keep_newest(notes, lambda ls: body(sums(ls, head), []), bud, floor=0)
@@ -837,10 +843,10 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     body, sample, fit = _fit_profile(
         ctx, "person_labels", system, other, [f"{ref}: {p.get('summary', '')}" for ref, _s, p in lines],
         f"Messages written by {other}:", _sample_messages(ctx, "m.sender_person_id = %s", (pid,), ref_by_session),
-        "", [pid])
+        "", [pid], ref_map.values())
     if chosen:
         fit["chosen"] = chosen
-    res, route, model = ctx.run("person_labels", system, body, [pid])
+    res, route, model = ctx.run("person_labels", system, body, [pid], session_ids=ref_map.values())
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
     _store(ctx, kind="label", job_key=_job_key("person_labels", f"person:{pid}", f"{days}d", model, version),
@@ -894,10 +900,11 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
     body, sample, fit = _fit_profile(
         ctx, "self_profile", system, "the people they talk to",
         [f"S{i} (with {r[3]}): {r[2].get('summary', '')}" for i, r in enumerate(sessions, 1)],
-        f"Messages written by {ctx.me_name}:", _sample_messages(ctx, "m.is_me", (), ref_by_session, 200), extra, [])
+        f"Messages written by {ctx.me_name}:", _sample_messages(ctx, "m.is_me", (), ref_by_session, 200), extra, [],
+        ref_map.values())
     if chosen:
         fit["chosen"] = chosen
-    res, route, model = ctx.run("self_profile", system, body, [])
+    res, route, model = ctx.run("self_profile", system, body, [], session_ids=ref_map.values())
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
     _store(ctx, kind="self_profile", job_key=_job_key("self_profile", "self", f"{days}d", model, version),
