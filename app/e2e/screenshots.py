@@ -184,6 +184,7 @@ def _oidc(on: bool) -> None:
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
+    tracked = list(seeded["people"].values())
     edit_event = f"/events?edit={seeded['event']}"
     return [
         ("overview", "/", {}),
@@ -194,6 +195,11 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
+        ("people-selected", "/people", {"select": 2}),  # the bar for several people at once (#227)
+        ("people-selected-dark", "/people", {"select": 2, "dark": True}),
+        ("people-tracked-selected", "/people?tracked=all#tracked", {"select": 1}),
+        ("people-done", f"/people?done=track&ids={tracked[0]}.{tracked[1]}#done", {}),
+        ("people-merge", f"/people/merge?id={tracked[0]}&id={tracked[1]}&id={tracked[2]}", {}),
         ("person", f"/people/{mei}", {}),
         ("person-dark", f"/people/{mei}", {"dark": True}),
         ("you", "/you", {}),
@@ -330,6 +336,8 @@ def main(argv=None) -> int:
                 status = res.status if res else 0
                 if setup.get("banner"):  # the session ended while the page was open (session.js)
                     page.evaluate("document.dispatchEvent(new CustomEvent('tl:signed-out'))")
+                for box in page.locator('input[form="pickbar"]').all()[:setup.get("select", 0)]:  # rows selected (#227)
+                    box.check()
                 if setup.get("contents_open"):  # the Contents disclosure, opened as on a phone (#221)
                     page.evaluate("document.getElementById('contents').open = true")
                 if status >= 400:
