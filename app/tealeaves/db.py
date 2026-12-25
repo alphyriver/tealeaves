@@ -97,7 +97,7 @@ def grafana_search_path(conn) -> bool:
     """Point the dashboards' role at the views in schema grafana in this database, if it isn't already (#276).
     Migration 035 sets it, but the setting belongs to the server, not the database, so a restored database (a new
     server, or a restore renamed over the live one) comes without it, and queries typed in Grafana's Explore find no
-    tables. Written only when the role has none here, so one you set yourself stays; says whether it was."""
+    tables. Written only when the role has none for this database, so one you set for it stays; says whether it was."""
     missing = conn.execute(
         """SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'grafana_ro')
               AND EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'grafana')

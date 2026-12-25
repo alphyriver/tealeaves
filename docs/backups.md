@@ -71,13 +71,15 @@ docker compose exec -T postgres pg_restore -U tealeaves -d tealeaves_restore --e
 
 Delete `tealeaves.dump` when you're done: it isn't encrypted.
 
-To replace the live database, stop the app first (`docker compose stop api worker importer mcp backup`), restore into a database called `tealeaves_restore` as above, then swap the names and start the app:
+To replace the live database, stop the app first (`docker compose stop api worker importer mcp backup`), and Grafana if it runs, because a database can't be renamed while something is connected to it. Then restore into a database called `tealeaves_restore` as above, then swap the names and start the app:
 
 ```bash
 docker compose exec -T postgres psql -U tealeaves -d postgres \
   -c "ALTER DATABASE tealeaves RENAME TO tealeaves_old" -c "ALTER DATABASE tealeaves_restore RENAME TO tealeaves"
 docker compose up -d
 ```
+
+If a rename says the database is being accessed by other users, stop what is connected and run both renames again before starting the app.
 
 When the app starts, it points the dashboards' role at its views in the restored database again, for queries typed in Grafana's Explore. That setting belongs to the server, not the database, so a backup doesn't carry it. Keep `tealeaves_old` until the app has run well on the restored data, then drop it.
 
@@ -86,7 +88,7 @@ When the app starts, it points the dashboards' role at its views in the restored
 A backup holds one database: its tables, and what each role may read in them. It doesn't hold the roles, which belong to the whole Postgres server, so a restore stops at the first grant to the dashboards' role, `grafana_ro`, unless that role exists first. The tealeaves Postgres image makes it on its first start with an empty data folder. The step below makes it on any other server, and does nothing where it exists.
 
 1. If the old server still runs, stop tealeaves there: Telegram can sign out a login that is used from two places.
-2. Set up the install as [installing](install.md) describes, or with `app/docker-compose.yml` as [its setup](../app/README.md#setup-on-the-home-server) describes, up to but not including the first start. Bring over your `.env`, and `config/config.yaml` if you have one: a backup holds neither.
+2. Set up the install as [installing](install.md) describes, or with `app/docker-compose.yml` as [its setup](../app/README.md#setup-on-the-home-server) describes, up to but not including the first start. Bring over your `.env`, and `config/config.yaml` if you have one: a backup holds neither. If this computer also runs your real install, set another `COMPOSE_PROJECT_NAME` in `.env` now: with `compose.yaml`, every folder otherwise shares the same containers and volumes.
 3. Before the first start, put your copies of `pseudonym.key` and `session.key` in `secrets/` (see [Keeping the keys](#keeping-the-keys)). Also copy `grafana_db_password` if your Grafana should keep the password it has. The other secrets can be new: the backup doesn't hold the database passwords. With `compose.yaml`, let the `keys` service read the copies through its group: `sudo chgrp 10001 secrets/* && sudo chmod 640 secrets/*`. With `app/docker-compose.yml`, run `sudo bash tools/make_secrets.sh` after copying them in; it keeps them.
 4. Start only the database, make the roles, and restore into the empty `tealeaves` database:
 
@@ -98,10 +100,10 @@ A backup holds one database: its tables, and what each role may read in them. It
 
    If the restore stops, it leaves the database empty, so it can be run again. Images before 0.12.0 don't have `roles.sql`. With one of those, run `-c "CREATE ROLE grafana_ro LOGIN"` in place of `-f ...` once.
 
-5. Start the rest: `docker compose up -d`. If the backup is from an older release, the app applies the migrations since then. It sets the dashboards' password from `secrets/grafana_db_password` and points the role at its views.
+5. Start the rest the way the setup guide's first start does, with the profiles you use and the model downloads: for example `docker compose --profile ollama up -d` and the `ollama pull` lines with the bundled Ollama, or `docker compose up -d` with your own model server. If the backup is from an older release, the app applies the migrations since then. It sets the dashboards' password from `secrets/grafana_db_password` and points the role at its views.
 6. Sign in. The Chats page should show the chats and messages you had. Then delete `tealeaves.dump`, which isn't encrypted, here and on the computer that decrypted it.
 
-If you started the new install before copying the keys in, it has made new ones. Nothing is lost yet, because its database is empty. Stop it with `docker compose down`, remove its database volume (`pgdata` for `compose.yaml`, `pgdata19` for `app/docker-compose.yml`) and, with `compose.yaml`, its `keys` volume. Then go back to step 3. `docker volume ls` shows the names. With `compose.yaml` they start with `tealeaves_` in every folder (or with `COMPOSE_PROJECT_NAME`), so on a computer that also runs your real install these are the real install's volumes: set another `COMPOSE_PROJECT_NAME` in `.env` before trying a restore there.
+If you started the new install before copying the keys in, it has made new ones. Nothing is lost yet, because its database is empty. Stop it with `docker compose down`, remove its database volume (`pgdata` for `compose.yaml`, `pgdata19` for `app/docker-compose.yml`) and, with `compose.yaml`, its `keys` volume. Then go back to step 3. `docker volume ls` shows the names. With `compose.yaml` they start with `tealeaves_` in every folder (or with `COMPOSE_PROJECT_NAME`), so on a computer that also runs your real install, check that yours start with the other name from step 2 before removing any.
 
 ## Keeping the keys
 
