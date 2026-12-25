@@ -152,6 +152,7 @@ def _oidc(on: bool) -> None:
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
+    edit_event = f"/events?edit={seeded['event']}"
     return [
         ("overview", "/", {}),
         ("status", "/status", {}),
@@ -164,8 +165,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("you-style", "/you/style", {}),
         ("person-merge", f"/people/{mei}/merge", {}),
         ("events", "/events", {}),
+        ("events-edit", edit_event, {}),
+        ("events-edit-dark", edit_event, {"scheme": "dark"}),
         ("ask", "/ask", {}),
+        ("ask-dark", "/ask", {"scheme": "dark"}),
         ("ask-answered", "/ask/1", {}),
+        ("ask-answered-dark", "/ask/1", {"scheme": "dark"}),
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
@@ -197,7 +202,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("run-checked", "/runs/2", {}),
         ("regression", "/regression/1", {}),
         ("log", "/log", {}),
+        ("log-dark", "/log", {"scheme": "dark"}),
         ("checks", "/checks", {}),
+        ("checks-dark", "/checks", {"scheme": "dark"}),
         ("checks-result", f"/checks/{seeded['checks']['events']}", {}),
         ("checks-short", f"/checks/{seeded['checks']['short']}", {}),
         ("checks-reviewer", f"/checks/{seeded['checks']['reviewer']}", {}),
@@ -251,7 +258,8 @@ def main(argv=None) -> int:
             _oidc(setup.get("oidc", False))
             _deploy(setup.get("deploy", False))
             for width_name, (w, h) in WIDTHS.items():
-                context = browser.new_context(viewport={"width": w, "height": h})
+                context = browser.new_context(viewport={"width": w, "height": h},
+                                              color_scheme=setup.get("scheme", "light"))
                 who = setup.get("session", "admin")
                 if who:
                     context.add_cookies([{"name": "tl_session", "value": sessions[who],
