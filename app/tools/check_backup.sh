@@ -2,17 +2,19 @@
 # The backup and restore drill (#4, docs/backups.md) on synthetic data, for CI and for trying before relying on the
 # backups. Starts the tealeaves Postgres image with a synthetic export and embeddings, runs the backup service's
 # `once` with a key made here, decrypts the backup, restores it into a new database on the same server and checks
-# the row counts and the vector index; checks that old copies are pruned; then checks that a night without a key, or
-# with a post-quantum key, is recorded as failed and writes no file. Needs docker and the app installed
-# (pip install ".[test]"). Run from the app folder. PG_IMAGE skips the build.
+# the row counts and the vector index; restores it again on a second, empty server, as on a new machine (#276), and
+# checks the dashboards' access, signing in, the counts and an import there; checks that old copies are pruned; then
+# checks that a night without a key, or with a post-quantum key, is recorded as failed and writes no file. Needs
+# docker and the app installed (pip install ".[test]"). Run from the app folder. PG_IMAGE skips the build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
 RUN=tlbackup$$
 WORK=$(mktemp -d)
 PORT=${PORT:-55433}
+PORT2=${PORT2:-$((PORT + 1))}   # the second, empty server
 cleanup() {
-  docker rm -f "$RUN-db" >/dev/null 2>&1 || true
+  docker rm -fv "$RUN-db" "$RUN-new" >/dev/null 2>&1 || true
   docker network rm "$RUN" >/dev/null 2>&1 || true
   docker run --rm -v "$WORK:/work" --entrypoint rm "$PG_IMAGE" -rf /work/backups /work/key.txt >/dev/null 2>&1 || true
   rm -rf "$WORK"
@@ -22,7 +24,10 @@ trap cleanup EXIT
 if [ -z "${PG_IMAGE:-}" ]; then PG_IMAGE=tealeaves-postgres:check; docker build -q -t "$PG_IMAGE" postgres >/dev/null; fi
 mkdir -p "$WORK/secrets" "$WORK/backups"
 python3 -c "import secrets; print(secrets.token_urlsafe(24), end='')" > "$WORK/secrets/postgres_password"
-chmod 644 "$WORK/secrets/postgres_password"
+for s in grafana_db_password admin_password; do   # for the new server's checks
+  python3 -c "import secrets; print(secrets.token_urlsafe(24), end='')" > "$WORK/secrets/$s"
+done
+chmod 644 "$WORK/secrets/"*
 PW=$(cat "$WORK/secrets/postgres_password")
 export DATABASE_URL="postgresql://tealeaves:$PW@127.0.0.1:$PORT/tealeaves"
 
@@ -86,6 +91,57 @@ AFTER=$(counts tealeaves_restore); echo "$AFTER"
   SELECT id FROM embeddings ORDER BY vector <=> (SELECT vector FROM embeddings LIMIT 1) LIMIT 1")" ] \
   || { echo "the vector index gave no answer after the restore"; exit 1; }
 
+echo "== Restore on a new, empty server"
+# A second server from the same image, as on a new machine: its first start makes the roles (postgres/roles.sql),
+# which a one-database dump doesn't carry. Then the steps docs/backups.md gives for a new server.
+docker run -d --name "$RUN-new" -p "127.0.0.1:$PORT2:5432" \
+  -e POSTGRES_DB=tealeaves -e POSTGRES_USER=tealeaves -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
+  -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" "$PG_IMAGE" >/dev/null
+for _ in $(seq 1 120); do docker exec "$RUN-new" pg_isready -h 127.0.0.1 -U tealeaves -d tealeaves -q 2>/dev/null && break; sleep 1; done
+psql_new() { docker exec "$RUN-new" psql -U tealeaves -d "$1" -XAtc "$2"; }
+[ "$(psql_new postgres "SELECT count(*) FROM pg_roles WHERE rolname = 'grafana_ro'")" = 1 ] \
+  || { echo "a new server started from the image has no grafana_ro role"; exit 1; }
+docker exec "$RUN-new" psql -U tealeaves -d postgres -Xq -v ON_ERROR_STOP=1 -f /usr/local/share/tealeaves/roles.sql \
+  || { echo "roles.sql failed when run again"; exit 1; }
+docker run --rm -v "$WORK:/work" --entrypoint age "$PG_IMAGE" -d -i /work/key.txt "/work/backups/daily/$FILE" \
+  | docker exec -i "$RUN-new" pg_restore -U tealeaves -d tealeaves --exit-on-error \
+  || { echo "the backup didn't restore on a new server"; exit 1; }
+NEW=$(docker exec "$RUN-new" psql -U tealeaves -d tealeaves -XAtc "SELECT (SELECT count(*) FROM persons),
+  (SELECT count(*) FROM chats), (SELECT count(*) FROM messages), (SELECT count(*) FROM embeddings),
+  (SELECT count(*) FROM schema_migrations)"); echo "$NEW"
+[ "$BEFORE" = "$NEW" ] || { echo "the data restored on a new server differs"; exit 1; }
+NEW_URL="postgresql://tealeaves:$PW@127.0.0.1:$PORT2/tealeaves"
+# The app's start: nothing to migrate, and it sets the dashboards' password and their search_path in this database.
+[ -z "$(DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets python3 -c 'from tealeaves import db; print(*db.migrate())')" ] \
+  || { echo "the restored database still had migrations to apply"; exit 1; }
+as_grafana() {
+  docker exec -e PGPASSWORD="$(cat "$WORK/secrets/grafana_db_password")" "$RUN-new" \
+    psql -h 127.0.0.1 -U grafana_ro -d tealeaves -XAtc "$1"
+}
+SEEN=$(as_grafana "SELECT count(*) FROM persons" || true)   # the view grafana.persons, through the search_path
+[ "${SEEN:-0}" -gt 0 ] && [ "$SEEN" = "$(psql_db tealeaves "SELECT count(*) FROM grafana.persons")" ] \
+  || { echo "the dashboards' role can't read the counts on the new server"; exit 1; }
+! as_grafana "SELECT body FROM public.messages LIMIT 1" >/dev/null 2>&1 \
+  || { echo "the dashboards' role can read message text on the new server"; exit 1; }
+DATABASE_URL=$NEW_URL SECRETS_DIR=$WORK/secrets MESSAGES=$(cut -d'|' -f3 <<<"$NEW") python3 - <<'PY'
+import os
+from fastapi.testclient import TestClient
+from tealeaves.api.app import app
+with TestClient(app) as web:
+    pw = open(os.path.join(os.environ["SECRETS_DIR"], "admin_password")).read()
+    r = web.post("/sign-in", data={"username": "admin", "password": pw, "next": "/chats"}, follow_redirects=False)
+    assert r.status_code == 303, f"signing in on the new server answered {r.status_code}"
+    page = web.get("/chats")
+    assert page.status_code == 200, f"Chats answered {page.status_code} on the new server"
+    total = f"{int(os.environ['MESSAGES']):,}"
+    assert total in page.text, f"Chats doesn't show the {total} restored messages"
+PY
+python3 -m tealeaves synth --later --out "$WORK/later.json" >/dev/null
+DATABASE_URL=$NEW_URL python3 -m tealeaves import-file "$WORK/later.json" >/dev/null
+[ "$(psql_new tealeaves "SELECT count(*) FROM messages")" -gt "$(cut -d'|' -f3 <<<"$NEW")" ] \
+  || { echo "an import on the new server added no messages"; exit 1; }
+docker rm -fv "$RUN-new" >/dev/null
+
 echo "== Only the newest 7 daily and 4 weekly copies stay"
 in_backups '
   for d in 01 02 03 04 05 06 07 08; do touch -d "2026-01-$d" "/backups/daily/tealeaves-2026-01-$d-0230.dump.age"; done
@@ -117,6 +173,7 @@ echo 'age1pq1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq' > "$WORK/s
 [ "$(in_backups "find /backups -type f | wc -l")" = "$FILES" ] || { echo "a file was written to a post-quantum key"; exit 1; }
 
 echo "Backup check passed: the backup is encrypted and only the postgres user's, kept daily and weekly, recorded with"
-echo "its size, restores to the same data with a working vector index, old copies are pruned to 7 daily and 4 weekly,"
-echo "a run stopped halfway leaves nothing behind, and a night without a key, or with a post-quantum key, is recorded"
-echo "as failed with no file."
+echo "its size, restores to the same data with a working vector index, restores on a new, empty server where the"
+echo "dashboards read counts but no message text, signing in shows the counts and an import runs, old copies are"
+echo "pruned to 7 daily and 4 weekly, a run stopped halfway leaves nothing behind, and a night without a key, or with a"
+echo "post-quantum key, is recorded as failed with no file."
