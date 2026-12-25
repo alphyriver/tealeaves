@@ -414,6 +414,7 @@ def seed(today: date | None = None) -> dict:
                 "chat": people["Mei Ling Tan"][1],
                 "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
                 "conversation": read[0],
+                "event": conn.execute("SELECT id FROM annotations WHERE text = 'Trip to Kyoto'").fetchone()[0],
                 "checks": {"polite": polite, "events": events, "model": model, "short": short, "traits": traits,
                            "reviewer": reviewer}}
 

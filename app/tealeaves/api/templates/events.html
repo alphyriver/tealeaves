@@ -34,9 +34,11 @@ profiles will take events into account once testing shows it makes them more acc
 <form class="eventform" method="post" action="/events/{{ e.id }}">
 {{ fields(e.day, e.text, e.pid) }}
 <span class="controls"><button class="primary">Save</button>
-<button formaction="/events/{{ e.id }}/delete">Delete</button>
 <a href="/events#e-{{ e.id }}">Cancel</a></span>
 </form>
+<form method="post" action="/events/{{ e.id }}/delete" class="removal" data-confirm="Delete this event? This can&#39;t be undone.">
+<p class="key">Deleting removes the event and its mark on the figures. Messages, summaries and profiles stay as they are.</p>
+<button class="danger">Delete this event</button></form>
 {%- else %}
 <span class="mon">{{ when }}</span>
 <span class="what">{{ e.text }} {% if e.pid %}<a class="theirs" href="/people/{{ e.pid }}">{{ e.name }}</a>{% else %}<span class="mine">Mine</span>{% endif %}</span>

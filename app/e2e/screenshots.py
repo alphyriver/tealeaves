@@ -152,6 +152,7 @@ def _oidc(on: bool) -> None:
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
+    edit_event = f"/events?edit={seeded['event']}"
     return [
         ("overview", "/", {}),
         ("status", "/status", {}),
@@ -166,8 +167,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("you-style", "/you/style", {}),
         ("person-merge", f"/people/{mei}/merge", {}),
         ("events", "/events", {}),
+        ("events-edit", edit_event, {}),
+        ("events-edit-dark", edit_event, {"dark": True}),
         ("ask", "/ask", {}),
+        ("ask-dark", "/ask", {"dark": True}),
         ("ask-answered", "/ask/1", {}),
+        ("ask-answered-dark", "/ask/1", {"dark": True}),
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
@@ -200,7 +205,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("run-checked", "/runs/2", {}),
         ("regression", "/regression/1", {}),
         ("log", "/log", {}),
+        ("log-dark", "/log", {"dark": True}),
         ("checks", "/checks", {}),
+        ("checks-dark", "/checks", {"dark": True}),
         ("checks-result", f"/checks/{seeded['checks']['events']}", {}),
         ("checks-short", f"/checks/{seeded['checks']['short']}", {}),
         ("checks-reviewer", f"/checks/{seeded['checks']['reviewer']}", {}),

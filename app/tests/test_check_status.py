@@ -210,12 +210,12 @@ def test_pages_show_the_status_of_what_they_show(seeded):  # noqa: F811
     assert "haven't been checked" not in page
     checks_page = c.get(f"/checks/{seeded['checks']['traits']}").text
     assert 'data-key="status"' in checks_page and "How far each metric is checked" in checks_page
-    assert '<tr data-status="disagree"><td>Emotional stability</td><td>The local model</td><td>Models disagree</td>' \
-        in checks_page
+    assert ('<tr data-status="disagree"><td>Emotional stability</td><td>The local model</td><td class="status">'
+            '<span class="tag model">Models disagree</span></td>') in checks_page
     assert "values words, what the words are about." in checks_page  # the descriptive ones, first letter lowered
     # politeness is checked by Claude in the demo (#38), so it has a row of its own, not a place in that list
     assert ('<tr data-status="disagree"><td>Politeness in English messages</td><td>Counted with published word lists'
-            '</td><td>Models disagree</td>') in checks_page
+            '</td><td class="status"><span class="tag model">Models disagree</span></td>') in checks_page
 
 
 @needs_db

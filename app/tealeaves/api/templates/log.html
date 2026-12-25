@@ -38,8 +38,9 @@ shows what you expected before you opened the data.</p>
 </select></label>{% endif %}
 <div><button class="primary">Save the finding</button></div>
 </form>
-<form class="stack" method="post" action="/log/{{ e.id }}/delete" data-confirm="Delete this entry? This can&#39;t be undone.">
-<div><button class="danger">Delete this entry</button></div></form>
+<form class="removal" method="post" action="/log/{{ e.id }}/delete" data-confirm="Delete this entry? This can&#39;t be undone.">
+<p class="key">Deleting removes the question, what you expected and what you found. The analysis runs stay.</p>
+<button class="danger">Delete this entry</button></form>
 </details>
 </article>{% endfor %}
 {% else %}<p class="key">No entries yet. Write the first question above, before you open the numbers it is about.</p>{% endif %}
