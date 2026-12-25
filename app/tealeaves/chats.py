@@ -10,7 +10,7 @@ later pull or upload brings the chat back.
 """
 from __future__ import annotations
 
-from . import ask, db, jobs
+from . import ask, db, eligible, jobs
 from .privacy import outbound
 
 # Jobs that are not running yet; a job that is already running finishes or fails on its own.
@@ -53,6 +53,30 @@ def preview(conn, chat_id: int) -> dict | None:
             "sessions": row[5], "findings": row[6], "sources": row[7] or "", "people": [p[1] for p in people]}
 
 
+def _forget_readings(conn, chat_id: int, session_ids: list[int]) -> list[int]:
+    """Delete what the models made from a one-to-one chat about to be deleted, beyond its own conversations: the
+    person's labels, topics and open loops, and your own profile, when they read one of its conversations (#307).
+    After the delete nothing could tell that they did. One that read a conversation since grouped again, or doesn't
+    say what it read, goes too, as it can't be told to be clean. Returns the person, whose jobs make them again
+    from what is left."""
+    person = conn.execute("SELECT counterpart_person_id FROM chats WHERE id = %s AND kind = 'direct'",
+                          (chat_id,)).fetchone()
+    if not person or person[0] is None:
+        return []
+    read = f"""({eligible.session_ids("f.input_ref")} || {eligible.session_ids("f.payload")})"""
+    gone = [r[0] for r in conn.execute(
+        f"""SELECT f.id FROM findings f
+            WHERE ((f.kind IN ('label', 'topic', 'open_loop') AND f.person_id = %(p)s) OR f.kind = 'self_profile')
+              AND ({read} && %(s)s::bigint[] OR cardinality({read}) = 0
+                   OR EXISTS (SELECT 1 FROM unnest({read}) r(id) WHERE NOT EXISTS (
+                                SELECT 1 FROM sessions s WHERE s.id = r.id)))""",
+        {"p": person[0], "s": list(session_ids)})]
+    if gone:  # older ones retired by these would count as current again (ON DELETE SET NULL)
+        conn.execute("UPDATE findings SET superseded_by = id WHERE superseded_by = ANY(%s)", (gone,))
+        conn.execute("DELETE FROM findings WHERE id = ANY(%s)", (gone,))
+    return [person[0]]
+
+
 def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True,
            reason: str = "deleted") -> dict:
     """Delete the chat's messages and analysis, and (with delete_people) the people who appear only in it.
@@ -83,6 +107,8 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     conn.execute("DELETE FROM jobs WHERE scope->>'chat_id' = %s AND status = ANY(%s)",
                  (str(chat_id), list(_WAITING)))
 
+    # Its conversations are locked by now (purge_previews): a job storing a reading of them is waited for and found.
+    readers = _forget_readings(conn, chat_id, sessions)
     if keep_out:
         # Messages take their scores and reactions with them; sessions take their findings.
         conn.execute("DELETE FROM messages WHERE chat_id = %s", (chat_id,))
@@ -120,4 +146,9 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     # Last, so an answer that a running job saves meanwhile (it locks the summaries it read) is found too.
     ask.forget_sessions(conn, sessions)
     jobs.enqueue(conn, "rollups", {}, priority=30)
+    for pid in set(readers) - set(people):
+        for job in ("open_loops", "topics", "person_labels"):
+            jobs.enqueue(conn, job, {"person_id": pid}, priority=60)
+    if readers:
+        jobs.enqueue(conn, "self_profile", {}, priority=80, delay_seconds=300)
     return {"messages": messages, "people": people, "kept_out": keep_out}

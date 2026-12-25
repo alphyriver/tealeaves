@@ -340,8 +340,8 @@ def _numbers_only(v):
 
 def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
     """The latest labels of a kind for a person. text=False (the privacy gate is shut, #234): no quotes, summaries
-    or other words the model wrote, only scores, confidences, evidence and when. The words stay out too while the
-    reading rests on a conversation in a chat kept out since, and None when nothing else is left of it (#307)."""
+    or other words the model wrote, only scores, confidences, evidence and when. None too when it read a conversation
+    in a chat kept out since (#307): its scores were made from all it read, so none of it can be told apart."""
     row = conn.execute(
         """SELECT payload, confidence, route, model, prompt_version, created_at, input_ref FROM findings
            WHERE kind = %s AND person_id = %s AND superseded_by IS NULL ORDER BY id DESC LIMIT 1""",
@@ -352,22 +352,15 @@ def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
     ids: set[int] = set()
     _evidence_ids(payload, ids)
     every = sorted(ids | set((read or {}).get("session_ids") or []))
-    left_out, usable = conn.execute(
-        f"""SELECT {eligible.rests_on_left_out('%(ids)s::bigint[]', '%(pid)s::bigint')},
-                   EXISTS (SELECT 1 FROM sessions s JOIN chats ch ON ch.id = s.chat_id
-                           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-                           WHERE s.id = ANY(%(ids)s) AND {eligible.CONVERSATION})""",
-        {"ids": every, "pid": pid if kind == "label" else None}).fetchone()
-    if left_out and not usable:
+    if conn.execute(f"SELECT {eligible.rests_on_left_out('%(ids)s::bigint[]', '%(pid)s::bigint')}",
+                    {"ids": every, "pid": pid if kind == "label" else None}).fetchone()[0]:
         return None
-    text = text and not left_out
     now = datetime.now(timezone.utc)
     sessions = {}
     for sid, started, summary in conn.execute(
-            f"""SELECT s.id, s.started_at, f.payload->>'summary' FROM sessions s
-               JOIN chats ch ON ch.id = s.chat_id LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+            """SELECT s.id, s.started_at, f.payload->>'summary' FROM sessions s
                LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
-               WHERE s.id = ANY(%s) AND {eligible.CONVERSATION} ORDER BY s.started_at""", (sorted(ids),)).fetchall():
+               WHERE s.id = ANY(%s) ORDER BY s.started_at""", (sorted(ids),)).fetchall():
         sessions[str(sid)] = {"days_ago": (now - started).days}
         if text:
             sessions[str(sid)]["summary"] = (summary or "not summarised yet")[:400]
@@ -383,6 +376,11 @@ def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
 
 # Topics whose conversations include one in a chat kept out since: left out until the topics job has run again (#307).
 _TOPIC_LEFT_OUT = eligible.rests_on_left_out(eligible.session_ids("f.payload"), "f.person_id")
+
+
+# The same for open loops, by every conversation the model read to find them, not only the one a loop is cited from.
+_LOOP_LEFT_OUT = eligible.rests_on_left_out(f"(ARRAY[f.session_id] || {eligible.session_ids('f.input_ref')})",
+                                            "f.person_id")
 
 
 def _topics(conn, pid: int, n: int = 10, text: bool = True) -> list[dict]:
@@ -402,7 +400,7 @@ def _loops(conn, pid: int | None, owner: str, status: str, me: int, text: bool =
         f"""SELECT f.person_id, f.payload, s.started_at FROM findings f
            LEFT JOIN sessions s ON s.id = f.session_id
            JOIN persons p ON p.id = f.person_id AND NOT p.excluded
-             AND NOT {eligible.rests_on_left_out("ARRAY[f.session_id]", "f.person_id")}
+             AND NOT {_LOOP_LEFT_OUT}
            WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL
              AND (%s::bigint IS NULL OR f.person_id = %s)
              AND (%s = 'any' OR f.payload->>'owner' = %s)
@@ -483,8 +481,8 @@ def person_profile(person: str, window_days: int = 180) -> dict:
         since = _since(window_days)
         withheld = _withheld(conn, c)
         last = conn.execute(
-            """SELECT max(m.sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-               WHERE ch.counterpart_person_id = %s""", (pid,)).fetchone()[0]
+            f"""SELECT max(m.sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+               WHERE ch.counterpart_person_id = %s AND {eligible.CHAT}""", (pid,)).fetchone()[0]
         payload = {
             "person": person, "window_days": window_days,
             "last_contact_days_ago": (datetime.now(timezone.utc) - last).days if last else None,

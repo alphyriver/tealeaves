@@ -14,6 +14,13 @@ PERSON = "(p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))"
 CONVERSATION = f"({CHAT} AND {PERSON})"
 
 
+def read_left_out(sessions: str) -> str:
+    """Whether any of these conversations (SQL for a bigint[] of ids) may not be analysed now."""
+    return f"""EXISTS (SELECT 1 FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+                       LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+                       WHERE s.id = ANY({sessions}) AND NOT {CONVERSATION})"""
+
+
 def rests_on_left_out(sessions: str, person: str) -> str:
     """Whether something a model wrote read a conversation that may not be analysed now (#307): it stays stored until
     its job runs again, which can take hours, and must not leave the server meanwhile. sessions and person are SQL:
@@ -21,9 +28,7 @@ def rests_on_left_out(sessions: str, person: str) -> str:
 
     A conversation that is gone, because its chat was grouped again, can't be looked up. Neither can one that was
     never recorded. Then the answer is yes as soon as any one-to-one chat it could have read is left out."""
-    return f"""(EXISTS (SELECT 1 FROM sessions s JOIN chats ch ON ch.id = s.chat_id
-                        LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-                        WHERE s.id = ANY({sessions}) AND NOT {CONVERSATION})
+    return f"""({read_left_out(sessions)}
                 OR ((SELECT count(*) FROM sessions s WHERE s.id = ANY({sessions}))
                       < coalesce(nullif(cardinality({sessions}), 0), 1)
                     AND EXISTS (SELECT 1 FROM chats ch LEFT JOIN persons p ON p.id = ch.counterpart_person_id
