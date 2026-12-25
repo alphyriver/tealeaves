@@ -131,6 +131,16 @@ def _skip_reason(pc: ParsedChat, c: cfg.Config, excluded_ids: set[str]) -> str |
     return None
 
 
+# What a chat's member count and its source become when an import meets the chat again: an API count wins over a
+# count of distinct senders, and a count only grows while its source stays the same.
+_COUNT = """CASE WHEN EXCLUDED.member_count_source = 'api' OR chats.member_count_source <> 'api'
+                 THEN GREATEST(EXCLUDED.member_count, CASE WHEN chats.member_count_source = EXCLUDED.member_count_source
+                                                           THEN chats.member_count ELSE 0 END)
+                 ELSE chats.member_count END"""
+_SOURCE = "CASE WHEN chats.member_count_source = 'api' THEN 'api' ELSE EXCLUDED.member_count_source END"
+_REASON = "CASE WHEN chats.excluded THEN 'excluded' ELSE EXCLUDED.skipped_reason END"
+
+
 def upsert_chat(conn, platform: str, pc: ParsedChat, c: cfg.Config, excluded_ids: set[str],
                 counterpart_id: int | None) -> tuple[int, str | None]:
     stub = conn.execute(
@@ -156,19 +166,27 @@ def upsert_chat(conn, platform: str, pc: ParsedChat, c: cfg.Config, excluded_ids
            VALUES (%s, %s, %s, %s, %s, now(), %s, %s, %s, %s, %s)
            ON CONFLICT (platform, platform_chat_id) DO UPDATE SET
                title = EXCLUDED.title,
-               member_count = CASE WHEN EXCLUDED.member_count_source = 'api' OR chats.member_count_source <> 'api'
-                                   THEN GREATEST(EXCLUDED.member_count, CASE WHEN chats.member_count_source = EXCLUDED.member_count_source THEN chats.member_count ELSE 0 END)
-                                   ELSE chats.member_count END,
-               member_count_at = now(),
-               member_count_source = CASE WHEN chats.member_count_source = 'api' THEN 'api' ELSE EXCLUDED.member_count_source END,
+               member_count = {count},
+               member_count_at = CASE WHEN chats.member_count IS DISTINCT FROM {count} THEN now()
+                                      ELSE chats.member_count_at END,
+               member_count_source = {source},
                size_confirm_needed = EXCLUDED.size_confirm_needed,
                excluded = chats.excluded OR EXCLUDED.excluded,
-               skipped_reason = CASE WHEN chats.excluded THEN 'excluded' ELSE EXCLUDED.skipped_reason END,
+               skipped_reason = {reason},
                counterpart_person_id = COALESCE(chats.counterpart_person_id, EXCLUDED.counterpart_person_id)
-           RETURNING id, skipped_reason""",
+           WHERE (chats.title, chats.member_count, chats.member_count_source, chats.size_confirm_needed,
+                  chats.excluded, chats.skipped_reason, chats.counterpart_person_id)
+                 IS DISTINCT FROM
+                 (EXCLUDED.title, {count}, {source}, EXCLUDED.size_confirm_needed,
+                  chats.excluded OR EXCLUDED.excluded, {reason},
+                  COALESCE(chats.counterpart_person_id, EXCLUDED.counterpart_person_id))
+           RETURNING id, skipped_reason""".format(count=_COUNT, source=_SOURCE, reason=_REASON),
         (platform, pc.platform_chat_id, pc.kind, pc.title, pc.member_count, pc.member_count_source,
          confirm, reason == "excluded", reason, counterpart_id),
     ).fetchone()
+    if row is None:  # nothing changed, so nothing was written: an import calls this for every batch (#161)
+        row = conn.execute("SELECT id, skipped_reason FROM chats WHERE platform = %s AND platform_chat_id = %s",
+                           (platform, pc.platform_chat_id)).fetchone()
     return row[0], row[1]
 
 
@@ -235,7 +253,10 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                 """INSERT INTO chat_members (chat_id, person_id, first_seen, last_seen) VALUES (%s, %s, %s, %s)
                    ON CONFLICT (chat_id, person_id) DO UPDATE SET
                      first_seen = LEAST(chat_members.first_seen, EXCLUDED.first_seen),
-                     last_seen = GREATEST(chat_members.last_seen, EXCLUDED.last_seen)""",
+                     last_seen = GREATEST(chat_members.last_seen, EXCLUDED.last_seen)
+                   WHERE EXCLUDED.first_seen < chat_members.first_seen
+                      OR EXCLUDED.last_seen > chat_members.last_seen
+                      OR chat_members.first_seen IS NULL OR chat_members.last_seen IS NULL""",
                 (chat_id, pid, first, last),
             )
         conn.commit()

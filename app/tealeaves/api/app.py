@@ -1869,9 +1869,12 @@ def _gate_rows(st: dict, tz) -> list[dict]:
 
 
 @app.get("/privacy", response_class=HTMLResponse)
-def privacy(request: Request, text: str = ""):
-    """What's waiting for your OK, what has left this server, and what an outside model sees."""
+def privacy(request: Request, text: str = "", sample: bool = False):
+    """What's waiting for your OK, what has left this server, and what an outside model sees. The example runs the
+    anonymiser only when asked for (sample=1 or your own text): on every visit it loaded the name checks into this
+    process and asked the names service for nothing (#161)."""
     text = text.strip()[:2000]
+    asked = bool(text or sample)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         tz = cfg.tz(c)
@@ -1881,7 +1884,8 @@ def privacy(request: Request, text: str = ""):
                     for k, v in sorted(outbound.approvals(conn).items(), key=lambda kv: kv[1])]
         sent_total = conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0]
         sent = _sent_rows(conn, tz, PRIVACY_FIRST_ROWS)
-        sample = _sample(conn, c, text)
+        example = _sample(conn, c, text) if asked else None
+        has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
         budget = _budget_wait(conn, c, tz)
         gate_st = gate.status(conn, c)
         finds = _finds(conn, tz)
@@ -1891,7 +1895,7 @@ def privacy(request: Request, text: str = ""):
                ORDER BY forgotten_at DESC NULLS LAST, display_name""").fetchall()
     kept_rows = [{"id": k[0], "name": k[1], "forgotten": k[2].astimezone(tz) if k[2] else None} for k in kept]
     return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
-                  sample=sample, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
+                  sample=example, asked=asked, has_messages=has_messages, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
                   mode=c.get("analysis.outside.require_preview") or "per_job_type", budget=budget,
                   reviewer_on=cfg.outside_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
                   gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, tz), finds=finds, ordinary=ordinary,

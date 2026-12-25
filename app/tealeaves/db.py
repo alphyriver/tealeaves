@@ -117,5 +117,7 @@ def ensure_me(conn, c: cfg.Config) -> int:
         ).fetchone()[0]
         cfg.set_state(conn, "me_person_id", pid)
     else:
-        conn.execute("UPDATE persons SET display_name = %s, tracked = true WHERE id = %s", (name, pid))
+        conn.execute(  # written only when it changed: an import calls this for every batch (#161)
+            """UPDATE persons SET display_name = %s, tracked = true
+               WHERE id = %s AND (display_name IS DISTINCT FROM %s OR NOT tracked)""", (name, pid, name))
     return pid
