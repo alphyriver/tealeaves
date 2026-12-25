@@ -2,6 +2,8 @@
 
 | Page | Path | Width | File | Wider than the screen |
 |---|---|---|---|---|
+| overview | `/` | desktop | overview-desktop.png |  |
+| overview | `/` | phone | overview-phone.png |  |
 | status | `/status` | desktop | status-desktop.png |  |
 | status | `/status` | phone | status-phone.png |  |
 | contents-open | `/people` | desktop | contents-open-desktop.png |  |
@@ -12,8 +14,12 @@
 | status-gpu-held | `/status` | phone | status-gpu-held-phone.png |  |
 | people | `/people` | desktop | people-desktop.png |  |
 | people | `/people` | phone | people-phone.png |  |
+| people-dark | `/people` | desktop | people-dark-desktop.png |  |
+| people-dark | `/people` | phone | people-dark-phone.png |  |
 | person | `/people/2` | desktop | person-desktop.png |  |
 | person | `/people/2` | phone | person-phone.png | yes |
+| person-dark | `/people/2` | desktop | person-dark-desktop.png |  |
+| person-dark | `/people/2` | phone | person-dark-phone.png | yes |
 | you | `/you` | desktop | you-desktop.png |  |
 | you | `/you` | phone | you-phone.png |  |
 | you-style | `/you/style` | desktop | you-style-desktop.png |  |
