@@ -546,7 +546,8 @@ def retry_job(job_id: int):
             return RedirectResponse("/status?msg=" + quote_plus("That job isn't waiting to be tried again."), status_code=303)
         if row[1] and conn.execute(
                 """SELECT 1 FROM jobs WHERE dedupe_key = %s AND id <> %s
-                   AND status IN ('pending', 'awaiting_approval', 'waiting_budget')""", (row[1], job_id)).fetchone():
+                   AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')""",
+                (row[1], job_id)).fetchone():
             conn.execute("DELETE FROM jobs WHERE id = %s", (job_id,))
             return RedirectResponse("/status?msg=" + quote_plus("The same work is already queued again, so the failed "
                                                          "copy was cleared."), status_code=303)
@@ -2026,16 +2027,25 @@ def _sample(conn, c, text: str):
     return {"stored": text, "sent": clean.payload, "replaced": len(clean.replacements)}
 
 
-def _budget_wait(conn, c, tz) -> dict | None:
-    """Requests waiting because this month's the reviewing model budget is used up: which kinds, and when it resets."""
-    rows = conn.execute("""SELECT type, count(*) FROM jobs WHERE status = 'waiting_budget'
-                           GROUP BY type ORDER BY count(*) DESC""").fetchall()
+def _held_kinds(conn, status: str) -> dict | None:
+    """The requests waiting in a status: {"kinds": which, in words, "total"}, or None when none wait."""
+    rows = conn.execute("SELECT type, count(*) FROM jobs WHERE status = %s GROUP BY type ORDER BY count(*) DESC, type",
+                        (status,)).fetchall()
     if not rows:
+        return None
+    kinds = [outbound.purpose_label(t) + (f" ({n:,} requests)" if n > 1 else "") for t, n in rows]
+    return {"kinds": " and ".join(filter(None, [", ".join(kinds[:-1]), kinds[-1]])),
+            "total": sum(n for _t, n in rows)}
+
+
+def _budget_wait(conn, c, tz) -> dict | None:
+    """Requests waiting because this month's outside model budget is used up: which kinds, and when it resets."""
+    held = _held_kinds(conn, "waiting_budget")
+    if not held:
         return None
     now = datetime.now(tz)
     first = (now.replace(day=1) + timedelta(days=32)).replace(day=1)
-    kinds = [outbound.purpose_label(t) + (f" ({n:,} requests)" if n > 1 else "") for t, n in rows]
-    return {"kinds": kinds, "total": sum(n for _t, n in rows), "resets": f"{first:%-d %b}",
+    return {**held, "resets": f"{first:%-d %b}",
             "budget": int(c.get("analysis.outside.monthly_token_budget") or 0), "used": outbound.month_tokens(conn)}
 
 
@@ -2111,6 +2121,7 @@ def privacy(request: Request, text: str = "", sample: bool = False):
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
         budget = _budget_wait(conn, c, tz)
         gate_st = gate.status(conn, c)
+        gate_wait = _held_kinds(conn, "waiting_gate")
         finds = _finds(conn, tz)
         ordinary = _ordinary_finds(conn, c)
         kept = conn.execute(
@@ -2121,7 +2132,8 @@ def privacy(request: Request, text: str = "", sample: bool = False):
                   sample=example, asked=asked, has_messages=has_messages, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
                   mode=c.get("analysis.outside.require_preview") or "per_job_type", budget=budget,
                   reviewer_on=cfg.outside_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
-                  gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, tz), finds=finds, ordinary=ordinary,
+                  gate_open=gate_st["open"], gate_wait=gate_wait, gate_reasons=gate.reasons(gate_st),
+                  gate_rows=_gate_rows(gate_st, tz), finds=finds, ordinary=ordinary,
                   today=datetime.now(tz).date())
 
 

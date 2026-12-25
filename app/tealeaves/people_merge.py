@@ -129,7 +129,7 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
                 "DELETE FROM metric_rollups_history WHERE person_id = %(g)s",
                 "DELETE FROM edges WHERE person_a = %(g)s OR person_b = %(g)s",
                 """DELETE FROM jobs WHERE scope->>'person_id' = %(gs)s
-                     AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'failed')"""):
+                     AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):
         conn.execute(sql, p | {"gs": str(gone)})
 
     photos.move(conn, gone, keep)
@@ -206,7 +206,7 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int) -> dic
                 "DELETE FROM metric_rollups_history WHERE person_id = %(g)s",
                 "DELETE FROM edges WHERE person_a = %(g)s OR person_b = %(g)s",
                 """DELETE FROM jobs WHERE scope->>'person_id' = %(gs)s
-                     AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'failed')"""):
+                     AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):
         conn.execute(sql, p | {"gs": str(gone)})
 
     photos.move(conn, gone, me)

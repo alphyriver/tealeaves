@@ -169,7 +169,7 @@ SECTIONS = [
         Row("outside", "Sending to an outside model",
             "Whether any job may use the outside model at all. With No, every job runs on your own model and "
             "nothing is sent. With Yes, only the jobs you set to the outside model below are sent, always with stand-ins "
-            "in place of names.",
+            "in place of names, and only while every privacy check passes.",
             "Default: no, everything stays on this server",
             [Field("analysis.outside.enabled", "radio", "Sending to an outside model",
                    choices=((False, "No, everything stays on this server"), (True, "Yes, for the jobs I choose")))]),
