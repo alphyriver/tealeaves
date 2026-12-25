@@ -31,10 +31,13 @@ RUN pip install --require-hashes -r /tmp/req/image.txt \
  && python -m spacy download en_core_web_sm \
  && python -m spacy download zh_core_web_sm
 
-# PyTorch first, on the Python base alone, so its 7 GB layer depends only on the PyTorch version (#58).
+# PyTorch first, on the Python base alone, so its 7 GB layer depends only on the PyTorch version (#58). The version
+# is pinned (#161): with "torch>=2.7" a release built after a new PyTorch came out got a new 7 GB layer, which the
+# server then pulled whole. Move it on purpose, with the CUDA wheels (docs/releasing.md).
 FROM python AS gpu-deps
 ARG SOURCE_DATE_EPOCH
-RUN pip install --index-url https://download.pytorch.org/whl/cu128 "torch>=2.7"
+ARG TORCH_VERSION=2.11.0
+RUN pip install --index-url https://download.pytorch.org/whl/cu128 "torch==${TORCH_VERSION}"
 COPY requirements/image.txt /tmp/req/
 COPY --from=reqs /req/gpu.txt /tmp/req/
 RUN pip install --require-hashes -r /tmp/req/image.txt \
