@@ -7,6 +7,9 @@ An export dropped in the inbox is imported, then moved to inbox/done/ (or inbox/
 It stops cleanly on SIGTERM: between jobs it exits at once, and a Telegram pull in progress closes itself as
 stopped (importers/telegram_api.py). When it starts and finds the last pull stopped midway, it asks for another,
 which carries on from the last message each chat stored.
+
+Between rounds it tidies profile pictures (photos.housekeep): those kept anywhere but where storage.photos says go,
+and the S3 deletes that are due are tried.
 """
 from __future__ import annotations
 
@@ -21,7 +24,7 @@ from pathlib import Path
 from croniter import croniter
 
 from . import config as cfg
-from . import db, logs
+from . import db, logs, photos
 from .importers import export_archive, telegram_desktop, telegram_html
 from .importers.common import recover_interrupted
 
@@ -214,7 +217,18 @@ def main() -> None:
             if c.get("import.platforms.telegram.api_pull"):
                 _pull(c, "nightly Telegram API pull", "schedule")
             next_pull = croniter(schedule, datetime.now(tz)).get_next(datetime)
+        _housekeep_photos(c)
         _idle(int(c.get("import.inbox_poll_seconds") or 60))
+
+
+def _housekeep_photos(c: cfg.Config) -> None:
+    """Each round: pictures kept anywhere but where storage.photos says are deleted, and the S3 deletes that are due
+    are tried (photos.housekeep, #270). Reads only, while there is nothing to do."""
+    try:
+        with db.tx() as conn:
+            photos.housekeep(conn, c)
+    except Exception as e:
+        log.error("profile picture housekeeping failed: %s\n%s", logs.what(e), logs.where(e))
 
 
 def _pull(c: cfg.Config, what: str, started_by: str | None = None) -> None:
