@@ -349,7 +349,8 @@ def test_the_upgrade_clears_readings_of_chats_deleted_before_it(archive, conn):
     conn.execute("DELETE FROM jobs")
     assert left() == everything  # no chat was ever deleted: conversations were only grouped again
     stub("somebody", "forgotten")
-    assert left() == everything  # Forget deletes a person's readings itself
+    assert left() == everything  # nothing is deleted for a Forget; the profile is only made again
+    assert conn.execute("SELECT type, dedupe_key FROM jobs").fetchall() == [("self_profile", "self_profile|{}")]
     conn.execute("DELETE FROM chats WHERE counterpart_person_id = %s", (cleo,))  # deleted without keeping it out
     assert left() == keep | out
     stub("702")

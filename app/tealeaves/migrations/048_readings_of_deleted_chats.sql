@@ -6,8 +6,9 @@
 --     that no longer exists;
 --   * your own profile, which reads everyone's, if it was made before a one-to-one chat was deleted and cites a
 --     conversation that no longer exists.
--- A chat you deleted keeps its platform's id, which is how its person is known. A Forget isn't counted here: it
--- deletes that person's readings itself.
+-- A chat you deleted keeps its platform's id, which is how its person is known (an HTML export has none, so the reading
+-- of a deleted HTML copy stays while the person has another chat). Nothing is deleted for a Forget or for a chat
+-- deleted without a trace: your own profile is only made again if it cites a conversation that no longer exists.
 
 -- Deleting a reading looks for older ones that point at it; without this each one read the whole table.
 CREATE INDEX findings_superseded_by ON findings (superseded_by) WHERE superseded_by IS NOT NULL;
@@ -40,7 +41,8 @@ SELECT f.id, f.kind, f.person_id,
 UPDATE findings SET superseded_by = id WHERE superseded_by IN (SELECT id FROM readings_of_deleted);
 DELETE FROM findings WHERE id IN (SELECT id FROM readings_of_deleted);
 
--- What is left is read again: your own profile, and the labels and topics of anyone with a one-to-one chat left.
+-- What is left is read again: the labels and topics of anyone with a one-to-one chat left, and your own profile, also
+-- when it stayed but cites a conversation that no longer exists.
 INSERT INTO jobs (queue, type, scope, dedupe_key, priority)
 SELECT 'gpu', w.type, w.scope, w.key, 80
   FROM (SELECT DISTINCT CASE kind WHEN 'label' THEN 'person_labels' WHEN 'topic' THEN 'topics' ELSE kind END AS type,
@@ -48,5 +50,13 @@ SELECT 'gpu', w.type, w.scope, w.key, 80
                CASE kind WHEN 'label' THEN 'person_labels|{"person_id": ' || person_id || '}'
                          WHEN 'topic' THEN 'topics|{"person_id": ' || person_id || '}'
                          ELSE 'self_profile|{}' END AS key
-          FROM readings_of_deleted WHERE chat_left OR kind = 'self_profile') w
+          FROM (SELECT kind, person_id FROM readings_of_deleted WHERE chat_left OR kind = 'self_profile'
+                UNION ALL
+                SELECT f.kind, f.person_id FROM findings f
+                 WHERE f.kind = 'self_profile' AND f.superseded_by IS NULL AND EXISTS (
+                     SELECT 1 FROM (VALUES (f.input_ref->'session_ids'), (f.payload->'session_ids')) r(ids)
+                       CROSS JOIN LATERAL jsonb_array_elements_text(
+                           CASE WHEN jsonb_typeof(r.ids) = 'array' THEN r.ids ELSE '[]'::jsonb END) u(id)
+                      WHERE NOT EXISTS (SELECT 1 FROM sessions s
+                                         WHERE s.id = CASE WHEN u.id ~ '^[0-9]{1,18}$' THEN u.id::bigint END))) again) w
  WHERE NOT EXISTS (SELECT 1 FROM jobs j WHERE j.dedupe_key = w.key AND j.status NOT IN ('done', 'failed', 'running'));
