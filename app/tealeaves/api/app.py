@@ -1505,6 +1505,17 @@ def include_deleted_chat(chat_id: int):
                                                        "brings it back."), status_code=303)
 
 
+def _requeue_person(conn, chat_id: int) -> None:
+    """After a direct chat is excluded or allowed again, its person's open loops, topics and labels are worked out
+    again from the chats that count now (#237): through their summaries, which queue those jobs when they end."""
+    row = conn.execute("SELECT counterpart_person_id FROM chats WHERE id = %s AND kind = 'direct'",
+                       (chat_id,)).fetchone()
+    if row and row[0]:
+        jobs.enqueue(conn, "track_changed", {"person_id": row[0]}, priority=15)
+        for job in ("open_loops", "topics", "person_labels"):
+            jobs.enqueue(conn, job, {"person_id": row[0]}, priority=60)
+
+
 @app.post("/chats/{chat_id}/exclude")
 def exclude_chat(chat_id: int):
     """Exclude at once (no confirm page): the page then offers Undo."""
@@ -1513,6 +1524,7 @@ def exclude_chat(chat_id: int):
                               WHERE id = %s AND deleted_at IS NULL RETURNING id""", (chat_id,)).fetchone()
         if hit:
             jobs.enqueue(conn, "rollups", {}, priority=30)
+            _requeue_person(conn, chat_id)
     if not hit:
         return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
     return RedirectResponse(f"/chats?excluded={chat_id}", status_code=303)
@@ -1527,6 +1539,7 @@ def allow_chat(chat_id: int):
                               RETURNING title""", (chat_id,)).fetchone()
         if row:
             jobs.enqueue(conn, "rollups", {}, priority=30)
+            _requeue_person(conn, chat_id)
     if not row:
         return RedirectResponse("/chats?error=" + quote_plus("That chat isn't excluded."), status_code=303)
     return RedirectResponse("/chats?msg=" + quote_plus(f"Allowed {row[0] or 'the chat'} again. It is analysed "

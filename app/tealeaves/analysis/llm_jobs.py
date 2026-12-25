@@ -306,10 +306,12 @@ def _window(ctx: Ctx, days: int) -> tuple[datetime, datetime]:
 
 
 def _person_sessions(ctx: Ctx, person_id: int, start: datetime | None, end: datetime | None):
-    """Summarised sessions of the direct chat with this person: (session id, started, payload)."""
+    """Summarised sessions of the direct chat with this person: (session id, started, payload). An excluded, deleted
+    or skipped chat is left out, even though its summaries stay stored (#237)."""
     return ctx.conn.execute(
         """SELECT s.id, s.started_at, f.payload FROM sessions s
            JOIN chats ch ON ch.id = s.chat_id AND ch.kind = 'direct' AND ch.counterpart_person_id = %s
+                AND NOT ch.excluded AND ch.deleted_at IS NULL AND ch.skipped_reason IS NULL
            JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
            WHERE (%s::timestamptz IS NULL OR s.started_at >= %s) AND (%s::timestamptz IS NULL OR s.started_at <= %s)
            ORDER BY s.started_at""",
