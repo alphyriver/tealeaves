@@ -22,6 +22,11 @@ SCHEMA = {"type": "object"}
 MESSAGES = [{"role": "user", "content": "Person_001: see you Saturday"}]
 
 
+@pytest.fixture(autouse=True)
+def _gate(gate_open):
+    """Nothing goes to the outside model while the privacy gate is shut (#235); test_outside_gate.py covers it shut."""
+
+
 def _cfg(mode="per_job_type", budget=2_000_000):
     return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"outside": {
         "require_preview": mode, "monthly_token_budget": budget}}}))

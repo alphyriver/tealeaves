@@ -292,7 +292,7 @@ def test_loop_puts_a_job_back_without_counting_the_try_when_the_model_server_is_
     assert _run_once(conn, "gpu") == 0 and _job(conn, jid)[0] == "pending"
 
 
-def test_loop_holds_a_outside_job_for_approval_and_keeps_the_preview(conn, fake_llm, tmp_path, monkeypatch):
+def test_loop_holds_a_outside_job_for_approval_and_keeps_the_preview(conn, fake_llm, tmp_path, monkeypatch, gate_open):
     from cryptography.fernet import Fernet
     from test_cov_llm_jobs import _seed
     from tealeaves import jobs
@@ -312,7 +312,7 @@ def test_loop_holds_a_outside_job_for_approval_and_keeps_the_preview(conn, fake_
     assert not [c for c in fake_llm[0].calls if c["route"] == "outside"]
 
 
-def test_loop_parks_a_outside_job_that_would_go_over_the_monthly_budget(conn, fake_llm, tmp_path, monkeypatch):
+def test_loop_parks_a_outside_job_that_would_go_over_the_monthly_budget(conn, fake_llm, tmp_path, monkeypatch, gate_open):
     from cryptography.fernet import Fernet
     from test_cov_llm_jobs import _seed
     from tealeaves import jobs

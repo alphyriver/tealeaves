@@ -112,6 +112,16 @@ def _gpu_hold(on: bool) -> None:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
+def _held(held: tuple = ()) -> None:
+    """Jobs for the outside model set aside in a waiting status: (type, status) each, or none (#235)."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'held|%%'")
+        for n, (job_type, status) in enumerate(held):
+            conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', %s, %s, %s)",
+                         (job_type, f"held|{n}", status))
+
+
 def _sign_in_setup() -> dict:
     """Sessions for the pages (#6): the built-in admin for every page, and a single sign-on account still waiting
     for an admin, for the waiting page. Single sign-on is set up with a demo issuer; no page here contacts it."""
@@ -204,6 +214,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("telegram-all-chats", "/telegram?open=direct&page_direct=2#g-direct", {"telegram": "logged_in"}),
         ("telegram-login", "/telegram", {"telegram": "logged_out"}),
         ("privacy", "/privacy", {}),
+        ("privacy-gate-wait", "/privacy", {"held": (("person_labels", "waiting_gate"), ("topics", "waiting_gate"))}),
         ("privacy-sent", "/privacy/sent", {}),
         ("settings-you", "/settings/you", {}),
         ("settings-importing", "/settings/importing", {}),
@@ -285,6 +296,7 @@ def main(argv=None) -> int:
             _backup(setup.get("backup", "ok"))
             _gpu_hold(setup.get("gpu_hold", False))
             _reader(setup.get("reader"))
+            _held(setup.get("held", ()))
             _oidc(setup.get("oidc", False))
             _deploy(setup.get("deploy", False))
             _env(setup.get("env"))
