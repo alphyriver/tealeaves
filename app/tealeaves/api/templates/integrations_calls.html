@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% from "_pager.html" import pager %}{% block title %}Every call{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/integrations#calls">Integrations</a></p>{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/apps#calls">Connected apps</a></p>{% endblock %}
 {% block body %}
 <p class="lede">Every call from an app connected over MCP, newest first, with the token that made it. What each call
 asked for is shown as the app sent it: stand-ins and numbers, never names. What a call returned is listed on the
@@ -9,6 +9,6 @@ Privacy page with everything else that has left this server.</p>
 <tr><th>When</th><th>Token</th><th>Asked for</th><th>Result</th></tr>
 {% for r in calls %}<tr><td>{{ r.when }}</td><td>{{ r.token }}</td><td>{{ r.asked }}</td><td{% if r.status != 'ok' %} class="bad"{% endif %}>{{ r.result }}</td></tr>{% endfor %}
 </table>
-{{ pager('/integrations/calls', page, pages, first, last, total) }}
+{{ pager('/apps/calls', page, pages, first, last, total) }}
 {% else %}<p class="muted">No calls yet.</p>{% endif %}
 {% endblock %}

@@ -580,7 +580,7 @@ def test_integrations_shows_the_configured_address_and_a_failed_call(conn, secre
     conn.execute("INSERT INTO mcp_calls (tool, status, detail) VALUES ('search', 'failed', NULL)")
     cfg.set_state(conn, "mcp_heartbeat", "half past nine")
     conn.commit()
-    res = _client().get("/integrations")
+    res = _client().get("/apps")
     page = _flat(res.text)
     assert 'value="https://tealeaves.example.lan/mcp"' in res.text
     assert "Worked out from this page's address" not in page
@@ -595,9 +595,9 @@ def test_rotating_a_revoked_token_and_a_scope_with_no_tools_are_refused(conn, se
     tid2, _ = tokens.create(conn, "phone", list(tokens.PRESETS["all"][1]), None)
     conn.commit()
     client = _client()
-    res = client.post(f"/integrations/tokens/{tid}/rotate", follow_redirects=False)
-    assert res.headers["location"].startswith("/integrations?error=That+token+was+revoked")
-    res = client.post(f"/integrations/tokens/{tid2}/scope", data={"preset": "custom"}, follow_redirects=False)
+    res = client.post(f"/apps/tokens/{tid}/rotate", follow_redirects=False)
+    assert res.headers["location"].startswith("/apps?error=That+token+was+revoked")
+    res = client.post(f"/apps/tokens/{tid2}/scope", data={"preset": "custom"}, follow_redirects=False)
     assert "Tick+at+least+one+tool" in res.headers["location"]
     scope = conn.execute("SELECT scope FROM mcp_tokens WHERE id = %s", (tid2,)).fetchone()[0]
     assert sorted(scope) == sorted(tokens.PRESETS["all"][1])  # unchanged

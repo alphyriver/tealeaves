@@ -213,6 +213,7 @@ def model_server_check():
 
 
 @app.get("/", response_class=HTMLResponse)
+@app.get("/status", response_class=HTMLResponse)
 def home(request: Request):
     with db.tx() as conn:
         imports = _imports(conn, limit=STATUS_IMPORTS)
@@ -2318,7 +2319,7 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
     return response
 
 
-@app.get("/integrations", response_class=HTMLResponse)
+@app.get("/apps", response_class=HTMLResponse)
 def integrations(request: Request):
     """Apps that ask tealeaves questions: The reviewing model Code over MCP with its tokens, the reviewing model and ChatGPT, recent calls."""
     return _integrations(request)
@@ -2331,7 +2332,7 @@ def _scope_from(form) -> list[str]:
     return tokens.clean_scope(form.getlist("tool"))
 
 
-@app.post("/integrations/tokens", response_class=HTMLResponse)
+@app.post("/apps/tokens", response_class=HTMLResponse)
 async def integrations_new_token(request: Request):
     """Make a token. The page that comes back shows its value once; it is not stored and can't be shown again."""
     form = await request.form()
@@ -2354,39 +2355,39 @@ async def integrations_new_token(request: Request):
     return _integrations(request, created={"id": tid, "name": name, "value": value, "rotated": False})
 
 
-@app.post("/integrations/tokens/{tid}/rotate", response_class=HTMLResponse)
+@app.post("/apps/tokens/{tid}/rotate", response_class=HTMLResponse)
 def integrations_rotate(request: Request, tid: int):
     with db.tx() as conn:
         value = tokens.rotate(conn, tid)
         name = conn.execute("SELECT name FROM mcp_tokens WHERE id = %s", (tid,)).fetchone()
     if not value:
-        return RedirectResponse("/integrations?error=" + quote_plus("That token was revoked, so it can't be rotated."),
+        return RedirectResponse("/apps?error=" + quote_plus("That token was revoked, so it can't be rotated."),
                                 status_code=303)
     return _integrations(request, created={"id": tid, "name": name[0], "value": value, "rotated": True})
 
 
-@app.post("/integrations/tokens/{tid}/revoke")
+@app.post("/apps/tokens/{tid}/revoke")
 def integrations_revoke(tid: int):
     with db.tx() as conn:
         name = tokens.revoke(conn, tid)
     msg = (f'Token "{name}" revoked. Apps using it are refused from now on.' if name
            else "That token was already revoked.")
-    return RedirectResponse("/integrations?msg=" + quote_plus(msg) + "#tokens", status_code=303)
+    return RedirectResponse("/apps?msg=" + quote_plus(msg) + "#tokens", status_code=303)
 
 
-@app.post("/integrations/tokens/{tid}/scope")
+@app.post("/apps/tokens/{tid}/scope")
 async def integrations_scope(request: Request, tid: int):
     scope = _scope_from(await request.form())
     if not scope:
-        return RedirectResponse("/integrations?error=" + quote_plus("Tick at least one tool, or revoke the token.")
+        return RedirectResponse("/apps?error=" + quote_plus("Tick at least one tool, or revoke the token.")
                                 + "#tokens", status_code=303)
     with db.tx() as conn:
         ok = tokens.set_scope(conn, tid, scope)
     msg = f"Saved. The token can now use: {tokens.scope_label(scope)}." if ok else "That token was revoked."
-    return RedirectResponse("/integrations?msg=" + quote_plus(msg) + "#tokens", status_code=303)
+    return RedirectResponse("/apps?msg=" + quote_plus(msg) + "#tokens", status_code=303)
 
 
-@app.get("/integrations/calls", response_class=HTMLResponse)
+@app.get("/apps/calls", response_class=HTMLResponse)
 def integrations_calls(request: Request, page: int = 1):
     """Every call from a connected app, newest first, 50 to a page."""
     with db.tx() as conn:
@@ -2397,6 +2398,24 @@ def integrations_calls(request: Request, page: int = 1):
         rows = _call_rows(conn, tz, CALLS_PAGE, (page - 1) * CALLS_PAGE)
     return render(request, "integrations_calls.html", calls=rows, total=total, page=page, pages=pages,
                   first=(page - 1) * CALLS_PAGE + 1, last=(page - 1) * CALLS_PAGE + len(rows))
+
+
+# ---------------------------------------------------------------- moved pages (#221)
+
+MOVED = {"/integrations": "/apps"}  # old address: new one. Kept for good, so bookmarks and links keep working.
+
+
+def _moved(new: str):
+    def go(request: Request, rest: str = ""):
+        q = request.url.query
+        to = new + ("/" + rest if rest else "") + ("?" + q if q else "")
+        return RedirectResponse(to, status_code=308)  # permanent, and a form's POST stays a POST
+    return go
+
+
+for _old, _new in MOVED.items():
+    app.add_api_route(_old, _moved(_new), methods=["GET", "HEAD", "POST"], include_in_schema=False)
+    app.add_api_route(_old + "/{rest:path}", _moved(_new), methods=["GET", "HEAD", "POST"], include_in_schema=False)
 
 
 def main() -> None:

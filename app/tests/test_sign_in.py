@@ -668,12 +668,12 @@ def test_groups_decide_access_at_every_sign_in(app, conn, provider, deploy):
 def test_a_user_reads_but_changes_nothing(app, conn, provider, deploy):
     provider.secret, provider.groups = "", ["readers"]
     c, _ = oidc_sign_in(app, provider)
-    for path in ("/", "/people", "/chats", "/privacy", "/log"):
+    for path in ("/", "/status", "/people", "/chats", "/privacy", "/log"):
         assert c.get(path).status_code == 200, path
     home = c.get("/").text
     assert 'class="read-only"' in home and "can read tealeaves but not change it" in home
-    assert 'href="/settings"' not in home
-    for path in ("/settings", "/settings/signin", "/integrations", "/chats/1/delete", "/people/1/merge"):
+    assert 'href="/settings"' not in home and 'href="/apps"' not in home
+    for path in ("/settings", "/settings/signin", "/apps", "/integrations", "/chats/1/delete", "/people/1/merge"):
         r = c.get(path)
         assert r.status_code == 303 and r.headers["location"].startswith("/?msg="), path
     assert c.get("/settings", headers={"HX-Request": "true"}).status_code == 403

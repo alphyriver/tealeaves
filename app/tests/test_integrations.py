@@ -32,7 +32,7 @@ def _flat(page):
 
 
 def _new(client, name="laptop", **form):
-    r = client.post("/integrations/tokens", data={"name": name, "preset": "all", **form})
+    r = client.post("/apps/tokens", data={"name": name, "preset": "all", **form})
     assert r.status_code == 200
     m = re.search(r'id="new-token" type="text" readonly value="(tl_[^"]+)"', r.text)
     return r, (m.group(1) if m else None)
@@ -51,7 +51,7 @@ def test_value_shown_once_and_only_a_hash_kept(conn, secrets):
     assert stored[2] == list(tokens.READ_TOOLS)
     dump = " ".join(str(v) for row in conn.execute("SELECT * FROM mcp_tokens").fetchall() for v in row)
     assert value not in dump
-    page = c.get("/integrations").text
+    page = c.get("/apps").text
     assert value not in page
     assert f"Ends in {value[-4:]}" in _flat(page) and "All read tools" in page
 
@@ -63,7 +63,7 @@ def test_names_are_needed_and_unique(conn, secrets):
     assert value is None and "already exists" in r.text
     r, value = _new(c, "  ")
     assert value is None and "Give the token a name" in r.text
-    r = c.post("/integrations/tokens", data={"name": "picky", "preset": "custom"})
+    r = c.post("/apps/tokens", data={"name": "picky", "preset": "custom"})
     assert "Tick at least one tool" in r.text
 
 
@@ -72,7 +72,7 @@ def test_rotate_keeps_the_old_value_ten_minutes(conn, secrets):
     c = _client()
     _r, old = _new(c)
     tid = conn.execute("SELECT id FROM mcp_tokens").fetchone()[0]
-    r = c.post(f"/integrations/tokens/{tid}/rotate")
+    r = c.post(f"/apps/tokens/{tid}/rotate")
     new = re.search(r'id="new-token" type="text" readonly value="(tl_[^"]+)"', r.text).group(1)
     assert new != old and "rotated" in r.text and "10 minutes" in r.text
     assert tokens.lookup(conn, new).id == tid
@@ -89,10 +89,10 @@ def test_revoke_and_expiry_stop_a_token_at_once(conn, secrets):
     tid = conn.execute("SELECT id FROM mcp_tokens").fetchone()[0]
     new = tokens.rotate(conn, tid)
     conn.commit()
-    r = c.post(f"/integrations/tokens/{tid}/revoke", follow_redirects=False)
+    r = c.post(f"/apps/tokens/{tid}/revoke", follow_redirects=False)
     assert r.status_code == 303 and "revoked" in r.headers["location"]
     assert tokens.lookup(conn, new) is None and tokens.lookup(conn, old) is None
-    assert "laptop" not in _flat(c.get("/integrations").text).split("Apps over the internet")[0].split("Tokens")[1]
+    assert "laptop" not in _flat(c.get("/apps").text).split("Apps over the internet")[0].split("Tokens")[1]
     # the name is free again once revoked
     _r, again = _new(c, "laptop", expires="30")
     t = tokens.lookup(conn, again)
@@ -106,7 +106,7 @@ def test_scope_change_on_the_page(conn, secrets):
     c = _client()
     _new(c)
     tid = conn.execute("SELECT id FROM mcp_tokens").fetchone()[0]
-    r = c.post(f"/integrations/tokens/{tid}/scope", data={"preset": "custom", "tool": ["get_metrics", "nope"]},
+    r = c.post(f"/apps/tokens/{tid}/scope", data={"preset": "custom", "tool": ["get_metrics", "nope"]},
                follow_redirects=False)
     assert r.status_code == 303
     assert conn.execute("SELECT scope FROM mcp_tokens").fetchone()[0] == ["get_metrics"]
@@ -151,31 +151,31 @@ def test_tokens_scope_and_call_record_through_the_server(conn, secrets):
     assert used == {"laptop": True, "phone": True}
 
     c = _client()
-    page = _flat(c.get("/integrations").text)
+    page = _flat(c.get("/apps").text)
     assert "open_loops, person all" in page and "Refused: this token may not use that tool" in page
     assert "the server token" in page and "The server token" in page
     # the server token keeps its first five tools, so its row names them rather than "All read tools" (#1)
     assert ("List people (as stand-ins), A person&#39;s profile, Your own profile, Metrics over time, Open loops "
             "Retire it on the server") in page
     assert 'An app connected over MCP, with the token laptop' in _flat(c.get("/privacy").text)
-    assert "Every call" in c.get("/integrations/calls").text
+    assert "Every call" in c.get("/apps/calls").text
 
 
 def test_page_says_when_the_mcp_server_is_not_answering(conn, secrets):
     from datetime import datetime, timedelta, timezone
     from tealeaves import config as cfg
     from tealeaves.mcp_server import server
-    page = _flat(_client().get("/integrations").text)
+    page = _flat(_client().get("/apps").text)
     assert "The MCP server isn't answering." in page and "It hasn't answered since it was last started." in page
     server.beat()
-    page = _flat(_client().get("/integrations").text)
+    page = _flat(_client().get("/apps").text)
     assert "isn't answering" not in page and "No calls yet." in page
     cfg.set_state(conn, "mcp_heartbeat", (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat())
     conn.commit()
-    assert "isn't answering" not in _flat(_client().get("/integrations").text)   # one beat missed is fine (#104)
+    assert "isn't answering" not in _flat(_client().get("/apps").text)   # one beat missed is fine (#104)
     cfg.set_state(conn, "mcp_heartbeat", (datetime.now(timezone.utc) - timedelta(minutes=12)).isoformat())
     conn.commit()
-    page = _flat(_client().get("/integrations").text)
+    page = _flat(_client().get("/apps").text)
     # a time today, or the day and time when the last answer was before midnight (#179)
     assert re.search(r"The MCP server isn't answering\. Connected apps can't reach tealeaves until it is back\. "
                      r"Last answer: (\d{1,2} \w{3}, )?\d\d:\d\d\.", page.replace("&#39;", "'"))
@@ -200,7 +200,7 @@ def test_last_answer_gives_the_day_when_it_was_before_midnight(conn, secrets, mo
     monkeypatch.setattr(app_mod, "datetime", Pinned)
     cfg.set_state(conn, "mcp_heartbeat", datetime.fromisoformat(beat).isoformat())
     conn.commit()
-    assert shown in _flat(_client().get("/integrations").text)
+    assert shown in _flat(_client().get("/apps").text)
 
 
 def test_the_mcp_server_notes_it_is_up(conn, secrets):
@@ -213,10 +213,10 @@ def test_the_mcp_server_notes_it_is_up(conn, secrets):
 
 
 def test_page_when_nothing_is_set_up(conn, secrets):
-    page = _flat(_client().get("/integrations").text)
+    page = _flat(_client().get("/apps").text)
     assert "No tokens yet" in page and "No calls yet" in page
     assert "Not available yet" in page and ":8081/mcp" in page
-    assert "Integrations" in page.split("Settings")[0]  # in the contents
+    assert "Sharing Waiting and sent Connected apps" in page.split("Settings")[0]  # in the contents
 
 
 # ---- the live check of the MCP server (#17) ----
@@ -278,12 +278,12 @@ def test_the_page_shows_the_live_check(conn, monkeypatch, tmp_path):
     yaml = tmp_path / "config.yaml"
     monkeypatch.setenv("TEALEAVES_CONFIG", str(yaml))
     c = _client()
-    page = _flat(c.get("/integrations").text)
+    page = _flat(c.get("/apps").text)
     assert "The live check is off" in page and "isn't answering" in page  # unset: the heartbeat decides
     yaml.write_text("mcp:\n  internal_url: http://mcp:8081\n")
     monkeypatch.setattr(httpx, "get", lambda u, timeout, follow_redirects: _Answer())
-    page = _flat(c.get("/integrations").text)
+    page = _flat(c.get("/apps").text)
     assert "the MCP server answered." in page and "isn't answering" not in page  # set: the live answer decides
     monkeypatch.setattr(httpx, "get", lambda u, timeout, follow_redirects: _Answer(503))
-    page = _flat(c.get("/integrations").text)
+    page = _flat(c.get("/apps").text)
     assert "isn't answering" in page and "it answered HTTP 503, not the health check." in page
