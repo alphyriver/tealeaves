@@ -178,3 +178,44 @@ def test_every_dashboard_query_runs_as_the_role(conn):
     [loops] = rows[("tealeaves-topics", "Open loops by person")]
     assert loops[:4] == ("Example Person", 1, 0, 0)
     assert MARKER not in json.dumps({str(k): v for k, v in rows.items()}, default=str)
+
+
+@needs_db
+@pytest.mark.parametrize("change", [
+    "UPDATE chats SET excluded = true, skipped_reason = 'excluded'",
+    "UPDATE chats SET skipped_reason = 'group_size>30'",
+    "UPDATE chats SET deleted_at = now()",
+    "UPDATE persons SET excluded = true WHERE id IN (SELECT counterpart_person_id FROM chats)",
+    "UPDATE persons SET forgotten_at = now() WHERE id IN (SELECT counterpart_person_id FROM chats)"])
+def test_a_chat_that_does_not_count_leaves_the_charts_at_once(conn, change):
+    """#312: the same chats as eligible.py, before any job has run."""
+    ids = _seed(conn)
+    chat = conn.execute("SELECT id FROM chats").fetchone()[0]
+    session = conn.execute("""INSERT INTO sessions (chat_id, started_at, ended_at, message_count, first_message_id,
+                                                    last_message_id, gap_hours, content_hash)
+                              SELECT %s, now() - interval '3 days', now() - interval '2 days', 1, id, id, 6, 'x' FROM messages
+                              RETURNING id""", (chat,)).fetchone()[0]
+    conn.execute("UPDATE findings SET session_id = %s WHERE person_id = %s AND kind IN ('open_loop', 'summary')",
+                 (session, ids["pid"]))
+
+    def counts():
+        conn.execute("SET ROLE grafana_ro")
+        try:
+            return {v: conn.execute(f"SELECT count(*) FROM grafana.{v}").fetchone()[0]
+                    for v in ("messages", "open_loops", "summaries")}
+        finally:
+            conn.execute("RESET ROLE")
+    assert counts() == {"messages": 1, "open_loops": 1, "summaries": 2}
+    conn.execute(change)
+    assert counts() == {"messages": 0, "open_loops": 0, "summaries": 0}
+
+
+@needs_db
+def test_the_views_use_the_rule_of_eligible(conn):
+    """A view can't read eligible.py, so a rule that changes there needs a migration here."""
+    from tealeaves import eligible
+    conn.execute(f"""CREATE TEMP VIEW rule AS SELECT m.id FROM public.messages m JOIN public.chats ch ON ch.id = m.chat_id
+                     LEFT JOIN public.persons p ON p.id = ch.counterpart_person_id WHERE {eligible.CONVERSATION}""")
+    ours = conn.execute("SELECT pg_get_viewdef('rule'::regclass)").fetchone()[0].split("WHERE")[1]
+    view = conn.execute("SELECT pg_get_viewdef('grafana.messages'::regclass)").fetchone()[0].split("WHERE")[1]
+    assert view == ours

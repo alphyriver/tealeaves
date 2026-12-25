@@ -1083,9 +1083,10 @@ def _when(then: datetime | None, now: datetime) -> str:
 
 def _people_rows(conn, me: int | None, tz) -> list[dict]:
     """Everyone you have messages with (not you, not forgotten): their messages in any chat plus yours in your
-    one-to-one chat with them, when you last talked, and the chats they are in."""
+    one-to-one chat with them, when you last talked, and the chats they are in. A chat that was skipped isn't
+    counted (#312), but someone who is only in one stays on the list with no messages: this is where you forget them."""
     rows = conn.execute(
-        """WITH live AS (SELECT id, kind, title, counterpart_person_id FROM chats
+        """WITH live AS (SELECT id, kind, title, counterpart_person_id, skipped_reason IS NULL AS counted FROM chats
                          WHERE NOT excluded AND deleted_at IS NULL),
                 theirs AS (SELECT m.sender_person_id AS pid, m.chat_id, count(*) AS n, max(m.sent_at) AS last
                            FROM messages m JOIN live ON live.id = m.chat_id
@@ -1096,7 +1097,8 @@ def _people_rows(conn, me: int | None, tz) -> list[dict]:
                 both_ AS (SELECT pid, chat_id, n, 0 AS mine_n, last FROM theirs
                           UNION ALL SELECT pid, chat_id, 0, n, last FROM mine)
            SELECT p.id, p.display_name, p.tracked, p.excluded, p.nicknames,
-                  sum(b.n)::int, sum(b.mine_n)::int, max(b.last),
+                  coalesce(sum(b.n) FILTER (WHERE live.counted), 0)::int,
+                  coalesce(sum(b.mine_n) FILTER (WHERE live.counted), 0)::int, max(b.last) FILTER (WHERE live.counted),
                   bool_or(live.kind = 'direct'),
                   array_agg(DISTINCT coalesce(live.title, '') ORDER BY coalesce(live.title, ''))
                       FILTER (WHERE live.kind <> 'direct'),

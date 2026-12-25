@@ -66,7 +66,7 @@ Bars are scaled to the busiest person in the list: your share in green, theirs i
 <table class="register everyone-table">
 <tr><th>Person</th><th>Messages</th><th class="circle">Circle</th><th class="wide">Last talked</th><th class="wide" style="text-align:right">Chats</th><th><span class="visually-hidden">Track</span></th></tr>
 {% for p in people %}<tr>
-<td class="name">{{ avatar(p.id, p.name, pictures.get(p.id)) }}<a href="/people/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{% if p.direct %}One to one{% if p.groups %}, {% endif %}{% endif %}{{ p.groups[:2]|join(', ') }}{% if p.groups|length > 2 %} and {{ p.groups|length - 2 }} more{% endif %}</span></td>
+<td class="name">{{ avatar(p.id, p.name, pictures.get(p.id)) }}<a href="/people/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{% if p.direct %}One to one{% if p.groups %}, {% endif %}{% endif %}{{ p.groups[:2]|join(', ') }}{% if p.groups|length > 2 %} and {{ p.groups|length - 2 }} more{% endif %}{% if not p.messages %} (not analysed){% endif %}</span></td>
 <td class="msgs"><span class="bar" aria-hidden="true"><span class="mine" style="width:{{ '%.1f'|format(p.bar_mine) }}%"></span><span class="theirs" style="width:{{ '%.1f'|format(p.bar_theirs) }}%"></span></span>
 <span class="num">{{ "{:,}".format(p.messages) }}</span></td>
 <td class="circle">{% if p.circle %}closest {{ p.circle }}{% endif %}</td>
