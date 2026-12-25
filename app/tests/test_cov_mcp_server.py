@@ -128,7 +128,7 @@ def _no_names(payload):
     return text
 
 
-def test_person_profile_gives_metrics_labels_topics_and_loops_with_stand_ins(archive, conn):
+def test_person_profile_gives_metrics_labels_topics_and_loops_with_stand_ins(archive, conn, gate_open):
     from tealeaves.mcp_server.server import person_profile
     tok = _token(conn, archive["ana"])
     out = person_profile(tok, window_days=90)
@@ -172,7 +172,7 @@ def test_person_profile_refuses_unknown_self_and_excluded(archive, conn, who):
     assert person_profile(token) == {"error": "unknown person token"}
 
 
-def test_a_label_without_any_summary_says_so(archive, conn):
+def test_a_label_without_any_summary_says_so(archive, conn, gate_open):
     from tealeaves.mcp_server.server import person_profile
     conn.execute("DELETE FROM findings WHERE kind = 'summary'")
     conn.commit()
@@ -181,7 +181,7 @@ def test_a_label_without_any_summary_says_so(archive, conn):
     assert ev["summary"] == "not summarised yet"
 
 
-def test_self_profile_compares_style_and_lists_what_self_owes(archive, conn):
+def test_self_profile_compares_style_and_lists_what_self_owes(archive, conn, gate_open):
     from tealeaves.mcp_server.server import self_profile
     ana, ben = _token(conn, archive["ana"]), _token(conn, archive["ben"])
     out = self_profile(window_days=90)
@@ -248,7 +248,7 @@ def test_get_metrics_for_a_person_self_and_everyone(archive, conn):
     assert get_metrics(["messages.sent"], person=_token(conn, archive["cleo"])) == {"error": "unknown person token"}
 
 
-def test_open_loops_filters_and_never_shows_excluded_people(archive, conn):
+def test_open_loops_filters_and_never_shows_excluded_people(archive, conn, gate_open):
     from tealeaves.mcp_server.server import open_loops
     everything = open_loops(person="all", owner="any", status="any")
     text = _no_names(everything)
@@ -270,7 +270,7 @@ def test_list_people_uses_stand_ins_only(archive, conn):
     assert all(p["person"].startswith("Person_") for p in out["people"])
 
 
-def test_model_sweep_catches_a_name_the_other_passes_missed(archive, conn, monkeypatch):
+def test_model_sweep_catches_a_name_the_other_passes_missed(archive, conn, monkeypatch, gate_open):
     import tealeaves.llm
     from tealeaves.mcp_server.server import open_loops
     conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.llm_sweep_mcp', 'true', 'ui')")
@@ -686,6 +686,40 @@ def test_the_free_text_tools_refuse_while_the_privacy_gate_is_shut(archive, conn
     rows = conn.execute("SELECT status, detail FROM mcp_calls").fetchall()
     assert [r[0] for r in rows] == ["refused"] * 4 and all("privacy check" in r[1] for r in rows)
     assert conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0  # nothing went out
+
+
+def test_profiles_and_open_loops_leave_out_free_text_while_the_privacy_gate_is_shut(archive, conn, monkeypatch):
+    """#234: they still answer, with scores, counts and dates, but no quotes, summaries, topic names or loop
+    words, and say why."""
+    from tealeaves.mcp_server.server import open_loops, person_profile, self_profile
+    from tealeaves.privacy import gate
+    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": False, "checks": [
+        {"key": "extra_check", "ok": False, "state": "off"}]})
+    tok = _token(conn, archive["ana"])
+    out = person_profile(tok, window_days=90)
+    text = json.dumps(out)
+    for words in ("planned dinner", "thanks", "patient", "dinner with", "photos", "book a table"):
+        assert words not in text
+    assert "the extra check is off" in out["withheld"]
+    ratings = out["labels"]["ratings"]
+    assert ratings["warmth"] == {"value": 0.8, "evidence": [archive["session"]]}  # the quote is gone
+    assert ratings["traits"] == [{"evidence": [archive["session"]]}]  # the name is gone, the evidence stays
+    assert out["labels"]["evidence_sessions"] == {str(archive["session"]): {"days_ago": 10}}
+    assert [t["sessions"] for t in out["topics"]] == [5, 3] and all("topic" not in t for t in out["topics"])
+    assert {lp["owed_by"] for lp in out["open_loops"]} == {"Self", "them"}
+    assert all("text" not in lp and lp["person"] == tok for lp in out["open_loops"])
+    mine = self_profile(window_days=90)
+    assert mine["labels"]["ratings"]["curiosity"]["value"] == 0.6 and "withheld" in mine
+    assert mine["owes"] and all("text" not in o for o in mine["owes"])
+    loops = open_loops(person="all", owner="any", status="any")
+    assert len(loops["loops"]) == 3 and all("text" not in lp for lp in loops["loops"])
+    assert loops["withheld"] == out["withheld"]
+
+
+def test_the_profiles_say_nothing_is_withheld_once_the_gate_is_open(archive, conn, gate_open):
+    from tealeaves.mcp_server.server import open_loops, person_profile, self_profile
+    assert "withheld" not in person_profile(_token(conn, archive["ana"]), window_days=90)
+    assert "withheld" not in self_profile(window_days=90) and "withheld" not in open_loops()
 
 
 def test_the_free_text_tools_have_their_own_preset(conn):
