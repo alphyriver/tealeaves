@@ -1845,6 +1845,11 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                              "config.yaml.",
                       "down": "On, but the names service isn't answering.",
                       "ok": f"On and answering ({ch.get('model')})."}[state]
+            if ch.get("forgotten_since"):
+                n = ch["forgotten_since"]
+                detail += (f" It was trained before {n:,} {'person was' if n == 1 else 'people were'} forgotten, so "
+                           f"it still holds what it learned from their names. Train it again on the server: "
+                           f"names-train --replace.")
         elif key == "extra_check":
             what = "Extra check"
             detail = {"off": "Off in Settings, under Checks before sending.",

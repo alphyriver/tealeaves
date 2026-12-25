@@ -68,6 +68,8 @@ The People page's Forget action deletes everything about a person and keeps them
 
 What remains is a tombstone ("Forgotten person", hidden from the People page) and their platform ids, stored only as SHA-256 hashes. An import that meets one of those ids recognises it without knowing who it was: it stores none of their messages and never brings back a direct chat with them. The Telegram pull doesn't even fetch those chats.
 
+A trained name model learned from your contacts' names, so it still holds what it learned from a forgotten person's names until it is trained again. It answers with positions in a text only, so nothing about them leaves through it, but the Privacy page's Name model check says when the model was trained before someone was forgotten. Train it again with `names-train --replace`. A training run that fails leaves no weights behind.
+
 ## Asking about your chats
 
 The Ask page answers a question with your own model, from the conversation summaries closest to it (by their bge-m3 embeddings). The job runs on the local route only and refuses to run if `analysis.routes.ask` is set to anything else, so neither the question nor the summaries leave the server. When your own model reads stand-ins (`analysis.own_model_reads`), the summaries it reads have names replaced as for any other local job. Questions are kept in their own table, which the `grafana_ro` role can't read. Each answer is a finding, with the conversations it read; the dashboards' role can read neither. The MCP server has no tool that returns either. Both stay until you delete them.

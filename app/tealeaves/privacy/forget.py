@@ -14,6 +14,9 @@ What stays: a tombstone person row ("Forgotten person", excluded, forgotten_at s
 rewritten to suppression_key() hashes. An import that meets one of their ids resolves it to the
 tombstone, and importers.common.write_chats then leaves their messages and their direct chats out. The
 hash needs the original id to match, so the tombstone itself names nobody.
+
+A trained name model still holds what it learned from their names until it is trained again; the privacy gate's
+name model check counts the people forgotten since it was trained (gate.forgotten_since, #255).
 """
 from __future__ import annotations
 

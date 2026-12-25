@@ -182,8 +182,24 @@ def _recall_check(conn, c, serving: dict | None = None) -> dict:
     return {**check, "ok": recall >= need, "state": "ok" if recall >= need else "low"}
 
 
-def _name_model_check(c) -> tuple[dict, dict | None]:
-    """(the check, what the names service says it serves, or None when it is off or not answering)."""
+def forgotten_since(conn, serving: dict | None) -> int:
+    """How many people were forgotten after the serving model was trained (#255): a trained model still holds what it
+    learned from their names until it is trained again. 0 for GLiNER, which learned nothing from the archive."""
+    if not serving or serving.get("kind") != "trained" or not serving.get("trained_at"):
+        return 0
+    try:
+        trained = datetime.fromisoformat(str(serving["trained_at"]))
+    except ValueError:
+        return 0
+    if trained.tzinfo is None:
+        trained = trained.replace(tzinfo=timezone.utc)
+    return conn.execute("SELECT count(*) FROM persons WHERE forgotten_at > %s", (trained,)).fetchone()[0]
+
+
+def _name_model_check(conn, c) -> tuple[dict, dict | None]:
+    """(the check, what the names service says it serves, or None when it is off or not answering). A model trained
+    before someone was forgotten still passes, as it answers with offsets only, but the check counts them so the
+    Privacy page can ask for it to be trained again."""
     from . import names
 
     detector = names.for_anonymiser(c)
@@ -192,7 +208,8 @@ def _name_model_check(c) -> tuple[dict, dict | None]:
     h = detector.health()
     if not h.get("ok"):
         return {"key": "name_model", "ok": False, "state": "down"}, None
-    return {"key": "name_model", "ok": True, "state": "ok", "model": f"{h.get('kind')}, {h.get('model')}"}, h
+    return {"key": "name_model", "ok": True, "state": "ok", "model": f"{h.get('kind')}, {h.get('model')}",
+            "forgotten_since": forgotten_since(conn, h)}, h
 
 
 def _extra_check(conn, c, place: str) -> dict:
@@ -210,7 +227,7 @@ def _extra_check(conn, c, place: str) -> dict:
 def status(conn, c) -> dict:
     """{"open": every check passes, "checks": [{"key", "ok", "state", ...}]} in the order the Privacy page shows."""
     place = reader_place(c)
-    model_check, serving = _name_model_check(c)
+    model_check, serving = _name_model_check(conn, c)
     checks = [_recall_check(conn, c, serving), model_check, _extra_check(conn, c, place),
               {"key": "reader", "ok": place == "lan", "state": place}]
     return {"open": all(ch["ok"] for ch in checks), "checks": checks}
