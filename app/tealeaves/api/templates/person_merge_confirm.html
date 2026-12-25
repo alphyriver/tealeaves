@@ -2,7 +2,7 @@
 {% block crumb %}<p class="crumb">{% if pick %}<a href="{{ pick }}">Pick someone else</a>{% else %}<a href="{{ cancel }}">People</a>{% endif %}</p>{% endblock %}
 {% block body %}
 {% macro who(p) %}<b>{{ p.name }}</b>: {{ "{:,}".format(p.messages) }} message{{ 's' if p.messages != 1 }} in {{ p.chats }} chat{{ 's' if p.chats != 1 }},
-{{ 'known to Telegram by id' if p.by_id else 'known only by the name shown in an HTML export' }}{% if p.tracked %}, tracked{% endif %}{% if p.excluded %}, excluded{% endif %}{% endmacro %}
+{{ 'known to Telegram by id' if p.by_id else 'known only by the name shown in an HTML export' }}{% if p.tracked %}, tracked{% endif %}{% if p.excluded %}, kept out{% endif %}{% endmacro %}
 {% set n = m.gone|length + 1 %}{% set two = n == 2 %}
 {% if changed %}<p class="bad" role="alert">Nothing was merged: something about these people changed after you opened this page. Check them again first.</p>{% endif %}
 {% if missing %}<p class="bad">{{ missing }} of the people you selected {{ 'is' if missing == 1 else 'are' }} no longer here, so {{ 'that one is' if missing == 1 else 'they are' }} left out.</p>{% endif %}
@@ -15,7 +15,7 @@
 nicknames are combined. {{ 'Both' if two else 'All' }} names stay known to the anonymiser.
 {% if m.rebuild %}Topics, open loops and how they come across are worked out again from the combined summaries;
 {% set gone = m.gone|map(attribute='name')|unique|list %}open loops you marked done on {{ gone[:-1]|join(', ') }}{{ ' and ' if gone|length > 1 }}{{ gone[-1] }} start open again.{% endif %}
-Message counts and figures are counted again.{% if m.excluded %} The merged person stays excluded,
+Message counts and figures are counted again.{% if m.excluded %} The merged person stays kept out,
 because {{ 'one of the two is' if two else 'at least one of them is' }}.{% elif m.rebuild %} The merged person is tracked.{% endif %}</p>
 <form method="post" action="{{ action }}" class="stack" data-once>
 {% if not pick %}{% for p in [m.keep] + m.gone %}<input type="hidden" name="id" value="{{ p.id }}">{% endfor %}

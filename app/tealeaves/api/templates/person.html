@@ -23,7 +23,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% if m.msgs_spark or m.reply_spark %}<p class="key">Each small line covers the last 12 months: green is your side, brown is {{ p.name }}'s.{% if p.made.counts %} Counts from {{ run_links(p.made.counts.runs) }}{% if p.made.counts.latest %} on {{ p.made.counts.latest.strftime('%-d %b %Y') }}{% endif %}.{% endif %}</p>{% endif %}
 
 {% if p.excluded %}
-<div class="note"><b>Excluded.</b> {{ p.name }} is never analysed and never sent anywhere. Include them again to build a profile.</div>
+<div class="note"><b>Kept out.</b> {{ p.name }} is never analysed and never sent anywhere. Include them again to build a profile.</div>
 {% elif not p.tracked %}
 <div class="note"><b>Not tracked yet.</b> Track {{ p.name }} to summarise your conversations, find topics and open loops, and describe how they write. The figures below come from message counts alone.</div>
 {% endif %}

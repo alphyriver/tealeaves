@@ -178,9 +178,24 @@ def test_keep_out_and_undo_put_everyone_back_as_they_were(conn, people):
     _act(client, "track", people["Ann"])
     res = _act(client, "exclude", people["Ann"], people["Ben"])
     assert _said(res.text).startswith("Kept out Ann Example and Ben Example. They are left out of every count")
+    assert "Any profile picture of them is deleted. Undo doesn't bring it back" in _said(res.text)
     assert _flags(conn, people["Ann"]) == _flags(conn, people["Ben"]) == (False, True)
     _undo(client, res.text)
     assert _flags(conn, people["Ann"]) == (True, False) and _flags(conn, people["Ben"]) == (False, False)
+
+
+def test_with_pictures_off_keeping_out_says_nothing_about_them(conn, people):
+    from tealeaves import config as cfg
+    from tealeaves import people_actions, photos
+    off = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, _nested(photos.SETTING, False)))
+    people_actions.act(conn, "exclude", [people["Ann"]])
+    assert "picture" not in people_actions.note(conn, off, "exclude", [people["Ann"]])["next"]
+
+
+def _nested(key: str, value) -> dict:
+    for part in reversed(key.split(".")):
+        value = {part: value}
+    return value
 
 
 def test_include_again_from_the_people_kept_out(conn, people):
@@ -302,7 +317,7 @@ def test_a_persons_page_shows_the_state_apart_from_the_button(conn, people):
     head = lambda text: text.split('<header class="masthead"')[1].split("</header>")[0]  # noqa: E731
     pid = people["Ann"]
     page = head(client.get(f"/people/{pid}").text)
-    assert ">Track</button>" in page and ">Exclude</button>" in page and "Tracked" not in page and "danger" not in page
+    assert ">Track</button>" in page and ">Keep out</button>" in page and "Tracked" not in page and "danger" not in page
     res = _act(client, "track", pid, back=str(pid))
     assert res.url.path == f"/people/{pid}" and _said(res.text).startswith("Tracked Ann Example. Summaries of your")
     page = head(res.text)
@@ -310,7 +325,7 @@ def test_a_persons_page_shows_the_state_apart_from_the_button(conn, people):
     assert ">Tracked</button>" not in page and "Not tracked yet." not in res.text
     res = _act(client, "exclude", pid, back=str(pid))
     page = head(res.text)
-    assert '<span class="tag">Excluded</span>' in page and re.findall(r"<button[^>]*>([^<]+)<", page) == ["Include again"]
+    assert '<span class="tag">Kept out</span>' in page and re.findall(r"<button[^>]*>([^<]+)<", page) == ["Include again"]
     res = _undo(client, res.text)  # back on their page, tracked as before
     assert res.url.path == f"/people/{pid}" and ">Stop tracking</button>" in res.text
 
@@ -404,7 +419,7 @@ def test_merging_with_someone_kept_out_says_the_result_is(conn, people):
     client = _client()
     _act(client, "exclude", people["Cat"])
     page = " ".join(_confirm(client, *[people[n] for n in ("Ann", "Ben", "Cat")]).text.split())
-    assert "The merged person stays excluded, because at least one of them is." in page
+    assert "The merged person stays kept out, because at least one of them is." in page
 
 
 def test_one_person_cant_be_merged(conn, people):

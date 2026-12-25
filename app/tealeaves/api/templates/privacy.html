@@ -111,16 +111,16 @@ fingerprint of each send are kept, never the text.</p>
 
 <h2 id="kept">Kept out entirely</h2>
 {% if kept %}
-<p class="key">People you excluded or forgot. Excluded people are never analysed or sent anywhere; forgetting also
+<p class="key">People you keep out or forgot. People kept out are never analysed or sent anywhere; forgetting also
 deleted their messages and keeps them from coming back.</p>
 <table class="register privacy-table">
 <tr><th>Who</th><th>State</th><th><span class="visually-hidden">Include again</span></th></tr>
 {% for k in kept %}<tr><td class="name">{% if k.forgotten %}A forgotten person{% else %}<a href="/people/{{ k.id }}">{{ k.name }}</a>{% endif %}</td>
-<td>{% if k.forgotten %}Forgotten on {{ k.forgotten.strftime('%-d %b %Y') }}{% else %}Excluded from profiles{% endif %}</td>
+<td>{% if k.forgotten %}Forgotten on {{ k.forgotten.strftime('%-d %b %Y') }}{% else %}Kept out of profiles{% endif %}</td>
 <td class="acts">{% if not k.forgotten %}<form class="inline" method="post" action="/privacy/people/{{ k.id }}/include"><button>Include again</button></form>{% endif %}</td></tr>{% endfor %}
 </table>
-{% if kept_total > kept|length %}<p><a href="/people?who=excluded#everyone">See all {{ kept_total }} excluded people</a></p>{% endif %}
+{% if kept_total > kept|length %}<p><a href="/people?who=excluded#everyone">See all {{ kept_total }} people kept out</a></p>{% endif %}
 {% else %}
-<p class="key">Nobody. Exclude someone from their page or from People to keep them out of profiles and anything sent out.</p>
+<p class="key">Nobody. Press Keep out on someone's page, or on People, to leave them out of profiles and anything sent out.</p>
 {% endif %}
 {% endblock %}

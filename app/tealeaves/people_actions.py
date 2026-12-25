@@ -87,7 +87,9 @@ def _what_next(conn, c: cfg.Config, action: str, ids) -> str:
                 "Summaries are still written for them, because Settings has summaries on for everyone.")
     if action == "exclude":
         return ("They are left out of every count and analysis and never sent anywhere. Their messages stay stored, "
-                "and you can include them again at any time.")
+                "and you can include them again at any time."
+                + (" Any profile picture of them is deleted. Undo doesn't bring it back, but the next Telegram pull "
+                   "does for anyone you track again." if photos.on(c) else ""))
     return "They are counted again from the next figures on."
 
 
