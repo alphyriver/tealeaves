@@ -2,18 +2,25 @@
 fails when the code and the page disagree, so a change to what is promised is always made on purpose, on both."""
 import asyncio
 import hashlib
+import json
 import logging
+import os
 import re
 from pathlib import Path
 
 import pytest
 
+import tealeaves
 import tealeaves.config as cfg
+from test_check_jobs import keys  # noqa: F401 - a config and the pseudonym key, as a fixture
+from test_cov_mcp_server import archive  # noqa: F401 - made-up people, rollups and findings, as a fixture
 
 APP = Path(__file__).resolve().parents[1]
 DOC = (APP.parent / "docs" / "stability.md").read_text(encoding="utf-8")
 MIGRATIONS = APP / "tealeaves" / "migrations"
 MANIFEST = Path(__file__).parent / "stability" / "migrations.txt"
+ANSWERS = Path(__file__).parent / "stability" / "mcp_answers.json"
+needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 DESTRUCTIVE = re.compile(r"\b(DROP\s+TABLE|DROP\s+COLUMN|DELETE\s+FROM|TRUNCATE)\b", re.IGNORECASE)
 
 
@@ -29,6 +36,10 @@ def _rows(text: str) -> list[list[str]]:
     rows = [[c.strip() for c in line.strip().strip("|").split("|")]
             for line in text.splitlines() if line.startswith("| ")]
     return [r for r in rows[1:] if not set("".join(r)) <= set("- ")]
+
+
+def _version(text: str) -> tuple[int, ...]:
+    return tuple(int(n) for n in text.split("-")[0].split("."))
 
 
 # ---------- config keys ----------
@@ -154,6 +165,138 @@ def test_a_retired_tool_takes_the_same_parameters_as_its_new_name():
     tools = _tools()
     for old, new in tokens.RETIRED_TOOLS.items():
         assert tools[old] == tools[new], old
+
+
+def _too_early(retired: str, removed: str) -> bool:
+    """Whether the deprecation rule keeps a name retired in one release past the release said to remove it (#284)."""
+    old, new = _version(retired), _version(removed)
+    if old[0] == new[0]:  # the same major release: only before 1.0.0, and not before the next minor release
+        return old[0] > 0 or new[1:] < (old[1] + 1, 0)
+    return new[1:] != (0, 0)  # removed in a major release itself, never in the middle of one
+
+
+def test_the_rule_keeps_a_retired_name_until_the_next_major_release():
+    assert _too_early("1.3.0", "1.4.0") and _too_early("1.3.0", "1.9.0") and _too_early("1.3.0", "2.1.0")
+    assert not _too_early("1.3.0", "2.0.0") and not _too_early("2.1.0", "3.0.0")
+    assert _too_early("0.12.0", "0.12.1") and not _too_early("0.12.0", "0.13.0")
+    assert not _too_early("0.12.0", "1.0.0") and _too_early("0.12.0", "1.1.0") and not _too_early("0.12.0", "2.0.0")
+
+
+def test_a_retired_tool_is_removed_when_the_page_says_and_no_earlier():
+    for old, _new, retired, removed in _rows(_section("MCP tools").split("### Retired MCP tools")[1]):
+        assert not _too_early(retired, removed), f"{old} must keep working longer (the deprecation rule)"
+        assert _version(tealeaves.__version__) < _version(removed), f"remove {old} before {removed} is released"
+
+
+# ---------- what the MCP tools answer ----------
+# stability/mcp_answers.json holds, for each tool, the fields of its answer on made-up data and the type of each. A
+# name in brackets says which of a tool's answers it is, and "*" stands for a key that is data (a stand-in, a metric,
+# a job type). "map" is a map checked no further: ratings follow the prompt version given beside them, and
+# answer_schema describes itself. "list" is a list that is often empty.
+
+TYPES = {"text": str, "number": (int, float), "yes or no": bool, "map": dict, "list": list, "null": type(None)}
+
+
+def _changes(shape, value, at: str) -> list[str]:
+    """How value differs from the recorded shape: fields gone, fields not recorded yet and types that changed."""
+    if isinstance(shape, str):
+        ok = any(isinstance(value, TYPES[t]) and (t == "yes or no" or not isinstance(value, bool))
+                 for t in shape.split(" | "))
+        return [] if ok else [f"{at} was {shape} and is now {type(value).__name__}"]
+    if not isinstance(value, type(shape)):
+        return [f"{at} was a {type(shape).__name__} and is now {type(value).__name__}"]
+    if not value:
+        return [f"{at} is empty, so its fields aren't checked"]
+    if isinstance(shape, list):
+        return [c for item in value for c in _changes(shape[0], item, f"{at}[]")]
+    if set(shape) == {"*"}:
+        return [c for item in value.values() for c in _changes(shape["*"], item, f"{at}.*")]
+    return ([f"{at}.{k} was removed or renamed" for k in shape if k not in value]
+            + [f"{at}.{k} is new: add it to mcp_answers.json" for k in value if k not in shape]
+            + [c for k in shape if k in value for c in _changes(shape[k], value[k], f"{at}.{k}")])
+
+
+def _check_answers(got: dict[str, dict]) -> None:
+    recorded = json.loads(ANSWERS.read_text(encoding="utf-8"))
+    assert [c for name, answer in got.items() for c in _changes(recorded[name], answer, name)] == []
+
+
+def test_a_change_to_an_answer_is_noticed():
+    shape = {"people": [{"person": "text", "last": "number | null"}], "jobs": {"*": "number"}, "on": "yes or no"}
+    same = {"people": [{"person": "Person_001", "last": None}, {"person": "Person_002", "last": 2.5}],
+            "jobs": {"summaries": 1}, "on": True}
+    assert _changes(shape, same, "tool") == []
+    other = {"people": [{"name": "Person_001", "last": "2"}], "jobs": {}, "on": 1}
+    assert _changes(shape, other, "tool") == [
+        "tool.people[].person was removed or renamed", "tool.people[].name is new: add it to mcp_answers.json",
+        "tool.people[].last was number | null and is now str", "tool.jobs is empty, so its fields aren't checked",
+        "tool.on was yes or no and is now int"]
+    assert _changes({"people": ["text"]}, {"people": "none"}, "tool") == ["tool.people was a list and is now str"]
+    assert _changes("number", True, "n") == ["n was number and is now bool"]
+
+
+def test_every_tool_has_a_recorded_answer():
+    from tealeaves.mcp_server import tokens
+    recorded = json.loads(ANSWERS.read_text(encoding="utf-8"))
+    assert {name.split(" (")[0] for name in recorded} == set(tokens.TOOLS)
+
+
+@needs_db
+def test_the_read_tools_answer_with_the_recorded_fields(archive, keys, conn, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    from test_cov_mcp_server import _fake_embedder, _token
+    from tealeaves import config as cfg
+    from tealeaves.mcp_server import server as s
+    from tealeaves.privacy import gate
+    now = datetime.now(timezone.utc)
+    for source, status, hours in (("desktop_json", "done", 30), ("api", "done", 5), ("api", "running", 0)):
+        conn.execute("""INSERT INTO imports (platform, source, status, started_at, finished_at)
+                        VALUES ('telegram', %s, %s, %s, %s)""",
+                     (source, status, now, None if status == "running" else now - timedelta(hours=hours)))
+    for status in ("pending", "running", "awaiting_approval", "waiting_budget", "failed"):
+        conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, finished_at) VALUES ('gpu', 'topics', %s, %s, %s)""",
+                     (status, status, now if status == "failed" else None))
+    for person in (archive["ana"], None):
+        conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', 'moved house')",
+                     (now, person))
+    conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'bge-m3', %s::vector)",
+                 (archive["session"], json.dumps([1.0] + [0.0] * 1023)))
+    conn.execute("""INSERT INTO handles (platform, platform_user_id, person_id)
+                    SELECT 'telegram', 'u' || id, id FROM persons""")
+    cfg.set_state(conn, "telegram_signed_out", "ended")
+    ana = _token(conn, archive["ana"])
+    _fake_embedder(monkeypatch)
+    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True, "checks": []})
+    got = {"list_people": s.list_people(), "person_profile": s.person_profile(ana), "self_profile": s.self_profile(),
+           "get_metrics": s.get_metrics(["messages"], ana), "open_loops": s.open_loops(),
+           "import_status": s.import_status(), "summaries": s.summaries(), "topics": s.topics(),
+           "life_events": s.life_events(), "search": s.search("dinner"),
+           "person_profile (unknown person)": s.person_profile("Person_404")}
+    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": False, "checks": [
+        {"key": "extra_check", "ok": False, "state": "off"}]})
+    got |= {"person_profile (privacy checks not passing)": s.person_profile(ana),
+            "self_profile (privacy checks not passing)": s.self_profile(),
+            "open_loops (privacy checks not passing)": s.open_loops()}
+    _check_answers(got)
+
+
+@needs_db
+def test_the_check_tools_answer_with_the_recorded_fields(conn, keys, gate_open):
+    from test_check_jobs import _archive, _as, _caller, _cfg, _model_pairs, _reply
+    from tealeaves import check_jobs
+    from tealeaves.mcp_server import server as s
+    arch = _archive(conn)
+    check_jobs.start(conn, _cfg())
+    _model_pairs(conn, arch)
+    caller = _caller(conn)
+    got = {"check_list": _as(caller, s.check_list)}
+    for kind in ("conversation labels", "short conversation", "summary pair"):
+        got[f"check_next ({kind})"] = _as(caller, s.check_next, kind=kind)
+    got["check_next (nothing waiting)"] = _as(caller, s.check_next, batch=404)
+    task = got["check_next (conversation labels)"]["tasks"][0]
+    got["check_submit"] = _as(caller, s.check_submit, task["task"], _reply(task), "a model")
+    _check_answers(got)
 
 
 @pytest.mark.parametrize("kind", ["ollama", None])
