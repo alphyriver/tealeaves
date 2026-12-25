@@ -7,6 +7,11 @@
 # up -d --no-build (docs/releasing.md). Left unset, the images are built here as tealeaves(-gpu):<version>.
 # The default tag follows each release: the release pull request updates the lines marked x-release-please-version.
 
+# Each service mounts only the secret files it reads (#208), one read-only bind each, never the whole folder:
+# a flaw in one service then can't reach another's keys. tools/make_secrets.sh creates every file, empty when unused,
+# so each bind has a file to mount; tests/test_compose_secrets.py checks the lists against the code.
+x-secret: &secret { type: bind, read_only: true, bind: { create_host_path: false } }
+
 x-app: &app
   build: { context: ., target: base, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
   image: ${TEALEAVES_IMAGE:-tealeaves}:${TEALEAVES_TAG:-0.10.2}  # x-release-please-version
@@ -18,7 +23,6 @@ x-app: &app
     POSTGRES_HOST: postgres
   volumes:
     - ./config:/config:ro
-    - ./secrets:/run/secrets/tealeaves:ro
     - ./data:/data
   depends_on:
     postgres: { condition: service_healthy }
@@ -39,7 +43,7 @@ services:
       POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password
     volumes:
       - pgdata19:/var/lib/postgresql   # Postgres 18 and later keep their files in <version>/docker under this folder
-      - ./secrets:/run/secrets/tealeaves:ro
+      - { <<: *secret, source: ./secrets/postgres_password, target: /run/secrets/tealeaves/postgres_password }
     ports: ["127.0.0.1:5433:5432"]   # for Grafana on the host; change to your LAN IP if Grafana runs elsewhere
     healthcheck:
       # Over TCP: during a first start the image runs a socket-only server, which isn't ready for the app.
@@ -78,6 +82,13 @@ services:
   importer:
     <<: *app
     command: ["python", "-m", "tealeaves", "importer"]
+    volumes:
+      - ./config:/config:ro
+      - ./data:/data
+      - { <<: *secret, source: ./secrets/postgres_password, target: /run/secrets/tealeaves/postgres_password }
+      - { <<: *secret, source: ./secrets/session.key, target: /run/secrets/tealeaves/session.key }
+      - { <<: *secret, source: ./secrets/telegram_api_id, target: /run/secrets/tealeaves/telegram_api_id }
+      - { <<: *secret, source: ./secrets/telegram_api_hash, target: /run/secrets/tealeaves/telegram_api_hash }
 
   worker:
     <<: *app
@@ -92,9 +103,12 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     volumes:
       - ./config:/config:ro
-      - ./secrets:/run/secrets/tealeaves:ro
       - ./data:/data
       - models:/models
+      - { <<: *secret, source: ./secrets/postgres_password, target: /run/secrets/tealeaves/postgres_password }
+      - { <<: *secret, source: ./secrets/pseudonym.key, target: /run/secrets/tealeaves/pseudonym.key }
+      - { <<: *secret, source: ./secrets/litellm_master_key, target: /run/secrets/tealeaves/litellm_master_key }
+      - { <<: *secret, source: ./secrets/model_server_api_key, target: /run/secrets/tealeaves/model_server_api_key }
 
   # The name-detection model (#67), asked by the anonymiser over the compose network: offsets in, never text out.
   # Starts only with --profile names, once the weights exist (names-job below). On the CPU by default, so the GPU
@@ -114,9 +128,8 @@ services:
       timeout: 10s
       retries: 3
       start_period: 2m
-    volumes:
+    volumes:   # no secrets: it reads no database and no key
       - ./config:/config:ro
-      - ./secrets:/run/secrets/tealeaves:ro
       - models:/models:ro
 
   # One-off jobs for the name model, with a memory limit of their own instead of the worker's (#67):
@@ -139,8 +152,11 @@ services:
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
     volumes:
       - ./config:/config:ro
-      - ./secrets:/run/secrets/tealeaves:ro
       - models:/models
+      - { <<: *secret, source: ./secrets/postgres_password, target: /run/secrets/tealeaves/postgres_password }
+      - { <<: *secret, source: ./secrets/pseudonym.key, target: /run/secrets/tealeaves/pseudonym.key }
+      - { <<: *secret, source: ./secrets/litellm_master_key, target: /run/secrets/tealeaves/litellm_master_key }
+      - { <<: *secret, source: ./secrets/model_server_api_key, target: /run/secrets/tealeaves/model_server_api_key }
 
   api:
     <<: *app
@@ -151,6 +167,20 @@ services:
       API_TRUSTED_PROXIES: ${API_TRUSTED_PROXIES:-}
       API_AUTH_HEADER: ${API_AUTH_HEADER:-}
     ports: ["${API_BIND:-127.0.0.1}:8080:8080"]   # settings and approvals page: put it behind your OIDC proxy
+    volumes:
+      - ./config:/config:ro
+      - ./data:/data
+      # grafana_db_password: migrations set the Grafana role's password from it; the other services skip that step.
+      # No model gateway key: the web app never calls a model, and reads where it runs from the worker's record (#102).
+      - { <<: *secret, source: ./secrets/postgres_password, target: /run/secrets/tealeaves/postgres_password }
+      - { <<: *secret, source: ./secrets/grafana_db_password, target: /run/secrets/tealeaves/grafana_db_password }
+      - { <<: *secret, source: ./secrets/admin_password, target: /run/secrets/tealeaves/admin_password }
+      - { <<: *secret, source: ./secrets/session.key, target: /run/secrets/tealeaves/session.key }
+      - { <<: *secret, source: ./secrets/oidc_client_secret, target: /run/secrets/tealeaves/oidc_client_secret }
+      - { <<: *secret, source: ./secrets/telegram_api_id, target: /run/secrets/tealeaves/telegram_api_id }
+      - { <<: *secret, source: ./secrets/telegram_api_hash, target: /run/secrets/tealeaves/telegram_api_hash }
+      - { <<: *secret, source: ./secrets/pseudonym.key, target: /run/secrets/tealeaves/pseudonym.key }
+      - { <<: *secret, source: ./secrets/mcp_token, target: /run/secrets/tealeaves/mcp_token }
 
   mcp:
     <<: *app
@@ -159,6 +189,13 @@ services:
       <<: *appenv
       MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:8081,127.0.0.1:8081}
     ports: ["${MCP_BIND:-127.0.0.1}:8081:8081"]
+    volumes:   # the service outside apps reach: no session.key, Telegram, sign-in or outside model keys.
+               # The gateway key is for search, which embeds the query with the local model.
+      - ./config:/config:ro
+      - { <<: *secret, source: ./secrets/postgres_password, target: /run/secrets/tealeaves/postgres_password }
+      - { <<: *secret, source: ./secrets/pseudonym.key, target: /run/secrets/tealeaves/pseudonym.key }
+      - { <<: *secret, source: ./secrets/litellm_master_key, target: /run/secrets/tealeaves/litellm_master_key }
+      - { <<: *secret, source: ./secrets/mcp_token, target: /run/secrets/tealeaves/mcp_token }
 
   # The bundled model server. Starts only with --profile ollama; to use a model server you already run,
   # leave the profile off and point LiteLLM at it (LITELLM_CONFIG, see litellm/config.openai-compatible.yaml).
@@ -186,12 +223,14 @@ services:
     group_add: ["10001"]
     volumes:
       - ${LITELLM_CONFIG:-./litellm/config.yaml}:/app/proxy.yaml:ro
-      - ./secrets:/run/secrets/tealeaves:ro
+      - { <<: *secret, source: ./secrets/litellm_master_key, target: /run/secrets/tealeaves/litellm_master_key }
+      - { <<: *secret, source: ./secrets/outside_model_api_key, target: /run/secrets/tealeaves/outside_model_api_key }
+      - { <<: *secret, source: ./secrets/model_server_api_key, target: /run/secrets/tealeaves/model_server_api_key }
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
         export LITELLM_MASTER_KEY="$$(cat /run/secrets/tealeaves/litellm_master_key)";
-        for f in outside_model_api_key anthropic_api_key; do [ -s /run/secrets/tealeaves/$$f ] && export OUTSIDE_MODEL_API_KEY="$$(cat /run/secrets/tealeaves/$$f)" && break; done;
+        [ -s /run/secrets/tealeaves/outside_model_api_key ] && export OUTSIDE_MODEL_API_KEY="$$(cat /run/secrets/tealeaves/outside_model_api_key)";
         export MODEL_SERVER_API_KEY="$$(cat /run/secrets/tealeaves/model_server_api_key 2>/dev/null)";
         [ -n "$$MODEL_SERVER_API_KEY" ] || export MODEL_SERVER_API_KEY=no-key;
         exec litellm --config /app/proxy.yaml --port 4000
@@ -219,7 +258,8 @@ services:
     volumes:
       - ./grafana/provisioning:/etc/grafana/provisioning:ro
       - ./grafana/dashboards:/var/lib/grafana/dashboards/tealeaves:ro
-      - ./secrets:/run/secrets/tealeaves:ro
+      - { <<: *secret, source: ./secrets/grafana_admin_password, target: /run/secrets/tealeaves/grafana_admin_password }
+      - { <<: *secret, source: ./secrets/grafana_db_password, target: /run/secrets/tealeaves/grafana_db_password }
       - grafana:/var/lib/grafana
     ports: ["127.0.0.1:3000:3000"]
 

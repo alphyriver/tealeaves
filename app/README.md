@@ -39,7 +39,13 @@ should list the card.
    Back up `secrets/pseudonym.key` and `secrets/session.key` somewhere safe. Without them the
    pseudonym table (and the optional Telegram login) cannot be read. If your secrets come from a
    store that only allows letters, digits and underscores in file names, name them
-   `pseudonym_key` and `session_key`; the app finds either spelling.
+   `pseudonym_key` and `session_key`; the app finds either spelling (this compose file mounts the dotted names).
+
+   Each service mounts only the secret files it reads, one read-only file at a time, so the MCP server, for
+   one, can't read the Telegram login key. Every file therefore has to exist: the script makes the ones you
+   don't use yet as empty files, and an empty file counts as not set. Run it again after each update. It keeps
+   the files you have and adds any that a new version mounts. Without that, `docker compose up` stops with
+   "bind source path does not exist".
 3. Make your config:
    ```bash
    cp config/config.example.yaml config/config.yaml
@@ -339,8 +345,8 @@ expect in the analysis log before you run one, and paste the finding there after
 
 Every job runs locally until you change its route on the Settings page. To use an outside model for a job:
 point the `outside-reader` alias in `litellm/config.yaml` at any model LiteLLM supports, put that provider's API
-key in `secrets/outside_model_api_key` (the shipped file reads it as `OUTSIDE_MODEL_API_KEY`; an older
-`secrets/anthropic_api_key` is still read), `docker compose restart
+key in `secrets/outside_model_api_key` (the shipped file reads it as `OUTSIDE_MODEL_API_KEY`;
+`tools/make_secrets.sh` copies an older `secrets/anthropic_api_key` into it once), `docker compose restart
 litellm`, then set the route. With the default "per job type" preview, the first payload of each job type waits on the
 Approvals page; approving the type lets the rest of that type through until you revoke it. Every
 payload that leaves is listed on the Outbound page. Results come back with the pseudonyms swapped
@@ -368,8 +374,9 @@ and the `Authorization` header.
 
 Instead of exporting by hand, tealeaves can read your chats through Telegram's own API, logged in as
 you. Off until you log in:
-1. Create an app at my.telegram.org (any name, platform "Other") and save its api_id and api_hash as
-   `secrets/telegram_api_id` and `secrets/telegram_api_hash`, then restart the api and importer.
+1. Create an app at my.telegram.org (any name, platform "Other") and save its api_id and api_hash in
+   `secrets/telegram_api_id` and `secrets/telegram_api_hash` (the setup script made them empty), then restart
+   the api and importer.
 2. Open the **Telegram** page, enter your phone number, then the code Telegram sends to your app, then
    your two-step verification password if you have one (it goes straight to Telegram, never stored).
    The login is stored in the database, encrypted with `secrets/session.key`, and shows in Telegram

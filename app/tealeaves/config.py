@@ -265,17 +265,18 @@ def secrets_dir() -> Path:
 def read_secret(name: str, required: bool = True) -> str | None:
     """The secret in SECRETS_DIR/<name>. A name with dots (pseudonym.key) is also found with underscores
     (pseudonym_key), for secret stores that only allow letters, digits and underscores in file names.
-    The name as given wins when both exist."""
+    The name as given wins when both exist. An empty file counts as not set."""
     p = secrets_dir() / name
     if not p.exists() and "." in name:
         alt = secrets_dir() / name.replace(".", "_")
         if alt.exists():
             p = alt
-    if not p.exists():
+    value = p.read_text().strip() if p.is_file() else ""
+    if not value:  # missing, or empty: tools/make_secrets.sh creates unused secrets as empty files (#208)
         if required:
-            raise RuntimeError(f"secret file missing: {p}")
+            raise RuntimeError(f"secret file missing or empty: {p}")
         return None
-    return p.read_text().strip()
+    return value
 
 
 # Names config.yaml used before #203, read as the new ones: analysis.claude (now analysis.outside),

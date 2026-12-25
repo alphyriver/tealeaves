@@ -120,7 +120,7 @@ docker stop "$OLD" >/dev/null
 say "Starting Postgres 19 on $NEW_DATA"
 docker run -d --name "$NEW" --network none -e POSTGRES_DB="$DB" -e POSTGRES_USER="$USER_" \
   -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
-  -v "$NEW_DATA:/var/lib/postgresql" -v "$SECRETS:/run/secrets/tealeaves:ro" "$NEW_IMAGE" >/dev/null
+  -v "$NEW_DATA:/var/lib/postgresql" -v "$SECRETS/postgres_password:/run/secrets/tealeaves/postgres_password:ro" "$NEW_IMAGE" >/dev/null
 wait_ready "$NEW"
 NEW_VERSION=$(q "$NEW" "SHOW server_version_num")
 [ "${NEW_VERSION:0:2}" = 19 ] || die "the new server reports version $NEW_VERSION, not 19"
