@@ -223,6 +223,28 @@ def test_what_is_counted_as_searchable_is_what_a_question_finds(conn, chat, out,
     assert "4 of 4 summarised conversations can be searched" in page and "left out" not in page
 
 
+def test_the_count_tells_apart_what_is_searched_and_what_is_left_out(conn, chat):
+    group = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title, excluded, skipped_reason)
+                            VALUES ('telegram', '901', 'group', 'Climbing', true, 'excluded') RETURNING id""").fetchone()[0]
+    mid = conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sent_at, is_me, body)
+                          VALUES (%s, '1', now(), true, 'A climb?') RETURNING id""", (group,)).fetchone()[0]
+    sid = conn.execute("""INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id,
+                                                message_count, gap_hours, content_hash)
+                          VALUES (%s, now(), now(), %s, %s, 1, 6, 'x')
+                          RETURNING id""",
+                       (group, mid, mid)).fetchone()[0]
+    conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, chat_id, session_id, payload)
+                    VALUES ('summary', 'group', 'local', 'm', 'v1', %s, %s, '{"summary": "A climb."}')""", (group, sid))
+    conn.commit()
+    page = _client().get("/ask").text
+    assert "4 of 4 summarised conversations can be searched" in page
+    assert "1 summarised conversation is left out, because you keep out the chat or the person." in page
+    conn.execute("UPDATE chats SET excluded = false, skipped_reason = NULL WHERE id = %s", (group,))
+    conn.commit()
+    page = _client().get("/ask").text  # a group has nobody of its own to look at, and it counts too
+    assert "4 of 5 summarised conversations can be searched" in page and "left out" not in page
+
+
 def test_the_budget_limits_how_many_summaries_go_in(conn, chat):
     from tealeaves import ask
     from tealeaves.analysis import llm_jobs
