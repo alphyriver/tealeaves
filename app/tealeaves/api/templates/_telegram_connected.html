@@ -1,7 +1,7 @@
-{# The Telegram page once you're connected (#38): where pulls are, the one decision about new chats, then the
+{% from "_pager.html" import pager_of %}{# The Telegram page once you're connected (#38): where pulls are, the one decision about new chats, then the
    chats in groups, each switched on or off. #}
 {% macro day(d) %}{% if d %}{% set dd = d.date() %}{% if dd == today %}Today{% elif (today - dd).days == 1 %}Yesterday{% elif dd.year == today.year %}{{ d.strftime('%-d %b') }}{% else %}{{ d.strftime('%-d %b %Y') }}{% endif %}{% endif %}{% endmacro %}
-{% macro keep() %}{% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}{% if show != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}{% if open %}<input type="hidden" name="open" value="{{ open }}">{% endif %}{% endmacro %}
+{% macro keep() %}{% if q %}<input type="hidden" name="q" value="{{ q }}">{% endif %}{% if show != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %}{% if open %}<input type="hidden" name="open" value="{{ open }}">{% endif %}{% for k, v in pages_now|dictsort %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}{% endmacro %}
 
 <p class="lede">Connected as {{ account.phone_hint or account.display_name or 'your account' }} since {{ account.logged_in_at.astimezone(tz).strftime('%-d %B') }}.
 tealeaves reads your chats the way a second device would.</p>
@@ -73,11 +73,13 @@ Pull {{ 'them' if waiting|length != 1 else 'it' }} from now on?</p>
 <td class="wide">{{ day(x.last) }}</td>
 <td class="wide" style="text-align:right">{{ "{:,}".format(x.stored) }}</td>
 <td>{{ x.state }}</td>
-{% if g.key != 'other' %}<td class="acts">{% if x.pullable %}<form class="inline" action="/telegram/chats/pull" method="post">{{ keep() }}<input type="hidden" name="pid" value="{{ x.pid }}"><input type="hidden" name="on" value="{{ '0' if x.on else '1' }}">
+{% if g.key != 'other' %}<td class="acts">{% if x.pullable %}<form class="inline" action="/telegram/chats/pull" method="post">{{ keep() }}<input type="hidden" name="at" value="{{ g.key }}"><input type="hidden" name="pid" value="{{ x.pid }}"><input type="hidden" name="on" value="{{ '0' if x.on else '1' }}">
 <button aria-pressed="{{ 'true' if x.on else 'false' }}" aria-label="Pull {{ x.title }}">{{ 'Pulled' if x.on else 'Pull' }}</button></form>
 {% else %}<span class="muted">Over {{ group_limit }} members</span>{% endif %}</td>{% endif %}
 </tr>{% endfor %}</table>
-{% if g.more %}<p><a href="?{{ ('q=' ~ q ~ '&') if q }}{{ ('show=' ~ show ~ '&') if show != 'all' }}open={{ g.key }}#g-{{ g.key }}">Show all {{ g.total }} {{ {'direct': 'one-to-one chats', 'group': 'groups'}[g.key] }}</a></p>{% endif %}
+{% if g.paged %}{{ pager_of('/telegram', g.paged, g.params, 'page_' ~ g.key, '#g-' ~ g.key) }}
+{% if open == g.key and not q and show == 'all' and g.key != 'other' %}<p><a href="/telegram#g-{{ g.key }}">Show the most recent {{ first_rows }} again</a></p>{% endif %}
+{% elif g.more %}<p><a href="/telegram?open={{ g.key }}#g-{{ g.key }}">See all {{ g.total }} {{ {'direct': 'one-to-one chats', 'group': 'groups'}[g.key] }}</a></p>{% endif %}
 {% else %}<p class="muted">{% if q or show != 'all' %}None match.{% else %}None yet. Refresh the chat list from Telegram to see them.{% endif %}</p>{% endif %}
 </section>
 {% endfor %}

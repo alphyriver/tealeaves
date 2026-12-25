@@ -87,7 +87,7 @@ def test_the_page_groups_chats_and_lists_the_latest_eight(conn, logged_in):
     page = _client().get("/telegram").text
     direct = page.split('id="g-direct"')[1].split("</section>")[0]
     assert direct.count('name="pid"') == 8 and "Person 00" in direct and "Person 08" not in direct
-    assert "1 pulled of 12" in direct and 'href="?open=direct#g-direct">Show all 12 one-to-one chats</a>' in direct
+    assert "1 pulled of 12" in direct and 'href="/telegram?open=direct#g-direct">See all 12 one-to-one chats</a>' in direct
     groups = page.split('id="g-group"')[1].split("</section>")[0]
     assert "Over 50 members" in groups and "Too big to pull" in groups and "1 pulled of 2" in groups
     other = page.split('id="g-other"')[1].split("</section>")[0]
@@ -95,7 +95,8 @@ def test_the_page_groups_chats_and_lists_the_latest_eight(conn, logged_in):
     assert re.search(r'value="skip" checked', page)  # only = Leave it out
 
     full = _client().get("/telegram?open=direct").text.split('id="g-direct"')[1].split("</section>")[0]
-    assert full.count('name="pid"') == 12 and "Show all" not in full
+    assert full.count('name="pid"') == 12 and "See all" not in full and "1–12 of 12" in full
+    assert 'href="/telegram#g-direct">Show the most recent 8 again</a>' in full
     found = _client().get("/telegram?q=person 1").text
     assert found.count('name="pid"') == 2 and "Pull all shown" in found  # Person 10 and 11
     pulled = _client().get("/telegram?show=pulled").text
@@ -166,3 +167,30 @@ def test_import_counts_the_chats_a_pull_fetches_in_every_mode(conn, logged_in):
         _dialog(conn, pid, include=inc, exclude=exc)
     _dialog(conn, "9", kind="channel")
     assert [tg.pulled_count(conn, m, 50) for m in ("all", "all_except", "only", "ask")] == [3, 2, 1, 1]
+
+
+def test_an_open_group_and_a_search_page_through_the_chats(conn, logged_in, monkeypatch):
+    """#269: See all pages through a group instead of opening it whole, and each group keeps its own page."""
+    from tealeaves.api import app as web
+    monkeypatch.setattr(web, "LIST_PAGE", 5)
+    for i in range(12):
+        _dialog(conn, f"d{i}", title=f"Person {i:02}", last=NOW - timedelta(days=i))
+    for i in range(7):
+        _dialog(conn, f"g{i}", kind="group", title=f"Group {i:02}", members=5, last=NOW - timedelta(days=i))
+    conn.commit()
+    section = lambda page, key: page.split(f'id="g-{key}"')[1].split("</section>")[0]  # noqa: E731
+    first = section(_client().get("/telegram?open=direct").text, "direct")
+    assert first.count('name="pid"') == 5 and "1–5 of 12" in first and "Person 04" in first
+    assert 'href="/telegram?open=direct&amp;page_direct=2#g-direct" rel="next"' in first
+    last = section(_client().get("/telegram?open=direct&page_direct=3").text, "direct")
+    assert last.count('name="pid"') == 2 and "11–12 of 12" in last and "Person 11" in last
+    assert section(_client().get("/telegram?open=direct&page_direct=99").text, "direct") == last  # past the end
+    # a search pages each group on its own, and each group's pager keeps the other's page
+    found = _client().get("/telegram?q=0&page_group=2").text
+    assert "1–5 of 11" in section(found, "direct")  # Person 00 to 10 have a 0; 11 hasn't
+    groups = section(found, "group")
+    assert "6–7 of 7" in groups and 'href="/telegram?page_direct' not in groups
+    # switching one chat comes back to its group, page and search
+    res = _client().post("/telegram/chats/pull", data={"pid": "g6", "on": "1", "q": "0", "page_group": "2", "at": "group"},
+                         follow_redirects=False)
+    assert res.headers["location"] == "/telegram?q=0&page_group=2#g-group"

@@ -1,12 +1,17 @@
-{# The count and page numbers under a long table: 50 a page, the page and any filters kept in the URL. #}
-{% macro pager(base, page, pages, first, last, total, params={}) %}
-{% set q = params|dictsort|selectattr(1)|map('join', '=')|join('&') %}{% set pre = base ~ '?' ~ (q ~ '&' if q) ~ 'page=' %}
+{# The count and page numbers under a long list (#269): 50 a page, the page and any filters kept in the URL.
+   Every list that can grow past one page is paged with this; none opens whole in place. A short preview (its first
+   6 or 8 rows) links to the paged list instead. key names the page parameter, so two paged lists on one page don't
+   move each other, and anchor brings the browser back to the list. #}
+{% macro pager(base, page, pages, first, last, total, params={}, key='page', anchor='') %}
+{% set q = params|dictsort|selectattr(1)|list|urlencode %}{% set pre = base ~ '?' ~ (q ~ '&' if q) ~ key ~ '=' %}
 <nav class="pg" aria-label="Pages"><span class="muted">{{ "{:,}".format(first) }}–{{ "{:,}".format(last) }} of {{ "{:,}".format(total) }}</span>
 {% if pages > 1 %}<div>
-{% if page > 1 %}<a href="{{ pre }}{{ page - 1 }}" rel="prev">Previous</a>{% else %}<a aria-disabled="true">Previous</a>{% endif %}
+{% if page > 1 %}<a href="{{ pre }}{{ page - 1 }}{{ anchor }}" rel="prev">Previous</a>{% else %}<a aria-disabled="true">Previous</a>{% endif %}
 {% for n in range(1, pages + 1) %}{% if n == 1 or n == pages or (n - page)|abs <= 2 %}
-<a href="{{ pre }}{{ n }}"{% if n == page %} aria-current="page"{% else %} aria-label="Page {{ n }}"{% endif %}>{{ n }}</a>
+<a href="{{ pre }}{{ n }}{{ anchor }}"{% if n == page %} aria-current="page"{% else %} aria-label="Page {{ n }}"{% endif %}>{{ n }}</a>
 {% elif (n - page)|abs == 3 %}<span class="gap" aria-hidden="true">…</span>{% endif %}{% endfor %}
-{% if page < pages %}<a href="{{ pre }}{{ page + 1 }}" rel="next">Next</a>{% else %}<a aria-disabled="true">Next</a>{% endif %}
+{% if page < pages %}<a href="{{ pre }}{{ page + 1 }}{{ anchor }}" rel="next">Next</a>{% else %}<a aria-disabled="true">Next</a>{% endif %}
 </div>{% endif %}</nav>
 {% endmacro %}
+{# The same for a page dict from _page_of() in app.py. #}
+{% macro pager_of(base, p, params={}, key='page', anchor='') %}{{ pager(base, p.page, p.pages, p.first, p.last, p.total, params, key, anchor) }}{% endmacro %}
