@@ -7,7 +7,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 | Asset | Where it lives | Who needs it |
 |---|---|---|
 | Message text, and the summaries, topics, open loops and quotes made from it | Postgres | worker, api, mcp (pseudonymised) |
-| Profile pictures | Postgres | importer, api |
+| Profile pictures | Postgres; or, with `storage.photos: s3`, an S3 bucket, each encrypted with a key of its own kept in Postgres | importer, api |
 | Real names and identifiers behind the stand-ins | Postgres, encrypted with `pseudonym.key` | worker, api, mcp |
 | The Telegram login (a session gives full access to the account) | Postgres, encrypted with `session.key` | importer, api |
 | The single sign-on client secret | Postgres, encrypted with `session.key`, or `secrets/oidc_client_secret` | api |
@@ -63,6 +63,13 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 - **Exposure.** Published on 127.0.0.1 only, for a Grafana on the host.
 - **Roles.** The app's role owns the tables. `grafana_ro` is as above.
 
+### S3, if you keep profile pictures there
+
+- **Off by default.** With `storage.photos` left at `database`, tealeaves never contacts S3.
+- **What the bucket holds.** Each picture encrypted with a key of its own, which stays in Postgres, under a random name. Someone who can read the bucket gets encrypted blobs, their sizes and times, and nothing that says whose they are.
+- **Keys.** Only the importer and the web app mount `s3_access_key` and `s3_secret_key`. Give that key access to this one bucket only.
+- **Deleting.** Deleting a picture's row destroys its key, so the object is unreadable at once; the object's deletion is queued and tried until S3 confirms it ([privacy.md](privacy.md)).
+
 ### The outside model
 
 - **Off by default.** Nothing goes to an outside model unless you route a job type to it or give a token the work tools.
@@ -110,3 +117,4 @@ Replace the file in `app/secrets/` (keep group 10001 and mode 640), then do what
 | `session.key` | The stored Telegram login and the stored single sign-on secret can't be read with a new key. Replace it only if it leaked, then log in to Telegram again and enter the client secret again. |
 | `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. |
 | `backup_age_recipient` | The next backup uses the new public key. Keep the old private key for the backups made before. |
+| `s3_access_key`, `s3_secret_key` | Make the new key at the S3 server, replace both files, then remove the old key there. Read at each use, so no restart is needed. The pictures' own keys are in the database and don't change. |

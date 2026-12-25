@@ -119,3 +119,17 @@ auth:
   #   user_groups: [tealeaves users]                               # TEALEAVES_OIDC_USER_GROUPS, comma-separated
   #   groups_claim: groups                                         # TEALEAVES_OIDC_GROUPS_CLAIM
   #   provider_name: SSO                                           # TEALEAVES_OIDC_PROVIDER_NAME: Sign in with ...
+
+storage:
+  # Where profile pictures are kept (#270): database (the default) or s3. In S3 each picture is encrypted with a key
+  # of its own, which stays in the database, under a random name: the bucket holds nothing readable and nothing that
+  # says whose a picture is, and Forget makes a person's picture unreadable at once (docs/privacy.md). Changing this
+  # deletes the pictures kept in the other place; the next pull fetches them again.
+  photos: database
+  s3:
+    endpoint: ""                # e.g. http://seaweedfs:8333; any S3-compatible server, addressed path-style
+    bucket: ""                  # an existing bucket; turn its versioning off, or old copies stay (encrypted) until it expires them
+    prefix: photos/             # put before each object's random name
+    region: us-east-1           # what the server expects in signatures; most S3-compatible servers take any
+    # The keys go in secrets/s3_access_key and secrets/s3_secret_key, never here. Until endpoint, bucket and both
+    # keys are set, pictures stay in the database and Status says what is missing.

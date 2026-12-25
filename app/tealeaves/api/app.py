@@ -246,7 +246,9 @@ def status_page(request: Request):
                       (SELECT count(*) FROM chats WHERE skipped_reason IS NOT NULL),
                       ({TRACKED_PEOPLE}), (SELECT count(*) FROM sessions),
                       (SELECT count(*) FROM findings WHERE superseded_by IS NULL)""").fetchone()
-        tz = cfg.tz(cfg.Config.load(conn))
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        pictures = photos.status(conn, c)
         steps = figures.pipeline(conn)
         cover = figures.coverage(conn, datetime.now(tz).date())
         whose = _job_people(conn, failed)
@@ -258,7 +260,8 @@ def status_page(request: Request):
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
                  "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
-                  paused=paused, creds=creds, backup=backup, collation=collation, imports_any=imports_any)
+                  paused=paused, creds=creds, backup=backup, collation=collation, imports_any=imports_any,
+                  pictures=pictures)
 
 
 def _local_back(back: str | None, default: str) -> str:
@@ -1277,16 +1280,24 @@ def person(request: Request, pid: int):
 @app.get("/people/{pid}/photo")
 def person_photo(request: Request, pid: int):
     """A person's profile picture (#156), yours included. The pages link it with ?v=<Telegram photo id>, so a new
-    picture has a new address; the browser keeps its copy to itself (private)."""
+    picture has a new address; the browser keeps its copy to itself (private). A picture kept in S3 (#270) is fetched
+    and decrypted here, after the database connection is given back: the browser never talks to S3."""
     with db.tx() as conn:
-        found = photos.load(conn, pid) if photos.on(cfg.Config.load(conn)) else None
+        c = cfg.Config.load(conn)
+        found = photos.load(conn, pid) if photos.on(c) else None
     if found is None:
         return Response(status_code=404, headers={"Cache-Control": "no-store"})
-    photo_id, mime, data = found
-    headers = {"Cache-Control": f"private, max-age={photos.BROWSER_SECONDS}", "ETag": f'"{photo_id}"'}
+    headers = {"Cache-Control": f"private, max-age={photos.BROWSER_SECONDS}", "ETag": f'"{found.photo_id}"'}
     if headers["ETag"] in re.split(r"\s*,\s*", request.headers.get("if-none-match", "").replace("W/", "")):
         return Response(status_code=304, headers=headers)
-    return Response(data, media_type=mime, headers=headers)
+    try:
+        data = photos.image(c, found)
+    except photos.S3Error as e:
+        log.warning("a profile picture could not be read from S3 (%s)", e)
+        return Response(status_code=503, headers={"Cache-Control": "no-store"})
+    if data is None:
+        return Response(status_code=404, headers={"Cache-Control": "no-store"})
+    return Response(data, media_type=found.mime, headers=headers)
 
 
 @app.get("/you", response_class=HTMLResponse)

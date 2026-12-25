@@ -36,6 +36,7 @@ Some keys take a map or list of your own: `llm.model_server.ids` (any alias), `f
 - mcp: `mcp.calls_keep_days`, `mcp.enabled`, `mcp.internal_url`, `mcp.public_url`, `mcp.rate_limit_per_minute`
 - me: `me.display_name`, `me.names`, `me.telegram_user_id`
 - metrics: `metrics.min_messages_for_series`, `metrics.push_after_import`, `metrics.victoriametrics_url`
+- storage: `storage.photos`, `storage.s3.bucket`, `storage.s3.endpoint`, `storage.s3.prefix`, `storage.s3.region`
 - timezone: `timezone`
 
 ### Retired config keys

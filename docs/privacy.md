@@ -48,7 +48,7 @@ People become stable tokens (`Person_017`), you are always `Self`, organisations
 
 The Telegram pull also fetches profile pictures, over the connection it already has to Telegram: your own and those of the people you track. If summaries are written for everyone (Settings, Analysis, Who gets summaries), it fetches one for everyone whose one-to-one chat is analysed. People you excluded or forgot are never asked about.
 
-- **What is kept:** Telegram's small version (160 pixels), its Telegram photo id and when it was fetched, in the `person_photos` table. Only JPEG and PNG up to 64 KB are accepted. A picture is fetched again only when its id changes, and deleted at the next pull once Telegram no longer shows one.
+- **What is kept:** Telegram's small version (160 pixels), its Telegram photo id and when it was fetched, in the `person_photos` table, or in S3 if you choose (below). Only JPEG and PNG up to 64 KB are accepted. A picture is fetched again only when its id changes, and deleted at the next pull once Telegram no longer shows one.
 - **Where it shows:** on the web pages, to someone signed in, and nowhere else. The MCP server, the reviewing model's label tasks, the outbound gate and the dashboards have no path to it. The browser may keep its copy for up to a day, also after you forget the person; clear its cache to remove it sooner.
 - **When they are deleted:** a picture is kept only while its person is one of those above.
   - Forgetting or excluding someone, or deleting the only chat they are in, deletes theirs at once.
@@ -56,6 +56,30 @@ The Telegram pull also fetches profile pictures, over the connection it already 
 - **Turning them off:** Settings, Importing, Profile pictures (`import.platforms.telegram.profile_pictures`). Turning it off there deletes every picture at once; turned off in config.yaml, the next pull does. None are fetched or shown while it is off, and everyone gets their initials.
 
 A Telegram Desktop export holds no profile pictures, so people known only from one get their initials.
+
+### Keeping them in S3 (optional)
+
+By default the pictures are in the database. With `storage.photos: s3` (config.yaml, with `storage.s3.endpoint` and
+`bucket`, and the keys in `secrets/s3_access_key` and `secrets/s3_secret_key`), they go to an S3-compatible bucket
+instead. Until all four are set, they stay in the database and Status says what is missing.
+
+- **What S3 sees:** an encrypted blob for each picture (Fernet: AES-128 with an HMAC), its size, and when it was
+  written, read and deleted. Each picture has a key of its own, made when it is uploaded and kept only in its row in
+  the database. Each object has a random name. The bucket holds nothing readable, and nothing that says whose a
+  picture is.
+- **Who talks to S3:** the importer uploads pictures and deletes them, and the web app reads them. Your browser never
+  does: the picture still comes from tealeaves' own address, after sign-in, with no link to the bucket. Nothing else
+  in tealeaves has the S3 keys.
+- **Forget and the other deletes still hold.** Deleting a picture deletes its row, and with it the only copy of its
+  key, so the object can't be read from that moment, even if S3 is down or the bucket keeps old versions. The object
+  itself is queued for deletion and tried every minute or so, less often after each failure, until S3 confirms it.
+  Status shows how many are waiting. An upload is queued for deletion before it starts and taken off the queue once
+  it is written down, so a stop in between leaves nothing behind.
+- **Changing where they go:** setting `storage.photos` to the other place deletes the pictures kept in the old one
+  within a minute (those in S3 are queued for deletion), and the next pull fetches them into the new one.
+- **Backups:** the nightly backup holds the keys, not the pictures. Restoring it without the bucket's objects gives
+  initials until the next pull fetches the pictures again. Turn the bucket's versioning off, or old encrypted copies
+  stay until the bucket expires them.
 
 ## At rest
 

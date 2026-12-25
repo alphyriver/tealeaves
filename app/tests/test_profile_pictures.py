@@ -116,11 +116,12 @@ def test_initials_come_from_the_first_and_last_word(name, shown):
 
 
 def test_nothing_that_sends_data_out_knows_about_pictures():
-    """Only the pull, the web pages, Forget and merging touch the table or its module: not the MCP server, the work
-    tasks, the outbound path, the metrics push or the run export."""
+    """Only the pull and the importer's housekeeping, the web pages, Forget and merging touch the table or its module:
+    not the MCP server, the work tasks, the outbound path, the metrics push or the run export."""
     uses = re.compile(r"person_photos|import .*\bphotos\b")
     assert {str(p.relative_to(SRC)) for p in SRC.rglob("*.py") if uses.search(p.read_text())} == {
-        "photos.py", "api/app.py", "importers/telegram_api.py", "people_merge.py", "privacy/forget.py"}
+        "photos.py", "api/app.py", "importers/telegram_api.py", "importer_service.py", "people_merge.py",
+        "privacy/forget.py"}
 
 
 # --- the pull ---------------------------------------------------------------------------------------
@@ -175,7 +176,7 @@ def test_a_picture_is_fetched_again_only_when_its_id_changes_and_goes_when_taken
     assert pull(me, [_user(42, 20)], {}) == []
     assert conn.execute("SELECT fetched_at FROM person_photos").fetchone() == first  # nothing written either
     assert pull(me, [_user(42, 21)], {21: PNG}) == [21]
-    assert photos.load(conn, ann) == (21, "image/png", PNG)
+    assert photos.load(conn, ann)[:3] == (21, "image/png", PNG)
     assert pull(me, [_user(42)], {}) == []
     assert photos.stored(conn) == {}
 
@@ -342,7 +343,7 @@ def test_merging_keeps_a_picture(conn):
     from tealeaves import people_merge
     keep, gone = _person(conn), _person(conn, "Ann E", picture=JPEG)
     people_merge.merge(conn, keep, gone)
-    assert photos.load(conn, keep) == (PHOTO_ID, "image/jpeg", JPEG)
+    assert photos.load(conn, keep)[:3] == (PHOTO_ID, "image/jpeg", JPEG)
     third = _person(conn, "Annie", picture=PNG)
     people_merge.merge(conn, keep, third)  # the kept person has one: theirs stays
     assert photos.load(conn, keep)[2] == JPEG and photos.stored(conn) == {keep: PHOTO_ID}

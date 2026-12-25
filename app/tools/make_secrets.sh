@@ -24,6 +24,8 @@ empty() { [ -e "secrets/$1" ] || { : > "secrets/$1"; echo "created secrets/$1 (e
 empty telegram_api_id      # the Telegram pull: from https://my.telegram.org (app/README.md)
 empty telegram_api_hash
 empty oidc_client_secret   # single sign-on, if your provider gives the client a secret
+empty s3_access_key        # profile pictures in S3 (storage.photos: s3, docs/privacy.md), only if you choose it
+empty s3_secret_key
 # Before 0.10.2 the outside model's key was secrets/anthropic_api_key: carried over once, then no longer read.
 if [ -s secrets/anthropic_api_key ] && [ ! -s secrets/outside_model_api_key ]; then
   cp secrets/anthropic_api_key secrets/outside_model_api_key && echo "copied secrets/anthropic_api_key to secrets/outside_model_api_key"

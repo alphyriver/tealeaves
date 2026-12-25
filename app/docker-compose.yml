@@ -103,6 +103,9 @@ services:
       - { <<: *secret, source: ./secrets/session.key, target: /run/secrets/tealeaves/session.key }
       - { <<: *secret, source: ./secrets/telegram_api_id, target: /run/secrets/tealeaves/telegram_api_id }
       - { <<: *secret, source: ./secrets/telegram_api_hash, target: /run/secrets/tealeaves/telegram_api_hash }
+      # profile pictures in S3, only with storage.photos: s3 (#270): the pull uploads them, and queued deletes run here
+      - { <<: *secret, source: ./secrets/s3_access_key, target: /run/secrets/tealeaves/s3_access_key }
+      - { <<: *secret, source: ./secrets/s3_secret_key, target: /run/secrets/tealeaves/s3_secret_key }
 
   worker:
     <<: *app
@@ -195,6 +198,9 @@ services:
       - { <<: *secret, source: ./secrets/telegram_api_hash, target: /run/secrets/tealeaves/telegram_api_hash }
       - { <<: *secret, source: ./secrets/pseudonym.key, target: /run/secrets/tealeaves/pseudonym.key }
       - { <<: *secret, source: ./secrets/mcp_token, target: /run/secrets/tealeaves/mcp_token }
+      # profile pictures in S3, only with storage.photos: s3 (#270): the pages read them through the app
+      - { <<: *secret, source: ./secrets/s3_access_key, target: /run/secrets/tealeaves/s3_access_key }
+      - { <<: *secret, source: ./secrets/s3_secret_key, target: /run/secrets/tealeaves/s3_secret_key }
 
   mcp:
     <<: [*app, *read-only]
