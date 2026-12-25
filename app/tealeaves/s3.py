@@ -84,9 +84,10 @@ class Bucket:
             raise S3Error(f"PUT answered {res.status_code}")
 
     def get(self, name: str) -> bytes | None:
-        """The object, or None when S3 has no such object."""
+        """The object, or None when S3 says it has no such object (NoSuchKey). Any other 404, for the bucket itself
+        or from a proxy in front of a server that is down, says nothing about the object and is an S3Error."""
         res = self._call("GET", name)
-        if res.status_code == 404:
+        if res.status_code == 404 and b"<Code>NoSuchKey</Code>" in res.content:
             return None
         if res.status_code != 200:
             raise S3Error(f"GET answered {res.status_code}")
