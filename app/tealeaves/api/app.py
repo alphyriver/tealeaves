@@ -1913,8 +1913,9 @@ def _ordinary_finds(conn, c) -> dict:
         anon = Anonymiser(conn, c)
         active, retired = anon.ordinary_finds(), anon.ordinary_finds(retired=True)
     except Exception:  # no key, so nothing saved can be read
-        return {"words": [], "active": 0, "retired": 0}
-    return {"words": sorted({v.lower() for _i, _s, v in active}), "active": len(active), "retired": len(retired)}
+        return {"words": [], "active": 0, "retired": 0, "unreadable": 0}
+    return {"words": sorted({v.lower() for _i, _s, v in active}), "active": len(active), "retired": len(retired),
+            "unreadable": anon.unreadable_finds}
 
 
 @app.post("/privacy/finds/ordinary")

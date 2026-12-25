@@ -183,6 +183,7 @@ CHAT_WORD_RE = re.compile(r"(?:h[aeiu]){2,}h?|a+w+|o+h+|h+m+|e+h+|(?:ok)+|k+|lo+
 CAPS_WORDS_KEPT = frozenset({"the", "and", "can"})
 # Short words for a day, a month or a chat particle that are also surnames or given names: replaced when capitalised.
 CAPS_NAME_WORDS = frozenset({"sun", "jun", "sia", "ma"})
+TITLES = frozenset({"mr", "ms", "dr", "st"})  # two-letter parts of a display name that aren't names
 # The app's own line headers in conversation text ("[Day 3 Sun 18:00]"), whose day stays as written.
 LINE_HEADER_RE = re.compile(r"^\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
 
@@ -434,6 +435,8 @@ class Anonymiser:
         self.llm = llm
         self.name_detector = name_model.for_anonymiser(c) if name_detector is _FROM_CONFIG else name_detector
         self.name_model_down: str | None = None  # why the name model didn't answer, once it hasn't
+        self.sweep_down: str | None = None  # why the extra check didn't answer, once it hasn't (#251)
+        self.unreadable_finds = 0  # saved finds the key can't decrypt: they can't be replaced (#251)
         self._found: dict[str, list[tuple[int, int, float]]] = {}  # the name model's spans per text, this payload
         self._names: list[tuple[re.Pattern, str, str]] | None = None
         self._presidio = None
@@ -510,11 +513,20 @@ class Anonymiser:
             parts = [p for p in re.split(r"\s+", name or "") if p] if not placeholder else []
             if len(parts) > 1:
                 for p in parts:
-                    if len(p) >= 3 and p.lower() not in COMMON_WORDS:
+                    if _CJK.search(p) and len(p) >= 2:
+                        forms.add(p)  # a name in Chinese characters: two of them are a whole given name
+                    elif len(p) >= 3 and p.lower() not in COMMON_WORDS:
                         forms.add(p)
-                    elif p.lower() in COMMON_WORDS and p[:1].isupper():
-                        # "Tan" alone could be anyone called Tan, so it gets a generic token, not this person's
+                    elif (p.lower() in COMMON_WORDS or (len(p) == 2 and p.lower() not in TITLES)) \
+                            and p[:1].isupper():
+                        # "Tan" alone could be anyone called Tan, so it gets a generic token, not this person's; a
+                        # two-letter part is a surname or a short given name, never left out (#251)
                         exact.add(p)
+            # a name in Chinese characters has no spaces: its last two characters are usually the given name, what
+            # people are called by, so they are matched on their own too (#251)
+            for p in parts or ([name.strip()] if name and not placeholder else []):
+                if _CJK.search(p) and len(p) >= 3:
+                    forms.add(p[-2:])
                 # runs of two or more name parts ("Mei Ling" from "Mei Ling Tan"), so they become one token
                 for n in range(2, len(parts)):
                     for i in range(len(parts) - n + 1):
@@ -534,15 +546,21 @@ class Anonymiser:
         # rows saved before #51 stop replacing ordinary words without a migration that would need the key. A find
         # retired on the Privacy page (#132) isn't matched either.
         saved: list[tuple[str, str]] = []
+        unreadable = 0
         for kind, enc, tok in self.conn.execute(
                 "SELECT kind, real_value_enc, token FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
                 "'name_model') AND retired_at IS NULL"):
             try:
                 value = self.keys.dec(enc)
-            except Exception:
+            except Exception:  # pseudonym.key was replaced: counted, and nothing with it leaves the server (#251)
+                unreadable += 1
                 continue
             if not refused_find(value, self.loc):
                 saved.append((value, tok))
+        self.unreadable_finds = unreadable
+        if unreadable:
+            log.warning("%d saved finds can't be decrypted with this pseudonym.key, so they can't be replaced",
+                        unreadable)
         known = {e[0].lower() for e in entries + saved}
         entries += [(w, "[NAME]") for w in exact if w.lower() not in known]
         entries = [(f, tok, "known") for f, tok in entries] + [(f, tok, "saved") for f, tok in saved]
@@ -694,12 +712,19 @@ class Anonymiser:
         return gate.reader_outside(self.c)
 
     def _llm_sweep(self, text: str) -> list[tuple]:
-        finds = _sweep_cached(self.llm, text)
+        try:
+            finds = _sweep_cached(self.llm, text)
+        except SweepFailed as e:  # pseudonymise() refuses a payload that would leave the server without it (#251)
+            self.sweep_down = str(e)
+            return []
         spans = []
         protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
         inside = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
         for item in finds:
-            surface = (item.get("text") or "").strip()
+            surface = item.get("text")
+            if not isinstance(surface, str):
+                continue  # a malformed find is no find (#251)
+            surface = surface.strip()
             kind = item.get("kind", "other")
             if TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc):
                 continue
@@ -752,16 +777,23 @@ class Anonymiser:
                 return [walk(x) for x in v]
             return v
 
-        self.name_model_down = None  # each payload tries the name model again
+        self.name_model_down = None  # each payload tries the name model and the extra check again
+        self.sweep_down = None
+        leaves = purpose.startswith(name_model.LEAVES_SERVER)
         self._ask_name_model(list(strings(payload)))
-        if self.name_model_down and purpose.startswith(name_model.LEAVES_SERVER):
+        if self.name_model_down and leaves:
             raise name_model.NameModelUnavailable(self.name_model_down)
         cleaned = walk(payload)
         self._found.clear()
         # Again after cleaning: if anything asked the model while cleaning and it failed, those strings were cleaned
-        # without it, so the payload doesn't go out.
-        if self.name_model_down and purpose.startswith(name_model.LEAVES_SERVER):
+        # without it, so the payload doesn't go out. The same for the extra check when it is on, and for saved finds
+        # the key can't read, which can't be replaced (#251).
+        if self.name_model_down and leaves:
             raise name_model.NameModelUnavailable(self.name_model_down)
+        if self.sweep_down and leaves:
+            raise ExtraCheckUnavailable(self.sweep_down)
+        if self.unreadable_finds and leaves:
+            raise UnreadableFinds(f"{self.unreadable_finds} saved finds can't be decrypted with this pseudonym.key")
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, _minted=True)
 
     # ---------- local display ----------
@@ -772,14 +804,18 @@ class Anonymiser:
             "SELECT id, source, real_value_enc FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
             "'name_model') AND (retired_at IS NOT NULL) = %s ORDER BY id", (retired,)).fetchall()
         out = []
+        unreadable = 0
         for pid, source, enc in rows:
             try:
                 value = self.keys.dec(enc)
             except Exception:
+                unreadable += 1
                 continue
             # a find refused already (#51, #56) isn't replaced everywhere, so there is nothing to retire
             if ordinary_phrase(value) and (retired or not refused_find(value, self.loc)):
                 out.append((pid, source, " ".join(value.split())))
+        if not retired:
+            self.unreadable_finds = unreadable  # replaced everywhere if they could be read (#251)
         return out
 
     def known_left(self, text: str) -> bool:
@@ -818,6 +854,19 @@ class Anonymiser:
                 return tok
 
         return TOKEN_RE.sub(sub, text)
+
+
+class SweepFailed(RuntimeError):
+    """The local model didn't answer the extra check."""
+
+
+class ExtraCheckUnavailable(RuntimeError):
+    """The extra check is switched on but didn't answer, so a payload that would leave the server isn't made (#251)."""
+
+
+class UnreadableFinds(RuntimeError):
+    """Saved finds can't be decrypted with this pseudonym.key, so they can't be replaced: a payload that would leave
+    the server isn't made (#251)."""
 
 
 SWEEP_PROMPT = """You check text that has already been partly anonymised for a privacy filter.
@@ -878,8 +927,8 @@ def _sweep_piece(llm, text: str) -> list[dict]:
                 route="local")
             raw = json.dumps(res.get("items", []))
         except Exception as e:  # not cached: the next time this text comes up, the sweep is tried again
-            log.warning("LLM sweep failed, continuing with passes 1 and 2: %s", logs.what(e))
-            return []
+            log.warning("the extra check didn't answer: %s", logs.what(e))
+            raise SweepFailed(logs.what(e)) from None
         with _SWEEP_LOCK:
             _SWEEP_CACHE[key] = raw
             while len(_SWEEP_CACHE) > SWEEP_CACHE_SIZE:
