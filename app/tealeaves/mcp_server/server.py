@@ -4,9 +4,9 @@ The reviewing model sees pseudonyms (Person_017) and Self, never names. Every re
 written to outbound_log. Excluded people return nothing and are never listed. The read tools write nothing
 except the outbound log and the call record, and never return message text.
 
-The work tools (#41, check_jobs) are the exception, in their own scope ("Ratings and picks"): work_next serves the
+The check tools (#41, check_jobs) are the exception, in their own scope ("Checks by the reviewing model"): check_next serves the
 items of the reviewing model's Checks batches (conversations with stand-ins in place of every name, never a subject line), the
-first of each kind held for your approval, and work_submit saves the reviewing model's answers on those items and nowhere else.
+first of each kind held for your approval, and check_submit saves the reviewing model's answers on those items and nowhere else.
 A refused answer is recorded in mcp_calls as refused, with the reason.
 
 Each app has its own token, made on the Integrations page (tokens.py): a token lists and calls only the tools
@@ -45,9 +45,9 @@ log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """Access to the owner's personal chat analysis. People appear as stable tokens such as Person_017;
 the owner is Self. Tokens are stable across conversations. Ratings are model guesses from text with evidence and
-confidence, not measurements; compare a person with their own past rather than with others. With the work tools,
-check the local model's work with ratings and picks: work_list, then work_next for tasks and work_submit for each answer, following
-each task's instructions and answer_schema, until work_next has nothing left."""
+confidence, not measurements; compare a person with their own past rather than with others. With the check tools,
+check the local model's work: check_list, then check_next for tasks and check_submit for each answer, following
+each task's instructions and answer_schema, until check_next has nothing left."""
 
 # What the tool running now has sent back: {"outbound_id": ..., "size": ...}, filled in by _respond.
 _CALL: contextvars.ContextVar[dict | None] = contextvars.ContextVar("tealeaves_mcp_call", default=None)
@@ -55,7 +55,18 @@ _CALL: contextvars.ContextVar[dict | None] = contextvars.ContextVar("tealeaves_m
 
 def _allowed(name: str) -> bool:
     caller = tokens.CURRENT.get()
-    return caller is not None and name in caller.scope
+    return caller is not None and tokens.RETIRED_TOOLS.get(name, name) in caller.scope
+
+
+_WARNED: set[str] = set()
+
+
+def _warn_retired(name: str) -> None:
+    """Once per process for each retired tool name a client still calls (docs/stability.md)."""
+    if name in tokens.RETIRED_TOOLS and name not in _WARNED:
+        _WARNED.add(name)
+        log.warning("an MCP client called %s, retired in 0.12.0: it answers as %s until 0.13.0", name,
+                    tokens.RETIRED_TOOLS[name])
 
 
 class ScopedServer(MCPServer):
@@ -68,9 +79,10 @@ class ScopedServer(MCPServer):
         caller = tokens.CURRENT.get()
         args = dict(arguments or {})
         if not _allowed(name):
-            if caller is not None and name in tokens.TOOLS:
+            if caller is not None and (name in tokens.TOOLS or name in tokens.RETIRED_TOOLS):
                 await anyio.to_thread.run_sync(_record, caller, name, args, "refused", "not in this token's scope")
             raise ToolError(f"This token may not use {name}. Its scope is set on the Connected apps page.")
+        _warn_retired(name)
         state: dict = {}
         mark = _CALL.set(state)
         try:
@@ -805,23 +817,23 @@ def _check_llm(c, conn):
     return LLM(c, conn)
 
 
-@server.tool(description="The reviewing model's open work in tealeaves (ratings and picks), as stand-ins and counts: each batch, its "
-                         "kind and how many tasks it has left. kind keeps to one kind. Take tasks with work_next and "
-                         "answer each with work_submit.")
-def work_list(kind: str = "") -> dict:
+@server.tool(description="The reviewing model's open checks in tealeaves, as stand-ins and counts: each batch, its "
+                         "kind and how many tasks it has left. kind keeps to one kind. Take tasks with check_next and "
+                         "answer each with check_submit.")
+def check_list(kind: str = "") -> dict:
     with db.tx() as conn:
         try:
             batches = check_jobs.listing(conn, cfg.Config.load(conn), check_jobs.kind_for(kind))
         except check_jobs.TaskError as e:
             raise Refused(str(e)) from None
-    return _respond("work_list", {"batches": batches})
+    return _respond("check_list", {"batches": batches})
 
 
-@server.tool(description="Up to limit (1 to 5) tasks from the reviewing model's open work; kind or batch (from work_list) keeps to "
-                         "one. Each task has instructions, answer_schema and its material with stand-ins: a "
-                         "conversation, and for a pair also summary_1 and summary_2. Answer each with work_submit. "
+@server.tool(description="Up to limit (1 to 5) tasks from the reviewing model's open checks; kind or batch (from check_list) "
+                         "keeps to one. Each task has instructions, answer_schema and its material with stand-ins: a "
+                         "conversation, and for a pair also summary_1 and summary_2. Answer each with check_submit. "
                          "notes say when a kind waits for approval in tealeaves.")
-def work_next(kind: str = "", batch: int | None = None, limit: int = 3) -> dict:
+def check_next(kind: str = "", batch: int | None = None, limit: int = 3) -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         try:
@@ -836,13 +848,13 @@ def work_next(kind: str = "", batch: int | None = None, limit: int = 3) -> dict:
         finally:
             if llm is not None:
                 llm.http.close()
-    return _respond("work_next", out, keep=check_jobs.FIXED_FIELDS)
+    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS)
 
 
-@server.tool(description="Save the answer to one task from work_next. task: its task value. answer: JSON that "
+@server.tool(description="Save the answer to one task from check_next. task: its task value. answer: JSON that "
                          "matches its answer_schema. model: the model you are, as its name and version. Returns how many "
                          "tasks its batch has left; an answer that can't be saved comes back as an error saying why.")
-def work_submit(task: str, answer: dict, model: str = "") -> dict:
+def check_submit(task: str, answer: dict, model: str = "") -> dict:
     caller = tokens.CURRENT.get()
     with db.tx() as conn:
         try:
@@ -854,7 +866,13 @@ def work_submit(task: str, answer: dict, model: str = "") -> dict:
             refused = None
     if refused is not None:
         raise Refused(refused)
-    return _respond("work_submit", out)
+    return _respond("check_submit", out)
+
+
+# The work tools' names, retired in 0.12.0 (#162): each answers as the check tool that replaced it until 0.13.0.
+for _old, _new in tokens.RETIRED_TOOLS.items():
+    server.tool(name=_old, description=f"Retired: use {_new}, which this answers as. It is removed in 0.13.0.")(
+        globals()[_new])
 
 
 FAILED_TOKENS = 20         # wrong or missing tokens from one address in FAILED_WINDOW, then that address waits (#211)

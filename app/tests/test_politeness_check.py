@@ -138,9 +138,9 @@ def test_outside_rates_over_mcp_from_the_conversation_and_no_real_name_is_served
     assert out["check_politeness"].startswith("batch ")
     conn.commit()
     caller = _caller(conn)
-    listed = _as(caller, server.work_list)["batches"]
+    listed = _as(caller, server.check_list)["batches"]
     assert [(b["kind"], b["to_label"]) for b in listed] == [("politeness rating", 3)]
-    got = _as(caller, server.work_next, kind="politeness rating", limit=3)
+    got = _as(caller, server.check_next, kind="politeness rating", limit=3)
     assert len(got["tasks"]) == 3
     task = got["tasks"][0]
     assert set(task) == {"task", "kind", "instructions", "answer_schema", "conversation"}
@@ -151,9 +151,9 @@ def test_outside_rates_over_mcp_from_the_conversation_and_no_real_name_is_served
     for secret in SECRETS:
         assert secret.lower() not in text
     with pytest.raises(server.Refused, match="answer_schema"):
-        _as(caller, server.work_submit, task["task"], {"politeness_me": 6, "politeness_them": 3})
+        _as(caller, server.check_submit, task["task"], {"politeness_me": 6, "politeness_them": 3})
     for t in got["tasks"]:
-        _as(caller, server.work_submit, t["task"], {"politeness_me": 4, "politeness_them": 3}, model="example-reviewer-1")
+        _as(caller, server.check_submit, t["task"], {"politeness_me": 4, "politeness_them": 3}, model="example-reviewer-1")
     answer, model, version = conn.execute(
         "SELECT answer, label_model, prompt_version FROM check_items LIMIT 1").fetchone()
     assert answer == {"politeness_me": 4, "politeness_them": 3}

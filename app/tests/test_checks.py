@@ -269,7 +269,7 @@ def test_empty_checks_page_says_what_outside_hasnt_started(client):
                  "The reviewing model's labels: traits of the people described", "The reviewing model's labels: politeness in 40 conversations"):
         assert what in page
     assert page.count("It starts once labelling by the reviewing model is switched on.") == 4
-    assert 'href="/settings/privacy#work">Switch it on in Settings</a>' in page
+    assert 'href="/settings/privacy#reviewer-checks">Switch it on in Settings</a>' in page
     assert "tealeaves model-bakeoff" in page
     assert "/checks/start" not in page and "<form" not in page.split("<main", 1)[-1].split("</main>")[0]
     assert "label your own" not in page.lower() and "your label is used" not in page
