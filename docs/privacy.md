@@ -48,7 +48,7 @@ People become stable tokens (`Person_017`), you are always `Self`, organisations
 
 The Telegram pull also fetches profile pictures, over the connection it already has to Telegram: your own and those of the people you track. If summaries are written for everyone (Settings, Analysis, Who gets summaries), it fetches one for everyone whose one-to-one chat is analysed. People you excluded or forgot are never asked about.
 
-- **What is kept:** Telegram's small version (160 pixels), its Telegram photo id and when it was fetched, in the `person_photos` table, or in S3 if you choose (below). Only JPEG and PNG up to 64 KB are accepted. A picture is fetched again only when its id changes, and deleted at the next pull once Telegram no longer shows one.
+- **What is kept:** Telegram's small version (160 pixels), its Telegram photo id and when it was fetched, in the `person_photos` table, or in S3 if you choose (below). Only JPEG and PNG up to 64 KB are accepted. A picture is fetched again only when its id changes or S3 has lost it (below), and deleted at the next pull once Telegram no longer shows one.
 - **Where it shows:** on the web pages, to someone signed in, and nowhere else. The MCP server, the reviewing model's label tasks, the outbound gate and the dashboards have no path to it. The browser may keep its copy for up to a day, also after you forget the person; clear its cache to remove it sooner.
 - **When they are deleted:** a picture is kept only while its person is one of those above.
   - Forgetting or excluding someone, or deleting the only chat they are in, deletes theirs at once.
@@ -78,11 +78,16 @@ Status says what is missing.
   itself is queued for deletion and tried every minute or so, less often after each failure, until S3 confirms it.
   Status shows how many are waiting. An upload is queued for deletion before it starts and taken off the queue once
   it is written down, so a stop in between leaves nothing behind.
+- **If the bucket loses a picture:** the web app notices when a page asks for it. It deletes the picture's row, the
+  person gets their initials, and the next pull fetches the picture from Telegram again and uploads it with a new key
+  under a new name. The same goes for one that doesn't open with its key. Only S3 saying that the object doesn't
+  exist counts: while S3 can't be reached or answers with an error, every picture is kept. AWS says so only to a key
+  that may also list the bucket (`s3:ListBucket`); without that it answers 403, and the picture stays missing.
 - **Changing where they go:** setting `storage.photos` to the other place deletes the pictures kept in the old one
   within a minute (those in S3 are queued for deletion), and the next pull fetches them into the new one.
 - **Backups:** the nightly backup holds the keys, not the pictures. Restoring it without the bucket's objects gives
-  initials until the next pull fetches the pictures again. Turn the bucket's versioning off, or old encrypted copies
-  stay until the bucket expires them.
+  initials, and each picture is fetched again by the first pull after a page asked for it. Turn the bucket's
+  versioning off, or old encrypted copies stay until the bucket expires them.
 
 ## At rest
 

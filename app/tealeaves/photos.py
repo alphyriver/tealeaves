@@ -16,6 +16,10 @@ but where storage.photos says is deleted by housekeep(), and the next pull fetch
 is asked for but not fully set (endpoint, bucket and both secret files), or storage.photos has a value it doesn't
 take, nothing is fetched, shown or deleted for its place: pages show initials and Status says why, so a secret file
 missing for a moment doesn't empty the store.
+
+A picture S3 has lost (#281), or one that doesn't open with its key, is noticed when a page asks for it: its row goes
+(delete_lost), so pages show initials and the next pull fetches it again. Only S3's own word that the object is gone
+counts. While S3 can't be reached or answers with an error, the row stays.
 """
 from __future__ import annotations
 
@@ -199,6 +203,10 @@ def shown(conn, c: cfg.Config, pids) -> dict[int, int]:
     return stored(conn, list(pids), where) if on(c) and where else {}
 
 
+class Lost(Exception):
+    """S3 no longer has the picture, or has something that doesn't open with its key. The message says which."""
+
+
 class Stored(NamedTuple):
     photo_id: int
     mime: str
@@ -218,7 +226,8 @@ def load(conn, pid: int) -> Stored | None:
 
 def image(c: cfg.Config, found: Stored) -> bytes | None:
     """The picture's bytes: from the row, or fetched from S3 and decrypted with the row's key. None when it is kept
-    somewhere storage.photos doesn't say or S3 no longer has it; s3.S3Error when S3 can't be reached."""
+    somewhere storage.photos doesn't say; Lost when it is gone from S3 for good (delete_lost); s3.S3Error when S3
+    can't be reached or answers with an error."""
     where = place(c)[0]
     if found.object_name is None:
         return found.data if where == "database" else None
@@ -226,12 +235,18 @@ def image(c: cfg.Config, found: Stored) -> bytes | None:
         return None
     token = bucket(c).get(found.object_name)
     if token is None:
-        return None
+        raise Lost("S3 no longer has a profile picture")
     try:
         return Fernet(found.data_key).decrypt(token)
     except InvalidToken:
-        log.warning("a profile picture in S3 doesn't open with its key; it is fetched again by the next pull")
-        return None
+        raise Lost("a profile picture in S3 doesn't open with its key") from None
+
+
+def delete_lost(conn, pid: int, found: Stored) -> bool:
+    """After image() raised Lost: delete the picture's row, so the next pull fetches it again and uploads it with a
+    new key under a new name. False, and nothing deleted, when a pull replaced it while it was being read."""
+    return conn.execute("DELETE FROM person_photos WHERE person_id = %s AND object_name = %s",
+                        (pid, found.object_name)).rowcount > 0
 
 
 def housekeep(conn, c: cfg.Config) -> int:

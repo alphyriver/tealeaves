@@ -1282,7 +1282,8 @@ def person(request: Request, pid: int):
 def person_photo(request: Request, pid: int):
     """A person's profile picture (#156), yours included. The pages link it with ?v=<Telegram photo id>, so a new
     picture has a new address; the browser keeps its copy to itself (private). A picture kept in S3 (#270) is fetched
-    and decrypted here, after the database connection is given back: the browser never talks to S3."""
+    and decrypted here, after the database connection is given back: the browser never talks to S3. One that S3 has
+    lost is marked for the next pull to fetch again (#281)."""
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         found = photos.load(conn, pid) if photos.on(c) else None
@@ -1296,6 +1297,11 @@ def person_photo(request: Request, pid: int):
     except photos.S3Error as e:
         log.warning("a profile picture could not be read from S3 (%s)", e)
         return Response(status_code=503, headers={"Cache-Control": "no-store"})
+    except photos.Lost as e:
+        with db.tx() as conn:
+            if photos.delete_lost(conn, pid, found):
+                log.warning("%s; the next pull fetches it again", e)
+        data = None
     if data is None:
         return Response(status_code=404, headers={"Cache-Control": "no-store"})
     return Response(data, media_type=found.mime, headers=headers)
