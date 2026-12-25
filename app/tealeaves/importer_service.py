@@ -21,7 +21,7 @@ from pathlib import Path
 from croniter import croniter
 
 from . import config as cfg
-from . import db
+from . import db, logs
 from .importers import export_archive, telegram_desktop, telegram_html
 from .importers.common import recover_interrupted
 
@@ -104,8 +104,8 @@ def _record_refused(path: Path, e: Exception) -> None:
         with db.tx() as conn:
             iid = start_import(conn, "telegram", "desktop_json", path.name, None)
             finish_import(conn, iid, None, "failed", why)
-    except Exception:
-        log.exception("could not record the refused import of %s", path)
+    except Exception as e:
+        log.error("could not record the refused import of %s: %s", path.name, logs.what(e))
 
 
 def scan_inbox(c: cfg.Config) -> list[dict]:
@@ -127,7 +127,7 @@ def scan_inbox(c: cfg.Config) -> list[dict]:
             log.info("import result: %s", res)
             shutil.move(str(path), str(inbox / "done" / f"{stamp}-{path.name}"))
         except Exception as e:
-            log.exception("import of %s failed", path)
+            log.error("import of %s failed: %s\n%s", path.name, logs.what(e), logs.where(e))
             if isinstance(e, export_archive.ExportArchiveError):
                 _record_refused(path, e)
             dest = inbox / "failed" / f"{stamp}-{path.name}"
@@ -207,8 +207,8 @@ def main() -> None:
             log.info("pull schedule is now %s (next %s)", schedule, next_pull)
         try:
             scan_inbox(c)
-        except Exception:
-            log.exception("inbox scan failed")
+        except Exception as e:
+            log.error("inbox scan failed: %s\n%s", logs.what(e), logs.where(e))
         if (requested := pull_requested()) is not None:
             _pull(c, f"Telegram API pull asked for ({requested[0]})", requested[1])
         if datetime.now(tz) >= next_pull:
@@ -230,8 +230,8 @@ def _pull(c: cfg.Config, what: str, started_by: str | None = None) -> None:
             raise SystemExit(0)
     except SystemExit:
         raise
-    except Exception:
-        log.exception("Telegram API pull failed")
+    except Exception as e:
+        log.error("Telegram API pull failed: %s\n%s", logs.what(e), logs.where(e))
 
 
 def _on_sigterm(signum, frame) -> None:

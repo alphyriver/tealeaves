@@ -32,6 +32,7 @@ from collections import OrderedDict
 from cryptography.fernet import Fernet
 
 from .. import config as cfg
+from .. import logs
 from . import names as name_model
 
 log = logging.getLogger(__name__)
@@ -864,7 +865,7 @@ def _sweep_piece(llm, text: str) -> list[dict]:
                 route="local")
             raw = json.dumps(res.get("items", []))
         except Exception as e:  # not cached: the next time this text comes up, the sweep is tried again
-            log.warning("LLM sweep failed, continuing with passes 1 and 2: %s", e)
+            log.warning("LLM sweep failed, continuing with passes 1 and 2: %s", logs.what(e))
             return []
         with _SWEEP_LOCK:
             _SWEEP_CACHE[key] = raw

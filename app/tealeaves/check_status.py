@@ -22,7 +22,7 @@ from dataclasses import dataclass, field
 
 from psycopg.types.json import Jsonb
 
-from . import agreement, checks
+from . import agreement, checks, logs
 
 log = logging.getLogger(__name__)
 
@@ -327,7 +327,7 @@ def refresh_quietly(conn, run_id: int | None = None, batch_id: int | None = None
         with conn.transaction():
             refresh(conn, run_id, batch_id)
     except Exception as e:  # noqa: BLE001 - a status is never worth failing a finished job for
-        log.warning("could not refresh the check statuses after run %s: %s", run_id, e)
+        log.warning("could not refresh the check statuses after run %s: %s", run_id, logs.what(e))
 
 
 # ---------------------------------------------------------------- words for the pages

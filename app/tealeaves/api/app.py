@@ -26,7 +26,7 @@ from markupsafe import Markup, escape
 
 from .. import config as cfg
 from .. import chats as chat_store
-from .. import people_merge
+from .. import logs, people_merge
 from ..privacy import forget as forget_store
 from .. import checks as check_store
 from .. import ask as ask_store
@@ -905,7 +905,7 @@ async def _telegram_call(fn, *args) -> tuple[object, str | None]:
         except tg.LoginError as e:
             return None, str(e)
         except Exception as e:  # anything unexpected from Telegram: say what, not the request's details
-            log.exception("Telegram action failed")
+            log.error("Telegram action failed: %s\n%s", logs.what(e), logs.where(e))
             return None, f"Telegram returned an error: {type(e).__name__}"
 
 
