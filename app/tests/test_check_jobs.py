@@ -22,7 +22,7 @@ T0 = datetime(2026, 11, 1, 10, tzinfo=timezone.utc)
 NAME, NICK = "Wilhelmina Quaresma-Okonkwo", "Minnow"
 SECRETS = ("Wilhelmina", "Quaresma", "Okonkwo", NICK, "Test Owner", "a conversation with")
 BASE_YAML = "anonymiser:\n  presidio: false\n  llm_sweep: false\n  regions: [sg]\n"  # Singapore data (#204)
-ON = {"check_labels": "mcp", "check_short": "mcp", "check_pairs": "mcp"}  # every kind of work switched on
+ON = {"check_labels": "mcp", "check_short": "mcp", "check_pairs": "mcp"}  # every kind of check switched on
 
 
 def _routes(**over) -> str:
@@ -547,7 +547,7 @@ def test_check_submit_refuses_what_isnt_an_open_task_of_the_reviewers(conn, keys
     assert conn.execute("SELECT label_model FROM check_items WHERE answered_at IS NOT NULL").fetchone()[0] == \
         "not given"
     (keys / "config.yaml").write_text(BASE_YAML + "analysis:\n" + _routes(check_pairs="none"))
-    assert err(f"C{pair_item}.2", {"pick": "first"}) == "this kind of work is switched off in tealeaves"
+    assert err(f"C{pair_item}.2", {"pick": "first"}) == "this kind of check is switched off in tealeaves"
     (keys / "config.yaml").write_text(NEVER_YAML)
     conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (arch["pid"],))
     conn.commit()

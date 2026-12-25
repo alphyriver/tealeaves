@@ -198,7 +198,7 @@ CHECK_JOB_TYPES = {"check_labels": "session_labels", "check_short": "short_sessi
 
 
 def check_route(c: "Config", job_type: str) -> str:
-    """mcp or none for a kind of work. mcp only when it is switched on and the MCP server is on (mcp.enabled)."""
+    """mcp or none for a kind of check. mcp only when it is switched on and the MCP server is on (mcp.enabled)."""
     if c.get(f"analysis.routes.{job_type}") != "mcp":
         return "none"
     return "mcp" if c.get("mcp.enabled", True) else "none"

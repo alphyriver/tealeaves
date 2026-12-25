@@ -4,7 +4,7 @@ owner's own account, and reaches tealeaves only through the MCP server's check t
 check_submit in mcp_server/server.py). The app never calls out: someone starts an MCP client session and asks it.
 
 The queue is the reviewing model's batches on the Checks page (#50): each item belongs to a batch, which is the run it was made
-in, and is of one kind of work (KINDS), with its prompt, its prompt version and the JSON schema its answer must
+in, and is of one kind of check (KINDS), with its prompt, its prompt version and the JSON schema its answer must
 follow. Each kind has a switch on the Settings page (analysis.routes.<kind>, off until switched on). Five kinds so
 far:
 - check_labels: the 50 conversations (follow-up questions and sharing on each side, and disagreement);
@@ -64,7 +64,7 @@ def _rating(top: int) -> dict:
 
 @dataclass(frozen=True)
 class Kind:
-    """A kind of work on the queue: its key (the switch analysis.routes.<job>, its prompt, and the job type of a
+    """A kind of check on the queue: its key (the switch analysis.routes.<job>, its prompt, and the job type of a
     request held for your approval), the Checks batches it labels, what the tools call it, the schema an answer
     must match, and whether each item is served once (looks (None,)) or twice with the summaries swapped."""
     job: str
@@ -174,7 +174,7 @@ def unfinished(conn) -> list[dict]:
 
 
 def open_batches(conn, c: cfg.Config, kind: Kind | None = None) -> list[dict]:
-    """The reviewing model's unfinished batches whose kind of work is switched on (only of `kind` if given), oldest first, with
+    """The reviewing model's unfinished batches whose kind of check is switched on (only of `kind` if given), oldest first, with
     what each kind is called."""
     out = []
     for b in sorted(unfinished(conn), key=lambda b: b["id"]):
@@ -394,7 +394,7 @@ def submit(conn, c: cfg.Config, task: str, answer: dict, model: str, token_id: i
     job = JOB_FOR_KIND[kind]
     work = KINDS[job]
     if cfg.check_route(c, job) != "mcp":
-        raise TaskError("this kind of work is switched off in tealeaves")
+        raise TaskError("this kind of check is switched off in tealeaves")
     if answered is not None:
         raise TaskError("this task is already answered")
     if look not in work.looks:
