@@ -96,3 +96,33 @@ def test_header_without_proxy_addresses_is_refused(monkeypatch):
     monkeypatch.setenv("API_AUTH_HEADER", "X-Forwarded-User")
     with pytest.raises(RuntimeError, match="API_TRUSTED_PROXIES"):
         guard.from_env()
+
+
+def _scope(peer, forwarded=None):
+    headers = [(b"x-forwarded-for", f.encode()) for f in ([forwarded] if isinstance(forwarded, str)
+                                                          else forwarded or [])]
+    return {"type": "http", "client": (peer, 5000) if peer else None, "headers": headers}
+
+
+def test_client_address_is_the_peer_unless_the_peer_is_a_trusted_proxy():
+    proxy = guard.parse_networks("10.20.0.1,fd00::/64")
+    assert guard.client_address(_scope("192.168.1.9"), proxy) == "192.168.1.9"
+    # a client can't pick its own address by sending the header straight to the app
+    assert guard.client_address(_scope("192.168.1.9", "203.0.113.7"), proxy) == "192.168.1.9"
+    assert guard.client_address(_scope("10.20.0.1", "203.0.113.7"), []) == "10.20.0.1"
+    assert guard.client_address(_scope(None), proxy) == "unknown"
+    assert guard.client_address(_scope("testclient"), proxy) == "testclient"
+
+
+def test_client_address_through_the_proxy_is_the_right_most_untrusted_hop():
+    proxy = guard.parse_networks("10.20.0.1,10.30.0.0/24")
+    assert guard.client_address(_scope("10.20.0.1", "192.168.1.9"), proxy) == "192.168.1.9"
+    # the left part is the client's own claim; the proxy appended what it saw
+    assert guard.client_address(_scope("10.20.0.1", "1.2.3.4, 192.168.1.9"), proxy) == "192.168.1.9"
+    assert guard.client_address(_scope("10.20.0.1", "192.168.1.9, 10.30.0.4"), proxy) == "192.168.1.9"
+    assert guard.client_address(_scope("10.20.0.1", ["1.2.3.4", "192.168.1.9"]), proxy) == "192.168.1.9"
+    assert guard.client_address(_scope("10.20.0.1", "10.30.0.4"), proxy) == "10.30.0.4"
+    assert guard.client_address(_scope("10.20.0.1", "fd00::5"), proxy) == "fd00::5"
+    # nothing usable in the header: the proxy's own address
+    for bad in (None, "", " , ", "not-an-address", "192.168.1.9, unknown"):
+        assert guard.client_address(_scope("10.20.0.1", bad), proxy) == "10.20.0.1"

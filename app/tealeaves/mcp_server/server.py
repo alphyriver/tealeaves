@@ -36,6 +36,7 @@ from .. import check_jobs, check_status
 from .. import config as cfg
 from .. import db
 from ..analysis import llm_jobs
+from ..api import guard
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
 from . import tokens
@@ -812,15 +813,32 @@ def work_submit(task: str, answer: dict, model: str = "") -> dict:
     return _respond("work_submit", out)
 
 
+FAILED_TOKENS = 20         # wrong or missing tokens from one address in FAILED_WINDOW, then that address waits (#211)
+FAILED_WINDOW = 15 * 60    # seconds, as for password tries
+
+
 class TokenAuth:
     """ASGI middleware: a bearer token made on the Integrations page, or the server token from secrets.
-    Each token has its own rate limit. The caller is known to the tools for the length of the request."""
+    Each token has its own rate limit, and each address its own limit on refused tokens, so nobody can try tokens
+    without end. Behind a reverse proxy, set MCP_TRUSTED_PROXIES to the addresses it connects from, so the address
+    is the client's (from X-Forwarded-For) and one client's wrong tokens don't lock out the rest. The caller is
+    known to the tools for the length of the request."""
 
-    def __init__(self, app, server_token: str | None, per_minute: int):
+    def __init__(self, app, server_token: str | None, per_minute: int, trusted: list[guard.Network] | None = None):
         self.app = app
         self.server_token = server_token
         self.per_minute = per_minute
+        self.trusted = trusted or []
         self.calls: dict[object, deque[float]] = {}
+        self.failed: dict[str, deque[float]] = {}
+
+    def _refused_recently(self, address: str, now: float) -> deque[float]:
+        if len(self.failed) > 4096:  # forget addresses whose refusals are all old, so the map can't grow forever
+            self.failed = {a: d for a, d in self.failed.items() if d and now - d[-1] <= FAILED_WINDOW}
+        recent = self.failed.setdefault(address, deque())
+        while recent and now - recent[0] > FAILED_WINDOW:
+            recent.popleft()
+        return recent
 
     def _who(self, value: str) -> tokens.Caller | None:
         if tokens.server_token_matches(value, self.server_token):
@@ -833,12 +851,21 @@ class TokenAuth:
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope.get("path") == "/healthz":
             return await self.app(scope, receive, send)
+        now = time.time()
+        address = guard.client_address(scope, self.trusted)
+        refused = self._refused_recently(address, now)
+        if len(refused) >= FAILED_TOKENS:
+            return await JSONResponse({"error": "too many refused tokens; try again later"},
+                                      status_code=429)(scope, receive, send)
         auth = dict(scope.get("headers") or []).get(b"authorization", b"").decode("latin-1")
         value = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
         caller = await anyio.to_thread.run_sync(self._who, value) if value else None
         if caller is None:
+            refused.append(now)
+            if len(refused) == FAILED_TOKENS:
+                log.warning("refused %s tokens from %s in %s minutes: it waits", FAILED_TOKENS, address,
+                            FAILED_WINDOW // 60)
             return await JSONResponse({"error": "unauthorised"}, status_code=401)(scope, receive, send)
-        now = time.time()
         recent = self.calls.setdefault(caller.id, deque())
         while recent and now - recent[0] > 60:
             recent.popleft()
@@ -909,7 +936,8 @@ def build_app():
         return JSONResponse({"ok": True})
 
     app = Starlette(routes=[Route("/healthz", healthz), Mount("/", app=mcp_app)], lifespan=lifespan)
-    app.add_middleware(TokenAuth, server_token=token, per_minute=int(c.get("mcp.rate_limit_per_minute") or 60))
+    app.add_middleware(TokenAuth, server_token=token, per_minute=int(c.get("mcp.rate_limit_per_minute") or 60),
+                       trusted=guard.parse_networks(os.environ.get("MCP_TRUSTED_PROXIES")))
     return app
 
 

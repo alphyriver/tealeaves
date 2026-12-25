@@ -390,9 +390,10 @@ class _App:
         self.seen.append(tokens.CURRENT.get())
 
 
-def _asgi(mw, path="/mcp", auth=None, kind="http"):
+def _asgi(mw, path="/mcp", auth=None, kind="http", peer=None, forwarded=None):
     sent = []
     headers = [(b"authorization", auth.encode())] if auth else []
+    headers += [(b"x-forwarded-for", forwarded.encode())] if forwarded else []
 
     async def receive():
         return {"type": "http.request", "body": b""}
@@ -400,8 +401,9 @@ def _asgi(mw, path="/mcp", auth=None, kind="http"):
     async def send(msg):
         sent.append(msg)
 
-    anyio.run(mw, {"type": kind, "path": path, "headers": headers, "method": "POST",
-                   "query_string": b"", "server": ("t", 80), "scheme": "http", "root_path": ""}, receive, send)
+    anyio.run(mw, {"type": kind, "path": path, "headers": headers, "method": "POST", "client": (peer, 5000) if peer
+                   else None, "query_string": b"", "server": ("t", 80), "scheme": "http", "root_path": ""},
+              receive, send)
     return next((m["status"] for m in sent if m["type"] == "http.response.start"), None)
 
 
@@ -435,6 +437,31 @@ def test_auth_turns_away_missing_and_unknown_tokens_but_not_health_checks(conn):
     assert inner.seen == []
     assert _asgi(mw, path="/healthz") is None and _asgi(mw, kind="lifespan") is None
     assert inner.seen == [None, None]
+
+
+def test_auth_limits_refused_tokens_per_address(conn):
+    """Wrong or missing tokens from one address are limited (#211); through a trusted proxy, per client."""
+    from tealeaves.api import guard
+    from tealeaves.mcp_server import server, tokens
+    _a_id, a = tokens.create(conn, "a", ["get_metrics"])
+    conn.commit()
+    inner = _App()
+    mw = server.TokenAuth(inner, server_token=None, per_minute=1000, trusted=guard.parse_networks("10.20.0.1"))
+    guess = [_asgi(mw, auth="Bearer tl_guess", peer="192.168.1.9") for _ in range(server.FAILED_TOKENS + 1)]
+    assert guess == [401] * server.FAILED_TOKENS + [429]
+    assert _asgi(mw, auth=f"Bearer {a}", peer="192.168.1.9") == 429  # that address waits, even with a good token
+    assert _asgi(mw, auth=f"Bearer {a}", peer="192.168.1.10") is None  # other addresses don't
+    # the same guesses through the proxy count against the client, not the proxy
+    for _ in range(server.FAILED_TOKENS):
+        assert _asgi(mw, peer="10.20.0.1", forwarded="192.168.1.20") == 401
+    assert _asgi(mw, auth=f"Bearer {a}", peer="10.20.0.1", forwarded="192.168.1.20") == 429
+    assert _asgi(mw, auth=f"Bearer {a}", peer="10.20.0.1", forwarded="192.168.1.21") is None
+    # refusals older than the window no longer count, and old addresses are forgotten
+    mw.failed["192.168.1.9"] = type(mw.failed["192.168.1.9"])([0.0] * server.FAILED_TOKENS)
+    assert _asgi(mw, auth=f"Bearer {a}", peer="192.168.1.9") is None
+    mw.failed.update({f"10.9.{i // 256}.{i % 256}": type(mw.failed["192.168.1.9"])([0.0]) for i in range(4100)})
+    assert _asgi(mw, auth=f"Bearer {a}", peer="192.168.1.30") is None
+    assert len(mw.failed) < 10
 
 
 def test_allowed_hosts_turn_away_other_host_headers(conn, secrets, monkeypatch):

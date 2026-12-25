@@ -9,6 +9,7 @@ page and Sign out. A user (from its groups, #190) reads every page but the admin
 from __future__ import annotations
 
 import logging
+import os
 import re
 from datetime import datetime
 from urllib.parse import quote, urlparse, urlsplit
@@ -19,7 +20,7 @@ from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse
 
 from .. import auth, db
 from .. import config as cfg
-from . import oidc
+from . import guard, oidc
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -237,7 +238,7 @@ def sign_in_page(request: Request, next: str = "/", error: str = "", who: str = 
 
 @router.post("/sign-in")
 def sign_in(request: Request, username: str = Form(""), password: str = Form(""), next: str = Form("/")):
-    address = request.client.host if request.client else "unknown"
+    address = guard.client_address(request.scope, guard.parse_networks(os.environ.get("API_TRUSTED_PROXIES")))
     with db.tx() as conn:
         result, value = auth.check_password(conn, username[:200], password[:1000], address)
         ctx = sign_in_context(conn)

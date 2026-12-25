@@ -139,6 +139,13 @@ addresses the proxy connects from) and `API_AUTH_HEADER` (the header it sets onc
 `.env`. Anything else then gets 403. The header without the addresses is refused at start, since anything on the
 LAN could send it.
 
+Password tries are limited per username and per address: 5 wrong tries for a username, or 20 from one address,
+in 15 minutes. Behind a reverse proxy every request comes from the proxy's address, so set `API_TRUSTED_PROXIES`
+even without forward auth (it then also refuses requests that skip the proxy): the limit counts the client's
+address, which the proxy passes in `X-Forwarded-For`, and one client's wrong tries don't lock everyone out. The MCP server limits wrong or missing
+tokens the same way, 20 from one address in 15 minutes; set `MCP_TRUSTED_PROXIES` to the proxy's addresses for
+it.
+
 ## Your own model server
 
 The bundled Ollama is optional. If you already run llama.cpp's `llama-server`, vLLM or any other
