@@ -30,7 +30,7 @@
      "format": "table",
      "refId": "Anno",
      "editorMode": "code",
-     "rawSql": "SELECT at AS time, text, kind AS tags FROM annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
+     "rawSql": "SELECT at AS time, text, kind AS tags FROM grafana.annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
     }
    },
    {
@@ -46,7 +46,7 @@
      "format": "table",
      "refId": "Imp",
      "editorMode": "code",
-     "rawSql": "SELECT at AS time, text FROM annotations WHERE kind = 'import' AND $__timeFilter(at)"
+     "rawSql": "SELECT at AS time, text FROM grafana.annotations WHERE kind = 'import' AND $__timeFilter(at)"
     }
    }
   ]
@@ -70,7 +70,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT count(*) FROM messages"
+     "rawSql": "SELECT count(*) FROM grafana.messages"
     }
    ],
    "gridPos": {
@@ -111,7 +111,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT count(*) FROM chats WHERE skipped_reason IS NULL"
+     "rawSql": "SELECT count(*) FROM grafana.chats WHERE NOT skipped"
     }
    ],
    "gridPos": {
@@ -152,7 +152,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT count(*) FROM chats WHERE skipped_reason IS NOT NULL"
+     "rawSql": "SELECT count(*) FROM grafana.chats WHERE skipped"
     }
    ],
    "gridPos": {
@@ -193,7 +193,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT count(*) FROM persons WHERE tracked"
+     "rawSql": "SELECT count(*) FROM grafana.persons WHERE tracked"
     }
    ],
    "gridPos": {
@@ -234,7 +234,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT max(finished_at) FROM imports WHERE status = 'done'"
+     "rawSql": "SELECT max(finished_at) FROM grafana.imports WHERE status = 'done'"
     }
    ],
    "gridPos": {
@@ -426,7 +426,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT p.display_name AS person,\n       sum(r.value) FILTER (WHERE r.metric = 'messages.sent') AS sent,\n       sum(r.value) FILTER (WHERE r.metric = 'messages.received') AS received,\n       max(r.period_start) FILTER (WHERE r.metric LIKE 'messages.%') AS last_active\nFROM metric_rollups r JOIN persons p ON p.id = r.person_id\nWHERE r.scope = 'person' AND r.period = 'day' AND r.period_start >= current_date - 90 AND NOT p.excluded\nGROUP BY p.display_name ORDER BY coalesce(sum(r.value) FILTER (WHERE r.metric LIKE 'messages.%'), 0) DESC\nLIMIT 20"
+     "rawSql": "SELECT p.display_name AS person,\n       sum(r.value) FILTER (WHERE r.metric = 'messages.sent') AS sent,\n       sum(r.value) FILTER (WHERE r.metric = 'messages.received') AS received,\n       max(r.period_start) FILTER (WHERE r.metric LIKE 'messages.%') AS last_active\nFROM grafana.metric_rollups r JOIN grafana.persons p ON p.id = r.person_id\nWHERE r.scope = 'person' AND r.period = 'day' AND r.period_start >= current_date - 90\nGROUP BY p.display_name ORDER BY coalesce(sum(r.value) FILTER (WHERE r.metric LIKE 'messages.%'), 0) DESC\nLIMIT 20"
     }
    ],
    "gridPos": {
@@ -462,7 +462,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT p.display_name AS person, max(m.sent_at)::date AS last_message,\n       current_date - max(m.sent_at)::date AS days_quiet\nFROM persons p JOIN chats ch ON ch.counterpart_person_id = p.id JOIN messages m ON m.chat_id = ch.id\nWHERE p.tracked AND NOT p.excluded GROUP BY p.display_name\nHAVING max(m.sent_at) < now() - interval '30 days' ORDER BY days_quiet"
+     "rawSql": "SELECT p.display_name AS person, max(m.sent_at)::date AS last_message,\n       current_date - max(m.sent_at)::date AS days_quiet\nFROM grafana.persons p JOIN grafana.chats ch ON ch.counterpart_person_id = p.id\n     JOIN grafana.messages m ON m.chat_id = ch.id\nWHERE p.tracked GROUP BY p.display_name\nHAVING max(m.sent_at) < now() - interval '30 days' ORDER BY days_quiet"
     }
    ],
    "gridPos": {
@@ -481,9 +481,9 @@
    }
   },
   {
+   "id": 11,
    "type": "timeseries",
    "title": "How your messaging is spread (share of the words you sent one to one, monthly)",
-   "description": "The share of the words you sent in direct chats that went to the 5 and 15 people you wrote most to that month, and the share of all your words that went to group chats. Dashed lines: Dunbar 2020 found the closest 5 get about 40% of social effort and the closest 15 about 60%; a reference, not a target. Descriptive until checked against your closeness ratings.",
    "datasource": {
     "type": "prometheus",
     "uid": "tealeaves-vm"
@@ -496,7 +496,8 @@
      },
      "expr": "tealeaves_top5_share{person=\"self\",period=\"month\"}",
      "refId": "A",
-     "legendFormat": "Closest 5"
+     "legendFormat": "Closest 5",
+     "interval": "1d"
     },
     {
      "datasource": {
@@ -505,7 +506,8 @@
      },
      "expr": "tealeaves_top15_share{person=\"self\",period=\"month\"}",
      "refId": "B",
-     "legendFormat": "Closest 15"
+     "legendFormat": "Closest 15",
+     "interval": "1d"
     },
     {
      "datasource": {
@@ -514,7 +516,8 @@
      },
      "expr": "tealeaves_group_share{person=\"self\",period=\"month\"}",
      "refId": "C",
-     "legendFormat": "Group chats"
+     "legendFormat": "Group chats",
+     "interval": "1d"
     }
    ],
    "gridPos": {
@@ -526,6 +529,16 @@
    "interval": "1d",
    "fieldConfig": {
     "defaults": {
+     "custom": {
+      "drawStyle": "line",
+      "lineWidth": 2,
+      "fillOpacity": 0,
+      "spanNulls": true,
+      "showPoints": "auto",
+      "thresholdsStyle": {
+       "mode": "dashed"
+      }
+     },
      "unit": "percentunit",
      "min": 0,
      "max": 1,
@@ -545,16 +558,6 @@
         "value": 0.6
        }
       ]
-     },
-     "custom": {
-      "drawStyle": "line",
-      "lineWidth": 2,
-      "fillOpacity": 0,
-      "spanNulls": true,
-      "showPoints": "auto",
-      "thresholdsStyle": {
-       "mode": "dashed"
-      }
      }
     },
     "overrides": []
@@ -568,7 +571,7 @@
      "mode": "multi"
     }
    },
-   "id": 11
+   "description": "The share of the words you sent in direct chats that went to the 5 and 15 people you wrote most to that month, and the share of all your words that went to group chats. Dashed lines: Dunbar 2020 found the closest 5 get about 40% of social effort and the closest 15 about 60%; a reference, not a target. Descriptive until checked against your closeness ratings."
   }
  ],
  "links": [

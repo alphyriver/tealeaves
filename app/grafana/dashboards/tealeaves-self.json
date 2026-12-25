@@ -30,7 +30,7 @@
      "format": "table",
      "refId": "Anno",
      "editorMode": "code",
-     "rawSql": "SELECT at AS time, text, kind AS tags FROM annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
+     "rawSql": "SELECT at AS time, text, kind AS tags FROM grafana.annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
     }
    },
    {
@@ -46,14 +46,14 @@
      "format": "table",
      "refId": "Imp",
      "editorMode": "code",
-     "rawSql": "SELECT at AS time, text FROM annotations WHERE kind = 'import' AND $__timeFilter(at)"
+     "rawSql": "SELECT at AS time, text FROM grafana.annotations WHERE kind = 'import' AND $__timeFilter(at)"
     }
    }
   ]
  },
  "panels": [
   {
-   "id": 28,
+   "id": 30,
    "type": "text",
    "title": "About this page",
    "gridPos": {
@@ -68,7 +68,7 @@
    }
   },
   {
-   "id": 29,
+   "id": 31,
    "type": "timeseries",
    "title": "Your mood when writing (weekly mean)",
    "datasource": {
@@ -119,7 +119,7 @@
    }
   },
   {
-   "id": 30,
+   "id": 32,
    "type": "timeseries",
    "title": "How fast you reply (weekly median)",
    "datasource": {
@@ -169,7 +169,7 @@
    }
   },
   {
-   "id": 31,
+   "id": 33,
    "type": "timeseries",
    "title": "People you talked to",
    "datasource": {
@@ -218,7 +218,7 @@
    }
   },
   {
-   "id": 32,
+   "id": 34,
    "type": "timeseries",
    "title": "Emoji per message",
    "datasource": {
@@ -267,7 +267,7 @@
    }
   },
   {
-   "id": 33,
+   "id": 35,
    "type": "volkovlabs-echarts-panel",
    "title": "Your style ratings (1 to 5)",
    "datasource": {
@@ -284,7 +284,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT 'you' AS who, t.key AS trait, (t.value->>'score')::float AS score\nFROM findings f, jsonb_each(f.payload->'big_five') t\nWHERE f.kind = 'self_profile' AND f.superseded_by IS NULL AND jsonb_typeof(t.value) = 'object'"
+     "rawSql": "SELECT 'you' AS who, trait, score FROM grafana.traits WHERE kind = 'self_profile' AND family = 'big_five'"
     }
    ],
    "gridPos": {
@@ -307,7 +307,7 @@
    }
   },
   {
-   "id": 34,
+   "id": 36,
    "type": "table",
    "title": "How you write to each person, compared with your average",
    "datasource": {
@@ -324,7 +324,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT p.display_name AS person,\n       round(max(r.value) FILTER (WHERE r.metric = 'messages_sent')::numeric) AS messages_you_sent,\n       round(max(r.value) FILTER (WHERE r.metric = 'msg_length_diff')::numeric, 1) AS words_per_msg_vs_avg,\n       round(max(r.value) FILTER (WHERE r.metric = 'emoji_rate_diff')::numeric, 2) AS emoji_vs_avg,\n       round(max(r.value) FILTER (WHERE r.metric = 'formality_diff')::numeric, 2) AS formality_vs_avg,\n       round(max(r.value) FILTER (WHERE r.metric = 'style_matching_diff')::numeric, 2) AS style_match_vs_avg\nFROM metric_rollups r JOIN persons p ON p.id = r.person_id\nWHERE r.scope = 'self_by_person' AND r.period = 'all' AND p.tracked\nGROUP BY p.display_name ORDER BY 2 DESC NULLS LAST"
+     "rawSql": "SELECT p.display_name AS person,\n       round(max(r.value) FILTER (WHERE r.metric = 'messages_sent')::numeric) AS messages_you_sent,\n       round(max(r.value) FILTER (WHERE r.metric = 'msg_length_diff')::numeric, 1) AS words_per_msg_vs_avg,\n       round(max(r.value) FILTER (WHERE r.metric = 'emoji_rate_diff')::numeric, 2) AS emoji_vs_avg,\n       round(max(r.value) FILTER (WHERE r.metric = 'formality_diff')::numeric, 2) AS formality_vs_avg,\n       round(max(r.value) FILTER (WHERE r.metric = 'style_matching_diff')::numeric, 2) AS style_match_vs_avg\nFROM grafana.metric_rollups r JOIN grafana.persons p ON p.id = r.person_id\nWHERE r.scope = 'self_by_person' AND r.period = 'all' AND p.tracked\nGROUP BY p.display_name ORDER BY 2 DESC NULLS LAST"
     }
    ],
    "gridPos": {
@@ -344,7 +344,7 @@
    "description": "Positive numbers mean you do more of it with this person than you do on average."
   },
   {
-   "id": 35,
+   "id": 37,
    "type": "table",
    "title": "What you owe people",
    "datasource": {
@@ -361,7 +361,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT p.display_name AS person, f.payload->>'text' AS item, f.window_end::date AS from_chat_on\nFROM findings f JOIN persons p ON p.id = f.person_id\nWHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.payload->>'owner' = 'me'\n  AND coalesce(f.payload->>'status', 'open') = 'open'\nORDER BY f.window_end DESC NULLS LAST"
+     "rawSql": "SELECT p.display_name AS person, count(*) AS open_loops, max(o.window_end)::date AS latest\nFROM grafana.open_loops o JOIN grafana.persons p ON p.id = o.person_id\nWHERE o.owed_by = 'you' AND o.status = 'open'\nGROUP BY p.display_name ORDER BY 2 DESC, 3 DESC"
     }
    ],
    "gridPos": {
@@ -377,7 +377,8 @@
    "options": {
     "showHeader": true,
     "cellHeight": "sm"
-   }
+   },
+   "description": "How many open promises, questions and plans you owe each person. What each one says stays in tealeaves."
   }
  ],
  "links": [

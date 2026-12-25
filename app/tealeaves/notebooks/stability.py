@@ -12,11 +12,10 @@ from __future__ import annotations
 from tealeaves import check_status
 from tealeaves.notebooks import _ro
 
-HALVES = """SELECT DISTINCT ON (metric) metric, status, figure, run_id, at FROM metric_status
+HALVES = """SELECT DISTINCT ON (metric) metric, status, figure, run_id, at FROM grafana.metric_status
             ORDER BY metric, id DESC"""
-CHECKS = """SELECT id, baseline, candidate, passed, report->'findings'->'traits', report->'findings'->'topics',
-                   created_at
-            FROM regression_reports ORDER BY id DESC LIMIT %s"""
+CHECKS = """SELECT id, baseline, candidate, passed, traits, topics, created_at
+            FROM grafana.regression_reports ORDER BY id DESC LIMIT %s"""
 RECENT_CHECKS = 10
 
 

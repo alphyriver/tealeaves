@@ -22,7 +22,7 @@
      "type": "grafana-postgresql-datasource",
      "uid": "tealeaves-pg"
     },
-    "query": "SELECT display_name AS __text, 'p' || lpad(id::text, 3, '0') AS __value FROM persons WHERE tracked AND NOT excluded ORDER BY display_name",
+    "query": "SELECT display_name AS __text, 'p' || lpad(id::text, 3, '0') AS __value FROM grafana.persons WHERE tracked ORDER BY display_name",
     "definition": "tracked people",
     "refresh": 1,
     "includeAll": false,
@@ -45,7 +45,7 @@
      "format": "table",
      "refId": "Anno",
      "editorMode": "code",
-     "rawSql": "SELECT at AS time, text, kind AS tags FROM annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
+     "rawSql": "SELECT at AS time, text, kind AS tags FROM grafana.annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
     }
    },
    {
@@ -61,14 +61,14 @@
      "format": "table",
      "refId": "Imp",
      "editorMode": "code",
-     "rawSql": "SELECT at AS time, text FROM annotations WHERE kind = 'import' AND $__timeFilter(at)"
+     "rawSql": "SELECT at AS time, text FROM grafana.annotations WHERE kind = 'import' AND $__timeFilter(at)"
     }
    }
   ]
  },
  "panels": [
   {
-   "id": 22,
+   "id": 24,
    "type": "timeseries",
    "title": "Messages per week",
    "datasource": {
@@ -117,7 +117,7 @@
    }
   },
   {
-   "id": 23,
+   "id": 25,
    "type": "timeseries",
    "title": "Mood (weekly mean)",
    "datasource": {
@@ -168,7 +168,7 @@
    }
   },
   {
-   "id": 24,
+   "id": 26,
    "type": "timeseries",
    "title": "Their reply time to you",
    "datasource": {
@@ -218,7 +218,7 @@
    }
   },
   {
-   "id": 25,
+   "id": 27,
    "type": "timeseries",
    "title": "Share of conversations you start",
    "datasource": {
@@ -270,7 +270,7 @@
    }
   },
   {
-   "id": 26,
+   "id": 28,
    "type": "timeseries",
    "title": "Style matching",
    "datasource": {
@@ -321,7 +321,7 @@
    }
   },
   {
-   "id": 27,
+   "id": 29,
    "type": "volkovlabs-echarts-panel",
    "title": "Big Five style ratings side by side",
    "datasource": {
@@ -338,7 +338,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT p.display_name AS who, t.key AS trait, (t.value->>'score')::float AS score\nFROM findings f JOIN persons p ON p.id = f.person_id, jsonb_each(f.payload->'big_five') t\nWHERE f.kind = 'label' AND f.superseded_by IS NULL AND jsonb_typeof(t.value) = 'object'\n  AND 'p' || lpad(p.id::text, 3, '0') IN ($people)"
+     "rawSql": "SELECT p.display_name AS who, t.trait, t.score\nFROM grafana.traits t JOIN grafana.persons p ON p.id = t.person_id\nWHERE t.kind = 'label' AND t.family = 'big_five' AND 'p' || lpad(p.id::text, 3, '0') IN ($people)"
     }
    ],
    "gridPos": {

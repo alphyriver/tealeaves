@@ -22,7 +22,7 @@
      "type": "grafana-postgresql-datasource",
      "uid": "tealeaves-pg"
     },
-    "query": "SELECT display_name AS __text, 'p' || lpad(id::text, 3, '0') AS __value FROM persons WHERE tracked AND NOT excluded ORDER BY display_name",
+    "query": "SELECT display_name AS __text, 'p' || lpad(id::text, 3, '0') AS __value FROM grafana.persons WHERE tracked ORDER BY display_name",
     "definition": "tracked people",
     "refresh": 1,
     "includeAll": false,
@@ -45,7 +45,7 @@
      "format": "table",
      "refId": "Anno",
      "editorMode": "code",
-     "rawSql": "SELECT at AS time, text, kind AS tags FROM annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
+     "rawSql": "SELECT at AS time, text, kind AS tags FROM grafana.annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
     }
    },
    {
@@ -61,14 +61,14 @@
      "format": "table",
      "refId": "Imp",
      "editorMode": "code",
-     "rawSql": "SELECT at AS time, text FROM annotations WHERE kind = 'import' AND $__timeFilter(at)"
+     "rawSql": "SELECT at AS time, text FROM grafana.annotations WHERE kind = 'import' AND $__timeFilter(at)"
     }
    }
   ]
  },
  "panels": [
   {
-   "id": 11,
+   "id": 12,
    "type": "timeseries",
    "title": "Messages per day",
    "datasource": {
@@ -117,7 +117,7 @@
    }
   },
   {
-   "id": 12,
+   "id": 13,
    "type": "timeseries",
    "title": "Who starts conversations (share started by you)",
    "datasource": {
@@ -169,7 +169,7 @@
    }
   },
   {
-   "id": 13,
+   "id": 14,
    "type": "timeseries",
    "title": "Share of words written by you",
    "datasource": {
@@ -221,7 +221,7 @@
    }
   },
   {
-   "id": 14,
+   "id": 15,
    "type": "timeseries",
    "title": "Reply time (weekly median)",
    "datasource": {
@@ -272,7 +272,7 @@
    "description": "sent = how fast you reply to them; received = how fast they reply to you"
   },
   {
-   "id": 15,
+   "id": 16,
    "type": "timeseries",
    "title": "Mood (weekly mean, -1 to 1)",
    "datasource": {
@@ -323,7 +323,7 @@
    }
   },
   {
-   "id": 16,
+   "id": 17,
    "type": "timeseries",
    "title": "Style matching, 0 to 1: per conversation, and turn by turn each way",
    "datasource": {
@@ -394,7 +394,7 @@
    }
   },
   {
-   "id": 17,
+   "id": 18,
    "type": "volkovlabs-echarts-panel",
    "title": "Calendar of messages",
    "datasource": {
@@ -411,7 +411,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT m.sent_at::date AS day, count(*) AS messages FROM messages m JOIN chats ch ON ch.id = m.chat_id\nWHERE ch.counterpart_person_id = substring('$person' from 2)::bigint GROUP BY 1 ORDER BY 1"
+     "rawSql": "SELECT m.sent_at::date AS day, count(*) AS messages FROM grafana.messages m JOIN grafana.chats ch ON ch.id = m.chat_id\nWHERE ch.counterpart_person_id = substring('$person' from 2)::bigint GROUP BY 1 ORDER BY 1"
     }
    ],
    "gridPos": {
@@ -434,7 +434,7 @@
    }
   },
   {
-   "id": 18,
+   "id": 19,
    "type": "volkovlabs-echarts-panel",
    "title": "How they write (Big Five style ratings, 1 to 5)",
    "datasource": {
@@ -451,7 +451,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT '$person' AS who, t.key AS trait, (t.value->>'score')::float AS score\nFROM findings f, jsonb_each(f.payload->'big_five') t\nWHERE f.kind = 'label' AND f.superseded_by IS NULL AND f.person_id = substring('$person' from 2)::bigint AND jsonb_typeof(t.value) = 'object'\nORDER BY f.created_at DESC"
+     "rawSql": "SELECT '$person' AS who, trait, score FROM grafana.traits\nWHERE kind = 'label' AND family = 'big_five' AND person_id = substring('$person' from 2)::bigint\nORDER BY created_at DESC"
     }
    ],
    "gridPos": {
@@ -472,12 +472,12 @@
      "format": "auto"
     }
    },
-   "description": "Ratings of how this person writes to you, each with evidence. Not a personality test."
+   "description": "Ratings of how this person writes to you. Not a personality test."
   },
   {
-   "id": 19,
+   "id": 20,
    "type": "table",
-   "title": "Ratings with evidence",
+   "title": "Ratings",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "tealeaves-pg"
@@ -492,7 +492,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT t.key AS rating, round((t.value->>'score')::numeric, 1) AS score,\n       round((t.value->>'confidence')::numeric, 2) AS confidence, t.value->>'quote' AS example\nFROM findings f, LATERAL (\n  SELECT key, value FROM jsonb_each(f.payload->'big_five')\n  UNION ALL SELECT key, value FROM jsonb_each(coalesce(f.payload->'communication_style', '{}'::jsonb))\n  UNION ALL SELECT k, f.payload->k FROM unnest(ARRAY['responsiveness','politeness','self_disclosure']) k\n) t\nWHERE f.kind = 'label' AND f.superseded_by IS NULL AND f.person_id = substring('$person' from 2)::bigint AND jsonb_typeof(t.value) = 'object'\nORDER BY 1"
+     "rawSql": "SELECT trait AS rating, round(score::numeric, 1) AS score, round(confidence::numeric, 2) AS confidence\nFROM grafana.traits WHERE kind = 'label' AND person_id = substring('$person' from 2)::bigint\nORDER BY 1"
     }
    ],
    "gridPos": {
@@ -508,10 +508,11 @@
    "options": {
     "showHeader": true,
     "cellHeight": "sm"
-   }
+   },
+   "description": "Scores and how sure the model was. The quotes it gave as evidence stay in tealeaves."
   },
   {
-   "id": 20,
+   "id": 21,
    "type": "table",
    "title": "Open loops",
    "datasource": {
@@ -528,7 +529,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT f.payload->>'text' AS item, f.payload->>'owner' AS owed_by, f.payload->>'status' AS status,\n       f.window_end::date AS from_chat_on\nFROM findings f WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.person_id = substring('$person' from 2)::bigint\nORDER BY f.window_end DESC NULLS LAST"
+     "rawSql": "SELECT owed_by, status, count(*) AS loops, max(window_end)::date AS latest\nFROM grafana.open_loops WHERE person_id = substring('$person' from 2)::bigint\nGROUP BY 1, 2 ORDER BY 1, 2"
     }
    ],
    "gridPos": {
@@ -544,10 +545,11 @@
    "options": {
     "showHeader": true,
     "cellHeight": "sm"
-   }
+   },
+   "description": "How many promises, questions and plans are open or closed, and who owes them. What each one says stays in tealeaves."
   },
   {
-   "id": 21,
+   "id": 22,
    "type": "table",
    "title": "Topics",
    "datasource": {
@@ -564,7 +566,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT f.payload->>'name' AS topic, (f.payload->>'count')::int AS sessions, f.payload->>'last_seen' AS last_seen\nFROM findings f WHERE f.kind = 'topic' AND f.superseded_by IS NULL AND f.person_id = substring('$person' from 2)::bigint\nORDER BY 2 DESC"
+     "rawSql": "SELECT count(*) AS topics, sum(sessions) AS sessions, max(window_end)::date AS latest\nFROM grafana.topics WHERE person_id = substring('$person' from 2)::bigint"
     }
    ],
    "gridPos": {
@@ -580,12 +582,13 @@
    "options": {
     "showHeader": true,
     "cellHeight": "sm"
-   }
+   },
+   "description": "How many topics came up, and in how many sessions. Their names stay in tealeaves."
   },
   {
+   "id": 23,
    "type": "timeseries",
    "title": "Their share of the words you sent one to one (monthly)",
-   "description": "Of all the words you sent in direct chats that month, the share that went to this person. Descriptive until checked against your closeness ratings.",
    "datasource": {
     "type": "prometheus",
     "uid": "tealeaves-vm"
@@ -598,7 +601,8 @@
      },
      "expr": "tealeaves_share_of_my_words{person=\"$person\",period=\"month\"}",
      "refId": "A",
-     "legendFormat": "Share of your words"
+     "legendFormat": "Share of your words",
+     "interval": "1d"
     }
    ],
    "gridPos": {
@@ -610,15 +614,15 @@
    "interval": "1d",
    "fieldConfig": {
     "defaults": {
-     "unit": "percentunit",
-     "min": 0,
      "custom": {
       "drawStyle": "line",
       "lineWidth": 2,
       "fillOpacity": 8,
       "spanNulls": true,
       "showPoints": "auto"
-     }
+     },
+     "unit": "percentunit",
+     "min": 0
     },
     "overrides": []
    },
@@ -631,7 +635,7 @@
      "mode": "multi"
     }
    },
-   "id": 22
+   "description": "Of all the words you sent in direct chats that month, the share that went to this person. Descriptive until checked against your closeness ratings."
   }
  ],
  "links": [
