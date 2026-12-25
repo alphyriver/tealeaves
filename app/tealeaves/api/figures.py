@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
+from .. import eligible
 from ..analysis import tiny
 from ..analysis.stats import month_start, week_start
 
@@ -333,8 +334,9 @@ def everyone_quieter(conn, today: date, tz: str, weeks: int = 52) -> str | None:
     starts = [week_start(today) - timedelta(days=7 * i) for i in range(weeks - 1, -1, -1)]
     per = defaultdict(float)
     for day, n in conn.execute(
-            """SELECT (m.sent_at AT TIME ZONE %s)::date, count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-               WHERE m.sent_at >= %s AND NOT ch.excluded AND ch.deleted_at IS NULL GROUP BY 1""",
+            f"""SELECT (m.sent_at AT TIME ZONE %s)::date, count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+               LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+               WHERE m.sent_at >= %s AND {eligible.CONVERSATION} GROUP BY 1""",
             (tz, starts[0])).fetchall():
         per[week_start(day)] += n
     q = _quiet([per.get(s, 0) for s in starts])
@@ -767,10 +769,10 @@ def self_summary(conn, me: int, today: date) -> dict:
     """The You page's opening line: what you sent one to one and in groups, to how many people, since when,
     and a sparkline of the words you sent per month over the last 12 months."""
     sent, people, first = conn.execute(
-        """SELECT count(*), count(DISTINCT ch.counterpart_person_id) FILTER (WHERE ch.kind = 'direct'), min(m.sent_at)
+        f"""SELECT count(*), count(DISTINCT ch.counterpart_person_id) FILTER (WHERE ch.kind = 'direct'), min(m.sent_at)
            FROM messages m JOIN chats ch ON ch.id = m.chat_id
            LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-           WHERE m.is_me AND NOT ch.excluded AND ch.deleted_at IS NULL AND coalesce(p.excluded, false) = false
+           WHERE m.is_me AND {eligible.CONVERSATION}
              AND coalesce(m.media_type, '') <> 'service'""").fetchone()
     months = months_back(today)
     monthly = dict(conn.execute(
