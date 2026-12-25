@@ -368,3 +368,39 @@ def test_pin_command(seeded, capsys):
     assert rows == {base: (False, None), 3: (True, "new")}
     with pytest.raises(SystemExit, match="no run 999999"):
         main(["pin", "999999"])
+
+
+@needs_db
+def test_an_empty_rerun_retires_the_older_rows_instead_of_leaving_them_current(conn):
+    """#238: a rerun that finds nothing leaves no older row showing. A newer prompt's empty run retires the older
+    prompt's rows (superseded_by is their own id); the same job's empty rerun deletes its own rows, and rows they
+    had superseded retire themselves rather than become current again through ON DELETE SET NULL."""
+    v0, v1, v2 = (f"topics|person:3|all|local-reader|topics.v{n}" for n in range(3))
+    pointers = lambda key: [(r[0], r[2]) for r in _current(conn, key)]  # noqa: E731
+    old = _store(conn, _run(conn), v0, 2)
+    assert _store(conn, _run(conn), v1, 0) == []
+    assert pointers(v0) == [(i, i) for i in old]
+    # a later prompt finds topics: it supersedes v1's rows; the same job rerun empty deletes its own rows
+    older = _store(conn, _run(conn), v1, 1)
+    newer = _store(conn, _run(conn), v2, 2)
+    assert pointers(v1) == [(older[0], newer[0])]
+    assert _store(conn, _run(conn), v2, 0) == []
+    assert pointers(v2) == []
+    assert pointers(v1) == [(older[0], older[0])]  # retired, not current again
+    assert pointers(v0) == [(i, i) for i in old]
+    assert conn.execute("SELECT count(*) FROM findings WHERE job_key LIKE 'topics|person:3|%%' "
+                        "AND superseded_by IS NULL").fetchone()[0] == 0
+
+
+@needs_db
+def test_unpinning_drops_a_baseline_an_empty_rerun_retired(conn):
+    from tealeaves import runs
+    key = "topics|person:4|all|local-reader|topics.v1"
+    base = _run(conn)
+    base_ids = _store(conn, base, key, 2, "baseline")
+    runs.set_pin(conn, base, True, "baseline")
+    assert _store(conn, _run(conn), key, 0) == []
+    assert _current(conn, key) == [(i, base, i) for i in base_ids]  # kept as a baseline, but not current
+    assert runs.get_run(conn, base, TZ)["made"]["findings_current"] == 0
+    assert runs.drop_kept(conn, base, "topics") == {"findings": 2, "history_rows": 0}
+    assert _current(conn, key) == []

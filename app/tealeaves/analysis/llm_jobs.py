@@ -210,11 +210,16 @@ def _job_key(job_type: str, scope: str, window: str, model: str, version: str) -
 
 def _store(ctx: Ctx, *, kind: str, job_key: str, supersede_prefix: str, rows: list[dict]) -> list[int]:
     """Replace this job's own rows; mark older versions' rows (same type and scope) superseded.
-    Rows written by a pinned run are kept as a baseline (#55): marked superseded, not deleted."""
+    Rows written by a pinned run are kept as a baseline (#55): marked superseded, not deleted.
+
+    With no rows (a rerun that found no open loops, say), the older rows are retired all the same: superseded_by
+    points at the row itself, meaning nothing newer replaced it (#238), so every "superseded_by IS NULL" reader
+    stops showing it. Rows that pointed at this job's old rows are pointed on before those are deleted, since the
+    column's ON DELETE SET NULL would otherwise make them current again."""
     conn = ctx.conn
-    conn.execute(
-        """DELETE FROM findings WHERE job_key = %s
-             AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM analysis_runs WHERE pinned))""", (job_key,))
+    old = [r[0] for r in conn.execute(
+        """SELECT id FROM findings WHERE job_key = %s
+             AND (run_id IS NULL OR run_id NOT IN (SELECT id FROM analysis_runs WHERE pinned))""", (job_key,))]
     ids = []
     for r in rows:
         ids.append(conn.execute(
@@ -225,16 +230,21 @@ def _store(ctx: Ctx, *, kind: str, job_key: str, supersede_prefix: str, rows: li
              r.get("window_end"), r["route"], r["model"], r["prompt_version"], Jsonb(r.get("input_ref")),
              Jsonb(r["payload"]), r.get("confidence"), ctx.run_id),
         ).fetchone()[0])
-    if ids:
-        conn.execute(
-            """UPDATE findings SET superseded_by = %s
-               WHERE job_key LIKE %s AND job_key <> %s AND superseded_by IS NULL AND kind = %s""",
-            (ids[0], supersede_prefix + "%", job_key, kind),
-        )
-        conn.execute(  # a pinned run's rows for this very job
-            "UPDATE findings SET superseded_by = %s WHERE job_key = %s AND superseded_by IS NULL AND NOT id = ANY(%s)",
-            (ids[0], job_key, ids),
-        )
+    by = ids[0] if ids else None  # None: each row retires itself
+    if old:
+        conn.execute("UPDATE findings SET superseded_by = coalesce(%s::bigint, id) "
+                     "WHERE superseded_by = ANY(%s) AND NOT id = ANY(%s)", (by, old, old))
+        conn.execute("DELETE FROM findings WHERE id = ANY(%s)", (old,))
+    conn.execute(
+        """UPDATE findings SET superseded_by = coalesce(%s::bigint, id)
+           WHERE job_key LIKE %s AND job_key <> %s AND superseded_by IS NULL AND kind = %s""",
+        (by, supersede_prefix + "%", job_key, kind),
+    )
+    conn.execute(  # a pinned run's rows for this very job
+        """UPDATE findings SET superseded_by = coalesce(%s::bigint, id)
+           WHERE job_key = %s AND superseded_by IS NULL AND NOT id = ANY(%s)""",
+        (by, job_key, ids),
+    )
     return ids
 
 
@@ -357,7 +367,11 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
     version, template = load_prompt("open_loops")
     start, end = _window(ctx, int(ctx.c.get("analysis.open_loops_window_days") or 90))
     sessions = _person_sessions(ctx, pid, start, end)
-    if not sessions:
+    if not sessions:  # none in the window: earlier loops are retired, not left showing (#238)
+        _store(ctx, kind="open_loop",
+               job_key=_job_key("open_loops", f"person:{pid}", "rolling", ctx.model_for(ctx.route("open_loops")),
+                                version),
+               supersede_prefix=f"open_loops|person:{pid}|", rows=[])
         return {"loops": 0}
     sessions, chosen = _pick(ctx, "open_loops", sessions, None)
     ref_map, lines = _refs(sessions)
@@ -452,7 +466,10 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         return {"skipped": "not tracked or excluded"}
     version, template = load_prompt("topics")
     sessions = _person_sessions(ctx, pid, None, None)  # whole history, from summaries only
-    if not sessions:
+    if not sessions:  # nothing left to read (a chat excluded, say): earlier topics are retired (#238)
+        _store(ctx, kind="topic",
+               job_key=_job_key("topics", f"person:{pid}", "all", ctx.model_for(ctx.route("topics")), version),
+               supersede_prefix=f"topics|person:{pid}|", rows=[])
         return {"topics": 0}
     ref_map, lines = _refs(sessions)
     other = _name(ctx, pid)
