@@ -658,3 +658,36 @@ def test_a_run_that_fails_after_writing_the_weights_leaves_none_behind(conn, tmp
     with pytest.raises(RuntimeError):
         names_train.run(conn, c, names_train.Settings(test_share=0.5, device="cpu"), str(out), printer=lambda _m: None)
     assert list(out.parent.iterdir()) == []  # no v1, and no v1.partial
+
+
+def test_person_forms_follow_the_same_rules_as_name_forms():
+    forms = names_train.person_forms("  Ann   Marie Example ", ["Annie", " "], ["@ann_ex"])
+    assert {"ann marie example", "ann marie", "marie example", "annie", "ann_ex"} <= forms
+    assert names_train.person_forms("Unknown 123", [], []) == set()
+    assert all(f == " ".join(f.split()).lower() for f in forms)
+
+
+def test_a_forgotten_persons_mentions_are_left_out_of_the_loss_and_of_the_negatives(conn, tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    people = _two_sides(conn)
+    kept = people[False][0][1]
+    names_train.forget_names(conn, "Zorvath Quillby", [], [])  # a forgotten person: only hashes remain
+    chat = _chat(conn, "a")
+    _messages(conn, chat, [f"see {kept} and zorvath later"] * 2 + ["ask zorvath quillby lah"] * 3
+              + ["no names here"] * 4)
+    conn.commit()
+    forms = names_train.name_forms(conn)
+    assert not any("zorvath" in f for f in forms)  # never a name to learn
+    st = names_train.Settings(test_share=0.0, negatives=1.0)
+    train, test, counts = names_train.collect(conn, forms, st, names_train.Flagger(presidio=False))
+    with_names = [ex for ex in train if ex.spans]
+    assert with_names and all(ex.ignore and ex.text[ex.ignore[0][0]:ex.ignore[0][1]] == "zorvath"
+                              for ex in with_names)
+    assert all("zorvath" not in ex.text for ex in train if not ex.spans)  # never a message with no names
+    assert counts["forgotten_names_ignored"] == len(with_names)
+    assert counts["without_names_set_aside_forgotten"] == 3
+    # with no key, nothing is matched
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path / "none"))
+    assert not names_train.Forgotten.load(conn)

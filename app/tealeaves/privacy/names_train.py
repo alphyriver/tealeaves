@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import hmac
 import json
 import logging
 import math
@@ -92,29 +93,128 @@ def _keep(form: str) -> bool:
     return len(form) >= 3 and any(ch.isalpha() for ch in form) and not all(w in ORDINARY for w in words)
 
 
+def person_forms(display: str | None, nicknames, usernames) -> set[str]:
+    """One person's name forms, lower-cased: the display name, its parts and runs of parts, nicknames and usernames,
+    without ordinary words, very short words or the importer's "Unknown 123" placeholder. name_forms reads every
+    person's with it, and Forget hashes a person's with it before their names go (#255)."""
+    cands: set[str] = set()
+    display = " ".join((display or "").split())
+    if display and not _PLACEHOLDER.fullmatch(display):
+        parts = display.split()
+        cands |= {display, *parts}
+        cands |= {" ".join(parts[i:i + n]) for n in range(2, len(parts)) for i in range(len(parts) - n + 1)}
+    cands |= {" ".join(n.split()) for n in (nicknames or []) if n and n.strip()}
+    cands |= {u.lstrip("@") for u in (usernames or []) if u}
+    return {f.lower() for f in cands if f and _keep(f)}
+
+
 def name_forms(conn) -> dict[str, set[int]]:
-    """Each name the archive knows, lower-cased, with the people it belongs to: display names, their parts and runs
-    of parts, nicknames and usernames. Ordinary words, very short words and the importer's "Unknown 123"
-    placeholder are left out, and so are forgotten people (their names are gone)."""
-    forms: dict[str, set[int]] = defaultdict(set)
-    cands: dict[int, set[str]] = defaultdict(set)
+    """Each name the archive knows, lower-cased, with the people it belongs to (person_forms). Forgotten people are
+    left out: their names are gone."""
+    people: dict[int, list] = {}
     for pid, display, nicks in conn.execute(
             "SELECT id, display_name, nicknames FROM persons WHERE forgotten_at IS NULL"):
-        display = " ".join((display or "").split())
-        if display and not _PLACEHOLDER.fullmatch(display):
-            parts = display.split()
-            cands[pid] |= {display, *parts}
-            cands[pid] |= {" ".join(parts[i:i + n]) for n in range(2, len(parts)) for i in range(len(parts) - n + 1)}
-        cands[pid] |= {" ".join(n.split()) for n in (nicks or []) if n and n.strip()}
+        people[pid] = [display, nicks, []]
     for pid, username in conn.execute(
             """SELECT h.person_id, h.username FROM handles h JOIN persons p ON p.id = h.person_id
                WHERE h.username IS NOT NULL AND p.forgotten_at IS NULL"""):
-        cands[pid].add(username.lstrip("@"))
-    for pid, cs in cands.items():
-        for f in cs:
-            if f and _keep(f):
-                forms[f.lower()].add(pid)
+        people.setdefault(pid, [None, None, []])[2].append(username)
+    forms: dict[str, set[int]] = defaultdict(set)
+    for pid, (display, nicks, usernames) in people.items():
+        for f in person_forms(display, nicks, usernames):
+            forms[f].add(pid)
     return dict(forms)
+
+
+# ---------- forgotten people's names (#255) ----------
+# Forget keeps a keyed hash of each of a forgotten person's name forms, with no link to anyone, so a later training
+# run can leave their surviving mentions in other people's messages out of what it learns, instead of teaching
+# their names as ordinary words. The key is derived from pseudonym.key; without it nothing is kept or matched.
+
+FORGOTTEN_LABEL = b"tealeaves forgotten names\0"
+_WORD_RUN = re.compile(r"\S+")
+_CJK_RUN = re.compile(r"[\u3400-\u9fff]+")
+
+
+def forgotten_key() -> bytes | None:
+    """The key forgotten names are hashed with, or None when pseudonym.key can't be read."""
+    from .. import config as cfg
+    try:
+        secret = cfg.read_secret("pseudonym.key", required=False)
+    except Exception:  # an unreadable secrets folder: nothing is hashed
+        return None
+    return hashlib.sha256(FORGOTTEN_LABEL + secret.encode()).digest() if secret else None
+
+
+def form_hash(key: bytes, form: str) -> bytes:
+    return hmac.new(key, " ".join(form.split()).lower().encode(), hashlib.sha256).digest()
+
+
+def forget_names(conn, display: str | None, nicknames, usernames) -> int:
+    """Keep the hashes of one person's name forms (Forget calls this before it blanks them); how many there were.
+    Without pseudonym.key nothing is kept, and Forget goes on."""
+    key = forgotten_key()
+    forms = person_forms(display, nicknames, usernames)
+    if key is None:
+        if forms:
+            log.warning("pseudonym.key can't be read, so %d name forms of a forgotten person weren't kept for "
+                        "training", len(forms))
+        return 0
+    with conn.cursor() as cur:
+        cur.executemany("INSERT INTO forgotten_name_hashes (hash) VALUES (%s) ON CONFLICT DO NOTHING",
+                        [(form_hash(key, f),) for f in sorted(forms)])
+    return len(forms)
+
+
+def _trim(word: str) -> tuple[int, int]:
+    """Where the word-like part of word starts and ends: punctuation around it and a leading @ don't count."""
+    s, e = 0, len(word)
+    while s < e and not word[s].isalnum():
+        s += 1
+    while e > s and not word[e - 1].isalnum():
+        e -= 1
+    return s, e
+
+
+class Forgotten:
+    """Finds forgotten people's names in a text by their hashes: each run of one to three words, and each run of two
+    to four Chinese characters, that could have been a name form (_keep) is hashed and looked up."""
+
+    def __init__(self, key: bytes | None, hashes: set[bytes]):
+        self.key, self.hashes = key, hashes
+
+    @classmethod
+    def load(cls, conn) -> "Forgotten":
+        hashes = {bytes(r[0]) for r in conn.execute("SELECT hash FROM forgotten_name_hashes")}
+        return cls(forgotten_key() if hashes else None, hashes)
+
+    def __bool__(self) -> bool:
+        return bool(self.key and self.hashes)
+
+    def spans(self, text: str) -> list[tuple[int, int]]:
+        if not self:
+            return []
+        out = []
+        words = []
+        for m in _WORD_RUN.finditer(text):
+            a, b = _trim(m.group(0))
+            if a < b:
+                words.append((m.start() + a, m.start() + b))
+        for i in range(len(words)):
+            for n in (1, 2, 3):
+                if i + n > len(words):
+                    break
+                s, e = words[i][0], words[i + n - 1][1]
+                run = " ".join(text[a:b] for a, b in words[i:i + n])
+                if _keep(run) and form_hash(self.key, run) in self.hashes:
+                    out.append((s, e))
+        for m in _CJK_RUN.finditer(text):
+            run = m.group(0)
+            for n in (2, 3, 4):
+                for i in range(len(run) - n + 1):
+                    if form_hash(self.key, run[i:i + n]) in self.hashes:
+                        out.append((m.start() + i, m.start() + i + n))
+        return sorted(set(out))
 
 
 def _pattern(forms) -> re.Pattern:
@@ -176,15 +276,17 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
     the test side count the ordinary words it would replace. On the training side, one in which flagger finds a
     name is set aside; the test side keeps them, as they hold the hard cases for that count. In a message with a
     contact's name, flagger's other finds are kept as spans to leave out of the loss. The flagger is asked about
-    FLAG_BATCH messages at a time."""
+    FLAG_BATCH messages at a time. A forgotten person's name (Forgotten, #255) is left out of the loss too, and a
+    message that holds one is never used as one with no names."""
     flagger = flagger or Flagger()
+    forgotten = Forgotten.load(conn)
     test_forms = {f for f, owners in forms.items() if any(held_out(p, st.seed, st.test_share) for p in owners)}
     pat = _pattern(forms)
     per: Counter = Counter()
     pos = {False: [], True: []}
     neg = {False: [], True: []}
     neg_cap = int(st.negatives * st.max_messages)
-    set_aside = ignored = 0
+    set_aside = ignored = forgotten_ignored = forgotten_set_aside = 0
     to_flag: list[Example] = []  # training messages without names, kept if the flagger finds nothing in them
     named: list[Example] = []  # messages with names, whose other finds the flagger fills in
 
@@ -196,8 +298,9 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
             else:
                 neg[False].append(ex)
         for ex, found in zip(named, flagger.spans_many([ex.text for ex in named])):
-            ex.ignore = sorted({(s, e) for s, e in found if not _overlaps(s, e, ex.spans)})
-            ignored += len(ex.ignore)
+            other = {(s, e) for s, e in found if not _overlaps(s, e, ex.spans)} - set(ex.ignore)
+            ignored += len(other)
+            ex.ignore = sorted(set(ex.ignore) | other)
         to_flag.clear()
         named.clear()
 
@@ -211,6 +314,10 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
         for mid, body in cur:
             text = body[:st.max_chars]
             hits = [(m.start(), m.end(), _form(m.group(0))) for m in pat.finditer(text)]
+            gone = forgotten.spans(text)
+            if not hits and gone:  # a forgotten person's name: not an example of a message with no names
+                forgotten_set_aside += 1
+                continue
             if not hits:
                 side = held_out(mid, st.seed, st.test_share)
                 if sum(map(len, neg.values())) + len(to_flag) < neg_cap:
@@ -224,6 +331,8 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
             side = bool(names_here & test_forms)
             per.update(names_here)
             ex = Example(text, [(s, e, f in test_forms) for s, e, f in hits])
+            ex.ignore = [(s, e) for s, e in gone if not _overlaps(s, e, ex.spans)]
+            forgotten_ignored += len(ex.ignore)
             pos[side].append(ex)
             named.append(ex)
             if len(named) >= FLAG_BATCH:
@@ -240,7 +349,8 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
               "names": len(forms), "names_held_out": len(test_forms),
               "train_messages": len(pos[False]), "train_without_names": len(neg[False]),
               "test_messages": len(pos[True]), "test_without_names": len(neg[True]),
-              "other_names_ignored": ignored, "train_without_names_set_aside": set_aside}
+              "other_names_ignored": ignored, "train_without_names_set_aside": set_aside,
+              "forgotten_names_ignored": forgotten_ignored, "without_names_set_aside_forgotten": forgotten_set_aside}
     return pos[False] + neg[False], pos[True] + neg[True], counts
 
 
@@ -468,6 +578,9 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
         printer(f"{counts['other_names_ignored']:,} names the other detectors found left out of the loss; "
                 f"{counts['train_without_names_set_aside']:,} training messages without contacts' names set aside, "
                 f"as they found one")
+        if counts["forgotten_names_ignored"] or counts["without_names_set_aside_forgotten"]:
+            printer(f"{counts['forgotten_names_ignored']:,} names of forgotten people left out of the loss; "
+                    f"{counts['without_names_set_aside_forgotten']:,} messages naming only them set aside")
         if gpu is not None and keep is None:
             keep = held.enter_context(gpu)
         partial = target.with_name(target.name + ".partial")  # beside it, so the move at the end is a rename
