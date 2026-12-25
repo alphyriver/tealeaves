@@ -1,0 +1,418 @@
+{
+ "list_people": {
+  "people": [
+   {
+    "person": "text",
+    "platforms": [
+     "text"
+    ],
+    "messages": "number",
+    "group_messages_sent": "number",
+    "has_direct_chat": "yes or no",
+    "last_contact_days_ago": "number | null",
+    "tracked": "yes or no"
+   }
+  ],
+  "total": "number",
+  "self": "text",
+  "next_cursor": "text | null"
+ },
+ "person_profile": {
+  "person": "text",
+  "window_days": "number",
+  "last_contact_days_ago": "number | null",
+  "metrics": {
+   "messages.sent": "number",
+   "messages.received": "number",
+   "words.sent": "number",
+   "words.received": "number",
+   "sessions": "number",
+   "initiation_ratio": "number",
+   "word_share": "number",
+   "question_ratio.sent": "number",
+   "emoji_rate.sent": "number",
+   "reply_latency_median.received": "number",
+   "sentiment_mean.sent": "number",
+   "style_matching": "number"
+  },
+  "metric_notes": "text",
+  "labels": {
+   "ratings": "map",
+   "overall_confidence": "number | null",
+   "made_by": "text",
+   "prompt_version": "text",
+   "days_since_made": "number",
+   "evidence_sessions": {
+    "*": {
+     "days_ago": "number",
+     "summary": "text"
+    }
+   },
+   "note": "text"
+  },
+  "topics": [
+   {
+    "topic": "text",
+    "sessions": "number",
+    "last_seen_days_ago": "number"
+   }
+  ],
+  "open_loops": [
+   {
+    "text": "text",
+    "owed_by": "text",
+    "kind": "text | null",
+    "status": "text",
+    "age_days": "number | null",
+    "person": "text"
+   }
+  ]
+ },
+ "self_profile": {
+  "person": "text",
+  "window_days": "number",
+  "metrics_all_chats_sent_side": {
+   "messages.sent": "number",
+   "sessions": "number"
+  },
+  "labels": {
+   "ratings": "map",
+   "overall_confidence": "number | null",
+   "made_by": "text",
+   "prompt_version": "text",
+   "days_since_made": "number",
+   "evidence_sessions": {
+    "*": {
+     "days_ago": "number",
+     "summary": "text"
+    }
+   },
+   "note": "text"
+  },
+  "style_shift_by_contact": {
+   "*": {
+    "messages_sent": "number",
+    "msg_length": "number",
+    "msg_length_diff": "number",
+    "emoji_rate": "number",
+    "emoji_rate_diff": "number",
+    "formality": "number",
+    "formality_diff": "number",
+    "style_matching": "number",
+    "style_matching_diff": "number"
+   }
+  },
+  "style_notes": "text",
+  "owes": [
+   {
+    "text": "text",
+    "owed_by": "text",
+    "kind": "text | null",
+    "status": "text",
+    "age_days": "number | null",
+    "person": "text"
+   }
+  ]
+ },
+ "get_metrics": {
+  "person": "text",
+  "period": "text",
+  "series": {
+   "*": [
+    {
+     "days_ago": "number",
+     "value": "number"
+    }
+   ]
+  }
+ },
+ "open_loops": {
+  "loops": [
+   {
+    "text": "text",
+    "owed_by": "text",
+    "kind": "text | null",
+    "status": "text",
+    "age_days": "number | null",
+    "person": "text"
+   }
+  ],
+  "total": "number",
+  "next_cursor": "text | null"
+ },
+ "import_status": {
+  "importing_now": {
+   "platform": "text",
+   "how": "text",
+   "status": "text",
+   "hours_ago": "number | null",
+   "messages_new": "number",
+   "messages_updated": "number",
+   "chats_skipped": "number"
+  },
+  "last_import": {
+   "platform": "text",
+   "how": "text",
+   "status": "text",
+   "hours_ago": "number | null",
+   "messages_new": "number",
+   "messages_updated": "number",
+   "chats_skipped": "number"
+  },
+  "last_telegram_pull": {
+   "platform": "text",
+   "how": "text",
+   "status": "text",
+   "hours_ago": "number | null",
+   "messages_new": "number",
+   "messages_updated": "number",
+   "chats_skipped": "number"
+  },
+  "telegram": {
+   "logged_in": "yes or no",
+   "signed_out_by_telegram": "yes or no",
+   "nightly_pull": "yes or no"
+  },
+  "jobs": {
+   "running": {
+    "*": "number"
+   },
+   "waiting": {
+    "*": "number"
+   },
+   "waiting_for_approval": {
+    "*": "number"
+   },
+   "waiting_for_budget": {
+    "*": "number"
+   },
+   "failed_last_day": {
+    "*": "number"
+   }
+  },
+  "notes": "text"
+ },
+ "summaries": {
+  "summaries": [
+   {
+    "session": "number",
+    "days_ago": "number",
+    "messages": "number",
+    "person": "text",
+    "summary": "text"
+   }
+  ],
+  "total": "number",
+  "next_cursor": "text | null",
+  "window_days": "number"
+ },
+ "topics": {
+  "topics": [
+   {
+    "person": "text",
+    "topic": "text",
+    "conversations": "number",
+    "last_days_ago": "number"
+   }
+  ],
+  "total": "number",
+  "next_cursor": "text | null"
+ },
+ "life_events": {
+  "events": [
+   {
+    "days_ago": "number",
+    "event": "text",
+    "person": "text | null"
+   }
+  ],
+  "total": "number",
+  "next_cursor": "text | null"
+ },
+ "search": {
+  "query": "text",
+  "matches": [
+   {
+    "session": "number",
+    "days_ago": "number",
+    "messages": "number",
+    "person": "text",
+    "summary": "text",
+    "closeness": "number"
+   }
+  ],
+  "total": "number",
+  "next_cursor": "text | null",
+  "notes": "text"
+ },
+ "person_profile (unknown person)": {
+  "error": "text"
+ },
+ "person_profile (privacy checks not passing)": {
+  "person": "text",
+  "window_days": "number",
+  "last_contact_days_ago": "number | null",
+  "metrics": {
+   "messages.sent": "number",
+   "messages.received": "number",
+   "words.sent": "number",
+   "words.received": "number",
+   "sessions": "number",
+   "initiation_ratio": "number",
+   "word_share": "number",
+   "question_ratio.sent": "number",
+   "emoji_rate.sent": "number",
+   "reply_latency_median.received": "number",
+   "sentiment_mean.sent": "number",
+   "style_matching": "number"
+  },
+  "metric_notes": "text",
+  "labels": {
+   "ratings": "map",
+   "overall_confidence": "number | null",
+   "made_by": "text",
+   "prompt_version": "text",
+   "days_since_made": "number",
+   "evidence_sessions": {
+    "*": {
+     "days_ago": "number"
+    }
+   },
+   "note": "text"
+  },
+  "topics": [
+   {
+    "sessions": "number",
+    "last_seen_days_ago": "number"
+   }
+  ],
+  "open_loops": [
+   {
+    "owed_by": "text",
+    "kind": "text | null",
+    "status": "text",
+    "age_days": "number | null",
+    "person": "text"
+   }
+  ],
+  "withheld": "text"
+ },
+ "self_profile (privacy checks not passing)": {
+  "person": "text",
+  "window_days": "number",
+  "metrics_all_chats_sent_side": {
+   "messages.sent": "number",
+   "sessions": "number"
+  },
+  "labels": {
+   "ratings": "map",
+   "overall_confidence": "number | null",
+   "made_by": "text",
+   "prompt_version": "text",
+   "days_since_made": "number",
+   "evidence_sessions": {
+    "*": {
+     "days_ago": "number"
+    }
+   },
+   "note": "text"
+  },
+  "style_shift_by_contact": {
+   "*": {
+    "messages_sent": "number",
+    "msg_length": "number",
+    "msg_length_diff": "number",
+    "emoji_rate": "number",
+    "emoji_rate_diff": "number",
+    "formality": "number",
+    "formality_diff": "number",
+    "style_matching": "number",
+    "style_matching_diff": "number"
+   }
+  },
+  "style_notes": "text",
+  "owes": [
+   {
+    "owed_by": "text",
+    "kind": "text | null",
+    "status": "text",
+    "age_days": "number | null",
+    "person": "text"
+   }
+  ],
+  "withheld": "text"
+ },
+ "open_loops (privacy checks not passing)": {
+  "loops": [
+   {
+    "owed_by": "text",
+    "kind": "text | null",
+    "status": "text",
+    "age_days": "number | null",
+    "person": "text"
+   }
+  ],
+  "total": "number",
+  "next_cursor": "text | null",
+  "withheld": "text"
+ },
+ "check_list": {
+  "batches": [
+   {
+    "batch": "number",
+    "kind": "text",
+    "title": "text",
+    "labelled": "number",
+    "to_label": "number"
+   }
+  ]
+ },
+ "check_next (conversation labels)": {
+  "tasks": [
+   {
+    "task": "text",
+    "kind": "text",
+    "instructions": "text",
+    "answer_schema": "map",
+    "conversation": "text"
+   }
+  ],
+  "notes": "list"
+ },
+ "check_next (short conversation)": {
+  "tasks": [
+   {
+    "task": "text",
+    "kind": "text",
+    "instructions": "text",
+    "answer_schema": "map",
+    "conversation": "text"
+   }
+  ],
+  "notes": "list"
+ },
+ "check_next (summary pair)": {
+  "tasks": [
+   {
+    "task": "text",
+    "kind": "text",
+    "instructions": "text",
+    "answer_schema": "map",
+    "conversation": "text",
+    "summary_1": "text",
+    "summary_2": "text"
+   }
+  ],
+  "notes": "list"
+ },
+ "check_next (nothing waiting)": {
+  "tasks": "list",
+  "notes": [
+   "text"
+  ]
+ },
+ "check_submit": {
+  "saved": "text",
+  "left": "number"
+ }
+}
