@@ -96,6 +96,14 @@
 | settings-server | `/settings/server` | phone | settings-server-phone.png |  |
 | settings-server-outside | `/settings/server` | desktop | settings-server-outside-desktop.png |  |
 | settings-server-outside | `/settings/server` | phone | settings-server-outside-phone.png |  |
+| settings-analysis-env | `/settings/analysis` | desktop | settings-analysis-env-desktop.png |  |
+| settings-analysis-env | `/settings/analysis` | phone | settings-analysis-env-phone.png |  |
+| settings-importing-env | `/settings/importing` | desktop | settings-importing-env-desktop.png |  |
+| settings-importing-env | `/settings/importing` | phone | settings-importing-env-phone.png |  |
+| settings-server-env | `/settings/server` | desktop | settings-server-env-desktop.png |  |
+| settings-server-env | `/settings/server` | phone | settings-server-env-phone.png |  |
+| status-env-wrong | `/status` | desktop | status-env-wrong-desktop.png |  |
+| status-env-wrong | `/status` | phone | status-env-wrong-phone.png | yes |
 | integrations | `/apps` | desktop | integrations-desktop.png |  |
 | integrations | `/apps` | phone | integrations-phone.png |  |
 | integrations-not-answering | `/apps` | desktop | integrations-not-answering-desktop.png |  |

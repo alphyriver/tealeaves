@@ -12,7 +12,7 @@
 | desktop | with two, Merge can be pressed | yes |
 | desktop | the list and the bar never move | yes |
 | desktop | the buttons are tall enough to press | yes |
-| desktop | Clear empties the selection and keeps the focus at the bar | **no**: `<form class="pickbar" id="pickbar" method="post" action="/people/act" data-once="" tabinde` |
+| desktop | Clear empties the selection and keeps the focus at the bar | yes |
 | desktop | the bar stays in view while the list scrolls | yes |
 | desktop | moving back up by keyboard never ends under the bar | yes |
 | desktop | on a very low screen the bar scrolls away with the page | yes |
@@ -45,9 +45,9 @@
 | phone | Merge waits for a second person | yes |
 | phone | Enter on a checkbox sends nothing | yes |
 | phone | with two, Merge can be pressed | yes |
-| phone | the list and the bar never move | yes |
+| phone | the list and the bar never move | **no**: `([2206.0625, 67.59375], [2227.671875, 89.203125])` |
 | phone | the buttons are tall enough to press | yes |
-| phone | Clear empties the selection and keeps the focus at the bar | **no**: `<form class="pickbar" id="pickbar" method="post" action="/people/act" data-once="" tabinde` |
+| phone | Clear empties the selection and keeps the focus at the bar | yes |
 | phone | the bar stays in view while the list scrolls | yes |
 | phone | moving back up by keyboard never ends under the bar | yes |
 | phone | on a very low screen the bar scrolls away with the page | yes |
