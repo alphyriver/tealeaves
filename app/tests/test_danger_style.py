@@ -94,7 +94,7 @@ def test_on_a_phone_the_metric_table_stacks_with_the_status_beside_the_name():
 
 def _palettes() -> dict[str, dict[str, str]]:
     light, dark = [dict(re.findall(r"--([\w-]+): (#[0-9a-f]{6})", block))
-                   for block in re.findall(r":root \{(.*?)\}", CSS, re.S)]
+                   for block in re.findall(r":root \{(.*?)\}", CSS, re.S)[:2]]
     return {"light": light, "dark": {**light, **dark}}
 
 

@@ -15,11 +15,21 @@ from pathlib import Path
 
 from e2e.screenshots import WIDTHS, start
 
-# Every animation and transition that starts, and whether this page came in through a view transition.
+# Every animation and transition that starts, and whether this page came in through a view transition. Chromium keeps
+# the events of ::details-content to itself, so what a fold holds is followed frame by frame instead: folds has each
+# opacity below 1 that an open one was drawn at.
 RECORD = """
 window.moved = [];
 for (const kind of ['animationstart', 'transitionrun']) document.addEventListener(kind, (e) => window.moved.push(
   {what: e.animationName || e.propertyName, on: e.target.className || e.target.tagName, part: e.pseudoElement}), true);
+window.folds = [];
+(function follow() {
+  for (const el of document.querySelectorAll('details[open]')) {
+    const {opacity, transform} = getComputedStyle(el, '::details-content');
+    if (Number(opacity) < 1 || transform !== 'none') window.folds.push([Number(opacity), performance.now(), transform]);
+  }
+  requestAnimationFrame(follow);
+})();
 window.addEventListener('pagereveal', (e) => {
   window.faded = !!e.viewTransition;
   if (e.viewTransition) e.viewTransition.ready.then(() => { window.fades = document.getAnimations()
@@ -76,40 +86,46 @@ class Checks:
     def go(self, p, path: str) -> None:
         p.goto(f"http://127.0.0.1:{self.port}{path}", wait_until="networkidle")
 
-    def picture(self, p, name: str, ms: int, whole: str | None = None) -> None:
-        p.evaluate(STOP_AT, ms)
-        (p.locator(whole) if whole else p).screenshot(path=str(self.out / f"motion-{name}.png"), animations="allow")
+    def until(self, p, true: str) -> None:
+        """Waits for a page, in steps from here: the pages' own script-src 'self' stops wait_for_function."""
+        for _ in range(250):
+            if p.evaluate(true):
+                return
+            p.wait_for_timeout(100)
+        raise SystemExit(f"never came true: {true}")
+
+    def picture(self, p, name: str, part: str) -> None:
+        p.locator(part).screenshot(path=str(self.out / f"motion-{name}.png"), animations="allow")
 
     # ------------------------------------------------------------ what the reader does
 
     def loading(self, width: str) -> None:
         for path in ("/", "/status", "/people", self.person, "/chats", "/log", "/checks", "/settings/you", "/apps"):
             p = self.page(width, path)
-            moved = p.evaluate("moved")
+            moved = p.evaluate("[...moved, ...folds]")
             self.check(f"nothing moves as {path if path != self.person else 'a person page'} loads", moved == [], moved)
             p.context.close()
 
     def fold(self, width: str, still: bool) -> None:
         p = self.page(width, self.person, reduced_motion="reduce" if still else "no-preference")
         fold, inside = p.locator(FOLD), p.locator(f"{FOLD} form")
-        opened = "() => moved.splice(0).map((m) => m.what + ' ' + m.part).sort()"
+        frames = "() => folds.splice(0)"
         fold.locator("summary").focus()
         p.keyboard.press("Enter")
-        p.wait_for_timeout(50)
+        p.wait_for_timeout(600)
         self.check("Enter opens a fold and keeps the focus on it", inside.is_visible()
                    and p.evaluate(f"document.activeElement === document.querySelector('{FOLD} > summary')"))
-        got = p.evaluate(opened)
-        self.check("what a fold holds " + ("shows at once" if still else "slides down as it opens"),
-                   got == ([] if still else ["opacity ::details-content", "transform ::details-content"]), got)
-        p.wait_for_timeout(400)
+        got = p.evaluate(frames)
+        seen, took = [o for o, _, _ in got], got[-1][1] - got[0][1] if got else 0
+        self.check("what a fold holds " + ("shows at once" if still else "fades in over about 300 ms, sliding down 6 px"),
+                   not got if still else (len(got) > 3 and seen == sorted(seen) and 150 < took < 400
+                                          and got[0][2].startswith("matrix(1, 0, 0, 1, 0, -")), got)
         p.keyboard.press("Enter")
-        p.wait_for_timeout(50)
-        got = p.evaluate(opened)
-        self.check("closing it is instant", not inside.is_visible() and got == [], got)
+        closed = p.evaluate(f"getComputedStyle(document.querySelector('{FOLD}'), '::details-content').opacity")
+        self.check("closing it is instant", not inside.is_visible() and closed == "0", closed)
         fold.locator("summary").dblclick()
         p.wait_for_timeout(400)
         self.check("two presses in a row leave it closed", not inside.is_visible())
-        p.evaluate("moved.splice(0)")
         p.context.close()
 
     def saved(self, width: str, still: bool) -> None:
@@ -168,7 +184,7 @@ class Checks:
                 status.evaluate("moved.splice(0)")
             change()
             for chats, status in views.values():
-                chats.wait_for_function("swaps > 0", timeout=15000)
+                self.until(chats, "swaps > 0")
             for _, status in views.values():
                 status.wait_for_timeout(100)
 
@@ -204,7 +220,8 @@ class Checks:
             self.check("on Chats " + ("nothing moves" if still else "it fades in with a tint"),
                        moved == ([] if still else ["appear", "fresh"]), moved)
             if not still:
-                self.picture(chats, f"new-import-{w}", 90, "#imports")
+                chats.evaluate(STOP_AT, 90)
+                self.picture(chats, f"new-import-{w}", "#imports")
             status.wait_for_selector(f"[data-key='job-{made['job']}']", timeout=15000)
             status.wait_for_timeout(100)
             new = status.evaluate("[...document.querySelectorAll('.attention.arrived')].map((el) => el.dataset.key)")
@@ -231,8 +248,7 @@ class Checks:
             route.continue_()
         chats.route(IMPORTS, slow)
         _sql("UPDATE imports SET status = 'done', finished_at = now() WHERE id = %s", made["import"])
-        chats.wait_for_function(
-            f"document.querySelector('tr[data-import=\"{made['import']}\"]').dataset.status === 'done'", timeout=20000)
+        self.until(chats, f"document.querySelector('tr[data-import=\"{made['import']}\"]').dataset.status === 'done'")
         got = rows(chats)
         self.check("then the import that ended is tinted", [r[0] for r in got if r[1] == "fresh"] == [made["import"]], got)
         for pages in views.values():
@@ -254,8 +270,12 @@ class Checks:
         for name, width, scheme in (("fold-desktop", "desktop", "light"), ("fold-phone", "phone", "light"),
                                     ("fold-dark-desktop", "desktop", "dark"), ("fold-dark-phone", "phone", "dark")):
             p = self.page(width, self.person, color_scheme=scheme)
+            slow = p.context.new_cdp_session(p)  # document.getAnimations() leaves folds out, so slow them down instead
+            slow.send("Animation.enable")
+            slow.send("Animation.setPlaybackRate", {"playbackRate": 0.02})
             p.locator(f"{FOLD} > summary").click()
-            self.picture(p, name, 60, FOLD)
+            p.wait_for_timeout(2500)  # 50 ms in
+            self.picture(p, name, FOLD)
             wide = p.evaluate("document.querySelector('#add-event').scrollWidth > document.querySelector('#add-event').clientWidth + 1")
             self.check(f"an opening fold stays inside the page ({name})", not wide)
             p.context.close()
