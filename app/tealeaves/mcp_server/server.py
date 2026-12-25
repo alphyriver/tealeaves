@@ -34,7 +34,7 @@ from starlette.routing import Mount, Route
 
 from .. import check_jobs, check_status
 from .. import config as cfg
-from .. import db
+from .. import db, eligible
 from ..analysis import llm_jobs
 from ..api import guard
 from ..privacy import outbound
@@ -340,22 +340,34 @@ def _numbers_only(v):
 
 def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
     """The latest labels of a kind for a person. text=False (the privacy gate is shut, #234): no quotes, summaries
-    or other words the model wrote, only scores, confidences, evidence and when."""
+    or other words the model wrote, only scores, confidences, evidence and when. The words stay out too while the
+    reading rests on a conversation in a chat kept out since, and None when nothing else is left of it (#307)."""
     row = conn.execute(
-        """SELECT payload, confidence, route, model, prompt_version, created_at FROM findings
+        """SELECT payload, confidence, route, model, prompt_version, created_at, input_ref FROM findings
            WHERE kind = %s AND person_id = %s AND superseded_by IS NULL ORDER BY id DESC LIMIT 1""",
         (kind, pid)).fetchone()
     if not row:
         return None
-    payload, conf, route, model, version, created = row
+    payload, conf, route, model, version, created, read = row
     ids: set[int] = set()
     _evidence_ids(payload, ids)
+    every = sorted(ids | set((read or {}).get("session_ids") or []))
+    left_out, usable = conn.execute(
+        f"""SELECT {eligible.rests_on_left_out('%(ids)s::bigint[]', '%(pid)s::bigint')},
+                   EXISTS (SELECT 1 FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+                           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+                           WHERE s.id = ANY(%(ids)s) AND {eligible.CONVERSATION})""",
+        {"ids": every, "pid": pid if kind == "label" else None}).fetchone()
+    if left_out and not usable:
+        return None
+    text = text and not left_out
     now = datetime.now(timezone.utc)
     sessions = {}
     for sid, started, summary in conn.execute(
-            """SELECT s.id, s.started_at, f.payload->>'summary' FROM sessions s
+            f"""SELECT s.id, s.started_at, f.payload->>'summary' FROM sessions s
+               JOIN chats ch ON ch.id = s.chat_id LEFT JOIN persons p ON p.id = ch.counterpart_person_id
                LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
-               WHERE s.id = ANY(%s) ORDER BY s.started_at""", (sorted(ids),)).fetchall():
+               WHERE s.id = ANY(%s) AND {eligible.CONVERSATION} ORDER BY s.started_at""", (sorted(ids),)).fetchall():
         sessions[str(sid)] = {"days_ago": (now - started).days}
         if text:
             sessions[str(sid)]["summary"] = (summary or "not summarised yet")[:400]
@@ -369,10 +381,15 @@ def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
                     "found word for word in their messages."}
 
 
+# Topics whose conversations include one in a chat kept out since: left out until the topics job has run again (#307).
+_TOPIC_LEFT_OUT = eligible.rests_on_left_out(eligible.session_ids("f.payload"), "f.person_id")
+
+
 def _topics(conn, pid: int, n: int = 10, text: bool = True) -> list[dict]:
     """A person's busiest topics; text=False leaves the names out (#234)."""
     rows = conn.execute(
-        """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
+        f"""SELECT payload FROM findings f WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
+             AND NOT {_TOPIC_LEFT_OUT}
            ORDER BY (payload->>'count')::int DESC LIMIT %s""", (pid, n)).fetchall()
     today = datetime.now(timezone.utc)
     return [{**({"topic": p["name"]} if text else {}), "sessions": p["count"],
@@ -382,9 +399,10 @@ def _topics(conn, pid: int, n: int = 10, text: bool = True) -> list[dict]:
 def _loops(conn, pid: int | None, owner: str, status: str, me: int, text: bool = True) -> list[dict]:
     """Open loops; text=False leaves each loop's words out (#234)."""
     rows = conn.execute(
-        """SELECT f.person_id, f.payload, s.started_at FROM findings f
+        f"""SELECT f.person_id, f.payload, s.started_at FROM findings f
            LEFT JOIN sessions s ON s.id = f.session_id
            JOIN persons p ON p.id = f.person_id AND NOT p.excluded
+             AND NOT {eligible.rests_on_left_out("ARRAY[f.session_id]", "f.person_id")}
            WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL
              AND (%s::bigint IS NULL OR f.person_id = %s)
              AND (%s = 'any' OR f.payload->>'owner' = %s)
@@ -730,10 +748,10 @@ def topics(person: str = "all", cursor: str = "") -> dict:
             return _respond("topics", error)
         now = datetime.now(timezone.utc)
         rows = conn.execute(
-            """SELECT f.person_id, f.payload->>'name', (f.payload->>'count')::int, f.payload->>'last_seen'
+            f"""SELECT f.person_id, f.payload->>'name', (f.payload->>'count')::int, f.payload->>'last_seen'
                FROM findings f JOIN persons p ON p.id = f.person_id
                WHERE f.kind = 'topic' AND f.superseded_by IS NULL AND NOT p.excluded AND p.forgotten_at IS NULL
-                 AND p.tracked AND (%s::bigint IS NULL OR f.person_id = %s)
+                 AND p.tracked AND (%s::bigint IS NULL OR f.person_id = %s) AND NOT {_TOPIC_LEFT_OUT}
                ORDER BY (f.payload->>'count')::int DESC, f.id LIMIT 2000""", (pid, pid)).fetchall()
         page, more = _page(rows, cursor)
         anon = Anonymiser(conn, c)

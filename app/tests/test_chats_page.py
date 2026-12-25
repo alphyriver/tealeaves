@@ -97,7 +97,7 @@ def test_excluding_or_allowing_a_direct_chat_works_its_person_out_again(conn):
         client.post(f"/chats/{ids['Ben']}/{action}")
         queued = {(t, s.get("person_id")) for t, s in conn.execute("SELECT type, scope FROM jobs")}
         assert {("track_changed", ben), ("open_loops", ben), ("topics", ben), ("person_labels", ben),
-                ("rollups", None)} == queued, action
+                ("rollups", None), ("self_profile", None)} == queued, action
 
 
 def test_an_excluded_chat_stays_out_of_later_imports(conn):

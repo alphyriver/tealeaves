@@ -1631,6 +1631,7 @@ def _requeue_person(conn, chat_id: int) -> None:
         jobs.enqueue(conn, "track_changed", {"person_id": row[0]}, priority=15)
         for job in ("open_loops", "topics", "person_labels"):
             jobs.enqueue(conn, job, {"person_id": row[0]}, priority=60)
+        jobs.enqueue(conn, "self_profile", {}, priority=80)  # your own profile read that chat too (#307)
 
 
 @app.post("/chats/{chat_id}/exclude")
