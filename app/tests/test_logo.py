@@ -14,7 +14,8 @@ from tealeaves.api import app as web
 
 STATIC = web.HERE / "static"
 REPO = Path(__file__).resolve().parents[2]
-BASE = (web.HERE / "templates" / "base.html").read_text()
+# base.html carries every page with a contents list; bare.html the sign-in and waiting pages
+TEMPLATES = {n: (web.HERE / "templates" / n).read_text() for n in ("base.html", "bare.html")}
 SVGS = [STATIC / "logo.svg", STATIC / "favicon.svg", *sorted((REPO / "docs" / "logo").glob("*.svg"))]
 ICONS = {"favicon.ico": ("image/vnd.microsoft.icon", "image/x-icon"), "favicon.svg": ("image/svg+xml",),
          "apple-touch-icon.png": ("image/png",), "logo.svg": ("image/svg+xml",)}
@@ -25,8 +26,9 @@ def _png_size(data: bytes) -> tuple[int, int]:
     return struct.unpack(">II", data[16:24])
 
 
-def test_every_page_with_a_contents_list_names_the_browser_and_phone_icons():
-    head = BASE[:BASE.index("</head>")]
+@pytest.mark.parametrize("page", TEMPLATES)
+def test_every_page_names_the_browser_and_phone_icons(page):
+    head = TEMPLATES[page][:TEMPLATES[page].index("</head>")]
     links = [tag for tag in re.findall(r"<link\b[^>]*>", head) if 'icon" ' in tag]
     # A browser that can draw an SVG takes that one, as the .ico says which sizes it holds.
     assert links == ["""<link rel="icon" href="{{ asset('favicon.ico') }}" sizes="16x16 32x32">""",
@@ -41,8 +43,9 @@ def test_the_icons_are_served_before_signing_in(name, real_sign_in):
     assert res.headers["content-type"].split(";")[0] in ICONS[name]
 
 
-def test_the_name_stays_text_and_the_mark_beside_it_is_silent():
-    link = re.search(r'<a class="wordmark" href="/">(.*?)</a>', BASE, re.S)[1]
+@pytest.mark.parametrize("page", TEMPLATES)
+def test_the_name_stays_text_and_the_mark_beside_it_is_silent(page):
+    link = re.search(r'<a class="wordmark" href="/">(.*?)</a>', TEMPLATES[page], re.S)[1]
     img = re.search(r"<img\b[^>]*>", link)[0]
     assert "asset('logo.svg')" in img and 'alt=""' in img
     assert link.replace(img, "") == "tealeaves"

@@ -2,12 +2,15 @@
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>tealeaves: {% block title %}{% endblock %}</title>
+<link rel="icon" href="{{ asset('favicon.ico') }}" sizes="16x16 32x32">
+<link rel="icon" href="{{ asset('favicon.svg') }}" type="image/svg+xml">
+<link rel="apple-touch-icon" href="{{ asset('apple-touch-icon.png') }}">
 <link rel="preload" href="/static/fonts/newsreader-latin-opsz-normal.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="{{ asset('tealeaves.css') }}">
 {% block head %}{% endblock %}
 </head><body class="bare">
 <main class="door">
-<a class="wordmark" href="/">tealeaves</a>
+<a class="wordmark" href="/"><img src="{{ asset('logo.svg') }}" alt="" width="27" height="27">tealeaves</a>
 <h1>{{ self.title() }}</h1>
 {% block body %}{% endblock %}
 </main>
