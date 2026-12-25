@@ -215,6 +215,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             continue
 
         members: dict[int, list[datetime]] = {}
+        changed = False
         for m in pc.messages:
             if history_from and m.sent_at.astimezone(tz).date().isoformat() < str(history_from):
                 continue
@@ -243,6 +244,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                     stats.messages_updated += 1
                     _mark_recompute(conn, chat_id, m.platform_message_id)
                 stats.changed_chat_ids.add(chat_id)
+                changed = True
             if sender is not None and m.media_type != "service":
                 span = members.setdefault(sender, [m.sent_at, m.sent_at])
                 span[0] = min(span[0], m.sent_at)
@@ -259,6 +261,11 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
                       OR chat_members.first_seen IS NULL OR chat_members.last_seen IS NULL""",
                 (chat_id, pid, first, last),
             )
+        if changed:
+            # In the same transaction as the messages, so an import stopped after this commit still knows the chat
+            # changed, edits included (recover_interrupted). One row per chat, however many pages or messages.
+            conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                         (import_id, chat_id))
         conn.commit()
     return stats
 
@@ -287,11 +294,16 @@ def recover_interrupted(conn) -> list[dict]:
     that raises still does. A container restart, an OOM kill or a reboot ends it without either, so the
     messages it stored are never analysed: the next pull re-reads only the recent past. All imports run
     in the importer, one at a time, so when it starts any import still marked running was interrupted.
+
+    Its chats are those it recorded in import_chats, which covers chats whose only change was an edit: an edited
+    message keeps the import_id of the import that first stored it (#277). Chats holding messages it stored are
+    added too, for an import interrupted by a version from before import_chats.
     """
     out = []
     for (iid,) in conn.execute("SELECT id FROM imports WHERE status = 'running' ORDER BY id").fetchall():
         chat_ids = sorted(r[0] for r in conn.execute(
-            "SELECT DISTINCT chat_id FROM messages WHERE import_id = %s", (iid,)))
+            """SELECT chat_id FROM import_chats WHERE import_id = %(i)s
+               UNION SELECT DISTINCT chat_id FROM messages WHERE import_id = %(i)s""", {"i": iid}))
         stored = conn.execute("SELECT count(*) FROM messages WHERE import_id = %s", (iid,)).fetchone()[0]
         conn.execute(
             """UPDATE imports SET status = 'failed', finished_at = now(), messages_new = %s,
@@ -301,6 +313,7 @@ def recover_interrupted(conn) -> list[dict]:
                      (f"interrupted: {stored} new messages kept",))
         if chat_ids:
             jobs.enqueue(conn, "post_import", {"import_id": iid, "chat_ids": chat_ids}, priority=10)
+        conn.execute("DELETE FROM import_chats WHERE import_id = %s", (iid,))
         out.append({"import_id": iid, "messages": stored, "chats": len(chat_ids)})
     return out
 
@@ -319,6 +332,8 @@ def finish_import(conn, import_id: int, stats: ImportStats | None, status: str, 
                   chats_skipped = %s, status = %s, error = %s WHERE id = %s""",
         (s.messages_new, s.messages_seen, s.messages_updated, s.chats_skipped, status, error, import_id),
     )
+    # Its post-import work goes by stats.changed_chat_ids (queue_post_import), so the record kept for recovery goes.
+    conn.execute("DELETE FROM import_chats WHERE import_id = %s", (import_id,))
     conn.execute(
         "INSERT INTO annotations (at, kind, text) VALUES (now(), 'import', %s)",
         (f"{status}: {s.messages_new} new, {s.messages_updated} edited",),
