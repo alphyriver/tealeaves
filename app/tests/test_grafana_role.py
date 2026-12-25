@@ -201,13 +201,14 @@ def test_a_chat_that_does_not_count_leaves_the_charts_at_once(conn, change):
     def counts():
         conn.execute("SET ROLE grafana_ro")
         try:
-            return {v: conn.execute(f"SELECT count(*) FROM grafana.{v}").fetchone()[0]
-                    for v in ("messages", "open_loops", "summaries")}
+            return {"analysed": conn.execute("SELECT count(*) FROM grafana.chats WHERE NOT skipped").fetchone()[0],
+                    **{v: conn.execute(f"SELECT count(*) FROM grafana.{v}").fetchone()[0]
+                       for v in ("messages", "open_loops", "summaries")}}
         finally:
             conn.execute("RESET ROLE")
-    assert counts() == {"messages": 1, "open_loops": 1, "summaries": 2}
+    assert counts() == {"analysed": 1, "messages": 1, "open_loops": 1, "summaries": 2}
     conn.execute(change)
-    assert counts() == {"messages": 0, "open_loops": 0, "summaries": 0}
+    assert counts() == {"analysed": 0, "messages": 0, "open_loops": 0, "summaries": 0}
 
 
 @needs_db

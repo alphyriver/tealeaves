@@ -1100,9 +1100,9 @@ def _people_rows(conn, me: int | None, tz) -> list[dict]:
                   coalesce(sum(b.n) FILTER (WHERE live.counted), 0)::int,
                   coalesce(sum(b.mine_n) FILTER (WHERE live.counted), 0)::int, max(b.last) FILTER (WHERE live.counted),
                   bool_or(live.kind = 'direct'),
-                  array_agg(DISTINCT coalesce(live.title, '') ORDER BY coalesce(live.title, ''))
-                      FILTER (WHERE live.kind <> 'direct'),
-                  count(DISTINCT b.chat_id)::int
+                  array_agg(DISTINCT live.title || CASE WHEN live.counted THEN '' ELSE ' (not analysed)' END)
+                      FILTER (WHERE live.kind <> 'direct' AND live.title <> ''),
+                  (count(DISTINCT b.chat_id) FILTER (WHERE live.counted))::int
            FROM both_ b JOIN persons p ON p.id = b.pid JOIN live ON live.id = b.chat_id
            WHERE p.id IS DISTINCT FROM %s AND p.forgotten_at IS NULL
            GROUP BY p.id""", (me,)).fetchall()
@@ -1151,7 +1151,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
         st = strips.get(r["id"]) or {}
         r["strip"], r["drift"] = st.get("weeks"), st.get("drift")
         r["about"] = (_rhythm(st.get("active", 0)) + (f", mostly about {topics[r['id']]}" if topics.get(r["id"]) else "")
-                      if r["messages"] else "No messages yet")
+                      if r["messages"] else "Only in chats that aren't analysed" if r["groups"] else "No messages yet")
     followed.sort(key=lambda r: (r["drift"] is None, -(r["last"].timestamp() if r["last"] else 0)))
     others = [r for r in rows if not r["tracked"] and not r["excluded"]]
     counts = {"all": len(others), "direct": sum(1 for r in others if r["direct"]),

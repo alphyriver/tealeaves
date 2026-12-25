@@ -51,7 +51,7 @@ Each strip is the last 52 weeks, scaled to that person on a square-root scale so
 
 {% if with_messages and not all_tracked %}
 <h2 id="everyone">Everyone else</h2>
-<p class="key">{{ "{:,}".format(counts.all) }} {{ 'person' if counts.all == 1 else 'people' }}, from one-to-one chats and groups. Messages count theirs in every chat and yours one to one.
+<p class="key">{{ "{:,}".format(counts.all) }} {{ 'person' if counts.all == 1 else 'people' }}, from one-to-one chats and groups. Messages count theirs in every chat that is analysed and yours one to one.
 Bars are scaled to the busiest person in the list: your share in green, theirs in brown. Circle says whether they are in your closest 5, 15, 50 or 150 by the words you sent them one to one in the last 12 months. Excluded people are left out unless you pick Excluded.</p>
 <form class="find" method="get" action="/people#everyone">
 <label for="people-q">Search names</label> <input type="search" id="people-q" name="q" value="{{ q }}" size="20">
@@ -66,7 +66,7 @@ Bars are scaled to the busiest person in the list: your share in green, theirs i
 <table class="register everyone-table">
 <tr><th>Person</th><th>Messages</th><th class="circle">Circle</th><th class="wide">Last talked</th><th class="wide" style="text-align:right">Chats</th><th><span class="visually-hidden">Track</span></th></tr>
 {% for p in people %}<tr>
-<td class="name">{{ avatar(p.id, p.name, pictures.get(p.id)) }}<a href="/people/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{% if p.direct %}One to one{% if p.groups %}, {% endif %}{% endif %}{{ p.groups[:2]|join(', ') }}{% if p.groups|length > 2 %} and {{ p.groups|length - 2 }} more{% endif %}{% if not p.messages %} (not analysed){% endif %}</span></td>
+<td class="name">{{ avatar(p.id, p.name, pictures.get(p.id)) }}<a href="/people/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{% if p.direct %}One to one{% if p.groups %}, {% endif %}{% endif %}{{ p.groups[:2]|join(', ') }}{% if p.groups|length > 2 %} and {{ p.groups|length - 2 }} more{% endif %}</span></td>
 <td class="msgs"><span class="bar" aria-hidden="true"><span class="mine" style="width:{{ '%.1f'|format(p.bar_mine) }}%"></span><span class="theirs" style="width:{{ '%.1f'|format(p.bar_theirs) }}%"></span></span>
 <span class="num">{{ "{:,}".format(p.messages) }}</span></td>
 <td class="circle">{% if p.circle %}closest {{ p.circle }}{% endif %}</td>

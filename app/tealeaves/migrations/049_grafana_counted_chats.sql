@@ -1,7 +1,13 @@
 -- Grafana counts the chats the app counts (#312). A chat that is kept out, skipped or deleted, or whose person is kept
--- out or forgotten, leaves the dashboards at once, as it leaves the app's pages; until now its messages, open loops
--- and session moods stayed in the charts, the last two until their jobs ran. The rule is the one in eligible.py.
--- CREATE OR REPLACE keeps each view's columns and who may read it.
+-- out or forgotten, takes its messages, open loops and session moods out of the charts at once, as it does on the
+-- app's pages. Metrics, topics and trait scores are made from many conversations and follow when their jobs have run.
+-- The rule is the one in eligible.py. CREATE OR REPLACE keeps each view's columns and who may read it.
+CREATE OR REPLACE VIEW grafana.chats AS
+    SELECT ch.id, ch.counterpart_person_id, ch.member_count,
+           NOT ((NOT ch.excluded AND ch.skipped_reason IS NULL AND ch.deleted_at IS NULL)
+                AND (p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))) AS skipped, ch.created_at
+    FROM public.chats ch LEFT JOIN public.persons p ON p.id = ch.counterpart_person_id;
+
 CREATE OR REPLACE VIEW grafana.messages AS
     SELECT m.id, m.chat_id, m.sender_person_id, m.is_me, m.sent_at, m.word_count
     FROM public.messages m JOIN public.chats ch ON ch.id = m.chat_id
@@ -9,7 +15,6 @@ CREATE OR REPLACE VIEW grafana.messages AS
     WHERE (NOT ch.excluded AND ch.skipped_reason IS NULL AND ch.deleted_at IS NULL)
       AND (p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL));
 
--- A reading whose conversation is gone, because its chat was grouped again, stays until its job runs.
 CREATE OR REPLACE VIEW grafana.open_loops AS
     SELECT f.person_id, f.window_end,
            CASE f.payload->>'owner' WHEN 'me' THEN 'you' ELSE 'them' END AS owed_by,

@@ -13,7 +13,7 @@ Pick the other copy of {{ person.name }}.</p>
 <table class="register everyone-table">
 <tr><th>Person</th><th style="text-align:right">Messages</th><th class="wide">Chats</th><th><span class="visually-hidden">Merge</span></th></tr>
 {% for p in found %}<tr>
-<td class="name"><a href="/people/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{% if p.direct %}One to one{% if p.groups %}, {% endif %}{% endif %}{{ p.groups[:2]|join(', ') }}{% if p.groups|length > 2 %} and {{ p.groups|length - 2 }} more{% endif %}{% if not p.messages %} (not analysed){% endif %}</span></td>
+<td class="name"><a href="/people/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{% if p.direct %}One to one{% if p.groups %}, {% endif %}{% endif %}{{ p.groups[:2]|join(', ') }}{% if p.groups|length > 2 %} and {{ p.groups|length - 2 }} more{% endif %}</span></td>
 <td style="text-align:right">{{ "{:,}".format(p.messages) }}</td>
 <td class="wide">{{ p.chats }}</td>
 <td class="acts"><a href="/people/{{ person.id }}/merge/{{ p.id }}">Merge with this person</a></td>
