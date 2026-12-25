@@ -1,7 +1,7 @@
 {
  "uid": "tealeaves-topics",
- "title": "tealeaves: Topics and memory",
- "description": "What you talk about, what is still open, and what each conversation was about.",
+ "title": "tealeaves: Topics and open loops",
+ "description": "How much you talk about, what is still open and how sessions felt, as counts.",
  "tags": [
   "tealeaves"
  ],
@@ -30,7 +30,7 @@
      "format": "table",
      "refId": "Anno",
      "editorMode": "code",
-     "rawSql": "SELECT at AS time, text, kind AS tags FROM annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
+     "rawSql": "SELECT at AS time, text, kind AS tags FROM grafana.annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
     }
    },
    {
@@ -46,14 +46,14 @@
      "format": "table",
      "refId": "Imp",
      "editorMode": "code",
-     "rawSql": "SELECT at AS time, text FROM annotations WHERE kind = 'import' AND $__timeFilter(at)"
+     "rawSql": "SELECT at AS time, text FROM grafana.annotations WHERE kind = 'import' AND $__timeFilter(at)"
     }
    }
   ]
  },
  "panels": [
   {
-   "id": 36,
+   "id": 38,
    "type": "table",
    "title": "Topics by person",
    "datasource": {
@@ -70,7 +70,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT p.display_name AS person, f.payload->>'name' AS topic, (f.payload->>'count')::int AS sessions\nFROM findings f JOIN persons p ON p.id = f.person_id\nWHERE f.kind = 'topic' AND f.superseded_by IS NULL ORDER BY 3 DESC LIMIT 200"
+     "rawSql": "SELECT p.display_name AS person, count(*) AS topics, sum(t.sessions) AS sessions, max(t.window_end)::date AS latest\nFROM grafana.topics t JOIN grafana.persons p ON p.id = t.person_id\nGROUP BY p.display_name ORDER BY 3 DESC NULLS LAST LIMIT 50"
     }
    ],
    "gridPos": {
@@ -86,12 +86,13 @@
    "options": {
     "showHeader": true,
     "cellHeight": "sm"
-   }
+   },
+   "description": "How many topics came up with each person, and in how many sessions. Their names stay in tealeaves."
   },
   {
-   "id": 37,
+   "id": 39,
    "type": "table",
-   "title": "Open loops, everyone",
+   "title": "Open loops by person",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "tealeaves-pg"
@@ -106,7 +107,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT p.display_name AS person, f.payload->>'text' AS item,\n       CASE f.payload->>'owner' WHEN 'me' THEN 'you' ELSE 'them' END AS owed_by,\n       coalesce(f.payload->>'status', 'open') AS status, f.window_end::date AS from_chat_on\nFROM findings f JOIN persons p ON p.id = f.person_id\nWHERE f.kind = 'open_loop' AND f.superseded_by IS NULL ORDER BY f.window_end DESC NULLS LAST"
+     "rawSql": "SELECT p.display_name AS person,\n       count(*) FILTER (WHERE o.owed_by = 'you' AND o.status = 'open') AS you_owe,\n       count(*) FILTER (WHERE o.owed_by = 'them' AND o.status = 'open') AS they_owe,\n       count(*) FILTER (WHERE o.status <> 'open') AS closed, max(o.window_end)::date AS latest\nFROM grafana.open_loops o JOIN grafana.persons p ON p.id = o.person_id\nGROUP BY p.display_name ORDER BY 2 DESC, 3 DESC"
     }
    ],
    "gridPos": {
@@ -122,12 +123,13 @@
    "options": {
     "showHeader": true,
     "cellHeight": "sm"
-   }
+   },
+   "description": "Open and closed promises, questions and plans. What each one says stays in tealeaves."
   },
   {
-   "id": 38,
-   "type": "table",
-   "title": "Recent conversation summaries",
+   "id": 40,
+   "type": "timeseries",
+   "title": "Session moods per day",
    "datasource": {
     "type": "grafana-postgresql-datasource",
     "uid": "tealeaves-pg"
@@ -141,61 +143,22 @@
      "refId": "A",
      "rawQuery": true,
      "editorMode": "code",
-     "format": "table",
-     "rawSql": "SELECT f.window_start::date AS day, p.display_name AS person, f.payload->>'summary' AS summary,\n       f.payload->>'mood' AS mood\nFROM findings f LEFT JOIN persons p ON p.id = f.person_id\nWHERE f.kind = 'summary' AND f.superseded_by IS NULL AND $__timeFilter(f.window_start)\nORDER BY f.window_start DESC LIMIT 100"
+     "format": "time_series",
+     "rawSql": "SELECT date_trunc('day', window_start) AS time,\n       count(*) FILTER (WHERE mood = 'positive') AS positive, count(*) FILTER (WHERE mood = 'neutral') AS neutral,\n       count(*) FILTER (WHERE mood = 'negative') AS negative, count(*) FILTER (WHERE mood = 'mixed') AS mixed\nFROM grafana.summaries WHERE $__timeFilter(window_start)\nGROUP BY 1 ORDER BY 1"
     }
    ],
    "gridPos": {
     "x": 0,
     "y": 12,
     "w": 24,
-    "h": 14
+    "h": 10
    },
    "fieldConfig": {
     "defaults": {},
     "overrides": []
    },
-   "options": {
-    "showHeader": true,
-    "cellHeight": "sm"
-   },
-   "description": "Summaries are written by the local model from your messages and stay on this server."
-  },
-  {
-   "id": 39,
-   "type": "table",
-   "title": "Life events",
-   "datasource": {
-    "type": "grafana-postgresql-datasource",
-    "uid": "tealeaves-pg"
-   },
-   "targets": [
-    {
-     "datasource": {
-      "type": "grafana-postgresql-datasource",
-      "uid": "tealeaves-pg"
-     },
-     "refId": "A",
-     "rawQuery": true,
-     "editorMode": "code",
-     "format": "table",
-     "rawSql": "SELECT at::date AS day, text FROM annotations WHERE kind = 'life_event' ORDER BY at DESC"
-    }
-   ],
-   "gridPos": {
-    "x": 0,
-    "y": 26,
-    "w": 24,
-    "h": 6
-   },
-   "fieldConfig": {
-    "defaults": {},
-    "overrides": []
-   },
-   "options": {
-    "showHeader": true,
-    "cellHeight": "sm"
-   }
+   "options": {},
+   "description": "The mood the local model gave each summarised session. The summaries stay in tealeaves."
   }
  ],
  "links": [

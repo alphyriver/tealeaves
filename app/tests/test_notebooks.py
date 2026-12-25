@@ -64,7 +64,8 @@ def test_reports_refuse_any_other_role(conn):
 def test_the_read_only_role_reads_the_check_status_but_not_reviewers_answers(conn):
     def can(table):
         return conn.execute("SELECT has_table_privilege('grafana_ro', %s, 'SELECT')", (table,)).fetchone()[0]
-    assert can("metric_status") and can("regression_reports")
+    assert can("grafana.metric_status") and can("grafana.regression_reports")
+    assert not can("metric_status") and not can("regression_reports")
     assert not can("check_items") and not can("check_batches") and not can("analysis_log")
 
 

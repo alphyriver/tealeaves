@@ -30,7 +30,7 @@
      "format": "table",
      "refId": "Anno",
      "editorMode": "code",
-     "rawSql": "SELECT at AS time, text, kind AS tags FROM annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
+     "rawSql": "SELECT at AS time, text, kind AS tags FROM grafana.annotations WHERE kind = 'life_event' AND $__timeFilter(at)"
     }
    },
    {
@@ -46,14 +46,14 @@
      "format": "table",
      "refId": "Imp",
      "editorMode": "code",
-     "rawSql": "SELECT at AS time, text FROM annotations WHERE kind = 'import' AND $__timeFilter(at)"
+     "rawSql": "SELECT at AS time, text FROM grafana.annotations WHERE kind = 'import' AND $__timeFilter(at)"
     }
    }
   ]
  },
  "panels": [
   {
-   "id": 40,
+   "id": 41,
    "type": "stat",
    "title": "Hours since last import",
    "datasource": {
@@ -70,7 +70,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT extract(epoch FROM now() - max(finished_at)) / 3600 FROM imports WHERE status = 'done'"
+     "rawSql": "SELECT extract(epoch FROM now() - max(finished_at)) / 3600 FROM grafana.imports WHERE status = 'done'"
     }
    ],
    "gridPos": {
@@ -96,7 +96,7 @@
    }
   },
   {
-   "id": 41,
+   "id": 42,
    "type": "stat",
    "title": "Jobs waiting",
    "datasource": {
@@ -113,7 +113,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT count(*) FROM jobs WHERE status IN ('pending', 'running')"
+     "rawSql": "SELECT count(*) FROM grafana.jobs WHERE status IN ('pending', 'running')"
     }
    ],
    "gridPos": {
@@ -137,7 +137,7 @@
    }
   },
   {
-   "id": 42,
+   "id": 43,
    "type": "stat",
    "title": "Jobs failed",
    "datasource": {
@@ -154,7 +154,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT count(*) FROM jobs WHERE status = 'failed'"
+     "rawSql": "SELECT count(*) FROM grafana.jobs WHERE status = 'failed'"
     }
    ],
    "gridPos": {
@@ -178,7 +178,7 @@
    }
   },
   {
-   "id": 43,
+   "id": 44,
    "type": "stat",
    "title": "Waiting for your approval",
    "datasource": {
@@ -195,7 +195,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT count(*) FROM jobs WHERE status = 'awaiting_approval'"
+     "rawSql": "SELECT count(*) FROM grafana.jobs WHERE status = 'awaiting_approval'"
     }
    ],
    "gridPos": {
@@ -219,7 +219,7 @@
    }
   },
   {
-   "id": 44,
+   "id": 45,
    "type": "timeseries",
    "title": "New messages per import",
    "datasource": {
@@ -268,7 +268,7 @@
    }
   },
   {
-   "id": 45,
+   "id": 46,
    "type": "timeseries",
    "title": "Jobs pending by queue",
    "datasource": {
@@ -317,7 +317,7 @@
    }
   },
   {
-   "id": 46,
+   "id": 47,
    "type": "timeseries",
    "title": "LLM tokens per day by route",
    "datasource": {
@@ -366,7 +366,7 @@
    }
   },
   {
-   "id": 47,
+   "id": 48,
    "type": "timeseries",
    "title": "Payloads sent out per day",
    "datasource": {
@@ -415,7 +415,7 @@
    }
   },
   {
-   "id": 48,
+   "id": 49,
    "type": "stat",
    "title": "Anonymiser recall on the test set",
    "datasource": {
@@ -467,7 +467,7 @@
    }
   },
   {
-   "id": 49,
+   "id": 50,
    "type": "table",
    "title": "Imports",
    "datasource": {
@@ -484,7 +484,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT id, started_at, file_name, status, messages_new, messages_updated, chats_skipped, error\nFROM imports ORDER BY id DESC LIMIT 20"
+     "rawSql": "SELECT id, started_at, finished_at, status, messages_new, messages_updated, chats_skipped\nFROM grafana.imports ORDER BY id DESC LIMIT 20"
     }
    ],
    "gridPos": {
@@ -503,7 +503,7 @@
    }
   },
   {
-   "id": 50,
+   "id": 51,
    "type": "table",
    "title": "Failed jobs",
    "datasource": {
@@ -520,7 +520,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT id, type, attempts, left(last_error, 200) AS error, finished_at FROM jobs\nWHERE status = 'failed' ORDER BY id DESC LIMIT 50"
+     "rawSql": "SELECT id, type, attempts, finished_at FROM grafana.jobs\nWHERE status = 'failed' ORDER BY id DESC LIMIT 50"
     }
    ],
    "gridPos": {
@@ -536,7 +536,8 @@
    "options": {
     "showHeader": true,
     "cellHeight": "sm"
-   }
+   },
+   "description": "The error text stays in tealeaves, since it can quote chat data."
   }
  ],
  "links": [

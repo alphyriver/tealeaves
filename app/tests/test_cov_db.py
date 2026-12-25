@@ -103,8 +103,11 @@ def test_migrate_sets_the_grafana_password_from_secrets(conn, tmp_path, monkeypa
     url = psycopg.conninfo.conninfo_to_dict(os.environ["DATABASE_URL"])
     url.update(user="grafana_ro", password=pw)
     with psycopg.connect(**url) as ro:
-        assert ro.execute("SELECT count(*) FROM persons").fetchone()[0] == 0
+        assert ro.execute("SELECT count(*) FROM persons").fetchone()[0] == 0  # the view, by its search path
         with pytest.raises(psycopg.errors.InsufficientPrivilege):
+            ro.execute("SELECT count(*) FROM public.messages")
+        ro.rollback()
+        with pytest.raises(psycopg.errors.UndefinedColumn):
             ro.execute("SELECT body FROM messages")
 
 
@@ -123,24 +126,26 @@ def test_ensure_me_creates_then_renames_the_owner(conn):
 
 
 def test_a_fresh_database_gets_every_migration_in_order(monkeypatch, tmp_path):
-    """Runs the migrations into an empty schema of the same test database, then drops it."""
+    """Runs the migrations into an empty database on the same server, then drops it. A whole database, not a
+    schema, since the migrations make schema grafana beside public (#210)."""
     from importlib import resources
     from tealeaves import db
     base = os.environ["DATABASE_URL"]
+    fresh = psycopg.conninfo.make_conninfo(base, dbname="cov_fresh")
     with psycopg.connect(base, autocommit=True) as admin:
-        admin.execute("DROP SCHEMA IF EXISTS cov_fresh CASCADE")
-        admin.execute("CREATE SCHEMA cov_fresh")
+        admin.execute("DROP DATABASE IF EXISTS cov_fresh WITH (FORCE)")
+        admin.execute("CREATE DATABASE cov_fresh")
     try:
-        sep = "&" if "?" in base else "?"
-        monkeypatch.setenv("DATABASE_URL", base + sep + "options=-csearch_path%3Dcov_fresh,public")
+        monkeypatch.setenv("DATABASE_URL", fresh)
         monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
         applied = db.migrate()
         files = sorted(p.name for p in resources.files("tealeaves.migrations").iterdir() if p.name.endswith(".sql"))
         assert applied == files
         assert db.migrate() == []
-        with psycopg.connect(base) as c:
-            n = c.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'cov_fresh'").fetchone()[0]
-        assert n > 20
+        with psycopg.connect(fresh) as c:
+            n = c.execute("SELECT count(*) FROM pg_tables WHERE schemaname = 'public'").fetchone()[0]
+            views = c.execute("SELECT count(*) FROM pg_views WHERE schemaname = 'grafana'").fetchone()[0]
+        assert n > 20 and views > 10
     finally:
         with psycopg.connect(base, autocommit=True) as admin:
-            admin.execute("DROP SCHEMA IF EXISTS cov_fresh CASCADE")
+            admin.execute("DROP DATABASE IF EXISTS cov_fresh WITH (FORCE)")

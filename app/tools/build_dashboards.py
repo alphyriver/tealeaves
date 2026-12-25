@@ -1,6 +1,8 @@
 """Writes the six Grafana dashboards to grafana/dashboards/*.json. Run it after changing a panel here:
     python3 tools/build_dashboards.py
 Datasource uids: tealeaves-vm (VictoriaMetrics, Prometheus type) and tealeaves-pg (Postgres, read-only role).
+The Postgres role reads only the views in schema grafana (migration 035): numbers, counts, dates, labels and
+people's display names, never text from the chats. Query grafana.<view>, not the tables.
 Radar and calendar panels use the Business Charts plugin (volkovlabs-echarts-panel).
 """
 from __future__ import annotations
@@ -23,18 +25,20 @@ def _next():
 
 
 def prom(title, exprs, x, y, w=12, h=8, unit=None, interval="1d", legend="{{direction}}", kind="timeseries",
-         desc=None, minv=None, maxv=None):
+         desc=None, minv=None, maxv=None, points="never", extra=None):
     targets = [{"datasource": VM, "expr": e if isinstance(e, str) else e[0], "refId": chr(65 + i),
                 "legendFormat": legend if isinstance(e, str) else e[1], "interval": interval}
                for i, e in enumerate(exprs)]
     defaults = {"custom": {"drawStyle": "line", "lineWidth": 2, "fillOpacity": 8, "spanNulls": True,
-                           "showPoints": "never"}}
+                           "showPoints": points}}
     if unit:
         defaults["unit"] = unit
     if minv is not None:
         defaults["min"] = minv
     if maxv is not None:
         defaults["max"] = maxv
+    for k, v in (extra or {}).items():
+        defaults[k] = {**defaults.get(k, {}), **v} if isinstance(v, dict) else v
     p = {"id": _next(), "type": kind, "title": title, "datasource": VM, "targets": targets,
          "gridPos": {"x": x, "y": y, "w": w, "h": h}, "interval": interval,
          "fieldConfig": {"defaults": defaults, "overrides": []},
@@ -105,20 +109,20 @@ def text(title, content, x, y, w=24, h=3):
 
 
 PERSON_VAR = {"name": "person", "label": "Person", "type": "query", "datasource": PG,
-              "query": "SELECT display_name AS __text, 'p' || lpad(id::text, 3, '0') AS __value FROM persons "
-                       "WHERE tracked AND NOT excluded ORDER BY display_name",
+              "query": "SELECT display_name AS __text, 'p' || lpad(id::text, 3, '0') AS __value FROM grafana.persons "
+                       "WHERE tracked ORDER BY display_name",
               "definition": "tracked people", "refresh": 1, "includeAll": False, "multi": False}
 PEOPLE_VAR = dict(PERSON_VAR, name="people", label="People", multi=True,
-                  query="SELECT display_name AS __text, 'p' || lpad(id::text, 3, '0') AS __value FROM persons "
-                        "WHERE tracked AND NOT excluded ORDER BY display_name")
+                  query="SELECT display_name AS __text, 'p' || lpad(id::text, 3, '0') AS __value FROM grafana.persons "
+                        "WHERE tracked ORDER BY display_name")
 ANNOTATIONS = {"list": [
     {"name": "Life events", "datasource": PG, "enable": True, "iconColor": "#f6c85f",
      "target": {"rawQuery": True, "format": "table", "refId": "Anno", "editorMode": "code",
-                "rawSql": "SELECT at AS time, text, kind AS tags FROM annotations WHERE kind = 'life_event' "
+                "rawSql": "SELECT at AS time, text, kind AS tags FROM grafana.annotations WHERE kind = 'life_event' "
                           "AND $__timeFilter(at)"}},
     {"name": "Imports", "datasource": PG, "enable": False, "iconColor": "#8ab8ff",
      "target": {"rawQuery": True, "format": "table", "refId": "Imp", "editorMode": "code",
-                "rawSql": "SELECT at AS time, text FROM annotations WHERE kind = 'import' AND $__timeFilter(at)"}},
+                "rawSql": "SELECT at AS time, text FROM grafana.annotations WHERE kind = 'import' AND $__timeFilter(at)"}},
 ]}
 
 
@@ -132,11 +136,11 @@ def dashboard(uid, title, panels, variables=(), time_from="now-2y", desc=""):
 def overview():
     sel = 'scope="all",person="all"'
     p = [
-        stat("Messages", "SELECT count(*) FROM messages", 0, 0),
-        stat("Chats analysed", "SELECT count(*) FROM chats WHERE skipped_reason IS NULL", 4, 0),
-        stat("Chats skipped", "SELECT count(*) FROM chats WHERE skipped_reason IS NOT NULL", 8, 0),
-        stat("People tracked", "SELECT count(*) FROM persons WHERE tracked", 12, 0),
-        stat("Last import", "SELECT max(finished_at) FROM imports WHERE status = 'done'", 16, 0, w=8, unit="dateTimeFromNow"),
+        stat("Messages", "SELECT count(*) FROM grafana.messages", 0, 0),
+        stat("Chats analysed", "SELECT count(*) FROM grafana.chats WHERE NOT skipped", 4, 0),
+        stat("Chats skipped", "SELECT count(*) FROM grafana.chats WHERE skipped", 8, 0),
+        stat("People tracked", "SELECT count(*) FROM grafana.persons WHERE tracked", 12, 0),
+        stat("Last import", "SELECT max(finished_at) FROM grafana.imports WHERE status = 'done'", 16, 0, w=8, unit="dateTimeFromNow"),
         prom("Messages per day, all chats", [f'tealeaves_messages_total{{{sel},period="day"}}'], 0, 4, w=24,
              legend="{{direction}}"),
         prom("People you talked to, per week", [f'tealeaves_active_contacts{{{sel},period="week"}}'], 0, 12,
@@ -148,16 +152,30 @@ SELECT p.display_name AS person,
        sum(r.value) FILTER (WHERE r.metric = 'messages.sent') AS sent,
        sum(r.value) FILTER (WHERE r.metric = 'messages.received') AS received,
        max(r.period_start) FILTER (WHERE r.metric LIKE 'messages.%') AS last_active
-FROM metric_rollups r JOIN persons p ON p.id = r.person_id
-WHERE r.scope = 'person' AND r.period = 'day' AND r.period_start >= current_date - 90 AND NOT p.excluded
+FROM grafana.metric_rollups r JOIN grafana.persons p ON p.id = r.person_id
+WHERE r.scope = 'person' AND r.period = 'day' AND r.period_start >= current_date - 90
 GROUP BY p.display_name ORDER BY coalesce(sum(r.value) FILTER (WHERE r.metric LIKE 'messages.%'), 0) DESC
 LIMIT 20""", 0, 20, w=12, h=10),
         sql("Gone quiet: tracked people with no messages for 30+ days", """
 SELECT p.display_name AS person, max(m.sent_at)::date AS last_message,
        current_date - max(m.sent_at)::date AS days_quiet
-FROM persons p JOIN chats ch ON ch.counterpart_person_id = p.id JOIN messages m ON m.chat_id = ch.id
-WHERE p.tracked AND NOT p.excluded GROUP BY p.display_name
+FROM grafana.persons p JOIN grafana.chats ch ON ch.counterpart_person_id = p.id
+     JOIN grafana.messages m ON m.chat_id = ch.id
+WHERE p.tracked GROUP BY p.display_name
 HAVING max(m.sent_at) < now() - interval '30 days' ORDER BY days_quiet""", 12, 20, w=12, h=10),
+        prom("How your messaging is spread (share of the words you sent one to one, monthly)",
+             [('tealeaves_top5_share{person="self",period="month"}', "Closest 5"),
+              ('tealeaves_top15_share{person="self",period="month"}', "Closest 15"),
+              ('tealeaves_group_share{person="self",period="month"}', "Group chats")], 0, 30, w=24,
+             unit="percentunit", minv=0, maxv=1, points="auto",
+             extra={"thresholds": {"mode": "absolute", "steps": [{"color": "transparent", "value": None},
+                                                                 {"color": "#8a8a7a", "value": 0.4},
+                                                                 {"color": "#8a8a7a", "value": 0.6}]},
+                    "custom": {"fillOpacity": 0, "thresholdsStyle": {"mode": "dashed"}}},
+             desc="The share of the words you sent in direct chats that went to the 5 and 15 people you wrote most "
+                  "to that month, and the share of all your words that went to group chats. Dashed lines: Dunbar "
+                  "2020 found the closest 5 get about 40% of social effort and the closest 15 about 60%; a "
+                  "reference, not a target. Descriptive until checked against your closeness ratings."),
     ]
     return dashboard("tealeaves-overview", "tealeaves: Overview", p,
                      desc="Volume, mood and who you talk to, across every analysed chat.")
@@ -176,36 +194,39 @@ def person():
              desc="sent = how fast you reply to them; received = how fast they reply to you"),
         prom("Mood (weekly mean, -1 to 1)", [f'tealeaves_sentiment_mean{{{s},period="week"}}'], 0, 15, w=12,
              minv=-1, maxv=1),
-        prom("Style matching (how alike your function words are, 0 to 1)",
-             [f'tealeaves_style_matching{{{s},period="week"}}'], 12, 15, w=12, legend="match", minv=0, maxv=1),
+        prom("Style matching, 0 to 1: per conversation, and turn by turn each way",
+             [(f'tealeaves_style_matching{{{s},period="week"}}', "per conversation"),
+              (f'tealeaves_style_matching_turn{{{s},period="week",direction="sent"}}', "your replies to them"),
+              (f'tealeaves_style_matching_turn{{{s},period="week",direction="received"}}', "their replies to you")],
+             12, 15, w=12, minv=0, maxv=1),
         echarts("Calendar of messages", f"""
-SELECT m.sent_at::date AS day, count(*) AS messages FROM messages m JOIN chats ch ON ch.id = m.chat_id
+SELECT m.sent_at::date AS day, count(*) AS messages FROM grafana.messages m JOIN grafana.chats ch ON ch.id = m.chat_id
 WHERE ch.counterpart_person_id = {PID} GROUP BY 1 ORDER BY 1""", CALENDAR_JS, 0, 23, w=24, h=14),
         echarts("How they write (Big Five style ratings, 1 to 5)", f"""
-SELECT '$person' AS who, t.key AS trait, (t.value->>'score')::float AS score
-FROM findings f, jsonb_each(f.payload->'big_five') t
-WHERE f.kind = 'label' AND f.superseded_by IS NULL AND f.person_id = {PID} AND jsonb_typeof(t.value) = 'object'
-ORDER BY f.created_at DESC""", RADAR_JS, 0, 37, w=10, h=12,
-                desc="Ratings of how this person writes to you, each with evidence. Not a personality test."),
-        sql("Ratings with evidence", f"""
-SELECT t.key AS rating, round((t.value->>'score')::numeric, 1) AS score,
-       round((t.value->>'confidence')::numeric, 2) AS confidence, t.value->>'quote' AS example
-FROM findings f, LATERAL (
-  SELECT key, value FROM jsonb_each(f.payload->'big_five')
-  UNION ALL SELECT key, value FROM jsonb_each(coalesce(f.payload->'communication_style', '{{}}'::jsonb))
-  UNION ALL SELECT k, f.payload->k FROM unnest(ARRAY['responsiveness','politeness','self_disclosure']) k
-) t
-WHERE f.kind = 'label' AND f.superseded_by IS NULL AND f.person_id = {PID} AND jsonb_typeof(t.value) = 'object'
-ORDER BY 1""", 10, 37, w=14, h=12),
+SELECT '$person' AS who, trait, score FROM grafana.traits
+WHERE kind = 'label' AND family = 'big_five' AND person_id = {PID}
+ORDER BY created_at DESC""", RADAR_JS, 0, 37, w=10, h=12,
+                desc="Ratings of how this person writes to you. Not a personality test."),
+        sql("Ratings", f"""
+SELECT trait AS rating, round(score::numeric, 1) AS score, round(confidence::numeric, 2) AS confidence
+FROM grafana.traits WHERE kind = 'label' AND person_id = {PID}
+ORDER BY 1""", 10, 37, w=14, h=12,
+            desc="Scores and how sure the model was. The quotes it gave as evidence stay in tealeaves."),
         sql("Open loops", f"""
-SELECT f.payload->>'text' AS item, f.payload->>'owner' AS owed_by, f.payload->>'status' AS status,
-       f.window_end::date AS from_chat_on
-FROM findings f WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.person_id = {PID}
-ORDER BY f.window_end DESC NULLS LAST""", 0, 49, w=12, h=10),
+SELECT owed_by, status, count(*) AS loops, max(window_end)::date AS latest
+FROM grafana.open_loops WHERE person_id = {PID}
+GROUP BY 1, 2 ORDER BY 1, 2""", 0, 49, w=12, h=10,
+            desc="How many promises, questions and plans are open or closed, and who owes them. What each one "
+                 "says stays in tealeaves."),
         sql("Topics", f"""
-SELECT f.payload->>'name' AS topic, (f.payload->>'count')::int AS sessions, f.payload->>'last_seen' AS last_seen
-FROM findings f WHERE f.kind = 'topic' AND f.superseded_by IS NULL AND f.person_id = {PID}
-ORDER BY 2 DESC""", 12, 49, w=12, h=10),
+SELECT count(*) AS topics, sum(sessions) AS sessions, max(window_end)::date AS latest
+FROM grafana.topics WHERE person_id = {PID}""", 12, 49, w=12, h=10,
+            desc="How many topics came up, and in how many sessions. Their names stay in tealeaves."),
+        prom("Their share of the words you sent one to one (monthly)",
+             [('tealeaves_share_of_my_words{person="$person",period="month"}', "Share of your words")], 0, 59, w=24,
+             h=7, unit="percentunit", minv=0, points="auto",
+             desc="Of all the words you sent in direct chats that month, the share that went to this person. "
+                  "Descriptive until checked against your closeness ratings."),
     ]
     return dashboard("tealeaves-person", "tealeaves: Person", p, [PERSON_VAR],
                      desc="One person: volume, balance, reply times, mood, style and what is still open.")
@@ -225,10 +246,9 @@ def compare():
         prom("Style matching", [f'tealeaves_style_matching{{{s},period="week"}}'], 12, 16, legend="{{person}}",
              minv=0, maxv=1),
         echarts("Big Five style ratings side by side", """
-SELECT p.display_name AS who, t.key AS trait, (t.value->>'score')::float AS score
-FROM findings f JOIN persons p ON p.id = f.person_id, jsonb_each(f.payload->'big_five') t
-WHERE f.kind = 'label' AND f.superseded_by IS NULL AND jsonb_typeof(t.value) = 'object'
-  AND 'p' || lpad(p.id::text, 3, '0') IN ($people)""", RADAR_JS, 0, 24, w=24, h=13),
+SELECT p.display_name AS who, t.trait, t.score
+FROM grafana.traits t JOIN grafana.persons p ON p.id = t.person_id
+WHERE t.kind = 'label' AND t.family = 'big_five' AND 'p' || lpad(p.id::text, 3, '0') IN ($people)""", RADAR_JS, 0, 24, w=24, h=13),
     ]
     people = dict(PEOPLE_VAR)
     return dashboard("tealeaves-compare", "tealeaves: Compare people", p, [people],
@@ -248,9 +268,7 @@ def self_dash():
              interval="30d", legend="per month"),
         prom("Emoji per message", [f'tealeaves_emoji_rate{{{s},period="week"}}'], 12, 10, legend="you"),
         echarts("Your style ratings (1 to 5)", """
-SELECT 'you' AS who, t.key AS trait, (t.value->>'score')::float AS score
-FROM findings f, jsonb_each(f.payload->'big_five') t
-WHERE f.kind = 'self_profile' AND f.superseded_by IS NULL AND jsonb_typeof(t.value) = 'object'""",
+SELECT 'you' AS who, trait, score FROM grafana.traits WHERE kind = 'self_profile' AND family = 'big_five'""",
                 RADAR_JS, 0, 18, w=10, h=12),
         sql("How you write to each person, compared with your average", """
 SELECT p.display_name AS person,
@@ -259,16 +277,17 @@ SELECT p.display_name AS person,
        round(max(r.value) FILTER (WHERE r.metric = 'emoji_rate_diff')::numeric, 2) AS emoji_vs_avg,
        round(max(r.value) FILTER (WHERE r.metric = 'formality_diff')::numeric, 2) AS formality_vs_avg,
        round(max(r.value) FILTER (WHERE r.metric = 'style_matching_diff')::numeric, 2) AS style_match_vs_avg
-FROM metric_rollups r JOIN persons p ON p.id = r.person_id
+FROM grafana.metric_rollups r JOIN grafana.persons p ON p.id = r.person_id
 WHERE r.scope = 'self_by_person' AND r.period = 'all' AND p.tracked
 GROUP BY p.display_name ORDER BY 2 DESC NULLS LAST""", 10, 18, w=14, h=12,
             desc="Positive numbers mean you do more of it with this person than you do on average."),
         sql("What you owe people", """
-SELECT p.display_name AS person, f.payload->>'text' AS item, f.window_end::date AS from_chat_on
-FROM findings f JOIN persons p ON p.id = f.person_id
-WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.payload->>'owner' = 'me'
-  AND coalesce(f.payload->>'status', 'open') = 'open'
-ORDER BY f.window_end DESC NULLS LAST""", 0, 30, w=24, h=9),
+SELECT p.display_name AS person, count(*) AS open_loops, max(o.window_end)::date AS latest
+FROM grafana.open_loops o JOIN grafana.persons p ON p.id = o.person_id
+WHERE o.owed_by = 'you' AND o.status = 'open'
+GROUP BY p.display_name ORDER BY 2 DESC, 3 DESC""", 0, 30, w=24, h=9,
+            desc="How many open promises, questions and plans you owe each person. What each one says stays in "
+                 "tealeaves."),
     ]
     return dashboard("tealeaves-self", "tealeaves: Self", p, desc="Your own side of every conversation.")
 
@@ -276,37 +295,38 @@ ORDER BY f.window_end DESC NULLS LAST""", 0, 30, w=24, h=9),
 def topics():
     p = [
         sql("Topics by person", """
-SELECT p.display_name AS person, f.payload->>'name' AS topic, (f.payload->>'count')::int AS sessions
-FROM findings f JOIN persons p ON p.id = f.person_id
-WHERE f.kind = 'topic' AND f.superseded_by IS NULL ORDER BY 3 DESC LIMIT 200""", 0, 0, w=12, h=12),
-        sql("Open loops, everyone", """
-SELECT p.display_name AS person, f.payload->>'text' AS item,
-       CASE f.payload->>'owner' WHEN 'me' THEN 'you' ELSE 'them' END AS owed_by,
-       coalesce(f.payload->>'status', 'open') AS status, f.window_end::date AS from_chat_on
-FROM findings f JOIN persons p ON p.id = f.person_id
-WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL ORDER BY f.window_end DESC NULLS LAST""", 12, 0, w=12, h=12),
-        sql("Recent conversation summaries", """
-SELECT f.window_start::date AS day, p.display_name AS person, f.payload->>'summary' AS summary,
-       f.payload->>'mood' AS mood
-FROM findings f LEFT JOIN persons p ON p.id = f.person_id
-WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND $__timeFilter(f.window_start)
-ORDER BY f.window_start DESC LIMIT 100""", 0, 12, w=24, h=14,
-            desc="Summaries are written by the local model from your messages and stay on this server."),
-        sql("Life events", "SELECT at::date AS day, text FROM annotations WHERE kind = 'life_event' ORDER BY at DESC",
-            0, 26, w=24, h=6),
+SELECT p.display_name AS person, count(*) AS topics, sum(t.sessions) AS sessions, max(t.window_end)::date AS latest
+FROM grafana.topics t JOIN grafana.persons p ON p.id = t.person_id
+GROUP BY p.display_name ORDER BY 3 DESC NULLS LAST LIMIT 50""", 0, 0, w=12, h=12,
+            desc="How many topics came up with each person, and in how many sessions. Their names stay in tealeaves."),
+        sql("Open loops by person", """
+SELECT p.display_name AS person,
+       count(*) FILTER (WHERE o.owed_by = 'you' AND o.status = 'open') AS you_owe,
+       count(*) FILTER (WHERE o.owed_by = 'them' AND o.status = 'open') AS they_owe,
+       count(*) FILTER (WHERE o.status <> 'open') AS closed, max(o.window_end)::date AS latest
+FROM grafana.open_loops o JOIN grafana.persons p ON p.id = o.person_id
+GROUP BY p.display_name ORDER BY 2 DESC, 3 DESC""", 12, 0, w=12, h=12,
+            desc="Open and closed promises, questions and plans. What each one says stays in tealeaves."),
+        sql("Session moods per day", """
+SELECT date_trunc('day', window_start) AS time,
+       count(*) FILTER (WHERE mood = 'positive') AS positive, count(*) FILTER (WHERE mood = 'neutral') AS neutral,
+       count(*) FILTER (WHERE mood = 'negative') AS negative, count(*) FILTER (WHERE mood = 'mixed') AS mixed
+FROM grafana.summaries WHERE $__timeFilter(window_start)
+GROUP BY 1 ORDER BY 1""", 0, 12, w=24, h=10, kind="timeseries", fmt="time_series",
+            desc="The mood the local model gave each summarised session. The summaries stay in tealeaves."),
     ]
-    return dashboard("tealeaves-topics", "tealeaves: Topics and memory", p, time_from="now-90d",
-                     desc="What you talk about, what is still open, and what each conversation was about.")
+    return dashboard("tealeaves-topics", "tealeaves: Topics and open loops", p, time_from="now-90d",
+                     desc="How much you talk about, what is still open and how sessions felt, as counts.")
 
 
 def pipeline():
     p = [
         stat("Hours since last import",
-             "SELECT extract(epoch FROM now() - max(finished_at)) / 3600 FROM imports WHERE status = 'done'", 0, 0,
+             "SELECT extract(epoch FROM now() - max(finished_at)) / 3600 FROM grafana.imports WHERE status = 'done'", 0, 0,
              w=6, unit="h"),
-        stat("Jobs waiting", "SELECT count(*) FROM jobs WHERE status IN ('pending', 'running')", 6, 0, w=6),
-        stat("Jobs failed", "SELECT count(*) FROM jobs WHERE status = 'failed'", 12, 0, w=6),
-        stat("Waiting for your approval", "SELECT count(*) FROM jobs WHERE status = 'awaiting_approval'", 18, 0, w=6),
+        stat("Jobs waiting", "SELECT count(*) FROM grafana.jobs WHERE status IN ('pending', 'running')", 6, 0, w=6),
+        stat("Jobs failed", "SELECT count(*) FROM grafana.jobs WHERE status = 'failed'", 12, 0, w=6),
+        stat("Waiting for your approval", "SELECT count(*) FROM grafana.jobs WHERE status = 'awaiting_approval'", 18, 0, w=6),
         prom("New messages per import", ['last_over_time(tealeaves_import_messages_new{job="tealeaves_pipeline"}[1h])'], 0, 4,
              legend="{{platform}}", interval="1h", kind="timeseries"),
         prom("Jobs pending by queue", ['last_over_time(tealeaves_jobs_pending{job="tealeaves_pipeline"}[1d])'], 12, 4,
@@ -318,11 +338,12 @@ def pipeline():
         prom("Anonymiser recall on the test set", ['last_over_time(tealeaves_anonymiser_recall{job="tealeaves_pipeline"}[30d])'],
              0, 20, w=8, legend="recall", unit="percentunit", minv=0, maxv=1, kind="stat", interval="1h"),
         sql("Imports", """
-SELECT id, started_at, file_name, status, messages_new, messages_updated, chats_skipped, error
-FROM imports ORDER BY id DESC LIMIT 20""", 8, 20, w=16, h=8),
+SELECT id, started_at, finished_at, status, messages_new, messages_updated, chats_skipped
+FROM grafana.imports ORDER BY id DESC LIMIT 20""", 8, 20, w=16, h=8),
         sql("Failed jobs", """
-SELECT id, type, attempts, left(last_error, 200) AS error, finished_at FROM jobs
-WHERE status = 'failed' ORDER BY id DESC LIMIT 50""", 0, 28, w=24, h=8),
+SELECT id, type, attempts, finished_at FROM grafana.jobs
+WHERE status = 'failed' ORDER BY id DESC LIMIT 50""", 0, 28, w=24, h=8,
+            desc="The error text stays in tealeaves, since it can quote chat data."),
     ]
     return dashboard("tealeaves-pipeline", "tealeaves: Pipeline", p, time_from="now-30d",
                      desc="Is the import and analysis pipeline healthy, and what has left the server.")

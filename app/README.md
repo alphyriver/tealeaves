@@ -80,8 +80,8 @@ should list the card.
      `TEALEAVES_PG_HOST` (`127.0.0.1:5433` if Grafana runs on the host; if Grafana runs in another
      container, publish Postgres on the server's LAN IP in `docker-compose.yml` and use that).
    - Mount `secrets/grafana_db_password` at `/run/secrets/tealeaves/grafana_db_password`, or replace
-     the `$__file{...}` line with the password. Grafana logs in as `grafana_ro`, which cannot read
-     message text, pseudonyms or anything waiting for approval.
+     the `$__file{...}` line with the password. Grafana logs in as `grafana_ro`, which reads only
+     the views in schema `grafana`: numbers, counts, dates, labels and people's names, no text from the chats.
 7. Open `http://<server>:8080` (only on the server itself by default; set `API_BIND=0.0.0.0` in a `.env`
    file, ideally behind your HTTPS reverse proxy, to reach it from elsewhere) and sign in as `admin` with the
    password in `secrets/admin_password`. [Signing in](#signing-in) has single sign-on and the rest.
@@ -336,8 +336,8 @@ percent-format scripts, so they open as notebooks in Jupyter or VS Code, and the
     docker compose exec api python -m tealeaves.notebooks.agreement
     docker compose exec api python -m tealeaves.notebooks.stability
 
-Each one connects only as `grafana_ro`, the dashboards' role, which can't read message text, pseudonyms or
-the reviewing model's answers, and refuses any other connection. It prints a Markdown report that names the run it is
+Each one connects only as `grafana_ro`, the dashboards' role, which reads only the views in schema `grafana`,
+and refuses any other connection. It prints a Markdown report that names the run it is
 about. From another machine, set `TEALEAVES_RO_URL` to the role's address. Write the question and what you
 expect in the analysis log before you run one, and paste the finding there afterwards.
 

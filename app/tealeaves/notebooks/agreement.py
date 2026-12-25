@@ -12,7 +12,7 @@ from __future__ import annotations
 from tealeaves import check_status
 from tealeaves.notebooks import _ro
 
-LATEST = """SELECT DISTINCT ON (metric) metric, status, figure, run_id, at FROM metric_status
+LATEST = """SELECT DISTINCT ON (metric) metric, status, figure, run_id, at FROM grafana.metric_status
             ORDER BY metric, id DESC"""
 COMPARED = ("agree", "disagree", "unchecked")  # metrics a model makes; the rest are counts or word lists
 
