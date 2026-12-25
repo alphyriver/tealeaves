@@ -1,0 +1,111 @@
+# Threat model
+
+What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md](privacy.md) lists what can leave the server; this page is about everyone who might try to get at the data. It describes the setup in `app/docker-compose.yml` and was written for the 0.11.0 security review (#22).
+
+## What there is to protect
+
+| Asset | Where it lives | Who needs it |
+|---|---|---|
+| Message text, and the summaries, topics, open loops and quotes made from it | Postgres | worker, api, mcp (pseudonymised) |
+| Real names and identifiers behind the stand-ins | Postgres, encrypted with `pseudonym.key` | worker, api, mcp |
+| The Telegram login (a session gives full access to the account) | Postgres, encrypted with `session.key` | importer, api |
+| The single sign-on client secret | Postgres, encrypted with `session.key`, or `secrets/oidc_client_secret` | api |
+| Sign-in sessions and MCP tokens | Postgres, as SHA-256 hashes only | api, mcp |
+| Secret files: database passwords, keys, the admin password, model API keys | `app/secrets/`, one file each, group 10001, mode 640 | only the services that read each one |
+| Backups | `app/backups/`, encrypted with age to a public key | you, with the private key, off the server |
+
+## Who might try
+
+- **Someone else on your network.** They can reach any port the containers publish. They have no account.
+- **A signed-in user who isn't an admin.** The user role reads pages and changes nothing.
+- **An AI client with an MCP token.** A token lists and calls only the tools in its scope.
+- **A Grafana user** who can query the tealeaves data source in Explore.
+- **The outside model provider**, if you route a job to it or give a token the reviewing model's work tools.
+- **Whoever reads the container logs**, such as a log shipper or a shared log server.
+- **A compromised dependency or a bug in one service.** It gets what that container can read.
+- **Someone with root on the server.** Out of scope: they can read every secret file and the database. Encrypt the disk, keep the server patched, and keep the backup key off it.
+
+## Boundaries and what guards them
+
+### The web app (port 8080)
+
+- **Exposure.** It listens on 127.0.0.1 until you set `API_BIND`. Put it behind an HTTPS reverse proxy before you open it to the network.
+- **Sign-in.** Every page needs a session: either the built-in admin (`secrets/admin_password`) or single sign-on with an allowed group or user.
+  - The session token is random, sent in an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` over HTTPS), and stored only as its hash.
+  - Password tries are limited to 5 a username and 20 an address in 15 minutes. Behind a proxy, `API_TRUSTED_PROXIES` makes the address the client's, not the proxy's (#211).
+- **Requests that skip the proxy.** With `API_TRUSTED_PROXIES` and `API_AUTH_HEADER` set, anything that didn't come through the proxy gets 403 (`api/guard.py`).
+- **Every response:**
+  - a Content-Security-Policy (scripts only from `/static`, no framing);
+  - `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
+- **Forms:** they post only to tealeaves. A redirect after sign-in stays on the site.
+- **User role:** pages that change anything are admin only.
+
+### The MCP server (port 8081)
+
+- **Exposure.** It listens on 127.0.0.1 until you set `MCP_BIND`. With `MCP_ALLOWED_HOSTS` set, other `Host` headers are refused (DNS rebinding).
+- **Tokens.** Each token is 256 random bits, stored as its hash and compared in constant time. A token lists and calls only the tools in its scope.
+- **Limits:**
+  - each token has a rate limit;
+  - each address may present 20 wrong or missing tokens in 15 minutes, then waits (#211);
+  - `MCP_TRUSTED_PROXIES` makes that address the client's behind a proxy.
+- **Records.** Every call is recorded with its token, refused and failed calls too.
+- **What it sends:** names and identifiers become stand-ins, and every response is written to the outbound log.
+
+### Grafana
+
+- **Database role.** Grafana logs in as `grafana_ro`, which reads only the views in schema `grafana` (#210): numbers, counts, dates, labels from fixed lists, and people's display names. It can't read message text, summaries, topic names, open loops' text, quotes, notes, error text, settings, pseudonyms or the sign-in tables.
+- **New tables.** A new table stays out of Grafana until a migration adds a view for it, and a test fails on any text column not on a short named list.
+- **Who sees it.** Anyone who can open the dashboards sees people's names. Put Grafana behind your sign-in, or in a Grafana organization only you can open.
+
+### Postgres (port 5433)
+
+- **Exposure.** Published on 127.0.0.1 only, for a Grafana on the host.
+- **Roles.** The app's role owns the tables. `grafana_ro` is as above.
+
+### The outside model
+
+- **Off by default.** Nothing goes to an outside model unless you route a job type to it or give a token the work tools.
+- **What goes out.** Payloads are pseudonymised, checked for names the app knows, and sent only while the privacy checks pass (#3). The first of each kind waits for your approval.
+- **Records.** The outbound log records each one by hash. [privacy.md](privacy.md) has the details.
+
+### Container logs
+
+- **Errors.** A failed job, import or request logs the exception's class and where it was raised, not its message, which can quote data (#212).
+- **Model output.** A model's answer that fails its schema is logged by rule and place, not content (#63).
+- **Where the full text goes.** The full error stays in the database, for signed-in users.
+
+### Inside the containers
+
+- **Secrets.** Each service mounts only the secret files it reads (#208). The MCP server, the one other apps talk to, can't read the Telegram keys, `session.key`, the outside model's key or the admin password.
+- **Privileges:**
+  - the app images run as uid 10001, not root;
+  - every container drops all Linux capabilities and can't gain privileges; Postgres adds back four it needs to own its data directory (#209);
+  - the web app, the MCP server and the importer run on a read-only root filesystem.
+- **Build checks.** CI audits dependencies, scans the images and the repository for secrets, and runs CodeQL on every pull request.
+
+## What is left to you
+
+- **The disk.** Encrypt it. The database holds message text in the clear, and the secret files sit beside it.
+- **The backup key.** Keep the age private key off the server: anyone with it and a backup can read everything.
+- **The proxy.** Set `API_TRUSTED_PROXIES` (and `MCP_TRUSTED_PROXIES`) to its addresses, or the limits count every client as one.
+- **Grafana.** Decide who can open it: its users see people's names, and the counts and moods they have.
+- **Stand-ins aren't anonymity.** The anonymiser misses some names; its recall on the test set is on the Pipeline dashboard. What it misses can reach an MCP client or the outside model. The checks and the approval step are there to catch it, not to guarantee it.
+- **Sign-in redirects.** Single sign-on builds its redirect address from the request's host. This is safe because the provider accepts only the exact addresses you registered. Register only your real one.
+- **Uploads.** Chat export uploads have no size limit. Only admins can upload.
+
+## Rotating secrets
+
+Replace the file in `app/secrets/` (keep group 10001 and mode 640), then do what the table says. A file the app reads at each use takes effect at once; one read at start needs that service restarted.
+
+| Secret | After replacing it |
+|---|---|
+| `admin_password` | Takes effect at the next sign-in. Sessions already open stay open; end them with Sign out on other devices, under Settings, Sign-in. |
+| `grafana_db_password` | Restart `api`; it sets the role's password at start. Give Grafana the new one. |
+| `postgres_password` | Change the role's password in Postgres first (`ALTER ROLE`), then replace the file and restart every service that reads it. |
+| `mcp_token` | Restart `mcp`. Tokens made on the Integrations page rotate there instead; the old value works for 10 more minutes. |
+| `litellm_master_key`, `model_server_api_key`, `outside_model_api_key` | Restart `litellm`, then the services that read them. |
+| `telegram_api_id`, `telegram_api_hash` | Restart `importer` and `api`; log in to Telegram again if Telegram ends the session. |
+| `oidc_client_secret` | Replace it at the provider and here, or enter it again in Settings, Sign-in. |
+| `session.key` | The stored Telegram login and the stored single sign-on secret can't be read with a new key. Replace it only if it leaked, then log in to Telegram again and enter the client secret again. |
+| `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. |
+| `backup_age_recipient` | The next backup uses the new public key. Keep the old private key for the backups made before. |
