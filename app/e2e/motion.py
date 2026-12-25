@@ -176,6 +176,8 @@ class Checks:
         views = {(w, still): (self.page(w, "/chats", reduced_motion="reduce" if still else "no-preference"),
                               self.page(w, "/status", reduced_motion="reduce" if still else "no-preference"))
                  for w in WIDTHS for still in (False, True)}
+        shots = {f"{w}{'-dark' if scheme == 'dark' else ''}": self.page(w, "/chats", color_scheme=scheme)
+                 for w in WIDTHS for scheme in ("light", "dark")}
 
         def wait(change) -> None:
             for chats, status in views.values():
@@ -209,7 +211,15 @@ class Checks:
             made["job"] = _sql("""INSERT INTO jobs (queue, type, scope, dedupe_key, status, attempts, last_error)
                                   VALUES ('gpu', 'topics', '{}', 'motion-2', 'failed', 3, 'timed out') RETURNING id""")
             _arrive(first, 9)
+        for p in shots.values():  # stopped 90 ms into the refresh that brings the new import, for a picture
+            p.evaluate("""() => document.addEventListener('htmx:afterSettle', () => {
+                const stop = %s; if (document.querySelector('#imports .arrived')) { stop(90); window.stopped = true; }
+            })""" % STOP_AT)
         wait(change)
+        for name, p in shots.items():
+            self.until(p, "window.stopped === true")
+            self.picture(p, f"new-import-{name}", "#imports")
+            p.context.close()
         for (w, still), (chats, status) in views.items():
             self.where = f"{w}{', reduced motion' if still else ''}"
             got = rows(chats)
@@ -219,9 +229,6 @@ class Checks:
             moved = sorted({m["what"] for m in chats.evaluate("moved")})
             self.check("on Chats " + ("nothing moves" if still else "it fades in with a tint"),
                        moved == ([] if still else ["appear", "fresh"]), moved)
-            if not still:
-                chats.evaluate(STOP_AT, 90)
-                self.picture(chats, f"new-import-{w}", "#imports")
             status.wait_for_selector(f"[data-key='job-{made['job']}']", timeout=15000)
             status.wait_for_timeout(100)
             new = status.evaluate("[...document.querySelectorAll('.attention.arrived')].map((el) => el.dataset.key)")

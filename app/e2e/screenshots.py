@@ -270,6 +270,7 @@ def main(argv=None) -> int:
             _deploy(setup.get("deploy", False))
             for width_name, (w, h) in WIDTHS.items():
                 context = browser.new_context(viewport={"width": w, "height": h},
+                                              reduced_motion="reduce",  # a still of the page, not of it moving (#229)
                                               color_scheme="dark" if setup.get("dark") else "light")
                 who = setup.get("session", "admin")
                 if who:
