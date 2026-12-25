@@ -44,8 +44,8 @@ def lookup(token: str | None) -> tuple[dict | None, bool]:
     if not token:
         return None, False
     with db.tx() as conn:
-        days = auth.session_days(cfg.Config.load(conn))
-        return auth.session(conn, token, days)
+        c = cfg.Config.load(conn)
+        return auth.session(conn, token, auth.session_days(c), auth.session_max_days(c))
 
 
 def _cookies(headers: dict) -> dict:
@@ -363,6 +363,7 @@ def settings_context(request: Request, conn, tz) -> dict:
             "redirect_uri": redirect_uri(request), "oidc_admins": auth.oidc_admins(conn),
             "builtin_ready": auth.builtin_password() is not None,
             "days": auth.session_days(cfg.Config.load(conn)),
+            "max_days": auth.session_max_days(cfg.Config.load(conn)),
             "provider": oidc.provider_name(c["issuer"], c["provider_name"]) if c["issuer"] else oidc.DEFAULT_NAME}
 
 

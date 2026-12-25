@@ -92,8 +92,10 @@ should list the card.
 ## Signing in
 
 Every page needs a session; only the sign-in page, the static files and the health check are open. Sessions
-last `auth.session_days` (7) without use and are renewed while you use them. A page left open after its session
-ends stops refreshing and says so, with a link back to it after signing in again.
+last `auth.session_days` (7) without use and are renewed while you use them, but never longer than
+`auth.session_max_days` (30) after signing in, so the sign-in provider checks the account and its groups again.
+Turning single sign-on off ends its sessions. A page left open after its session ends stops refreshing and says
+so, with a link back to it after signing in again.
 
 - **The built-in admin** (`admin`) signs in with the password in `secrets/admin_password` (at least 12
   characters). Nobody types a password into a setup page, and none is stored in the database. Five wrong tries

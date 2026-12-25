@@ -729,3 +729,39 @@ def test_deploy_config_without_groups_lets_anyone_wait(app, conn, provider, depl
     assert "reading%20only" in r.headers["location"] or "reading+only" in r.headers["location"]
     assert c.get("/waiting").headers["location"] == "/"
     assert c.post("/settings/signin/builtin", data={"on": "0"}).status_code == 403
+
+
+def test_a_session_ends_after_the_longest_a_sign_in_lasts(app, conn):
+    """#250: however much it is used, a session ends auth.session_max_days after sign-in."""
+    c = admin(app)
+    assert c.get("/people").status_code == 200
+    conn.rollback()
+    conn.execute("UPDATE auth_sessions SET created_at = now() - interval '31 days', last_seen_at = now()")
+    conn.commit()
+    assert c.get("/people").status_code == 303
+    assert "Longest a sign-in lasts" in admin(app).get("/settings/signin").text
+
+
+def test_sessions_from_single_sign_on_end_when_it_is_turned_off(app, conn, provider):
+    """#250: turning single sign-on off ends its sessions, and one that is left (a database edited by hand) is
+    refused while it is off."""
+    a = admin(app)
+    set_up_oidc(a)
+    c, _ = oidc_sign_in(app, provider)
+    conn.rollback()
+    acc = conn.execute("SELECT id FROM accounts WHERE provider = 'oidc'").fetchone()[0]
+    a.post(f"/settings/signin/accounts/{acc}", data={"action": "admin"})
+    assert c.get("/people").status_code == 200
+    conn.rollback()
+    token_rows = conn.execute("SELECT token_hash, account_id, expires_at FROM auth_sessions WHERE account_id = %s",
+                              (acc,)).fetchall()
+    set_up_oidc(a, enabled="")
+    conn.rollback()
+    assert conn.execute("SELECT count(*) FROM auth_sessions WHERE account_id = %s", (acc,)).fetchone()[0] == 0
+    assert c.get("/people").status_code == 303
+    for h, account, expires in token_rows:  # put back by hand: still no session while single sign-on is off
+        conn.execute("INSERT INTO auth_sessions (token_hash, account_id, expires_at) VALUES (%s, %s, %s)",
+                     (h, account, expires))
+    conn.commit()
+    assert c.get("/people").status_code == 303
+    assert a.get("/people").status_code == 200  # the built-in admin isn't touched

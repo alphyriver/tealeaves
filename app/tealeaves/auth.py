@@ -13,7 +13,9 @@ of an admin letting accounts in one by one. A user reads every page and changes 
 
 A session is a random token in an HttpOnly cookie. Only its SHA-256 is stored, so reading the database doesn't
 let anyone sign in. Sessions last auth.session_days (7) without use and are renewed at most once an hour while
-in use, so an open page doesn't write on every request.
+in use, so an open page doesn't write on every request. However much it is used, a session ends
+auth.session_max_days (30) after sign-in (#250), so the sign-in provider's checks and groups are applied again.
+A session from single sign-on ends when single sign-on is turned off.
 """
 from __future__ import annotations
 
@@ -88,6 +90,14 @@ def session_days(c: cfg.Config) -> int:
         return max(1, int(c.get("auth.session_days") or 7))
     except (TypeError, ValueError):
         return 7
+
+
+def session_max_days(c: cfg.Config) -> int:
+    """How long a session lasts from sign-in however much it is used (#250): at least session_days."""
+    try:
+        return max(session_days(c), int(c.get("auth.session_max_days") or 30))
+    except (TypeError, ValueError):
+        return max(session_days(c), 30)
 
 
 # ---------------------------------------------------------------- accounts
@@ -273,16 +283,20 @@ def start_session(conn, account_id: int, device: str | None = None, days: int = 
     return token
 
 
-def session(conn, token: str | None, days: int = 7) -> tuple[dict | None, bool]:
-    """(the session's account, whether the session was renewed just now). An expired session, or one whose
-    account is turned away or is the built-in admin while it is off, is no session."""
+def session(conn, token: str | None, days: int = 7, max_days: int = 30) -> tuple[dict | None, bool]:
+    """(the session's account, whether the session was renewed just now). An expired session, one older than
+    max_days, or one whose account is turned away, is the built-in admin while it is off, or is from single sign-on
+    while that is off (#250), is no session."""
     if not token:
         return None, False
     row = conn.execute(
-        """SELECT s.id, s.last_seen_at, a.id, a.provider, a.username, a.access, c.builtin_enabled
+        """SELECT s.id, s.last_seen_at, a.id, a.provider, a.username, a.access, c.builtin_enabled, c.oidc_enabled
            FROM auth_sessions s JOIN accounts a ON a.id = s.account_id LEFT JOIN auth_config c ON c.id = 1
-           WHERE s.token_hash = %s AND s.expires_at > now()""", (_hash(token),)).fetchone()
+           WHERE s.token_hash = %s AND s.expires_at > now() AND s.created_at > now() - make_interval(days => %s)""",
+        (_hash(token), max_days)).fetchone()
     if not row or row[5] == "turned_away" or (row[3] == "builtin" and row[6] is False):
+        return None, False
+    if row[3] == "oidc" and not row[7] and not deploy_oidc():  # the deploy config turns it on without the column
         return None, False
     renewed = row[1] < _now() - RENEW_AFTER
     if renewed:
@@ -385,6 +399,8 @@ def save_oidc(conn, *, enabled: bool, issuer: str, client_id: str, allow_kind: s
     conn.execute("""UPDATE auth_config SET oidc_enabled = %s, issuer = %s, client_id = %s, allow_kind = %s,
                     allow_value = %s, updated_at = now() WHERE id = 1""",
                  (enabled, issuer, client_id.strip(), allow_kind, allow_value.strip()))
+    if not enabled:  # turned off: its sessions end now, as the built-in admin's do when that is turned off (#250)
+        conn.execute("DELETE FROM auth_sessions WHERE account_id IN (SELECT id FROM accounts WHERE provider = 'oidc')")
     if secret:
         conn.execute("UPDATE auth_config SET client_secret_enc = %s WHERE id = 1",
                      (_fernet().encrypt(secret.strip().encode()).decode(),))
