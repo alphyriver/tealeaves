@@ -45,7 +45,7 @@
 | phone | Merge waits for a second person | yes |
 | phone | Enter on a checkbox sends nothing | yes |
 | phone | with two, Merge can be pressed | yes |
-| phone | the list and the bar never move | **no**: `([2206.0625, 67.59375], [2227.671875, 89.203125])` |
+| phone | the list and the bar never move | **no**: `([2227.65625, 89.1875], [2227.671875, 89.203125])` |
 | phone | the buttons are tall enough to press | yes |
 | phone | Clear empties the selection and keeps the focus at the bar | yes |
 | phone | the bar stays in view while the list scrolls | yes |
