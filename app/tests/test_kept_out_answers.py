@@ -297,3 +297,42 @@ def test_keeping_a_chat_out_has_your_own_profile_read_again(conn):
     chat_id, _pid = _seed(conn, sessions=1)
     TestClient(app).post(f"/chats/{chat_id}/exclude", follow_redirects=False)
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'self_profile' AND status = 'pending'").fetchone()[0] == 1
+
+
+def test_the_upgrade_clears_readings_of_chats_deleted_before_it(archive, conn):
+    """048, allowed by the owner: only a reading older than a deleted one-to-one chat that read a conversation which
+    is gone. Everything else stays."""
+    from pathlib import Path
+
+    import tealeaves
+    from tealeaves import jobs
+    sql = (Path(tealeaves.__file__).parent / "migrations" / "048_readings_of_deleted_chats.sql").read_text()
+    ana, ben, me, here, gone = archive["ana"], archive["ben"], archive["me"], archive["session"], 999_999
+    conn.execute("DELETE FROM findings WHERE kind IN ('label', 'topic', 'self_profile')")
+
+    def reading(kind, person, sids, days, where="input_ref", by=None):
+        fid = _finding(conn, kind, {"session_ids": sids} if where == "payload" else {}, person)
+        conn.execute("""UPDATE findings SET created_at = now() - make_interval(days => %s), superseded_by = %s,
+                                            input_ref = %s, job_key = %s WHERE id = %s""",
+                     (days, by, json.dumps({"session_ids": sids}) if where == "input_ref" else None, f"k{fid}", fid))
+        return fid
+
+    def left():
+        conn.execute(sql)
+        ids = {r[0] for r in conn.execute("SELECT id FROM findings WHERE kind IN ('label', 'topic', 'self_profile')")}
+        conn.commit()  # drops the migration's own table
+        return ids
+
+    keep = {reading("label", ben, [here], 9), reading("label", ben, [here, gone], 1), reading("topic", ben, [], 9)}
+    out = {reading("label", ana, [here, gone], 9), reading("topic", ana, [gone], 9, "payload"),
+           reading("self_profile", me, [gone, here], 9)}
+    older = reading("label", ana, [here], 20, by=min(out))  # replaced by one that goes
+    conn.execute("DELETE FROM jobs")
+    assert left() == keep | out | {older}  # no chat was ever deleted: conversations were only grouped again
+    conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, excluded, skipped_reason, deleted_at)
+                    VALUES ('telegram', 'gone', 'direct', true, 'deleted', now() - interval '5 days')""")
+    assert left() == keep | {older}
+    assert conn.execute("SELECT superseded_by FROM findings WHERE id = %s", (older,)).fetchone()[0] == older
+    waiting = {(t, k) for t, k in conn.execute("SELECT type, dedupe_key FROM jobs WHERE status = 'pending'")}
+    assert waiting == {(t, jobs.dedupe_key(t, sc)) for t, sc in
+                       (("person_labels", {"person_id": ana}), ("topics", {"person_id": ana}), ("self_profile", {}))}
