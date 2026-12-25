@@ -63,6 +63,22 @@ def test_upload_lands_in_the_inbox_and_returns_to_import(conn, tmp_path, monkeyp
     assert "Export saved." in c.get("/import?uploaded=1").text
 
 
+def test_an_upload_whose_check_fails_leaves_nothing_behind(conn, tmp_path, monkeypatch):
+    from tealeaves.importers import upload_check
+    inbox = tmp_path / "inbox"
+    (tmp_path / "config.yaml").write_text(f"import:\n  inbox_dir: {inbox}\n")
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
+
+    def broken(conn, path, suffix):
+        raise OSError("disk trouble")
+    monkeypatch.setattr(upload_check, "check", broken)
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    raw = TestClient(app, raise_server_exceptions=False)
+    r = raw.post("/import", files={"file": ("result.json", b"{}", "application/json")}, follow_redirects=False)
+    assert r.status_code == 500 and list(inbox.iterdir()) == []
+
+
 def test_import_page_shows_the_pull_and_recent_uploads(conn, monkeypatch):
     from tealeaves import telegram_account as tg
     from test_reading_pages import _seed

@@ -188,8 +188,7 @@ def outside_enabled(c: "Config") -> bool:
 
 # The kinds of work the reviewing model does through the tealeaves MCP server's work tools (#41), with the reviewing model as the MCP client:
 # work kind -> the Checks batch kind it labels. Each is mcp or none (a model can't be checked against its own labels,
-# so there is no local choice), switched on the Settings page and off until you switch it on. Without an outside model
-# API key the outside route stays off.
+# so there is no local choice), switched on the Settings page and off until you switch it on.
 CHECK_JOB_TYPES = {"check_labels": "session_labels", "check_short": "short_sessions", "check_pairs": "pairs",
                    "check_traits": "traits", "check_politeness": "politeness"}
 

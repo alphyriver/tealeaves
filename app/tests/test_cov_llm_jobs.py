@@ -70,7 +70,7 @@ class FakeLLM:
             return {"big_five": {"openness": r(4, "we can meet at the station"), "extraversion": r(9),
                                  "agreeableness": {"score": 3, "evidence": []}},
                     "communication_style": {"warmth": r(4, "we can meet at the station")},
-                    "responsiveness": r(3), "values": [{"value": "family", "confidence": 0.9, "evidence": refs[:1]}],
+                    "responsiveness": r(3), "values": [{"value": "benevolence", "confidence": 0.9, "evidence": refs[:1]}],
                     "interests": ["food"]}
         raise AssertionError(f"unexpected job type {job_type}")
 
@@ -186,11 +186,13 @@ def test_clean_labels_keeps_only_evidenced_ratings_and_caps_confidence():
         },
         "communication_style": None,
         "responsiveness": {"score": 4, "evidence": ["S1", "S2"], "quote": "short"},
-        "values": [{"value": "family", "confidence": 0.9, "evidence": ["S1"]}, {"value": "x", "evidence": []}, "bad"],
-        "humour_styles": {"teasing": 0.5, "affiliative": "lots", "evidence": ["S2"]},
-        "conflict_handling": {"style": "avoids", "confidence": 0.4, "evidence": ["S3"]},
-        "interests": [f"i{n}" for n in range(12)],
-        "style_by_contact": {"Ana": "warmer"},
+        "values": [{"value": "Benevolence", "confidence": 0.9, "evidence": ["S1"]}, {"value": "x", "evidence": []},
+                   {"value": "family", "confidence": 0.9, "evidence": ["S1"]}, "bad"],  # not a value the prompt allows
+        "humour_styles": {"teasing": 0.5, "affiliative": "lots", "self_deprecating": -0.2, "self_enhancing": 3,
+                          "evidence": ["S2"]},
+        "conflict_handling": {"style": "avoiding", "confidence": 1.4, "evidence": ["S3"]},
+        "interests": [f"i{n}" for n in range(11)] + ["x" * 200],
+        "style_by_contact": [{"person": "Ana", "note": "warmer"}, {"person": "Ben"}, "bad"],
     }
     out, conf = _clean_labels(res, refs, min_disagreements_ok=False, sample=sample)
     bf = out["big_five"]
@@ -202,13 +204,20 @@ def test_clean_labels_keeps_only_evidenced_ratings_and_caps_confidence():
     assert bf["extraversion"]["score"] == 1.0 and bf["extraversion"]["confidence"] == CONF_CAP_BAD_QUOTE
     assert out["communication_style"] == {}
     assert out["responsiveness"]["confidence"] == CONF_CAP_BAD_QUOTE  # too short a quote
-    assert out["values"] == [{"value": "family", "confidence": 0.5, "evidence": [11], "support": "weak"}]
-    assert out["humour_styles"] == {"teasing": 0.5, "evidence": [22], "support": "experimental"}
+    assert out["values"] == [{"value": "benevolence", "confidence": 0.5, "evidence": [11], "support": "weak"}]
+    assert out["humour_styles"] == {"teasing": 0.5, "self_deprecating": 0.0, "self_enhancing": 1.0,  # shares: 0 to 1
+                                    "evidence": [22], "support": "experimental"}
     assert "conflict_handling" not in out  # too few disagreements to rate it
-    assert out["interests"] == [f"i{n}" for n in range(8)] and out["style_by_contact"] == {"Ana": "warmer"}
+    assert out["interests"] == [f"i{n}" for n in range(8)]
+    assert out["style_by_contact"] == [{"person": "Ana", "note": "warmer"}]  # one without a note is dropped
     assert conf == pytest.approx((0.9 + 0.4 + 0.4 + 0.4) / 4)
     out2, _ = _clean_labels(res, refs, min_disagreements_ok=True, sample=sample)
-    assert out2["conflict_handling"] == {"style": "avoids", "confidence": 0.4, "evidence": [33], "support": "weak"}
+    assert out2["conflict_handling"] == {"style": "avoiding", "confidence": 1.0, "evidence": [33], "support": "weak"}
+    odd = {**res, "conflict_handling": {"style": "shouting", "confidence": 0.4, "evidence": ["S3"]},
+           "interests": ["  ", "x" * 200], "style_by_contact": {"Ana": "warmer"}}
+    out3, _ = _clean_labels(odd, refs, min_disagreements_ok=True, sample=sample)
+    assert "conflict_handling" not in out3 and "style_by_contact" not in out3  # not an allowed style; not a list
+    assert out3["interests"] == ["x" * 60]
 
 
 def test_clean_labels_with_nothing_usable_has_zero_confidence():
@@ -338,9 +347,9 @@ def test_outside_route_never_runs_for_an_excluded_person(conn, tmp_path, monkeyp
     chat_id, pid = _seed(conn, sessions=1)
     conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (pid,))
     c = _cfg(analysis__routes={"session_summary": "outside"}, analysis__outside={"enabled": True, "require_preview": "never"})
-    with pytest.raises(PermissionError, match="excluded person"):
-        _summarise(conn, chat_id, c=c)
-    conn.rollback()
+    # The summary job stops at the person check (#240); send_to_outside refuses an excluded person too (outbound tests).
+    ctx, res = _summarise(conn, chat_id, c=c)
+    assert res == {"skipped": "not tracked or excluded"} and ctx.llm.calls == []
     assert conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0
 
 
@@ -565,7 +574,7 @@ def test_person_labels_store_cleaned_ratings_with_words_and_confidence(conn):
     # the same quote twice keeps only the first; two sessions of evidence cap confidence at 0.7
     assert "quote" not in payload["communication_style"]["warmth"]
     assert payload["big_five"]["openness"]["confidence"] == 0.7
-    assert payload["values"][0]["value"] == "family" and payload["interests"] == ["food"]
+    assert payload["values"][0]["value"] == "benevolence" and payload["interests"] == ["food"]
     assert "conflict_handling" not in payload  # three disagreements are fewer than five
     assert conf == pytest.approx(res["confidence"], abs=0.01) and 0 < conf <= 0.7
     body = ctx.llm.calls[-1]["messages"][1]["content"]
@@ -578,12 +587,16 @@ def test_person_labels_store_cleaned_ratings_with_words_and_confidence(conn):
 def test_self_profile_skips_without_summaries_or_words(conn):
     from tealeaves.analysis import llm_jobs
     chat_id, pid = _seed(conn, sessions=2)
-    assert llm_jobs.job_self_profile(_ctx(conn), {}) == {"skipped": "no summaries yet"}
+    few = _cfg(analysis__label_min_words=1)
+    assert llm_jobs.job_self_profile(_ctx(conn, c=few), {}) == {"skipped": "no summaries yet"}
     _summarise(conn, chat_id)
     res = llm_jobs.job_self_profile(_ctx(conn, c=_cfg(analysis__label_min_words=100000)), {})
     assert res["skipped"].startswith("only ") and "of your words" in res["skipped"]
+    # Untracked: their chat neither counts your words nor gives summaries, unless analysis.tracked_only_llm is off.
     conn.execute("UPDATE persons SET tracked = false WHERE id = %s", (pid,))
-    assert llm_jobs.job_self_profile(_ctx(conn), {}) == {"skipped": "no summaries yet"}
+    assert llm_jobs.job_self_profile(_ctx(conn, c=few), {}) == {"skipped": "only 0 of your words in the window"}
+    loose = _cfg(analysis__label_min_words=1, analysis__tracked_only_llm=False)
+    assert "skipped" not in llm_jobs.job_self_profile(_ctx(conn, c=loose), {})
 
 
 @needs_db

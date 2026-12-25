@@ -29,7 +29,8 @@ def dedupe_key(job_type: str, scope: dict) -> str:
 
 
 def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
-            delay_seconds: int = 0) -> int | None:
+            delay_seconds: int = 0) -> int:
+    """Queue a job, or raise the priority of the same job already waiting. Returns the job's id either way."""
     scope = scope or {}
     key = dedupe_key(job_type, scope)
     run_after = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
@@ -41,7 +42,7 @@ def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
            RETURNING id""",
         (queue_for(job_type), job_type, Jsonb(scope), key, priority, run_after),
     ).fetchone()
-    return row[0] if row else None
+    return row[0]
 
 
 # Jobs that run a language model. Outside analysis.llm_hours they wait; classification still runs.
@@ -67,7 +68,7 @@ def claim(conn, queue: str, leave: tuple[str, ...] = ()):
 def finish(conn, job_id: int, status: str = "done", error: str | None = None) -> None:
     conn.execute(
         "UPDATE jobs SET status = %s, finished_at = now(), last_error = %s WHERE id = %s",
-        (status, error, job_id),
+        (status, error[:4000] if error else error, job_id),
     )
 
 
@@ -90,6 +91,7 @@ def fail(conn, job_id: int, attempts: int, error: str, max_attempts: int = 3) ->
 
 
 def pending_counts(conn) -> dict[str, int]:
+    """Jobs waiting or running, per queue: what the tealeaves_jobs_pending metric counts."""
     rows = conn.execute(
         "SELECT queue, count(*) FROM jobs WHERE status IN ('pending', 'running') GROUP BY queue"
     ).fetchall()

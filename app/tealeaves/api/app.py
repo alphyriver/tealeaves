@@ -12,6 +12,7 @@ import json
 import logging
 import os
 import re
+import secrets
 import shutil
 from datetime import date, datetime, timedelta
 from pathlib import Path
@@ -522,7 +523,8 @@ def retry_job(job_id: int):
             conn.execute("DELETE FROM jobs WHERE id = %s", (job_id,))
             return RedirectResponse("/?msg=" + quote_plus("The same work is already queued again, so the failed "
                                                          "copy was cleared."), status_code=303)
-        conn.execute("UPDATE jobs SET status = 'pending', attempts = 0, run_after = now() WHERE id = %s", (job_id,))
+        conn.execute("""UPDATE jobs SET status = 'pending', attempts = 0, run_after = now(), last_error = NULL,
+                               finished_at = NULL WHERE id = %s""", (job_id,))
     return RedirectResponse("/", status_code=303)
 
 
@@ -571,11 +573,15 @@ async def upload(file: UploadFile):
     suffix = Path(name).suffix.lower()
     if suffix not in (".json", ".zip", ".html"):
         return RedirectResponse("/import?upload_error=not_export", status_code=303)
-    tmp = inbox / f".upload-{datetime.now():%Y%m%d%H%M%S}.part"
+    tmp = inbox / f".upload-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}.part"  # two at once don't meet
     with open(tmp, "wb") as f:
         shutil.copyfileobj(file.file, f, 1 << 20)
-    with db.tx() as conn:
-        verdict, when = upload_check.check(conn, tmp, suffix)
+    try:
+        with db.tx() as conn:
+            verdict, when = upload_check.check(conn, tmp, suffix)
+    except Exception:
+        tmp.unlink(missing_ok=True)  # a check that fails leaves no half-checked upload in the inbox
+        raise
     if verdict != "ok":
         tmp.unlink()
         if verdict == "duplicate":
@@ -1292,8 +1298,13 @@ def toggle_person(request: Request, pid: int, field: str = Form(...), compact: s
     if field not in ("tracked", "excluded"):
         return HTMLResponse("bad field", status_code=400)
     with db.tx() as conn:
-        new = conn.execute(f"UPDATE persons SET {field} = NOT {field} WHERE id = %s RETURNING {field}",
-                           (pid,)).fetchone()[0]
+        if pid == db.me_person_id(conn):  # you are always tracked and never excluded
+            return HTMLResponse("You are always tracked.", status_code=400)
+        hit = conn.execute(f"UPDATE persons SET {field} = NOT {field} WHERE id = %s RETURNING {field}",
+                           (pid,)).fetchone()
+        if hit is None:
+            return HTMLResponse("No such person.", status_code=404)
+        new = hit[0]
         if field == "tracked" and new:
             jobs.enqueue(conn, "track_changed", {"person_id": pid}, priority=15)
         if field == "excluded" and new:
