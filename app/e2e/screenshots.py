@@ -112,6 +112,14 @@ def _gpu_hold(on: bool) -> None:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
+def _keep_out(chat_id: int, out: bool) -> None:
+    """One chat kept out, as its Exclude button does it, or let in again."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("UPDATE chats SET excluded = %s, skipped_reason = %s WHERE id = %s",
+                     (out, "excluded" if out else None, chat_id))
+
+
 def _held(held: tuple = ()) -> None:
     """Jobs for the outside model set aside in a waiting status: (type, status) each, or none (#235)."""
     from tealeaves import db
@@ -199,6 +207,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-answered", "/ask/1", {}),
         ("ask-answered-dark", "/ask/1", {"dark": True}),
         ("ask-answered-outdated", "/ask/3", {}),
+        ("ask-kept-out", "/ask", {"keep_out": True}),
+        ("ask-refused", "/ask", {"fill": {"[name=question]": "When did we last talk about moving?",
+                                          "[name=date_from]": "2026-06-30", "[name=date_to]": "2026-06-01"},
+                                 "press": ".askform button"}),
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
@@ -297,6 +309,7 @@ def main(argv=None) -> int:
             _backup(setup.get("backup", "ok"))
             _gpu_hold(setup.get("gpu_hold", False))
             _reader(setup.get("reader"))
+            _keep_out(seeded["chat"], setup.get("keep_out", False))
             _held(setup.get("held", ()))
             _oidc(setup.get("oidc", False))
             _deploy(setup.get("deploy", False))
@@ -322,6 +335,11 @@ def main(argv=None) -> int:
                 if status >= 400:
                     problems.append(f"{name} ({width_name}): HTTP {status}")
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
+                for field, value in setup.get("fill", {}).items():
+                    page.fill(field, value)
+                if setup.get("press"):  # a form sent, for the page that comes back
+                    page.click(setup["press"])
+                    page.wait_for_load_state("networkidle")
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
                 page.screenshot(path=str(out / file), full_page=True)

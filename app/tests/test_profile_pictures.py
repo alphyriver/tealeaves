@@ -253,7 +253,8 @@ def test_switched_off_nothing_is_fetched_or_shown(conn, pull):
     client = _client()
     assert client.get(f"/people/{ann}/photo").status_code == 404
     page = client.get(f"/people/{ann}").text
-    assert "<img" not in page and 'data-initials="AE"' in page
+    main = page[page.index("<main"):]  # the contents beside it carry the logo
+    assert "<img" not in main and 'data-initials="AE"' in main
     assert pull(_user(1, 10, is_self=True), [_user(42)], {}) == []
     assert photos.stored(conn) == {}
 
