@@ -36,7 +36,7 @@ The demo shows what is already in its database: the worker, the local model and 
 - **You can forget someone completely**, and their messages are kept out of later imports.
 - **No guesses about sensitive matters.** The model's prompts tell it never to guess at anyone's health, sexuality, religion or politics, and nothing it writes is diagnostic.
 
-How each of these works, and where it still depends on you: [privacy and anonymisation](docs/privacy.md).
+How each of these works, and where it still depends on you: [privacy and anonymisation](docs/privacy.md) and the [threat model](docs/threat-model.md).
 
 ## Running it on your own chats
 
@@ -76,6 +76,7 @@ Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGEL
 | [Architecture](docs/architecture.md) | How the containers and data fit together |
 | [Metrics reference](docs/metrics-reference.md) | Every metric and rating, the research behind it, and how far to trust it |
 | [Privacy and anonymisation](docs/privacy.md) | What can leave the server and how |
+| [Threat model](docs/threat-model.md) | What tealeaves protects, from whom, how, what is left to you, and rotating secrets |
 | [Stock-take](docs/stock-take.md) | What's built, what's missing, what's untested |
 | [Releasing](docs/releasing.md) | How versions, images and GitHub releases are made, and how to run a released image |
 | [Upgrading Postgres](docs/upgrading-postgres.md) | The automatic move from Postgres 16 to 19, and rolling back |
