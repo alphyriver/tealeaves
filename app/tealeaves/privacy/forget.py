@@ -15,6 +15,11 @@ rewritten to suppression_key() hashes. An import that meets one of their ids res
 tombstone, and importers.common.write_chats then leaves their messages and their direct chats out. The
 hash needs the original id to match, so the tombstone itself names nobody.
 
+Also kept: a keyed hash of each of their name forms (forgotten_name_hashes), with no link to the tombstone or to
+anyone, keyed with a key derived from pseudonym.key. It is read only by the name model's training, to leave their
+mentions in other people's messages out of what it learns instead of teaching their names as ordinary words
+(#255). Without pseudonym.key nothing is kept.
+
 A trained name model still holds what it learned from their names until it is trained again; the privacy gate's
 name model check counts the people forgotten since it was trained (gate.forgotten_since, #255).
 """
@@ -90,6 +95,16 @@ def forget(conn, pid: int) -> dict:
                      AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'failed')"""):
         conn.execute(sql, {"p": pid, "ps": str(pid)})
 
+    # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model
+    # leaves their mentions in other people's messages out of what it learns, instead of teaching their names as
+    # ordinary words (#255).
+    from .names_train import forget_names
+    display, nicks, gone = conn.execute(
+        "SELECT display_name, nicknames, forgotten_at IS NOT NULL FROM persons WHERE id = %s", (pid,)).fetchone()
+    usernames = [r[0] for r in conn.execute(
+        "SELECT username FROM handles WHERE person_id = %s AND username IS NOT NULL", (pid,))]
+    names_kept = 0 if gone else forget_names(conn, display, nicks, usernames)
+
     # Handles become hashes: enough to recognise them in a later import, not enough to name them.
     for hid, platform, uid in conn.execute(
             "SELECT id, platform, platform_user_id FROM handles WHERE person_id = %s", (pid,)).fetchall():
@@ -109,4 +124,4 @@ def forget(conn, pid: int) -> dict:
     # running job saves meanwhile (it locks the summaries it read) is found too.
     ask.forget_person(conn, pid, their_sessions)
     jobs.enqueue(conn, "rollups", {}, priority=30)
-    return {"chats": len(direct), "messages": deleted_messages, "groups": len(groups)}
+    return {"chats": len(direct), "messages": deleted_messages, "groups": len(groups), "name_hashes": names_kept}

@@ -122,7 +122,10 @@ def _required_reads(entry: str) -> set[str]:
 def test_a_secret_a_service_cannot_run_without_is_mounted():
     # Reachable is wider than used: the MCP server imports telegram_account only to read the account's row for
     # import_status, never to decrypt it, so it needs none of the Telegram keys. Listed here on purpose.
-    not_used = {"mcp": {"session.key", "telegram_api_id", "telegram_api_hash"}}
+    not_used = {"mcp": {"session.key", "telegram_api_id", "telegram_api_hash"},
+                # The importer imports privacy.forget only for suppression_key and forgotten_ids. forget() itself runs
+                # in the web app, and the names it hashes (#255) reach the anonymiser's word lists, not its Keyring.
+                "importer": {"pseudonym.key"}}
     # (The web app reaches the model client through modules it shares with the worker, but calls no model: its
     # anonymiser preview runs without the model sweep, and the privacy gate reads the worker's record, #102. Those
     # reads all pass required=False, so this check doesn't list them.)

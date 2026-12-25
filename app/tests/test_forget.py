@@ -8,6 +8,13 @@ import pytest
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
 T0 = datetime(2026, 12, 1, 9, tzinfo=timezone.utc)
+
+
+@pytest.fixture(autouse=True)
+def no_key(tmp_path, monkeypatch):
+    """No pseudonym.key unless a test writes one: Forget then keeps no name hashes (#255)."""
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    return tmp_path
 VEC = "[" + ",".join(["0.1"] * 1024) + "]"
 
 
@@ -78,7 +85,7 @@ def test_forget_deletes_everything_about_them(conn):
     s = _seed(conn)
     res = forget(conn, s["ana"])
     conn.commit()
-    assert res == {"chats": 1, "messages": 5, "groups": 1}   # 4 in the direct chat, 1 in the group
+    assert res == {"chats": 1, "messages": 5, "groups": 1, "name_hashes": 0}   # 4 direct, 1 in the group; no key
     ana, direct, group = s["ana"], s["direct"], s["group"]
 
     # Direct chat: a nameless stub that can't be included again.
@@ -132,7 +139,7 @@ def test_forget_twice_is_harmless(conn):
     from tealeaves.privacy.forget import forget
     s = _seed(conn)
     forget(conn, s["ana"])
-    assert forget(conn, s["ana"]) == {"chats": 0, "messages": 0, "groups": 0}
+    assert forget(conn, s["ana"]) == {"chats": 0, "messages": 0, "groups": 0, "name_hashes": 0}
     assert count(conn, "SELECT count(*) FROM handles WHERE person_id = %s", s["ana"]) == 1
 
 
@@ -160,3 +167,40 @@ def test_rebuilt_sessions_drop_stale_embeddings(conn):
     build_sessions(conn, s["direct"], 3)       # no messages left: removed
     assert count(conn, "SELECT count(*) FROM sessions WHERE id = %s", sid) == 0
     assert count(conn, "SELECT count(*) FROM embeddings WHERE scope = 'session' AND ref_id = %s", sid) == 0
+
+
+def _with_key(no_key):
+    from cryptography.fernet import Fernet
+    (no_key / "pseudonym.key").write_text(Fernet.generate_key().decode())
+
+
+def test_forget_keeps_hashes_of_their_name_forms_and_never_the_names(conn, no_key):
+    from tealeaves.privacy import names_train
+    from tealeaves.privacy.forget import forget
+    _with_key(no_key)
+    s = _seed(conn)
+    conn.execute("UPDATE persons SET display_name = 'Ann Example', nicknames = '{annie}' WHERE id = %s", (s["ana"],))
+    conn.execute("UPDATE handles SET username = '@ann_ex' WHERE person_id = %s", (s["ana"],))
+    res = forget(conn, s["ana"])
+    conn.commit()
+    forms = names_train.person_forms("Ann Example", ["annie"], ["@ann_ex"])
+    assert {"ann example", "annie", "ann_ex"} <= forms  # the full name, the nickname and the username
+    assert res["name_hashes"] == len(forms)
+    stored = {bytes(r[0]) for r in conn.execute("SELECT hash FROM forgotten_name_hashes")}
+    key = names_train.forgotten_key()
+    assert stored == {names_train.form_hash(key, f) for f in forms}
+    raw = b"".join(stored)
+    assert all(f.encode() not in raw for f in forms)  # hashes only
+    assert conn.execute("SELECT count(*) FROM information_schema.columns "
+                        "WHERE table_name = 'forgotten_name_hashes'").fetchone()[0] == 1  # no link to anyone
+    assert conn.execute("SELECT has_table_privilege('grafana_ro', 'forgotten_name_hashes', 'SELECT')"
+                        ).fetchone()[0] is False
+
+
+def test_forget_without_a_key_keeps_no_hashes_and_still_forgets(conn, caplog):
+    from tealeaves.privacy.forget import forget
+    s = _seed(conn)
+    res = forget(conn, s["ana"])
+    assert res["name_hashes"] == 0 and res["messages"] == 5
+    assert count(conn, "SELECT count(*) FROM forgotten_name_hashes") == 0
+    assert "weren't kept for training" in caplog.text and "Ana" not in caplog.text
