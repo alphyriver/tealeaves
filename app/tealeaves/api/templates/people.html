@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager, pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}
 {% block title %}People{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
@@ -42,8 +42,9 @@ Each strip is the last 52 weeks, scaled to that person on a square-root scale so
 <span class="controls">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</span></span>
 </li>{% endfor %}
 </ol>
-{% if all_tracked %}<p><a href="/people">Show the first 6 again</a></p>
-{% elif tracked_total > tracked_rows|length %}<p><a href="/people?tracked=all#tracked">All {{ tracked_total }} tracked people</a></p>{% endif %}
+{% if all_tracked %}{{ pager_of('/people', tracked_paged, {'tracked': 'all'}, 'tracked_page', '#tracked') }}
+<p><a href="/people#tracked">Show the first 6 again</a></p>
+{% elif tracked_total > tracked_rows|length %}<p><a href="/people?tracked=all#tracked">See all {{ tracked_total }} tracked people</a></p>{% endif %}
 {% elif with_messages %}
 <p class="key">Track someone to read their profile: what you talk about, what's left open, and how they come across.</p>
 {% endif %}

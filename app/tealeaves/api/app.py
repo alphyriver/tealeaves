@@ -452,6 +452,20 @@ def check_page(request: Request, bid: int):
         return _check_page(request, conn, batch, request.query_params.get("error"))
 
 
+LIST_PAGE = 50  # rows a page of every long list (#269), as the paged tables already have
+
+
+def _page_of(items: list, page: int, size: int | None = None) -> dict:
+    """One page of a long list, for the pager in _pager.html (#269): a page past either end shows the first or the
+    last. A list that can grow past one page is paged this way; it never opens whole in place."""
+    size = size or LIST_PAGE
+    pages = max(1, -(-len(items) // size))
+    page = min(max(page, 1), pages)
+    rows = items[(page - 1) * size:page * size]
+    return {"rows": rows, "page": page, "pages": pages, "first": (page - 1) * size + 1 if rows else 0,
+            "last": (page - 1) * size + len(rows), "total": len(items)}
+
+
 CHATS_IMPORTS = 6  # rows of the imports table on Chats (#222); the rest are on /imports
 IMPORTS_PAGE = 50
 IMPORT_SHOWS = {"all": "", "pulls": "WHERE i.source = 'api'", "uploads": "WHERE i.source <> 'api'"}
@@ -744,7 +758,7 @@ def _telegram_redirect(msg: str | None = None, error: str | None = None) -> Redi
 
 TELEGRAM_GROUPS = (("direct", "One to one", ("direct",)), ("group", "Groups", ("group",)),
                    ("other", "Channels, bots and Saved Messages", ("channel", "bot", "saved")))
-TELEGRAM_FIRST_ROWS = 8  # each group lists its most recent 8 chats until Show all opens the rest in place
+TELEGRAM_FIRST_ROWS = 8  # each group lists its most recent 8 chats; See all pages through the rest (#269)
 
 
 def _telegram_state(stored: int, last_stored, last_message, on: bool, pulling: bool) -> str:
@@ -763,7 +777,8 @@ def _telegram_state(stored: int, last_stored, last_message, on: bool, pulling: b
 @app.get("/telegram", response_class=HTMLResponse)
 def telegram_page(request: Request, msg: str | None = None, error: str | None = None, q: str = "",
                   show: str = "all", open: str = ""):
-    """Connect Telegram, see where pulls are, answer for new chats, and switch chats on or off."""
+    """Connect Telegram, see where pulls are, answer for new chats, and switch chats on or off. Each group of chats
+    shows its most recent 8; ?open=<group>, or a search or filter, pages through it, 50 a page (?page_<group>=N)."""
     q, show = q.strip(), show if show in ("all", "pulled", "not") else "all"
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -819,10 +834,21 @@ def telegram_page(request: Request, msg: str | None = None, error: str | None = 
             chats = [x for x in chats if x["on"] == (show == "pulled")]
         narrowed = bool(q) or show != "all"
         closed = key == "other" and not narrowed and open != key
-        shown = chats if narrowed or open == key else chats[:TELEGRAM_FIRST_ROWS]
+        paged = narrowed or open == key
+        try:
+            asked = int(request.query_params.get(f"page_{key}") or 1)
+        except ValueError:
+            asked = 1
+        page = _page_of(chats, asked) if paged else None
+        shown = page["rows"] if paged else chats[:TELEGRAM_FIRST_ROWS]
         groups.append({"key": key, "label": label, "total": total, "pulled": pulled, "matching": len(chats),
-                       "rows": [] if closed else shown, "closed": closed,
-                       "more": 0 if closed else len(chats) - len(shown)})
+                       "rows": [] if closed else shown, "closed": closed, "paged": page,
+                       "more": 0 if closed or paged else len(chats) - len(shown)})
+    # Each group's pager keeps the search, the filter, the open group and the other groups' pages.
+    state = {"q": q, "show": show if show != "all" else "", "open": open}
+    pages_now = {f"page_{g['key']}": g["paged"]["page"] for g in groups if g["paged"] and g["paged"]["page"] > 1}
+    for g in groups:
+        g["params"] = state | {k: v for k, v in pages_now.items() if k != f"page_{g['key']}"}
     next_pull = None
     if nightly:
         from croniter import croniter
@@ -831,16 +857,20 @@ def telegram_page(request: Request, msg: str | None = None, error: str | None = 
                   answer=tg.policy(mode), creds=tg.api_credentials() is not None, nightly=nightly,
                   next_pull=next_pull, running=running, finished=finished, waiting=waiting, today=now.date(),
                   group_limit=limit, pull_waiting=bool(requested and requested != started), q=q, show=show,
-                  open=open, msg=msg, error=error, tz=tz, paused=paused)
+                  open=open, pages_now=pages_now, first_rows=TELEGRAM_FIRST_ROWS, msg=msg, error=error, tz=tz, paused=paused)
 
 
 def _telegram_back(form, msg: str | None = None) -> RedirectResponse:
-    """Back to the Telegram page with the search, filter and open group the form came from."""
+    """Back to the Telegram page with the search, filter, open group and pages the form came from, at the group the
+    chat is in when one chat was switched."""
     from urllib.parse import urlencode
-    keep = {k: str(form.get(k)) for k in ("q", "show", "open") if form.get(k) and form.get(k) != "all"}
+    names = ("q", "show", "open", *(f"page_{key}" for key, _, _ in TELEGRAM_GROUPS))
+    keep = {k: str(form.get(k)) for k in names if form.get(k) and form.get(k) not in ("all", "1")}
     if msg:
         keep["msg"] = msg
-    return RedirectResponse("/telegram" + (f"?{urlencode(keep)}" if keep else "") + "#chats", status_code=303)
+    at = str(form.get("at") or "")
+    anchor = f"#g-{at}" if at in {key for key, _, _ in TELEGRAM_GROUPS} else "#chats"
+    return RedirectResponse("/telegram" + (f"?{urlencode(keep)}" if keep else "") + anchor, status_code=303)
 
 
 @app.post("/telegram/chats/pull")
@@ -1062,9 +1092,10 @@ def _people_rows(conn, me: int | None, tz) -> list[dict]:
 
 @app.get("/people", response_class=HTMLResponse)
 def people(request: Request, q: str = "", who: str = "all", sort: str = "messages", page: int = 1,
-           tracked: str = ""):
+           tracked: str = "", tracked_page: int = 1):
     """The people you track first (6 rows, the ones that most need a look), then everyone else in a table of
-    50 a page that you can search, filter and sort. ?tracked=all lists every tracked person instead."""
+    50 a page that you can search, filter and sort. ?tracked=all pages through every tracked person instead, 50 a
+    page (?tracked_page=N)."""
     q, who = q.strip(), who if who in PEOPLE_WHO else "all"
     sort = sort if sort in PEOPLE_SORTS else "messages"
     with db.tx() as conn:
@@ -1125,8 +1156,10 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
     for r in shown:
         r["when"] = _when(r["last"], now)
         r["bar_mine"], r["bar_theirs"] = 100 * r["mine"] / peak, 100 * r["theirs"] / peak
-    return render(request, "people.html", tracked_rows=followed if tracked == "all" else followed[:TRACKED_FIRST_ROWS],
-                  tracked_total=len(followed), all_tracked=tracked == "all", everyone=everyone, spread=spread,
+    tracked_paged = _page_of(followed, tracked_page) if tracked == "all" else None
+    return render(request, "people.html",
+                  tracked_rows=tracked_paged["rows"] if tracked_paged else followed[:TRACKED_FIRST_ROWS],
+                  tracked_total=len(followed), all_tracked=tracked == "all", tracked_paged=tracked_paged, everyone=everyone, spread=spread,
                   with_messages=len(rows) - counts["excluded"], people=shown, total=len(pool), page=page,
                   pages=pages, first=(page - 1) * PEOPLE_PAGE + 1, last=(page - 1) * PEOPLE_PAGE + len(shown),
                   pictures=pictures, q=q, who=who, sort=sort, whos=PEOPLE_WHO, sorts=PEOPLE_SORTS, counts=counts)
@@ -1515,9 +1548,11 @@ def chats_imports(request: Request):
 
 
 @app.get("/chats", response_class=HTMLResponse)
-def chats(request: Request, q: str = "", show: str = "all", page: int = 1, excluded: int = 0, kept: str = ""):
+def chats(request: Request, q: str = "", show: str = "all", page: int = 1, excluded: int = 0, kept: str = "",
+          kept_page: int = 1):
     """Every stored chat, 50 to a page, with where it came from and how far it is imported; then the chats kept
-    out of imports. ?excluded=<id> shows the Undo line after an exclude."""
+    out of imports, the first 8 or, with ?kept=all, 50 a page (?kept_page=N). ?excluded=<id> shows the Undo line
+    after an exclude."""
     q, show = q.strip(), show if show in CHAT_SHOWS else "all"
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -1531,13 +1566,15 @@ def chats(request: Request, q: str = "", show: str = "all", page: int = 1, exclu
     pages = max(1, -(-len(found) // CHATS_PAGE))
     page = min(max(page, 1), pages)
     undo = next((k for k in kept_out if k["id"] == excluded and not k["deleted"]), None)
+    kept_paged = _page_of(kept_out, kept_page) if kept == "all" else None
     return render(request, "chats.html", chats=found[(page - 1) * CHATS_PAGE:page * CHATS_PAGE], total=len(found),
                   **recent,
                   page=page, pages=pages, first=(page - 1) * CHATS_PAGE + 1,
                   last=min(page * CHATS_PAGE, len(found)), q=q, show=show, shows=CHAT_SHOWS, counts=counts,
                   pictures=pictures, messages=sum(r["messages"] for r in rows), from_api=sum(1 for r in rows if r["api"]),
                   from_upload=sum(1 for r in rows if r["uploaded"]), undo=undo,
-                  kept=kept_out if kept == "all" else kept_out[:KEPT_OUT_FIRST_ROWS], kept_total=len(kept_out))
+                  kept=kept_paged["rows"] if kept_paged else kept_out[:KEPT_OUT_FIRST_ROWS], kept_total=len(kept_out),
+                  kept_paged=kept_paged)
 
 
 @app.post("/chats/{chat_id}/include-again")

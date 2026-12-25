@@ -246,6 +246,11 @@ def seed(today: date | None = None) -> dict:
                          (platform_chat_id, kind, title, members, last, kind == "direct"))
         conn.execute("""INSERT INTO telegram_dialogs (platform_chat_id, kind, title, last_message_at, first_seen_at)
                         VALUES ('demo-new-1', 'direct', 'Hana Sato', now(), now() - interval '1 hour')""")
+        # More one-to-one chats on the Telegram account than were ever pulled, so the chat list pages (#269).
+        for i in range(60):
+            conn.execute("""INSERT INTO telegram_dialogs (platform_chat_id, kind, title, last_message_at, first_seen_at)
+                            VALUES (%s, 'direct', %s, now() - %s * interval '3 days', now() - interval '30 days')""",
+                         (f"demo-contact-{i}", f"Contact {i + 1:02}", i + 20))
         cfg.set_ui_setting(conn, "import.platforms.telegram.selection", "only")
 
         laptop, _ = tokens.create(conn, "laptop", list(tokens.READ_TOOLS))

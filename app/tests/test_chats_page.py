@@ -132,5 +132,27 @@ def test_the_kept_out_list_shows_eight_then_links_to_all(conn):
     conn.commit()
     client = _client()
     kept = client.get("/chats").text.split("Kept out of imports")[1]
-    assert kept.count('/allow"') == 8 and "Show all 10 chats kept out" in kept
+    assert kept.count('/allow"') == 8 and "See all 10 chats kept out" in kept
     assert client.get("/chats?kept=all").text.split("Kept out of imports")[1].count('/allow"') == 10
+
+
+def test_all_chats_kept_out_page_and_keep_the_chat_list(conn, monkeypatch):
+    """#269: See all pages through the chats kept out, and the two tables keep each other's page and filters."""
+    from tealeaves.api import app as web
+    from tealeaves.importers.common import ParsedChat
+    monkeypatch.setattr(web, "LIST_PAGE", 4)
+    _import(conn, "api", [ParsedChat(platform_chat_id=f"x{i}", kind="direct", title=f"Chat {i:02}", member_count=2,
+                                     member_count_source="api", counterpart_platform_id=f"u{i}",
+                                     counterpart_name=f"Chat {i:02}", messages=[]) for i in range(10)])
+    conn.execute("UPDATE chats SET excluded = true, skipped_reason = 'excluded'")
+    conn.commit()
+    client = _client()
+    kept = lambda url: client.get(url).text.split("Kept out of imports")[1]  # noqa: E731
+    first = kept("/chats?kept=all&q=a+b")
+    assert first.count('/allow"') == 4 and "1–4 of 10" in first
+    assert 'href="/chats?kept=all&amp;q=a+b&amp;kept_page=2#kept" rel="next"' in first
+    last = kept("/chats?kept=all&kept_page=3")
+    assert last.count('/allow"') == 2 and "9–10 of 10" in last
+    assert kept("/chats?kept=all&kept_page=0") == kept("/chats?kept=all")  # before the start shows the first
+    assert '<a href="/chats#kept">Show the first 8 again</a>' in last
+    assert 'href="/chats?q=a+b#kept">Show the first 8 again</a>' in first

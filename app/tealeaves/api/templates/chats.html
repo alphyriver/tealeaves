@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% block title %}Chats{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_pager.html" import pager, pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% block title %}Chats{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 {% if not counts.all and not kept_total|default(0) %}
@@ -33,7 +33,7 @@ Excluding a chat keeps it out of every future import; deleting it also removes w
 <a href="/chats/{{ c.id }}/delete">Delete</a></td>
 </tr>{% endfor %}
 </table>
-{% if total > 0 %}{{ pager('/chats', page, pages, first, last, total, {'q': q, 'show': show if show != 'all' else ''}) }}{% endif %}
+{% if total > 0 %}{{ pager('/chats', page, pages, first, last, total, {'q': q, 'show': show if show != 'all' else '', 'kept': 'all' if kept_paged else '', 'kept_page': kept_paged.page if kept_paged and kept_paged.page > 1 else ''}) }}{% endif %}
 {% elif q or show != 'all' %}<p class="muted">No chats match. <a href="/chats">Show all chats</a></p>
 {% else %}<p class="muted">No chats yet. <a href="/import">Add an export</a> or <a href="/telegram">connect Telegram</a>.</p>{% endif %}
 
@@ -54,6 +54,9 @@ analysis; deleted chats keep nothing, not even the name, only what lets imports 
 <a href="/chats/{{ k.id }}/delete">Delete</a>{% endif %}</td>
 </tr>{% endfor %}
 </table>
-{% if kept_total > kept|length %}<p><a href="/chats?kept=all#kept">Show all {{ kept_total }} chats kept out</a></p>{% endif %}
+{% set main = {'q': q, 'show': show if show != 'all' else '', 'page': page if page > 1 else ''} %}
+{% if kept_paged %}{{ pager_of('/chats', kept_paged, {'q': main.q, 'show': main.show, 'page': main.page, 'kept': 'all'}, 'kept_page', '#kept') }}
+<p><a href="/chats{{ ('?' ~ main|dictsort|selectattr(1)|list|urlencode) if main.values()|select|list }}#kept">Show the first 8 again</a></p>
+{% elif kept_total > kept|length %}<p><a href="/chats?{{ (main|dictsort|selectattr(1)|list|urlencode ~ '&') if main.values()|select|list }}kept=all#kept">See all {{ kept_total }} chats kept out</a></p>{% endif %}
 {% endif %}
 {% endblock %}
