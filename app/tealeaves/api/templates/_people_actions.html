@@ -1,0 +1,38 @@
+{# Acting on people (#227): the bar for everyone selected, a checkbox per row, and the line that says what an action
+   did, with its Undo. people.js keeps the selection while you page, search and filter. #}
+{% set ACTS = {
+  'everyone': [('exclude', 'Keep out', ''), ('merge', 'Merge', ''), ('track', 'Track', 'primary')],
+  'excluded': [('merge', 'Merge', ''), ('include', 'Include again', 'primary')],
+  'tracked': [('exclude', 'Keep out', ''), ('merge', 'Merge', ''), ('untrack', 'Stop tracking', '')]} %}
+{% set HINTS = {
+  'everyone': 'Select people to track them, merge them or keep them out.',
+  'excluded': 'Select people to include them again or merge them.',
+  'tracked': 'Select people to stop tracking them, merge them or keep them out.'} %}
+
+{# What selecting does, and the count with its buttons, take the same place, so the bar is as tall with nobody selected
+   as with someone and the list never moves. The count stays in the page while it is empty, so a screen reader says it
+   when it fills. #}
+{% macro bar(view, back) %}
+<form class="pickbar" id="pickbar" method="post" action="/people/act" data-once tabindex="-1" aria-label="Actions for the people selected">
+<input type="hidden" name="back" value="{{ back }}">
+<p class="hint">{{ HINTS[view] }}</p>
+<p class="count" role="status" data-count></p>
+<div class="acts"><button type="button" class="link" data-clear>Clear</button>
+{% for action, label, look in ACTS[view] %}{% if action == 'merge' %}<button formaction="/people/merge" formmethod="get" data-merge>{{ label }}</button>
+{% else %}<button name="action" value="{{ action }}"{% if look %} class="{{ look }}"{% endif %}>{{ label }}</button>
+{% endif %}{% endfor %}</div>
+</form>
+{% endmacro %}
+
+{% macro box(p) %}<label class="box"><input type="checkbox" name="id" value="{{ p.id }}" form="pickbar" autocomplete="off"><span class="visually-hidden">Select {{ p.name }}</span></label>{% endmacro %}
+
+{# The address of the page ends in #done, so the browser moves focus here and a screen reader reads it. #}
+{% macro said(note, back, can_edit=True) %}{% if note %}
+<div class="undo" id="done" tabindex="-1"{% if note.acted %} data-acted{% endif %}><p>{{ note.says }}
+{%- for p in note.people %}{{ ' ' if loop.first else (' and ' if loop.last and not note.more else ', ') }}<a href="/people/{{ p.id }}">{{ p.name }}</a>{% endfor %}
+{%- if note.more %} and {{ "{:,}".format(note.more) }} more{% endif %}{{ '.' if note.people }}{% if note.next %} {{ note.next }}{% endif %}{% for line in note.left %} {{ line }}{% endfor %}</p>
+{% if note.undo and can_edit %}<form class="inline" method="post" action="/people/undo" data-once>
+<input type="hidden" name="action" value="{{ note.undo.action }}"><input type="hidden" name="ids" value="{{ note.undo.ids|join('.') }}">
+<input type="hidden" name="tracked" value="{{ note.undo.tracked|join('.') }}"><input type="hidden" name="back" value="{{ back }}">
+<button>Undo</button></form>{% endif %}</div>
+{% endif %}{% endmacro %}

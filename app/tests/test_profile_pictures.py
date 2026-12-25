@@ -116,12 +116,12 @@ def test_initials_come_from_the_first_and_last_word(name, shown):
 
 
 def test_nothing_that_sends_data_out_knows_about_pictures():
-    """Only the pull and the importer's housekeeping, the web pages, Forget and merging touch the table or its module:
+    """Only the pull and the importer's housekeeping, the web pages, keeping someone out, Forget and merging touch the table or its module:
     not the MCP server, the work tasks, the outbound path, the metrics push or the run export."""
     uses = re.compile(r"person_photos|import .*\bphotos\b")
     assert {str(p.relative_to(SRC)) for p in SRC.rglob("*.py") if uses.search(p.read_text())} == {
         "photos.py", "api/app.py", "importers/telegram_api.py", "importer_service.py", "people_merge.py",
-        "privacy/forget.py"}
+        "people_actions.py", "privacy/forget.py"}
 
 
 # --- the pull ---------------------------------------------------------------------------------------
@@ -318,9 +318,9 @@ def test_forget_deletes_the_picture_though_the_tombstone_stays(conn):
 def test_excluding_someone_deletes_their_picture_at_once(conn):
     pid, other = _person(conn, picture=JPEG, tracked=True), _person(conn, "Ben Example", picture=PNG)
     client = _client()
-    client.post(f"/people/{pid}/toggle", data={"field": "tracked"})
+    client.post("/people/act", data={"action": "untrack", "id": pid})
     assert photos.stored(conn) == {pid: PHOTO_ID, other: PHOTO_ID}  # no longer tracked: the next pull's to delete
-    client.post(f"/people/{pid}/toggle", data={"field": "excluded"})
+    client.post("/people/act", data={"action": "exclude", "id": pid})
     assert photos.stored(conn) == {other: PHOTO_ID}
     photos.save(conn, pid, PHOTO_ID, JPEG)  # a pull that had their picture in hand
     assert photos.stored(conn) == {other: PHOTO_ID}
@@ -459,8 +459,10 @@ def test_every_page_with_names_shows_the_picture_or_the_initials(conn, pull):
         return f'<span class="avatar {size} tone-{pids[name] % 8}" data-initials="{name[0]}" aria-hidden="true"></span>'
     client = _client()
     people = client.get("/people").text
-    assert picture(pids["Ann"], 20, 48) in people and initial("Cat", "medium") in people
+    assert picture(pids["Ann"], 20, 36) in people and initial("Cat", "small") in people
     assert initial("Ben", "small") in people  # not tracked, so never fetched
+    tracked = client.get("/people?tracked=all").text
+    assert picture(pids["Ann"], 20, 48) in tracked and initial("Cat", "medium") in tracked
     chats = client.get("/chats").text
     assert picture(pids["Ann"], 20, 36) in chats and initial("Ben", "small") in chats
     assert picture(pids["Ann"], 20, 80) in client.get(f"/people/{pids['Ann']}").text

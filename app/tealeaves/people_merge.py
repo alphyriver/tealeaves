@@ -1,4 +1,4 @@
-"""Merging two people who are the same person.
+"""Merging two or more people who are the same person.
 
 The usual case: an HTML export names senders only by display name (handle "name:<display name>"), so the
 same contact arriving through the Telegram pull or a JSON export (a numeric id) becomes a second person.
@@ -38,24 +38,28 @@ def has_platform_id(conn, pid: int) -> bool:
         "SELECT 1 FROM handles WHERE person_id = %s AND platform_user_id NOT LIKE 'name:%%' LIMIT 1", (pid,)).fetchone())
 
 
+def keeper(conn, pids) -> int:
+    """Who stays when these people are merged: one known by a platform id, so later pulls keep landing on them, and
+    of those the one seen first."""
+    return min(pids, key=lambda p: (not has_platform_id(conn, p), p))
+
+
 def which_stays(conn, a: int, b: int) -> tuple[int, int]:
-    """(kept, merged in): the person known by a platform id stays, so later pulls keep landing on them;
-    otherwise the one seen first."""
-    ida, idb = has_platform_id(conn, a), has_platform_id(conn, b)
-    if ida != idb:
-        return (a, b) if ida else (b, a)
-    return (min(a, b), max(a, b))
+    """(kept, merged in) for two people."""
+    keep = keeper(conn, (a, b))
+    return keep, b if keep == a else a
 
 
-def preview(conn, a: int, b: int) -> dict | None:
-    """What merge() would do, for the confirmation page; None if either person can't be merged."""
-    me = db.me_person_id(conn)
-    if a == b or me in (a, b):
+def preview(conn, *pids: int) -> dict | None:
+    """What merging these people would do, for the confirmation page; None if there are fewer than two, or any of
+    them can't be merged (missing, forgotten or you)."""
+    ids = sorted(set(pids))
+    if len(ids) < 2 or db.me_person_id(conn) in ids:
         return None
-    rows = {pid: _person(conn, pid) for pid in (a, b)}
+    rows = {pid: _person(conn, pid) for pid in ids}
     if any(r is None or r[7] is not None for r in rows.values()):
         return None
-    keep, gone = which_stays(conn, a, b)
+    keep = keeper(conn, ids)
 
     def about(pid):
         msgs, chats = conn.execute(
@@ -66,8 +70,29 @@ def preview(conn, a: int, b: int) -> dict | None:
         return {"id": pid, "name": r[1], "messages": msgs, "chats": chats, "tracked": r[5], "excluded": r[6],
                 "nicknames": r[2] or [], "by_id": has_platform_id(conn, pid)}
 
-    return {"keep": about(keep), "gone": about(gone),
-            "rebuild": rows[keep][5] or rows[gone][5]}
+    return {"keep": about(keep), "gone": [about(p) for p in ids if p != keep],
+            "names": list(dict.fromkeys(rows[p][1] for p in (keep, *ids))),
+            "rebuild": any(r[5] for r in rows.values()), "excluded": any(r[6] for r in rows.values())}
+
+
+def merge_all(conn, pids, keep: int, name: str | None = None) -> dict:
+    """Merge two or more people into keep, all of them or none: the caller's transaction is rolled back on any error.
+    Raises LookupError when someone is missing or forgotten, or when keep is no longer the one who stays (an import
+    since the confirmation page); ValueError as merge() does."""
+    ids = sorted(set(pids))
+    # Locked in one order, so a second press waits here and then finds them gone, instead of merging twice.
+    found = conn.execute("SELECT id FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL ORDER BY id FOR UPDATE",
+                         (ids,)).fetchall()
+    if len(ids) < 2:
+        raise ValueError("merging takes at least two people")
+    if len(found) != len(ids) or keeper(conn, ids) != keep:
+        raise LookupError(ids)
+    names = {p: _person(conn, p)[1] for p in ids}
+    if name not in (None, *names.values()):
+        raise ValueError("the name must be one of theirs")
+    out = [merge(conn, keep, p, name if name == names[p] else None) for p in ids if p != keep]
+    return {"kept": keep, "gone": [r["gone"] for r in out], "messages": sum(r["messages"] for r in out),
+            "name": out[-1]["name"], "rebuild": out[-1]["rebuild"]}
 
 
 def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:

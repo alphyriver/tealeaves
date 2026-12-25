@@ -239,7 +239,7 @@ def test_forget_leaves_no_key_and_the_object_is_deleted_from_s3(conn, fake_s3):
 def test_excluding_someone_and_switching_pictures_off_queue_their_objects(conn, fake_s3):
     pid, other = _person(conn, picture=JPEG, tracked=True), _person(conn, "Ben Example", picture=PNG)
     names = {pid: _row(conn, pid)[1], other: _row(conn, other)[1]}
-    _client().post(f"/people/{pid}/toggle", data={"field": "excluded"})
+    _client().post("/people/act", data={"action": "exclude", "id": pid})
     assert _queue(conn) == [names[pid]]
     _client().post("/settings/importing", data={photos.SETTING: "False"})
     assert photos.stored(conn) == {} and _queue(conn) == sorted(names.values())

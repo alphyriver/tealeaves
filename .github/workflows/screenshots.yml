@@ -1,7 +1,8 @@
 # Screenshots of every page on the demo seed (app/e2e), at desktop width and at 390px, for checking page changes.
 # Runs on every pull request and on main. A push to a branch named screens/... runs it too, which is how a pull
 # request opened before this workflow existed gets screenshots: merge it with main into screens/<name> and push.
-# It then checks the motion on the pages in the same browser (e2e/motion.py, #229), which a still can't show.
+# It then checks what a still can't show in the same browser: the motion on the pages (e2e/motion.py, #229) and
+# selecting people and acting on them (e2e/selection.py, #227).
 # Each run also commits its PNGs to the screenshots branch (never merged), in the folder pr-<N> or the branch's name,
 # so a pull request can show them inline with links by commit, as earlier PRs do.
 name: Screenshots
@@ -62,6 +63,9 @@ jobs:
 
       - name: Check what moves on the pages, and that reduced motion stops it
         run: python -m e2e.motion --out screenshots
+
+      - name: Check selecting people and acting on them
+        run: python -m e2e.selection --out screenshots
 
       - name: List them in the job summary
         if: always()
