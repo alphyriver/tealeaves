@@ -14,7 +14,7 @@ picked up), oldest first, 100 at a time,
 sleeping through FloodWait. Each page is written in its own transaction.
 
 Once the messages are in, the profile pictures of the people you track or analyse, and your own, are fetched over
-the same connection (photos.py), each only when its Telegram photo id has changed.
+the same connection (photos.py), each only when its Telegram photo id has changed or S3 has lost it.
 
 A SIGTERM (docker stop, a redeploy) cancels the run cleanly: the page in hand is written, the import is closed
 as stopped with what it kept, and its analysis is queued. Because every chat restarts from its last stored
