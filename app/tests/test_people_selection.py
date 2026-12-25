@@ -464,6 +464,14 @@ def test_the_four_that_changed_most_lead_and_say_why(conn, people):
     # someone much quieter than their own past year comes before all of them, with that as the reason
     assert order(quieter={people["Dan"]: "Quieter than usual: 1 message."}, limit=2) == [
         (people["Dan"], "Quieter than usual: 1 message."), got[0]]
+    # a chat that isn't analysed counts in neither column: not in what changed, nor in the number of conversations
+    conn.commit()
+    ben = lambda: re.search(r">Ben Example</a>.*?</tr>", _client().get("/people").text, re.S)[0]  # noqa: E731
+    assert "20 new conversations" in ben() and '<td class="talks">20<' in ben()
+    conn.execute("UPDATE chats SET skipped_reason = 'group_too_large' WHERE id = %s", (chats[people["Ben"]],))
+    conn.execute("UPDATE persons SET tracked = (id = %s)", (people["Ben"],))
+    conn.commit()
+    assert "new conversations" not in ben() and '<td class="talks">0<' in ben()
 
 
 def test_people_reads_your_last_visit_without_starting_one(conn, people):

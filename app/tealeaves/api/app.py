@@ -1152,8 +1152,8 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
             conn, since or now - overview.FIRST_LOOK, {i: st["drift"] for i, st in strips.items() if st["drift"]},
             {r["id"]: r["last"] for r in followed}, TRACKED_FIRST_ROWS)}
         talks = dict(conn.execute(
-            """SELECT ch.counterpart_person_id, count(*) FROM sessions s JOIN chats ch ON ch.id = s.chat_id
-               WHERE ch.kind = 'direct' AND ch.deleted_at IS NULL AND NOT ch.excluded
+            f"""SELECT ch.counterpart_person_id, count(*) FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+               WHERE ch.kind = 'direct' AND {eligible.CHAT}
                  AND ch.counterpart_person_id = ANY(%s) GROUP BY 1""", (list(changed),)).fetchall())
         note = _people_note(conn, c, request)
     for r in followed:
