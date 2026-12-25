@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% from "_notice.html" import notice, problems %}{% block title %}Status{% endblock %}{% block body %}
-{% set st = steps %}{% set msg = request.query_params.get('msg') %}{% if msg %}<p class="ok">{{msg}}</p>{% endif %}
+{% set st = steps %}{% set msg = request.query_params.get('msg') %}{% if msg %}<p class="ok" data-key="msg">{{msg}}</p>{% endif %}
 {% set fresh = not counts[0] and not imports_any %}
 {% if fresh %}
 <div class="firstrun" data-key="lede"><p class="title">Nothing has been read yet.</p>
@@ -42,7 +42,7 @@ Nothing has been read yet. The first import is listed below as it runs.
 {% if failed %}
 <section class="wide" data-key="attention">
 <h2>Needs a look</h2>
-{% for f in failed %}<div class="attention">
+{% for f in failed %}<div class="attention" data-key="job-{{ f.id }}">
 <p style="margin:0"><b>{{ f.what }}</b>{% if f.who %} for {{ f.who }}{% endif %} failed after {{ f.tries }} tr{{ 'y' if f.tries == 1 else 'ies' }}.{% if f.error %} <span class="muted">{{ f.error }}</span>{% endif %}</p>
 <form class="inline" method="post" action="/jobs/{{f.id}}/retry"><button>Try again</button></form>
 </div>{% endfor %}

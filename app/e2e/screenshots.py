@@ -228,14 +228,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     ]
 
 
-def main(argv=None) -> int:
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("--out", default="screenshots", help="folder for the PNGs and index.md")
-    p.add_argument("--only", nargs="*", help="page names to take (default: all)")
-    a = p.parse_args(argv)
-    out = Path(a.out)
-    out.mkdir(parents=True, exist_ok=True)
-
+def start() -> tuple:
+    """The web app on a fresh demo seed: (what the seed made, port, server, a session token per kind of account)."""
     secrets = Path(tempfile.mkdtemp(prefix="tealeaves-shots-"))
     _secrets(secrets)
     os.environ["SECRETS_DIR"] = str(secrets)
@@ -246,7 +240,18 @@ def main(argv=None) -> int:
     _stand_in_telegram()
     port = _free_port()
     server = _serve(port)
-    sessions = _sign_in_setup()
+    return seeded, port, server, _sign_in_setup()
+
+
+def main(argv=None) -> int:
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("--out", default="screenshots", help="folder for the PNGs and index.md")
+    p.add_argument("--only", nargs="*", help="page names to take (default: all)")
+    a = p.parse_args(argv)
+    out = Path(a.out)
+    out.mkdir(parents=True, exist_ok=True)
+
+    seeded, port, server, sessions = start()
 
     from playwright.sync_api import sync_playwright
     problems, rows = [], []
@@ -265,6 +270,7 @@ def main(argv=None) -> int:
             _deploy(setup.get("deploy", False))
             for width_name, (w, h) in WIDTHS.items():
                 context = browser.new_context(viewport={"width": w, "height": h},
+                                              reduced_motion="reduce",  # a still of the page, not of it moving (#229)
                                               color_scheme="dark" if setup.get("dark") else "light")
                 who = setup.get("session", "admin")
                 if who:

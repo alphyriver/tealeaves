@@ -15,6 +15,10 @@
   --serif: "Newsreader", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
   --sans: system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif;
   --measure: 47.5rem; --page: 61.25rem;
+  /* Motion (#173, #229): three speeds and one curve. It only explains a change: something you did, or something new.
+     Quick: button colours, Saved. Move: the save bar, what just arrived, one page to the next. Open: sections
+     opening, progress bars. Closing is instant, and nothing loops. Reduced motion sets all three to 0 (below). */
+  --motion-quick: 120ms; --motion-move: 200ms; --motion-open: 300ms; --motion-ease: cubic-bezier(0.2, 0, 0, 1);
 }
 @media (prefers-color-scheme: dark) {
   :root { --paper: #1b1d16; --paper-deep: #23261c; --ink: #e4e1cf; --ink-soft: #a7a58f;
@@ -92,14 +96,16 @@ input:not([type=checkbox]):not([type=radio]), select, textarea {
 input:focus-visible, select:focus-visible, textarea:focus-visible, button:focus-visible, a:focus-visible {
   outline: 2px solid var(--sencha); outline-offset: 2px; }
 button { background: transparent; border: 1px solid var(--ink-soft); border-radius: 3px; padding: 0.375rem 0.75rem; min-height: 2.25rem; cursor: pointer; }
+button, a.button-link { transition: var(--motion-quick) var(--motion-ease); transition-property: background-color, border-color, color, filter; }
 button:hover { border-color: var(--sencha); color: var(--sencha); }
+button:active, a.button-link:active { background: var(--paper-deep); }
 button.primary, form > button:only-of-type.primary { background: var(--sencha); border-color: var(--sencha); color: var(--paper); }
 button.primary:hover { filter: brightness(1.08); color: var(--paper); }
 button.danger { border-color: var(--ume); color: var(--ume); }
 button.danger:hover { background: var(--ume); border-color: var(--ume); color: var(--paper); }
 form.removal { margin: 1.75rem 0 1rem; }
 form.removal .key { margin-bottom: 0.6rem; }
-button.link { border: 0; padding: 0; color: var(--sencha); text-decoration: underline; text-underline-offset: 3px; }
+button.link { background: none; border: 0; padding: 0; color: var(--sencha); text-decoration: underline; text-underline-offset: 3px; }
 button:disabled { opacity: 0.5; cursor: default; }
 a.button-link { display: inline-flex; align-items: center; min-height: 2.25rem; padding: 0.375rem 0.75rem; border: 1px solid var(--ink-soft); border-radius: 3px; color: var(--ink); text-decoration: none; box-sizing: border-box; }
 a.button-link:hover { border-color: var(--sencha); color: var(--sencha); }
@@ -273,8 +279,8 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .steps .stepno { font-size: 0.8rem; color: var(--ink-soft); margin: 0; }
 .steps .name { font: 1.25rem/1.25 var(--serif); margin: 0.125rem 0 0.625rem; }
 .steps .bar { height: 6px; background: var(--track); }
-.steps .bar i { display: block; height: 6px; background: var(--sencha); transition: width 0.9s ease-out; }
-.steps li { transition: background-color 0.6s; }
+.steps .bar i { display: block; height: 6px; background: var(--sencha); transition: width var(--motion-open) var(--motion-ease); }
+.steps li { transition: background-color var(--motion-open) var(--motion-ease); }
 .steps .stepnote { font-size: 0.8rem; margin: 0.5rem 0 0; }
 .coverage { overflow-x: auto; }
 .coverage .row { display: grid; grid-template-columns: 9.5rem minmax(30rem, 1fr); gap: 0.75rem; align-items: center; padding: 0.2rem 0; }
@@ -295,7 +301,25 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 /* Live pages (static/live.js): a changed figure is tinted for a moment, then settles back into the page. */
 .fresh { animation: fresh 2.4s ease-out; border-radius: 2px; }
 @keyframes fresh { from { background-color: var(--mark); } to { background-color: transparent; } }
-.coverage .squares i { transition: background-color 0.6s; }
+
+/* What arrives, opens or rises (#229). A page's own scripts add arrived to what a refresh brings in; a new row gets
+   the tint too. Saved fades in where it stands, but not a result that is part of the page. opens is for settings that
+   appear because of a choice, and rises for a bar pinned to the bottom: add them when it happens, not in the
+   template, so nothing moves as a page loads. */
+.arrived { animation: appear var(--motion-move) var(--motion-ease); }
+.arrived.fresh { animation: appear var(--motion-move) var(--motion-ease), fresh 2.4s ease-out; }
+p.ok { animation: appear var(--motion-quick) var(--motion-ease); }
+.check p.ok, .set p.ok { animation: none; }
+.opens { animation: open var(--motion-open) var(--motion-ease); }
+.rises { animation: rise var(--motion-move) var(--motion-ease); }
+@keyframes appear { from { opacity: 0; } }
+@keyframes open { from { opacity: 0; transform: translateY(-6px); } }
+@keyframes rise { from { transform: translateY(100%); } }
+/* Folded sections: only the open state has a transition, so closing is instant, and one already open as the page
+   loads stays still. A browser without ::details-content opens them as before. */
+details::details-content { opacity: 0; transform: translateY(-6px); }
+details[open]::details-content { opacity: 1; transform: none; transition: opacity var(--motion-open) var(--motion-ease), transform var(--motion-open) var(--motion-ease); }
+.coverage .squares i { transition: background-color var(--motion-open) var(--motion-ease); }
 .live-note { margin-top: -1.25rem; }
 .visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 
@@ -576,7 +600,20 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   button, a.button-link { min-height: 44px; }
   .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
 }
-@media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+/* From one page to the next, a cross-fade where the browser has cross-document view transitions; the Contents stay
+   still. The browser takes no presses during it, so the second of two quick ones does nothing on the new page. Other
+   browsers change pages as before. */
+@media (prefers-reduced-motion: no-preference) { @view-transition { navigation: auto; } }
+.contents { view-transition-name: contents; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--motion-move); animation-timing-function: var(--motion-ease); }
+::view-transition-group(contents), ::view-transition-new(contents) { animation: none; }
+::view-transition-old(contents) { display: none; }
+/* Reduced motion turns all of it off. * doesn't reach pseudo-elements such as ::details-content, so the speeds go to 0
+   as well. */
+@media (prefers-reduced-motion: reduce) {
+  :root { --motion-quick: 0s; --motion-move: 0s; --motion-open: 0s; }
+  * { transition: none !important; animation: none !important; }
+}
 /* Regression check (#86): rows where a tolerance broke. */
 table.regression tr.broken td:first-child { color: var(--ume); font-weight: 600; }
 
