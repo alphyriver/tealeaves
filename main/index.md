@@ -2,6 +2,8 @@
 
 | Page | Path | Width | File | Wider than the screen |
 |---|---|---|---|---|
+| overview | `/` | desktop | overview-desktop.png |  |
+| overview | `/` | phone | overview-phone.png |  |
 | status | `/status` | desktop | status-desktop.png |  |
 | status | `/status` | phone | status-phone.png |  |
 | contents-open | `/people` | desktop | contents-open-desktop.png |  |
