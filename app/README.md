@@ -400,6 +400,8 @@ you. Off until you log in:
    are only read, never sent or marked as read.
 5. Each pull also fetches the profile pictures of the people you track, and your own, when they have
    changed. They stay on the server and show beside the names; Settings, Importing turns them off.
+   They are kept in the database, or, with `storage.photos: s3` in config.yaml, encrypted in an
+   S3-compatible bucket (keys in `secrets/s3_access_key` and `secrets/s3_secret_key`; `docs/privacy.md`).
 
 ## Forgetting someone
 

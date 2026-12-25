@@ -326,14 +326,17 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
 
 
 async def _pull_photos(client, conn, seen: dict) -> None:
-    """Delete the stored pictures of people no longer wanted (photos.wanted), then fetch the ones that changed for the
-    wanted people among seen ({Telegram user id: account}), and delete those Telegram no longer shows. The messages
-    are in by now, so nothing here fails the pull: a picture that can't be fetched is tried again by the next one, and
-    a restart just ends it."""
+    """Delete the stored pictures of people no longer wanted (photos.wanted) and those kept anywhere but where
+    storage.photos says (photos.housekeep), then fetch the ones that changed or went for the wanted people among seen
+    ({Telegram user id: account}), and delete those Telegram no longer shows. The messages are in by now, so nothing
+    here fails the pull: a picture that can't be fetched or stored is tried again by the next one, and a restart just
+    ends it."""
     from telethon.errors import FloodWaitError
 
     try:
-        wanted = photos.wanted(conn, cfg.Config.load(conn))  # as set now: the pull may have started hours ago
+        c = cfg.Config.load(conn)  # as set now: the pull may have started hours ago
+        photos.housekeep(conn, c)
+        wanted = photos.wanted(conn, c)
         photos.keep_only(conn, wanted.values())
         accounts: dict[int, list] = {}
         for uid, pid in wanted.items():
@@ -355,10 +358,11 @@ async def _pull_photos(client, conn, seen: dict) -> None:
             while True:
                 try:
                     data = await client.download_profile_photo(entity, file=bytes, download_big=False)
-                    if not photos.on(cfg.Config.load(conn)):  # switched off meanwhile: saving the setting deleted them
+                    now = cfg.Config.load(conn)
+                    if not photos.on(now):  # switched off meanwhile: saving the setting deleted them
                         conn.commit()
                         return
-                    if data and not photos.save(conn, pid, photo_id, data):
+                    if data and not photos.save(conn, pid, photo_id, data, now):
                         log.warning("a profile picture was left out: over the size limit, or not a JPEG or PNG")
                     conn.commit()
                     break
@@ -369,7 +373,7 @@ async def _pull_photos(client, conn, seen: dict) -> None:
                     conn.rollback()
                     if signed_out_error(e):
                         raise
-                    log.warning("a profile picture could not be fetched (%s)", type(e).__name__)
+                    log.warning("a profile picture could not be fetched or stored (%s)", type(e).__name__)
                     break
     except asyncio.CancelledError:
         log.warning("stopped for a restart while fetching profile pictures; the next pull fetches the rest")

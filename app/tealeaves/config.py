@@ -136,6 +136,11 @@ DEFAULTS: dict[str, Any] = {
     "exports": {"runs_dir": "/data/runs"},
     # sign-in (#6): how long a session lasts without use; the single sign-on (OIDC) setup is in Settings, Sign-in
     "auth": {"session_days": 7, "session_max_days": 30},
+    # where profile pictures are kept (#270): database (the default) or s3. In S3 each picture is encrypted with a
+    # key of its own, which stays in the database, under a random name. s3 also needs storage.s3.endpoint and bucket
+    # and the secret files s3_access_key and s3_secret_key; until all are set, pictures stay in the database.
+    "storage": {"photos": "database",
+                "s3": {"endpoint": "", "bucket": "", "prefix": "photos/", "region": "us-east-1"}},
 }
 
 # Keys the web UI may change (stored in the settings table with source='ui'). The settings page
