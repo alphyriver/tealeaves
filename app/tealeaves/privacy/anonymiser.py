@@ -323,7 +323,20 @@ _PRESIDIO_LOCK = threading.Lock()
 _PRESIDIO: dict = {}
 
 
+def _suffix_list_from_package() -> None:
+    """Presidio's URL and e-mail checks ask tldextract for the public suffix list. By default tldextract reads it
+    from a disk cache and takes a lock file there even to read, which fails on the read-only filesystem the web app,
+    MCP server and importer run on (#209), and fetches it from the internet when the cache is empty. Use the list
+    that ships with tldextract instead: no disk, no lock, no network."""
+    try:
+        import tldextract.tldextract as tx
+    except ImportError:
+        return
+    tx.TLD_EXTRACTOR = tx.TLDExtract(cache_dir=None, suffix_list_urls=(), fallback_to_snapshot=True)
+
+
 def _build_presidio():
+    _suffix_list_from_package()
     try:
         from presidio_analyzer import AnalyzerEngine
         from presidio_analyzer.nlp_engine import NlpEngineProvider

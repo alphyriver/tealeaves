@@ -20,8 +20,7 @@ FROM python:3.12-slim AS python
 # With SOURCE_DATE_EPOCH set (each stage declares it, as build args don't cross stages), pip writes hash-based .pyc
 # files, so an install of the same packages gives the same bytes. Unset in a plain local build: nothing changes.
 ARG SOURCE_DATE_EPOCH
-ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 HF_HOME=/models/hf \
-    TLDEXTRACT_CACHE=/home/app/.cache/tldextract
+ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1 HF_HOME=/models/hf
 RUN useradd -m -u 10001 app && mkdir -p /data/inbox /models && chown -R app /data /models
 WORKDIR /app
 
@@ -31,10 +30,6 @@ COPY requirements/image.txt /tmp/req/
 RUN pip install --require-hashes -r /tmp/req/image.txt \
  && python -m spacy download en_core_web_sm \
  && python -m spacy download zh_core_web_sm
-USER app
-# Presidio's URL check needs the public suffix list; fetch it once now so it never fetches at run time.
-RUN python -c "import tldextract; tldextract.extract('example.com')"
-USER root
 
 # PyTorch first, on the Python base alone, so its 7 GB layer depends only on the PyTorch version (#58).
 FROM python AS gpu-deps
@@ -46,9 +41,6 @@ RUN pip install --require-hashes -r /tmp/req/image.txt \
  && pip install -r /tmp/req/gpu.txt \
  && python -m spacy download en_core_web_sm \
  && python -m spacy download zh_core_web_sm
-USER app
-RUN python -c "import tldextract; tldextract.extract('example.com')"
-USER root
 
 # The app's code and the commit last: these are the only layers a code change touches.
 FROM deps AS base

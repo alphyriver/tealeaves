@@ -12,7 +12,18 @@
 # so each bind has a file to mount; tests/test_compose_secrets.py checks the lists against the code.
 x-secret: &secret { type: bind, read_only: true, bind: { create_host_path: false } }
 
+# Every container drops all Linux capabilities and can't gain privileges (#209). Postgres adds back the four its
+# entrypoint needs to set up and own its data folder; the API, MCP server and importer also run on a read-only root
+# filesystem, writing only to their volumes and /tmp. tests/test_compose_hardening.py checks it.
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+x-read-only: &read-only
+  read_only: true
+  tmpfs: ["/tmp"]
+
 x-app: &app
+  <<: *hardened
   build: { context: ., target: base, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
   image: ${TEALEAVES_IMAGE:-tealeaves}:${TEALEAVES_TAG:-0.10.2}  # x-release-please-version
   restart: unless-stopped
@@ -37,6 +48,8 @@ services:
     restart: unless-stopped
     stop_grace_period: 1m   # a clean stop, so the data never needs recovery before an upgrade
     group_add: ["10001"]
+    <<: *hardened
+    cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE]   # the entrypoint chowns its data folder and drops to postgres
     environment:
       POSTGRES_DB: tealeaves
       POSTGRES_USER: tealeaves
@@ -61,6 +74,7 @@ services:
     image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.10.2}  # x-release-please-version
     restart: unless-stopped
     user: "999:999"         # the image's postgres user, not root; ${BACKUP_DIR} must be writable by it
+    <<: *hardened
     group_add: ["10001"]    # to read the two secrets below
     entrypoint: ["tealeaves-backup.sh"]
     command: ["run"]
@@ -80,7 +94,7 @@ services:
       postgres: { condition: service_healthy }
 
   importer:
-    <<: *app
+    <<: [*app, *read-only]
     command: ["python", "-m", "tealeaves", "importer"]
     volumes:
       - ./config:/config:ro
@@ -159,7 +173,7 @@ services:
       - { <<: *secret, source: ./secrets/model_server_api_key, target: /run/secrets/tealeaves/model_server_api_key }
 
   api:
-    <<: *app
+    <<: [*app, *read-only]
     command: ["python", "-m", "tealeaves", "api"]
     environment:
       <<: *appenv
@@ -183,7 +197,7 @@ services:
       - { <<: *secret, source: ./secrets/mcp_token, target: /run/secrets/tealeaves/mcp_token }
 
   mcp:
-    <<: *app
+    <<: [*app, *read-only]
     command: ["python", "-m", "tealeaves", "mcp"]
     environment:
       <<: *appenv
@@ -202,6 +216,7 @@ services:
   ollama:
     profiles: [ollama]
     image: ollama/ollama:0.40.25
+    <<: *hardened
     restart: unless-stopped
     volumes: [ollama:/root/.ollama]
     environment:
@@ -219,6 +234,7 @@ services:
 
   litellm:
     image: ghcr.io/berriai/litellm:1.115.0
+    <<: *hardened
     restart: unless-stopped
     group_add: ["10001"]
     volumes:
@@ -240,6 +256,7 @@ services:
   victoriametrics:
     profiles: [obs]
     image: victoriametrics/victoria-metrics:v1.159.0
+    <<: *hardened
     restart: unless-stopped
     command: ["-retentionPeriod=100y", "-storageDataPath=/storage"]
     volumes: [vmdata:/storage]
@@ -248,6 +265,7 @@ services:
   grafana:
     profiles: [obs]
     image: grafana/grafana:13.4.0
+    <<: *hardened
     restart: unless-stopped
     group_add: ["10001"]
     environment:
