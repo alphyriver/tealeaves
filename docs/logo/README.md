@@ -5,8 +5,8 @@ line is the leaf's vein, drawn as a chart: how you communicate, read over time.
 
 | File | Used for |
 |---|---|
-| [`logo.svg`](../../app/tealeaves/api/static/logo.svg) | The mark, at 28px and up: beside the name in the app |
-| [`favicon.svg`](../../app/tealeaves/api/static/favicon.svg) | The same mark with a heavier line and a larger small leaf, for 16 to 32px: the browser tab |
+| [`logo.svg`](../../app/tealeaves/api/static/logo.svg) | The mark: beside the name in the app, and anywhere larger |
+| [`favicon.svg`](../../app/tealeaves/api/static/favicon.svg) | The same mark with a heavier line and a larger small leaf, to stay clear at 16 to 32px: the browser tab |
 | `tealeaves-light.svg`, `tealeaves-dark.svg` | The mark with the name, for light and dark pages |
 | `app-icon.svg` | The mark on paper, for a phone's home screen |
 | `social-preview.svg` | The picture shown when the repository is linked, 1280 by 640 |
