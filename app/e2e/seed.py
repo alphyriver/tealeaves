@@ -359,35 +359,60 @@ def seed(today: date | None = None) -> dict:
             checks.record_reviewer(conn, traits, iid, answer, "example-reviewer-1", "check_traits.v2", None)
 
         # Questions about the chats (#68): one answered from Mei Ling Tan's summaries, citing two of the four it read,
-        # and one still waiting for the model.
-        # Every summary is indexed for search, as the worker's embedding job leaves them (made-up vectors).
-        for i, (sid,) in enumerate(conn.execute("SELECT session_id FROM findings WHERE kind = 'summary'").fetchall()):
+        # one still waiting for the model, and one answered from Priya Nair's summaries before one of them was written
+        # again (#278).
+        def summaries_of(pid, n):
+            return conn.execute(
+                """SELECT f.session_id, f.id FROM findings f JOIN sessions s ON s.id = f.session_id
+                   WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND f.person_id = %s
+                   ORDER BY s.started_at DESC LIMIT %s""", (pid, n)).fetchall()
+
+        def answered(qid, pid, read, text, asked):
+            run = llm_run("ask", {"question_id": qid})
+            sids = [sid for sid, _ in read]
+            answer = conn.execute(
+                """INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, input_ref, payload,
+                                         run_id)
+                   VALUES ('answer', %s, %s, 'local', 'local-reader', 'ask.v1', %s::jsonb, %s::jsonb, %s) RETURNING id""",
+                (f"ask|question:{qid}|once|local-reader|ask.v1", pid,
+                 json.dumps({"question_id": qid, "session_ids": sids, "summary_ids": [fid for _, fid in read],
+                             "fit": {"closest": len(read), "read": len(read)}}),
+                 json.dumps({"answer": text, "cited": sids[:2]}), run)).fetchone()[0]
+            end_run(run)
+            return answer, sids, asked
+
+        mei = people["Mei Ling Tan"][0]
+        mei_answer = answered(1, mei, summaries_of(mei, 4), "You last talked about the weekend plans in your two most recent "
+                         "conversations: a walk on Saturday morning, then lunch nearby.", "3 minutes")
+        priya, priya_chat = people["Priya Nair"]
+        priya_read = summaries_of(priya, 2)
+        priya_answer = answered(3, priya, priya_read, "Priya Nair talked about recipes in both of your two most recent "
+                         "conversations, and shared one for a weeknight curry.", "2 days")
+        # The newest of those summaries is written again by the next prompt version, after the answer was written.
+        newer = conn.execute(
+            """INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version, payload)
+               VALUES ('summary', %s, %s, %s, %s, 'local', 'local-reader', 'v2', %s::jsonb) RETURNING id""",
+            (f"summary|{priya}|{priya_read[0][0]}|v2", priya, priya_chat, priya_read[0][0],
+             json.dumps({"summary": "Swapping recipes for the work trip.", "mood": "light",
+                         "topics": ["recipes", "work trips"]}))).fetchone()[0]
+        conn.execute("UPDATE findings SET superseded_by = %s WHERE id = %s", (newer, priya_read[0][1]))
+        # Every current summary is indexed for search, as the worker's embedding job leaves them (made-up vectors).
+        for i, (sid, fid) in enumerate(conn.execute(
+                "SELECT session_id, id FROM findings WHERE kind = 'summary' AND superseded_by IS NULL ORDER BY id")):
             vector = [0.0] * 1024
             vector[i % 1024] = 1.0
-            conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'local-embed', %s)",
-                         (sid, json.dumps(vector)))
-        mei, mei_chat = people["Mei Ling Tan"]
-        read = [r[0] for r in conn.execute(
-            """SELECT f.session_id FROM findings f JOIN sessions s ON s.id = f.session_id
-               WHERE f.kind = 'summary' AND f.person_id = %s ORDER BY s.started_at DESC LIMIT 4""", (mei,))]
-        run = llm_run("ask", {"question_id": 1})
-        answer = conn.execute(
-            """INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, input_ref, payload, run_id)
-               VALUES ('answer', 'ask|question:1|once|local-reader|ask.v1', %s, 'local', 'local-reader', 'ask.v1',
-                       %s::jsonb, %s::jsonb, %s) RETURNING id""",
-            (mei, json.dumps({"question_id": 1, "session_ids": read, "fit": {"closest": 4, "read": 4}}),
-             json.dumps({"answer": "You last talked about the weekend plans in your two most recent conversations: "
-                                   "a walk on Saturday morning, then lunch nearby.", "cited": read[:2]}), run)).fetchone()[0]
-        end_run(run)
-        conn.execute(
-            """INSERT INTO questions (question, person_id, finding_id, read_session_ids, asked_at)
-               VALUES ('When did we last make weekend plans?', %s, %s, %s, now() - interval '3 minutes')""",
-            (mei, answer, read))
+            conn.execute("""INSERT INTO embeddings (scope, ref_id, model, vector, finding_id)
+                            VALUES ('session', %s, 'local-embed', %s, %s)""", (sid, json.dumps(vector), fid))
         waiting = conn.execute(
             """INSERT INTO jobs (queue, type, scope, dedupe_key, priority) VALUES ('gpu', 'ask', '{"question_id": 2}',
                'ask|{"question_id": 2}', 25) RETURNING id""").fetchone()[0]
-        conn.execute("INSERT INTO questions (question, job_id) VALUES ('Who recommended a recipe this year?', %s)",
-                     (waiting,))
+        for question, pid, (answer, sids, asked), job in (
+                ("When did we last make weekend plans?", mei, mei_answer, None),
+                ("Who recommended a recipe this year?", None, (None, [], "0 minutes"), waiting),
+                ("What recipes did Priya Nair share?", priya, priya_answer, None)):
+            conn.execute(
+                """INSERT INTO questions (question, person_id, finding_id, read_session_ids, job_id, asked_at)
+                   VALUES (%s, %s, %s, %s, %s, now() - %s::interval)""", (question, pid, answer, sids, job, asked))
 
         # Last night's backup (#4), as the backup service records it.
         conn.execute("""INSERT INTO backups (status, started_at, finished_at, file, bytes)
@@ -418,7 +443,7 @@ def seed(today: date | None = None) -> dict:
         return {"people": {n: p for n, (p, _) in people.items()},
                 "chat": people["Mei Ling Tan"][1],
                 "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
-                "conversation": read[0],
+                "conversation": mei_answer[1][0],
                 "event": conn.execute("SELECT id FROM annotations WHERE text = 'Trip to Kyoto'").fetchone()[0],
                 "checks": {"polite": polite, "events": events, "model": model, "short": short, "traits": traits,
                            "reviewer": reviewer}}
