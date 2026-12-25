@@ -90,7 +90,7 @@ def test_a_question_is_stored_with_its_filters_and_queued_ahead_of_background_wo
     ("   ", "", "", "", "Type a question first."),
     ("x" * 501, "", "", "", "under 500 characters; it is 501"),
     ("ok?", "nobody", "", "", "Pick the person again."),
-    ("ok?", "99999", "", "", "excluded or forgotten"),
+    ("ok?", "99999", "", "", "kept out or forgotten"),
     ("ok?", "", "soon", "", "The from date isn't a date"),
     ("ok?", "", "", "2026-13-01", "The to date isn't a date"),
     ("ok?", "", "2026-05-02", "2026-05-01", "The from date is after the to date"),
@@ -105,7 +105,7 @@ def test_a_question_that_cant_be_asked_says_what_to_change(conn, text, person, s
 def test_an_excluded_person_cant_be_asked_about(conn, chat):
     from tealeaves import ask
     conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (chat[1],))
-    with pytest.raises(ask.QuestionError, match="excluded or forgotten"):
+    with pytest.raises(ask.QuestionError, match="kept out or forgotten"):
         ask.ask(conn, "ok?", chat[1])
 
 
