@@ -445,6 +445,28 @@ def test_a_new_model_supersedes_the_older_open_loops_without_deleting_them(conn)
     assert rows == [("local-reader", True), ("local-reader", True), ("newer-reader", False), ("newer-reader", False)]
 
 
+
+@needs_db
+def test_open_loops_and_topics_with_nothing_left_to_read_are_retired(conn):
+    """#238: once the person's only chat is excluded, the next run finds no conversations; their earlier loops
+    and topics stop being current instead of staying on show."""
+    from tealeaves.analysis import llm_jobs
+    chat_id, pid = _seed(conn, sessions=2)
+    _summarise(conn, chat_id)
+    llm_jobs.job_open_loops(_ctx(conn), {"person_id": pid})
+    llm_jobs.job_topics(_ctx(conn), {"person_id": pid})
+    current = "SELECT count(*) FROM findings WHERE kind = %s AND person_id = %s AND superseded_by IS NULL"
+    assert conn.execute(current, ("open_loop", pid)).fetchone()[0] == 2
+    assert conn.execute(current, ("topic", pid)).fetchone()[0] > 0
+    conn.execute("UPDATE chats SET excluded = true, skipped_reason = 'excluded' WHERE id = %s", (chat_id,))
+    ctx = _ctx(conn)
+    assert llm_jobs.job_open_loops(ctx, {"person_id": pid}) == {"loops": 0}
+    assert llm_jobs.job_topics(ctx, {"person_id": pid}) == {"topics": 0}
+    assert ctx.llm.calls == []
+    for kind in ("open_loop", "topic"):
+        assert conn.execute(current, (kind, pid)).fetchone()[0] == 0
+
+
 # ---------------------------------------------------------------- topics
 
 @needs_db

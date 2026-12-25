@@ -236,13 +236,21 @@ def drop_kept(conn, run_id: int, kind: str, c=None) -> dict:
     gone = [(fid, now) for fid, now in replaced if now is not None]
     for fid, now in gone:  # rows it superseded point at the current row instead, so they stay superseded
         conn.execute("UPDATE findings SET superseded_by = %s WHERE superseded_by = %s", (now, fid))
-    if gone:
-        conn.execute("DELETE FROM findings WHERE id = ANY(%s)", ([fid for fid, _ in gone],))
+    # rows a later run retired with nothing newer (superseded_by is their own id, #238) go too; rows pointing at
+    # them retire themselves rather than become current again through ON DELETE SET NULL
+    retired = [r[0] for r in conn.execute(
+        "SELECT id FROM findings WHERE run_id = %s AND superseded_by = id", (run_id,))]
+    if retired:
+        conn.execute("UPDATE findings SET superseded_by = id WHERE superseded_by = ANY(%s) AND NOT id = ANY(%s)",
+                     (retired, retired))
+    dropped = [fid for fid, _ in gone] + retired
+    if dropped:
+        conn.execute("DELETE FROM findings WHERE id = ANY(%s)", (dropped,))
     history = 0
     if kind == "rollups":
         from .analysis import stats
         history = stats.prune_history(conn, c or cfg.Config.load(conn))
-    return {"findings": len(gone), "history_rows": history}
+    return {"findings": len(dropped), "history_rows": history}
 
 
 def short_model(name: str | None) -> str:
