@@ -300,7 +300,8 @@ def test_keeping_a_chat_out_has_your_own_profile_read_again(conn):
 
 
 def test_the_upgrade_clears_readings_of_chats_deleted_before_it(archive, conn):
-    """048, allowed by the owner: only what was made from a one-to-one chat they deleted."""
+    """048, allowed by the owner: only what was made from a one-to-one chat they deleted, and their own profile if it
+    was made before they forgot someone."""
     from pathlib import Path
 
     import tealeaves
@@ -348,8 +349,10 @@ def test_the_upgrade_clears_readings_of_chats_deleted_before_it(archive, conn):
     everything = keep | cleos | out | {older}
     conn.execute("DELETE FROM jobs")
     assert left() == everything  # no chat was ever deleted: conversations were only grouped again
+    forgotten = person("703")
+    conn.execute("UPDATE persons SET forgotten_at = now() - interval '15 days' WHERE id = %s", (forgotten,))
     stub("somebody", "forgotten")
-    assert left() == everything  # nothing is deleted for a Forget; the profile is only made again
+    assert left() == everything  # the profile was made after the Forget: it is only made again
     assert conn.execute("SELECT type, dedupe_key FROM jobs").fetchall() == [("self_profile", "self_profile|{}")]
     conn.execute("DELETE FROM chats WHERE counterpart_person_id = %s", (cleo,))  # deleted without keeping it out
     assert left() == keep | out
@@ -357,6 +360,16 @@ def test_the_upgrade_clears_readings_of_chats_deleted_before_it(archive, conn):
     assert left() == keep
     waiting = {(t, k) for t, k in conn.execute("SELECT type, dedupe_key FROM jobs WHERE status = 'pending'")}
     assert waiting == {(t, jobs.dedupe_key(t, sc)) for t, sc in (("topics", {"person_id": dan}), ("self_profile", {}))}
+    # a profile made before a Forget goes, its replaced copy too; one that cites nothing missing stays
+    conn.execute("DELETE FROM chats WHERE skipped_reason = 'deleted'")
+    current = reading("self_profile", me, [gone, here], 20)
+    reading("self_profile", me, [gone], 25, by=current)
+    intact = reading("self_profile", me, [here], 30, by=current)
+    since = reading("self_profile", me, [gone], 9)
+    assert left() == keep | {intact, since}
+    assert conn.execute("SELECT superseded_by FROM findings WHERE id = %s", (intact,)).fetchone()[0] == intact
+    conn.execute("DELETE FROM findings WHERE id = ANY(%s)", ([intact, since],))
+    stub("702")
     # an older reading of someone who keeps a chat stays replaced
     first = reading("topic", dan, [here], 30)
     newer = reading("topic", dan, [gone], 9)

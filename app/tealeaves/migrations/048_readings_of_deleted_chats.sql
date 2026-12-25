@@ -4,11 +4,11 @@
 --   * a label or topic of someone with no one-to-one chat left;
 --   * a label or topic of someone with another one left, made before their deleted chat went and citing a conversation
 --     that no longer exists;
---   * your own profile, which reads everyone's, if it was made before a one-to-one chat was deleted and cites a
---     conversation that no longer exists.
+--   * your own profile, which reads everyone's, if it was made before a one-to-one chat was deleted or someone was
+--     forgotten and cites a conversation that no longer exists.
 -- A chat you deleted keeps its platform's id, which is how its person is known (an HTML export has none, so the reading
--- of a deleted HTML copy stays while the person has another chat). Nothing is deleted for a Forget or for a chat
--- deleted without a trace: your own profile is only made again if it cites a conversation that no longer exists.
+-- of a deleted HTML copy stays while the person has another chat). A chat deleted without a trace deletes nothing of
+-- your own profile: it is only made again if it cites a conversation that no longer exists.
 
 -- Deleting a reading looks for older ones that point at it; without this each one read the whole table.
 CREATE INDEX findings_superseded_by ON findings (superseded_by) WHERE superseded_by IS NOT NULL;
@@ -33,8 +33,10 @@ SELECT f.id, f.kind, f.person_id,
                 WHERE ch.kind = 'direct' AND ch.skipped_reason = 'deleted' AND h.person_id = f.person_id
                   AND f.created_at < ch.deleted_at))
        WHEN f.kind = 'self_profile' THEN
-           m.cites_missing AND EXISTS (SELECT 1 FROM chats ch WHERE ch.kind = 'direct'
-                                          AND ch.skipped_reason = 'deleted' AND f.created_at < ch.deleted_at)
+           m.cites_missing AND (
+               EXISTS (SELECT 1 FROM chats ch WHERE ch.kind = 'direct' AND ch.skipped_reason = 'deleted'
+                                                AND f.created_at < ch.deleted_at)
+               OR EXISTS (SELECT 1 FROM persons p WHERE f.created_at < p.forgotten_at))
        ELSE false END;
 
 -- An older reading that one of these replaced would count as current again (ON DELETE SET NULL).
