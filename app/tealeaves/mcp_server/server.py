@@ -927,9 +927,22 @@ HEARTBEAT_SECONDS = 300  # every 5 minutes: each beat is a database write, so no
 
 
 def beat() -> None:
-    """Note that the MCP server is up, so the Integrations page can tell when it isn't."""
+    """Note that the MCP server is up, so the Integrations page can tell when it isn't, and drop the records of
+    calls older than mcp.calls_keep_days (#252)."""
     with db.tx() as conn:
         cfg.set_state(conn, "mcp_heartbeat", datetime.now(timezone.utc).isoformat())
+        prune_calls(conn, cfg.Config.load(conn))
+
+
+def prune_calls(conn, c) -> int:
+    """Delete the records of calls older than mcp.calls_keep_days; 0 or less keeps them all."""
+    try:
+        days = int(c.get("mcp.calls_keep_days") or 0)
+    except (TypeError, ValueError):
+        return 0
+    if days <= 0:
+        return 0
+    return conn.execute("DELETE FROM mcp_calls WHERE at < now() - make_interval(days => %s)", (days,)).rowcount
 
 
 async def _heartbeat() -> None:

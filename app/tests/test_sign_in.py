@@ -765,3 +765,65 @@ def test_sessions_from_single_sign_on_end_when_it_is_turned_off(app, conn, provi
     conn.commit()
     assert c.get("/people").status_code == 303
     assert a.get("/people").status_code == 200  # the built-in admin isn't touched
+
+
+# ---------------------------------------------------------------- small fixes from the review (#252)
+
+def test_forwarded_host_counts_only_from_a_trusted_proxy(monkeypatch):
+    from types import SimpleNamespace
+
+    from tealeaves.api.signin import base_url
+    headers = {"host": "tealeaves.lan:8080", "x-forwarded-host": "elsewhere.example", "x-forwarded-proto": "https"}
+
+    def request(peer):
+        return SimpleNamespace(headers=headers, scope={"client": (peer, 5000)},
+                               url=SimpleNamespace(scheme="http", netloc="tealeaves.lan:8080"))
+    monkeypatch.setenv("API_TRUSTED_PROXIES", "10.0.0.0/8")
+    assert base_url(request("192.168.1.7")) == "http://tealeaves.lan:8080"   # anyone: the forwarded headers don't count
+    assert base_url(request("10.1.2.3")) == "https://elsewhere.example"     # the proxy says what the browser used
+    monkeypatch.delenv("API_TRUSTED_PROXIES")
+    assert base_url(request("10.1.2.3")) == "http://tealeaves.lan:8080"
+    assert base_url(SimpleNamespace(headers=headers, scope={"client": ("not-an-ip", 1)},
+                                    url=SimpleNamespace(scheme="http", netloc="x"))) == "http://tealeaves.lan:8080"
+
+
+def test_without_a_kid_the_key_that_fits_is_found(monkeypatch):
+    from cryptography.hazmat.primitives.asymmetric import ec
+
+    from tealeaves.api import oidc
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    token = jwt.encode({"sub": "x"}, key, algorithm="RS256")  # no kid in the header
+    ec_jwk = jwt.algorithms.ECAlgorithm.to_jwk(ec.generate_private_key(ec.SECP256R1()).public_key(), as_dict=True)
+    rsa_jwk = jwt.algorithms.RSAAlgorithm.to_jwk(key.public_key(), as_dict=True)
+    monkeypatch.setattr(oidc, "_jwks", lambda uri, refresh=False: {"keys": [ec_jwk, rsa_jwk]})
+    found, alg = oidc._signing_key(token, {"jwks_uri": "u"}, "")
+    assert alg == "RS256" and found.public_numbers() == key.public_key().public_numbers()
+    monkeypatch.setattr(oidc, "_jwks", lambda uri, refresh=False: {"keys": [ec_jwk]})
+    with pytest.raises(oidc.OidcError, match="doesn't fit"):
+        oidc._signing_key(token, {"jwks_uri": "u"}, "")
+
+
+def test_a_token_answer_that_isnt_an_object_is_refused(app, conn, provider, monkeypatch):
+    from tealeaves.api import oidc
+    set_up_oidc(admin(app))
+    real = provider.handle
+
+    def handle(request):
+        if request.url.path.endswith("/token/"):
+            return httpx.Response(200, json=["not", "an", "object"])
+        return real(request)
+    oidc.forget_cache()
+    monkeypatch.setattr(oidc, "client", lambda: httpx.Client(transport=httpx.MockTransport(handle)))
+    _c, r = oidc_sign_in(app, provider)
+    assert r.headers["location"] == "/sign-in?error=invalid"
+
+
+def test_ended_sessions_are_deleted_as_new_ones_start(conn):
+    from tealeaves import auth
+    auth.ensure_builtin(conn)
+    acc = conn.execute("SELECT id FROM accounts WHERE provider = 'builtin'").fetchone()[0]
+    old = auth.start_session(conn, acc)
+    conn.execute("UPDATE auth_sessions SET expires_at = now() - interval '1 minute'")
+    auth.start_session(conn, acc)
+    assert conn.execute("SELECT count(*) FROM auth_sessions").fetchone()[0] == 1
+    assert auth.session(conn, old) == (None, False)

@@ -143,13 +143,16 @@ def _signing_key(token: str, doc: dict, secret: str):
             raise OidcError("needs_key", "an HS256 ID token can't be checked without a client secret")
         return secret, alg
     kid = header.get("kid")
+    misfit = False
     for refresh in (False, True):  # the provider may have rotated its keys since they were cached
         for k in _jwks(doc["jwks_uri"], refresh).get("keys", []):
             if kid is None or k.get("kid") == kid:
                 try:
                     return jwt.PyJWK(k, algorithm=alg).key, alg
                 except jwt.PyJWTError:
-                    raise OidcError("invalid", "the provider's key doesn't fit the ID token's algorithm") from None
+                    misfit = True  # with no kid, another listed key may fit (#252)
+    if misfit:
+        raise OidcError("invalid", "the provider's key doesn't fit the ID token's algorithm")
     raise OidcError("invalid", "the ID token is signed with a key the provider doesn't list")
 
 
@@ -184,6 +187,8 @@ def finish(conn, params: dict, cookie: str | None) -> tuple[dict, dict]:
             tokens = r.json()
     except (httpx.HTTPError, ValueError) as e:
         raise OidcError("unreachable", type(e).__name__) from None
+    if not isinstance(tokens, dict):  # JSON, but not an object (#252)
+        raise OidcError("invalid", "the token endpoint's answer isn't an object")
     if r.status_code != 200 or "id_token" not in tokens:
         raise OidcError("refused", str(tokens.get("error", r.status_code))[:80])
     token = tokens["id_token"]

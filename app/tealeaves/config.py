@@ -128,7 +128,8 @@ DEFAULTS: dict[str, Any] = {
     },
     # internal_url (#17): where the API reaches the MCP server inside the stack, such as http://mcp:8081; set, the
     # Integrations page asks its /healthz each time it opens. Empty: the page goes by the MCP server's heartbeat.
-    "mcp": {"enabled": True, "rate_limit_per_minute": 60, "public_url": "", "internal_url": ""},
+    "mcp": {"enabled": True, "rate_limit_per_minute": 60, "public_url": "", "internal_url": "",
+            "calls_keep_days": 180},  # the record of each call is kept this many days; 0 keeps it all (#252)
     # where `tealeaves export-run` and the Export button write a run's Parquet files (#9); ./data/runs on the server
     "exports": {"runs_dir": "/data/runs"},
     # sign-in (#6): how long a session lasts without use; the single sign-on (OIDC) setup is in Settings, Sign-in

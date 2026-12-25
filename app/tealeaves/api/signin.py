@@ -155,10 +155,25 @@ def safe_next(value: str | None) -> str:
     return "/"
 
 
+def _from_proxy(request: Request) -> bool:
+    """Whether the connection comes from a proxy in API_TRUSTED_PROXIES, whose forwarded headers are believed (#252)."""
+    import ipaddress
+
+    client = request.scope.get("client")
+    try:
+        ip = ipaddress.ip_address(client[0]) if client else None
+    except ValueError:
+        return False
+    return ip is not None and any(ip in net for net in guard.parse_networks(os.environ.get("API_TRUSTED_PROXIES")))
+
+
 def base_url(request: Request) -> str:
+    """This site's address as the browser sees it. The forwarded headers count only from a trusted proxy (#252), as
+    for the client's address: anyone else could name another host."""
     h = request.headers
-    proto = (h.get("x-forwarded-proto") or request.url.scheme).split(",")[0].strip()
-    host = (h.get("x-forwarded-host") or h.get("host") or request.url.netloc).split(",")[0].strip()
+    trusted = _from_proxy(request)
+    proto = ((h.get("x-forwarded-proto") if trusted else None) or request.url.scheme).split(",")[0].strip()
+    host = ((h.get("x-forwarded-host") if trusted else None) or h.get("host") or request.url.netloc).split(",")[0].strip()
     return f"{proto}://{host}"
 
 
