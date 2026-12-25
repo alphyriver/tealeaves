@@ -43,7 +43,8 @@ def test_try_again_puts_a_failed_job_back_and_leaves_other_jobs_alone(conn):
     conn.commit()
     c = _client()
     assert c.post(f"/jobs/{failed}/retry", follow_redirects=False).headers["location"] == "/"
-    assert conn.execute("SELECT status, attempts FROM jobs WHERE id = %s", (failed,)).fetchone() == ("pending", 0)
+    assert conn.execute("SELECT status, attempts, last_error, finished_at FROM jobs WHERE id = %s",
+                        (failed,)).fetchone() == ("pending", 0, None, None)  # the failed try's error is cleared
     res = c.post(f"/jobs/{done}/retry", follow_redirects=False)
     assert "isn't waiting to be tried again" in unquote_plus(res.headers["location"])
     assert conn.execute("SELECT status FROM jobs WHERE id = %s", (done,)).fetchone()[0] == "done"
@@ -131,11 +132,11 @@ def test_a_confidence_in_words_drops_only_that_rating():
     refs = {"S1": 11}
     res = {"big_five": {"openness": {"score": 4, "confidence": "high", "evidence": ["S1"]},
                         "agreeableness": {"score": 3, "confidence": 0.6, "evidence": ["S1"]}},
-           "values": [{"value": "family", "confidence": "very", "evidence": ["S1"]},
-                      {"value": "work", "evidence": ["S1"]}]}
+           "values": [{"value": "benevolence", "confidence": "very", "evidence": ["S1"]},
+                      {"value": "achievement", "evidence": ["S1"]}]}
     out, _ = _clean_labels(res, refs, min_disagreements_ok=True)
     assert "openness" not in out["big_five"] and out["big_five"]["agreeableness"]["score"] == 3
-    assert [v["value"] for v in out["values"]] == ["work"] and out["values"][0]["confidence"] == 0.3
+    assert [v["value"] for v in out["values"]] == ["achievement"] and out["values"][0]["confidence"] == 0.3
     assert (_number(None, 0.5), _number("0.7", 0.5), _number(True, 0.5), _number([], 0.5)) == (0.5, 0.7, None, None)
 
 

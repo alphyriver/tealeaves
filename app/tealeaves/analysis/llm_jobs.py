@@ -261,6 +261,8 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
                             (chat_id,)).fetchone()
     if not chat or chat[2] or chat[3]:
         return {"skipped": "chat excluded or skipped"}
+    if chat[0] == "direct" and chat[1] and not _allowed_person(ctx, chat[1]):
+        return {"skipped": "not tracked or excluded"}  # untracked or excluded after this job was queued
     person_ids = [chat[1]] if chat[1] else []
     todo = sessions_needing_summary(ctx.conn, chat_id, version, model, tiny.skipped_sql(ctx.c))
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
@@ -582,6 +584,19 @@ CONF_CAP_BY_EVIDENCE = {1: 0.5, 2: 0.7}
 CONF_CAP_MAX = 0.9
 CONF_CAP_BAD_QUOTE = 0.4
 MIN_QUOTE_WORDS = 4
+# The answers person_labels.md and self_profile.md allow; anything else a model writes is dropped.
+VALUES = frozenset({"self-direction", "stimulation", "hedonism", "achievement", "power", "security", "conformity",
+                    "tradition", "benevolence", "universalism"})
+CONFLICT_STYLES = frozenset({"collaborating", "compromising", "accommodating", "avoiding", "competing"})
+INTEREST_CHARS = 60
+STYLE_NOTE_CHARS = 300
+MAX_STYLE_CONTACTS = 30
+
+
+def _share(value) -> float | None:
+    """A model's 0-1 share, clamped; None when it isn't a number."""
+    n = _number(value, 0.0) if value is not None else None
+    return None if n is None else max(0.0, min(1.0, n))
 
 
 def _norm(text: str) -> str:
@@ -637,7 +652,8 @@ def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool
         out["closeness"] = closeness
     vals = []
     for v in res.get("values") or []:
-        if isinstance(v, dict):
+        if isinstance(v, dict) and str(v.get("value", "")).strip().lower() in VALUES:
+            v = {**v, "value": str(v["value"]).strip().lower()}
             ev = [ref_map[e] for e in v.get("evidence", []) if e in ref_map]
             conf = _number(v.get("confidence"), 0.3)
             if ev and conf is not None:
@@ -649,20 +665,28 @@ def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool
     if isinstance(hs, dict):
         ev = [ref_map[e] for e in hs.get("evidence", []) if e in ref_map]
         if ev:
-            out["humour_styles"] = {k: hs[k] for k in ("affiliative", "self_enhancing", "teasing", "self_deprecating")
-                                    if isinstance(hs.get(k), (int, float))}
+            out["humour_styles"] = {k: _share(hs[k]) for k in ("affiliative", "self_enhancing", "teasing",
+                                                               "self_deprecating")
+                                    if isinstance(hs.get(k), (int, float)) and not isinstance(hs.get(k), bool)}
             out["humour_styles"].update({"evidence": ev, "support": "experimental"})
     ch = res.get("conflict_handling")
-    if min_disagreements_ok and isinstance(ch, dict):
+    if min_disagreements_ok and isinstance(ch, dict) and str(ch.get("style", "")).strip().lower() in CONFLICT_STYLES:
         ev = [ref_map[e] for e in ch.get("evidence", []) if e in ref_map]
-        if ev:
-            out["conflict_handling"] = {"style": ch.get("style"), "confidence": ch.get("confidence"),
+        conf = _share(ch.get("confidence", 0.3))
+        if ev and conf is not None:
+            out["conflict_handling"] = {"style": str(ch["style"]).strip().lower(), "confidence": round(conf, 2),
                                         "evidence": ev, "support": "weak"}
-    interests = [str(x) for x in (res.get("interests") or [])][:8]
+    raw = res.get("interests")
+    interests = [str(x).strip()[:INTEREST_CHARS] for x in (raw if isinstance(raw, list) else [])
+                 if str(x).strip()][:8]
     if interests:
         out["interests"] = interests
-    if "style_by_contact" in res:
-        out["style_by_contact"] = res["style_by_contact"]
+    contacts = res.get("style_by_contact")
+    if isinstance(contacts, list):
+        kept = [{"person": str(x.get("person", "")).strip()[:80], "note": str(x.get("note", "")).strip()[:STYLE_NOTE_CHARS]}
+                for x in contacts if isinstance(x, dict) and str(x.get("note", "")).strip()][:MAX_STYLE_CONTACTS]
+        if kept:
+            out["style_by_contact"] = kept
     return out, (sum(confs) / len(confs) if confs else 0.0)
 
 
@@ -812,28 +836,36 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
     version, template = load_prompt("self_profile")
     days = int(ctx.c.get("analysis.label_window_days") or 180)
     start, end = _window(ctx, days)
+    tracked_only = bool(ctx.c.get("analysis.tracked_only_llm", True))
+    # Your words in the chats the profile reads: direct chats that count, with people it may read.
+    words = ctx.conn.execute(
+        """SELECT coalesce(sum(m.word_count), 0) FROM messages m
+           JOIN chats ch ON ch.id = m.chat_id AND ch.kind = 'direct' AND NOT ch.excluded
+                AND ch.deleted_at IS NULL AND ch.skipped_reason IS NULL
+           JOIN persons p ON p.id = ch.counterpart_person_id AND NOT p.excluded AND (p.tracked OR NOT %s)
+           WHERE m.is_me AND m.sent_at >= %s""", (tracked_only, start)).fetchone()[0]
+    if words < int(ctx.c.get("analysis.label_min_words") or 2000):
+        return {"skipped": f"only {words} of your words in the window"}
     sessions = ctx.conn.execute(
         """SELECT s.id, s.started_at, f.payload, p.display_name FROM sessions s
            JOIN chats ch ON ch.id = s.chat_id AND ch.kind = 'direct' AND NOT ch.excluded
-           JOIN persons p ON p.id = ch.counterpart_person_id AND p.tracked AND NOT p.excluded
+                AND ch.deleted_at IS NULL AND ch.skipped_reason IS NULL
+           JOIN persons p ON p.id = ch.counterpart_person_id AND NOT p.excluded AND (p.tracked OR NOT %s)
            JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
            WHERE s.started_at >= %s ORDER BY s.started_at DESC LIMIT %s""",
-        (start, None if retrieval.on(ctx.c) else 200)).fetchall()
+        (tracked_only, start, None if retrieval.on(ctx.c) else 200)).fetchall()
     if not sessions:
         return {"skipped": "no summaries yet"}
     sessions, chosen = _pick(ctx, "self_profile", sessions[::-1], None)
     ref_map = {f"S{i}": r[0] for i, r in enumerate(sessions, 1)}
     ref_by_session = {v: k for k, v in ref_map.items()}
-    words = ctx.conn.execute("SELECT coalesce(sum(word_count),0) FROM messages WHERE is_me AND sent_at >= %s",
-                             (start,)).fetchone()[0]
-    if words < int(ctx.c.get("analysis.label_min_words") or 2000):
-        return {"skipped": f"only {words} of your words in the window"}
     disagreements = sum(1 for r in sessions if r[2].get("disagreement"))
     style = ctx.conn.execute(
         """SELECT p.display_name, r.metric, round(r.value::numeric, 2) FROM metric_rollups r
            JOIN persons p ON p.id = r.person_id
-           WHERE r.scope = 'self_by_person' AND r.period = 'all' AND r.metric LIKE '%%_diff' AND p.tracked
-           ORDER BY 1, 2""").fetchall()
+           WHERE r.scope = 'self_by_person' AND r.period = 'all' AND r.metric LIKE '%%_diff' AND NOT p.excluded
+             AND (p.tracked OR NOT %s)
+           ORDER BY 1, 2""", (tracked_only,)).fetchall()
     extra = ("\n\nStyle by contact (difference from your average):\n" + "\n".join(
         f"{n}: {m} {v}" for n, m, v in style)) if style else ""
     system = fill(template, subject=ctx.me_name)

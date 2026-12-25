@@ -179,6 +179,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     resolver = PersonResolver(conn, platform, me_platform_id, me_pid)
     excluded_chat_ids = {str(x) for x in (c.get("filters.exclude.chats") or [])}
     history_from = c.get("filters.history_from")
+    tz = cfg.tz(c)  # history_from is a day in your timezone, as every other date
     forgotten = forgotten_ids(conn)
 
     for pc in chats:
@@ -197,7 +198,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
 
         members: dict[int, list[datetime]] = {}
         for m in pc.messages:
-            if history_from and m.sent_at.date().isoformat() < str(history_from):
+            if history_from and m.sent_at.astimezone(tz).date().isoformat() < str(history_from):
                 continue
             sender = resolver.resolve(m.sender_platform_id, m.sender_name)
             if sender in forgotten:  # their messages in group chats are left out

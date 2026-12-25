@@ -321,6 +321,12 @@ def test_toggle_refuses_other_fields_and_excluding_stops_tracking(conn):
     assert conn.execute("SELECT tracked, excluded FROM persons WHERE id = %s", (pid,)).fetchone() == (False, True)
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'rollups'").fetchone()[0] == 1
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'track_changed'").fetchone()[0] == 0
+    assert client.post("/people/999999/toggle", data={"field": "tracked"}).status_code == 404
+    from tealeaves import config as cfg
+    cfg.set_state(conn, "me_person_id", pid)  # you: always tracked, never excluded
+    conn.commit()
+    res = client.post(f"/people/{pid}/toggle", data={"field": "tracked"})
+    assert res.status_code == 400 and conn.execute("SELECT tracked FROM persons WHERE id = %s", (pid,)).fetchone()[0] is False
 
 
 def test_nicknames_are_split_on_commas_and_trimmed(conn):

@@ -1,7 +1,8 @@
 """The only door out of the server: the outside route and MCP responses.
 
-Without an outside model API key the outside route stays off; a reviewing model reaches tealeaves through the MCP server, whose
-responses all go through log_mcp. Items that carry conversation text (the Checks labelling tools, #176) also pass
+The outside route is off unless a job is routed to the outside model (analysis.routes) and sending to it is on
+(analysis.outside.enabled); a reviewing model reaches tealeaves through the MCP server, whose responses all go
+through log_mcp. Items that carry conversation text (the Checks labelling tools, #176) also pass
 hold_for_mcp: the first of each kind waits for your approval on the Privacy page.
 
 send_to_outside() takes a CleanPayload (made only by Anonymiser.pseudonymise), refuses excluded people,

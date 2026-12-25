@@ -300,6 +300,16 @@ def test_history_from_drops_older_messages(conn, tmp_path):
 
 
 @needs_db
+def test_history_from_is_a_day_in_your_timezone(conn, tmp_path):
+    """#240: 20:00 UTC on 1 Nov is already 2 Nov in Singapore, so it is kept from 2 Nov there."""
+    msgs = [_m(1, 0), _m(2, 600)]  # 1 Nov 10:00 and 20:00 UTC: 18:00 on 1 Nov and 04:00 on 2 Nov in Singapore
+    c = _config(**{"filters.history_from": "2026-11-02", "timezone": "Asia/Singapore"})
+    res = td.import_file(conn, _write(tmp_path, _export(_direct(messages=msgs))), c)
+    assert res["messages_new"] == 1
+    assert [r[0] for r in conn.execute("SELECT platform_message_id FROM messages")] == ["2"]
+
+
+@needs_db
 def test_deleted_chats_and_forgotten_people_are_not_stored_again(conn, tmp_path):
     td.import_file(conn, _write(tmp_path, _export(_direct(), _group(8, 3, "Club")), "a.json"), _config())
     # delete the direct chat (a stub stays) and forget Member 2 of the group

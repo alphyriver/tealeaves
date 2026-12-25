@@ -76,11 +76,9 @@ def h_rollups(conn, c, job_id, scope, run_id=None):
 
 
 def h_metrics_push(conn, c, job_id, scope):
-    try:
-        return push.push(conn, c)
-    except Exception as e:  # VictoriaMetrics down should not fail the pipeline
-        log.warning("metrics push failed: %s", e)
-        raise
+    """A push that fails (VictoriaMetrics down) fails this job only: it is tried again like any job and shows on
+    Status, and no other job waits for it."""
+    return push.push(conn, c)
 
 
 def _queue_check_start(conn, c) -> None:
