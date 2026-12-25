@@ -84,8 +84,9 @@ def test_a_stopped_pull_keeps_its_messages_and_the_next_carries_on(conn, telegra
         task = asyncio.create_task(telegram_api.pull(conn, c))
         # Wait for the stop point, but not for ever: a pull that fails first would never reach it, and the test
         # used to hang there instead of failing.
-        await asyncio.wait({task, asyncio.ensure_future(reached.wait())}, timeout=60,
-                           return_when=asyncio.FIRST_COMPLETED)
+        waiting = asyncio.ensure_future(reached.wait())
+        await asyncio.wait({task, waiting}, timeout=60, return_when=asyncio.FIRST_COMPLETED)
+        waiting.cancel()  # left pending when the pull ends first: cancelled, so teardown has nothing to destroy (#123)
         assert reached.is_set(), f"the pull ended or stalled before the stop point: {task.done() and task.exception()}"
         os.kill(os.getpid(), signal.SIGTERM)  # docker stop
         return await task
