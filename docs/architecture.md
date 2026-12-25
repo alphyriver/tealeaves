@@ -26,7 +26,7 @@ A short map of how tealeaves fits together. The full design, with every table, m
 | Service | Role |
 |---|---|
 | postgres | The one store: messages, sessions, scores, rollups, findings, pseudonyms (encrypted), settings, the job queue and the Checks labels |
-| importer | Watches `data/inbox` for exports; optional nightly Telegram pull |
+| importer | Watches `data/inbox` for exports; optional nightly Telegram pull, which also fetches changed profile pictures (`photos.py`, `person_photos`) |
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metric push. Needs the GPU |
 | ollama | Local models and `bge-m3` embeddings. Optional (`--profile ollama`): any OpenAI-compatible model server, such as llama-server, can take its place |
 | litellm | One endpoint for local models and, only if you opt in, an outside model |

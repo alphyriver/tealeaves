@@ -13,6 +13,7 @@ import:
     telegram:
       api_pull: false           # the nightly pull; log in on the Telegram page first
       selection: ask            # what happens to a new chat: all_except (pulled), ask (waits for your answer on the Telegram page) or only (left out)
+      profile_pictures: true    # fetch the Telegram pictures of the people you track or analyse, and yours; false shows initials
 
 filters:
   group_size_limit: 50
@@ -40,8 +41,8 @@ analysis:
     topics: local
     person_labels: local
     self_profile: local
-    # Ratings and picks by the reviewing model through the MCP server's work tools (#41): mcp or none, also on the
-    # Settings page. Unset means none. The reviewing model, connected with a token given "Ratings and picks", reads
+    # Checks by the reviewing model through the MCP server's check tools (#41): mcp or none, also on the
+    # Settings page. Unset means none. The reviewing model, connected with a token given "Checks by the reviewing model", reads
     # the items with stand-ins.
     # check_labels: mcp           # 50 conversations: follow-up questions, sharing, disagreement
     # check_short: mcp            # 100 short conversations, before analysis.summary_min_messages goes up

@@ -13,7 +13,7 @@ doc (snapshots in `../docs/`).
 | importer | Watches `data/inbox` for Telegram exports (JSON, HTML or a zip of either); optional nightly pull (off) | none |
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metrics push (GPU) | none |
 | api | Settings, tracking, exclusions, approvals, outbound log, anonymiser preview | 127.0.0.1:8080 |
-| mcp | MCP server for AI clients: list_people, person_profile, self_profile, get_metrics, open_loops, import_status; summaries, topics, life_events and search (free text, behind the privacy gate); and the work tools work_list, work_next and work_submit for ratings and picks | 127.0.0.1:8081 |
+| mcp | MCP server for AI clients: list_people, person_profile, self_profile, get_metrics, open_loops, import_status; summaries, topics, life_events and search (free text, behind the privacy gate); and the check tools check_list, check_next and check_submit for the reviewing model's checks | 127.0.0.1:8081 |
 | backup | An encrypted copy of the database every night into `backups/`, kept 7 nightly and 4 weekly ([backups](../docs/backups.md)) | none |
 | names | The name-detection model the anonymiser asks. Only with `--profile names`, once trained (below) | none |
 | ollama | Local models on a local GPU. Only with `--profile ollama`; skip if you run your own model server | internal |
@@ -398,11 +398,13 @@ you. Off until you log in:
 4. "Pull now" starts a pull within a minute; tick "Pull every night" for the 03:00 run. Each pull
    fetches messages newer than the last one stored and rechecks the last 7 days for edits. Messages
    are only read, never sent or marked as read.
+5. Each pull also fetches the profile pictures of the people you track, and your own, when they have
+   changed. They stay on the server and show beside the names; Settings, Importing turns them off.
 
 ## Forgetting someone
 
-A person's profile page (People, then their name), Forget: blanks their message text, deletes their scores, findings, pseudonyms and
-metrics, and excludes them from future imports. It cannot be undone.
+A person's profile page (People, then their name), Forget: blanks their message text, deletes their profile picture, scores, findings,
+pseudonyms and metrics, and excludes them from future imports. It cannot be undone.
 
 ## Tested before handover, and what was not
 

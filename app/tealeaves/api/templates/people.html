@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager %}{% from "_notice.html" import notice %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}
 {% block title %}People{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
@@ -34,6 +34,7 @@ Tracked people get summaries and a profile; everyone else is counted, so you can
 Each strip is the last 52 weeks, scaled to that person on a square-root scale so quiet weeks still show: your messages above the line, theirs below.</p>
 <ol class="register wide">
 {% for p in tracked_rows %}<li>
+{{ avatar(p.id, p.name, pictures.get(p.id), 'medium') }}
 <a class="who" href="/people/{{p.id}}">{{p.name}}</a>
 <span class="about">{{ p.about }}.{% if p.messages %} {{ "{:,}".format(p.messages) }} message{{ 's' if p.messages != 1 }}{% endif %}{% if p.last %}, the last on {{ p.last.strftime('%-d %B %Y') }}{% endif %}{% if p.nicknames %}. Also called {{ p.nicknames|join(', ') }}{% endif %}{{ '.' if p.messages or p.nicknames }}{% if p.circle %} In your closest {{ p.circle }} over the last 12 months.{% endif %}</span>
 {% if p.drift %}<p class="drift">{{ p.drift }}</p>{% endif %}
@@ -64,7 +65,7 @@ Bars are scaled to the busiest person in the list: your share in green, theirs i
 <table class="register everyone-table">
 <tr><th>Person</th><th>Messages</th><th class="circle">Circle</th><th class="wide">Last talked</th><th class="wide" style="text-align:right">Chats</th><th><span class="visually-hidden">Track</span></th></tr>
 {% for p in people %}<tr>
-<td class="name"><a href="/people/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{% if p.direct %}One to one{% if p.groups %}, {% endif %}{% endif %}{{ p.groups[:2]|join(', ') }}{% if p.groups|length > 2 %} and {{ p.groups|length - 2 }} more{% endif %}</span></td>
+<td class="name">{{ avatar(p.id, p.name, pictures.get(p.id)) }}<a href="/people/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{% if p.direct %}One to one{% if p.groups %}, {% endif %}{% endif %}{{ p.groups[:2]|join(', ') }}{% if p.groups|length > 2 %} and {{ p.groups|length - 2 }} more{% endif %}</span></td>
 <td class="msgs"><span class="bar" aria-hidden="true"><span class="mine" style="width:{{ '%.1f'|format(p.bar_mine) }}%"></span><span class="theirs" style="width:{{ '%.1f'|format(p.bar_theirs) }}%"></span></span>
 <span class="num">{{ "{:,}".format(p.messages) }}</span></td>
 <td class="circle">{% if p.circle %}closest {{ p.circle }}{% endif %}</td>

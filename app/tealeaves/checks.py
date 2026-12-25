@@ -165,7 +165,7 @@ def local_score(payload: dict, key: str) -> float | None:
 def create_traits_batch(conn) -> int | None:
     """The reviewing model's trait ratings (#37): one item for each tracked person whose current label finding from the local
     model has no item yet, so a new set of labels gets a new batch. None when every finding has one. The subject
-    line names the person for the page only: the work queue never reads it."""
+    line names the person for the page only: the check tools never read it."""
     rows = conn.execute(
         """SELECT f.id, p.id, p.display_name FROM findings f JOIN persons p ON p.id = f.person_id
            WHERE f.kind = 'label' AND f.superseded_by IS NULL AND f.route = 'local'

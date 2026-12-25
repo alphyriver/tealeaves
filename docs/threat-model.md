@@ -7,6 +7,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 | Asset | Where it lives | Who needs it |
 |---|---|---|
 | Message text, and the summaries, topics, open loops and quotes made from it | Postgres | worker, api, mcp (pseudonymised) |
+| Profile pictures | Postgres | importer, api |
 | Real names and identifiers behind the stand-ins | Postgres, encrypted with `pseudonym.key` | worker, api, mcp |
 | The Telegram login (a session gives full access to the account) | Postgres, encrypted with `session.key` | importer, api |
 | The single sign-on client secret | Postgres, encrypted with `session.key`, or `secrets/oidc_client_secret` | api |
@@ -53,7 +54,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 
 ### Grafana
 
-- **Database role.** Grafana logs in as `grafana_ro`, which reads only the views in schema `grafana` (#210): numbers, counts, dates, labels from fixed lists, and people's display names. It can't read message text, summaries, topic names, open loops' text, quotes, notes, error text, settings, pseudonyms or the sign-in tables.
+- **Database role.** Grafana logs in as `grafana_ro`, which reads only the views in schema `grafana` (#210): numbers, counts, dates, labels from fixed lists, and people's display names. It can't read message text, summaries, topic names, open loops' text, quotes, notes, error text, settings, pseudonyms, profile pictures or the sign-in tables.
 - **New tables.** A new table stays out of Grafana until a migration adds a view for it, and a test fails on any text column not on a short named list.
 - **Who sees it.** Anyone who can open the dashboards sees people's names. Put Grafana behind your sign-in, or in a Grafana organization only you can open.
 

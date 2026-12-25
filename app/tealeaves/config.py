@@ -28,7 +28,9 @@ DEFAULTS: dict[str, Any] = {
                          # which chats the API pull fetches (telegram_account.SELECTION_MODES): each chat is
                          # switched on or off on the Telegram page; a new chat is pulled under all_except,
                          # left out under only, and left out but asked about under ask (the default)
-                         "selection": "ask"},
+                         "selection": "ask",
+                         # fetch and show the pictures of the people you track or analyse, and your own (#156)
+                         "profile_pictures": True},
         },
     },
     "filters": {
@@ -148,6 +150,7 @@ UI_KEYS = {
     "me.telegram_user_id",
     "import.platforms.telegram.api_pull",
     "import.platforms.telegram.selection",
+    "import.platforms.telegram.profile_pictures",
     "import.schedule",
     "import.edit_recheck_days",
     "filters.group_size_limit",
@@ -187,7 +190,7 @@ def outside_enabled(c: "Config") -> bool:
     return bool(on)
 
 
-# The kinds of work the reviewing model does through the tealeaves MCP server's work tools (#41), with the reviewing model as the MCP client:
+# The kinds of check the reviewing model does through the tealeaves MCP server's check tools (#41), with the reviewing model as the MCP client:
 # work kind -> the Checks batch kind it labels. Each is mcp or none (a model can't be checked against its own labels,
 # so there is no local choice), switched on the Settings page and off until you switch it on.
 CHECK_JOB_TYPES = {"check_labels": "session_labels", "check_short": "short_sessions", "check_pairs": "pairs",
@@ -195,7 +198,7 @@ CHECK_JOB_TYPES = {"check_labels": "session_labels", "check_short": "short_sessi
 
 
 def check_route(c: "Config", job_type: str) -> str:
-    """mcp or none for a kind of work. mcp only when it is switched on and the MCP server is on (mcp.enabled)."""
+    """mcp or none for a kind of check. mcp only when it is switched on and the MCP server is on (mcp.enabled)."""
     if c.get(f"analysis.routes.{job_type}") != "mcp":
         return "none"
     return "mcp" if c.get("mcp.enabled", True) else "none"

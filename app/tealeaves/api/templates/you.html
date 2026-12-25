@@ -1,4 +1,5 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import made_by %}{% block title %}You{% endblock %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import made_by %}{% from "_avatar.html" import avatar %}{% block title %}You{% endblock %}
+{% block crumb %}{% if self_ %}{{ avatar(self_.id, self_.name, self_.picture, 'large', me=True) }}{% endif %}{% endblock %}
 {% block body %}
 {% set s = summary %}
 <article class="profile">

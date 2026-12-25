@@ -50,10 +50,10 @@ ROUTE_ROWS = [("session_summary", "Summaries"), ("person_labels", "How someone c
               ("open_loops", "Open loops"), ("topics", "Topics"), ("self_profile", "Your own profile"),
               ("ask", "Questions you ask")]
 
-WORK_ROWS = [("check_labels", "Conversation labels"), ("check_short", "Short conversations"),
+CHECK_ROWS = [("check_labels", "Conversation labels"), ("check_short", "Short conversations"),
              ("check_pairs", "Model comparison pairs"), ("check_traits", "Trait ratings"),
              ("check_politeness", "Politeness ratings")]
-WORK_CHOICES = (("none", "Off"), ("mcp", "On"))
+CHECK_CHOICES = (("none", "Off"), ("mcp", "On"))
 
 SECTIONS = [
     Section("you", "You", "How tealeaves recognises you in your chats.", [
@@ -97,6 +97,13 @@ SECTIONS = [
             "Default: 7 days",
             [Field("import.edit_recheck_days", "choice", "Look for edits",
                    choices=((7, "7 days"), (30, "30 days"), (0, "Never")))]),
+        Row("pictures", "Profile pictures",
+            "The Telegram pull fetches the current profile picture of each person you track or analyse, and your own. "
+            "The pictures stay on this server and show only on these pages. Someone you exclude or stop "
+            "tracking has theirs deleted. Turning this off deletes them all, and everyone gets their initials.",
+            "Default: on",
+            [Field("import.platforms.telegram.profile_pictures", "choice", "Profile pictures",
+                   choices=((True, "On"), (False, "Off")))]),
     ]),
     Section("schedule", "Schedule", "When the pull and the worker run.", [
         Row("pull_time", "Daily pull",
@@ -187,13 +194,13 @@ SECTIONS = [
             [Field(f"analysis.routes.{j}", "choice", words, choices=(("local", "Own model"), ("outside", "Outside model")))
              for j, words in ROUTE_ROWS],
             less=True, keys="analysis.routes"),
-        Row("work", "Ratings and picks by the reviewing model",
-            "The reviewing model, an AI client connected to the tealeaves MCP server with a token given Ratings and "
-            "picks, labels the checks titled “The reviewing model's labels” on the Checks page. It reads each conversation with stand-ins in place of every "
+        Row("reviewer-checks", "Checks by the reviewing model",
+            "The reviewing model, an AI client connected to the tealeaves MCP server with a token given Checks by the "
+            "reviewing model, labels the checks titled “The reviewing model's labels” on the Checks page. It reads each conversation with stand-ins in place of every "
             "name, and the first one of each kind waits for your approval on the Privacy page. Nothing goes until "
-            "you switch a kind on here and ask the reviewing model to do the work.",
+            "you switch a kind on here and ask the reviewing model to do the checks.",
             "Default: off for every kind",
-            [Field(f"analysis.routes.{j}", "choice", words, choices=WORK_CHOICES) for j, words in WORK_ROWS]),
+            [Field(f"analysis.routes.{j}", "choice", words, choices=CHECK_CHOICES) for j, words in CHECK_ROWS]),
         Row("budget", "Monthly outside model budget",
             "Requests that would go over it wait until the next month.",
             "Default: 2,000,000 tokens",

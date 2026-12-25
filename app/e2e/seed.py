@@ -1,13 +1,15 @@
 """The demo seed for screenshots: the synthetic export (invented people only), three tracked people with summaries,
 topics, open loops and the app's ratings, four more people the local model described, the analysis runs that made them (one pinned, with a regression check against it), life events, the Telegram chat list, a connected-app token and a
-few sends. Nothing here is real.
+few sends, and drawn profile pictures. Nothing here is real.
 
     DATABASE_URL=... python -m e2e.seed        # from the app folder; empties the database first
 """
 from __future__ import annotations
 
 import json
+import struct
 import tempfile
+import zlib
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,6 +30,28 @@ MODEL_BIG_FIVE = {
 DESCRIBED = ("Darren Koh", "Priya Nair", "Wei Jie Lim", "Siew Hua Ong", "Marcus Teo", "Aisyah Rahman")
 DEMO_SENTIMENT = "cardiffnlp/twitter-xlm-roberta-base-sentiment@demo"
 DEMO_ROUTES = [{"alias": "local-reader", "model": "openai/qwen2.5-14b-instruct"}]  # what LiteLLM would report
+
+
+# Drawn profile pictures (#156), as (sky, hill, sun) colours; Priya Nair has none, so the initials show too.
+DEMO_PICTURES = {"Mei Ling Tan": ((244, 214, 178), (120, 144, 110), (222, 122, 84)),
+                 "Darren Koh": ((176, 204, 214), (74, 98, 122), (240, 226, 172))}
+DEMO_OWN_PICTURE = ((214, 222, 186), (79, 107, 46), (184, 137, 90))
+
+
+def demo_picture(sky, hill, sun, size: int = 160) -> bytes:
+    """A PNG of a sun over a hill, at the size of Telegram's small profile pictures."""
+    def pixel(x, y):
+        if (x - size * 0.5) ** 2 + (y - size * 1.25) ** 2 < (size * 0.62) ** 2:
+            return hill
+        if (x - size * 0.6) ** 2 + (y - size * 0.42) ** 2 < (size * 0.17) ** 2:
+            return sun
+        return tuple(min(255, c + (size - y) // 8) for c in sky)
+    rows = b"".join(b"\0" + bytes(v for x in range(size) for v in pixel(x, y)) for y in range(size))
+
+    def chunk(kind, data):
+        return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", size, size, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
 
 def _big_five(name, rating) -> dict:
@@ -77,7 +101,7 @@ def _empty(conn) -> None:
 
 
 def seed(today: date | None = None) -> dict:
-    from tealeaves import checks
+    from tealeaves import checks, photos
 
     today = today or datetime.now(timezone.utc).date()
     db.migrate()
@@ -99,6 +123,9 @@ def seed(today: date | None = None) -> dict:
                    WHERE p.display_name = %s AND ch.kind = 'direct'""", (name,)).fetchone()
             conn.execute("UPDATE persons SET tracked = true WHERE id = %s", (pid,))
             people[name] = (pid, chat_id)
+        photos.save(conn, me, 1, demo_picture(*DEMO_OWN_PICTURE))
+        for n, (name, colours) in enumerate(DEMO_PICTURES.items(), start=2):
+            photos.save(conn, people[name][0], n, demo_picture(*colours))
         for (chat_id,) in conn.execute("SELECT id FROM chats WHERE deleted_at IS NULL AND NOT excluded").fetchall():
             build_sessions(conn, chat_id, 3)
         _demo_scores(conn)
@@ -223,7 +250,7 @@ def seed(today: date | None = None) -> dict:
 
         laptop, _ = tokens.create(conn, "laptop", list(tokens.READ_TOOLS))
         tokens.create(conn, "phone", ["list_people", "person_profile"], days=90)
-        tokens.create(conn, "labelling", list(tokens.WORK_TOOLS))  # Claude's ratings and picks (#41)
+        tokens.create(conn, "labelling", list(tokens.CHECK_TOOLS))  # Claude's checks (#41)
         for job in ("check_labels", "check_short", "check_pairs", "check_traits", "check_politeness"):  # on, as for Claude's batches below
             cfg.set_ui_setting(conn, f"analysis.routes.{job}", "mcp")
         conn.execute("UPDATE mcp_tokens SET last_used_at = now() - interval '2 hours' WHERE id = %s", (laptop,))

@@ -20,7 +20,7 @@ from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Form, Request, UploadFile
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from fastapi.staticfiles import StaticFiles
 from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
@@ -32,7 +32,7 @@ from ..privacy import forget as forget_store
 from .. import checks as check_store
 from .. import ask as ask_store
 from .. import llm as llm_client
-from .. import analysis_log, auth, check_status, db, health, jobs, rebuild, regression, runs, traits
+from .. import analysis_log, auth, check_status, db, health, jobs, photos, rebuild, regression, runs, traits
 from ..analysis import tiny
 from ..mcp_server import tokens
 from ..metrics import push
@@ -84,6 +84,7 @@ def highlight(text: str) -> Markup:
 
 
 templates.env.filters["highlight"] = highlight
+templates.env.filters["initials"] = photos.initials
 templates.env.filters["pretty"] = lambda v: json.dumps(v, ensure_ascii=False, indent=2)
 
 
@@ -1088,6 +1089,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
                          f"SELECT id, display_name, nicknames FROM persons p WHERE id IN ({TRACKED_PEOPLE.replace('count(*)', 'id')})"
                      ).fetchall() if pid not in seen]
         strips = figures.strips(conn, [r["id"] for r in followed], now.date(), flag=everyone is None)
+        pictures = photos.shown(conn, c, [r["id"] for r in rows + followed])
         topics = dict(conn.execute(
             """SELECT DISTINCT ON (person_id) person_id, payload->>'name' FROM findings
                WHERE kind = 'topic' AND superseded_by IS NULL AND person_id = ANY(%s)
@@ -1127,7 +1129,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
                   tracked_total=len(followed), all_tracked=tracked == "all", everyone=everyone, spread=spread,
                   with_messages=len(rows) - counts["excluded"], people=shown, total=len(pool), page=page,
                   pages=pages, first=(page - 1) * PEOPLE_PAGE + 1, last=(page - 1) * PEOPLE_PAGE + len(shown),
-                  q=q, who=who, sort=sort, whos=PEOPLE_WHO, sorts=PEOPLE_SORTS, counts=counts)
+                  pictures=pictures, q=q, who=who, sort=sort, whos=PEOPLE_WHO, sorts=PEOPLE_SORTS, counts=counts)
 
 
 TRAIT_NAMES = {
@@ -1205,7 +1207,9 @@ def person(request: Request, pid: int):
                WHERE f.kind = 'summary' AND f.superseded_by IS NULL
                  AND ch.counterpart_person_id = %s AND ch.kind = 'direct'
                ORDER BY s.started_at DESC LIMIT 8""", (pid,)).fetchall()
-        tz = cfg.tz(cfg.Config.load(conn))
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        picture = photos.shown(conn, c, [pid]).get(pid)
         today = datetime.now(tz).date()
         monthly = figures.person_monthly(conn, pid, today)
         together = figures.years_together(conn, pid)
@@ -1224,7 +1228,7 @@ def person(request: Request, pid: int):
     total, theirs, first, last = stats
     profile = {
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
-        "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
+        "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
         "sessions": sess[0], "i_started": sess[1],
         "topics": topics, "loops": loops, "recent": recent,
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
@@ -1237,13 +1241,31 @@ def person(request: Request, pid: int):
     return render(request, "person.html", p=profile)
 
 
+@app.get("/people/{pid}/photo")
+def person_photo(request: Request, pid: int):
+    """A person's profile picture (#156), yours included. The pages link it with ?v=<Telegram photo id>, so a new
+    picture has a new address; the browser keeps its copy to itself (private)."""
+    with db.tx() as conn:
+        found = photos.load(conn, pid) if photos.on(cfg.Config.load(conn)) else None
+    if found is None:
+        return Response(status_code=404, headers={"Cache-Control": "no-store"})
+    photo_id, mime, data = found
+    headers = {"Cache-Control": f"private, max-age={photos.BROWSER_SECONDS}", "ETag": f'"{photo_id}"'}
+    if headers["ETag"] in re.split(r"\s*,\s*", request.headers.get("if-none-match", "").replace("W/", "")):
+        return Response(status_code=304, headers=headers)
+    return Response(data, media_type=mime, headers=headers)
+
+
 @app.get("/you", response_class=HTMLResponse)
 def you(request: Request):
     """Your own page (#162): what you sent, the app's profile of you (the self_profile job), how you write to each
     person against your own average, and what you owe. The questionnaire it once planned is out of scope."""
     with db.tx() as conn:
         me = db.me_person_id(conn)
-        tz = cfg.tz(cfg.Config.load(conn))
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        name = conn.execute("SELECT display_name FROM persons WHERE id = %s", (me,)).fetchone()
+        self_ = {"id": me, "name": name[0], "picture": photos.shown(conn, c, [me]).get(me)} if name else None
         today = datetime.now(tz).date()
         prof = conn.execute(
             """SELECT payload, confidence, created_at FROM findings
@@ -1255,7 +1277,7 @@ def you(request: Request):
         owe, owe_total = figures.owed(conn)
     labels = prof[0] if prof else None
     big_five = [{"name": traits.TRAIT_NAMES[t], "score": v} for t, v in traits.model_big_five(labels).items()]
-    return render(request, "you.html", labels=labels, confidence=prof[1] if prof else None,
+    return render(request, "you.html", self_=self_, labels=labels, confidence=prof[1] if prof else None,
                   made_at=prof[2] if prof else None, made=made, summary=summary,
                   traits=_traits(labels) if labels else [], big_five=big_five,
                   by_contact=[x for x in (labels or {}).get("style_by_contact") or [] if isinstance(x, dict)][:8],
@@ -1301,6 +1323,7 @@ def toggle_person(request: Request, pid: int, field: str = Form(...), compact: s
             jobs.enqueue(conn, "track_changed", {"person_id": pid}, priority=15)
         if field == "excluded" and new:
             conn.execute("UPDATE persons SET tracked = false WHERE id = %s", (pid,))
+            photos.delete(conn, pid)
         jobs.enqueue(conn, "rollups", {}, priority=30)
         row = conn.execute("SELECT tracked, excluded FROM persons WHERE id = %s", (pid,)).fetchone()
     return templates.TemplateResponse(request, "_person_flags.html",
@@ -1433,7 +1456,7 @@ def _chat_list(conn, tz) -> tuple[list[dict], list[dict]]:
     rows = conn.execute(
         """SELECT ch.id, ch.platform, ch.platform_chat_id, ch.kind, ch.title, ch.member_count, ch.member_count_source,
                   ch.size_confirm_needed, ch.excluded, ch.skipped_reason, ch.deleted_at,
-                  coalesce(s.n, 0), s.last, coalesce(s.api, false), s.uploaded
+                  coalesce(s.n, 0), s.last, coalesce(s.api, false), s.uploaded, ch.counterpart_person_id
            FROM chats ch LEFT JOIN (
                SELECT m.chat_id, count(*) AS n, max(m.sent_at) AS last, bool_or(i.source = 'api') AS api,
                       max(i.started_at) FILTER (WHERE i.source <> 'api') AS uploaded
@@ -1441,7 +1464,7 @@ def _chat_list(conn, tz) -> tuple[list[dict], list[dict]]:
            ORDER BY s.last DESC NULLS LAST, ch.id""").fetchall()
     shown, kept = [], []
     for (cid, platform, pid, kind, title, members, source, confirm, excluded, reason, deleted_at,
-         n, last, api, uploaded) in rows:
+         n, last, api, uploaded, person) in rows:
         last_local = last.astimezone(tz) if last else None
         base = {"id": cid, "title": title, "kind": _chat_kind(kind, members), "messages": n, "last": last_local}
         if deleted_at is not None or excluded:
@@ -1469,7 +1492,7 @@ def _chat_list(conn, tz) -> tuple[list[dict], list[dict]]:
         else:
             state, word = "imported", "Imported"
         shown.append(base | {"state": state, "word": word, "note": note, "from": _chat_from(api, uploaded),
-                             "confirm": confirm, "members": members, "source": source, "api": api,
+                             "confirm": confirm, "members": members, "source": source, "api": api, "person": person,
                              "uploaded": bool(uploaded)})
     return shown, kept
 
@@ -1497,9 +1520,11 @@ def chats(request: Request, q: str = "", show: str = "all", page: int = 1, exclu
     out of imports. ?excluded=<id> shows the Undo line after an exclude."""
     q, show = q.strip(), show if show in CHAT_SHOWS else "all"
     with db.tx() as conn:
-        tz = cfg.tz(cfg.Config.load(conn))
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
         rows, kept_out = _chat_list(conn, tz)
         recent = _recent_imports(conn)
+        pictures = photos.shown(conn, c, [r["person"] for r in rows if r["person"]])
     counts = {k: sum(1 for r in rows if k == "all" or r["state"] == k) for k in CHAT_SHOWS}
     found = [r for r in rows if (show == "all" or r["state"] == show)
              and (not q or q.lower() in (r["title"] or "").lower())]
@@ -1510,7 +1535,7 @@ def chats(request: Request, q: str = "", show: str = "all", page: int = 1, exclu
                   **recent,
                   page=page, pages=pages, first=(page - 1) * CHATS_PAGE + 1,
                   last=min(page * CHATS_PAGE, len(found)), q=q, show=show, shows=CHAT_SHOWS, counts=counts,
-                  messages=sum(r["messages"] for r in rows), from_api=sum(1 for r in rows if r["api"]),
+                  pictures=pictures, messages=sum(r["messages"] for r in rows), from_api=sum(1 for r in rows if r["api"]),
                   from_upload=sum(1 for r in rows if r["uploaded"]), undo=undo,
                   kept=kept_out if kept == "all" else kept_out[:KEPT_OUT_FIRST_ROWS], kept_total=len(kept_out))
 
@@ -1698,11 +1723,13 @@ async def save_settings(request: Request, section: str):
             return _settings_confirm(request, conn, c, sec, form, changes, rewrites)
         for key, val in changes.items():
             cfg.set_ui_setting(conn, key, val)
-        rebuild_figures = bool(changes) and section in REBUILDS_FIGURES
+        rebuild_figures = bool(changes.keys() - {photos.SETTING}) and section in REBUILDS_FIGURES
         if rebuild_figures:
             jobs.enqueue(conn, "rollups", {}, priority=30)
         after = cfg.Config.load(conn)
         notes = []
+        if photos.SETTING in changes and not photos.on(after):
+            photos.keep_only(conn, [])
         if "analysis.session_gap_hours" in changes:
             n = rebuild.regroup_all(conn)
             notes.append(f"{n:,} chats are being grouped into conversations again.")
@@ -1760,7 +1787,10 @@ def reset_setting(section: str, key: str):
     with db.tx() as conn:
         conn.execute("DELETE FROM settings WHERE key = %s AND source = 'ui'", (key,))
         cfg.sync_yaml_to_settings(conn)
-        if section in REBUILDS_FIGURES:
+        if key == photos.SETTING:
+            if not photos.on(cfg.Config.load(conn)):
+                photos.keep_only(conn, [])
+        elif section in REBUILDS_FIGURES:
             jobs.enqueue(conn, "rollups", {}, priority=30)
     return RedirectResponse(f"/settings/{section}?msg={quote_plus(f.label + ' uses the config.yaml value again.')}",
                             status_code=303)
@@ -2344,7 +2374,7 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
                       server_token=bool(cfg.read_secret("mcp_token", required=False)),
                       server_used=_since_words(server_used.astimezone(tz) if server_used else None, now),
                       server_scope=tokens.scope_label(tokens.SERVER_TOOLS),
-                      tools=tokens.TOOLS, check_tools={**tokens.TEXT_TOOLS, **tokens.WORK_TOOLS}, presets=tokens.PRESETS,
+                      tools=tokens.TOOLS, check_tools={**tokens.TEXT_TOOLS, **tokens.CHECK_TOOLS}, presets=tokens.PRESETS,
                       expiry=tokens.EXPIRY_CHOICES,
                       created=created, error=error, form=form or {}, mcp_down=down, mcp_live=live,
                       mcp_beat=(f"{beat:%H:%M}" if beat.date() == now.date() else f"{beat:%-d %b, %H:%M}") if beat else None)

@@ -160,17 +160,19 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("status-backup-failed", "/status", {"backup": "failed"}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("people", "/people", {}),
+        ("people-dark", "/people", {"dark": True}),
         ("person", f"/people/{mei}", {}),
+        ("person-dark", f"/people/{mei}", {"dark": True}),
         ("you", "/you", {}),
         ("you-style", "/you/style", {}),
         ("person-merge", f"/people/{mei}/merge", {}),
         ("events", "/events", {}),
         ("events-edit", edit_event, {}),
-        ("events-edit-dark", edit_event, {"scheme": "dark"}),
+        ("events-edit-dark", edit_event, {"dark": True}),
         ("ask", "/ask", {}),
-        ("ask-dark", "/ask", {"scheme": "dark"}),
+        ("ask-dark", "/ask", {"dark": True}),
         ("ask-answered", "/ask/1", {}),
-        ("ask-answered-dark", "/ask/1", {"scheme": "dark"}),
+        ("ask-answered-dark", "/ask/1", {"dark": True}),
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
@@ -186,6 +188,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("privacy", "/privacy", {}),
         ("privacy-sent", "/privacy/sent", {}),
         ("settings-you", "/settings/you", {}),
+        ("settings-importing", "/settings/importing", {}),
         ("settings-analysis", "/settings/analysis", {}),
         ("settings-privacy", "/settings/privacy", {}),
         ("settings-server", "/settings/server", {}),
@@ -202,9 +205,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("run-checked", "/runs/2", {}),
         ("regression", "/regression/1", {}),
         ("log", "/log", {}),
-        ("log-dark", "/log", {"scheme": "dark"}),
+        ("log-dark", "/log", {"dark": True}),
         ("checks", "/checks", {}),
-        ("checks-dark", "/checks", {"scheme": "dark"}),
+        ("checks-dark", "/checks", {"dark": True}),
         ("checks-result", f"/checks/{seeded['checks']['events']}", {}),
         ("checks-short", f"/checks/{seeded['checks']['short']}", {}),
         ("checks-reviewer", f"/checks/{seeded['checks']['reviewer']}", {}),
@@ -259,7 +262,7 @@ def main(argv=None) -> int:
             _deploy(setup.get("deploy", False))
             for width_name, (w, h) in WIDTHS.items():
                 context = browser.new_context(viewport={"width": w, "height": h},
-                                              color_scheme=setup.get("scheme", "light"))
+                                              color_scheme="dark" if setup.get("dark") else "light")
                 who = setup.get("session", "admin")
                 if who:
                     context.add_cookies([{"name": "tl_session", "value": sessions[who],
