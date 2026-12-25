@@ -283,7 +283,7 @@ def _outside(conn, job, session_ids, person_ids=(), token="Person_900"):
 
 @needs_db
 @pytest.mark.parametrize("kind", ["open_loops", "self_profile"])
-@pytest.mark.parametrize("recorded", [True, False])
+@pytest.mark.parametrize("recorded", ["yes", "no", "grouped again"])
 def test_deleting_a_chat_deletes_requests_from_it_when_the_person_is_in_another_chat(conn, keys, kind, recorded):
     """The person stays (they are in a group too), and the job names no chat: the request is found by the
     conversations it was made from, or, held before those were recorded, by whom the chat is with."""
@@ -295,7 +295,9 @@ def test_deleting_a_chat_deletes_requests_from_it_when_the_person_is_in_another_
     about = [] if kind == "self_profile" else [arch["pid"]]
     job = jobs.enqueue(conn, kind, {"person_id": arch["pid"]} if about else {})
     with pytest.raises(outbound.HeldForApproval):
-        _outside(conn, job, arch["sessions"] if recorded else (), about)
+        _outside(conn, job, arch["sessions"][:1] if recorded != "no" else (), about)
+    if recorded == "grouped again":  # an older message joined the conversation: the same chat, under a new id
+        conn.execute("DELETE FROM sessions WHERE id = %s", (arch["sessions"][0],))
     unrelated = jobs.enqueue(conn, "topics", {"person_id": other})
     with pytest.raises(outbound.HeldForApproval):
         _outside(conn, unrelated, (), [other], token="Person_901")
@@ -380,7 +382,10 @@ def test_the_upgrade_deletes_requests_about_someone_already_forgotten_or_a_delet
     conn.execute("UPDATE persons SET forgotten_at = now() WHERE id = %s", (gone,))
     made = [jobs.enqueue(conn, "topics", {"person_id": gone}), jobs.enqueue(conn, "session_summary", {"chat_id": 999999}),
             jobs.enqueue(conn, "topics", {"person_id": arch["pid"]}),
-            jobs.enqueue(conn, "session_summary", {"chat_id": arch["chat"]})]
+            jobs.enqueue(conn, "session_summary", {"chat_id": arch["chat"]}),
+            # scopes the app never writes say nothing about a deleted chat or a forgotten person
+            *(jobs.enqueue(conn, "session_summary", {"chat_id": odd}) for odd in (None, "x", [1], 1.5)),
+            *(jobs.enqueue(conn, "topics", {"person_id": odd}) for odd in (None, "x"))]
     for job in made:
         conn.execute("""INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, status)
                         VALUES (%s, 'topics', 'outside', %s, '[]', 'approved')""", (job, Jsonb({"hash": "h", "body": {}})))

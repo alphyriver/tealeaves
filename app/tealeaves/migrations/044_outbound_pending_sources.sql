@@ -33,5 +33,5 @@ UPDATE outbound_pending o
 DELETE FROM outbound_pending o USING jobs j
  WHERE o.job_id = j.id AND (
        EXISTS (SELECT 1 FROM persons p WHERE p.id::text = j.scope->>'person_id' AND p.forgotten_at IS NOT NULL)
-    OR (j.scope ? 'chat_id' AND NOT EXISTS (
+    OR (j.scope->>'chat_id' ~ '^[1-9][0-9]*$' AND NOT EXISTS (
             SELECT 1 FROM chats ch WHERE ch.id::text = j.scope->>'chat_id' AND ch.deleted_at IS NULL)));

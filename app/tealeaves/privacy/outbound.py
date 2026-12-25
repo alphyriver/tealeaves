@@ -253,7 +253,7 @@ def purge_previews(conn, person_ids=(), session_ids=()) -> int:
     """Delete the requests on the Privacy page made from these people's or conversations' text, waiting or decided
     (#275): a row linked to one of them, an outside model request of a job about one of these people or about a
     chat these conversations are in, or a row whose replacements hold a stand-in of one of these people. A row that
-    doesn't name its conversations (made before they were recorded) goes when it is about the person these chats are
+    doesn't name its conversations (made before they were recorded), or names one that is gone (grouped again since), goes when it is about the person these chats are
     with, and your own profile's always, as it reads every direct chat. Run before
     their pseudonyms and conversations go. The outbound log keeps what was sent as a hash, counts and size only.
     A job that waited on a deleted request runs again, on what is left: nothing else would ever release it, and it
@@ -268,7 +268,9 @@ def purge_previews(conn, person_ids=(), session_ids=()) -> int:
     gone = conn.execute(
         """DELETE FROM outbound_pending o
             WHERE o.person_ids && %(p)s::bigint[] OR o.session_ids && %(s)s::bigint[]
-               OR (o.session_ids = '{}' AND (o.job_type = 'self_profile' OR o.person_ids && ARRAY(
+               OR ((o.session_ids = '{}' OR EXISTS (SELECT 1 FROM unnest(o.session_ids) u(id)
+                                                      WHERE NOT EXISTS (SELECT 1 FROM sessions g WHERE g.id = u.id)))
+                   AND (o.job_type = 'self_profile' OR o.person_ids && ARRAY(
                        SELECT DISTINCT ch.counterpart_person_id FROM sessions x JOIN chats ch ON ch.id = x.chat_id
                         WHERE x.id = ANY(%(s)s::bigint[]) AND ch.counterpart_person_id IS NOT NULL)))
                OR o.job_id IN (SELECT j.id FROM jobs j

@@ -260,8 +260,9 @@ def _sources(conn, item: tuple) -> list[int]:
     if sid is not None:
         return [sid]
     return [r[0] for r in conn.execute(
-        """SELECT s.id FROM sessions s JOIN findings f ON f.id = %s
-            WHERE f.input_ref->'session_ids' @> to_jsonb(s.id)""", (finding_id,)).fetchall()]
+        """SELECT id FROM sessions WHERE id IN (
+             SELECT x::bigint FROM findings f, jsonb_array_elements_text(f.input_ref->'session_ids') x
+              WHERE f.id = %s)""", (finding_id,)).fetchall()]
 
 
 def _raw_task(ctx, job: str, item: tuple, look: int | None) -> dict:
