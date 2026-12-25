@@ -14,7 +14,7 @@
 <p>Their messages, chats, group memberships, conversation summaries and life events move to the kept person, and
 nicknames are combined. {{ 'Both' if two else 'All' }} names stay known to the anonymiser.
 {% if m.rebuild %}Topics, open loops and how they come across are worked out again from the combined summaries;
-open loops you marked done on {{ m.gone|map(attribute='name')|unique|join(', ') }} start open again.{% endif %}
+{% set gone = m.gone|map(attribute='name')|unique|list %}open loops you marked done on {{ gone[:-1]|join(', ') }}{{ ' and ' if gone|length > 1 }}{{ gone[-1] }} start open again.{% endif %}
 Message counts and figures are counted again.{% if m.excluded %} The merged person stays excluded,
 because {{ 'one of the two is' if two else 'at least one of them is' }}.{% elif m.rebuild %} The merged person is tracked.{% endif %}</p>
 <form method="post" action="{{ action }}" class="stack" data-once>

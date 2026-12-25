@@ -388,8 +388,8 @@ p.aside { margin: 0.5rem 0 0; }
 .confirm .stack label b { font-weight: 600; }
 
 p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); font: 1.05rem/1.5 var(--serif); color: var(--ink); max-width: var(--measure); }
-.everyone-table .name a { font: 1.1rem var(--serif); color: var(--ink); text-decoration: none; }
-.everyone-table .name a:hover { color: var(--sencha); }
+.everyone-table .name a, .tracked-table .name a { font: 1.1rem var(--serif); color: var(--ink); text-decoration: none; }
+.everyone-table .name a:hover, .tracked-table .name a:hover { color: var(--sencha); }
 .everyone-table .msgs { min-width: 12rem; }
 .everyone-table .bar { display: flex; height: 0.55rem; width: 100%; max-width: 14rem; margin: 0.35rem 0 0.2rem; background: var(--track); }
 .everyone-table .bar .mine { background: var(--sencha); }
@@ -771,13 +771,13 @@ td.name > .avatar { position: absolute; left: 0.6rem; top: 0.65rem; }
 /* Acting on the people selected (#227): one bar above the list. What selecting does and the count with its buttons
    share the bar's space, so it is as tall either way and the list never moves. With someone selected it stays in view
    while the list scrolls, except on a screen too low to spare the room. */
-.pickbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 0.35rem 1rem;
+.pickbar { display: grid; grid-template: auto / minmax(0, 1fr) auto; align-items: center; gap: 0.35rem 1rem;
   margin: 0.75rem 0 0; padding: 0.6rem 0.75rem; border-radius: 3px; border: 1px solid transparent; }
 .pickbar:focus { outline: none; }
 .pickbar p { margin: 0; font-size: 0.9rem; }
 .pickbar .hint { grid-area: 1 / 1 / -1 / -1; color: var(--ink-soft); }
 .pickbar .count { grid-area: 1 / 1; font-weight: 500; }
-.pickbar .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: flex-end; visibility: hidden; }
+.pickbar .acts { grid-area: 1 / 2; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: flex-end; visibility: hidden; }
 .pickbar button.link { padding: 0 0.5rem; }
 .pickbar.on { background: var(--paper-deep); border-color: var(--vein); z-index: 2; }
 .pickbar.on .hint { visibility: hidden; }
@@ -793,20 +793,23 @@ td.pick { width: 3rem; padding-right: 0; }
 .register.picks li > .avatar { grid-column: 2; }
 .register.picks li > .avatar ~ .who, .register.picks li > .avatar ~ .about, .register.picks li > .avatar ~ .drift { grid-column: 3; }
 .register.picks li > .avatar ~ .strip { grid-column: 4; }
-#done { scroll-margin-top: 1rem; }
+#done { scroll-margin-top: 40vh; }  /* what it is about, a name or the list, stays in view above it */
+#done:focus-visible { outline: 2px solid var(--sencha); outline-offset: 2px; }
 .stacks .narrow { display: none; }
-.tracked-table .talks { text-align: right; }
 .tracked-table .when { white-space: nowrap; }
-.tracked-table td:not(.name) { padding-top: 0.95rem; }  /* on the line of the name beside its picture */
-.tracked-table td.name { padding-top: 0.95rem; height: 3.4rem; }
+@media (min-width: 641px) {  /* each row on the line of the name beside its picture */
+  .tracked-table td { height: 3.6rem; vertical-align: middle; }
+  .tracked-table td.name > .avatar { top: calc(1.8rem - 18px); }
+  .tracked-table .talks { text-align: right; }
+}
 @media (max-width: 760px) {
   .register.picks li:has(> .avatar) { grid-template-columns: 44px 48px minmax(0, 1fr); }
   .register.picks li > .avatar ~ .strip { grid-column: 1 / -1; }
 }
 @media (max-width: 640px) {  /* rows without an action of their own stack too, the checkbox first (#57, #227) */
-  .pickbar { grid-template-columns: minmax(0, 1fr); padding: 0.5rem; }
-  .pickbar .acts { grid-row: 2; justify-content: flex-start; gap: 0.4rem; }
-  .pickbar button { padding: 0.375rem 0.6rem; }
+  .pickbar { grid-template: auto auto / minmax(0, 1fr); padding: 0.5rem; }
+  .pickbar .acts { grid-area: 2 / 1; justify-content: flex-start; gap: 0.4rem; }
+  .pickbar button { padding: 0.375rem 0.55rem; font-size: 0.9rem; }
   .box { width: 44px; height: 44px; }
   table.stacks { display: block; overflow: visible; margin-top: 0.25rem; border-top: 1px solid var(--ink); }
   table.stacks > tbody { display: block; }
@@ -822,5 +825,5 @@ td.pick { width: 3rem; padding-right: 0; }
   table.stacks.picks td { grid-column: 2; }
   table.stacks.picks td.pick { grid-column: 1; grid-row: 1 / span 4; align-self: center; }
   .tracked-table td.when { display: none; }
-  .tracked-table td.name { min-height: 2.75rem; align-content: center; }
+  table.tracked-table td.name { min-height: 2.75rem; align-content: center; }
 }

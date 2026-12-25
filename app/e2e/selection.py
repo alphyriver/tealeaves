@@ -65,7 +65,7 @@ class Selection(Checks):
         p.keyboard.press("Enter")
         self.check("Clear empties the selection and keeps the focus at the bar", not self.on(p)
                    and p.locator(f"{BOX}:checked").count() == 0
-                   and p.evaluate("document.activeElement.id") == "pickbar", p.evaluate("document.activeElement.outerHTML")[:90])
+                   and p.evaluate("document.activeElement.matches('#pickbar')"), p.evaluate("document.activeElement.outerHTML")[:90])
         p.context.close()
 
     def _enter(self, p) -> bool:
@@ -225,6 +225,7 @@ class Selection(Checks):
         p.context.close()
 
     def shot(self, p, name: str) -> None:
+        p.wait_for_timeout(500)  # the fade from the page before is over
         p.screenshot(path=str(self.out / f"selection-{name}.png"))
 
 
