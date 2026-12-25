@@ -84,6 +84,8 @@ back, run <code>tealeaves auth admin on</code> on the server.</p><p class="defau
 <div class="set"><div class="what"><h3>How long a sign-in lasts</h3><p>A session ends after this many days without use.
 Using tealeaves renews it. <code>auth.session_days</code></p><p class="default">Default: 7 days</p></div>
 <div class="how"><p>{{ s.days }} days</p></div></div>
+<div class="set"><div class="what"><h3>Longest a sign-in lasts</h3><p>However much it is used, a session ends this many days after signing in, so the sign-in provider checks the account and its groups again. <code>auth.session_max_days</code></p><p class="default">Default: 30 days</p></div>
+<div class="how"><p>{{ s.max_days }} days</p></div></div>
 <div class="set"><div class="what"><h3>Signed in now</h3><p>{% for x in s.sessions %}{{ x.device or 'A browser' }}, last used {{ x.last_seen_at.strftime('%-d %b %H:%M') }}{{ '; ' if not loop.last }}{% endfor %}.</p></div>
 <div class="how"><form method="post" action="/sign-out"><button>Sign out on this device</button></form>
 {% if s.sessions|length > 1 %}<form method="post" action="/settings/signin/sign-out-others"><button class="danger">Sign out on other devices</button></form>{% endif %}</div></div>

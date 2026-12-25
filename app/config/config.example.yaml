@@ -102,6 +102,7 @@ exports:
 
 auth:
   session_days: 7               # a sign-in lasts this many days without use; using tealeaves renews it (#6)
+  session_max_days: 30          # and never longer than this after signing in, however much it is used (#250)
   # The built-in admin signs in with secrets/admin_password (at least 12 characters). Single sign-on (any OpenID
   # Connect provider) is set up in Settings, Sign-in; secrets/oidc_client_secret, if present, is used in place of a
   # client secret entered there.
