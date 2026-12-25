@@ -9,7 +9,7 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 
 from .. import config as cfg
@@ -138,6 +138,13 @@ def upsert_chat(conn, platform: str, pc: ParsedChat, c: cfg.Config, excluded_ids
         (platform, pc.platform_chat_id)).fetchone()
     if stub:  # deleted (or a forgotten person's): leave the stub as it is, title included
         return stub[0], stub[1]
+    known = conn.execute(
+        "SELECT member_count FROM chats WHERE platform = %s AND platform_chat_id = %s AND member_count_source = 'confirmed'",
+        (platform, pc.platform_chat_id)).fetchone()
+    if known and pc.member_count_source != "api":
+        # A size you confirmed stands until Telegram itself gives one (#239): an export's count of senders doesn't
+        # replace it, so the group stays in or out as you said.
+        pc = replace(pc, member_count=known[0], member_count_source="confirmed")
     reason = _skip_reason(pc, c, excluded_ids)
     limit = int(c.get("filters.group_size_limit") or 50)
     confirm = (pc.kind == "group" and pc.member_count_source == "distinct_senders"
