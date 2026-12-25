@@ -317,7 +317,18 @@ def _drop_empty(v):
     return v
 
 
-def _labels(conn, kind: str, pid: int) -> dict | None:
+def _numbers_only(v):
+    """v without its free text: numbers, true/false and lists of them stay, every string goes (#234)."""
+    if isinstance(v, dict):
+        return {k: _numbers_only(x) for k, x in v.items() if not isinstance(x, str)}
+    if isinstance(v, list):
+        return [_numbers_only(x) for x in v if not isinstance(x, str)]
+    return v
+
+
+def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
+    """The latest labels of a kind for a person. text=False (the privacy gate is shut, #234): no quotes, summaries
+    or other words the model wrote, only scores, confidences, evidence and when."""
     row = conn.execute(
         """SELECT payload, confidence, route, model, prompt_version, created_at FROM findings
            WHERE kind = %s AND person_id = %s AND superseded_by IS NULL ORDER BY id DESC LIMIT 1""",
@@ -333,9 +344,11 @@ def _labels(conn, kind: str, pid: int) -> dict | None:
             """SELECT s.id, s.started_at, f.payload->>'summary' FROM sessions s
                LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
                WHERE s.id = ANY(%s) ORDER BY s.started_at""", (sorted(ids),)).fetchall():
-        sessions[str(sid)] = {"days_ago": (now - started).days,
-                              "summary": (summary or "not summarised yet")[:400]}
-    return {"ratings": _drop_empty(payload), "overall_confidence": conf, "made_by": route,
+        sessions[str(sid)] = {"days_ago": (now - started).days}
+        if text:
+            sessions[str(sid)]["summary"] = (summary or "not summarised yet")[:400]
+    return {"ratings": _drop_empty(payload if text else _numbers_only(payload)), "overall_confidence": conf,
+            "made_by": route,
             "prompt_version": version, "days_since_made": (now - created).days,
             "evidence_sessions": sessions,
             "note": "Each evidence number is a session; evidence_sessions says when it was and what it was about. "
@@ -344,16 +357,18 @@ def _labels(conn, kind: str, pid: int) -> dict | None:
                     "found word for word in their messages."}
 
 
-def _topics(conn, pid: int, n: int = 10) -> list[dict]:
+def _topics(conn, pid: int, n: int = 10, text: bool = True) -> list[dict]:
+    """A person's busiest topics; text=False leaves the names out (#234)."""
     rows = conn.execute(
         """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
            ORDER BY (payload->>'count')::int DESC LIMIT %s""", (pid, n)).fetchall()
     today = datetime.now(timezone.utc)
-    return [{"topic": p["name"], "sessions": p["count"],
+    return [{**({"topic": p["name"]} if text else {}), "sessions": p["count"],
              "last_seen_days_ago": (today - datetime.fromisoformat(p["last_seen"])).days} for (p,) in rows]
 
 
-def _loops(conn, pid: int | None, owner: str, status: str, me: int) -> list[dict]:
+def _loops(conn, pid: int | None, owner: str, status: str, me: int, text: bool = True) -> list[dict]:
+    """Open loops; text=False leaves each loop's words out (#234)."""
     rows = conn.execute(
         """SELECT f.person_id, f.payload, s.started_at FROM findings f
            LEFT JOIN sessions s ON s.id = f.session_id
@@ -365,7 +380,8 @@ def _loops(conn, pid: int | None, owner: str, status: str, me: int) -> list[dict
            ORDER BY s.started_at""",
         (pid, pid, owner, owner, status, status)).fetchall()
     today = datetime.now(timezone.utc)
-    return [{"person_id": p, "text": pl.get("text"), "owed_by": "Self" if pl.get("owner") == "me" else "them",
+    return [{"person_id": p, **({"text": pl.get("text")} if text else {}),
+             "owed_by": "Self" if pl.get("owner") == "me" else "them",
              "kind": pl.get("kind"), "status": pl.get("status"),
              "age_days": (today - started).days if started else None} for p, pl, started in rows]
 
@@ -425,7 +441,8 @@ def list_people(tracked_only: bool = True, limit: int = 100, cursor: str = "") -
 
 
 @server.tool(description="Profile of one person (token from list_people) over the last window_days: metric "
-                         "summary, labels with evidence and confidence, top topics and open loops.")
+                         "summary, labels with evidence and confidence, top topics and open loops. Quotes, summaries, topic "
+                         "names and loop texts come only while every privacy check passes; else withheld says why.")
 def person_profile(person: str, window_days: int = 180) -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -434,6 +451,7 @@ def person_profile(person: str, window_days: int = 180) -> dict:
         if pid is None or pid == me:
             return _respond("person_profile", {"error": "unknown person token"})
         since = _since(window_days)
+        withheld = _withheld(conn, c)
         last = conn.execute(
             """SELECT max(m.sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
                WHERE ch.counterpart_person_id = %s""", (pid,)).fetchone()[0]
@@ -445,22 +463,26 @@ def person_profile(person: str, window_days: int = 180) -> dict:
                             "initiation_ratio = share of sessions Self started; word_share = Self's share of words. "
                             "Ratios are worked out from the window's totals; reply latency is the median of weekly "
                             "medians, each week weighted by its replies.",
-            "labels": _labels(conn, "label", pid),
-            "topics": _topics(conn, pid),
-            "open_loops": _tokenise_ids(conn, c, _loops(conn, pid, "any", "open", me)),
+            "labels": _labels(conn, "label", pid, text=not withheld),
+            "topics": _topics(conn, pid, text=not withheld),
+            "open_loops": _tokenise_ids(conn, c, _loops(conn, pid, "any", "open", me, text=not withheld)),
         }
-    return _respond("person_profile", payload)
+        if withheld:
+            payload["withheld"] = withheld
+    return _respond("person_profile", payload, keep=_WITHHELD_KEEP)
 
 
 @server.tool(description="Profile of Self (the archive owner) over the last window_days: metrics, labels with "
                          "evidence, how Self's style shifts by contact in that window, and open loops Self owes. "
-                         "compare_with: optional person tokens.")
+                         "compare_with: optional person tokens. Quotes, summaries and loop texts come only while every "
+                         "privacy check passes; else withheld says why.")
 def self_profile(window_days: int = 180, compare_with: list[str] | None = None) -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         me = db.me_person_id(conn)
         anon = Anonymiser(conn, c)
         since = _since(window_days)
+        withheld = _withheld(conn, c)
         wanted = None
         if compare_with:
             wanted = {p for p in (_resolve(conn, c, t) for t in compare_with) if p}
@@ -468,15 +490,17 @@ def self_profile(window_days: int = 180, compare_with: list[str] | None = None) 
         payload = {
             "person": "Self", "window_days": window_days,
             "metrics_all_chats_sent_side": {k: v for k, v in _summary(conn, "all", None, since).items() if "sent" in k or k in ("sessions",)},
-            "labels": _labels(conn, "self_profile", me),
+            "labels": _labels(conn, "self_profile", me, text=not withheld),
             "style_shift_by_contact": shift,
             "style_notes": "Over the same window_days. Each *_diff is Self's value with that contact minus Self's "
                            "average with everyone in the window. Contacts with fewer than 5 messages from Self in "
                            "the window are left out. " + _FORMALITY_NOTES[
                                check_status.formality_source(check_status.latest(conn))],
-            "owes": _tokenise_ids(conn, c, _loops(conn, None, "me", "open", me)),
+            "owes": _tokenise_ids(conn, c, _loops(conn, None, "me", "open", me, text=not withheld)),
         }
-    return _respond("self_profile", payload)
+        if withheld:
+            payload["withheld"] = withheld
+    return _respond("self_profile", payload, keep=_WITHHELD_KEEP)
 
 
 @server.tool(description="Time series from the rollups. metrics: names such as messages.sent, sentiment_mean.received, "
@@ -514,7 +538,8 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
 
 @server.tool(description="Open loops (promises, questions, plans) with who owes them, oldest first. person: token or "
                          "all. owner: me (Self owes), them, or any. status: open, done, dropped or any. 20 come a "
-                         "page; pass next_cursor as cursor for the next.")
+                         "page; pass next_cursor as cursor for the next. Each loop's words come only while every privacy "
+                         "check passes; else withheld says why.")
 def open_loops(person: str = "all", owner: str = "any", status: str = "open", cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -526,10 +551,14 @@ def open_loops(person: str = "all", owner: str = "any", status: str = "open", cu
                 return _respond("open_loops", {"error": "unknown person token"})
         owner = owner if owner in ("me", "them", "any") else "any"
         status = status if status in ("open", "done", "dropped", "any") else "open"
-        found = _loops(conn, pid, owner, status, me)
+        withheld = _withheld(conn, c)
+        found = _loops(conn, pid, owner, status, me, text=not withheld)
         page, more = _page(found, cursor)
         loops = _tokenise_ids(conn, c, page)
-    return _respond("open_loops", {"loops": loops, "total": len(found), "next_cursor": more})
+    payload = {"loops": loops, "total": len(found), "next_cursor": more}
+    if withheld:
+        payload["withheld"] = withheld
+    return _respond("open_loops", payload, keep=_WITHHELD_KEEP)
 
 
 IMPORT_SOURCES = {"api": "Telegram pull", "desktop_json": "Telegram Desktop export", "backup": "backup"}
@@ -602,6 +631,21 @@ def _gate(conn, c) -> None:
     if not st["open"]:
         raise Refused("This tool answers only once every privacy check before free text leaves passes, and now "
                       + "; ".join(gate.reasons(st)) + ". The Privacy page in tealeaves shows the checks.")
+
+
+_WITHHELD_KEEP = frozenset({"withheld"})  # the note is the app's own words: no stand-ins needed
+
+
+def _withheld(conn, c) -> str | None:
+    """None while every privacy check before free text leaves passes; else what the structured tools leave out of
+    their answers, and why (#234). They still answer with scores, counts and dates, which carry no words."""
+    from ..privacy import gate
+    st = gate.status(conn, c)
+    if st["open"]:
+        return None
+    return ("Quotes, summaries, topic names and the words of open loops are left out until every privacy check "
+            "before free text leaves passes, and now " + "; ".join(gate.reasons(st)) + ". The Privacy page in "
+            "tealeaves shows the checks.")
 
 
 def _when(c, at: datetime | None, now: datetime) -> dict:
