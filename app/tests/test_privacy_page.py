@@ -105,9 +105,11 @@ def test_what_an_outside_model_sees(conn, key, singapore):
     conn.execute("UPDATE messages SET body = 'see you at the climbing gym on Saturday, it opens at nine'")
     conn.commit()
     client = _client()
-    page = _flat(client.get("/privacy").text)
+    page = _flat(client.get("/privacy").text)  # a visit alone runs no anonymiser (#161)
+    assert "Stored here" not in page and "Show a message from your chats" in page
+    page = _flat(client.get("/privacy", params={"sample": "1"}).text)
     assert "A message from your own chats" in page and "Stored here see you at the climbing gym" in page
-    assert "Another sample" in page
+    assert "Show another message" in page
     page = _flat(client.get("/privacy", params={"text": "Call Ana on 9123 4567"}).text)
     assert "Your text" in page and "Stored here Call Ana on 9123 4567" in page
     sent = page.split("Sent out")[1].split("Names, numbers")[0]
@@ -220,3 +222,16 @@ def test_saved_finds_another_key_saved_are_counted_with_the_way_out(conn, key):
     page = _client().get("/privacy").text
     assert 'data-key="unreadable-finds"' in page and "1 saved find is encrypted with a different pseudonym.key" in page
     assert "retire them below" in page
+
+
+def test_a_visit_runs_no_anonymiser_until_an_example_is_asked_for(conn, key, monkeypatch):
+    from tealeaves.api import app as app_mod
+    calls = []
+    monkeypatch.setattr(app_mod, "_sample", lambda conn, c, text: calls.append(text) or None)
+    client = _client()
+    page = _flat(client.get("/privacy").text)  # no messages yet: nothing to offer
+    assert calls == [] and "Once you have messages here" in page and "Show a message" not in page
+    page = _flat(client.get("/privacy", params={"sample": "1"}).text)
+    assert calls == [""] and "Once you have messages here" in page
+    client.get("/privacy", params={"text": "hello there"})
+    assert calls == ["", "hello there"]
