@@ -457,6 +457,33 @@ def test_confirming_a_group_size_leaves_out_a_group_over_the_limit(conn):
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'rollups'").fetchone()[0] == 1  # one, deduplicated
 
 
+def test_a_confirmed_group_size_stands_through_later_imports(conn):
+    """#239: an export's count of senders doesn't undo the size you confirmed; Telegram's own count does."""
+    from tealeaves.importers.common import ParsedChat
+    from test_people_page import _msgs
+
+    def group(pid, title, count, source="distinct_senders"):
+        return ParsedChat(platform_chat_id=pid, kind="group", title=title, member_count=count,
+                          member_count_source=source, messages=_msgs([("user1", "Me"), ("u7", "Xi")], 2))
+
+    _import(conn, [group("71", "Choir", 45), group("72", "Family", 60)])
+    ids = dict(conn.execute("SELECT title, id FROM chats").fetchall())
+    client = _client()
+    client.post(f"/chats/{ids['Choir']}/confirm-size", data={"members": "80"})  # really over the limit
+    client.post(f"/chats/{ids['Family']}/confirm-size", data={"members": "6"})  # really under it: the skip lifts
+    _import(conn, [group("71", "Choir", 46), group("72", "Family", 61)])
+    got = dict((r[0], r[1:]) for r in conn.execute(
+        "SELECT title, member_count, member_count_source, size_confirm_needed, skipped_reason FROM chats"))
+    assert got["Choir"] == (80, "confirmed", False, "group_size>50")
+    assert got["Family"] == (6, "confirmed", False, None)
+    _import(conn, [group("71", "Choir", 30, source="api")])  # Telegram's own count replaces a confirmed one
+    assert conn.execute("SELECT member_count, member_count_source, skipped_reason FROM chats WHERE id = %s",
+                        (ids["Choir"],)).fetchone() == (30, "api", None)
+    res = client.post(f"/chats/{ids['Family']}/confirm-size", data={"members": "0"}, follow_redirects=False)
+    assert "at+least+one+member" in res.headers["location"]
+    assert conn.execute("SELECT member_count FROM chats WHERE id = %s", (ids["Family"],)).fetchone()[0] == 6
+
+
 # ---------------------------------------------------------------- privacy
 
 def _pending(conn, job_type, key):

@@ -1587,12 +1587,17 @@ def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form(""))
 
 @app.post("/chats/{chat_id}/confirm-size")
 def confirm_size(chat_id: int, members: int = Form(...)):
+    """The group's real size: over the limit it is left out; under it, an earlier size skip is lifted (#239)."""
+    if members < 1:
+        return RedirectResponse("/chats?error=" + quote_plus("A group has at least one member."), status_code=303)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         limit = int(c.get("filters.group_size_limit") or 50)
         conn.execute(
             """UPDATE chats SET member_count = %s, member_count_source = 'confirmed', size_confirm_needed = false,
-                      skipped_reason = CASE WHEN %s > %s THEN 'group_size>' || %s ELSE skipped_reason END
+                      skipped_reason = CASE WHEN %s > %s THEN 'group_size>' || %s
+                                            WHEN skipped_reason LIKE 'group\\_size>%%' THEN NULL
+                                            ELSE skipped_reason END
                WHERE id = %s""", (members, members, limit, limit, chat_id))
         jobs.enqueue(conn, "rollups", {}, priority=30)
     return RedirectResponse("/chats", status_code=303)
