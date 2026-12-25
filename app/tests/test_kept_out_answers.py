@@ -300,8 +300,7 @@ def test_keeping_a_chat_out_has_your_own_profile_read_again(conn):
 
 
 def test_the_upgrade_clears_readings_of_chats_deleted_before_it(archive, conn):
-    """048, allowed by the owner: only a reading older than a deleted one-to-one chat that read a conversation which
-    is gone. Everything else stays."""
+    """048, allowed by the owner: only what was made from a one-to-one chat they deleted."""
     from pathlib import Path
 
     import tealeaves
@@ -310,29 +309,56 @@ def test_the_upgrade_clears_readings_of_chats_deleted_before_it(archive, conn):
     ana, ben, me, here, gone = archive["ana"], archive["ben"], archive["me"], archive["session"], 999_999
     conn.execute("DELETE FROM findings WHERE kind IN ('label', 'topic', 'self_profile')")
 
-    def reading(kind, person, sids, days, where="input_ref", by=None):
-        fid = _finding(conn, kind, {"session_ids": sids} if where == "payload" else {}, person)
+    def person(name, **chat):
+        pid = conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (name,)).fetchone()[0]
+        conn.execute("INSERT INTO handles (person_id, platform, platform_user_id) VALUES (%s, 'telegram', %s)",
+                     (pid, f"user{name}"))
+        return pid
+
+    def stub(chat_id, reason="deleted"):
+        conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, excluded, skipped_reason, deleted_at)
+                        VALUES ('telegram', %s, 'direct', true, %s, now() - interval '5 days')""", (chat_id, reason))
+
+    def chat_of(pid, chat_id):
+        conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, counterpart_person_id)
+                        VALUES ('telegram', %s, 'direct', %s)""", (chat_id, pid))
+
+    def reading(kind, pid, sids, days, where="input_ref", by=None):
+        fid = _finding(conn, kind, {"session_ids": sids} if where == "payload" else {}, pid)
         conn.execute("""UPDATE findings SET created_at = now() - make_interval(days => %s), superseded_by = %s,
                                             input_ref = %s, job_key = %s WHERE id = %s""",
                      (days, by, json.dumps({"session_ids": sids}) if where == "input_ref" else None, f"k{fid}", fid))
         return fid
 
     def left():
+        conn.execute("DROP INDEX findings_superseded_by")
         conn.execute(sql)
         ids = {r[0] for r in conn.execute("SELECT id FROM findings WHERE kind IN ('label', 'topic', 'self_profile')")}
         conn.commit()  # drops the migration's own table
         return ids
 
-    keep = {reading("label", ben, [here], 9), reading("label", ben, [here, gone], 1), reading("topic", ben, [], 9)}
-    out = {reading("label", ana, [here, gone], 9), reading("topic", ana, [gone], 9, "payload"),
-           reading("self_profile", me, [gone, here], 9)}
-    older = reading("label", ana, [here], 20, by=min(out))  # replaced by one that goes
+    cleo, dan = person("701"), person("702")  # Cleo's only chat is deleted; Dan has a second one
+    chat_of(cleo, "701-other")
+    chat_of(dan, "702-other")
+    keep = {reading("label", ben, [here, gone], 9), reading("topic", ana, [gone], 9),  # their chats are here still
+            reading("label", dan, [here, gone], 1), reading("topic", dan, [here], 9)}  # made since; cites nothing gone
+    cleos = {reading("label", cleo, [gone], 9), reading("topic", cleo, [], 9)}
+    out = {reading("topic", dan, [gone], 9, "payload"), reading("self_profile", me, [gone, here], 9)}
+    older = reading("label", cleo, [here], 20, by=min(cleos))  # replaced by one that goes
+    everything = keep | cleos | out | {older}
     conn.execute("DELETE FROM jobs")
-    assert left() == keep | out | {older}  # no chat was ever deleted: conversations were only grouped again
-    conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, excluded, skipped_reason, deleted_at)
-                    VALUES ('telegram', 'gone', 'direct', true, 'deleted', now() - interval '5 days')""")
-    assert left() == keep | {older}
-    assert conn.execute("SELECT superseded_by FROM findings WHERE id = %s", (older,)).fetchone()[0] == older
+    assert left() == everything  # no chat was ever deleted: conversations were only grouped again
+    stub("somebody", "forgotten")
+    assert left() == everything  # Forget deletes a person's readings itself
+    conn.execute("DELETE FROM chats WHERE counterpart_person_id = %s", (cleo,))  # deleted without keeping it out
+    assert left() == keep | out
+    stub("702")
+    assert left() == keep
     waiting = {(t, k) for t, k in conn.execute("SELECT type, dedupe_key FROM jobs WHERE status = 'pending'")}
-    assert waiting == {(t, jobs.dedupe_key(t, sc)) for t, sc in
-                       (("person_labels", {"person_id": ana}), ("topics", {"person_id": ana}), ("self_profile", {}))}
+    assert waiting == {(t, jobs.dedupe_key(t, sc)) for t, sc in (("topics", {"person_id": dan}), ("self_profile", {}))}
+    # an older reading of someone who keeps a chat stays replaced
+    first = reading("topic", dan, [here], 30)
+    newer = reading("topic", dan, [gone], 9)
+    conn.execute("UPDATE findings SET superseded_by = %s WHERE id = %s", (newer, first))
+    assert left() == keep | {first}
+    assert conn.execute("SELECT superseded_by FROM findings WHERE id = %s", (first,)).fetchone()[0] == first

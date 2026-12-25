@@ -75,7 +75,7 @@ The route value `claude` (now `outside`) was retired with `analysis.claude`.
 | `020_message_rescore.sql` | The `messages.needs_rescore` flag, moved to a table of its own |
 | `037_drop_human_input.sql` | The mood check-in and own-rating tables, self-labelled Checks batches and the labeller columns, all unused since human input was removed |
 | `044_outbound_pending_sources.sql` | Approval previews of the reviewing model's check tasks whose check item is already gone (deleted, by Forget perhaps), which nothing can serve and which may show a forgotten person; and outside model requests about someone already forgotten or a chat already deleted |
-| `048_readings_of_deleted_chats.sql` | Labels, topics and your own profile that were made before a one-to-one chat was deleted and that read a conversation which no longer exists: they can hold quotes from the deleted chat. Their jobs make them again from what is left |
+| `048_readings_of_deleted_chats.sql` | Labels and topics of someone whose one-to-one chat you deleted, and your own profile if it was made before you deleted one and cites a conversation that no longer exists: they can hold quotes from the deleted chat. What still has something to read is made again |
 
 ## MCP tools
 
