@@ -94,6 +94,12 @@ class Checks:
             p.wait_for_timeout(100)
         raise SystemExit(f"never came true: {true}")
 
+    def slow_down(self, p) -> None:
+        """Everything that moves takes 50 times as long."""
+        session = p.context.new_cdp_session(p)
+        session.send("Animation.enable")
+        session.send("Animation.setPlaybackRate", {"playbackRate": 0.02})
+
     def picture(self, p, name: str, part: str) -> None:
         p.locator(part).screenshot(path=str(self.out / f"motion-{name}.png"), animations="allow")
 
@@ -154,6 +160,15 @@ class Checks:
         p.locator("main a[href^='/people/']").first.dblclick()
         p.wait_for_timeout(600)
         self.check("two presses on a link open that page", "/people/" in p.url, p.url)
+        if not still:
+            self.slow_down(p)
+            p.go_back(wait_until="commit")
+            p.wait_for_timeout(500)  # 10 ms into the fade
+            fading = p.evaluate("document.getAnimations().some((a) => a.effect.pseudoElement?.startsWith('::view-tr'))")
+            box = p.locator("main a[href^='/people/']").first.bounding_box()
+            p.mouse.click(box["x"] + 5, box["y"] + 5)
+            p.wait_for_timeout(1000)
+            self.check("a press during the fade reaches the new page", fading and "/people/" in p.url, (fading, p.url))
         p.context.close()
 
     def ready_for_settings(self, width: str, still: bool) -> None:
@@ -277,9 +292,7 @@ class Checks:
         for name, width, scheme in (("fold-desktop", "desktop", "light"), ("fold-phone", "phone", "light"),
                                     ("fold-dark-desktop", "desktop", "dark"), ("fold-dark-phone", "phone", "dark")):
             p = self.page(width, self.person, color_scheme=scheme)
-            slow = p.context.new_cdp_session(p)  # document.getAnimations() leaves folds out, so slow them down instead
-            slow.send("Animation.enable")
-            slow.send("Animation.setPlaybackRate", {"playbackRate": 0.02})
+            self.slow_down(p)  # document.getAnimations() leaves folds out, so they can't be stopped
             p.locator(f"{FOLD} > summary").click()
             p.wait_for_timeout(2500)  # 50 ms in
             self.picture(p, name, FOLD)
