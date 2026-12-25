@@ -54,6 +54,10 @@
 | ask-answered-dark | `/ask/1` | phone | ask-answered-dark-phone.png |  |
 | ask-answered-outdated | `/ask/3` | desktop | ask-answered-outdated-desktop.png |  |
 | ask-answered-outdated | `/ask/3` | phone | ask-answered-outdated-phone.png |  |
+| ask-kept-out | `/ask` | desktop | ask-kept-out-desktop.png |  |
+| ask-kept-out | `/ask` | phone | ask-kept-out-phone.png |  |
+| ask-refused | `/ask` | desktop | ask-refused-desktop.png |  |
+| ask-refused | `/ask` | phone | ask-refused-phone.png |  |
 | ask-waiting | `/ask/2` | desktop | ask-waiting-desktop.png |  |
 | ask-waiting | `/ask/2` | phone | ask-waiting-phone.png |  |
 | ask-gpu-held | `/ask` | desktop | ask-gpu-held-desktop.png |  |
