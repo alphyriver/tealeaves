@@ -656,3 +656,34 @@ body.signed-out main, body.signed-out .contents ol { opacity: 0.55; }
 /* A user (#190) reads and changes nothing: the server refuses every change, and the controls aren't shown. */
 body.read-only main form[method="post"], body.read-only main [hx-post] { display: none; }
 .set .how code { overflow-wrap: anywhere; }
+
+/* Profile pictures (#156): a round picture beside a name, or initials on one of eight muted tones picked by the
+   person's id. Ink on every tone is at least 5:1 in light and dark. Green stays yours. */
+.avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; border-radius: 50%; object-fit: cover;
+  width: 36px; height: 36px; font: 500 0.85rem/1 var(--serif); letter-spacing: 0.02em; color: var(--ink);
+  background: color-mix(in srgb, var(--tone, var(--track)) var(--tint), var(--paper)); --tint: 42%;
+  outline: 1px solid color-mix(in srgb, var(--ink) 14%, transparent); outline-offset: -1px; }
+.avatar[data-initials]::before { content: attr(data-initials); }
+.avatar.medium { width: 48px; height: 48px; font-size: 1.1rem; }
+.avatar.large { width: 80px; height: 80px; font-size: 1.9rem; }
+.avatar.me { background: var(--sencha); color: var(--paper); }
+.tone-0 { --tone: #b5654a; } .tone-1 { --tone: #5f7f95; } .tone-2 { --tone: #b98b2f; } .tone-3 { --tone: #8d5f7d; }
+.tone-4 { --tone: #4f8583; } .tone-5 { --tone: #b4697a; } .tone-6 { --tone: #6a6da3; } .tone-7 { --tone: #8a8572; }
+@media (prefers-color-scheme: dark) { .avatar { --tint: 50%; } }
+.masthead:has(> .avatar) { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 0 1.25rem; align-items: center; }
+.masthead:has(> .avatar) > .crumb { grid-column: 1 / -1; margin-bottom: 0.75rem; }
+.register li:has(> .avatar) { grid-template-columns: 48px minmax(0, 1fr) minmax(16rem, 28rem); }
+.register li > .avatar { grid-column: 1; grid-row: 1 / span 3; }
+.register li > .avatar ~ .who, .register li > .avatar ~ .about, .register li > .avatar ~ .drift { grid-column: 2; }
+.register li > .avatar ~ .strip { grid-column: 3; }
+td.name:has(> .avatar) { position: relative; padding-left: calc(0.6rem + 36px + 0.7rem); }
+td.name > .avatar { position: absolute; left: 0.6rem; top: 0.65rem; }
+@media (max-width: 760px) {
+  .avatar.large { width: 64px; height: 64px; font-size: 1.5rem; }
+  .register li:has(> .avatar) { grid-template-columns: 48px minmax(0, 1fr); }
+  .register li > .avatar ~ .strip { grid-column: 1 / -1; grid-row: auto; }
+}
+@media (max-width: 640px) {  /* rows that stack drop their cell padding (#57) */
+  table:has(td.acts) td.name:has(> .avatar) { padding-left: calc(36px + 0.7rem); }
+  table:has(td.acts) td.name > .avatar { left: 0; top: 0.2rem; }
+}

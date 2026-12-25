@@ -7,8 +7,8 @@ What goes:
   conversations' summaries and embeddings (they read those messages); the group's conversations are
   rebuilt from what is left;
 - questions asked about them, and questions whose answers read a conversation they were in;
-- their findings, rollups, pseudonyms, annotations, graph edges, chat memberships and waiting jobs
-  about them.
+- their profile picture, findings, rollups, pseudonyms, annotations, graph edges, chat memberships and
+  waiting jobs about them.
 
 What stays: a tombstone person row ("Forgotten person", excluded, forgotten_at set) and their handles,
 rewritten to suppression_key() hashes. An import that meets one of their ids resolves it to the
@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import hashlib
 
-from .. import ask, chats, db, jobs
+from .. import ask, chats, db, jobs, photos
 
 PREFIX = "forgotten:"
 
@@ -102,6 +102,9 @@ def forget(conn, pid: int) -> dict:
         """UPDATE persons SET display_name = 'Forgotten person', nicknames = '{}', notes = NULL,
                   relationship_tag = NULL, tracked = false, excluded = true, forgotten_at = now()
            WHERE id = %s""", (pid,))
+    # Their row stays, as the tombstone, so nothing cascades to the picture. After the row's update, which waits for
+    # a pull that is saving one right now (photos.save).
+    photos.delete(conn, pid)
     # Questions about them, and those whose answers read conversations they were in (#68). Last, so an answer that a
     # running job saves meanwhile (it locks the summaries it read) is found too.
     ask.forget_person(conn, pid, their_sessions)

@@ -97,6 +97,13 @@ SECTIONS = [
             "Default: 7 days",
             [Field("import.edit_recheck_days", "choice", "Look for edits",
                    choices=((7, "7 days"), (30, "30 days"), (0, "Never")))]),
+        Row("pictures", "Profile pictures",
+            "The Telegram pull fetches the current profile picture of each person you track or analyse, and your own. "
+            "The pictures stay on this server and show only on these pages. Off, none are fetched or shown, and "
+            "everyone gets their initials; pictures already fetched stay stored.",
+            "Default: on",
+            [Field("import.platforms.telegram.profile_pictures", "choice", "Profile pictures",
+                   choices=((True, "On"), (False, "Off")))]),
     ]),
     Section("schedule", "Schedule", "When the pull and the worker run.", [
         Row("pull_time", "Daily pull",

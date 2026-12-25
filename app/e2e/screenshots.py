@@ -180,6 +180,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("privacy", "/privacy", {}),
         ("privacy-sent", "/privacy/sent", {}),
         ("settings-you", "/settings/you", {}),
+        ("settings-importing", "/settings/importing", {}),
         ("settings-analysis", "/settings/analysis", {}),
         ("settings-privacy", "/settings/privacy", {}),
         ("settings-server", "/settings/server", {}),

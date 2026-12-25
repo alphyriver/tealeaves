@@ -1,0 +1,11 @@
+{# The round picture beside a name (#156): the stored one, or the name's initials on a colour worked out from the
+   person. The name stands beside it, so screen readers skip both, and the initials are drawn by the
+   stylesheet, so copying a list copies only names. photo is the Telegram photo id, or none. #}
+{% macro avatar(pid, name, photo=none, size='small', me=False) -%}
+{% set px = {'small': 36, 'medium': 48, 'large': 80}[size] %}
+{%- if photo is not none and photo is defined -%}
+<img class="avatar {{ size }}" src="/people/{{ pid }}/photo?v={{ photo }}" width="{{ px }}" height="{{ px }}" alt="" loading="lazy">
+{%- else -%}
+<span class="avatar {{ size }} {{ 'me' if me else 'tone-' ~ (pid % 8) }}" data-initials="{{ name|initials }}" aria-hidden="true"></span>
+{%- endif -%}
+{%- endmacro %}

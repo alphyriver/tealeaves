@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_notice.html" import notice %}{% block title %}Chats{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% block title %}Chats{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 {% if not counts.all and not kept_total|default(0) %}
@@ -22,7 +22,7 @@ Excluding a chat keeps it out of every future import; deleting it also removes w
 <table class="register chatlist">
 <tr><th>Chat</th><th class="wide">Comes from</th><th class="wide" style="text-align:right">Messages</th><th>State</th><th><span class="visually-hidden">Exclude or delete</span></th></tr>
 {% for c in chats %}<tr>
-<td class="name">{{ c.title or '(no name)' }}<br><span class="muted">{{ c.kind }}</span></td>
+<td class="name">{{ avatar(c.person or c.id, c.title, pictures.get(c.person)) }}{{ c.title or '(no name)' }}<br><span class="muted">{{ c.kind }}</span></td>
 <td class="wide">{{ c.from }}</td>
 <td class="wide" style="text-align:right">{{ "{:,}".format(c.messages) }}</td>
 <td><span class="st st-{{ c.state }}">{{ c.word }}</span>{% if c.note %}<br><span class="muted">{{ c.note }}</span>{% endif %}

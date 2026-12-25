@@ -1,5 +1,5 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import checked, made_by, run_links %}{% block title %}{{ p.name }}{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/people">People</a> / {{ p.name }}</p>{% endblock %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import checked, made_by, run_links %}{% from "_avatar.html" import avatar %}{% block title %}{{ p.name }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/people">People</a> / {{ p.name }}</p>{{ avatar(p.id, p.name, p.picture, 'large') }}{% endblock %}
 {% block actions %}<div class="actions">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</div>{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
