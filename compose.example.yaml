@@ -1,0 +1,310 @@
+# tealeaves for production, from released images: copy this file to compose.yaml and .env.example to .env in an
+# empty folder, set what you need in .env, then `docker compose up -d`. docs/install.md goes through it step by step.
+#
+#   docker compose up -d                       the app with a model server of your own (LLM_* in .env)
+#   docker compose --profile ollama up -d      the app with the bundled Ollama on an NVIDIA GPU
+#   add --profile obs                          to also start a VictoriaMetrics of its own for the metrics
+#
+# Settings: every config key can be set in .env as TEALEAVES__<KEY>, with a double underscore for each dot
+# (storage.photos is TEALEAVES__STORAGE__PHOTOS). The environment wins over the Settings page and config.yaml, and
+# a key set there shows on Settings as set in the server's environment. Secrets never go in .env: see below.
+#
+# Secrets: the one-off `keys` service makes the secrets tealeaves can make itself (database and gateway passwords,
+# the pseudonym and session keys, the admin password) into the `keys` volume on the first start, and never again.
+# Secrets that come from elsewhere (Telegram API id and hash, an outside model's key, S3 keys, the backup's public
+# key, the OIDC client secret) go in ./secrets, one file each, named as below; `keys` copies them into the volume on
+# each start, so a changed file takes effect with `docker compose up -d`. Each service then mounts only the files it
+# reads, read-only, one at a time (#208). Back up pseudonym.key from the volume: without it the pseudonymised data
+# can't be read (docs/install.md says how).
+#
+# Needs Docker Engine 26 or later and Compose 2.30 or later (for volume subpaths). Every container drops all Linux
+# capabilities and can't gain privileges (#209); the web app, the MCP server and the importer run on a read-only root
+# filesystem. Nothing listens outside this machine unless you change the *_BIND lines in .env.
+#
+# The default tag follows each release: the release pull request updates the lines marked x-release-please-version.
+
+name: ${COMPOSE_PROJECT_NAME:-tealeaves}
+
+x-hardened: &hardened
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+x-read-only: &read-only
+  read_only: true
+  tmpfs: ["/tmp"]
+
+# One secret file from the keys volume, read-only. Each service lists the ones it reads.
+x-key: &key { type: volume, source: keys, read_only: true }
+
+x-app: &app
+  <<: *hardened
+  image: ghcr.io/alphyriver/tealeaves/app:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+  restart: unless-stopped
+  group_add: ["10001"]
+  # Every line of .env reaches the app, so TEALEAVES__* settings do. The names below are fixed here, where they win
+  # over .env, and the stack's own knobs in .env have names the app doesn't read (tests/test_compose_example.py).
+  env_file: [{ path: .env, required: false }]
+  environment: &appenv
+    SECRETS_DIR: /run/secrets/tealeaves
+    POSTGRES_HOST: postgres
+    POSTGRES_PORT: "5432"
+    API_PORT: "8080"
+    MCP_PORT: "8081"
+    NAMES_PORT: "8082"
+  depends_on: &appdeps
+    keys: { condition: service_completed_successfully }
+    postgres: { condition: service_healthy }
+
+services:
+  # Makes the missing secrets and copies the ones in ./secrets, then exits. Root only to own the files it writes;
+  # it has no capabilities, no network, and gives the files to group 10001, which the other services join.
+  keys:
+    <<: *hardened
+    image: ghcr.io/alphyriver/tealeaves/app:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+    user: "0:0"
+    group_add: ["10001"]
+    network_mode: none
+    restart: "no"
+    command: ["python", "-m", "tealeaves", "keys", "--dir", "/keys", "--from", "/supplied", "--group", "10001",
+              "--writable", "/backups"]
+    volumes:
+      - keys:/keys
+      - ${BACKUP_DIR:-./backups}:/backups   # so the backup service, in group 10001, can write there
+      - { type: bind, source: ./secrets, target: /supplied, read_only: true,
+          bind: { create_host_path: true } }
+
+  postgres:
+    # Postgres 19 with pgvector.
+    image: ghcr.io/alphyriver/tealeaves/app-postgres:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+    restart: unless-stopped
+    stop_grace_period: 1m
+    group_add: ["10001"]
+    <<: *hardened
+    cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE]   # the entrypoint chowns its data folder and drops to postgres
+    environment:
+      POSTGRES_DB: tealeaves
+      POSTGRES_USER: tealeaves
+      POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password
+    volumes:
+      - pgdata:/var/lib/postgresql
+      - { <<: *key, target: /run/secrets/tealeaves/postgres_password, volume: { subpath: postgres_password } }
+    ports: ["${POSTGRES_BIND:-127.0.0.1}:${POSTGRES_PUBLISH_PORT:-5433}:5432"]   # for a Grafana outside this stack
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tealeaves -d tealeaves"]
+      interval: 5s
+      retries: 30
+      start_period: 1h
+    depends_on:
+      keys: { condition: service_completed_successfully }
+
+  backup:
+    # An encrypted copy of the database every night into ${BACKUP_DIR}: pg_dump through age to the public key in
+    # ./secrets/backup_age_recipient. Until it holds one, each night is recorded as failed and Status says so.
+    image: ghcr.io/alphyriver/tealeaves/app-postgres:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+    restart: unless-stopped
+    user: "999:999"         # the image's postgres user, writing to ${BACKUP_DIR} through group 10001
+    <<: *hardened
+    group_add: ["10001"]
+    entrypoint: ["tealeaves-backup.sh"]
+    command: ["run"]
+    environment:
+      TZ: ${TZ:-UTC}
+      BACKUP_AT: ${BACKUP_AT:-02:30}
+      PGHOST: postgres
+      POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password
+    volumes:
+      - ${BACKUP_DIR:-./backups}:/backups
+      - { <<: *key, target: /run/secrets/tealeaves/postgres_password, volume: { subpath: postgres_password } }
+      - { <<: *key, target: /run/secrets/tealeaves/backup_age_recipient, volume: { subpath: backup_age_recipient } }
+    depends_on: *appdeps
+
+  importer:
+    <<: [*app, *read-only]
+    command: ["python", "-m", "tealeaves", "importer"]
+    volumes:
+      - data:/data
+      - { <<: *key, target: /run/secrets/tealeaves/postgres_password, volume: { subpath: postgres_password } }
+      - { <<: *key, target: /run/secrets/tealeaves/session.key, volume: { subpath: session.key } }
+      - { <<: *key, target: /run/secrets/tealeaves/telegram_api_id, volume: { subpath: telegram_api_id } }
+      - { <<: *key, target: /run/secrets/tealeaves/telegram_api_hash, volume: { subpath: telegram_api_hash } }
+      - { <<: *key, target: /run/secrets/tealeaves/s3_access_key, volume: { subpath: s3_access_key } }
+      - { <<: *key, target: /run/secrets/tealeaves/s3_secret_key, volume: { subpath: s3_secret_key } }
+
+  worker:
+    <<: *app
+    image: ghcr.io/alphyriver/tealeaves/app-gpu:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+    command: ["python", "-m", "tealeaves", "worker"]
+    runtime: ${WORKER_RUNTIME:-nvidia}   # the GPU through the NVIDIA runtime; runc on a machine without one
+    environment:
+      <<: *appenv
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - data:/data
+      - models:/models
+      - { <<: *key, target: /run/secrets/tealeaves/postgres_password, volume: { subpath: postgres_password } }
+      - { <<: *key, target: /run/secrets/tealeaves/pseudonym.key, volume: { subpath: pseudonym.key } }
+      - { <<: *key, target: /run/secrets/tealeaves/litellm_master_key, volume: { subpath: litellm_master_key } }
+      - { <<: *key, target: /run/secrets/tealeaves/model_server_api_key, volume: { subpath: model_server_api_key } }
+
+  # The name-detection model, once its weights exist (names-job below): docker compose --profile names up -d
+  names:
+    <<: *app
+    profiles: [names]
+    image: ghcr.io/alphyriver/tealeaves/app-gpu:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+    command: ["python", "-m", "tealeaves", "names"]
+    environment:
+      <<: *appenv
+      HF_HUB_OFFLINE: "1"
+    healthcheck:
+      test: ["CMD", "python", "-c", "import httpx, sys; sys.exit(0 if httpx.get('http://127.0.0.1:8082/health').json()['ok'] else 1)"]
+      interval: 30s
+      timeout: 10s
+      retries: 3
+      start_period: 2m
+    volumes:   # no secrets: it reads no database and no key
+      - models:/models:ro
+
+  # Trains the name model once: docker compose --profile train run --rm names-job
+  names-job:
+    <<: *app
+    profiles: [train]
+    image: ghcr.io/alphyriver/tealeaves/app-gpu:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+    restart: "no"
+    entrypoint: ["python", "-m", "tealeaves"]
+    command: ["names-train"]
+    mem_limit: ${NAMES_JOB_MEMORY:-10g}
+    runtime: ${WORKER_RUNTIME:-nvidia}
+    environment:
+      <<: *appenv
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    volumes:
+      - models:/models
+      - { <<: *key, target: /run/secrets/tealeaves/postgres_password, volume: { subpath: postgres_password } }
+      - { <<: *key, target: /run/secrets/tealeaves/pseudonym.key, volume: { subpath: pseudonym.key } }
+      - { <<: *key, target: /run/secrets/tealeaves/litellm_master_key, volume: { subpath: litellm_master_key } }
+      - { <<: *key, target: /run/secrets/tealeaves/model_server_api_key, volume: { subpath: model_server_api_key } }
+
+  api:
+    <<: [*app, *read-only]
+    command: ["python", "-m", "tealeaves", "api"]
+    environment:
+      <<: *appenv
+      API_TRUSTED_PROXIES: ${API_TRUSTED_PROXIES:-}
+      API_AUTH_HEADER: ${API_AUTH_HEADER:-}
+    ports: ["${API_BIND:-127.0.0.1}:${API_PUBLISH_PORT:-8080}:8080"]   # the web app: put it behind your HTTPS proxy
+    volumes:
+      - data:/data
+      - { <<: *key, target: /run/secrets/tealeaves/postgres_password, volume: { subpath: postgres_password } }
+      - { <<: *key, target: /run/secrets/tealeaves/grafana_db_password, volume: { subpath: grafana_db_password } }
+      - { <<: *key, target: /run/secrets/tealeaves/admin_password, volume: { subpath: admin_password } }
+      - { <<: *key, target: /run/secrets/tealeaves/session.key, volume: { subpath: session.key } }
+      - { <<: *key, target: /run/secrets/tealeaves/oidc_client_secret, volume: { subpath: oidc_client_secret } }
+      - { <<: *key, target: /run/secrets/tealeaves/telegram_api_id, volume: { subpath: telegram_api_id } }
+      - { <<: *key, target: /run/secrets/tealeaves/telegram_api_hash, volume: { subpath: telegram_api_hash } }
+      - { <<: *key, target: /run/secrets/tealeaves/pseudonym.key, volume: { subpath: pseudonym.key } }
+      - { <<: *key, target: /run/secrets/tealeaves/mcp_token, volume: { subpath: mcp_token } }
+      - { <<: *key, target: /run/secrets/tealeaves/s3_access_key, volume: { subpath: s3_access_key } }
+      - { <<: *key, target: /run/secrets/tealeaves/s3_secret_key, volume: { subpath: s3_secret_key } }
+
+  mcp:
+    <<: [*app, *read-only]
+    command: ["python", "-m", "tealeaves", "mcp"]
+    environment:
+      <<: *appenv
+      MCP_ALLOWED_HOSTS: ${MCP_ALLOWED_HOSTS:-localhost:8081,127.0.0.1:8081}
+      MCP_TRUSTED_PROXIES: ${MCP_TRUSTED_PROXIES:-}
+    ports: ["${MCP_BIND:-127.0.0.1}:${MCP_PUBLISH_PORT:-8081}:8081"]
+    volumes:   # the service outside apps reach: no session key, Telegram, sign-in or outside model keys
+      - { <<: *key, target: /run/secrets/tealeaves/postgres_password, volume: { subpath: postgres_password } }
+      - { <<: *key, target: /run/secrets/tealeaves/pseudonym.key, volume: { subpath: pseudonym.key } }
+      - { <<: *key, target: /run/secrets/tealeaves/litellm_master_key, volume: { subpath: litellm_master_key } }
+      - { <<: *key, target: /run/secrets/tealeaves/mcp_token, volume: { subpath: mcp_token } }
+
+  # The bundled model server, only with --profile ollama. Pull the models once it runs:
+  #   docker compose exec ollama ollama pull qwen2.5:14b    (and qwen3:14b, bge-m3)
+  ollama:
+    profiles: [ollama]
+    image: ollama/ollama:0.40.25
+    <<: *hardened
+    restart: unless-stopped
+    volumes: [ollama:/root/.ollama]
+    environment:
+      OLLAMA_KEEP_ALIVE: 10m
+      OLLAMA_NUM_PARALLEL: "${OLLAMA_NUM_PARALLEL:-1}"
+      OLLAMA_CONTEXT_LENGTH: "16384"
+      NVIDIA_VISIBLE_DEVICES: all
+      NVIDIA_DRIVER_CAPABILITIES: compute,utility
+    runtime: nvidia   # not deploy.resources.reservations.devices: app/docker-compose.yml says why
+
+  # The model gateway. The app asks it for the aliases below, never for a provider's model; the LLM_* lines in .env
+  # say where each one runs. Defaults: the bundled Ollama.
+  litellm:
+    image: ghcr.io/berriai/litellm:1.115.0
+    <<: *hardened
+    restart: unless-stopped
+    group_add: ["10001"]
+    configs: [{ source: litellm, target: /app/proxy.yaml }]
+    volumes:
+      - { <<: *key, target: /run/secrets/tealeaves/litellm_master_key, volume: { subpath: litellm_master_key } }
+      - { <<: *key, target: /run/secrets/tealeaves/outside_model_api_key, volume: { subpath: outside_model_api_key } }
+      - { <<: *key, target: /run/secrets/tealeaves/model_server_api_key, volume: { subpath: model_server_api_key } }
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - >-
+        export LITELLM_MASTER_KEY="$$(cat /run/secrets/tealeaves/litellm_master_key)";
+        [ -s /run/secrets/tealeaves/outside_model_api_key ] && export OUTSIDE_MODEL_API_KEY="$$(cat /run/secrets/tealeaves/outside_model_api_key)";
+        export MODEL_SERVER_API_KEY="$$(cat /run/secrets/tealeaves/model_server_api_key 2>/dev/null)";
+        [ -n "$$MODEL_SERVER_API_KEY" ] || export MODEL_SERVER_API_KEY=no-key;
+        exec litellm --config /app/proxy.yaml --port 4000
+    depends_on:
+      keys: { condition: service_completed_successfully }
+      ollama: { condition: service_started, required: false }
+
+  victoriametrics:
+    profiles: [obs]
+    image: victoriametrics/victoria-metrics:v1.159.0
+    <<: *hardened
+    restart: unless-stopped
+    command: ["-retentionPeriod=100y", "-storageDataPath=/storage"]
+    volumes: [vmdata:/storage]
+    ports: ["127.0.0.1:8428:8428"]
+
+configs:
+  litellm:
+    content: |
+      model_list:
+        - model_name: local-reader
+          litellm_params:
+            model: ${LLM_READER:-ollama_chat/qwen2.5:14b}
+            api_base: ${LLM_API_BASE:-http://ollama:11434}
+            api_key: os.environ/MODEL_SERVER_API_KEY
+        - model_name: local-reader-alt
+          litellm_params:
+            model: ${LLM_READER_ALT:-ollama_chat/qwen3:14b}
+            api_base: ${LLM_API_BASE:-http://ollama:11434}
+            api_key: os.environ/MODEL_SERVER_API_KEY
+        - model_name: local-embed
+          litellm_params:
+            model: ${LLM_EMBED:-ollama/bge-m3}
+            api_base: ${LLM_API_BASE:-http://ollama:11434}
+            api_key: os.environ/MODEL_SERVER_API_KEY
+        - model_name: outside-reader
+          litellm_params:
+            model: ${LLM_OUTSIDE:-anthropic/claude-sonnet-5-5}
+            api_key: os.environ/OUTSIDE_MODEL_API_KEY
+            max_tokens: 4096
+      litellm_settings:
+        drop_params: true
+        request_timeout: 600
+        telemetry: false
+      general_settings:
+        master_key: os.environ/LITELLM_MASTER_KEY
+
+volumes:
+  keys:
+  pgdata:
+  data:
+  models:
+  ollama:
+  vmdata:

@@ -143,6 +143,20 @@ def _deploy(on: bool) -> None:
             os.environ.pop(k, None)
 
 
+# Settings from the server's environment (#271), as a compose file's .env sets them
+ENV_SET = {"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "4", "TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM": "false",
+           "TEALEAVES__FILTERS__INCLUDE_CHANNELS": "true",
+           "TEALEAVES__LLM__MODEL_SERVER__KIND": "openai", "TEALEAVES__LLM__MODEL_SERVER__URL": "http://192.168.1.20:8080"}
+ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
+
+
+def _env(values: dict | None) -> None:
+    """Set these TEALEAVES__ variables, and none other, for the next page."""
+    for k in [k for k in os.environ if k.startswith("TEALEAVES__")]:
+        os.environ.pop(k)
+    os.environ.update(values or {})
+
+
 def _oidc(on: bool) -> None:
     from tealeaves import db
     with db.tx() as conn:
@@ -196,6 +210,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-privacy", "/settings/privacy", {}),
         ("settings-server", "/settings/server", {}),
         ("settings-server-outside", "/settings/server", {"reader": "outside"}),
+        ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
+        ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
+        ("settings-server-env", "/settings/server", {"env": ENV_SET}),
+        ("status-env-wrong", "/status", {"env": ENV_WRONG}),
         ("integrations", "/apps", {"heartbeat": 0.2}),
         ("integrations-not-answering", "/apps", {"heartbeat": 10}),
         # the live check (#17): pointed at this web app's own /healthz, which answers like the MCP server's; and at a
@@ -268,6 +286,7 @@ def main(argv=None) -> int:
             _reader(setup.get("reader"))
             _oidc(setup.get("oidc", False))
             _deploy(setup.get("deploy", False))
+            _env(setup.get("env"))
             for width_name, (w, h) in WIDTHS.items():
                 context = browser.new_context(viewport={"width": w, "height": h},
                                               reduced_motion="reduce",  # a still of the page, not of it moving (#229)

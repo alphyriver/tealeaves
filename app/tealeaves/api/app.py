@@ -261,7 +261,7 @@ def status_page(request: Request):
                  "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, backup=backup, collation=collation, imports_any=imports_any,
-                  pictures=pictures)
+                  pictures=pictures, env=cfg.from_env())
 
 
 def _local_back(back: str | None, default: str) -> str:
@@ -1722,7 +1722,7 @@ def _settings(request: Request, section: str, index: bool):
                   new_chats={"all": "pull it", "all_except": "pull it", "only": "leave it out"}.get(
                       c.get("import.platforms.telegram.selection") or "ask", "ask me first"),
                   server=settings_page.server_rows(c) if section == "server" else [],
-                  short_effect=short_effect, tz=cfg.tz_name(c))
+                  short_effect=short_effect, tz=cfg.tz_name(c), env=c.env)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
         r.headers["content-security-policy"] = guard.csp((to,))
@@ -1759,6 +1759,8 @@ async def save_settings(request: Request, section: str):
             for row in sec.rows:
                 for f in row.fields:
                     now = settings_page.current(c, f)
+                    if f.key in c.env:  # set in the server's environment, which wins: its control is disabled
+                        continue
                     if f.kind != "bool" and f.key not in form:  # a control the page left out or disabled
                         continue
                     val = settings_page.parse(f, form.get(f.key), now)

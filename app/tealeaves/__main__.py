@@ -730,6 +730,34 @@ def cmd_synth(a):
     print(json.dumps(synth.write(Path(a.out), later=a.later, seed=a.seed)))
 
 
+def _secrets_dir():
+    from . import config as cfg
+
+    return cfg.secrets_dir()
+
+
+def cmd_keys(a):
+    from . import keys
+
+    raise SystemExit(keys.main(a.dir, a.source, a.group, a.writable))
+
+
+def cmd_config_env(a):
+    """Print TEALEAVES__* lines for the settings in effect that differ from their defaults (#271): config.yaml, the
+    Settings page's values (when the database answers) and the environment, to move them into a compose file."""
+    from . import config as cfg
+    from . import db
+
+    try:
+        with db.tx() as conn:
+            c = cfg.Config.load(conn)
+    except Exception as e:  # no database here: config.yaml and the environment only
+        print(f"# the database didn't answer ({type(e).__name__}), so values changed on the Settings page are left out")
+        c = cfg.Config.load()
+    lines = cfg.env_lines(c)
+    print("\n".join(lines) if lines else "# every setting has its default value; nothing to set")
+
+
 def main(argv=None):
     _setup_logging()
     p = argparse.ArgumentParser(prog="tealeaves", description=__doc__,
@@ -818,6 +846,17 @@ def main(argv=None):
     s.add_argument("action", choices=["accounts", "make-admin", "turn-away", "admin"])
     s.add_argument("who", nargs="?", help="a username or account id; for admin: on or off")
     s.set_defaults(fn=cmd_auth)
+    s = sub.add_parser("keys", help="make the secret files tealeaves can make itself, and set out the rest (#271)")
+    s.add_argument("--dir", default=None, help="the secrets folder to fill (default: SECRETS_DIR)")
+    s.add_argument("--from", dest="source", default=None,
+                   help="a folder of secret files you supply, copied in: outside keys each time, others if missing")
+    s.add_argument("--group", type=int, default=None, help="the group that may read the files, such as 10001")
+    s.add_argument("--writable", action="append", default=[], metavar="DIR",
+                   help="a folder the group may also write in, such as the backups folder; may be given again")
+    s.set_defaults(fn=lambda a: cmd_keys(argparse.Namespace(**{**vars(a), "dir": a.dir or str(_secrets_dir())})))
+    s = sub.add_parser("config", help="config env: print TEALEAVES__* lines for the settings in effect (#271)")
+    s.add_argument("action", choices=["env"])
+    s.set_defaults(fn=cmd_config_env)
     s = sub.add_parser("synth")
     s.add_argument("--out", required=True)
     s.add_argument("--later", action="store_true")

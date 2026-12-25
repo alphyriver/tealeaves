@@ -71,9 +71,11 @@ jobs:
       - name: Run the unit tests, with coverage
         run: python -m pytest tests -ra --cov --cov-report=term --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
 
-      - name: Compose file is valid
-        # Interpolation only; nothing is pulled or started.
-        run: docker compose config --quiet
+      - name: Compose files are valid
+        # Interpolation only; nothing is pulled or started. The production example at the root with every profile.
+        run: |
+          docker compose config --quiet
+          docker compose -f ../compose.example.yaml --profile ollama --profile obs --profile names --profile train config --quiet
 
       - name: Lock files match pyproject.toml
         # Last, since it installs pip-tools into the same Python as the tests (#33).

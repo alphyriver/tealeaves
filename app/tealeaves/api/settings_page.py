@@ -1,7 +1,8 @@
 """The settings page: seven sections of settings in plain words, each saying what it does and what it starts as.
 
 Every control writes one key in UI_KEYS (config.py). A value changed here wins over config.yaml from then on;
-the page says so beside it and offers to go back to the config.yaml value. Settings the server reads only when
+the page says so beside it and offers to go back to the config.yaml value. A key set in the server's environment
+(TEALEAVES__*, #271) wins over both: its control is shown but can't be changed. Settings the server reads only when
 it starts are listed read-only, with their config.yaml key.
 """
 from __future__ import annotations
@@ -421,13 +422,19 @@ def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
     ]
 
 
+def in_env(env: dict[str, str], keys) -> bool:
+    """Whether the server's environment sets any of keys, or a key under one of them (llm.model_server.url under
+    llm.model_server)."""
+    return any(e == k or e.startswith(k + ".") for k in keys for e in env)
+
+
 def changed_here(c: cfg.Config, yaml: dict, sources: dict, section: Section) -> dict[str, str]:
     """{key: config.yaml value in words} for each setting in the section changed on this page and differing
-    from config.yaml."""
+    from config.yaml. A key the server's environment sets isn't listed: the environment wins over both."""
     out = {}
     for row in section.rows:
         for f in row.fields:
-            if sources.get(f.key) != "ui":
+            if sources.get(f.key) != "ui" or f.key in c.env:
                 continue
             base = cfg.Config(yaml)
             theirs, ours = current(base, f), current(c, f)
