@@ -136,7 +136,7 @@ def test_a_damaged_member_leaves_no_half_extracted_folder(tmp_path):
     with pytest.raises(export_archive.ExportArchiveError, match="a chat file in this zip is damaged"):
         export_archive.extract_export(p, tmp_path / "out", 10 ** 6)  # refused, so it is listed with the imports
     assert not (tmp_path / "out").exists() and not (tmp_path / "out.part").exists()
-    assert svc.REFUSED["is damaged"] == "the zip can't be opened: it may be cut short or damaged"
+    assert svc.REFUSED["damaged"] == "the zip can't be opened: it may be cut short or damaged"
 
 
 def test_unsafe_member_names_are_passed_over_for_a_safe_one(tmp_path):
@@ -228,8 +228,8 @@ def test_scan_inbox_imports_good_exports_and_sets_aside_bad_ones(conn, tmp_path,
     # the refused zips are listed with the imports, with a reason a person can act on
     rows = conn.execute("SELECT file_name, status, error FROM imports ORDER BY id").fetchall()
     by_name = {r[0]: r[1:] for r in rows}
-    assert by_name["fake.zip"] == ("failed", svc.REFUSED["not a readable zip"])
-    assert by_name["photos.zip"] == ("failed", svc.REFUSED["no result.json or messages.html"])
+    assert by_name["fake.zip"] == ("failed", svc.REFUSED["damaged"])
+    assert by_name["photos.zip"] == ("failed", svc.REFUSED["not_export"])
     assert by_name["broken.json"][0] == "failed" and "JSONDecodeError" in by_name["broken.json"][1]
     assert by_name["good.json"] == ("done", None) and by_name["ChatExport_html"] == ("done", None)
 
@@ -257,6 +257,15 @@ def test_a_refusal_that_cant_be_recorded_is_only_logged(tmp_path, monkeypatch, c
 def test_record_refused_keeps_an_unknown_reason_short(conn, tmp_path):
     svc._record_refused(tmp_path / "odd.zip", export_archive.ExportArchiveError("x" * 500))
     assert conn.execute("SELECT length(error) FROM imports").fetchone()[0] == 200
+
+
+@needs_db
+def test_record_refused_goes_by_the_reason_not_the_wording(conn, tmp_path):
+    """#240: a reworded error keeps its plain reason, and an HTML export folder is recorded as one."""
+    (tmp_path / "Export" / "chats" / "chat_001").mkdir(parents=True)
+    (tmp_path / "Export" / "chats" / "chat_001" / "messages.html").write_text("<html></html>")
+    svc._record_refused(tmp_path / "Export", export_archive.ExportArchiveError("anything at all", "locked"))
+    assert conn.execute("SELECT source, error FROM imports").fetchone() == ("desktop_html", svc.REFUSED["locked"])
 
 
 # --- Telegram pulls ---------------------------------------------------------------------------------

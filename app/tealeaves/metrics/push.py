@@ -137,16 +137,16 @@ def pipeline_lines(conn, anonymiser_recall: float | None = None) -> list[str]:
                            int(finished.timestamp() * 1000)))
     for q, n in jobs.pending_counts(conn).items():
         lines.append(_line("tealeaves_jobs_pending", {"job": "tealeaves_pipeline", "queue": q}, n, now))
+    tz = _tz(cfg.Config.load(conn))  # a day is a day where you are, as in the rollups (#240)
     for day, route, n in conn.execute(
-            """SELECT date_trunc('day', at), route, sum(coalesce(prompt_tokens,0) + coalesce(completion_tokens,0))
-               FROM llm_usage GROUP BY 1, 2"""):
+            """SELECT (at AT TIME ZONE %s)::date, route, sum(coalesce(prompt_tokens,0) + coalesce(completion_tokens,0))
+               FROM llm_usage GROUP BY 1, 2""", (str(tz),)):
         lines.append(_line("tealeaves_llm_tokens_total", {"job": "tealeaves_pipeline", "route": route}, n,
-                           min(int(day.replace(hour=12).timestamp() * 1000), now)))
+                           _ts_ms(day, tz)))
     for day, dest, n in conn.execute(
-            "SELECT date_trunc('day', at), destination, count(*) FROM outbound_log GROUP BY 1, 2"):
+            "SELECT (at AT TIME ZONE %s)::date, destination, count(*) FROM outbound_log GROUP BY 1, 2", (str(tz),)):
         lines.append(_line("tealeaves_outbound_payloads_total", {"job": "tealeaves_pipeline", "destination": dest}, n,
-                           min(int(day.replace(hour=12).timestamp() * 1000), now)))
-    from .. import config as cfg
+                           _ts_ms(day, tz)))
     recall = anonymiser_recall if anonymiser_recall is not None else cfg.get_state(conn, "anonymiser_recall")
     if isinstance(recall, dict):
         recall = recall.get("recall")

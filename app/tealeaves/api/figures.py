@@ -253,12 +253,13 @@ def topic_months(conn, topics: list[dict], today: date) -> list[dict]:
     months = months_back(today)
     ids = sorted({sid for t in topics for sid in (t.get("session_ids") or [])})
     when = dict(conn.execute("SELECT id, started_at FROM sessions WHERE id = ANY(%s)", (ids,)).fetchall()) if ids else {}
+    tz = cfg.tz(cfg.Config.load(conn))  # a conversation's month is the month where you are (#240)
     out = []
     for t in topics:
         counts = defaultdict(int)
         for sid in t.get("session_ids") or []:
             if sid in when:
-                counts[month_start(when[sid].date())] += 1
+                counts[month_start(when[sid].astimezone(tz).date())] += 1
         series = [counts.get(m, 0) for m in months]
         peak = max(series) or 1
         out.append({**t, "months": [{"h": round(v / peak * 100), "n": v} for v in series],
@@ -438,13 +439,15 @@ def coverage(conn, today: date, months: int = 48, chats: int = 6) -> dict:
         (chats,)).fetchall()
     if not top:
         return {"rows": [], "starts": starts}
-    skipped_sql = tiny.skipped_sql(cfg.Config.load(conn))
+    conf = cfg.Config.load(conn)
+    skipped_sql, tz = tiny.skipped_sql(conf), cfg.tz_name(conf)  # months in your timezone (#240)
     rows = conn.execute(
-        f"""SELECT s.chat_id, date_trunc('month', s.started_at)::date, count(*), count(*) FILTER (WHERE NOT {skipped_sql}),
+        f"""SELECT s.chat_id, date_trunc('month', s.started_at AT TIME ZONE %s)::date, count(*), count(*) FILTER (WHERE NOT {skipped_sql}),
                   count(*) FILTER (WHERE NOT {skipped_sql} AND EXISTS (SELECT 1 FROM findings f
                       WHERE f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL))
-           FROM sessions s WHERE s.chat_id = ANY(%s) AND s.started_at >= %s GROUP BY 1, 2""",
-        ([c for c, _ in top], starts[0])).fetchall()
+           FROM sessions s WHERE s.chat_id = ANY(%s) AND s.started_at >= %s::date::timestamp AT TIME ZONE %s
+           GROUP BY 1, 2""",
+        (tz, [c for c, _ in top], starts[0], tz)).fetchall()
     cells = {(c, m): (a, n, d) for c, m, a, n, d in rows}
     out = []
     for chat_id, name in top:
