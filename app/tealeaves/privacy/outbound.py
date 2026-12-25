@@ -233,12 +233,13 @@ def purge_previews(conn, person_ids=(), session_ids=()) -> int:
     (#275): a row linked to one of them, an outside model request of a job about one of these people or about a
     chat these conversations are in, or a row whose replacements hold a stand-in of one of these people. Run before
     their pseudonyms and conversations go. The outbound log keeps what was sent as a hash, counts and size only.
-    Returns the rows deleted."""
+    A job that waited on a deleted request runs again, on what is left: nothing else would ever release it, and it
+    would block a new one like it. Returns the rows deleted."""
     p = [int(x) for x in person_ids or ()]
     s = [int(x) for x in session_ids or ()]
     if not p and not s:
         return 0
-    return conn.execute(
+    gone = conn.execute(
         """DELETE FROM outbound_pending o
             WHERE o.person_ids && %(p)s::bigint[] OR o.session_ids && %(s)s::bigint[]
                OR o.job_id IN (SELECT j.id FROM jobs j
@@ -248,7 +249,11 @@ def purge_previews(conn, person_ids=(), session_ids=()) -> int:
                OR (jsonb_typeof(o.replacements) = 'array' AND EXISTS (
                        SELECT 1 FROM jsonb_array_elements(o.replacements) r
                          JOIN pseudonyms ps ON ps.token = r->>'token'
-                        WHERE ps.person_id = ANY(%(p)s::bigint[])))""", {"p": p, "s": s}).rowcount
+                        WHERE ps.person_id = ANY(%(p)s::bigint[])))
+           RETURNING o.job_id""", {"p": p, "s": s}).fetchall()
+    conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
+                    WHERE id = ANY(%s) AND status = 'awaiting_approval'""", ([r[0] for r in gone if r[0]],))
+    return len(gone)
 
 
 def log_mcp(conn, clean: CleanPayload, tool: str, token_id: int | None = None) -> int:

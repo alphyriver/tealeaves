@@ -155,6 +155,32 @@ def test_a_preview_showing_their_stand_in_goes_even_with_no_link(conn, keys):
 
 
 @needs_db
+def test_a_job_about_someone_else_runs_again_when_its_request_is_deleted(conn, keys):
+    """Its request showed the forgotten person, so it goes. The job is about someone else and stays: left waiting for
+    an approval that can't come, it would never run and would block a new one like it."""
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import jobs
+    from tealeaves.privacy import forget
+    arch = _archive(conn)
+    other = _person(conn, "Example Other")
+    conn.execute("""INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, person_id)
+                    VALUES ('person', '\\x00', 'h', 'Person_901', %s)""", (arch["pid"],))
+    theirs, others = (jobs.enqueue(conn, "topics", {"person_id": p}) for p in (arch["pid"], other))
+    for job, token in ((theirs, "Person_900"), (others, "Person_901")):
+        conn.execute("UPDATE jobs SET status = 'awaiting_approval' WHERE id = %s", (job,))
+        conn.execute("""INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements)
+                        VALUES (%s, 'topics', 'outside', %s, %s)""",
+                     (job, Jsonb({"hash": token, "body": {}}), Jsonb([{"kind": "person", "token": token}])))
+    conn.commit()
+    forget.forget(conn, arch["pid"])
+    conn.commit()
+    assert conn.execute("SELECT count(*) FROM outbound_pending").fetchone()[0] == 0
+    assert conn.execute("SELECT id, status FROM jobs WHERE id = ANY(%s)", ([theirs, others],)).fetchall() == [
+        (others, "pending")]
+
+
+@needs_db
 def test_forgetting_twice_deletes_nothing_more(conn, keys):
     from tealeaves.privacy import forget, outbound
     arch = _archive(conn)
