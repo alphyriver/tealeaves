@@ -61,7 +61,7 @@ def test_waiting_rows_have_one_action_each(conn):
     flat = _flat(page)
     assert "1 request to the outside model is waiting for your OK. Review requests" in flat
     assert "1 thing you said you would do is older than two weeks. See what's left open" in flat
-    assert 'href="/privacy#waiting">Review requests' in page and 'href="/you/owed">See what' in page
+    assert 'href="/sharing#waiting">Review requests' in page and 'href="/you/owed">See what' in page
     assert "send the file" not in page  # counts only on the Overview
 
 

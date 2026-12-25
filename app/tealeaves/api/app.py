@@ -1837,49 +1837,47 @@ async def reset_settings(request: Request, section: str, key: str = ""):
 def revoke(job_type: str):
     with db.tx() as conn:
         outbound.revoke_type(conn, job_type)
-    return RedirectResponse("/privacy#approved", status_code=303)
+    return RedirectResponse("/sharing#approved", status_code=303)
 
 
-# ---------------------------------------------------------------- privacy
+# ---------------------------------------------------------------- waiting and sent
 
-PRIVACY_FIRST_ROWS = 8
+SENT_FIRST_ROWS = 8
 SENT_PAGE = 50
 
 
 def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
+    """What left this server, the newest first: requests to the outside model and answers to connected apps alike."""
     rows = conn.execute(
-        """SELECT o.at, o.destination, o.purpose, o.what, o.size_bytes, o.token_count, o.approved_by, t.name
+        """SELECT o.at, o.destination, o.purpose, o.what, o.size_bytes, o.token_count, o.approved_by, o.caught, t.name
            FROM outbound_log o LEFT JOIN mcp_tokens t ON t.id = o.token_id
            ORDER BY o.at DESC, o.id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
     now = datetime.now(tz)
     out = []
-    for at, dest, purpose, what, size, n_tokens, approved_by, token_name in rows:
+    for at, dest, purpose, what, size, n_tokens, approved_by, caught, token_name in rows:
         local = at.astimezone(tz)
         day = ("Today" if local.date() == now.date() else "Yesterday" if (now.date() - local.date()).days == 1
                else f"{local:%-d %b}" if local.year == now.year else f"{local:%-d %b %Y}")
-        size = size if size is not None else (n_tokens or 0) * 4
-        out.append({"when": f"{day}, {local:%H:%M}",
-                    "to": "The outside model" if dest == "outside" else (f"An app connected over MCP, with the token {token_name}"
-                                                                  if token_name else "An app connected over MCP"),
-                    "what": (what or outbound.purpose_label(purpose))
-                            + {"preview": ", approved by you", "job_type_approval": ", approved for 30 days"}.get(approved_by or "", ""),
-                    "size": f"{max(1, round(size / 1024)):,} KB" if size >= 512 else f"{size:,} bytes"})
+        out.append({"when": f"{day} {local:%H:%M}",
+                    "to": "Outside model" if dest == "outside" else "Connected app", "token": token_name,
+                    "what": what or outbound.purpose_label(purpose),
+                    "ok": {"preview": "Approved by you", "job_type_approval": "Approved for 30 days"}.get(approved_by or "", ""),
+                    "size": n_tokens if n_tokens is not None else (size or 0) // 4, "caught": caught})
     return out
 
 
-def _waiting(conn, tz) -> list[dict]:
+def _waiting(conn, tz, pid: int | None = None) -> list[dict]:
+    """The requests waiting for your OK, the oldest first, or just one of them."""
     rows = conn.execute(
-        """SELECT id, job_type, payload, replacements, created_at FROM outbound_pending
-           WHERE status = 'pending' ORDER BY id""").fetchall()
-    approved = outbound.approvals(conn)
+        """SELECT id, job_type, destination, payload, replacements, created_at FROM outbound_pending
+           WHERE status = 'pending' AND (%s::bigint IS NULL OR id = %s) ORDER BY id""", (pid, pid)).fetchall()
     out = []
-    for pid, job_type, payload, reps, created in rows:
+    for pid, job_type, dest, payload, reps, created in rows:
         body = payload.get("body", payload) if isinstance(payload, dict) else payload
-        text = json.dumps(body, ensure_ascii=False, default=str)
-        out.append({"id": pid, "kind": job_type, "title": outbound.purpose_label(job_type),
-                    "what": outbound.counts(body) or "one request", "words": len(re.findall(r"\w+", text)),
-                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body,
-                    "kind_approved": job_type in approved})
+        out.append({"id": pid, "title": outbound.purpose_label(job_type), "what": outbound.counts(body),
+                    "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
+                    "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
+                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body})
     return out
 
 
@@ -1985,39 +1983,84 @@ def _gate_rows(st: dict, tz) -> list[dict]:
     return rows
 
 
-@app.get("/privacy", response_class=HTMLResponse)
-def privacy(request: Request, text: str = "", sample: bool = False):
-    """What's waiting for your OK, what has left this server, and what an outside model sees. The example runs the
+def _checks_now(c, st: dict, tz) -> str:
+    """The checks before sending in a line: how the last test went, and where the extra check is on."""
+    recall = next((ch for ch in st["checks"] if ch["key"] == "recall"), {})
+    if recall.get("mentions"):
+        n = recall["mentions"]
+        when = recall["at"].astimezone(tz).strftime("%-d %b")
+        test = f"The last test, on {when}, caught {round(recall['recall'] * n):,} of {n:,} names."
+    else:
+        test = "They haven't been tested on your own chats yet."
+    on = {k: bool(c.get(f"anonymiser.{k}")) for k in ("llm_sweep", "llm_sweep_mcp")}
+    where = ("on" if all(on.values()) else "off" if not any(on.values())
+             else f"{'on' if on['llm_sweep'] else 'off'} for the outside model and "
+                  f"{'on' if on['llm_sweep_mcp'] else 'off'} for connected apps")
+    return f"{test} The extra check is {where}."
+
+
+@app.get("/sharing", response_class=HTMLResponse)
+def sharing(request: Request):
+    """Waiting and sent (#226): the requests waiting for your OK, the kinds approved for 30 days, and one list of
+    everything that left this server. Testing the checks and the names found have pages of their own."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        gate_st = gate.status(conn, c)
+        finds = _finds(conn, tz)
+        ctx = {"waiting": _waiting(conn, tz),
+               "approved": [{"kind": k, "title": outbound.purpose_label(k), "reviewer": k in cfg.CHECK_JOB_TYPES,
+                             "until": (v + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz)}
+                            for k, v in sorted(outbound.approvals(conn).items(), key=lambda kv: kv[1])],
+               "sent_total": conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0],
+               "sent": _sent_rows(conn, tz, SENT_FIRST_ROWS), "budget": _budget_wait(conn, c, tz),
+               "gate_wait": _held_kinds(conn, "waiting_gate"), "unreadable": _ordinary_finds(conn, c)["unreadable"]}
+    return render(request, "sharing.html", mode=c.get("analysis.outside.require_preview") or "per_job_type",
+                  outside_on=cfg.outside_enabled(c), gate_open=gate_st["open"],
+                  gate_reasons=gate.reasons(gate_st), checks_now=_checks_now(c, gate_st, tz),
+                  replaced=sum(f["active"] for f in finds), retired=sum(f["retired"] for f in finds), **ctx)
+
+
+@app.get("/sharing/waiting/{pid}", response_class=HTMLResponse)
+def sharing_preview(request: Request, pid: int):
+    """One waiting request, exactly as it would be sent, with the same answers as on the list."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        found = _waiting(conn, cfg.tz(c), pid)
+    if not found:
+        return RedirectResponse("/sharing?msg=" + quote_plus("That request is no longer waiting.") + "#waiting", status_code=303)
+    return render(request, "sharing_preview.html", w=found[0],
+                  mode=c.get("analysis.outside.require_preview") or "per_job_type")
+
+
+@app.get("/sharing/checks", response_class=HTMLResponse)
+def sharing_checks(request: Request, text: str = "", sample: bool = False):
+    """The checks before sending: what each says now, and a text before and after them. The example runs the
     anonymiser only when asked for (sample=1 or your own text): on every visit it loaded the name checks into this
     process and asked the names service for nothing (#161)."""
     text = text.strip()[:2000]
     asked = bool(text or sample)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        tz = cfg.tz(c)
-        waiting = _waiting(conn, tz)
-        approved = [{"kind": k, "title": outbound.purpose_label(k), "since": v.astimezone(tz),
-                     "until": (v + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz)}
-                    for k, v in sorted(outbound.approvals(conn).items(), key=lambda kv: kv[1])]
-        sent_total = conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0]
-        sent = _sent_rows(conn, tz, PRIVACY_FIRST_ROWS)
+        gate_st = gate.status(conn, c)
         example = _sample(conn, c, text) if asked else None
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
-        budget = _budget_wait(conn, c, tz)
-        gate_st = gate.status(conn, c)
-        gate_wait = _held_kinds(conn, "waiting_gate")
-        finds = _finds(conn, tz)
-        ordinary = _ordinary_finds(conn, c)
-    return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
+    return render(request, "sharing_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c)),
                   sample=example, asked=asked, has_messages=has_messages, text=text,
-                  mode=c.get("analysis.outside.require_preview") or "per_job_type", budget=budget,
-                  reviewer_on=cfg.outside_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
-                  gate_open=gate_st["open"], gate_wait=gate_wait, gate_reasons=gate.reasons(gate_st),
-                  gate_rows=_gate_rows(gate_st, tz), finds=finds, ordinary=ordinary,
-                  today=datetime.now(tz).date())
+                  own_reads=c.get("analysis.own_model_reads") or "names")
 
 
-# Who saves finds that are then replaced in every later text, as the Privacy page names them (#132).
+@app.get("/sharing/names", response_class=HTMLResponse)
+def sharing_names(request: Request):
+    """The names the checks found: how many are replaced in every text, and retiring a bad batch."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        finds, ordinary = _finds(conn, tz), _ordinary_finds(conn, c)
+    return render(request, "sharing_names.html", finds=finds, ordinary=ordinary, today=datetime.now(tz).date())
+
+
+# Who saves finds that are then replaced in every later text, as the pages name them (#132).
 FIND_SOURCES = {"presidio": "Presidio", "name_model": "Name model", "llm_sweep": "Extra check"}
 
 
@@ -2043,11 +2086,11 @@ def _ordinary_finds(conn, c) -> dict:
             "unreadable": anon.unreadable_finds}
 
 
-@app.post("/privacy/finds/ordinary")
-def privacy_ordinary_finds(action: str = Form(...)):
+@app.post("/sharing/names/ordinary")
+def sharing_ordinary_names(action: str = Form(...)):
     """Retire, or restore, just the saved finds that are only ordinary English words (#138)."""
     if action not in ("retire", "restore"):
-        return RedirectResponse("/privacy#finds", status_code=303)
+        return RedirectResponse("/sharing/names", status_code=303)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         ids = [i for i, _s, _v in Anonymiser(conn, c).ordinary_finds(retired=action == "restore")]
@@ -2063,19 +2106,19 @@ def privacy_ordinary_finds(action: str = Form(...)):
     else:
         msg = (f"Restored {n:,} saved find{'s' if n != 1 else ''} that {'are' if n != 1 else 'is an'} ordinary "
                f"word{'s' if n != 1 else ''}. They are replaced in every text again.")
-    return RedirectResponse("/privacy?msg=" + quote_plus(msg) + "#finds", status_code=303)
+    return RedirectResponse("/sharing/names?msg=" + quote_plus(msg), status_code=303)
 
 
-@app.post("/privacy/finds")
-def privacy_finds(source: str = Form(...), since: str = Form(""), action: str = Form(...)):
+@app.post("/sharing/names")
+def sharing_retire_names(source: str = Form(...), since: str = Form(""), action: str = Form(...)):
     """Retire, or restore, one detector's finds saved on or after a day: a bad batch stops being replaced everywhere."""
     if source not in FIND_SOURCES or action not in ("retire", "restore"):
-        return RedirectResponse("/privacy#finds", status_code=303)
+        return RedirectResponse("/sharing/names", status_code=303)
     try:
         day = date.fromisoformat(since)
     except ValueError:
-        return RedirectResponse("/privacy?error=" + quote_plus("Choose the first day of the finds to "
-                                                               f"{action}.") + "#finds", status_code=303)
+        return RedirectResponse("/sharing/names?error=" + quote_plus("Choose the first day of the finds to "
+                                                                     f"{action}."), status_code=303)
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
         start = datetime(day.year, day.month, day.day, tzinfo=tz)
@@ -2095,11 +2138,11 @@ def privacy_finds(source: str = Form(...), since: str = Form(""), action: str = 
                "still replaces it there.")
     else:
         msg = f"Restored {n:,} {which}. They are replaced in every text again."
-    return RedirectResponse("/privacy?msg=" + quote_plus(msg) + "#finds", status_code=303)
+    return RedirectResponse("/sharing/names?msg=" + quote_plus(msg), status_code=303)
 
 
-@app.get("/privacy/sent", response_class=HTMLResponse)
-def privacy_sent(request: Request, page: int = 1):
+@app.get("/sharing/sent", response_class=HTMLResponse)
+def sharing_sent(request: Request, page: int = 1):
     """Every send, newest first, 50 to a page."""
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
@@ -2107,7 +2150,7 @@ def privacy_sent(request: Request, page: int = 1):
         pages = max(1, -(-total // SENT_PAGE))
         page = min(max(page, 1), pages)
         rows = _sent_rows(conn, tz, SENT_PAGE, (page - 1) * SENT_PAGE)
-    return render(request, "privacy_sent.html", sent=rows, total=total, page=page, pages=pages,
+    return render(request, "sharing_sent.html", sent=rows, total=total, page=page, pages=pages,
                   first=(page - 1) * SENT_PAGE + 1, last=(page - 1) * SENT_PAGE + len(rows))
 
 
@@ -2141,18 +2184,31 @@ def _decide(pid: int, action: str) -> str:
         return "Declined. Nothing was sent."
 
 
-@app.post("/privacy/waiting/{pid}")
-def privacy_decide(pid: int, action: str = Form(...)):
+@app.post("/sharing/waiting/{pid}")
+def sharing_decide(pid: int, action: str = Form(...), kind: str = Form("")):
+    """Your answer to one waiting request. kind, ticked, lets that kind go without asking for 30 days."""
     if action not in ("approve", "approve_type", "reject"):
-        return RedirectResponse("/privacy#waiting", status_code=303)
-    return RedirectResponse("/privacy?msg=" + quote_plus(_decide(pid, action)) + "#waiting", status_code=303)
+        return RedirectResponse("/sharing#waiting", status_code=303)
+    if action == "approve" and kind:
+        with db.tx() as conn:  # ticked on a page opened before Settings asked about every request
+            action = "approve" if cfg.Config.load(conn).get("analysis.outside.require_preview") == "always" else "approve_type"
+    return RedirectResponse("/sharing?msg=" + quote_plus(_decide(pid, action)) + "#waiting", status_code=303)
 
 
-@app.post("/privacy/approved/{job_type}/stop")
-def privacy_stop(job_type: str):
+@app.post("/sharing/waiting")
+def sharing_answer(approve: str = Form(""), decline: str = Form(""), kind: str = Form("")):
+    """The same, from the list, where one form holds every request's buttons and the one tick under them."""
+    pid = _int_or_none(approve or decline)
+    if pid is None:
+        return RedirectResponse("/sharing#waiting", status_code=303)
+    return sharing_decide(pid, "approve" if approve else "reject", kind)
+
+
+@app.post("/sharing/approved/{job_type}/stop")
+def sharing_stop(job_type: str):
     with db.tx() as conn:
         outbound.revoke_type(conn, job_type)
-    return RedirectResponse("/privacy?msg=" + quote_plus(
+    return RedirectResponse("/sharing?msg=" + quote_plus(
         f"Stopped. {outbound.purpose_label(job_type)} requests ask you again from the next one.") + "#approved",
         status_code=303)
 
@@ -2160,22 +2216,22 @@ def privacy_stop(job_type: str):
 # The pages Privacy replaced, kept as addresses so old links and bookmarks still land somewhere.
 @app.get("/approvals")
 def approvals_moved():
-    return RedirectResponse("/privacy#waiting", status_code=303)
+    return RedirectResponse("/sharing#waiting", status_code=303)
 
 
 @app.post("/approvals/{pid}")
 def decide(pid: int, action: str = Form(...)):
-    return privacy_decide(pid, action)
+    return sharing_decide(pid, action, "")
 
 
 @app.get("/outbound")
 def outbound_moved():
-    return RedirectResponse("/privacy/sent", status_code=303)
+    return RedirectResponse("/sharing/sent", status_code=303)
 
 
 @app.get("/preview")
 def preview_moved(text: str = ""):
-    return RedirectResponse("/privacy" + ("?text=" + quote_plus(text) if text else "") + "#sees", status_code=303)
+    return RedirectResponse("/sharing/checks" + ("?text=" + quote_plus(text) if text else "") + "#sees", status_code=303)
 
 
 # ---------------------------------------------------------------- life events
@@ -2290,9 +2346,8 @@ def add_annotation_moved(at: str = Form(""), text: str = Form(""), person_id: st
 def delete_annotation_moved(aid: int):
     return delete_event(aid)
 
-# ---------------------------------------------------------------- integrations
+# ---------------------------------------------------------------- connected apps
 
-INTEGRATION_CALLS_SHOWN = 5
 CALLS_PAGE = 50
 MCP_PORT = 8081
 MCP_SILENT = timedelta(minutes=11)  # two missed beats (one every 5 minutes, #104) and a minute to spare
@@ -2393,13 +2448,12 @@ def _token_rows(conn, tz) -> list[dict]:
     return out
 
 
-def _integrations(request: Request, created: dict | None = None, error: str | None = None, form: dict | None = None):
+def _apps(request: Request, created: dict | None = None, error: str | None = None, form: dict | None = None):
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         tz = cfg.tz(c)
         rows = _token_rows(conn, tz)
-        calls = _call_rows(conn, tz, INTEGRATION_CALLS_SHOWN)
-        total = conn.execute("SELECT count(*) FROM mcp_calls").fetchone()[0]
+        total, bad = conn.execute("SELECT count(*), count(*) FILTER (WHERE status <> 'ok') FROM mcp_calls").fetchone()
         last = conn.execute("SELECT max(at) FROM mcp_calls WHERE status = 'ok'").fetchone()[0]
         server_used = conn.execute("SELECT max(at) FROM mcp_calls WHERE token_id IS NULL").fetchone()[0]
         beat = cfg.get_state(conn, "mcp_heartbeat")
@@ -2414,7 +2468,7 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
     down = bool(c.get("mcp.enabled", True)) and (
         not live["ok"] if live else (beat is None or now - beat > MCP_SILENT))
     address, guessed = _mcp_address(request, c)
-    response = render(request, "integrations.html", tokens=rows, calls=calls, calls_total=total,
+    response = render(request, "apps.html", tokens=rows, calls_total=total, calls_bad=bad,
                       last_call=_since_words(last.astimezone(tz), now).lower() if last else None,
                       address=address, guessed=guessed, mcp_on=c.get("mcp.enabled", True),
                       server_token=bool(cfg.read_secret("mcp_token", required=False)),
@@ -2429,9 +2483,9 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
 
 
 @app.get("/apps", response_class=HTMLResponse)
-def integrations(request: Request):
+def connected_apps(request: Request):
     """Apps that ask tealeaves questions: The reviewing model Code over MCP with its tokens, the reviewing model and ChatGPT, recent calls."""
-    return _integrations(request)
+    return _apps(request)
 
 
 def _scope_from(form) -> list[str]:
@@ -2442,7 +2496,7 @@ def _scope_from(form) -> list[str]:
 
 
 @app.post("/apps/tokens", response_class=HTMLResponse)
-async def integrations_new_token(request: Request):
+async def apps_new_token(request: Request):
     """Make a token. The page that comes back shows its value once; it is not stored and can't be shown again."""
     form = await request.form()
     name = tokens.clean_name(form.get("name") or "")
@@ -2450,33 +2504,33 @@ async def integrations_new_token(request: Request):
     days = form.get("expires") or ""
     keep = {"name": name, "preset": form.get("preset") or "all", "expires": days}
     if not name:
-        return _integrations(request, error="Give the token a name, such as the app or computer that will use it.",
+        return _apps(request, error="Give the token a name, such as the app or computer that will use it.",
                              form=keep)
     if not scope:
-        return _integrations(request, error="Tick at least one tool the token may use.", form=keep)
+        return _apps(request, error="Tick at least one tool the token may use.", form=keep)
     with db.tx() as conn:
         taken = conn.execute("SELECT 1 FROM mcp_tokens WHERE lower(name) = lower(%s) AND revoked_at IS NULL",
                              (name,)).fetchone()
         if taken:
-            return _integrations(request, error=f'A token called "{name}" already exists. Pick another name, or '
+            return _apps(request, error=f'A token called "{name}" already exists. Pick another name, or '
                                                 f'rotate that one.', form=keep)
         tid, value = tokens.create(conn, name, scope, int(days) if days.isdigit() else None)
-    return _integrations(request, created={"id": tid, "name": name, "value": value, "rotated": False})
+    return _apps(request, created={"id": tid, "name": name, "value": value, "rotated": False})
 
 
 @app.post("/apps/tokens/{tid}/rotate", response_class=HTMLResponse)
-def integrations_rotate(request: Request, tid: int):
+def apps_rotate(request: Request, tid: int):
     with db.tx() as conn:
         value = tokens.rotate(conn, tid)
         name = conn.execute("SELECT name FROM mcp_tokens WHERE id = %s", (tid,)).fetchone()
     if not value:
         return RedirectResponse("/apps?error=" + quote_plus("That token was revoked, so it can't be rotated."),
                                 status_code=303)
-    return _integrations(request, created={"id": tid, "name": name[0], "value": value, "rotated": True})
+    return _apps(request, created={"id": tid, "name": name[0], "value": value, "rotated": True})
 
 
 @app.post("/apps/tokens/{tid}/revoke")
-def integrations_revoke(tid: int):
+def apps_revoke(tid: int):
     with db.tx() as conn:
         name = tokens.revoke(conn, tid)
     msg = (f'Token "{name}" revoked. Apps using it are refused from now on.' if name
@@ -2485,7 +2539,7 @@ def integrations_revoke(tid: int):
 
 
 @app.post("/apps/tokens/{tid}/scope")
-async def integrations_scope(request: Request, tid: int):
+async def apps_scope(request: Request, tid: int):
     scope = _scope_from(await request.form())
     if not scope:
         return RedirectResponse("/apps?error=" + quote_plus("Tick at least one tool, or revoke the token.")
@@ -2497,7 +2551,7 @@ async def integrations_scope(request: Request, tid: int):
 
 
 @app.get("/apps/calls", response_class=HTMLResponse)
-def integrations_calls(request: Request, page: int = 1):
+def apps_calls(request: Request, page: int = 1):
     """Every call from a connected app, newest first, 50 to a page."""
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
@@ -2505,14 +2559,15 @@ def integrations_calls(request: Request, page: int = 1):
         pages = max(1, -(-total // CALLS_PAGE))
         page = min(max(page, 1), pages)
         rows = _call_rows(conn, tz, CALLS_PAGE, (page - 1) * CALLS_PAGE)
-    return render(request, "integrations_calls.html", calls=rows, total=total, page=page, pages=pages,
+    return render(request, "apps_calls.html", calls=rows, total=total, page=page, pages=pages,
                   first=(page - 1) * CALLS_PAGE + 1, last=(page - 1) * CALLS_PAGE + len(rows))
 
 
 # ---------------------------------------------------------------- moved pages (#221)
 
 # Old address: new one. Kept for good, so bookmarks and links keep working.
-MOVED = {"/integrations": "/apps", "/import": "/add-chats", "/telegram": "/add-chats"}
+MOVED = {"/integrations": "/apps", "/import": "/add-chats", "/telegram": "/add-chats", "/privacy/finds": "/sharing/names",
+         "/privacy": "/sharing"}  # the longer address first
 
 
 def _moved(new: str):

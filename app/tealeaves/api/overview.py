@@ -70,7 +70,7 @@ def waiting(conn, c, now: datetime) -> list[dict]:
     if pending:
         rows.append({"key": "approvals", "text": f"{_plural(pending, 'request')} to the outside model "
                      f"{'is' if pending == 1 else 'are'} waiting for your OK.",
-                     "href": "/privacy#waiting", "action": "Review requests", "primary": True})
+                     "href": "/sharing#waiting", "action": "Review requests", "primary": True})
     old = conn.execute(
         """SELECT count(*) FROM findings f JOIN persons p ON p.id = f.person_id
            LEFT JOIN sessions s ON s.id = f.session_id

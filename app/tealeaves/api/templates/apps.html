@@ -1,0 +1,104 @@
+{% extends "base.html" %}{% block title %}Connected apps{% endblock %}{% block body %}
+{% set msg = request.query_params.get('msg') %}{% set qerror = request.query_params.get('error') %}
+{% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error or qerror %}<p class="bad">{{ error or qerror }}</p>{% endif %}
+<p class="lede">Apps that may ask tealeaves questions, each with a token of its own. They get stand-ins such as Person_001 and never real names, whatever the token. <a href="/sharing#sent">See what was sent to them</a></p>
+{% if not mcp_on %}<p class="bad">The MCP server is off: mcp.enabled is false in config.yaml, so no app can connect.</p>{% endif %}
+{% if mcp_down %}<div class="notice bad-notice" role="alert"><p class="title">The MCP server isn't answering.</p>
+<p> Connected apps can't reach tealeaves until it is back.
+{% if mcp_live %}Asked at {{ mcp_live.at }}: {{ mcp_live.why }}.{% elif mcp_beat %}Last answer: {{ mcp_beat }}.{% else %}It hasn't answered since it was last started.{% endif %}</p>
+<a class="button-link" href="/apps">Reload to check again</a></div>{% endif %}
+{% macro snippet(value) -%}
+{"mcpServers": {"tealeaves": {
+  "type": "http",
+  "url": "{{ address }}",
+  "headers": {"Authorization": "Bearer {{ value }}"}
+}}}
+{%- endmacro %}
+
+<section class="wide" aria-labelledby="tokens">
+<h2 id="tokens">Tokens</h2>
+{% if created %}
+<div class="created" role="status">
+<p><b>Token "{{ created.name }}" {{ 'rotated' if created.rotated else 'created' }}.</b> Copy it now: it won't be shown again.{% if created.rotated %} The old value keeps working for 10 minutes, so you have time to update the app.{% endif %}</p>
+<div class="copyrow"><input id="new-token" type="text" readonly value="{{ created.value }}" aria-label="The new token"><button type="button" data-copy="new-token">Copy</button></div>
+<details><summary>Config for an MCP client, with this token</summary><pre id="new-config">{{ snippet(created.value) }}</pre>
+<button type="button" data-copy="new-config">Copy config</button></details>
+</div>
+{% endif %}
+{% if tokens or server_token %}
+<table class="register token-table">
+<tr><th>Name</th><th>Last used</th><th>Can use</th><th><span class="visually-hidden">Change, rotate or revoke</span></th></tr>
+{% for t in tokens %}<tr>
+<td class="name">{{ t.name }}<br><span class="muted">Ends in {{ t.last4 }}. Created {{ t.created.strftime('%-d %b') }}.{% if t.expired %} <span class="bad">Stopped working on {{ t.expires.strftime('%-d %b') }}.</span>{% elif t.expires %} Stops working on {{ t.expires.strftime('%-d %b %Y') }}.{% endif %}{% if t.grace %} The old value works until {{ t.grace.strftime('%H:%M') }}.{% endif %}</span></td>
+<td>{{ t.used }}</td>
+<td>{{ t.can }}
+<details class="scope"><summary>Change</summary>
+<form method="post" action="/apps/tokens/{{ t.id }}/scope"><input type="hidden" name="preset" value="custom">
+{% for name, label in tools.items() %}<label><input type="checkbox" name="tool" value="{{ name }}"{% if name in t.scope %} checked{% endif %}> {{ label }}</label>{% endfor %}
+<button>Save</button></form></details></td>
+<td class="acts"><form class="inline" method="post" action="/apps/tokens/{{ t.id }}/rotate"><button>Rotate</button></form>
+<details class="revoke"><summary class="danger" aria-label="Revoke {{ t.name }}">Revoke</summary>
+<form method="post" action="/apps/tokens/{{ t.id }}/revoke"><p>Every app using {{ t.name }} is refused from its next call{{ ', and it was last used ' ~ t.used|lower if t.used != 'Never' else '; none has used it yet' }}. It can't be undone: to connect again, make a new token.</p>
+<button class="danger">Revoke {{ t.name }}</button></form></details></td>
+</tr>{% endfor %}
+{% if server_token %}<tr>
+<td class="name">The server token<br><span class="muted">Set in secrets/mcp_token on the server.</span></td>
+<td>{{ server_used }}</td><td>{{ server_scope }}</td>
+<td class="acts muted">Retire it on the server</td>
+</tr>{% endif %}
+</table>
+<p class="key">Rotating makes a new value and stops the old one after 10 minutes. Only a fingerprint of each token is kept, so a lost one can't be shown again.</p>
+{% if server_token %}<p class="muted">The server token is read from secrets/mcp_token. Once every app uses a token made here, delete that file and restart the MCP server to retire it.</p>{% endif %}
+{% else %}
+<p class="key">No tokens yet. Make one for each app or computer that should reach tealeaves, so you can stop one without touching the others.</p>
+{% endif %}
+</section>
+
+<section class="wide" aria-labelledby="new-token-title">
+<h2 id="new-token-title">New token</h2>
+<div class="picking">
+<form class="newtoken" method="post" action="/apps/tokens">
+<label class="field">Name<input type="text" name="name" maxlength="40" placeholder="e.g. laptop" value="{{ form.name or '' }}" required></label>
+<label class="field">Can use<select name="preset" aria-describedby="presets">
+{% for key, (label, _) in presets.items() %}<option value="{{ key }}"{% if form.preset == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
+<option value="custom"{% if form.preset == 'custom' %} selected{% endif %}>The tools ticked below</option></select></label>
+<label class="field">Stops working<select name="expires">
+{% for key, label in expiry.items() %}<option value="{{ key }}"{% if (form.expires or '') == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<button class="primary">New token</button>
+<details class="scope pick"><summary>Pick tools one by one</summary>
+{% for name, label in tools.items() %}<label><input type="checkbox" name="tool" value="{{ name }}"{% if name not in check_tools %} checked{% endif %}> {{ label }}</label>{% endfor %}
+<p class="muted">Used when "Can use" is set to the tools ticked below.</p></details>
+</form>
+<dl class="presets" id="presets">
+<dt>All read tools</dt><dd>People, profiles, open loops, metrics and import status.</dd>
+<dt id="summaries-and-search">Summaries and search</dt><dd>Conversation summaries, topics and life events, and search over the summaries. A missed name would go with that text, so these answer only while every check before sending passes. <a href="/sharing/checks">See the checks</a></dd>
+<dt id="reviewer-checks">Checks by the reviewing model</dt><dd>The conversations the reviewing model labels, and saving its answers. You choose which kinds, and the first of each waits for your OK. <a href="/settings/sharing#reviewer-checks">Choose the kinds</a></dd>
+<dt>Metrics only</dt><dd>Figures over time, and nothing else.</dd>
+</dl>
+</div>
+</section>
+
+<section class="wide" aria-labelledby="connect">
+<h2 id="connect">Connect an app</h2>
+<p class="key">For any app on your network that speaks MCP. Web and phone apps can't connect over the internet yet; until then, an MCP proxy on your network can pass tealeaves on to them with a token made here.</p>
+<label class="field" for="mcp-address">Server address</label>
+<div class="copyrow"><input id="mcp-address" type="text" readonly value="{{ address }}"><button type="button" data-copy="mcp-address">Copy</button></div>
+{% if guessed %}<p class="muted">Worked out from this page's address and the MCP port. If apps reach the server another way, set <code>mcp.public_url</code> in config.yaml and it shows here.</p>{% endif %}
+{% if mcp_on and (not mcp_live or mcp_live.ok) %}<p class="muted" id="live-check">{% if mcp_live %}Asked at {{ mcp_live.at }}: the MCP server answered.
+{%- else %}The live check is off, so this page goes by the note the MCP server writes every 5 minutes. To ask it
+directly each time this page opens, set <code>mcp.internal_url</code> in config.yaml to where tealeaves reaches it, such as
+<code>http://mcp:8081</code>.{% endif %}</p>{% endif %}
+
+<details class="config"><summary>Config for an MCP client</summary>
+<pre>{{ snippet('YOUR_TOKEN') }}</pre>
+<p class="muted">The usual JSON shape for an MCP server reached over HTTP with a bearer token. Clients that add servers from
+a terminal take the same three things: the name <code>tealeaves</code>, the address and the <code>Authorization</code> header.</p>
+</details>
+</section>
+
+<section class="wide" aria-labelledby="calls">
+<h2 id="calls">Calls</h2>
+{% if calls_total %}<p>{{ "{:,}".format(calls_total) }} call{{ 's' if calls_total != 1 }} so far{% if last_call %}, the last one answered {{ last_call }}{% endif %}.{% if calls_bad %} {{ "{:,}".format(calls_bad) }} {{ 'was' if calls_bad == 1 else 'were' }} refused or failed.{% endif %} <a href="/apps/calls">See every call and what it asked for</a></p>
+{% else %}<p class="key">No calls yet.</p>{% endif %}
+</section>
+{% endblock %}

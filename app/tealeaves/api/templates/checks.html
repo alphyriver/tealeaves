@@ -5,7 +5,7 @@
 <p class="lede">The reviewing model checks the local model's work through the MCP server: it judges two versions of the same thing
 without knowing which is which, labels conversations and rates people, each time with stand-ins in place of every name.
 You approve the first request of each kind before anything is sent, and nothing else here leaves this server.
-<a href="/privacy/sent">See what was sent</a></p>
+<a href="/sharing/sent">See what was sent</a></p>
 {% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
 
 {% if batch %}
@@ -14,7 +14,7 @@ You approve the first request of each kind before anything is sent, and nothing 
 <div class="progress" role="img" aria-label="{{ words(batch) }}"><i style="width:{{ (batch.done / batch.total * 100)|round(1) if batch.total else 0 }}%"></i></div>
 
 {% if not batch.finished %}
-<p class="key" data-key="reviewer-state">{% if reviewer_state == 'held' %}The first conversation of this kind waits for your approval, and nothing goes to the reviewing model until you give it. <a href="/privacy#waiting">Review the waiting request</a>
+<p class="key" data-key="reviewer-state">{% if reviewer_state == 'held' %}The first conversation of this kind waits for your approval, and nothing goes to the reviewing model until you give it. <a href="/sharing#waiting">Review the waiting request</a>
 {% elif reviewer_state == 'off' %}This kind of check is switched off, or the MCP server is, so the rest wait and nothing is sent. <a href="/settings/sharing#reviewer-checks">Switch it on in Settings</a>
 {% else %}Waiting for the reviewing model: {{ reviewer_waiting }} {{ 'task waits' if reviewer_waiting == 1 else 'tasks wait' }} in the checks titled “The reviewing model's labels”. tealeaves never starts the reviewing model itself: open your MCP client, connected to the tealeaves MCP server with a token given Checks by the reviewing model, and paste this in. This page shows each answer as it comes in. <a href="/apps#reviewer-checks">Make a token for checks by the reviewing model</a>{% endif %}</p>
 {% if reviewer_state == 'waiting' %}<label for="reviewer-prompt" class="notelabel">What to ask the reviewing model</label>

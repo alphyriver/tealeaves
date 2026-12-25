@@ -141,6 +141,47 @@ def _new_chats(on: bool) -> None:
                                     now() - interval '1 day', now() - interval '1 day')""")
 
 
+def _requests(on: bool) -> None:
+    """Three requests waiting for your OK, a kind approved for 30 days and what already left (#226), or none."""
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import db
+    from tealeaves.privacy import outbound
+    talk = [{"at": "19:02", "from": "Person_001", "text": "Are you free on Saturday? Place_003 has a table at seven."},
+            {"at": "19:05", "from": "Me", "text": "Yes, see you there."}] * 14
+    waiting = [("topics", "outside", {"summaries": ["They made plans for the weekend."] * 30, "topics_so_far": ["Travel"]}),
+               ("session_summary", "outside", {"messages": talk}),
+               ("check_labels", "mcp", {"conversations": [{"messages": talk[:6]}] * 4})]
+    with db.tx() as conn:
+        conn.execute("DELETE FROM outbound_pending")
+        conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'demo-request-%'")
+        conn.execute("DELETE FROM outbound_log WHERE payload_hash = 'demo-sent'")
+        outbound.revoke_type(conn, "person_labels")
+        if not on:
+            return
+        for i, (kind, to, body) in enumerate(waiting):
+            job = conn.execute("""INSERT INTO jobs (queue, type, scope, dedupe_key, status) VALUES
+                                  ('gpu', %s, '{}', %s, 'awaiting_approval') RETURNING id""",
+                               (kind, f"demo-request-{i}")).fetchone()[0]
+            conn.execute("""INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, created_at)
+                            VALUES (%s, %s, %s, %s, %s, now() - interval '40 minutes')""",
+                         (job, kind, to, Jsonb({"hash": f"demo-{i}", "body": body}), Jsonb([{"token": "Person_001"}])))
+        outbound.approve_type(conn, "person_labels")
+        for i in range(60):
+            conn.execute("""INSERT INTO outbound_log (at, destination, purpose, payload_hash, token_count, approved_by,
+                                                      what, size_bytes, caught)
+                            VALUES (now() - %s * interval '5 hours', 'outside', 'person_labels', 'demo-sent', %s, %s,
+                                    %s, %s, %s)""",
+                         (i + 1, 1400 + 130 * (i % 7), "preview" if i % 3 == 0 else "job_type_approval",
+                          f"How someone comes across: {20 + i % 9} messages", 5600, 2 if i % 4 == 1 else 0))
+
+
+def _first_waiting() -> int:
+    from tealeaves import db
+    with db.tx() as conn:
+        return (conn.execute("SELECT min(id) FROM outbound_pending").fetchone()[0] or 0)
+
+
 def _kept_out(on: bool) -> None:
     """A chat and a person kept out, and a deleted chat's stub (#223), or none."""
     from tealeaves import db
@@ -319,14 +360,25 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("add-chats-nightly", "/add-chats", {"telegram": "logged_in", "new_chats": True}),
         ("add-chats-not-connected", "/add-chats", {"telegram": "logged_out"}),
         ("add-chats-wrong-file", "/add-chats?upload_error=not_export", {"telegram": "logged_in"}),
-        ("privacy", "/privacy", {}),
-        ("privacy-gate-wait", "/privacy", {"held": (("person_labels", "waiting_gate", None),
+        ("sharing", "/sharing", {}),
+        ("sharing-dark", "/sharing", {"dark": True}),
+        ("sharing-waiting", "/sharing", {"requests": True}),
+        ("sharing-waiting-dark", "/sharing", {"requests": True, "dark": True}),
+        ("sharing-gate-wait", "/sharing", {"held": (("person_labels", "waiting_gate", None),
                                                     ("topics", "waiting_gate", None)),
                                            "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true"}}),
-        ("privacy-over-budget", "/privacy", {"held": (("self_profile", "waiting_budget", 48_000),),
+        ("sharing-over-budget", "/sharing", {"held": (("self_profile", "waiting_budget", 48_000),),
                                              "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
                                                      "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
-        ("privacy-sent", "/privacy/sent", {}),
+        ("sharing-preview", "/sharing/waiting/first", {"requests": True}),
+        ("sharing-preview-dark", "/sharing/waiting/first", {"requests": True, "dark": True}),
+        ("sharing-sent", "/sharing/sent", {"requests": True}),
+        ("sharing-sent-dark", "/sharing/sent", {"requests": True, "dark": True}),
+        ("sharing-checks", "/sharing/checks", {}),
+        ("sharing-checks-dark", "/sharing/checks", {"dark": True}),
+        ("sharing-checks-text", "/sharing/checks?text=Lunch+with+Mei+Ling+Tan+at+noon%3F", {}),
+        ("sharing-names", "/sharing/names", {}),
+        ("sharing-names-dark", "/sharing/names", {"dark": True}),
         ("settings", "/settings", {}),
         ("settings-dark", "/settings", {"dark": True}),
         ("settings-account", "/settings/account", {}),
@@ -347,13 +399,16 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
         ("status-env-wrong", "/status", {"env": ENV_WRONG}),
-        ("integrations", "/apps", {"heartbeat": 0.2}),
-        ("integrations-not-answering", "/apps", {"heartbeat": 10}),
+        ("apps", "/apps", {"heartbeat": 0.2}),
+        ("apps-dark", "/apps", {"dark": True}),
+        ("apps-revoke", "/apps", {"open": ".revoke > summary"}),
+        ("apps-not-answering", "/apps", {"heartbeat": 10}),
         # the live check (#17): pointed at this web app's own /healthz, which answers like the MCP server's; and at a
         # port nothing listens on
-        ("integrations-live", "/apps", {"mcp_url": "self"}),
-        ("integrations-live-down", "/apps", {"mcp_url": "http://127.0.0.1:9"}),
-        ("integrations-calls", "/apps/calls", {}),
+        ("apps-live", "/apps", {"mcp_url": "self"}),
+        ("apps-live-down", "/apps", {"mcp_url": "http://127.0.0.1:9"}),
+        ("apps-calls", "/apps/calls", {}),
+        ("apps-calls-dark", "/apps/calls", {"dark": True}),
         ("runs", "/runs", {}),
         ("run", f"/runs/{seeded['pinned_run']}", {}),
         ("run-checked", "/runs/2", {}),
@@ -427,6 +482,8 @@ def main(argv=None) -> int:
             _env(setup.get("env"))
             _new_chats(setup.get("new_chats", False))
             _kept_out(setup.get("kept_out", False))
+            _requests(setup.get("requests", False))
+            path = path.replace("/waiting/first", f"/waiting/{_first_waiting()}")
             for width_name, (w, h) in WIDTHS.items():
                 context = browser.new_context(viewport={"width": w, "height": h},
                                               reduced_motion="reduce",  # a still of the page, not of it moving (#229)
@@ -449,6 +506,8 @@ def main(argv=None) -> int:
                     page.evaluate("document.getElementById('contents').open = true")
                 if setup.get("choose"):  # a choice made on the page and not saved yet (#224)
                     page.locator(setup["choose"]).check()
+                if setup.get("open"):  # a fold on the page, opened (#226)
+                    page.locator(setup["open"]).first.click()
                 if status >= 400:
                     problems.append(f"{name} ({width_name}): HTTP {status}")
                 problems += [f"{name} ({width_name}): {e}" for e in errors]

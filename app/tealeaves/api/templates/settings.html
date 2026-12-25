@@ -57,7 +57,7 @@
 <div class="what">
 <h3>{{ r.title }}{% if one %}{{ chip(r.fields[0]) }}{% endif %}</h3>
 <p>{{ r.explain }}
-{%- if r.id == 'asking' %} <a href="/privacy#approved">See or stop {{ approved ~ ' approval' ~ ('s' if approved != 1) if approved else 'approvals' }}</a>
+{%- if r.id == 'asking' %} <a href="/sharing#approved">See or stop {{ approved ~ ' approval' ~ ('s' if approved != 1) if approved else 'approvals' }}</a>
 {%- elif r.id == 'budget' %} Used this month: {{ '{:,}'.format(used) }} tokens.
 {%- elif r.id == 'length' and short_effect %} {{ short_effect }}{% endif %}</p>
 {% if r.id == 'pull_time' and sp.daily_time(values[r.fields[0].key]) is none %}<p>config.yaml runs it on the schedule <code>{{ values[r.fields[0].key] }}</code>. Pick a time to run it once a day instead.</p>{% endif %}
