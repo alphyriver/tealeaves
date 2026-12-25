@@ -34,8 +34,11 @@ def _sessions(conn, chat_id):
 def _index(conn, sids, model="local-embed"):
     """Embed each conversation's summary along its own axis: the first is axis 0, the next axis 2, and so on."""
     for i, sid in enumerate(sids):
-        conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, %s, %s::vector)",
-                     (sid, model, json.dumps(_axis(2 * i))))
+        conn.execute(  # made from the conversation's current summary, as the indexer records it (#278)
+            """INSERT INTO embeddings (scope, ref_id, model, vector, finding_id)
+               VALUES ('session', %s, %s, %s::vector, (SELECT id FROM findings WHERE kind = 'summary'
+                                                        AND session_id = %s AND superseded_by IS NULL))""",
+            (sid, model, json.dumps(_axis(2 * i)), sid))
 
 
 class AskLLM(FakeLLM):

@@ -81,12 +81,28 @@ def _row(r) -> dict:
             "asked": asked, "state": state, "error": error if state == "failed" else None, "attempts": attempts,
             "answer": (payload or {}).get("answer"), "cited": (payload or {}).get("cited", []),
             "model": model, "prompt_version": version, "run_id": run_id, "answered": answered,
-            "fit": (ref or {}).get("fit", {}), "read": list(read or []), "job_id": job_id}
+            "fit": (ref or {}).get("fit", {}), "read": list(read or []), "job_id": job_id,
+            "summary_ids": (ref or {}).get("summary_ids"), "outdated": 0}
 
 
 def get(conn, qid: int) -> dict | None:
     row = conn.execute(_SELECT + " WHERE q.id = %s", (qid,)).fetchone()
-    return _row(row) if row else None
+    if row is None:
+        return None
+    q = _row(row)
+    q["outdated"] = outdated(conn, q["read"], q["summary_ids"])
+    return q
+
+
+def outdated(conn, read: list[int], summary_ids: list[int] | None) -> int:
+    """How many of the conversations an answer read have had their summary written again since (#278), by another
+    reader model or prompt, or after an edit. The page shows only current summaries, never the earlier text, so it
+    says how many differ. 0 for an answer saved before the summaries it read were recorded."""
+    if not read or not summary_ids:
+        return 0
+    return conn.execute(
+        """SELECT count(*) FROM findings WHERE kind = 'summary' AND superseded_by IS NULL
+             AND session_id = ANY(%s) AND NOT id = ANY(%s)""", (read, summary_ids)).fetchone()[0]
 
 
 def recent(conn, limit: int = FIRST_ROWS, offset: int = 0) -> list[dict]:

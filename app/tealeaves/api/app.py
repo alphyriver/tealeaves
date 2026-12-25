@@ -652,6 +652,7 @@ def _ask_coverage(conn) -> tuple[int, int]:
     return conn.execute(
         """SELECT count(e.id), count(*) FROM findings f
            LEFT JOIN embeddings e ON e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
+                AND e.finding_id = f.id
            WHERE f.kind = 'summary' AND f.superseded_by IS NULL""", (embed,)).fetchone()
 
 

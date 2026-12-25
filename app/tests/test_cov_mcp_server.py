@@ -811,8 +811,9 @@ def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, 
     far = _session(conn, conn.execute("SELECT chat_id FROM sessions").fetchone()[0])
     _finding(conn, "summary", {"summary": "talked about work"}, archive["ana"], far)
     for sid, vec in ((archive["session"], [1.0] + [0.0] * 1023), (far, [0.0, 1.0] + [0.0] * 1022)):
-        conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'bge-m3', %s::vector)",
-                     (sid, json.dumps(vec)))
+        conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector, finding_id) VALUES ('session', %s, 'bge-m3', "
+                     "%s::vector, (SELECT id FROM findings WHERE kind = 'summary' AND session_id = %s "
+                     "AND superseded_by IS NULL))", (sid, json.dumps(vec), sid))
     conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'old-model', %s::vector)",
                  (far, json.dumps([1.0] + [0.0] * 1023)))  # another model's vectors are never compared
     conn.commit()
