@@ -162,3 +162,14 @@ def test_the_audit_tools_are_locked_with_hashes():
 def test_the_postgres_image_takes_debian_security_fixes():
     df = (Path(__file__).resolve().parents[1] / "postgres" / "Dockerfile").read_text()
     assert "apt-get upgrade -y" in df
+
+
+def test_the_gpu_image_installs_one_pinned_pytorch():
+    """#161: PyTorch's 7 GB layer depends only on its version, so the version is pinned: a range let a release built
+    after a new PyTorch came out ship a new layer the server pulled whole."""
+    import re
+    df = (Path(__file__).resolve().parents[1] / "Dockerfile").read_text()
+    pin = re.search(r"^ARG TORCH_VERSION=(\d+\.\d+\.\d+)$", df, re.M)
+    assert pin, "the GPU stage pins PyTorch with ARG TORCH_VERSION=x.y.z"
+    assert 'pip install --index-url https://download.pytorch.org/whl/cu128 "torch==${TORCH_VERSION}"' in df
+    assert not [line for line in df.splitlines() if line.startswith("RUN") and "torch>=" in line]
