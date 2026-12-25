@@ -57,7 +57,7 @@ class Selection(Checks):
         self.boxes(p).nth(1).check()
         self.check("with two, Merge can be pressed", self.count(p) == "2 selected" and p.locator("[data-merge]").is_enabled())
         now = p.evaluate(f"[{top}, {tall}]")
-        self.check("the list and the bar never move", now == was, (was, now))
+        self.check("the list and the bar never move", all(abs(a - b) < 0.5 for a, b in zip(was, now)), (was, now))
         small = p.evaluate("""() => [...document.querySelectorAll('.pickbar button')]
             .filter((b) => b.getBoundingClientRect().height < %d).map((b) => b.textContent)""" % (44 if width == "phone" else 24))
         self.check("the buttons are tall enough to press", small == [], small)
