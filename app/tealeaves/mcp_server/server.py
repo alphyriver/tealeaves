@@ -701,7 +701,7 @@ def _summary_item(c, anon, row, now: datetime) -> dict:
 @server.tool(description="Conversation summaries, newest first, with stand-ins: one per conversation (a session of "
                          "messages) in the last window_days (default 30). person: a token from list_people, or all for "
                          "every tracked person. messages_read below messages means the summary was written from the "
-                         "start and end of a long conversation. 20 come a page; pass next_cursor as cursor for the next. "
+                         "start and end of a long conversation, or before its newest messages came in. 20 come a page; pass next_cursor as cursor for the next. "
                          "Answers only while the privacy checks in tealeaves pass.")
 def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> dict:
     with db.tx() as conn:

@@ -74,6 +74,10 @@ def test_a_summary_of_a_long_conversation_keeps_what_it_read_and_the_pages_say_s
     conn.execute("UPDATE findings SET input_ref = input_ref - 'read' WHERE kind = 'summary'")
     conn.commit()
     assert f"The summary was written {said}." in _page(f"/people/{pid}")
+    # messages that came in since weren't left out of the middle
+    conn.execute("UPDATE sessions SET message_count = 206, content_hash = 'newer'")
+    conn.commit()
+    assert "The summary was written" not in _page(f"/people/{pid}")
 
 
 def test_a_summary_of_a_whole_conversation_says_nothing(conn):

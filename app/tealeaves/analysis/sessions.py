@@ -107,8 +107,11 @@ def read_totals(reads: list[dict]) -> dict:
 
 
 # What the model read of the conversation behind a summary f of session s, as read_counts() gives it. Summaries from
-# before the counts were kept hold the ids of the messages sent, which say the same.
+# before the counts were kept hold the ids of the messages sent, which say the same while the conversation is as it was
+# then: messages that came in since weren't left out of the middle.
 SUMMARY_READ = """jsonb_build_object(
-    'original', coalesce(f.input_ref->'read'->'original', to_jsonb(s.message_count)),
+    'original', coalesce(f.input_ref->'read'->'original', to_jsonb(CASE
+        WHEN f.input_ref->>'content_hash' = s.content_hash THEN s.message_count
+        ELSE jsonb_array_length(f.input_ref->'message_ids') END)),
     'sent', coalesce(f.input_ref->'read'->'sent', to_jsonb(jsonb_array_length(f.input_ref->'message_ids'))),
     'cut', f.input_ref->'read'->'cut')"""
