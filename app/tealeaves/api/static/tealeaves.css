@@ -656,3 +656,29 @@ body.signed-out main, body.signed-out .contents ol { opacity: 0.55; }
 /* A user (#190) reads and changes nothing: the server refuses every change, and the controls aren't shown. */
 body.read-only main form[method="post"], body.read-only main [hx-post] { display: none; }
 .set .how code { overflow-wrap: anywhere; }
+
+/* Overview, the home page (#222): rows with one action each, and one line per change with a tag saying how it
+   was made. The tags are outlined so they read as labels, not buttons. */
+.overview { max-width: 56rem; }
+.overview section + section { margin-top: 2.75rem; }
+.ov-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.4rem 1.5rem; align-items: center;
+  padding: 0.85rem 0; border-bottom: 1px solid var(--vein); }
+.ov-row p, .ov-who p { margin: 0; }
+.ov-who { display: grid; grid-template-columns: minmax(9rem, 12.5rem) minmax(0, 1fr); gap: 0.4rem 1.5rem;
+  align-items: baseline; padding: 0.85rem 0; border-bottom: 1px solid var(--vein); }
+.ov-who ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.5rem; }
+.ov-who li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.4rem 1.5rem; align-items: baseline; }
+.ov-who .name { font: 1.25rem/1.3 var(--serif); color: var(--ink); text-decoration: none; }
+.ov-who .name:hover { text-decoration: underline; text-underline-offset: 3px; }
+.overview .tag { display: inline-flex; align-items: center; font: 500 0.75rem/1 var(--sans); padding: 0.3rem 0.6rem;
+  border-radius: 999px; border: 1px solid var(--ink-soft); color: var(--ink-soft); white-space: nowrap; }
+.overview .tag.model { border-color: var(--hojicha); color: var(--hojicha); }
+.overview .tag.agree { border-color: var(--sencha); color: var(--sencha); }
+.ov-more { margin: 0.9rem 0 0; }
+.ov-system { margin: 3.5rem 0 0; padding-top: 0.9rem; border-top: 1px solid var(--ink-soft); font-size: 0.9rem; color: var(--ink-soft); }
+.ov-system.bad { color: var(--ume); }
+@media (max-width: 640px) {
+  .ov-row, .ov-who, .ov-who li { grid-template-columns: minmax(0, 1fr); }
+  .ov-row .button-link { justify-self: start; }
+  .ov-who .tag { justify-self: start; }
+}

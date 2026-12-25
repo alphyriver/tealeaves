@@ -42,10 +42,11 @@ def test_status_says_what_started_each_pull_and_where_a_running_one_is(conn):
     run = conn.execute("""INSERT INTO imports (platform, source, started_by, chats_total, chats_done, current_chat)
                           VALUES ('telegram', 'api', 'pull_now', 14, 3, '77') RETURNING id""").fetchone()[0]
     conn.commit()
-    page = _get("/")
-    row = page.split(f'data-import="{run}"')[1].split("</tr>")[0]
+    chats = _get("/chats")  # the imports table is on Chats since #222
+    row = chats.split(f'data-import="{run}"')[1].split("</tr>")[0]
     assert "Running: Climbing group" in row and "3 of 14 chats done" in row and "Started with Pull now" in row
-    assert "Nightly" in page
+    assert "Nightly" in chats
+    page = _get("/status")
     assert "A Telegram pull is running: 3 of 14 chats done," in page
     assert "Pulling from Telegram: 0 new so far" in page
     assert re.search(r"Moods scored</p>.*?; the rest once the import ends", page, re.S)
@@ -54,17 +55,17 @@ def test_status_says_what_started_each_pull_and_where_a_running_one_is(conn):
 def test_status_shows_the_latest_six_and_links_to_the_rest(conn):
     _imports(conn, 9)
     conn.commit()
-    page = _get("/")
+    page = _get("/chats")
     imports = page.split('data-key="imports"')[1].split("</section>")[0]
     assert imports.count("data-import=") == 6
     assert '<a href="/imports">See all 9 imports and pulls</a>, 50 to a page.' in imports
-    assert '<a href="/import">Add an export</a>' in imports
+    assert '<a href="/import">Add chats</a>' in imports
 
 
 def test_status_links_to_no_list_when_everything_fits(conn):
     _imports(conn, 2)
     conn.commit()
-    assert 'href="/imports"' not in _get("/").split('data-key="imports"')[1].split("</section>")[0]
+    assert 'href="/imports"' not in _get("/chats").split('data-key="imports"')[1].split("</section>")[0]
 
 
 def test_the_full_list_pages_at_fifty_and_keeps_the_filter_in_the_url(conn):
@@ -98,7 +99,7 @@ def test_the_lede_counts_only_chats_that_are_analysed(conn):
     conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title, excluded)
                     VALUES ('telegram', 'x1', 'group', 'Kept out', true)""")
     conn.commit()
-    assert re.search(r"messages in the 1 chat you analyse", _get("/"))
+    assert re.search(r"messages in the 1 chat you analyse", _get("/status"))
 
 
 def test_profiles_wait_for_summaries(conn):
@@ -106,7 +107,7 @@ def test_profiles_wait_for_summaries(conn):
     _seed(conn)
     conn.execute("INSERT INTO jobs (type, queue, dedupe_key) VALUES ('session_summary', 'gpu', 'test-summary')")
     conn.commit()
-    assert re.search(r"Profiles</p>.*?Waits for summaries", _get("/"), re.S)
+    assert re.search(r"Profiles</p>.*?Waits for summaries", _get("/status"), re.S)
 
 
 def test_import_times_show_in_the_configured_timezone(conn, singapore):

@@ -101,7 +101,7 @@ def _status(conn):
                                                                  sender_platform_id="u1", sender_name="Ana",
                                                                  body="hello")])])
     conn.commit()
-    return TestClient(app).get("/").text
+    return TestClient(app).get("/status").text
 
 
 @needs_db

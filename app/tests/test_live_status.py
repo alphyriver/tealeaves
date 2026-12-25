@@ -15,7 +15,7 @@ needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs 
 def _status():
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
-    return TestClient(app).get("/").text
+    return TestClient(app).get("/status").text
 
 
 def _every(page: str) -> str:
@@ -31,10 +31,10 @@ def test_polls_slowly_when_idle_and_quickly_when_busy(conn):
     page = _status()
     assert _every(page) == "60"
     assert 'src="/static/live.js?v=' in page
-    for key in ("lede", "steps", "imports", "queue", "live-say"):
+    for key in ("lede", "steps", "queue", "live-say"):
         assert f'data-key="{key}"' in page, key
     assert 'class="dropzone"' not in page  # uploading moved to /import (#36)
-    assert re.search(r'<p class="muted" data-live-skip><a href="/import">Add an export</a></p>', page)
+    assert 'data-key="imports"' not in page  # the imports table moved to Chats (#222)
 
     conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('cpu', 'classify', 'test')")
     conn.commit()
@@ -51,9 +51,18 @@ def test_a_running_import_shows_what_it_has_stored(conn):
     page = _status()
     assert "A Telegram pull is running: 25 new messages so far." in page
     assert "Pulling from Telegram: 25 new so far" in page
-    row = page.split(f'data-import="{iid}"')[1].split("</tr>")[0]
-    assert 'data-status="running"' in page and "Running" in row and ">25</td>" in row
     assert _every(page) == "10"
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    chats = TestClient(app).get("/chats").text  # the table is on Chats, and asks for itself while the pull runs
+    row = chats.split(f'data-import="{iid}"')[1].split("</tr>")[0]
+    assert 'data-status="running"' in chats and "Running" in row and ">25</td>" in row
+    assert 'hx-get="/chats/imports" hx-trigger="every 10s"' in chats
+    part = TestClient(app).get("/chats/imports").text
+    assert f'data-import="{iid}"' in part and "<main>" not in part  # the section alone
+    conn.execute("UPDATE imports SET status = 'done', finished_at = now() WHERE id = %s", (iid,))
+    conn.commit()
+    assert "hx-trigger" not in TestClient(app).get("/chats/imports").text  # nothing runs: it stops asking
 
 
 def test_live_script_is_served():

@@ -38,6 +38,8 @@ Excluding a chat keeps it out of every future import; deleting it also removes w
 {% else %}<p class="muted">No chats yet. <a href="/import">Add an export</a> or <a href="/telegram">connect Telegram</a>.</p>{% endif %}
 
 {% endif %}
+{% include "_chats_imports.html" %}
+
 {% if kept_total %}
 <h2 class="kept" id="kept">Kept out of imports</h2>
 <p class="lede">No pull or upload brings these chats back. Excluded chats keep their messages, left out of

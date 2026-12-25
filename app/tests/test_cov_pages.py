@@ -62,7 +62,7 @@ def test_status_ignores_a_garbled_telegram_wait_and_dates_an_old_model_answer(co
     cfg.set_state(conn, "model_server", {"down_since": (NOW - timedelta(hours=1)).isoformat(),
                                          "checked_at": NOW.isoformat(), "last_ok": last_ok.isoformat()})
     conn.commit()
-    page = _flat(_client().get("/").text)
+    page = _flat(_client().get("/status").text)
     assert "as Telegram asked" not in page  # a wait it can't read is not shown
     local = last_ok.astimezone(SG)
     assert f"Last answer: {local:%-d %b, %H:%M}." in page  # an earlier day carries its date
@@ -71,11 +71,11 @@ def test_status_ignores_a_garbled_telegram_wait_and_dates_an_old_model_answer(co
 def test_status_says_when_a_one_off_job_holds_the_gpu(conn, singapore):
     """#78: while name model training holds the GPU queue, Status says what waits and until when at the latest."""
     from tealeaves import jobs
-    assert "GPU jobs are paused" not in _flat(_client().get("/").text)
+    assert "GPU jobs are paused" not in _flat(_client().get("/status").text)
     jobs.hold_gpu(conn, "t", "name model training", 3)
     conn.commit()
     until = jobs.gpu_hold(conn)["until"].astimezone(SG)
-    page = _flat(_client().get("/").text)
+    page = _flat(_client().get("/status").text)
     assert "GPU jobs are paused for name model training." in page and "Questions, mood scoring" in page
     # a time on another day carries its date, so this held only before 21:00 in Singapore until it was fixed
     when = f"{until:%H:%M}" if until.date() == datetime.now(SG).date() else f"{until:%-d %b, %H:%M}"
@@ -99,13 +99,13 @@ def test_a_failed_job_names_who_it_was_about_and_try_again_requeues_it(conn):
     _job(conn, "some_new_kind", attempts=1, error=None)
     conn.commit()
     client = _client()
-    page = _flat(client.get("/").text)
+    page = _flat(client.get("/status").text)
     assert "Summarising conversations for Mei Ling failed after 3 tries. boom" in page
     assert "Finding topics for Mei Ling failed after 3 tries." in page
     assert "Some new kind failed after 1 try." in page  # an unknown type is still worded
     assert "second line" not in page  # only the first line of the error
     res = client.post(f"/jobs/{by_person}/retry", follow_redirects=False)
-    assert res.status_code == 303 and res.headers["location"] == "/"
+    assert res.status_code == 303 and res.headers["location"] == "/status"
     assert conn.execute("SELECT status, attempts FROM jobs WHERE id = %s", (by_person,)).fetchone() == ("pending", 0)
     assert conn.execute("SELECT status FROM jobs WHERE id = %s", (by_chat,)).fetchone()[0] == "failed"
 
@@ -117,7 +117,7 @@ def test_a_failed_job_drops_off_once_the_same_work_has_finished(conn):
     _job(conn, "self_profile", status="done", key="self-1")
     _job(conn, "self_profile", key="self-1", error="failed again after that")  # a later failure still shows
     conn.commit()
-    page = _flat(_client().get("/").text)
+    page = _flat(_client().get("/status").text)
     assert "old failure" not in page and "still failing" not in page
     assert "failed again after that" in page
     assert conn.execute("SELECT status FROM jobs WHERE id = %s", (redone,)).fetchone()[0] == "failed"  # kept, only hidden
@@ -264,7 +264,7 @@ def test_pull_now_and_resume_need_a_login_then_ask_the_importer(conn):
     _, q = _loc(client.post("/telegram/pull", follow_redirects=False))
     assert q["msg"].startswith("Pull queued")
     assert cfg.get_state(conn, "telegram_pull_reason") == "pull_now"
-    assert _loc(client.post("/imports/resume", follow_redirects=False)) == ("/", {})
+    assert _loc(client.post("/imports/resume", follow_redirects=False)) == ("/chats", {})
     assert cfg.get_state(conn, "telegram_pull_reason") == "resume"
 
 

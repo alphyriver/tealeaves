@@ -153,6 +153,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
     return [
+        ("overview", "/", {}),
         ("status", "/status", {}),
         ("contents-open", "/people", {"contents_open": True}),
         ("status-backup-failed", "/status", {"backup": "failed"}),
