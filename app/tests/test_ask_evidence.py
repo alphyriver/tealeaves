@@ -123,7 +123,13 @@ def test_an_answer_records_the_summaries_it_read_and_says_when_they_are_written_
     assert ask.get(conn, qid)["outdated"] == 1
     page = _client().get(f"/ask/{qid}").text
     assert 'data-key="outdated"' in page and "based on an earlier version of one of the summaries it read" in page
-    assert 'action="/ask"' in page and "Ask again" in page
+    # Not indexed yet: asking again now would leave that conversation out, so the page doesn't offer it.
+    assert "Asking again will find it once the worker has indexed the new text." in page
+    assert "Ask again" not in page
+    llm_jobs.job_embed_sessions(_ctx(conn, llm=EmbedLLM()), {})
+    conn.commit()
+    page = _client().get(f"/ask/{qid}").text
+    assert 'action="/ask"' in page and "Ask again for an answer from the current summaries." in page
     assert "They moved the walk to Sunday." in page   # the citation shows the current summary, never a kept old one
     _rewrite(conn, q["read"][1], "prompt")
     conn.commit()
@@ -158,3 +164,71 @@ def test_deleting_a_summary_deletes_its_vector(conn, chat):
     _chat_id, _pid, sids = chat
     conn.execute("DELETE FROM findings WHERE kind = 'summary' AND session_id = %s", (sids[0],))
     assert conn.execute("SELECT count(*) FROM embeddings WHERE ref_id = %s", (sids[0],)).fetchone()[0] == 0
+
+
+def _indexing(conn):
+    return conn.execute("SELECT priority FROM jobs WHERE type = 'embed_sessions' AND status = 'pending'").fetchall()
+
+
+def test_writing_summaries_again_queues_their_indexing(conn):
+    """Whatever asked for the rewrite (names or stand-ins in Settings, say): nothing else would index them, and Ask
+    would find no conversation. With retrieval on it comes before the jobs that choose conversations by it (60)."""
+    from test_cov_llm_jobs import _seed, _summarise
+    chat_id, _pid = _seed(conn, sessions=2)
+    _summarise(conn, chat_id)
+    assert _indexing(conn) == [(95,)]
+    conn.execute("DELETE FROM jobs")
+    _summarise(conn, chat_id)   # nothing to write again
+    assert _indexing(conn) == []
+    conn.execute("DELETE FROM findings")
+    _summarise(conn, chat_id, c=_cfg(analysis__embeddings=False))
+    assert _indexing(conn) == []
+    conn.execute("DELETE FROM findings")
+    _summarise(conn, chat_id, c=_cfg(analysis__retrieval=True))
+    assert _indexing(conn) == [(55,)]
+
+
+def test_the_worker_queues_indexing_at_start_only_when_a_summary_needs_it(conn, chat):
+    from tealeaves import worker
+    worker._queue_indexing(conn, _cfg())
+    assert _indexing(conn) == []
+    conn.execute("UPDATE embeddings SET finding_id = NULL WHERE ref_id = %s", (chat[2][0],))   # as 046 leaves it
+    worker._queue_indexing(conn, _cfg(analysis__embeddings=False))
+    assert _indexing(conn) == []
+    worker._queue_indexing(conn, _cfg())
+    assert _indexing(conn) == [(95,)]
+
+
+def test_coverage_and_retrieval_leave_out_a_vector_of_an_older_summary(conn, chat):
+    from tealeaves.analysis import retrieval
+    from tealeaves.api import app as webapp
+    _chat_id, _pid, sids = chat
+    retrieval._query_cache.clear()
+    assert tuple(webapp._ask_coverage(conn)) == (4, 4)
+    _rewrite(conn, sids[1], "reader")
+    assert tuple(webapp._ask_coverage(conn)) == (3, 4)
+    for sid in sids[2:]:
+        _rewrite(conn, sid, "reader")
+    llm = EmbedLLM()
+    llm.embed_alias = "local-embed"
+    _chosen, note = retrieval.choose(conn, llm, "person_labels", [(s, None) for s in sids], 3)
+    assert note["by_match"] == 1   # only the first one's vector is current; the rest come from the spread
+
+
+@pytest.mark.parametrize("gone", ["UPDATE persons SET excluded = true WHERE id = %(p)s",
+                                  "UPDATE persons SET forgotten_at = now() WHERE id = %(p)s",
+                                  "UPDATE chats SET excluded = true WHERE id = %(c)s",
+                                  "UPDATE chats SET deleted_at = now() WHERE id = %(c)s"])
+def test_an_answer_isnt_saved_when_what_it_read_is_excluded_meanwhile(conn, chat, gone):
+    from tealeaves import ask
+    from tealeaves.analysis import llm_jobs
+    chat_id, pid, _sids = chat
+    qid = ask.ask(conn, "about 1")
+    conn.execute("UPDATE jobs SET status = 'running'")
+
+    def meanwhile(user):
+        conn.execute(gone, {"p": pid, "c": chat_id})
+        return {"answer": "Lunch at the market.", "refs": ["S1"]}
+    out = llm_jobs.job_ask(_ctx(conn, llm=AskLLM(meanwhile)), {"question_id": qid})
+    assert "asked again" in out["skipped"]
+    assert conn.execute("SELECT count(*) FROM findings WHERE kind = 'answer'").fetchone()[0] == 0

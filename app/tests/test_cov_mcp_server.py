@@ -823,6 +823,10 @@ def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, 
     assert out["query"] == "a dinner plan" and out["total"] == 2
     assert [m["closeness"] for m in out["matches"]] == [1.0, 0.0]
     assert "planned dinner" in out["matches"][0]["summary"]
+    # A vector made from an older version of a summary is left out until it is made again (#278).
+    conn.execute("UPDATE embeddings SET finding_id = NULL WHERE ref_id = %s AND model = 'bge-m3'", (far,))
+    conn.commit()
+    assert server.search(query="a dinner plan")["total"] == 1
     tid, _v = tokens.create(conn, "text", ["search"])
     conn.commit()
     caller = tokens.Caller(tid, "text", ("search",))

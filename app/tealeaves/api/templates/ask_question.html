@@ -38,8 +38,8 @@
 {% else %}<p class="prose">No summarised conversation matches, so nothing was read. Widen the dates or pick someone else, or wait until more conversations are summarised.</p>{% endif %}
 <p class="key">Answered {{ q.answered.strftime('%-d %b %Y at %H:%M') }} by {{ q.model }} ({{ q.prompt_version }}){% if q.run_id %}, <a href="/runs/{{ q.run_id }}">run {{ q.run_id }}</a>{% endif %}. The answer comes from summaries your model wrote, not from the messages themselves, so open a conversation to check it.</p>
 {% if q.outdated %}<div class="outdated" data-key="outdated">
-<p class="key">{% if q.outdated == 1 %}This answer is based on an earlier version of one of the summaries it read. That summary has been written again since, so what it says below may differ from what the answer read.{% else %}This answer is based on earlier versions of {{ q.outdated }} of the summaries it read. Those summaries have been written again since, so what they say below may differ from what the answer read.{% endif %} Ask again for an answer from the current summaries.</p>
-{{ ask_again(q, primary=False) }}</div>{% endif %}
+<p class="key">{% if q.outdated == 1 %}This answer is based on an earlier version of one of the summaries it read. That summary has been written again since, so what it says below may differ from what the answer read.{% else %}This answer is based on earlier versions of {{ q.outdated }} of the summaries it read. Those summaries have been written again since, so what they say below may differ from what the answer read.{% endif %} {% if q.unindexed %}Asking again will find {{ 'it' if q.unindexed == 1 else 'them' }} once the worker has indexed the new text.{% else %}Ask again for an answer from the current summaries.{% endif %}</p>
+{% if not q.unindexed %}{{ ask_again(q, primary=False) }}{% endif %}</div>{% endif %}
 </section>
 {% if cited %}
 <section class="wide" data-key="cited">

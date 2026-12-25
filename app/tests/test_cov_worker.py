@@ -257,15 +257,15 @@ def test_loop_runs_a_summary_and_marks_the_model_server_up(conn, fake_llm):
     from tealeaves import health, jobs
     chat_id, _ = _seed(conn, sessions=2)
     jid = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
-    # the summary, then the three reduce steps it queues for the person; the Self profile waits a while
-    assert _run_once(conn, "gpu") == 4
+    # the summary, then the three reduce steps it queues for the person and the indexing; the Self profile waits a while
+    assert _run_once(conn, "gpu") == 5
     assert _job(conn, jid)[0] == "done"
-    assert _types(conn, "done") == ["open_loops", "person_labels", "session_summary", "topics"]
+    assert _types(conn, "done") == ["embed_sessions", "open_loops", "person_labels", "session_summary", "topics"]
     assert conn.execute("SELECT count(*) FROM findings WHERE kind = 'summary'").fetchone()[0] == 2
     run = conn.execute("SELECT kind, status, models->'summary' FROM analysis_runs WHERE job_id = %s",
                        (jid,)).fetchall()
     assert run == [("session_summary", "done", ["local:local-reader"])]
-    assert conn.execute("SELECT count(*) FROM analysis_runs WHERE status = 'done'").fetchone()[0] == 4
+    assert conn.execute("SELECT count(*) FROM analysis_runs WHERE status = 'done'").fetchone()[0] == 5
     assert conn.execute("SELECT count(*) FROM findings WHERE run_id IS NULL").fetchone()[0] == 0
     assert health.state(conn)["last_ok"] is not None and health.state(conn)["down_since"] is None
 
