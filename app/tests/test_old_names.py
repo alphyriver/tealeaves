@@ -23,7 +23,8 @@ def test_an_older_config_yaml_is_read_with_the_new_names(tmp_path, monkeypatch, 
     assert c.get("analysis.outside.enabled") is True and c.get("analysis.outside.monthly_token_budget") == 5
     assert c.get("analysis.outside.require_preview") == "per_job_type"  # the default fills what the old block lacked
     assert c.get("analysis.claude") is None and cfg.route(c, "topics") == "outside"
-    assert "names from before 0.10.2" in caplog.text and "analysis.claude" in caplog.text
+    assert "retired names" in caplog.text and "analysis.claude (now analysis.outside)" in caplog.text
+    assert "analysis.routes.topics: claude (now outside)" in caplog.text
 
 
 def test_a_new_key_beside_its_old_one_wins():
