@@ -205,3 +205,18 @@ def test_saved_finds_that_are_ordinary_words_can_be_retired_and_restored(conn, k
     assert conn.execute("SELECT count(*) FROM pseudonyms WHERE retired_at IS NOT NULL").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 3  # nothing deleted
 
+
+
+def test_saved_finds_another_key_saved_are_counted_with_the_way_out(conn, key):
+    """#251: finds the key can't decrypt can't be replaced; the page says how many and how to clear them."""
+    from cryptography.fernet import Fernet
+    from tealeaves import config as cfg
+    from tealeaves.privacy import anonymiser as an
+    assert 'data-key="unreadable-finds"' not in _client().get("/privacy").text
+    old = an.Keyring(Fernet.generate_key().decode())
+    an.Anonymiser(conn, cfg.Config.load(conn), keyring=old, name_detector=None).token_for("person", "Zorbelina",
+                                                                                         "presidio")
+    conn.commit()
+    page = _client().get("/privacy").text
+    assert 'data-key="unreadable-finds"' in page and "1 saved find is encrypted with a different pseudonym.key" in page
+    assert "retire them below" in page

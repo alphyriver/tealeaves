@@ -886,3 +886,54 @@ def test_ordinary_finds_lists_saved_finds_replaced_everywhere_or_retired(conn, k
     assert [i for i, _s, _v in a.ordinary_finds(retired=True)] == [found[0][0]]
     assert len(a.ordinary_finds()) == 1
 
+
+
+# ---------- gaps a name could get through (#251) ----------
+
+def test_a_two_letter_name_part_is_replaced_when_capitalised(conn, keyring):
+    _person(conn, "Wu Zhenhao")
+    _person(conn, "Mr Zorbel")
+    a = _anon(conn, keyring)
+    assert a.clean_text("Wu said hi, then wu wu", False)[0] == "[NAME] said hi, then wu wu"
+    assert a.clean_text("ask Mr Brown", False)[0] == "ask Mr Brown"  # a title is no name
+
+
+def test_a_chinese_given_name_is_replaced_on_its_own(conn, keyring):
+    pid = _person(conn, "陈美玲")
+    mixed = _person(conn, "Zorbel 小华")
+    a = _anon(conn, keyring)
+    tok, other = a.person_token(pid), a.person_token(mixed)
+    assert a.clean_text("美玲你好", False)[0] == f"{tok}你好"
+    assert a.clean_text("小华来了", False)[0] == f"{other}来了"
+
+
+def test_a_malformed_sweep_find_is_skipped(conn, keyring):
+    model = SweepModel([{"text": 5, "kind": "person"}, {"text": ["Ana"], "kind": "person"}])
+    assert _anon(conn, keyring, llm=model).clean_text("hello Gerald", True)[0] == "hello Gerald"
+
+
+def test_a_failed_extra_check_stops_a_payload_that_would_leave(conn, keyring):
+    a = _anon(conn, keyring, llm=SweepModel(fail=True))
+    with pytest.raises(an.ExtraCheckUnavailable):
+        a.pseudonymise({"text": "see you at the market"}, purpose="mcp:summaries", sweep=True)
+    with pytest.raises(an.ExtraCheckUnavailable):
+        a.pseudonymise({"text": "see you at the market"}, purpose="outside:topics", sweep=True)
+    assert a.pseudonymise({"text": "see you"}, purpose="preview", sweep=True).payload == {"text": "see you"}
+    # once the local model answers again, the payload goes
+    a.llm = SweepModel()
+    assert a.pseudonymise({"text": "see you"}, purpose="mcp:summaries", sweep=True).payload == {"text": "see you"}
+
+
+def test_saved_finds_the_key_cannot_read_stop_a_payload_that_would_leave(conn, keyring):
+    other = an.Keyring(Fernet.generate_key().decode())  # the key the finds were saved with, since replaced
+    _anon(conn, other).token_for("person", "Zorbelina", "presidio")
+    a = _anon(conn, keyring)
+    with pytest.raises(an.UnreadableFinds):
+        a.pseudonymise({"text": "hello"}, purpose="mcp:summaries")
+    assert a.unreadable_finds == 1
+    assert _anon(conn, keyring).pseudonymise({"text": "hello"}, purpose="preview").payload == {"text": "hello"}
+    assert _anon(conn, keyring).ordinary_finds() == [] and a.unreadable_finds == 1
+    conn.execute("UPDATE pseudonyms SET retired_at = now()")  # retired: no longer replaced, so no longer counted
+    b = _anon(conn, keyring)
+    assert b.pseudonymise({"text": "hello"}, purpose="mcp:summaries").payload == {"text": "hello"}
+    assert b.unreadable_finds == 0
