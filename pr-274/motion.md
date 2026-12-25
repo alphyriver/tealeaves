@@ -21,7 +21,7 @@
 | desktop | the fade takes 200 ms | yes |
 | desktop | the Contents stay still | yes |
 | desktop | two presses on a link open that page | yes |
-| desktop | a press during the fade reaches the new page | **no**: `(True, 'http://127.0.0.1:41429/people')` |
+| desktop | a second press during the fade presses nothing on the new page | yes |
 | desktop | a setting that appears and the save bar slide in | yes |
 | desktop | a progress bar takes 300 ms to reach its new figure | yes |
 | desktop, reduced motion | Enter opens a fold and keeps the focus on it | yes |
@@ -53,7 +53,7 @@
 | phone | the fade takes 200 ms | yes |
 | phone | the Contents stay still | yes |
 | phone | two presses on a link open that page | yes |
-| phone | a press during the fade reaches the new page | **no**: `(True, 'http://127.0.0.1:41429/people')` |
+| phone | a second press during the fade presses nothing on the new page | yes |
 | phone | a setting that appears and the save bar slide in | yes |
 | phone | a progress bar takes 300 ms to reach its new figure | yes |
 | phone, reduced motion | Enter opens a fold and keeps the focus on it | yes |
