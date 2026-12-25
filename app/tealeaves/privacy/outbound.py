@@ -24,6 +24,10 @@ log = logging.getLogger(__name__)
 GATE = object()  # never exported elsewhere: the LLM client checks identity against this
 
 
+class SourceGone(Exception):
+    """What this payload was made from was deleted or excluded while it was being made: nothing is held or sent."""
+
+
 class HeldForApproval(Exception):
     """The job waits in the web UI until you approve its first payload."""
 
@@ -141,13 +145,18 @@ def _log(conn, destination: str, clean: CleanPayload, job_id, approved_by, previ
 
 
 def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: CleanPayload,
-                   messages: list[dict], schema: dict, person_ids: list[int]) -> dict:
+                   messages: list[dict], schema: dict, person_ids: list[int], session_ids=()) -> dict:
+    """Send a pseudonymised payload to the outside model, or hold it for your approval. session_ids names the
+    conversations it was made from: if one of them is gone by now, nothing is held or sent (SourceGone)."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("only a pseudonymised payload can be sent to the outside model")
     if person_ids:
-        ex = conn.execute("SELECT count(*) FROM persons WHERE id = ANY(%s) AND excluded", (person_ids,)).fetchone()[0]
-        if ex:
+        # Locked until this commits, so a Forget starting now waits and then finds the held row (#275).
+        if any(r[0] for r in conn.execute("SELECT excluded OR forgotten_at IS NOT NULL FROM persons WHERE id = ANY(%s) "
+                                          "ORDER BY id FOR SHARE", (list(person_ids),)).fetchall()):
             raise PermissionError("job involves an excluded person; it never goes to the outside model")
+    if not _lock_sources(conn, session_ids):
+        raise SourceGone("a conversation this was made from was deleted meanwhile; it is made again from what is left")
 
     est_tokens = len(clean.json()) // 3 + 1500
     budget = int(c.get("analysis.outside.monthly_token_budget") or 0)
@@ -176,10 +185,12 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         if not row or row[1] == "pending":
             if not row:
                 conn.execute(
-                    """INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, person_ids)
-                       VALUES (%s, %s, 'outside', %s, %s, %s)""",
+                    """INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, person_ids,
+                                                         session_ids)
+                       VALUES (%s, %s, 'outside', %s, %s, %s, %s)""",
                     (job_id, job_type, Jsonb({"hash": clean.hash(), "body": clean.payload, "messages": messages}),
-                     Jsonb(clean.replacements), [int(p) for p in person_ids or ()]),
+                     Jsonb(clean.replacements), [int(p) for p in person_ids or ()],
+                     sorted({int(x) for x in session_ids or ()})),
                 )
             raise HeldForApproval(f"{job_type} payload waits for your approval in the web UI")
         if row[1] == "rejected":
@@ -194,11 +205,19 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     return llm.complete_json(job_type, messages, schema, route="outside", gate=GATE)
 
 
+def _lock_sources(conn, session_ids) -> bool:
+    """Whether every conversation is still there. They stay locked until the transaction ends, so deleting them waits
+    and then finds the row held from them (purge_previews locks them first, #275)."""
+    ids = sorted({int(x) for x in session_ids or ()})
+    return not ids or len(conn.execute("SELECT id FROM sessions WHERE id = ANY(%s) ORDER BY id FOR KEY SHARE",
+                                       (ids,)).fetchall()) == len(ids)
+
+
 def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_item_id: int | None = None,
                  person_ids=(), session_ids=()) -> str:
     """Whether an MCP item that carries conversation text may go: "go", "held" (it waits for your approval on the
-    Privacy page, which it is put on now), "rejected" (you declined it) or "gone" (its check item was deleted, by
-    Forget perhaps, before it could be held). The same approval as the outside route: approving the kind lasts
+    Privacy page, which it is put on now), "rejected" (you declined it) or "gone" (its check item or a conversation
+    it was made from was deleted, by Forget perhaps, before it could be held). The same approval as the outside route: approving the kind lasts
     APPROVAL_DAYS; with "Ask about every request", every item waits. The held row names what it was made from (the
     check item, its people and conversation), so Forget and deleting a chat delete it (purge_previews, #275)."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
@@ -215,7 +234,9 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_
         return "go"
     if not row:
         # Lock the item while the preview is stored: a Forget deleting it right now finishes first, and then there is
-        # nothing to hold.
+        # nothing to hold. The same for its conversations.
+        if not _lock_sources(conn, session_ids):
+            return "gone"
         if check_item_id is not None and not conn.execute(
                 "SELECT 1 FROM check_items WHERE id = %s FOR KEY SHARE", (check_item_id,)).fetchone():
             return "gone"
@@ -231,7 +252,9 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_
 def purge_previews(conn, person_ids=(), session_ids=()) -> int:
     """Delete the requests on the Privacy page made from these people's or conversations' text, waiting or decided
     (#275): a row linked to one of them, an outside model request of a job about one of these people or about a
-    chat these conversations are in, or a row whose replacements hold a stand-in of one of these people. Run before
+    chat these conversations are in, or a row whose replacements hold a stand-in of one of these people. A row that
+    doesn't name its conversations (made before they were recorded) goes when it is about the person these chats are
+    with, and your own profile's always, as it reads every direct chat. Run before
     their pseudonyms and conversations go. The outbound log keeps what was sent as a hash, counts and size only.
     A job that waited on a deleted request runs again, on what is left: nothing else would ever release it, and it
     would block a new one like it. Returns the rows deleted."""
@@ -239,9 +262,15 @@ def purge_previews(conn, person_ids=(), session_ids=()) -> int:
     s = [int(x) for x in session_ids or ()]
     if not p and not s:
         return 0
+    # Wait for anything being held from them right now, then see it; what is held after this finds them gone.
+    conn.execute("SELECT 1 FROM persons WHERE id = ANY(%s) ORDER BY id FOR NO KEY UPDATE", (p,))
+    conn.execute("SELECT 1 FROM sessions WHERE id = ANY(%s) ORDER BY id FOR UPDATE", (s,))
     gone = conn.execute(
         """DELETE FROM outbound_pending o
             WHERE o.person_ids && %(p)s::bigint[] OR o.session_ids && %(s)s::bigint[]
+               OR (o.session_ids = '{}' AND (o.job_type = 'self_profile' OR o.person_ids && ARRAY(
+                       SELECT DISTINCT ch.counterpart_person_id FROM sessions x JOIN chats ch ON ch.id = x.chat_id
+                        WHERE x.id = ANY(%(s)s::bigint[]) AND ch.counterpart_person_id IS NOT NULL)))
                OR o.job_id IN (SELECT j.id FROM jobs j
                                 WHERE j.scope->>'person_id' = ANY(%(p)s::bigint[]::text[])
                                    OR j.scope->>'chat_id' IN (SELECT chat_id::text FROM sessions

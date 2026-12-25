@@ -271,3 +271,118 @@ def test_the_upgrade_links_old_previews_and_deletes_those_whose_item_is_gone(con
     assert rows == [(f"C{kept}.1", kept, [other]), (None, None, [])]
     assert arch  # the archive's own rows are untouched
     assert NAME
+
+
+def _outside(conn, job, session_ids, person_ids=(), token="Person_900"):
+    """Hold an outside model request, as a job on that route does."""
+    from tealeaves.privacy import outbound
+    clean = _clean({"user": f"{token}: hello"}, [{"kind": "person", "token": token, "source": "known"}])
+    kind = conn.execute("SELECT type FROM jobs WHERE id = %s", (job,)).fetchone()[0]
+    outbound.send_to_outside(conn, _cfg(), None, job, kind, clean, [], {}, list(person_ids), session_ids)
+
+
+@needs_db
+@pytest.mark.parametrize("kind", ["open_loops", "self_profile"])
+@pytest.mark.parametrize("recorded", [True, False])
+def test_deleting_a_chat_deletes_requests_from_it_when_the_person_is_in_another_chat(conn, keys, kind, recorded):
+    """The person stays (they are in a group too), and the job names no chat: the request is found by the
+    conversations it was made from, or, held before those were recorded, by whom the chat is with."""
+    from tealeaves import chats, jobs
+    from tealeaves.privacy import outbound
+    arch = _archive(conn)
+    other = _person(conn, "Example Other")
+    _group(conn, arch, other)
+    about = [] if kind == "self_profile" else [arch["pid"]]
+    job = jobs.enqueue(conn, kind, {"person_id": arch["pid"]} if about else {})
+    with pytest.raises(outbound.HeldForApproval):
+        _outside(conn, job, arch["sessions"] if recorded else (), about)
+    unrelated = jobs.enqueue(conn, "topics", {"person_id": other})
+    with pytest.raises(outbound.HeldForApproval):
+        _outside(conn, unrelated, (), [other], token="Person_901")
+    conn.commit()
+    chats.delete(conn, arch["chat"])
+    conn.commit()
+    assert conn.execute("SELECT 1 FROM persons WHERE id = %s", (arch["pid"],)).fetchone()
+    assert [r[0] for r in conn.execute("SELECT job_id FROM outbound_pending")] == [unrelated]
+
+
+@needs_db
+def test_a_traits_task_names_the_conversations_its_label_was_made_from(conn, keys):
+    from tealeaves import chats, check_jobs
+    from tealeaves.privacy import outbound
+    arch = _archive(conn)
+    _group(conn, arch, _person(conn, "Example Other"))
+    label = conn.execute(
+        """INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, input_ref, payload)
+           VALUES ('label', 'k', %s, 'local', 'local-reader', 'v1', jsonb_build_object('session_ids', %s::bigint[]), '{}')
+           RETURNING id""", (arch["pid"], arch["sessions"][:2] + [999999])).fetchone()[0]
+    item = _item(conn, [arch["pid"]], None)
+    conn.execute("UPDATE check_items SET finding_id = %s WHERE id = %s", (label, item))
+    sources = check_jobs._sources(conn, (item, None, [arch["pid"]], None, None, None, label))
+    assert sorted(sources) == sorted(arch["sessions"][:2])  # one deleted since doesn't count
+    assert outbound.hold_for_mcp(conn, _cfg(), "check_traits", _clean({"task": f"C{item}"}), check_item_id=item,
+                                 person_ids=[arch["pid"]], session_ids=sources) == "held"
+    conn.commit()
+    chats.delete(conn, arch["chat"])
+    conn.commit()
+    assert conn.execute("SELECT count(*) FROM outbound_pending").fetchone()[0] == 0
+
+
+@needs_db
+def test_nothing_is_held_or_sent_from_a_conversation_deleted_meanwhile(conn, keys):
+    from tealeaves import chats, jobs
+    from tealeaves.privacy import outbound
+    arch = _archive(conn)
+    job = jobs.enqueue(conn, "self_profile", {})
+    conn.commit()
+    chats.delete(conn, arch["chat"])
+    conn.commit()
+    with pytest.raises(outbound.SourceGone):
+        _outside(conn, job, arch["sessions"])
+    assert outbound.hold_for_mcp(conn, _cfg(), "check_labels", _clean({"task": "x"}),
+                                 session_ids=arch["sessions"]) == "gone"
+    assert conn.execute("SELECT count(*) FROM outbound_pending").fetchone()[0] == 0
+
+
+@needs_db
+def test_a_chat_deleted_while_a_request_is_being_held_waits_and_then_deletes_it(conn, keys):
+    from tealeaves import chats, db, jobs
+    from tealeaves.privacy import outbound
+    arch = _archive(conn)
+    job = jobs.enqueue(conn, "self_profile", {})
+    conn.commit()
+    with pytest.raises(outbound.HeldForApproval):
+        _outside(conn, job, arch["sessions"])  # held, not committed yet
+
+    def delete():
+        with db.connect() as other:
+            chats.delete(other, arch["chat"])
+            other.commit()
+
+    t = threading.Thread(target=delete)
+    t.start()
+    time.sleep(0.5)
+    assert t.is_alive(), "the delete should wait for the request being held"
+    jobs.finish(conn, job, "awaiting_approval")
+    conn.commit()
+    t.join(10)
+    assert conn.execute("SELECT count(*) FROM outbound_pending").fetchone()[0] == 0
+    assert conn.execute("SELECT status FROM jobs WHERE id = %s", (job,)).fetchone()[0] == "pending"
+
+
+@needs_db
+def test_the_upgrade_deletes_requests_about_someone_already_forgotten_or_a_deleted_chat(conn, keys):
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import jobs
+    arch = _archive(conn)
+    gone = _person(conn, "Forgotten person")
+    conn.execute("UPDATE persons SET forgotten_at = now() WHERE id = %s", (gone,))
+    made = [jobs.enqueue(conn, "topics", {"person_id": gone}), jobs.enqueue(conn, "session_summary", {"chat_id": 999999}),
+            jobs.enqueue(conn, "topics", {"person_id": arch["pid"]}),
+            jobs.enqueue(conn, "session_summary", {"chat_id": arch["chat"]})]
+    for job in made:
+        conn.execute("""INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, status)
+                        VALUES (%s, 'topics', 'outside', %s, '[]', 'approved')""", (job, Jsonb({"hash": "h", "body": {}})))
+    conn.execute(MIGRATION.read_text().split("-- Rows from before this migration", 1)[1])
+    assert [r[0] for r in conn.execute("SELECT job_id FROM outbound_pending ORDER BY job_id")] == made[2:]

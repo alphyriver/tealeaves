@@ -27,3 +27,11 @@ UPDATE outbound_pending o
    SET person_ids = ARRAY[(j.scope->>'person_id')::bigint]
   FROM jobs j
  WHERE o.job_id = j.id AND o.person_ids = '{}' AND j.scope->>'person_id' ~ '^[0-9]+$';
+-- An outside model request whose job was about someone forgotten since, or a chat deleted since, is deleted: Forget
+-- and Delete removed only the waiting jobs, so one already decided stayed. Its job, if it still waits, is about
+-- nothing that is left.
+DELETE FROM outbound_pending o USING jobs j
+ WHERE o.job_id = j.id AND (
+       EXISTS (SELECT 1 FROM persons p WHERE p.id::text = j.scope->>'person_id' AND p.forgotten_at IS NOT NULL)
+    OR (j.scope ? 'chat_id' AND NOT EXISTS (
+            SELECT 1 FROM chats ch WHERE ch.id::text = j.scope->>'chat_id' AND ch.deleted_at IS NULL)));

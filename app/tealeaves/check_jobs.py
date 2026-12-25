@@ -253,6 +253,17 @@ def _summaries(ctx, job: str, fixed: str, finding_id: int) -> str:
     return tb.shorten("\n".join(lines), tb.Budget(None, "outside", job, fixed))
 
 
+def _sources(conn, item: tuple) -> list[int]:
+    """The conversations a task is made from: the item's own, or for traits those its label finding read that are
+    still there."""
+    sid, finding_id = item[1], item[6]
+    if sid is not None:
+        return [sid]
+    return [r[0] for r in conn.execute(
+        """SELECT s.id FROM sessions s JOIN findings f ON f.id = %s
+            WHERE f.input_ref->'session_ids' @> to_jsonb(s.id)""", (finding_id,)).fetchall()]
+
+
 def _raw_task(ctx, job: str, item: tuple, look: int | None) -> dict:
     """One task from the fixed list: never the subject line, the person ids or a name."""
     iid, sid, _person_ids, text_a, text_b, a_first, finding_id = item
@@ -315,6 +326,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
             if item[0] in gone:
                 continue
             # conversation text: swept by the local model where anonymiser.llm_sweep is on, as anything sent to the reviewing model
+            sources = _sources(ctx.conn, item)
             raw = _raw_task(ctx, job, item, look)
             clean = ctx.anon.pseudonymise(raw, purpose="mcp:check_next",
                                           sweep=bool(ctx.c.get("anonymiser.llm_sweep")), keep=FIXED_FIELDS,
@@ -344,8 +356,8 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
                 notes.append("A task was left out: a name was still in it after the stand-ins.")
                 continue
             held = outbound.hold_for_mcp(ctx.conn, ctx.c, job, clean, check_item_id=item[0], person_ids=item[2] or (),
-                                         session_ids=[item[1]] if item[1] else ())
-            if held in ("rejected", "gone"):  # gone: Forget deleted the item meanwhile (#275)
+                                         session_ids=sources)
+            if held in ("rejected", "gone"):  # gone: the item or a conversation in it was deleted meanwhile (#275)
                 if held == "rejected":
                     _leave_out(ctx.conn, bid, item[0], "declined")
                 gone.add(item[0])
