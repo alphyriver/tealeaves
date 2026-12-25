@@ -56,8 +56,12 @@ def _sessions_with_vectors(conn, n=10, close=(2, 7), without=(5,)):
         out.append((sid, start))
         if k not in without:
             vec = [1.0] + [0.0] * 1023 if k in close else [0.0, 1.0] + [0.0] * 1022
-            conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'local-embed', "
-                         "%s::vector)", (sid, json.dumps(vec)))
+            fid = conn.execute(  # a vector is made from the conversation's summary, and records it (#278)
+                """INSERT INTO findings (kind, job_key, chat_id, session_id, route, model, prompt_version, payload)
+                   VALUES ('summary', %s, %s, %s, 'local', 'local-reader', 'v1', '{"summary": "words"}')
+                   RETURNING id""", (f"session_summary|session:{sid}", chat, sid)).fetchone()[0]
+            conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector, finding_id) VALUES ('session', %s, "
+                         "'local-embed', %s::vector, %s)", (sid, json.dumps(vec), fid))
     conn.commit()
     return out
 

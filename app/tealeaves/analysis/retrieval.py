@@ -65,8 +65,10 @@ def choose(conn, llm, job_type: str, sessions: list[tuple], n: int) -> tuple[lis
     want_match = n // 2
     ids = [s[0] for s in sessions]
     rows = conn.execute(
-        """SELECT ref_id FROM embeddings WHERE scope = 'session' AND model = %s AND ref_id = ANY(%s)
-           ORDER BY vector <=> %s::vector LIMIT %s""",
+        """SELECT e.ref_id FROM embeddings e
+           JOIN findings f ON f.id = e.finding_id AND f.kind = 'summary' AND f.superseded_by IS NULL
+           WHERE e.scope = 'session' AND e.model = %s AND e.ref_id = ANY(%s)
+           ORDER BY e.vector <=> %s::vector LIMIT %s""",
         (llm.embed_alias, ids, json.dumps(_query_vector(llm, job_type)), want_match)).fetchall()
     matched = {r[0] for r in rows}
     rest = [s for s in sessions if s[0] not in matched]

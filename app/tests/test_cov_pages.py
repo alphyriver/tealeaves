@@ -513,7 +513,7 @@ def test_declining_a_request_fails_its_job_and_nothing_is_sent(conn):
     assert conn.execute("SELECT status, last_error FROM jobs WHERE id = %s", (jid,)).fetchone() == \
         ("failed", "payload rejected by you")
     res = client.post(f"/privacy/waiting/{pid}", data={"action": "approve"}, follow_redirects=False)
-    assert "already+decided" in res.headers["location"]
+    assert "no+longer+waiting" in res.headers["location"]
     assert conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0
 
 
