@@ -4,7 +4,8 @@
    Every few seconds (data-live-every on .live-note: 10 while the worker is busy, 60 when it is idle) it
    fetches the page again and brings this copy in line with it, keeping every element whose shape is
    unchanged, so a progress bar slides to its new width instead of being redrawn. A figure marked
-   data-flash is tinted for a moment when it changes (the "yellow fade", kept to the figure itself).
+   data-flash is tinted for a moment when it changes (the "yellow fade", kept to the figure itself), and a section
+   or a row with a data-key that wasn't there before fades in (#229).
    Polling pauses while the tab is hidden and catches up when it is shown again. Steps that finish and
    imports that end are said once in a polite live region, not every tick. Elements marked
    data-live-skip (the upload form, the live region) are left alone, as is a <details> element's open state. */
@@ -16,7 +17,8 @@
   let timer = null;
   let failedAt = null;
 
-  const keyOf = (el) => el.dataset.key || el.id || "";
+  const keyOf = (el) => el.dataset?.key || el.id || "";
+  const OURS = ["fresh", "arrived"]; // classes this script adds, which the server's copy never has
 
   function flash(el) {
     el.classList.remove("fresh");
@@ -37,7 +39,7 @@
     }
     if (a.nodeType !== Node.ELEMENT_NODE || a.hasAttribute("data-live-skip")) return false;
     let changed = false;
-    const classes = (el) => [...el.classList].filter((c) => c !== "fresh").join(" ");
+    const classes = (el) => [...el.classList].filter((c) => !OURS.includes(c)).join(" ");
     for (const { name, value } of b.attributes) {
       if (name === "class") {
         if (classes(a) !== classes(b)) {
@@ -51,14 +53,16 @@
     }
     for (const { name } of [...a.attributes]) {
       if (b.hasAttribute(name)) continue;
-      if (name === "class" && !classes(a)) continue; // only our own "fresh"
+      if (name === "class" && !classes(a)) continue; // only our own
       if (name === "open" && a.nodeName === "DETAILS") continue; // the reader opened it
       a.removeAttribute(name);
       changed = true;
     }
     const ak = [...a.childNodes], bk = [...b.childNodes];
     if (ak.length !== bk.length) {
+      const had = new Set(ak.map(keyOf));
       a.replaceChildren(...bk.map((n) => document.importNode(n, true)));
+      for (const row of a.children) if (keyOf(row) && !had.has(keyOf(row))) row.classList.add("arrived", "fresh");
       changed = true;
     } else {
       ak.forEach((n, i) => { if (morph(n, bk[i])) changed = true; });
@@ -74,7 +78,10 @@
     for (const nb of [...next.children]) {
       const key = keyOf(nb);
       let el = key && old.get(key);
-      if (el) { morph(el, nb); old.delete(key); } else { el = document.importNode(nb, true); }
+      if (el) { morph(el, nb); old.delete(key); } else {
+        el = document.importNode(nb, true);
+        if (key) el.classList.add("arrived");
+      }
       const here = prev ? prev.nextElementSibling : main.firstElementChild;
       if (here !== el) (prev ? prev.after(el) : main.prepend(el));
       prev = el;

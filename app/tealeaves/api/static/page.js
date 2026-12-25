@@ -14,6 +14,31 @@
     }
   }, true);
 
+  // The imports on Chats ask for themselves again while one runs, and htmx swaps the whole section: its htmx-added
+  // class would fade the section every 10 seconds. So each row is compared with the one it replaces: a new import
+  // fades in with a tint, and one that ends, or its count of new messages, is tinted (#229).
+  var imports = null;
+  function importRows(section) {
+    return [].slice.call(section.querySelectorAll('tr[data-import]'));
+  }
+  document.addEventListener('htmx:beforeSwap', function (e) {
+    if (e.detail.target.id !== 'imports') return;
+    imports = {};
+    importRows(e.detail.target).forEach(function (row) {
+      imports[row.dataset.import] = { status: row.dataset.status, count: row.querySelector('[data-flash]').textContent };
+    });
+  });
+  document.addEventListener('htmx:afterSwap', function (e) {
+    if (e.target.id !== 'imports' || !imports) return;
+    importRows(e.target).forEach(function (row) {
+      var was = imports[row.dataset.import], count = row.querySelector('[data-flash]');
+      if (!was) row.classList.add('arrived', 'fresh');
+      else if (was.status !== row.dataset.status) row.classList.add('fresh');
+      else if (was.count !== count.textContent) count.classList.add('fresh');
+    });
+    imports = null;
+  });
+
   // A person's Together chart: a click on a month opens Add event with that month filled in.
   document.addEventListener('DOMContentLoaded', function () {
     var box = document.getElementById('add-event');
