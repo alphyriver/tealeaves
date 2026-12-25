@@ -23,6 +23,13 @@ Every key below is read from `config.yaml` (see `app/config/config.example.yaml`
 on the Settings page can also be set there. On start, the log warns about a retired key (read as its new name) and
 about a key tealeaves doesn't read, such as a misspelling.
 
+Every key can also be set in the server's environment, under a name that follows the key: `TEALEAVES__`, then the
+key in capitals with each dot written as a double underscore, so `storage.photos` is `TEALEAVES__STORAGE__PHOTOS`
+and `analysis.session_gap_hours` is `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS` (docs/install.md). These names are kept
+with the keys: when a key is retired, its old name keeps working in the environment too, for as long as in
+`config.yaml`. The environment wins over the Settings page and `config.yaml`; the log and Status say when it uses a
+retired name, a name tealeaves doesn't read, or a value a key can't take.
+
 Some keys take a map or list of your own: `llm.model_server.ids` (any alias), `filters.exclude` and the lists
 `me.names` and `anonymiser.regions`. What goes inside them isn't checked against this list.
 

@@ -1,0 +1,296 @@
+"""Any config key from the server's environment (#271): TEALEAVES__A__B for a.b, read as YAML, winning over the
+Settings page and config.yaml, shown on Settings as set there; secrets stay files, with an optional path in
+TEALEAVES_SECRET_<NAME>_FILE; and the keys step that makes the secrets tealeaves can make itself.
+
+The database tests need DATABASE_URL (see conftest.py) and are skipped without it."""
+import html
+import logging
+import os
+import re
+import stat
+
+import pytest
+import yaml
+
+from tealeaves import config as cfg
+from tealeaves import keys
+
+needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+
+def _client():
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    return TestClient(app)
+
+
+def _text(page):
+    return html.unescape(re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", page)).strip())
+
+
+@pytest.fixture()
+def no_yaml(tmp_path, monkeypatch):
+    """No config.yaml and no TEALEAVES__ variable from the machine running the tests."""
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "absent.yaml"))
+    for name in [n for n in os.environ if n.startswith(cfg.ENV_PREFIX)]:
+        monkeypatch.delenv(name)
+    return tmp_path
+
+
+# ---------- names and values ----------
+
+def test_the_name_follows_the_key():
+    assert cfg.env_name("storage.photos") == "TEALEAVES__STORAGE__PHOTOS"
+    assert cfg.env_name("analysis.session_gap_hours") == "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS"
+    assert cfg.env_name("timezone") == "TEALEAVES__TIMEZONE"
+
+
+def test_values_are_read_as_yaml_and_checked_against_the_key():
+    env = cfg.from_env({
+        "TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM": "false",
+        "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "6",
+        "TEALEAVES__ANONYMISER__REGIONS": "[sg]",
+        "TEALEAVES__IMPORT__SCHEDULE": "0 3 * * *",       # text stays exactly as written
+        "TEALEAVES__ME__DISPLAY_NAME": "yes",             # not read as true: the key takes text
+        "TEALEAVES__FILTERS__HISTORY_FROM": "2024-01-01",  # a date stays the text the settings use
+        "TEALEAVES__LLM__MODEL_SERVER__IDS": "{local-reader: tl-reader}",
+        "TEALEAVES__ANALYSIS__CONTEXT_TOKENS": "null",
+    })
+    assert env.values == {"analysis.tracked_only_llm": False, "analysis.session_gap_hours": 6,
+                          "anonymiser.regions": ["sg"], "import.schedule": "0 3 * * *", "me.display_name": "yes",
+                          "filters.history_from": "2024-01-01", "llm.model_server.ids": {"local-reader": "tl-reader"},
+                          "analysis.context_tokens": None}
+    assert env.names["analysis.session_gap_hours"] == "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS"
+    assert not env.unknown and not env.retired and not env.problems
+
+
+def test_a_value_the_key_cant_take_is_reported_and_left_out():
+    env = cfg.from_env({"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "six",
+                        "TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM": "maybe",
+                        "TEALEAVES__ANONYMISER__REGIONS": "[sg",
+                        "TEALEAVES__ANALYSIS__TOPICS_GROUP_DISTANCE": "0.3"})
+    assert env.values == {"analysis.topics_group_distance": 0.3}
+    assert sorted(env.problems) == ["TEALEAVES__ANALYSIS__SESSION_GAP_HOURS takes a whole number",
+                                    "TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM takes true or false",
+                                    "TEALEAVES__ANONYMISER__REGIONS isn't valid YAML"]
+
+
+def test_unknown_and_retired_names_are_reported_and_a_new_name_wins_over_its_old_one():
+    env = cfg.from_env({"TEALEAVES__STORAGE__PHOTO": "s3",
+                        "TEALEAVES__LLM__OLLAMA_URL": "http://old:11434",
+                        "TEALEAVES__ANALYSIS__ROUTES__TOPICS": "claude",
+                        "TEALEAVES_SECRET_S3_ACCESS_KEY_FILE": "/elsewhere",   # not a setting: one underscore
+                        "TEALEAVES_OIDC_ISSUER": "https://sign-in.example.net/"})
+    assert env.unknown == ["TEALEAVES__STORAGE__PHOTO"]
+    assert env.values == {"llm.model_server.url": "http://old:11434", "analysis.routes.topics": "outside"}
+    assert "TEALEAVES__LLM__OLLAMA_URL (now TEALEAVES__LLM__MODEL_SERVER__URL)" in env.retired
+    assert "TEALEAVES__ANALYSIS__ROUTES__TOPICS=claude (now outside)" in env.retired
+    both = cfg.from_env({"TEALEAVES__LLM__OLLAMA_URL": "http://old:11434",
+                         "TEALEAVES__LLM__MODEL_SERVER__URL": "http://new:8080"})
+    assert both.values == {"llm.model_server.url": "http://new:8080"}
+    assert both.names == {"llm.model_server.url": "TEALEAVES__LLM__MODEL_SERVER__URL"}
+
+
+def test_open_maps_take_keys_of_their_own():
+    env = cfg.from_env({"TEALEAVES__FILTERS__EXCLUDE__CHATS": "[12, 34]"})
+    assert env.values == {"filters.exclude.chats": [12, 34]} and not env.unknown
+
+
+def test_the_environment_wins_over_config_yaml_and_the_log_says_what_it_couldnt_use(no_yaml, monkeypatch, caplog):
+    (no_yaml / "config.yaml").write_text("analysis:\n  session_gap_hours: 4\nstorage:\n  photos: s3\n")
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(no_yaml / "config.yaml"))
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__SESSION_GAP_HOURS", "5")
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__NOPE", "1")
+    monkeypatch.setattr(cfg, "_warned_env", set())
+    with caplog.at_level(logging.WARNING, logger="tealeaves.config"):
+        c = cfg.Config.load()
+        cfg.Config.load()
+    assert c.get("analysis.session_gap_hours") == 5 and c.get("storage.photos") == "s3"
+    assert c.env == {"analysis.session_gap_hours": "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS"}
+    said = [r.getMessage() for r in caplog.records if "TEALEAVES__ANALYSIS__NOPE" in r.getMessage()]
+    assert len(said) == 1 and "doesn't read" in said[0]  # once, not on every load
+
+
+# ---------- secrets stay files ----------
+
+def test_a_secret_file_can_be_named_in_the_environment_but_never_its_value(tmp_path, monkeypatch):
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path / "dir"))
+    (tmp_path / "dir").mkdir()
+    (tmp_path / "dir" / "pseudonym.key").write_text("from-the-folder\n")
+    assert cfg.read_secret("pseudonym.key") == "from-the-folder"
+    assert cfg.secret_env_name("pseudonym.key") == "TEALEAVES_SECRET_PSEUDONYM_KEY_FILE"
+    (tmp_path / "mine").write_text("from-elsewhere\n")
+    monkeypatch.setenv("TEALEAVES_SECRET_PSEUDONYM_KEY_FILE", str(tmp_path / "mine"))
+    assert cfg.read_secret("pseudonym.key") == "from-elsewhere"
+    # a variable can't carry the value itself: there is no config key for any secret
+    leaves = {k.rsplit(".", 1)[-1] for k in cfg.public_keys()}
+    assert not leaves & (set(keys.GENERATED) | set(keys.OUTSIDE) | {"password", "secret_key", "access_key", "api_key"})
+    env = cfg.from_env({"TEALEAVES__S3_SECRET_KEY": "plain", "TEALEAVES__STORAGE__S3__SECRET_KEY": "plain"})
+    assert not env.values and len(env.unknown) == 2
+
+
+# ---------- moving a config.yaml into compose ----------
+
+def test_env_lines_print_what_differs_from_the_defaults_and_read_back_the_same(no_yaml):
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {
+        "analysis": {"session_gap_hours": 5, "tracked_only_llm": False},
+        "anonymiser": {"regions": ["sg"]},
+        "storage": {"photos": "s3", "s3": {"bucket": "tl", "endpoint": "http://seaweedfs:8333", "prefix": ""}},
+        "me": {"display_name": " padded "},
+        "llm": {"model_server": {"ids": {"local-reader": "tl-reader"}}},
+    }))
+    lines = cfg.env_lines(c)
+    assert "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS=5" in lines
+    assert "TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM=false" in lines
+    assert "TEALEAVES__ANONYMISER__REGIONS=[sg]" in lines
+    assert "TEALEAVES__STORAGE__PHOTOS=s3" in lines
+    assert 'TEALEAVES__STORAGE__S3__PREFIX=""' in lines
+    assert not any(line.startswith("TEALEAVES__TIMEZONE=") for line in lines)  # still the default
+    back = {}
+    for line in lines:
+        name, raw = line.split("=", 1)
+        back[name] = yaml.safe_load(raw) if raw.startswith('"') else raw  # as compose's .env reads a quoted value
+    env = cfg.from_env(back)
+    assert not env.problems and not env.unknown
+    assert env.values["analysis.session_gap_hours"] == 5 and env.values["anonymiser.regions"] == ["sg"]
+    assert env.values["me.display_name"] == " padded " and env.values["storage.s3.prefix"] == ""
+    assert env.values["llm.model_server.ids"] == {"local-reader": "tl-reader"}
+
+
+def test_config_env_prints_the_lines_without_a_database(no_yaml, monkeypatch, capsys):
+    from tealeaves import __main__ as cli
+    from tealeaves import db
+    monkeypatch.setenv("TEALEAVES__STORAGE__PHOTOS", "s3")
+
+    def down():
+        raise OSError("no database here")
+    monkeypatch.setattr(db, "tx", down)
+    cli.main(["config", "env"])
+    out = capsys.readouterr().out.splitlines()
+    assert out[0].startswith("# the database didn't answer") and "TEALEAVES__STORAGE__PHOTOS=s3" in out
+    monkeypatch.delenv("TEALEAVES__STORAGE__PHOTOS")
+    cli.main(["config", "env"])
+    assert capsys.readouterr().out.splitlines()[-1] == "# every setting has its default value; nothing to set"
+
+
+# ---------- Settings ----------
+
+@needs_db
+def test_the_environment_wins_over_the_settings_page_which_shows_it_and_cant_change_it(conn, no_yaml, monkeypatch):
+    cfg.set_ui_setting(conn, "analysis.session_gap_hours", 4)
+    conn.commit()
+    assert cfg.Config.load(conn).get("analysis.session_gap_hours") == 4
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__SESSION_GAP_HOURS", "5")
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM", "false")
+    c = cfg.Config.load(conn)
+    assert c.get("analysis.session_gap_hours") == 5 and c.get("analysis.tracked_only_llm") is False
+    with pytest.raises(ValueError, match="server's environment"):
+        cfg.set_ui_setting(conn, "analysis.session_gap_hours", 7)
+    conn.rollback()
+
+    client = _client()
+    raw = client.get("/settings/analysis").text
+    assert ("Set in the server's environment (<code>TEALEAVES__ANALYSIS__SESSION_GAP_HOURS</code>), so it can't be "
+            "changed here.") in html.unescape(raw)
+    assert html.unescape(raw).count("in the server's environment (<code>") == 2
+    assert re.search(r'name="analysis\.session_gap_hours"[^>]*disabled', raw)
+    assert re.search(r'name="analysis\.tracked_only_llm"[^>]*disabled', raw)
+    monkeypatch.setenv("TEALEAVES__LLM__MODEL_SERVER__URL", "http://192.168.1.20:8080")
+    server = _text(client.get("/settings/server").text)
+    assert server.count("Set in the server's environment") == 1  # on the Model server row only
+    assert re.search(r"Model server \S+, http://192\.168\.1\.20:8080 llm\.model_server Set in the server's environment", server)
+
+    # A disabled checkbox sends nothing, which must not read as false; the env-set keys are skipped, the rest saved.
+    form = {"analysis.label_window_days": "120", "analysis.label_min_words": "2000",
+            "analysis.open_loops_window_days": "90", "analysis.max_session_messages": "200",
+            "analysis.rollup_history_runs": "10"}
+    res = client.post("/settings/analysis", data=form, follow_redirects=False)
+    assert res.status_code == 303 and "error" not in res.headers["location"]
+    rows = dict(conn.execute("SELECT key, value FROM settings WHERE source = 'ui'").fetchall())
+    assert rows["analysis.label_window_days"] == 120
+    assert rows["analysis.session_gap_hours"] == 4 and "analysis.tracked_only_llm" not in rows
+
+    # A ticked checkbox set in the environment: its disabled control sends nothing, which mustn't save it as unticked
+    monkeypatch.setenv("TEALEAVES__FILTERS__INCLUDE_CHANNELS", "true")
+    raw = client.get("/settings/importing").text
+    assert re.search(r'name="filters\.include_channels"[^>]*checked[^>]*disabled|name="filters\.include_channels"'
+                     r'[^>]*disabled[^>]*checked', raw)
+    assert "Channels: set in the server's environment" in _text(raw)
+    client.post("/settings/importing", data={"filters.include_bots": "on"}, follow_redirects=False)
+    rows = dict(conn.execute("SELECT key, value FROM settings WHERE source = 'ui'").fetchall())
+    assert rows["filters.include_bots"] is True and "filters.include_channels" not in rows
+    monkeypatch.delenv("TEALEAVES__FILTERS__INCLUDE_CHANNELS")
+    assert cfg.Config.load(conn).get("filters.include_channels") is False  # back to config.yaml's value
+
+
+@needs_db
+def test_status_names_the_settings_the_environment_couldnt_use(conn, no_yaml, monkeypatch):
+    client = _client()
+    assert "data-key=\"env-settings\"" not in client.get("/status").text
+    monkeypatch.setenv("TEALEAVES__STORAGE__PHOTO", "s3")
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__SESSION_GAP_HOURS", "six")
+    monkeypatch.setenv("TEALEAVES__LLM__OLLAMA_URL", "http://ollama:11434")
+    page = _text(client.get("/status").text)
+    assert "Some TEALEAVES__ settings in the server's environment need a look." in page
+    assert "match no setting, so they do nothing: TEALEAVES__STORAGE__PHOTO." in page
+    assert "TEALEAVES__LLM__OLLAMA_URL (now TEALEAVES__LLM__MODEL_SERVER__URL)" in page
+    assert "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS takes a whole number" in page
+
+
+# ---------- the keys step ----------
+
+def _mode(p):
+    return stat.S_IMODE(p.stat().st_mode)
+
+
+def test_keys_makes_the_secrets_it_can_once_and_sets_out_the_rest(tmp_path):
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    (src / "s3_access_key").write_text("access\n")
+    done = keys.prepare(dest, src)
+    assert sorted(done.made) == sorted(keys.GENERATED) and done.copied == ["s3_access_key"]
+    assert set(done.empty) == set(keys.OUTSIDE) - {"s3_access_key"}
+    assert _mode(dest) == 0o750
+    assert {p.name for p in dest.iterdir()} == set(keys.GENERATED) | set(keys.OUTSIDE)  # no temp file left behind
+    assert all(_mode(p) == 0o640 for p in dest.iterdir())
+    from cryptography.fernet import Fernet
+    Fernet((dest / "pseudonym.key").read_text().encode())  # a real key
+    assert (dest / "litellm_master_key").read_text().startswith("sk-")
+    assert len({(dest / n).read_text() for n in keys.GENERATED}) == len(keys.GENERATED)
+    before = {p.name: p.read_text() for p in dest.iterdir()}
+
+    again = keys.prepare(dest, src)
+    assert not (again.made or again.copied or again.empty)
+    assert {p.name: p.read_text() for p in dest.iterdir()} == before
+
+    # a changed outside secret is copied; a made one is never replaced, even by a file in the folder
+    (src / "s3_access_key").write_text("rotated\n")
+    (src / "pseudonym.key").write_text("not-this-one\n")
+    (src / "telegram_api_hash").write_text("")
+    third = keys.prepare(dest, src)
+    assert third.copied == ["s3_access_key"] and not third.made
+    assert (dest / "s3_access_key").read_text() == "rotated"
+    assert (dest / "pseudonym.key").read_text() == before["pseudonym.key"]
+
+
+def test_keys_restores_a_made_secret_from_the_folder_and_prints_only_names(tmp_path, capsys):
+    src = tmp_path / "supplied"
+    src.mkdir()
+    (src / "pseudonym.key").write_text("restored-key\n")
+    assert keys.main(str(tmp_path / "keys"), str(src)) == 0
+    out = capsys.readouterr().out
+    assert (tmp_path / "keys" / "pseudonym.key").read_text() == "restored-key"
+    assert "copied from" in out and "pseudonym.key" in out
+    assert "restored-key" not in out
+    for name in keys.GENERATED:
+        assert (tmp_path / "keys" / name).read_text().strip() not in out
+    keys.main(str(tmp_path / "keys"), str(src))
+    assert "nothing changed" in capsys.readouterr().out
+
+
+def test_keys_knows_every_secret_make_secrets_sh_creates():
+    from pathlib import Path
+    sh = (Path(__file__).resolve().parents[1] / "tools" / "make_secrets.sh").read_text()
+    made = set(re.findall(r"^(?:mk|empty) ([\w.]+)", sh, re.M)) | set(re.findall(r"\[ -e secrets/([\w.]+) \] \|\| : >", sh))
+    assert set(keys.GENERATED) | set(keys.OUTSIDE) == made
+    assert not set(keys.GENERATED) & set(keys.OUTSIDE)

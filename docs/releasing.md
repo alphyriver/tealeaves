@@ -15,7 +15,7 @@ Each app image has the commit it was built from baked in as `TEALEAVES_COMMIT`, 
 Releases are made by [release-please](https://github.com/googleapis/release-please) from the commit messages on main, which follow [Conventional Commits](https://www.conventionalcommits.org/).
 
 1. You merge pull requests as usual. CI runs on each: unit tests, the version check, `docker compose config`, and a build of the base image. The **Security** workflow runs too (see [Security checks](#security-checks)).
-2. After each merge, the **Release** workflow runs the CI checks and the security checks on main and then release-please, which keeps one **release pull request** open, titled `chore(main): release X.Y.Z`. It picks the next version from the commit types since the last release, bumps the version in `app/pyproject.toml`, `app/tealeaves/__init__.py` and `app/docker-compose.yml`, and adds the release notes to [CHANGELOG.md](../CHANGELOG.md). Each later merge updates it.
+2. After each merge, the **Release** workflow runs the CI checks and the security checks on main and then release-please, which keeps one **release pull request** open, titled `chore(main): release X.Y.Z`. It picks the next version from the commit types since the last release, bumps the version in `app/pyproject.toml`, `app/tealeaves/__init__.py`, `app/docker-compose.yml`, `compose.example.yaml` and `.env.example`, and adds the release notes to [CHANGELOG.md](../CHANGELOG.md). Each later merge updates it.
 3. When you want to release, merge the release pull request. The workflow then:
    - tags the commit `vX.Y.Z` and creates a draft GitHub release with those notes,
    - builds the three images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
@@ -24,7 +24,7 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
 
 Nothing is released until you merge the release pull request, so you choose when. The release stays a draft until the images are pushed. If a run fails partway, re-run its failed jobs from the Actions tab; release-please won't make the release twice.
 
-The version check (`python3 app/tools/release.py check`) runs in CI and fails if the three files and `.release-please-manifest.json` disagree. Don't bump versions by hand.
+The version check (`python3 app/tools/release.py check`) runs in CI and fails if those five files and `.release-please-manifest.json` disagree. Don't bump versions by hand.
 
 ## Security checks
 

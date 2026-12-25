@@ -62,6 +62,8 @@ docker compose exec ollama ollama pull bge-m3
 
 Then drop your Telegram export into `app/data/inbox/`, open <http://127.0.0.1:8080> and choose who to track.
 
+To run the released images from a single compose file and `.env` instead, with every setting set there, follow [installing with Docker Compose](docs/install.md).
+
 The full guide, with your own model server, your own Grafana, the sign-in proxy in front of the web app, connecting an AI client through MCP and the Telegram pull, is [`app/README.md`](app/README.md). To run a released image instead of building, see [running a release](docs/releasing.md#running-a-release-on-the-server).
 
 ## Status
@@ -72,6 +74,7 @@ Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGEL
 
 | Doc | What it covers |
 |---|---|
+| [Installing with Docker Compose](docs/install.md) | The released images from one compose file and `.env`: secrets, settings from the environment, moving an install |
 | [Setup guide](app/README.md) | Installing on a server, importing, the local model, outside models and MCP, development and tests |
 | [Architecture](docs/architecture.md) | How the containers and data fit together |
 | [Metrics reference](docs/metrics-reference.md) | Every metric and rating, the research behind it, and how far to trust it |

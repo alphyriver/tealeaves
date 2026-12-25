@@ -338,6 +338,9 @@ async def _pull_photos(client, conn, seen: dict) -> None:
         photos.housekeep(conn, c)
         wanted = photos.wanted(conn, c)
         photos.keep_only(conn, wanted.values())
+        if photos.place(c)[0] is None:  # storage.photos can't be used now: Status says why, and nothing is fetched
+            conn.commit()
+            return
         accounts: dict[int, list] = {}
         for uid, pid in wanted.items():
             if uid in seen:
