@@ -1,4 +1,4 @@
-"""The Import page (issue #36): uploads moved off Status, and the contents list in three groups.
+"""The Import page (issue #36): uploads moved off Status, and the contents list in five labelled groups (#221).
 
 Needs DATABASE_URL (see conftest.py); skipped without it.
 """
@@ -17,18 +17,46 @@ def _client():
     return TestClient(app)
 
 
-def _groups(page: str) -> list[list[str]]:
+def _groups(page: str) -> list[tuple[str, list[str]]]:
+    """(label, entries) for each labelled group of the contents (#221)."""
     nav = page.split('aria-label="Contents"')[1].split("</nav>")[0]
-    return [re.findall(r"<span>([^<]+)</span>", ol) for ol in nav.split("<ol>")[1:]]
+    out = []
+    for part in nav.split('<div class="group" role="group"')[1:]:
+        key = re.search(r'aria-labelledby="(contents-[a-z]+)"', part).group(1)
+        label = re.search(rf'<p class="group-label" id="{key}">([^<]+)</p>', part).group(1)
+        out.append((label, re.findall(r"<span>([^<]+)</span>", part.split("</ol>")[0])))
+    return out
 
 
-def test_contents_list_has_three_groups(conn):
+def test_contents_list_has_five_labelled_groups(conn):
     page = _client().get("/import").text
-    assert _groups(page) == [["Status", "People", "You", "Ask", "Life events", "Checks", "Analysis log"],
-                             ["Chats", "Telegram", "Import"],
-                             ["Privacy", "Integrations", "Settings"]]
+    assert _groups(page) == [("Reading", ["Overview", "People", "You", "Ask", "Life events"]),
+                             ("Your chats", ["Chats", "Add chats"]),
+                             ("Sharing", ["Waiting and sent", "Connected apps"]),
+                             ("Quality", ["Checks", "Analysis log"]),
+                             ("System", ["Status", "Settings"])]
     assert re.search(r'href="/import" aria-current="page"', page)
     assert "People counts are" not in page  # the counts say what they count, beside each entry
+
+
+def test_overview_and_status_are_each_current_on_their_own_address(conn):
+    home, status = _client().get("/").text, _client().get("/status").text
+    assert re.search(r'href="/" aria-current="page">\s*<span>Overview', home)
+    assert 'href="/status" aria-current' not in home
+    assert re.search(r'href="/status" aria-current="page">\s*<span>Status', status)
+    assert 'href="/" aria-current' not in status
+
+
+def test_moved_addresses_redirect_for_good(conn):
+    client = _client()
+    r = client.get("/integrations", follow_redirects=False)
+    assert r.status_code == 308 and r.headers["location"] == "/apps"
+    r = client.get("/integrations/calls?page=2", follow_redirects=False)
+    assert r.status_code == 308 and r.headers["location"] == "/apps/calls?page=2"
+    r = client.post("/integrations/tokens/5/revoke", follow_redirects=False)
+    assert r.status_code == 308 and r.headers["location"] == "/apps/tokens/5/revoke"  # a POST stays a POST
+    assert client.get("/integrationsx", follow_redirects=False).status_code == 404
+    assert "Connected apps" in client.get("/integrations").text
 
 
 def test_contents_counts_say_what_they_count(conn):

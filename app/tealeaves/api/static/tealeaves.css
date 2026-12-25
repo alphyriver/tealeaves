@@ -33,7 +33,9 @@ body { margin: 0; font: 15px/1.5 var(--sans); font-variant-numeric: tabular-nums
   color: var(--ink); text-decoration: none; display: block; margin-bottom: 2rem; }
 .contents ol { list-style: none; margin: 0; padding: 0; }
 .contents li { margin: 0 0 0.45rem; }
-.contents ol + ol { margin-top: 0.9rem; padding-top: 0.9rem; border-top: 1px solid var(--vein); }
+/* Five groups by what you came to do (#221), each with a quiet label: sentence case, never capitals. */
+.contents .group + .group { margin-top: 0.9rem; padding-top: 0.75rem; border-top: 1px solid var(--vein); }
+.contents .group-label { margin: 0 0 0.4rem; font: 0.8rem/1.2 var(--sans); color: var(--ink-soft); }
 .contents a.entry { display: flex; align-items: baseline; gap: 0.35rem; color: var(--ink); text-decoration: none;
   font: 400 1.05rem/1.3 var(--serif); }
 .contents a.entry.counted::after { content: ""; order: 1; flex: 1; border-bottom: 1px dotted var(--vein); transform: translateY(-0.25em); }

@@ -136,7 +136,7 @@ def test_the_old_pages_lead_to_privacy(conn):
     assert client.get("/outbound", follow_redirects=False).headers["location"] == "/privacy/sent"
     assert client.get("/preview?text=hi there", follow_redirects=False).headers["location"] == "/privacy?text=hi+there#sees"
     nav = client.get("/privacy").text.split('aria-label="Contents"')[1].split("</nav>")[0]
-    assert ">Privacy<" in nav and "Approvals" not in nav and "Anonymiser preview" not in nav
+    assert ">Waiting and sent<" in nav and "Approvals" not in nav and "Anonymiser preview" not in nav
 
 
 def test_finds_can_be_retired_and_restored_by_check_and_day(conn, key, singapore):

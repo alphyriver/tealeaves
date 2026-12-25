@@ -15,25 +15,34 @@
 <nav class="contents" aria-label="Contents">
 <a class="wordmark" href="/">tealeaves</a>
 <details open id="contents"><summary>Contents</summary>
-<ol>
-{{ entry('/', 'Status') }}
+{% set editor = not (request.state.account and request.state.account.access == 'user') %}
+{% macro group(key, label) -%}
+<div class="group" role="group" aria-labelledby="contents-{{key}}"><p class="group-label" id="contents-{{key}}">{{label}}</p>
+<ol>{{ caller() }}</ol></div>
+{%- endmacro %}
+{% call group('reading', 'Reading') %}
+{{ entry('/', 'Overview') }}
 {{ entry('/people', 'People', nav.tracked, unit='tracked') }}
 {{ entry('/you', 'You') }}
 {{ entry('/ask', 'Ask') }}
 {{ entry('/events', 'Life events', nav.events) }}
+{% endcall %}
+{% call group('chats', 'Your chats') %}
+{{ entry('/chats', 'Chats', nav.chats) }}
+{{ entry('/import', 'Add chats') }}
+{% endcall %}
+{% call group('sharing', 'Sharing') %}
+{{ entry('/privacy', 'Waiting and sent', pending_approvals, waiting=True, unit='waiting') }}
+{% if editor %}{{ entry('/apps', 'Connected apps') }}{% endif %}
+{% endcall %}
+{% call group('quality', 'Quality') %}
 {{ entry('/checks', 'Checks') }}
 {{ entry('/log', 'Analysis log') }}
-</ol>
-<ol>
-{{ entry('/chats', 'Chats', nav.chats) }}
-{{ entry('/telegram', 'Telegram') }}
-{{ entry('/import', 'Import') }}
-</ol>
-<ol>
-{{ entry('/privacy', 'Privacy', pending_approvals, waiting=True, unit='waiting') }}
-{% if not (request.state.account and request.state.account.access == 'user') %}{{ entry('/integrations', 'Integrations') }}
-{{ entry('/settings', 'Settings') }}{% endif %}
-</ol>
+{% endcall %}
+{% call group('system', 'System') %}
+{{ entry('/status', 'Status') }}
+{% if editor %}{{ entry('/settings', 'Settings') }}{% endif %}
+{% endcall %}
 {% if request.state.account %}<div class="who"><p>Signed in as {{ request.state.account.username }}{% if request.state.account.access == 'user' %}. This account can read tealeaves but not change it.{% endif %}</p>
 <form method="post" action="/sign-out" class="sign-out"><button class="link">Sign out</button></form></div>{% endif %}
 </details>

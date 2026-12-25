@@ -28,7 +28,7 @@ router = APIRouter()
 WAITING_OK = ("/waiting", "/sign-out")
 READ_ONLY = ("GET", "HEAD")
 USER_POSTS = ("/sign-out",)                                       # the only change a user may make (#190)
-ADMIN_PAGES = re.compile(r"^/(settings|integrations)(/|$)|^/chats/\d+/delete$|^/people/\d+/merge(/|$)")
+ADMIN_PAGES = re.compile(r"^/(settings|apps|integrations)(/|$)|^/chats/\d+/delete$|^/people/\d+/merge(/|$)")
 USER_REFUSED = b"Only an admin can change tealeaves. This account can read every page.\n"
 
 

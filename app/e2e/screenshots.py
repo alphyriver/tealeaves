@@ -153,9 +153,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
     return [
-        ("status", "/", {}),
-        ("status-backup-failed", "/", {"backup": "failed"}),
-        ("status-gpu-held", "/", {"gpu_hold": True}),
+        ("status", "/status", {}),
+        ("contents-open", "/people", {"contents_open": True}),
+        ("status-backup-failed", "/status", {"backup": "failed"}),
+        ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("people", "/people", {}),
         ("person", f"/people/{mei}", {}),
         ("you", "/you", {}),
@@ -183,13 +184,13 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-privacy", "/settings/privacy", {}),
         ("settings-server", "/settings/server", {}),
         ("settings-server-outside", "/settings/server", {"reader": "outside"}),
-        ("integrations", "/integrations", {"heartbeat": 0.2}),
-        ("integrations-not-answering", "/integrations", {"heartbeat": 10}),
+        ("integrations", "/apps", {"heartbeat": 0.2}),
+        ("integrations-not-answering", "/apps", {"heartbeat": 10}),
         # the live check (#17): pointed at this web app's own /healthz, which answers like the MCP server's; and at a
         # port nothing listens on
-        ("integrations-live", "/integrations", {"mcp_url": "self"}),
-        ("integrations-live-down", "/integrations", {"mcp_url": "http://127.0.0.1:9"}),
-        ("integrations-calls", "/integrations/calls", {}),
+        ("integrations-live", "/apps", {"mcp_url": "self"}),
+        ("integrations-live-down", "/apps", {"mcp_url": "http://127.0.0.1:9"}),
+        ("integrations-calls", "/apps/calls", {}),
         ("runs", "/runs", {}),
         ("run", f"/runs/{seeded['pinned_run']}", {}),
         ("run-checked", "/runs/2", {}),
@@ -262,6 +263,8 @@ def main(argv=None) -> int:
                 status = res.status if res else 0
                 if setup.get("banner"):  # the session ended while the page was open (session.js)
                     page.evaluate("document.dispatchEvent(new CustomEvent('tl:signed-out'))")
+                if setup.get("contents_open"):  # the Contents disclosure, opened as on a phone (#221)
+                    page.evaluate("document.getElementById('contents').open = true")
                 if status >= 400:
                     problems.append(f"{name} ({width_name}): HTTP {status}")
                 problems += [f"{name} ({width_name}): {e}" for e in errors]

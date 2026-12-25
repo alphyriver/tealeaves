@@ -70,7 +70,7 @@ class ScopedServer(MCPServer):
         if not _allowed(name):
             if caller is not None and name in tokens.TOOLS:
                 await anyio.to_thread.run_sync(_record, caller, name, args, "refused", "not in this token's scope")
-            raise ToolError(f"This token may not use {name}. Its scope is set on the Integrations page.")
+            raise ToolError(f"This token may not use {name}. Its scope is set on the Connected apps page.")
         state: dict = {}
         mark = _CALL.set(state)
         try:

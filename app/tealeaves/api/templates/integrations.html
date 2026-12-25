@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% block title %}Integrations{% endblock %}{% block body %}
+{% extends "base.html" %}{% block title %}Connected apps{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set qerror = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error or qerror %}<p class="bad">{{ error or qerror }}</p>{% endif %}
 <p class="lede">Let other apps ask tealeaves questions. Each app gets its own token, which you can limit, rotate or
@@ -10,7 +10,7 @@ else that has left this server.</p>
 <p class="state">{% if not mcp_on %}<span class="bad">Off: mcp.enabled is false in config.yaml.</span>{% elif mcp_down %}<span class="bad">Not answering.</span>{% elif last_call %}Last call {{ last_call }}.{% else %}No calls yet.{% endif %}</p></div>
 {% if mcp_down %}<div class="asknew" role="alert"><p><b>The MCP server isn't answering.</b> Connected apps can't reach tealeaves until it is back.
 {% if mcp_live %}Asked at {{ mcp_live.at }}: {{ mcp_live.why }}.{% elif mcp_beat %}Last answer: {{ mcp_beat }}.{% else %}It hasn't answered since it was last started.{% endif %}</p>
-<a class="button-link" href="/integrations">Reload to check again</a></div>{% endif %}
+<a class="button-link" href="/apps">Reload to check again</a></div>{% endif %}
 <p class="key">Through the MCP server on your network. An MCP client can list people, read profiles, open loops,
 metrics and import status, always as stand-ins such as Person_001. Real names never leave this server, whatever the token.</p>
 <p class="key" id="summaries-and-search">A token given Summaries and search also reads conversation summaries, topics and
@@ -60,11 +60,11 @@ a terminal take the same three things: the name <code>tealeaves</code>, the addr
 <td>{{ t.used }}</td>
 <td>{{ t.can }}
 <details class="scope"><summary>Change</summary>
-<form method="post" action="/integrations/tokens/{{ t.id }}/scope"><input type="hidden" name="preset" value="custom">
+<form method="post" action="/apps/tokens/{{ t.id }}/scope"><input type="hidden" name="preset" value="custom">
 {% for name, label in tools.items() %}<label><input type="checkbox" name="tool" value="{{ name }}"{% if name in t.scope %} checked{% endif %}> {{ label }}</label>{% endfor %}
 <button>Save</button></form></details></td>
-<td class="acts"><form class="inline" method="post" action="/integrations/tokens/{{ t.id }}/rotate"><button>Rotate</button></form>
-<form class="inline" method="post" action="/integrations/tokens/{{ t.id }}/revoke"><button class="danger">Revoke</button></form></td>
+<td class="acts"><form class="inline" method="post" action="/apps/tokens/{{ t.id }}/rotate"><button>Rotate</button></form>
+<form class="inline" method="post" action="/apps/tokens/{{ t.id }}/revoke"><button class="danger">Revoke</button></form></td>
 </tr>{% endfor %}
 {% if server_token %}<tr>
 <td class="name">The server token<br><span class="muted">Set in secrets/mcp_token on the server.</span></td>
@@ -77,7 +77,7 @@ a terminal take the same three things: the name <code>tealeaves</code>, the addr
 <p class="key">No tokens yet. Make one for each app or computer that should reach tealeaves, so you can stop one without touching the others.</p>
 {% endif %}
 
-<form class="newtoken" method="post" action="/integrations/tokens">
+<form class="newtoken" method="post" action="/apps/tokens">
 <label class="field">Name<input type="text" name="name" maxlength="40" placeholder="e.g. laptop" value="{{ form.name or '' }}" required></label>
 <label class="field">Can use<select name="preset">
 {% for key, (label, _) in presets.items() %}<option value="{{ key }}"{% if form.preset == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
@@ -109,7 +109,7 @@ server needs a sign-in of its own first (OAuth), not only a token.</p>
 <tr><th>When</th><th>Token</th><th>Asked for</th><th>Result</th></tr>
 {% for r in calls %}<tr><td>{{ r.when }}</td><td>{{ r.token }}</td><td>{{ r.asked }}</td><td{% if r.status != 'ok' %} class="bad"{% endif %}>{{ r.result }}</td></tr>{% endfor %}
 </table>
-{% if calls_total > calls|length %}<p><a href="/integrations/calls">See all {{ "{:,}".format(calls_total) }} calls</a></p>{% endif %}
+{% if calls_total > calls|length %}<p><a href="/apps/calls">See all {{ "{:,}".format(calls_total) }} calls</a></p>{% endif %}
 {% else %}
 <p class="key">No calls yet. Each call from a connected app is listed here with the token that made it.</p>
 {% endif %}
