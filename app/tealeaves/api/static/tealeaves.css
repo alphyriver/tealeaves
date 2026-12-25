@@ -776,7 +776,7 @@ td.name > .avatar { position: absolute; left: 0.6rem; top: 0.65rem; }
 .pickbar:focus { outline: none; }
 .pickbar p { margin: 0; font-size: 0.9rem; }
 .pickbar .hint { grid-area: 1 / 1 / -1 / -1; color: var(--ink-soft); }
-.pickbar .count { grid-area: 1 / 1; font-weight: 500; }
+.pickbar .count { grid-area: 1 / 1; font-weight: 500; min-height: 1.5em; }  /* as tall empty as with its words */
 .pickbar .acts { grid-area: 1 / 2; display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; justify-content: flex-end; visibility: hidden; }
 .pickbar button.link { padding: 0 0.5rem; }
 .pickbar.on { background: var(--paper-deep); border-color: var(--vein); z-index: 2; }
