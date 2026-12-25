@@ -34,6 +34,10 @@ STATUSES = {
     "stable": "Stable across halves",
     "unstable": "Not stable across halves",
 }
+# The tag each status wears (tealeaves.css): green where two readings agree, brown where a reading still asks for
+# care, and no colour for plain counting. The Overview's tags use the same ones.
+TAG_CLASS = {"descriptive": "count", "unchecked": "model", "agree": "agree", "disagree": "model",
+             "stable": "agree", "unstable": "model"}
 KAPPA_AGREE = 0.4    # Cohen's kappa at which two raters' yes/no answers are said to agree ("moderate" from 0.41,
                      # Landis and Koch 1977)
 REVIEWER = "the reviewing model, via MCP"
@@ -461,7 +465,7 @@ def table(statuses: dict) -> list[dict]:
             figure = "; ".join(parts)
         out.append({"key": m.key, "name": m.name, "made": MAKERS[m.made][0].upper() + MAKERS[m.made][1:],
                     "status": status,
-                    "status_name": STATUSES[status], "figure": figure})
+                    "status_name": STATUSES[status], "tag": TAG_CLASS[status], "figure": figure})
     return out
 
 

@@ -18,8 +18,10 @@ OLD_LOOP = timedelta(days=14)    # your own open loops older than this wait for 
 USUAL_WEEKS = 12                 # a person's usual conversations a week, from the weeks before "since"
 PEOPLE_ROWS = 12
 
-TAGS = {"count": ("Counted", "count"), "unchecked": ("Model, not checked", "model"),
-        "agree": ("Models agree", "agree"), "disagree": ("Models disagree", "model")}
+TAGS = {"count": ("Counted", check_status.TAG_CLASS["descriptive"]),
+        "unchecked": ("Model, not checked", check_status.TAG_CLASS["unchecked"]),
+        "agree": ("Models agree", check_status.TAG_CLASS["agree"]),
+        "disagree": ("Models disagree", check_status.TAG_CLASS["disagree"])}
 
 
 def visit(conn, account_id: int | None, now: datetime) -> datetime | None:

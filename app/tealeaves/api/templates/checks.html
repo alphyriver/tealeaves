@@ -89,8 +89,8 @@ You approve the first request of each kind before anything is sent, and nothing 
 <section class="wide" data-key="status">
 <h2>How far each metric is checked</h2>
 <p class="key">Worked out from the checks above, never set by hand. A metric made by a model is AI, not checked, until the reviewing model's answers through the MCP server can be set against the local model's: then the two agree at a rank agreement of {{ agree_at }} or more (a kappa of {{ kappa_agree }} or more for a yes or no), over at least {{ agree_from }} people or conversations, or they disagree. Agreeing shows the two are consistent, not that they are right. A descriptive metric can be checked for stability too: whether it ranks people alike in the earlier and later halves of each history, at a rank agreement of {{ agree_at }} or more.</p>
-<table class="checks"><tr><th scope="col">Metric</th><th scope="col">Made by</th><th scope="col">Status</th><th scope="col">Figure</th></tr>
-{% for m in made %}<tr data-status="{{ m.status }}"><td>{{ m.name }}</td><td>{{ m.made }}</td><td>{{ m.status_name }}</td><td class="muted">{{ m.figure or '' }}</td></tr>{% endfor %}
+<table class="checks metrics"><thead><tr><th scope="col">Metric</th><th scope="col">Made by</th><th scope="col">Status</th><th scope="col">Figure</th></tr></thead>
+<tbody>{% for m in made %}<tr data-status="{{ m.status }}"><td>{{ m.name }}</td><td>{{ m.made }}</td><td class="status"><span class="tag {{ m.tag }}">{{ m.status_name }}</span></td><td class="muted">{{ m.figure or '' }}</td></tr>{% endfor %}</tbody>
 </table>
 <p class="key">Descriptive, with no model involved: {% for n in status_table|selectattr('status', 'equalto', 'descriptive')|map(attribute='name') %}{{ n[0]|lower }}{{ n[1:] }}{{ ', ' if not loop.last }}{% endfor %}.</p>
 </section>
