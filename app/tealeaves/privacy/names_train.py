@@ -471,6 +471,8 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
         if gpu is not None and keep is None:
             keep = held.enter_context(gpu)
         partial = target.with_name(target.name + ".partial")  # beside it, so the move at the end is a rename
+        # Weights learned from the chats: a run that fails after writing them leaves none behind (#255).
+        held.callback(shutil.rmtree, partial, ignore_errors=True)
         model, tokenizer = train(train_ex, st, keep)
         shutil.rmtree(partial, ignore_errors=True)
         model.save_pretrained(partial)
@@ -478,14 +480,14 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
         detector = names.TrainedDetector(str(partial), float(c.get("anonymiser.name_model.threshold") or 0.5),
                                          st.device)
         result = evaluate(detector, test_ex)
-    meta = {"name": target.name, "version": VERSION, "base": st.base, "labels": list(LABELS),
-            "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            "commit": os.environ.get("TEALEAVES_COMMIT", "unknown"), "settings": asdict(st), **counts,
-            "held_out": result}
-    (partial / names.META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")
-    if target.exists():
-        shutil.rmtree(target)
-    partial.rename(target)
+        meta = {"name": target.name, "version": VERSION, "base": st.base, "labels": list(LABELS),
+                "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "commit": os.environ.get("TEALEAVES_COMMIT", "unknown"), "settings": asdict(st), **counts,
+                "held_out": result}
+        (partial / names.META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        if target.exists():
+            shutil.rmtree(target)
+        partial.rename(target)
     printer(recall_line(result))
     printer(f"ordinary words it would replace in {counts['test_without_names']:,} messages without names: "
             f"{result.get('ordinary_replaced', 0)} in {result.get('words_without_names', 0):,} words")

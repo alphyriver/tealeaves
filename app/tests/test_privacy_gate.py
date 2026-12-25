@@ -462,3 +462,28 @@ def test_without_the_gateways_key_the_gateway_isnt_asked(conn, monkeypatch):
     gate._forget_place()
     _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen"}], key=True)
     assert gate.reader_place(c) == "lan"   # with the key, as in the worker, it asks the gateway
+
+
+def test_a_trained_model_from_before_someone_was_forgotten_asks_to_be_trained_again(conn, monkeypatch):
+    from zoneinfo import ZoneInfo
+
+    from tealeaves.api.app import _gate_rows
+    c = _all_good(monkeypatch)
+    _measured(conn)
+    trained = datetime.fromisoformat(TRAINED["trained_at"])
+    conn.execute("INSERT INTO persons (display_name, forgotten_at) VALUES ('Forgotten person', %s), "
+                 "('Forgotten person', %s), ('Ann Example', NULL)",
+                 (trained - timedelta(days=1), trained + timedelta(days=1)))
+    st = gate.status(conn, c)
+    check = _by_key(st)["name_model"]
+    assert st["open"] and check["ok"] and check["forgotten_since"] == 1  # only the one forgotten after training
+    row = next(r for r in _gate_rows(st, ZoneInfo("UTC")) if r["what"] == "Name model")
+    assert row["detail"] == ("On and answering (trained, v1). It was trained before 1 person was forgotten, so it "
+                             "still holds what it learned from their names. Train it again on the server: "
+                             "names-train --replace.")
+    # GLiNER learned nothing from the archive; a model without a training time can't be compared
+    assert gate.forgotten_since(conn, GLINER) == 0
+    assert gate.forgotten_since(conn, {**TRAINED, "trained_at": None}) == 0
+    assert gate.forgotten_since(conn, {**TRAINED, "trained_at": "not a time"}) == 0
+    assert gate.forgotten_since(conn, {**TRAINED, "trained_at": "2026-12-01T00:00:00"}) == 2  # no zone: UTC
+    assert gate.forgotten_since(conn, None) == 0

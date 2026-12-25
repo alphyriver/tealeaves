@@ -639,3 +639,22 @@ def test_free_gpu_empties_the_cuda_cache_only_on_a_gpu(monkeypatch):
     assert emptied == [1]
     monkeypatch.setitem(sys.modules, "torch", None)  # torch not installed: nothing to free
     names_train._free_gpu("cuda")
+
+
+def test_a_run_that_fails_after_writing_the_weights_leaves_none_behind(conn, tmp_path, monkeypatch):
+    _archive(conn)
+    monkeypatch.setattr(names_train, "train", lambda ex, st, on_epoch=None:
+                        (_Saved(["config.json", "model.safetensors"]), _Saved(["tokenizer.json"])))
+
+    class Broken:
+        def __init__(self, path, threshold, device):
+            assert os.path.exists(os.path.join(path, "config.json"))  # the weights were written
+            raise RuntimeError("out of memory")
+
+    monkeypatch.setattr(names, "TrainedDetector", Broken)
+    c = cfg.Config(cfg.DEFAULTS)
+    out = tmp_path / "names" / "v1"
+    out.parent.mkdir()
+    with pytest.raises(RuntimeError):
+        names_train.run(conn, c, names_train.Settings(test_share=0.5, device="cpu"), str(out), printer=lambda _m: None)
+    assert list(out.parent.iterdir()) == []  # no v1, and no v1.partial
