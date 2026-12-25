@@ -1,6 +1,6 @@
-{% extends "base.html" %}{% from "_imports.html" import imports_table %}{% from "_notice.html" import notice, problems %}{% from "_runs.html" import runs_table %}{% block title %}Status{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import notice, problems %}{% block title %}Status{% endblock %}{% block body %}
 {% set st = steps %}{% set msg = request.query_params.get('msg') %}{% if msg %}<p class="ok">{{msg}}</p>{% endif %}
-{% set fresh = not counts[0] and not imports %}
+{% set fresh = not counts[0] and not imports_any %}
 {% if fresh %}
 <div class="firstrun" data-key="lede"><p class="title">Nothing has been read yet.</p>
 <p>tealeaves reads your chats on this server and draws how your conversations change over time. Start by connecting
@@ -59,22 +59,6 @@ Nothing has been read yet. The first import is listed below as it runs.
 <p class="stepnote" data-flash>{{ s.note }}</p>
 </li>{% endfor %}
 </ol>
-</section>
-{% endif %}
-
-<section class="wide" id="imports" data-key="imports">
-<h2>Imports and pulls</h2>
-<p class="key">Every way messages came in, newest first: Telegram pulls and the exports you uploaded.</p>
-{{ imports_table(imports, last_pull, pull_waiting) }}
-<p class="muted" data-live-skip>{% if imports_total > imports|length %}<a href="/imports">See all {{ "{:,}".format(imports_total) }} imports and pulls</a>, 50 to a page. {% endif %}<a href="/import">Add an export</a></p>
-</section>
-
-{% if runs or runs_total %}
-<section class="wide" id="runs" data-key="runs">
-<h2>Analysis runs</h2>
-<p class="key">Each time the worker counts messages or asks the model something, it records a run with the models and prompts it used. These are the latest run of each kind and the runs you pinned. Pin a run to keep it as a baseline: its counts and the model's output stay after later runs replace them.</p>
-{{ runs_table(runs, '/#runs') }}
-<p class="muted" data-live-skip>{% if runs_total > runs|length %}<a href="/runs">See all {{ "{:,}".format(runs_total) }} runs</a>, 50 to a page. {% endif %}<a href="/log">Write a question in the analysis log</a> before you look at a run's numbers.</p>
 </section>
 {% endif %}
 

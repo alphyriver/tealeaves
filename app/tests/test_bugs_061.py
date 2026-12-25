@@ -42,7 +42,7 @@ def test_try_again_puts_a_failed_job_back_and_leaves_other_jobs_alone(conn):
     failed, done = _job(conn, "failed"), _job(conn, "done", key="session_summary:8")
     conn.commit()
     c = _client()
-    assert c.post(f"/jobs/{failed}/retry", follow_redirects=False).headers["location"] == "/"
+    assert c.post(f"/jobs/{failed}/retry", follow_redirects=False).headers["location"] == "/status"
     assert conn.execute("SELECT status, attempts, last_error, finished_at FROM jobs WHERE id = %s",
                         (failed,)).fetchone() == ("pending", 0, None, None)  # the failed try's error is cleared
     res = c.post(f"/jobs/{done}/retry", follow_redirects=False)

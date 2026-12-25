@@ -1,5 +1,4 @@
-{% extends "base.html" %}{% block title %}Analysis log{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/">Status</a> / <a href="/runs">Analysis runs</a></p>{% endblock %}
+{% extends "base.html" %}{% from "_runs.html" import runs_table %}{% block title %}Analysis log{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok" role="status">{{ msg }}</p>{% endif %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
@@ -46,4 +45,13 @@ shows what you expected before you opened the data.</p>
 {% else %}<p class="key">No entries yet. Write the first question above, before you open the numbers it is about.</p>{% endif %}
 <p class="key">Entries stay on this server in their own table. The dashboards' database role can't read them, and no
 connected app can.</p>
+
+{% if runs or runs_total %}
+<section class="wide" id="runs" data-key="runs">
+<h2>Analysis runs</h2>
+<p class="key">Each time the worker counts messages or asks the model something, it records a run with the models and prompts it used. These are the latest run of each kind and the runs you pinned. Pin a run to keep it as a baseline: its counts and the model's output stay after later runs replace them.</p>
+{{ runs_table(runs, '/log#runs') }}
+{% if runs_total > runs|length %}<p class="muted"><a href="/runs">See all {{ "{:,}".format(runs_total) }} runs</a>, 50 to a page.</p>{% endif %}
+</section>
+{% endif %}
 {% endblock %}

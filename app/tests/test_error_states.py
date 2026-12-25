@@ -302,7 +302,7 @@ def test_an_export_the_importer_refuses_is_listed_with_why(conn, inbox, monkeypa
     status, error, name = conn.execute("SELECT status, error, file_name FROM imports").fetchone()
     assert (status, name) == ("failed", "locked.zip")
     assert error == "not a Telegram export: no result.json or messages.html in it"
-    assert "not a Telegram export" in _flat(_client().get("/").text)
+    assert "not a Telegram export" in _flat(_client().get("/chats").text)
 
 
 # ---------------------------------------------------------------- the Claude budget

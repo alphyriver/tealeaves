@@ -69,11 +69,11 @@ def test_contents_counts_say_what_they_count(conn):
     assert '<span class="count waiting">1 waiting</span>' in nav
 
 
-def test_status_no_longer_holds_the_upload_form(conn):
-    page = _client().get("/").text
-    assert 'class="dropzone"' not in page
-    assert '<a href="/import">Add an export</a>' in page
-    assert 'id="imports"' in page
+def test_status_holds_neither_the_upload_form_nor_the_imports(conn):
+    page = _client().get("/status").text
+    assert 'class="dropzone"' not in page and 'id="imports"' not in page and 'id="runs"' not in page
+    chats = _client().get("/chats").text  # the imports moved to Chats (#222)
+    assert 'id="imports"' in chats and '<a href="/import">Add chats</a>' in chats
 
 
 def test_upload_lands_in_the_inbox_and_returns_to_import(conn, tmp_path, monkeypatch):

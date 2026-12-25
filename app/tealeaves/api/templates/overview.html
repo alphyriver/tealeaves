@@ -1,0 +1,45 @@
+{% extends "base.html" %}{% from "_notice.html" import problems %}{% block title %}Overview{% endblock %}{% block body %}
+{% set msg = request.query_params.get('msg') %}{% if msg %}<p class="ok" role="status">{{msg}}</p>{% endif %}
+{% if not o.messages %}
+<div class="firstrun" data-key="lede"><p class="title">Nothing has been read yet.</p>
+<p>tealeaves reads your chats on this server and draws how your conversations change over time. Start by connecting
+Telegram, or by uploading an export of one chat.</p>
+<div class="acts">{% if o.creds %}<a class="button-link primary-link" href="/telegram">Connect Telegram</a>{% endif %}<a class="button-link" href="/import">Upload an export</a></div>
+{% if not o.creds %}<p class="muted">Connecting Telegram needs API access set up on the server first (see the README), so uploading an export is the way in for now.</p>{% endif %}
+</div>
+{% else %}
+<p class="lede" data-key="lede">{% if o.first %}What changed in the last 7 days, and what is waiting for you.{% else %}What changed since you last looked, on {{ o.since.strftime('%A %-d %B') }}, and what is waiting for you.{% endif %}</p>
+{% endif %}
+{{ problems(paused) }}
+
+<div class="overview">
+<section aria-labelledby="ov-waiting" data-key="waiting">
+<h2 id="ov-waiting">Waiting for you</h2>
+{% if o.waiting or o.new_chats %}
+<p class="key">Each of these stays here until you act on it.</p>
+{% for w in o.waiting %}<div class="ov-row" data-row="{{ w.key }}"><p>{{ w.text }}</p><a class="button-link{{ ' primary-link' if w.primary }}" href="{{ w.href }}">{{ w.action }}</a></div>
+{% endfor %}
+{% if o.new_chats %}<div class="ov-row" data-row="new-chats"><p>{{ o.new_chats }} new chat{{ 's' if o.new_chats != 1 }} on Telegram {{ 'are' if o.new_chats != 1 else 'is' }} waiting for you to say whether to pull {{ 'them' if o.new_chats != 1 else 'it' }}.</p><a class="button-link" href="/telegram">Decide about {{ o.new_chats }} chat{{ 's' if o.new_chats != 1 }}</a></div>{% endif %}
+{% else %}<p class="muted">Nothing is waiting for you.</p>{% endif %}
+</section>
+
+<section aria-labelledby="ov-since" data-key="since">
+<h2 id="ov-since">{{ 'In the last 7 days' if o.first else 'Since your last visit' }}</h2>
+{% if not o.tracked %}<p class="muted">You don't track anyone yet, so there is nothing to compare. <a href="/people">Choose people to track</a></p>
+{% elif o.people %}
+<p class="key">Tracked people whose numbers or readings changed. The tag says how each line was made.</p>
+{% for p in o.people %}<div class="ov-who"><a class="name" href="/people/{{ p.pid }}">{{ p.name }}</a>
+<ul>{% for l in p.lines %}<li><p>{{ l.text }}</p><span class="tag {{ l.tag[1] }}">{{ l.tag[0] }}</span></li>{% endfor %}</ul></div>
+{% endfor %}
+<p class="ov-more"><a href="/people">All {{ o.tracked }} tracked {{ 'person' if o.tracked == 1 else 'people' }}</a></p>
+{% else %}<p class="muted">Nothing changed for the {{ o.tracked }} {{ 'person' if o.tracked == 1 else 'people' }} you track. <a href="/people">See everyone you track</a></p>{% endif %}
+</section>
+
+<section aria-labelledby="ov-chats" data-key="chats">
+<h2 id="ov-chats">Your chats</h2>
+<p>{% if o.chats %}{{ o.chats.text }}{% else %}No chats have come in yet.{% endif %} <a href="/chats">See your chats</a></p>
+</section>
+
+<p class="ov-system{{ ' bad' if not o.system.ok }}" data-key="system">{{ o.system.text }} <a href="/status">See Status</a></p>
+</div>
+{% endblock %}
