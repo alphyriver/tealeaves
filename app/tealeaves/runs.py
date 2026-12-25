@@ -111,13 +111,16 @@ def _openai_model(entry: dict) -> dict[str, Any]:
     return out
 
 
+BUNDLED_OLLAMA = "http://ollama:11434"  # the url for kind ollama when llm.model_server.url is unset
+
+
 def model_server(c) -> tuple[str, str]:
-    """(kind, url) of the server that runs the local models. llm.ollama_url is the older name for the
-    Ollama URL and still works when llm.model_server.url is not set."""
+    """(kind, url) of the server that runs the local models. Unset, the url is the bundled Ollama's for kind ollama.
+    A config.yaml's retired llm.ollama_url is read as llm.model_server.url (config.upgrade_old_names)."""
     kind = c.get("llm.model_server.kind") or "ollama"
     if kind not in MODEL_SERVER_KINDS:
         raise ValueError(f"llm.model_server.kind must be one of {', '.join(MODEL_SERVER_KINDS)}, not {kind!r}")
-    url = c.get("llm.model_server.url") or (c.get("llm.ollama_url") if kind == "ollama" else None) or ""
+    url = c.get("llm.model_server.url") or (BUNDLED_OLLAMA if kind == "ollama" else None) or ""
     return kind, url.rstrip("/")
 
 

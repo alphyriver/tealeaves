@@ -70,9 +70,12 @@ def test_default_is_the_bundled_ollama_with_digests(monkeypatch, secrets):
 
 
 def test_older_ollama_url_setting_still_works(monkeypatch, secrets):
+    from tealeaves.config import upgrade_old_names
     seen = make_calls(monkeypatch)
     seen.routes["http://gpu-box:11434/api/tags"] = {"models": []}
-    out = runs.model_server_models(conf({"ollama_url": "http://gpu-box:11434/"}))
+    data = {"llm": {"ollama_url": "http://gpu-box:11434/"}}
+    upgrade_old_names(data)  # retired in 0.12.0 (#162): read as llm.model_server.url
+    out = runs.model_server_models(conf(data["llm"]))
     assert out == {"kind": "ollama", "models": {}}
 
 

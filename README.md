@@ -78,6 +78,7 @@ Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGEL
 | [Privacy and anonymisation](docs/privacy.md) | What can leave the server and how |
 | [Threat model](docs/threat-model.md) | What tealeaves protects, from whom, how, what is left to you, and rotating secrets |
 | [Stock-take](docs/stock-take.md) | What's built, what's missing, what's untested |
+| [What 1.x keeps stable](docs/stability.md) | The config keys, migrations and MCP tools 1.x keeps, and how one is retired |
 | [Releasing](docs/releasing.md) | How versions, images and GitHub releases are made, and how to run a released image |
 | [Upgrading Postgres](docs/upgrading-postgres.md) | The automatic move from Postgres 16 to 19, and rolling back |
 | [Release notes](CHANGELOG.md) | What each release changed |
