@@ -32,7 +32,7 @@ from ..privacy import forget as forget_store
 from .. import checks as check_store
 from .. import ask as ask_store
 from .. import llm as llm_client
-from .. import analysis_log, auth, check_status, db, health, jobs, photos, rebuild, regression, runs, traits
+from .. import analysis_log, auth, check_status, db, eligible, health, jobs, photos, rebuild, regression, runs, traits
 from ..analysis import tiny
 from ..mcp_server import tokens
 from ..metrics import push
@@ -646,44 +646,59 @@ def _ask_people(conn) -> list[tuple[int, str]]:
              AND id IS DISTINCT FROM %s ORDER BY lower(display_name), id""", (db.me_person_id(conn),)).fetchall()
 
 
-def _ask_coverage(conn) -> tuple[int, int]:
-    """(conversations a question can reach, conversations with a summary): a summary is reachable once embedded."""
+def _ask_coverage(conn) -> tuple[int, int, int]:
+    """(conversations a question can reach, summarised conversations that may be searched, summarised ones left out
+    because their chat or person is kept out): a summary is reachable once embedded."""
     embed = llm_client.embed_alias(cfg.Config.load(conn))
     return conn.execute(
-        """SELECT count(e.id), count(*) FROM findings f
+        f"""SELECT count(e.id) FILTER (WHERE {eligible.CONVERSATION}), count(*) FILTER (WHERE {eligible.CONVERSATION}),
+                   count(*) FILTER (WHERE NOT {eligible.CONVERSATION})
+           FROM findings f JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
+           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
            LEFT JOIN embeddings e ON e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
                 AND e.finding_id = f.id
            WHERE f.kind = 'summary' AND f.superseded_by IS NULL""", (embed,)).fetchone()
 
 
 @app.get("/ask", response_class=HTMLResponse)
-def ask_page(request: Request, error: str | None = None, deleted: str | None = None, q: str = "",
-             person: str = "", date_from: str = "", date_to: str = ""):
+def ask_page(request: Request, error: str | None = None, deleted: str | None = None):
+    return _ask_form(request, error=error, deleted=deleted)
+
+
+def _ask_form(request: Request, error: str | None = None, deleted: str | None = None, draft: dict | None = None,
+              status: int = 200):
+    """The Ask page; draft fills the form with what was typed when a question couldn't be asked."""
     with db.tx() as conn:
         tz = ZoneInfo(_tz_name(conn))
         rows, total = ask_store.recent(conn), ask_store.count(conn)
         people = _ask_people(conn)
-        reachable, summarised = _ask_coverage(conn)
+        reachable, summarised, kept_out = _ask_coverage(conn)
         # questions run on the GPU queue: while a one-off job holds it, say so where a question waits
         hold = _gpu_paused(conn, tz) if any(r["state"] == "waiting" for r in rows) else None
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
-    return render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
-                  summarised=summarised, error=error, deleted=deleted, hold=hold,
-                  form={"q": q, "person": person, "date_from": date_from, "date_to": date_to})
+    page = render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
+                  summarised=summarised, kept_out=kept_out, error=error, deleted=deleted, hold=hold,
+                  form=draft or {"q": "", "person": "", "date_from": "", "date_to": ""})
+    page.status_code = status
+    return page
 
 
 @app.post("/ask")
-def ask_submit(question: str = Form(""), person: str = Form(""), date_from: str = Form(""), date_to: str = Form("")):
+def ask_submit(request: Request, question: str = Form(""), person: str = Form(""), date_from: str = Form(""),
+               date_to: str = Form("")):
+    """A question that can't be asked comes back in this answer with what was typed, never through an address: those
+    are kept in the browser's history and in access logs (#280)."""
+    problem = None
     with db.tx() as conn:
         try:
             qid = ask_store.ask(conn, question, person, date_from, date_to)
         except ask_store.QuestionError as e:
             conn.rollback()
-            from urllib.parse import urlencode
-            keep = {"error": str(e), "q": question[:ask_store.MAX_QUESTION], "person": person,
-                    "date_from": date_from, "date_to": date_to}
-            return RedirectResponse("/ask?" + urlencode({k: v for k, v in keep.items() if v}), status_code=303)
+            problem = str(e)
+    if problem:
+        return _ask_form(request, error=problem, status=422,
+                         draft={"q": question, "person": person, "date_from": date_from, "date_to": date_to})
     return RedirectResponse(f"/ask/{qid}", status_code=303)
 
 

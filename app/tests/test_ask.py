@@ -188,6 +188,63 @@ def test_excluded_chats_and_superseded_summaries_are_left_out(conn, chat):
     assert ask.get(conn, qid)["read"] == []
 
 
+@pytest.mark.parametrize("out, back", [
+    ("UPDATE chats SET excluded = true, skipped_reason = 'excluded' WHERE id = %(chat)s",
+     "UPDATE chats SET excluded = false, skipped_reason = NULL WHERE id = %(chat)s"),
+    ("UPDATE chats SET skipped_reason = 'size' WHERE id = %(chat)s",
+     "UPDATE chats SET skipped_reason = NULL WHERE id = %(chat)s"),
+    ("UPDATE chats SET deleted_at = now() WHERE id = %(chat)s", "UPDATE chats SET deleted_at = NULL WHERE id = %(chat)s"),
+    ("UPDATE persons SET excluded = true WHERE id = %(person)s",
+     "UPDATE persons SET excluded = false WHERE id = %(person)s"),
+    ("UPDATE persons SET forgotten_at = now() WHERE id = %(person)s",
+     "UPDATE persons SET forgotten_at = NULL WHERE id = %(person)s")],
+    ids=["chat kept out", "chat skipped", "chat deleted", "person kept out", "person forgotten"])
+def test_what_is_counted_as_searchable_is_what_a_question_finds(conn, chat, out, back):
+    """One rule for the count on the page and for the search (#280), and allowing it again brings everything back."""
+    from tealeaves import ask
+    from tealeaves.analysis import llm_jobs
+    chat_id, pid, sids = chat
+
+    def reads():
+        qid = ask.ask(conn, "about 1")
+        llm_jobs.job_ask(_ctx(conn, llm=AskLLM()), {"question_id": qid})
+        conn.commit()
+        return len(ask.get(conn, qid)["read"])
+
+    ids = {"chat": chat_id, "person": pid}
+    conn.execute(out, ids)
+    assert reads() == 0
+    page = _client().get("/ask").text
+    assert "can be searched" not in page and "There is nothing to answer from." in page
+    assert "4 summarised conversations are left out, because you keep out the chat or the person." in page
+    conn.execute(back, ids)
+    assert reads() == 4
+    page = _client().get("/ask").text
+    assert "4 of 4 summarised conversations can be searched" in page and "left out" not in page
+
+
+def test_the_count_tells_apart_what_is_searched_and_what_is_left_out(conn, chat):
+    group = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, title, excluded, skipped_reason)
+                            VALUES ('telegram', '901', 'group', 'Climbing', true, 'excluded') RETURNING id""").fetchone()[0]
+    mid = conn.execute("""INSERT INTO messages (chat_id, platform_message_id, sent_at, is_me, body)
+                          VALUES (%s, '1', now(), true, 'A climb?') RETURNING id""", (group,)).fetchone()[0]
+    sid = conn.execute("""INSERT INTO sessions (chat_id, started_at, ended_at, first_message_id, last_message_id,
+                                                message_count, gap_hours, content_hash)
+                          VALUES (%s, now(), now(), %s, %s, 1, 6, 'x')
+                          RETURNING id""",
+                       (group, mid, mid)).fetchone()[0]
+    conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, chat_id, session_id, payload)
+                    VALUES ('summary', 'group', 'local', 'm', 'v1', %s, %s, '{"summary": "A climb."}')""", (group, sid))
+    conn.commit()
+    page = _client().get("/ask").text
+    assert "4 of 4 summarised conversations can be searched" in page
+    assert "1 summarised conversation is left out, because you keep out the chat or the person." in page
+    conn.execute("UPDATE chats SET excluded = false, skipped_reason = NULL WHERE id = %s", (group,))
+    conn.commit()
+    page = _client().get("/ask").text  # a group has nobody of its own to look at, and it counts too
+    assert "4 of 5 summarised conversations can be searched" in page and "left out" not in page
+
+
 def test_the_budget_limits_how_many_summaries_go_in(conn, chat):
     from tealeaves import ask
     from tealeaves.analysis import llm_jobs
@@ -290,14 +347,36 @@ def test_the_ask_page_asks_and_lists_questions(conn, chat):
     assert "the rest are searchable once the worker has indexed them" in page and "See all" not in page
 
 
-def test_a_question_that_cant_be_asked_comes_back_with_what_was_typed(conn, chat):
-    c = _client()
-    r = c.post("/ask", data={"question": "ok?", "date_from": "2026-05-02", "date_to": "2026-05-01",
-                             "person": str(chat[1])}, follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"].startswith("/ask?error=")
-    page = c.get(r.headers["location"]).text
-    assert "The from date is after the to date" in page and ">ok?</textarea>" in page
+@pytest.mark.parametrize("bad, says", [
+    ({"date_from": "2026-05-02", "date_to": "2026-05-01"}, "The from date is after the to date"),
+    ({"date_from": "2026-05-02", "date_to": "soon"}, "The to date isn't a date"),
+    ({"question": "wrenfield " * 60, "date_from": "2026-05-02"}, "Keep the question under 500 characters")])
+def test_a_question_that_cant_be_asked_comes_back_in_the_answer_with_what_was_typed(conn, chat, bad, says):
+    import html
+    typed = {"question": "wrenfield <b>?", "person": str(chat[1]), "date_to": "", **bad}
+    r = _client().post("/ask", data=typed, follow_redirects=False)
+    assert r.status_code == 422 and "location" not in r.headers
+    page = html.unescape(r.text)
+    assert says in page and f">{typed['question']}</textarea>" in page and "<b>?" not in r.text
     assert 'value="2026-05-02"' in page and f'<option value="{chat[1]}" selected>' in page
+    assert conn.execute("SELECT count(*) FROM questions").fetchone()[0] == 0
+
+
+def test_a_question_is_never_in_an_address(conn, chat):
+    """Addresses are kept in the browser's history and in access logs (#280)."""
+    c = _client()
+    pages = []
+    for data in ({"question": "wrenfield?"}, {"question": "wrenfield?", "person": "999999"},
+                 {"question": "wrenfield?", "date_from": "2026-05-02", "date_to": "2026-05-01"}):
+        r = c.post("/ask", data=data)
+        for hop in [*r.history, r]:
+            assert "wrenfield" not in str(hop.url) + hop.headers.get("location", "")
+        pages.append(r.text)
+    pages += [c.get("/ask").text, c.get("/ask/all").text]
+    for page in pages:
+        assert "wrenfield" in page
+        assert not [u for u in re.findall(r'(?:href|action|src|hx-get)="([^"]*)"', page) if "wrenfield" in u]
+    assert "wrenfield" not in c.get("/ask?q=wrenfield").text.split("Your questions")[0]  # an old address no longer fills the form
 
 
 def test_the_ask_page_with_nothing_summarised_says_so(conn):
