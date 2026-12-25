@@ -402,6 +402,25 @@ def test_open_loops_skip_untracked_excluded_and_unsummarised_people(conn):
 
 
 @needs_db
+def test_the_person_jobs_leave_out_an_excluded_or_deleted_direct_chat(conn):
+    """#237: its summaries stay stored, but open loops, topics and labels no longer read them."""
+    from tealeaves.analysis import llm_jobs
+    chat_id, pid = _seed(conn, sessions=2)
+    _summarise(conn, chat_id)
+    ctx = _ctx(conn)
+    assert len(llm_jobs._person_sessions(ctx, pid, None, None)) == 2
+    for change in ("excluded = true, skipped_reason = 'excluded'", "deleted_at = now(), skipped_reason = 'deleted'",
+                   "skipped_reason = 'bot'"):
+        conn.execute(f"UPDATE chats SET {change} WHERE id = %s", (chat_id,))
+        assert llm_jobs._person_sessions(ctx, pid, None, None) == []
+        assert llm_jobs.job_open_loops(ctx, {"person_id": pid}) == {"loops": 0}
+        assert llm_jobs.job_topics(ctx, {"person_id": pid}) == {"topics": 0}
+        conn.execute("UPDATE chats SET excluded = false, deleted_at = NULL, skipped_reason = NULL WHERE id = %s",
+                     (chat_id,))
+    assert ctx.llm.calls == []
+
+
+@needs_db
 def test_a_new_model_supersedes_the_older_open_loops_without_deleting_them(conn):
     from tealeaves.analysis import llm_jobs
     chat_id, pid = _seed(conn, sessions=2)

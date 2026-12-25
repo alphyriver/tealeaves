@@ -86,6 +86,20 @@ def test_exclude_acts_at_once_and_undo_brings_it_back(conn):
     assert "isn%27t+excluded" in client.post(f"/chats/{ids['Ben']}/allow", follow_redirects=False).headers["location"]
 
 
+def test_excluding_or_allowing_a_direct_chat_works_its_person_out_again(conn):
+    """#237: the person's summaries, open loops, topics and labels are queued, so they follow the chats that count."""
+    ids = _seed(conn)
+    ben = conn.execute("SELECT counterpart_person_id FROM chats WHERE id = %s", (ids["Ben"],)).fetchone()[0]
+    client = _client()
+    for action in ("exclude", "allow"):
+        conn.execute("DELETE FROM jobs")
+        conn.commit()
+        client.post(f"/chats/{ids['Ben']}/{action}")
+        queued = {(t, s.get("person_id")) for t, s in conn.execute("SELECT type, scope FROM jobs")}
+        assert {("track_changed", ben), ("open_loops", ben), ("topics", ben), ("person_labels", ben),
+                ("rollups", None)} == queued, action
+
+
 def test_an_excluded_chat_stays_out_of_later_imports(conn):
     ids = _seed(conn)
     _client().post(f"/chats/{ids['Cleo']}/exclude")
