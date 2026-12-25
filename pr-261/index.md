@@ -2,12 +2,14 @@
 
 | Page | Path | Width | File | Wider than the screen |
 |---|---|---|---|---|
-| status | `/` | desktop | status-desktop.png |  |
-| status | `/` | phone | status-phone.png |  |
-| status-backup-failed | `/` | desktop | status-backup-failed-desktop.png |  |
-| status-backup-failed | `/` | phone | status-backup-failed-phone.png |  |
-| status-gpu-held | `/` | desktop | status-gpu-held-desktop.png |  |
-| status-gpu-held | `/` | phone | status-gpu-held-phone.png |  |
+| status | `/status` | desktop | status-desktop.png |  |
+| status | `/status` | phone | status-phone.png |  |
+| contents-open | `/people` | desktop | contents-open-desktop.png |  |
+| contents-open | `/people` | phone | contents-open-phone.png |  |
+| status-backup-failed | `/status` | desktop | status-backup-failed-desktop.png |  |
+| status-backup-failed | `/status` | phone | status-backup-failed-phone.png |  |
+| status-gpu-held | `/status` | desktop | status-gpu-held-desktop.png |  |
+| status-gpu-held | `/status` | phone | status-gpu-held-phone.png |  |
 | people | `/people` | desktop | people-desktop.png |  |
 | people | `/people` | phone | people-phone.png |  |
 | person | `/people/2` | desktop | person-desktop.png |  |
@@ -62,16 +64,16 @@
 | settings-server | `/settings/server` | phone | settings-server-phone.png |  |
 | settings-server-outside | `/settings/server` | desktop | settings-server-outside-desktop.png |  |
 | settings-server-outside | `/settings/server` | phone | settings-server-outside-phone.png |  |
-| integrations | `/integrations` | desktop | integrations-desktop.png |  |
-| integrations | `/integrations` | phone | integrations-phone.png |  |
-| integrations-not-answering | `/integrations` | desktop | integrations-not-answering-desktop.png |  |
-| integrations-not-answering | `/integrations` | phone | integrations-not-answering-phone.png |  |
-| integrations-live | `/integrations` | desktop | integrations-live-desktop.png |  |
-| integrations-live | `/integrations` | phone | integrations-live-phone.png |  |
-| integrations-live-down | `/integrations` | desktop | integrations-live-down-desktop.png |  |
-| integrations-live-down | `/integrations` | phone | integrations-live-down-phone.png |  |
-| integrations-calls | `/integrations/calls` | desktop | integrations-calls-desktop.png |  |
-| integrations-calls | `/integrations/calls` | phone | integrations-calls-phone.png |  |
+| integrations | `/apps` | desktop | integrations-desktop.png |  |
+| integrations | `/apps` | phone | integrations-phone.png |  |
+| integrations-not-answering | `/apps` | desktop | integrations-not-answering-desktop.png |  |
+| integrations-not-answering | `/apps` | phone | integrations-not-answering-phone.png |  |
+| integrations-live | `/apps` | desktop | integrations-live-desktop.png |  |
+| integrations-live | `/apps` | phone | integrations-live-phone.png |  |
+| integrations-live-down | `/apps` | desktop | integrations-live-down-desktop.png |  |
+| integrations-live-down | `/apps` | phone | integrations-live-down-phone.png |  |
+| integrations-calls | `/apps/calls` | desktop | integrations-calls-desktop.png |  |
+| integrations-calls | `/apps/calls` | phone | integrations-calls-phone.png |  |
 | runs | `/runs` | desktop | runs-desktop.png |  |
 | runs | `/runs` | phone | runs-phone.png |  |
 | run | `/runs/1` | desktop | run-desktop.png |  |
