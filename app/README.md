@@ -276,8 +276,10 @@ are printed.
    model's label tasks go out only once that measurement catches `anonymiser.gate.min_recall` of the names (95% by
    default; set it from the baseline in step 1), the name model and the extra check answer, and your own model is
    on this network. For a trained model only the people it held out of training count. Measure again after you
-   retrain, switch models or change the threshold: a measurement of another model doesn't count. The Privacy page
-   lists each check.
+   retrain, switch models or change the threshold: a measurement of another model doesn't count. After
+   wiping the database, train again with `--replace` or switch to GLiNER, and restart the names service: weights
+   trained on another archive, or before the archive was recorded with them, keep the label tasks waiting. The
+   Privacy page lists each check.
 
 ## Faster mood scoring
 

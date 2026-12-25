@@ -7,7 +7,7 @@ own chats (`anonymiser-eval --archive`).
 
 - recall: the latest measurement on your own chats ran with the extra check and the name model, read at least
   anonymiser.gate.min_mentions mentions, caught at least anonymiser.gate.min_recall of them with every pass on, and
-  is at most anonymiser.gate.max_age_days old.
+  is at most anonymiser.gate.max_age_days old. A trained model must have been trained on this archive (#231).
 - name_model: the name-detection model is switched on and answering.
 - extra_check: the extra check (the local model's sweep) is on and the model server is answering.
 - reader: your own model is on this network. If the model gateway sends local-reader to an address that isn't
@@ -144,10 +144,26 @@ def _forget_place() -> None:
         _PLACE.clear()
 
 
+def archive_problem(conn, model: dict) -> str | None:
+    """Why no held-out figure of this model (names.identity) can count here (#231): other_archive when it was trained
+    on another archive, unknown_archive when its weights don't say on which. The people a trained model held out are
+    picked by their ids, and after a wipe the same ids are other people. None when it was trained on this one, and
+    for GLiNER, which was trained on none."""
+    from .. import config as cfg
+
+    if model.get("kind") == "gliner":
+        return None
+    if not model.get("archive_id"):
+        return "unknown_archive"
+    return None if model["archive_id"] == cfg.get_state(conn, "archive_id") else "other_archive"
+
+
 def _recall_check(conn, c, serving: dict | None = None) -> dict:
     """The last anonymiser-eval --archive measurement against the gate's bar. For a trained model only the people it
     held out of training count, as it learned the others' names; GLiNER saw none of them, so all count. serving is
-    what the names service says it runs now: a measurement of another model, threshold or training doesn't count."""
+    what the names service says it runs now: a measurement of another model, threshold or training doesn't count.
+    For weights trained on another archive, or on one they don't name, there is no figure at all, whatever was
+    measured (archive_problem)."""
     from .. import config as cfg
     from . import names
 
@@ -157,6 +173,9 @@ def _recall_check(conn, c, serving: dict | None = None) -> dict:
     r = cfg.get_state(conn, "anonymiser_archive_recall") or {}
     check = {"key": "recall", "ok": False, "need": need}
     model = r.get("model")
+    running = serving if serving is not None else model  # the service isn't answering: the model measured last
+    if isinstance(running, dict) and (problem := archive_problem(conn, running)):
+        return {**check, "state": problem}
     if not r.get("sweep") or not isinstance(model, dict) or "missed_with_model_caps" not in r:
         return {**check, "state": "not_measured"}
     at = datetime.fromtimestamp(float(r.get("at") or 0), timezone.utc)
@@ -238,6 +257,10 @@ REASONS = {
                                 "the name model",
     ("recall", "other_model"): "names caught on your own chats were measured with another name model than the one "
                                "running now",
+    ("recall", "other_archive"): "the name model was trained on another archive, so how many names it catches on your "
+                                 "own chats can't be measured",
+    ("recall", "unknown_archive"): "it isn't known which archive the name model was trained on, so how many names it "
+                                   "catches on your own chats can't be measured",
     ("recall", "too_few"): "the measurement on your own chats read too few names",
     ("recall", "old"): "the measurement on your own chats is out of date",
     ("recall", "low"): "too few names were caught on your own chats",

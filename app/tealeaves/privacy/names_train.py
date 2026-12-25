@@ -38,6 +38,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
+from .. import config as cfg
 from .. import db, jobs
 from . import anonymiser as an
 from . import names
@@ -138,7 +139,6 @@ _CJK_RUN = re.compile(r"[\u3400-\u9fff]+")
 
 def forgotten_key() -> bytes | None:
     """The key forgotten names are hashed with, or None when pseudonym.key can't be read."""
-    from .. import config as cfg
     try:
         secret = cfg.read_secret("pseudonym.key", required=False)
     except Exception:  # an unreadable secrets folder: nothing is hashed
@@ -557,6 +557,8 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
     if target.exists() and not replace:
         raise SystemExit(f"{target} already holds a name model. Weights are written once; pass --replace to train "
                          f"again and replace them")
+    with db.tx() as tc:  # kept with the weights: who was held out is known by ids, which mean this archive's people
+        archive = cfg.archive_id(tc)
     forms = name_forms(conn)
     if not forms:
         raise SystemExit("no contact has a name the model could learn from")
@@ -594,7 +596,7 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
                                          st.device)
         result = evaluate(detector, test_ex)
         meta = {"name": target.name, "version": VERSION, "base": st.base, "labels": list(LABELS),
-                "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "archive_id": archive,
                 "commit": os.environ.get("TEALEAVES_COMMIT", "unknown"), "settings": asdict(st), **counts,
                 "held_out": result}
         (partial / names.META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")

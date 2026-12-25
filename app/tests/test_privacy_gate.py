@@ -126,7 +126,7 @@ def test_an_outside_reader_reads_stand_ins_and_gets_no_extra_check(conn, monkeyp
 # ---------- the checks ----------
 
 TRAINED = {"kind": "trained", "model": "v1", "threshold": 0.5, "trained_at": "2026-12-20T00:00:00+00:00", "seed": 7,
-           "test_share": 0.2}
+           "test_share": 0.2, "archive_id": "archive-a"}
 GLINER = {"kind": "gliner", "model": "urchade/gliner_multi-v2.1", "threshold": 0.5}
 
 
@@ -134,6 +134,7 @@ def _measured(conn, **over):
     r = {"mentions": 400, "capitalised": 100, "missed_with_model_caps": 8, "missed_with_model_caps_lower": 6,
          "held_out_mentions": 120, "held_out_missed": 2, "sweep": True, "model": TRAINED, "at": time.time(), **over}
     cfg.set_state(conn, "anonymiser_archive_recall", r)
+    cfg.set_state(conn, "archive_id", "archive-a")  # the archive TRAINED was trained on
 
 
 def _all_good(monkeypatch, serving=TRAINED):
@@ -206,7 +207,60 @@ def test_the_recall_check(conn, monkeypatch, over, state, reason):
     assert not st["open"] and _by_key(st)["recall"]["state"] == state and reason in gate.reasons(st)[0]
 
 
+@pytest.mark.parametrize("trained_on,state,reason", [
+    ({"archive_id": "archive-b"}, "other_archive", "the name model was trained on another archive"),
+    ({"archive_id": None}, "unknown_archive", "it isn't known which archive the name model was trained on"),
+    ({}, "unknown_archive", "it isn't known which archive the name model was trained on"),  # no such key at all
+])
+def test_weights_of_another_archive_keep_the_gate_shut(conn, monkeypatch, trained_on, state, reason):
+    """#231: the people a model held out are picked by their ids, so weights trained before a wipe are measured
+    against the wrong people. However many names were read and caught, the gate stays shut with its own reason and
+    no recall figure."""
+    from zoneinfo import ZoneInfo
+
+    from tealeaves.api.app import _gate_rows
+    serving = {k: v for k, v in TRAINED.items() if k != "archive_id"} | trained_on
+    c = _all_good(monkeypatch, serving)
+    _measured(conn, model=serving, held_out_mentions=5000, held_out_missed=0)
+    st = gate.status(conn, c)
+    rec = _by_key(st)["recall"]
+    assert not st["open"] and rec["state"] == state and "recall" not in rec and "mentions" not in rec
+    assert [r.split(",")[0] for r in gate.reasons(st)] == [reason]
+    assert _by_key(st)["name_model"]["ok"]  # it still answers, and still replaces the names it finds
+    detail = _gate_rows(st, ZoneInfo("UTC"))[0]["detail"]
+    assert "%" not in detail and "names-train --replace" in detail and "anonymiser.name_model.kind: gliner" in detail
+    assert "restart the names service" in detail and "anonymiser-eval --archive" in detail
+    # the same before anything is measured, and from the last measurement while the service doesn't answer
+    cfg.clear_state(conn, "anonymiser_archive_recall")
+    assert _by_key(gate.status(conn, c))["recall"]["state"] == state
+    _measured(conn, model=serving)
+    monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": False})
+    assert _by_key(gate.status(conn, c))["recall"]["state"] == state
+
+
+def test_a_database_without_an_archive_id_matches_no_trained_weights(conn, monkeypatch):
+    c = _all_good(monkeypatch)
+    _measured(conn)
+    cfg.clear_state(conn, "archive_id")
+    assert _by_key(gate.status(conn, c))["recall"]["state"] == "other_archive"
+    assert cfg.get_state(conn, "archive_id") is None  # checking the gate makes none
+
+
+def test_only_gliner_needs_no_archive(conn):
+    cfg.set_state(conn, "archive_id", "archive-a")
+    assert gate.archive_problem(conn, GLINER) is None and gate.archive_problem(conn, TRAINED) is None
+    assert gate.archive_problem(conn, {"model": "v1"}) == "unknown_archive"  # a service that doesn't say its kind
+
+
+def test_a_measurement_that_didnt_know_the_archive_doesnt_count_for_the_same_weights(conn, monkeypatch):
+    """A names service from before #231 doesn't say the archive; once it does, the measurement is made again."""
+    c = _all_good(monkeypatch)
+    _measured(conn, model={k: v for k, v in TRAINED.items() if k != "archive_id"})
+    assert _by_key(gate.status(conn, c))["recall"]["state"] == "other_model"
+
+
 def test_never_measured_is_shut(conn, monkeypatch):
+    cfg.set_state(conn, "archive_id", "archive-a")
     st = gate.status(conn, _all_good(monkeypatch))
     assert _by_key(st)["recall"]["state"] == "not_measured" and not st["open"]
 
