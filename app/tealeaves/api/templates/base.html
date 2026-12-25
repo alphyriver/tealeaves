@@ -28,8 +28,8 @@
 {{ entry('/events', 'Life events', nav.events) }}
 {% endcall %}
 {% call group('chats', 'Your chats') %}
-{{ entry('/chats', 'Chats', nav.chats) }}
-{{ entry('/import', 'Add chats') }}
+{{ entry('/chats', 'Chats', nav.new_chats, unit='new') }}
+{{ entry('/add-chats', 'Add chats') }}
 {% endcall %}
 {% call group('sharing', 'Sharing') %}
 {{ entry('/privacy', 'Waiting and sent', pending_approvals, waiting=True, unit='waiting') }}

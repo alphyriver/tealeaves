@@ -33,7 +33,7 @@ DEFAULTS: dict[str, Any] = {
         "platforms": {
             "telegram": {"api_pull": False,
                          # which chats the API pull fetches (telegram_account.SELECTION_MODES): each chat is
-                         # switched on or off on the Telegram page; a new chat is pulled under all_except,
+                         # switched on or off on the Chats page; a new chat is pulled under all_except,
                          # left out under only, and left out but asked about under ask (the default)
                          "selection": "ask",
                          # fetch and show the pictures of the people you track or analyse, and your own (#156)

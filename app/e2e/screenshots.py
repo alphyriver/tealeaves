@@ -3,7 +3,7 @@
     DATABASE_URL=... python -m e2e.screenshots --out screenshots     # from the app folder; empties that database
 
 Runs the web app in this process on the demo seed (e2e/seed.py), with Telegram stood in for, so the signed-in and
-signed-out Telegram pages can both be shown. Fails if a page answers with an error or logs a script error. Writes one
+signed-out Telegram states can both be shown. Fails if a page answers with an error or logs a script error. Writes one
 PNG per page and width, and index.md listing them with any page wider than the phone screen.
 """
 from __future__ import annotations
@@ -112,6 +112,39 @@ def _gpu_hold(on: bool) -> None:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
+def _new_chats(on: bool) -> None:
+    """Two chats new on Telegram since a first pull, with new ones asked about and nightly pulls on (#223), or not."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM telegram_dialogs WHERE platform_chat_id = 'demo-new-2'")
+        conn.execute("DELETE FROM imports WHERE source = 'api' AND file_name = 'demo-first-pull'")
+        cfg.set_ui_setting(conn, "import.platforms.telegram.selection", "ask" if on else "only")
+        cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", on)
+        if on:
+            conn.execute("""INSERT INTO telegram_dialogs (platform_chat_id, kind, title, member_count, last_message_at,
+                                                          first_seen_at)
+                            VALUES ('demo-new-2', 'group', 'Sunday hikers', 12, now() - interval '3 hours',
+                                    now() - interval '1 hour')""")
+            conn.execute("""INSERT INTO imports (platform, source, file_name, status, started_by, chats_total, chats_done,
+                                                 started_at, finished_at)
+                            VALUES ('telegram', 'api', 'demo-first-pull', 'done', 'schedule', 12, 12,
+                                    now() - interval '1 day', now() - interval '1 day')""")
+
+
+def _kept_out(on: bool) -> None:
+    """A chat and a person kept out, and a deleted chat's stub (#223), or none."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM chats WHERE platform_chat_id = 'demo-deleted'")
+        conn.execute("""UPDATE chats SET excluded = %s, skipped_reason = %s WHERE title = 'Kenneth Goh'""",
+                     (on, "excluded" if on else None))
+        conn.execute("UPDATE persons SET excluded = %s WHERE display_name = 'Benjamin Sim'", (on,))
+        if on:
+            conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, excluded, skipped_reason, deleted_at)
+                            VALUES ('telegram', 'demo-deleted', 'direct', true, 'deleted', now() - interval '9 days')""")
+
+
 def _sign_in_setup() -> dict:
     """Sessions for the pages (#6): the built-in admin for every page, and a single sign-on account still waiting
     for an admin, for the waiting page. Single sign-on is set up with a demo issuer; no page here contacts it."""
@@ -194,14 +227,24 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         ("chats", "/chats", {}),
-        ("chats-kept-all", "/chats?kept=all#kept", {}),
+        ("chats-dark", "/chats", {"dark": True}),
+        ("chats-new", "/chats", {"new_chats": True}),
+        ("chats-not-connected", "/chats", {"telegram": "logged_out"}),
+        ("chats-page-2", "/chats?show=no&page=2", {}),
+        ("chats-search", "/chats?q=contact", {}),
+        ("chats-kept-out", "/chats?show=out", {"kept_out": True}),
+        ("chats-left-out", "/chats?show=left", {}),
+        ("chats-changed", "/chats?done=no&at=c" + str(chat), {}),
+        ("chats-read-only", "/chats", {"session": "user", "deploy": True}),
+        ("chat", f"/chats/{chat}", {}),
+        ("chat-dark", f"/chats/{chat}", {"dark": True}),
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("imports", "/imports", {}),
-        ("import-connected", "/import", {"telegram": "logged_in"}),
-        ("import-not-connected", "/import", {"telegram": "logged_out"}),
-        ("telegram", "/telegram", {"telegram": "logged_in"}),
-        ("telegram-all-chats", "/telegram?open=direct&page_direct=2#g-direct", {"telegram": "logged_in"}),
-        ("telegram-login", "/telegram", {"telegram": "logged_out"}),
+        ("add-chats", "/add-chats", {"telegram": "logged_in"}),
+        ("add-chats-dark", "/add-chats", {"telegram": "logged_in", "dark": True}),
+        ("add-chats-nightly", "/add-chats", {"telegram": "logged_in", "new_chats": True}),
+        ("add-chats-not-connected", "/add-chats", {"telegram": "logged_out"}),
+        ("add-chats-wrong-file", "/add-chats?upload_error=not_export", {"telegram": "logged_in"}),
         ("privacy", "/privacy", {}),
         ("privacy-sent", "/privacy/sent", {}),
         ("settings-you", "/settings/you", {}),
@@ -287,6 +330,8 @@ def main(argv=None) -> int:
             _oidc(setup.get("oidc", False))
             _deploy(setup.get("deploy", False))
             _env(setup.get("env"))
+            _new_chats(setup.get("new_chats", False))
+            _kept_out(setup.get("kept_out", False))
             for width_name, (w, h) in WIDTHS.items():
                 context = browser.new_context(viewport={"width": w, "height": h},
                                               reduced_motion="reduce",  # a still of the page, not of it moving (#229)

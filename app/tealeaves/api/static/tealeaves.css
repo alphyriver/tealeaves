@@ -110,6 +110,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 input:disabled, select:disabled, textarea:disabled { opacity: 0.6; cursor: default; }  /* set elsewhere, such as the server's environment */
 a.button-link { display: inline-flex; align-items: center; min-height: 2.25rem; padding: 0.375rem 0.75rem; border: 1px solid var(--ink-soft); border-radius: 3px; color: var(--ink); text-decoration: none; box-sizing: border-box; }
 a.button-link:hover { border-color: var(--sencha); color: var(--sencha); }
+a.button-link.danger { border-color: var(--ume); color: var(--ume); }  /* leads to the page that asks before it deletes */
+a.button-link.danger:hover { background: var(--ume); border-color: var(--ume); color: var(--paper); }
 input[type=checkbox], input[type=radio] { accent-color: var(--sencha); }
 form.inline { display: inline; }
 label { cursor: pointer; }
@@ -291,11 +293,6 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .coverage .squares i.done { background: var(--sencha); box-shadow: none; }
 .coverage .squares i.part { background: linear-gradient(135deg, var(--sencha) 50%, var(--pale) 50%); box-shadow: none; }
 .coverage .squares i.waiting { background: var(--pale); box-shadow: none; }
-.dropzone { border: 1px dashed var(--ink-soft); border-radius: 4px; padding: 1.25rem; display: flex; flex-direction: column; gap: 0.75rem; align-items: flex-start; }
-.dropzone label { font: 1.1rem/1.4 var(--serif); }
-.dropzone input[type=file] { max-width: 100%; }  /* the file box stays inside the dashed border at 390px */
-.steps-list { margin: 0; padding-left: 1.4rem; max-width: var(--measure); font: 1.125rem/1.6 var(--serif); }
-.steps-list li { margin-bottom: 0.35rem; }
 .attention { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.75rem 1.25rem; align-items: center; padding: 0.75rem 0; border-top: 1px solid var(--vein); }
 .attention:last-child { border-bottom: 1px solid var(--vein); }
 
@@ -360,32 +357,58 @@ details[open]::details-content { opacity: 1; transform: none; transition: opacit
 .inline-form input[type=date] { padding: 0.3rem 0.5rem; border: 1px solid var(--vein); border-radius: 3px; background: transparent; }
 p.aside { margin: 0.5rem 0 0; }
 
-/* Telegram (#38): three facts about pulls, the new-chat question, and chats in groups with a switch each. */
-.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem 2rem; margin: 2rem 0 0.75rem; padding: 1rem 0; border-top: 1px solid var(--ink-soft); border-bottom: 1px solid var(--vein); }
-.trio dt { font: 0.8rem var(--sans); color: var(--ink-soft); }
-.trio dd { margin: 0.2rem 0 0; }
-.trio dd.big { font: 1.3rem/1.3 var(--serif); }
-.asknew, .undo { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; margin: 1.5rem 0; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); }
-.asknew p, .undo p { margin: 0; flex: 1 1 24rem; font: 1.05rem/1.5 var(--serif); }
+.undo { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; margin: 1.5rem 0; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); }
+.undo p { margin: 0; flex: 1 1 24rem; font: 1.05rem/1.5 var(--serif); }
 .choice fieldset { border: 0; padding: 0; margin: 0 0 0.75rem; }
 .choice legend { font: 1.2rem var(--serif); margin-bottom: 0.4rem; }
 .choice label { display: block; padding: 0.3rem 0; }
 .find { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin: 2rem 0 0.5rem; }
 .find input[type=search], .find select { padding: 0.35rem 0.5rem; border: 1px solid var(--vein); border-radius: 3px; background: transparent; }
 .bulk { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin-bottom: 1rem; }
-.tggroup h3 { font: 1.4rem var(--serif); margin: 2rem 0 0.4rem; }
-.tggroup h3 .muted { font: 0.9rem var(--sans); margin-left: 0.5rem; }
-.tgchats button[aria-pressed] { min-width: 5.5rem; }
 
 .undo { border-left-color: var(--sencha); }
-.chatlist .acts { white-space: nowrap; text-align: right; }
-.chatlist .acts form { margin-right: 0.6rem; }
-.chatlist .st { font-weight: 600; }
-.chatlist .st-partly { color: var(--hojicha); }
-.chatlist .st-left { color: var(--ink-soft); font-weight: 400; }
+/* Chats, the one list (#223): new chats asked about first, then every chat with what happens to it from now on. */
+.asknew { margin: 0 0 2.25rem; padding: 1rem 1.25rem; background: var(--paper-deep); max-width: 56rem; box-sizing: border-box; }
+.asknew h2 { margin: 0; font-size: 1.5rem; }
+.asknew .key { margin: 0.1rem 0 0.5rem; }
+.asknew .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 1.5rem; padding: 0.7rem 0; border-top: 1px solid var(--vein); }
+.asknew .row p { margin: 0; }
+.asknew .row b { font-weight: 600; }
+.asknew .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; }
+#chatlist > * { max-width: 60rem; }
+#chatlist .key { max-width: var(--measure); }
+#chatlist .said { margin: 0 0 1rem; padding: 0.6rem 0.9rem; border-left: 3px solid var(--sencha); background: var(--paper-deep); max-width: var(--measure); }
+.showfind { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem 1.5rem; margin: 0 0 1rem; }
+.showfind .find { margin: 0; }
+.picker { display: flex; flex-wrap: wrap; gap: 0.25rem; margin-left: -0.75rem; font: 0.95rem var(--sans); }
+.picker a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 0.75rem; border-radius: 3px; color: var(--ink); text-decoration: none; }
+.picker a:hover { color: var(--sencha); }
+.picker a[aria-current] { background: var(--paper-deep); font-weight: 500; }
+.chatlist tr { scroll-margin-top: 30vh; }
+.chatlist .name a { color: var(--ink); text-decoration: none; }
+.chatlist .name a:hover { color: var(--sencha); text-decoration: underline; }
+.chatlist .num { text-align: right; }
+.chatlist .acts { white-space: nowrap; }
+.chatlist .pulls select { width: 11.875rem; min-height: 40px; }
+.pulls { display: flex; gap: 0.5rem; margin: 0; }
+.chatlist .note-line { display: block; font: 0.85rem/1.45 var(--sans); color: var(--ink-soft); }
+.chatlist .note-line.st-partly { color: var(--hojicha); }
 .chatlist .size { display: block; margin-top: 0.4rem; font-size: 0.9rem; }
 .chatlist .size input { width: 5rem; }
-.kept { margin-top: 3rem; }
+/* Add chats (#223): a row a fact, with its action at the right, then the three steps of an export. */
+.addrow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem 1.5rem; max-width: 48rem; padding: 0.85rem 0; border-bottom: 1px solid var(--vein); }
+.addrow p { margin: 0; flex: 1 1 20rem; }
+.addrow .tag { margin-right: 0.6rem; vertical-align: 1px; }
+.numbered { list-style: none; counter-reset: step; margin: 1rem 0 0; padding: 0; max-width: 48rem; border-top: 1px solid var(--vein); }
+.numbered li { counter-increment: step; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); padding: 0.9rem 0; border-bottom: 1px solid var(--vein); }
+.numbered li::before { content: counter(step); font: 1.75rem/1.1 var(--serif); color: var(--sencha); }
+.numbered p { margin: 0.2rem 0 0; }
+.numbered form { display: flex; flex-wrap: wrap; gap: 0.6rem 0.75rem; align-items: center; margin: 0.75rem 0 0; }
+.numbered form label { flex-basis: 100%; }
+.numbered input[type=file] { max-width: 100%; }
+/* What can't be taken back, last on its page under a rule of its own. */
+.danger-zone { margin-top: 3.5rem; padding-top: 1rem; border-top: 1px solid var(--ume); max-width: 48rem; }
+.danger-zone h2 { margin: 0 0 0.25rem; font-size: 1.5rem; }
 .confirm .stack label b { font-weight: 600; }
 
 p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); font: 1.05rem/1.5 var(--serif); color: var(--ink); max-width: var(--measure); }
@@ -534,13 +557,9 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   .eventform .span2 { grid-column: auto; }
   .lifelog li { grid-template-columns: 3.5rem minmax(0, 1fr) auto; gap: 0.3rem 0.75rem; }
   .sample { grid-template-columns: 1fr; }
-  .tgchats .wide, .chatlist .wide, .everyone-table .wide, .privacy-table .wide { display: none; }
+  .chatlist .wide, .everyone-table .wide, .privacy-table .wide { display: none; }
   .privacy-table .narrow { display: inline; }
   .everyone-table .msgs { min-width: 6rem; }
-  .chatlist .acts { white-space: normal; }
-  .chatlist .acts form { display: block; margin: 0 0 0.4rem; }
-  .tgchats button[aria-pressed] { min-width: 4.5rem; }
-  .trio { grid-template-columns: 1fr; }
   .moodstrip { grid-template-columns: repeat(14, 18px); }
   .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
   body { display: block; }
@@ -560,7 +579,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   table.tie-cues { display: table; }  /* three short columns fit a phone, so they wrap rather than scroll */
   table.wording { display: table; }  /* three short columns fit a phone, so they wrap rather than scroll */
 }
-/* Phone width (#57): a table whose rows end in an action (Pull, Track, Exclude, Stop, Revoke) turns each row into
+/* Phone width (#57): a table whose rows end in an action (a choice, Track, Stop, Revoke) turns each row into
    a short stack, the name, then a fact or two, with the action on the right where it stays in view. Other tables
    keep scrolling sideways. Buttons are at least 44px tall, the size a finger can hit (WCAG 2.5.5, Apple's HIG). */
 @media (max-width: 640px) {
@@ -599,6 +618,9 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   table.metrics td.status { grid-column: 2; grid-row: 1; }
   table.metrics td:empty { display: none; }
   button, a.button-link { min-height: 44px; }
+  .pulls select, .chatlist .pulls select { min-height: 44px; }
+  .chatlist .pulls select { width: 8.25rem; }
+  .picker a { min-height: 44px; }
   .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
 }
 /* From one page to the next, a cross-fade where the browser has cross-document view transitions; the Contents stay

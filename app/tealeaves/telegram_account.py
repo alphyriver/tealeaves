@@ -20,12 +20,12 @@ from cryptography.fernet import Fernet, InvalidToken
 
 from . import config as cfg
 
-# How the API pull picks chats. Each chat can be switched on (include) or off (exclude) on the Telegram page;
+# How the API pull picks chats. Each chat can be switched on (include) or off (exclude) on the Chats page;
 # a chat with neither is undecided, and the mode says what happens to it: all_except pulls it, only and ask
-# leave it out, and ask also lists it on the Telegram page when it appeared after asking began.
+# leave it out, and ask also lists it on the Chats page when it appeared after asking began.
 # "all" (pull every chat, switches ignored) is from before 0.6.0 and is kept so existing configs still work.
 SELECTION_MODES = ("all", "only", "all_except", "ask")
-# The Telegram page's three answers to "When a new chat appears", and the mode each one sets.
+# The Chats page's three answers to "When a new chat appears", and the mode each one sets.
 NEW_CHAT_POLICIES = {"pull": "all_except", "ask": "ask", "skip": "only"}
 PENDING_MINUTES = 15
 
@@ -82,6 +82,11 @@ def wanted(mode: str, pid: str, include: set[str], exclude: set[str]) -> bool:
     if mode == "all_except":
         return pid not in exclude
     return True
+
+
+def pullable(kind: str, member_count: int | None, group_limit: int) -> bool:
+    """Whether the pull can fetch a chat at all: one-to-one chats, and groups within the size limit."""
+    return kind == "direct" or (kind == "group" and (member_count is None or member_count <= group_limit))
 
 
 class Store(Protocol):
@@ -273,7 +278,7 @@ def record_dialog(conn, pid: str, kind: str, title: str | None, member_count: in
 
 
 def policy(mode: str) -> str:
-    """The Telegram page's answer for a selection mode: pull, ask or skip."""
+    """The Chats page's answer for a selection mode: pull, ask or skip."""
     return {"only": "skip", "ask": "ask"}.get(mode, "pull")
 
 
@@ -311,6 +316,8 @@ def waiting_new_chats(conn, group_limit: int) -> list[tuple[str, str]]:
     return [(r[0], r[1]) for r in conn.execute(
         """SELECT platform_chat_id, title FROM telegram_dialogs
            WHERE NOT include AND NOT exclude AND title IS NOT NULL
+             AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.platform = 'telegram' AND c.excluded
+                             AND c.platform_chat_id = telegram_dialogs.platform_chat_id)
              AND first_seen_at > greatest(%s::timestamptz, coalesce(%s::timestamptz, %s::timestamptz))
              AND (kind = 'direct' OR (kind = 'group' AND (member_count IS NULL OR member_count <= %s)))
            ORDER BY first_seen_at DESC""", (first_pull, since, first_pull, group_limit)).fetchall()]
@@ -320,11 +327,13 @@ PULLABLE = "(d.kind = 'direct' OR (d.kind = 'group' AND (d.member_count IS NULL 
 
 
 def pulled_count(conn, mode: str, group_limit: int) -> int:
-    """How many listed chats the next pull fetches (channels, bots, Saved Messages and big groups never are)."""
+    """How many listed chats the next pull fetches (channels, bots, Saved Messages, big groups and chats kept out or
+    deleted never are)."""
     on = {"all": "true", "all_except": "NOT d.exclude"}.get(mode, "d.include")
     return conn.execute(f"""SELECT count(*) FROM telegram_dialogs d WHERE {PULLABLE} AND {on}
                              AND NOT EXISTS (SELECT 1 FROM chats c WHERE c.platform = 'telegram'
-                                             AND c.platform_chat_id = d.platform_chat_id AND c.deleted_at IS NOT NULL)""",
+                                             AND c.platform_chat_id = d.platform_chat_id
+                                             AND (c.deleted_at IS NOT NULL OR c.excluded))""",
                         {"limit": group_limit}).fetchone()[0]
 
 

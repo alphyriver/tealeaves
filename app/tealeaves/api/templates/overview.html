@@ -4,7 +4,7 @@
 <div class="firstrun" data-key="lede"><p class="title">Nothing has been read yet.</p>
 <p>tealeaves reads your chats on this server and draws how your conversations change over time. Start by connecting
 Telegram, or by uploading an export of one chat.</p>
-<div class="acts">{% if o.creds %}<a class="button-link primary-link" href="/telegram">Connect Telegram</a>{% endif %}<a class="button-link" href="/import">Upload an export</a></div>
+<div class="acts">{% if o.creds %}<a class="button-link primary-link" href="/add-chats#telegram">Connect Telegram</a>{% endif %}<a class="button-link" href="/add-chats#upload">Upload an export</a></div>
 {% if not o.creds %}<p class="muted">Connecting Telegram needs API access set up on the server first (see the README), so uploading an export is the way in for now.</p>{% endif %}
 </div>
 {% else %}
@@ -19,7 +19,7 @@ Telegram, or by uploading an export of one chat.</p>
 <p class="key">Each of these stays here until you act on it.</p>
 {% for w in o.waiting %}<div class="ov-row" data-row="{{ w.key }}"><p>{{ w.text }}</p><a class="button-link{{ ' primary-link' if w.primary }}" href="{{ w.href }}">{{ w.action }}</a></div>
 {% endfor %}
-{% if o.new_chats %}<div class="ov-row" data-row="new-chats"><p>{{ o.new_chats }} new chat{{ 's' if o.new_chats != 1 }} on Telegram {{ 'are' if o.new_chats != 1 else 'is' }} waiting for you to say whether to pull {{ 'them' if o.new_chats != 1 else 'it' }}.</p><a class="button-link" href="/telegram">Decide about {{ o.new_chats }} chat{{ 's' if o.new_chats != 1 }}</a></div>{% endif %}
+{% if o.new_chats %}<div class="ov-row" data-row="new-chats"><p>{{ o.new_chats }} new chat{{ 's' if o.new_chats != 1 }} on Telegram {{ 'are' if o.new_chats != 1 else 'is' }} waiting for you to say whether to pull {{ 'them' if o.new_chats != 1 else 'it' }}.</p><a class="button-link" href="/chats#new">Decide about {{ o.new_chats }} chat{{ 's' if o.new_chats != 1 }}</a></div>{% endif %}
 {% else %}<p class="muted">Nothing is waiting for you.</p>{% endif %}
 </section>
 
