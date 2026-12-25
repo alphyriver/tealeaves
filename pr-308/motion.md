@@ -68,7 +68,7 @@
 | phone | the choice stays, with the focus on it | yes |
 | phone | choosing night says so on the same page, fading in | yes |
 | phone | the choice stays, with the focus on it | yes |
-| phone | the list stays where it was | **no**: `4256` |
+| phone | the list stays where it was | yes |
 | phone | a setting that appears and the save bar slide in | yes |
 | phone | a progress bar takes 300 ms to reach its new figure | yes |
 | phone, reduced motion | Enter opens a fold and keeps the focus on it | yes |
@@ -83,7 +83,7 @@
 | phone, reduced motion | the choice stays, with the focus on it | yes |
 | phone, reduced motion | choosing night says so on the same page | yes |
 | phone, reduced motion | the choice stays, with the focus on it | yes |
-| phone, reduced motion | the list stays where it was | **no**: `4256` |
+| phone, reduced motion | the list stays where it was | yes |
 | phone, reduced motion | a setting that appears and the save bar show at once | yes |
 | phone, reduced motion | a progress bar jumps to its new figure | yes |
 | pictures | an opening fold stays inside the page (fold-desktop) | yes |
