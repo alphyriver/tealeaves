@@ -238,7 +238,8 @@ services:
     # so systemd doesn't know about them: on a host with the systemd cgroup driver, the next
     # `systemctl daemon-reload` revokes them and the container loses the GPU ("Failed to initialize NVML:
     # Unknown Error") while it keeps running. Needs the nvidia runtime registered with Docker (app/README.md).
-    runtime: nvidia
+    # OLLAMA_RUNTIME=runc in .env runs the models on the processor instead, which is slow (docs/install.md).
+    runtime: ${OLLAMA_RUNTIME:-nvidia}
 
   litellm:
     image: ghcr.io/berriai/litellm:1.115.0

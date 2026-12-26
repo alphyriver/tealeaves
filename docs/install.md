@@ -20,7 +20,8 @@ yourself and change the code, use [`app/README.md`](../app/README.md).
 - For the worker, an NVIDIA GPU with the NVIDIA container toolkit, registered with Docker as the `nvidia` runtime. The
   worker uses it for the mood model, and the bundled Ollama uses it for the local language models.
   [`app/README.md`](../app/README.md#setup-on-the-home-server) shows how to check this. If you have no GPU, set
-  `WORKER_RUNTIME=runc` and `TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon`; mood scores are then rougher.
+  `WORKER_RUNTIME=runc` and `TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon`; mood scores are then rougher. The
+  language models then need [another place to run](#without-an-nvidia-gpu).
 - Disk space for the images (about 3 GB for the worker's) and for the models.
 
 ## From an empty folder to a running app
@@ -149,6 +150,16 @@ TEALEAVES__LLM__MODEL_SERVER__URL=http://192.168.1.20:8080
 
 The embedding model must give 1024-dimension vectors. [Your own model server](../app/README.md#your-own-model-server)
 has the rest, such as context length and embeddings.
+
+### Without an NVIDIA GPU
+
+Use a model server on another machine that has a GPU, with the lines above, and leave the `ollama` profile off.
+
+The bundled Ollama can also run on the processor: set `OLLAMA_RUNTIME=runc`. Expect it to be slow. Models of the
+default size (14B) were [measured](https://github.com/geerlingguy/ai-benchmarks) writing 1 to 11 tokens a second on
+processors, depending on the machine, so one summary can take minutes, and reading a long conversation takes more. A
+request that takes over 10 minutes is stopped and tried again, so a long conversation may never get a summary and can
+hold up the jobs behind it.
 
 ## Moving an existing install into compose
 
