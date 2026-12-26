@@ -1,0 +1,17 @@
+{#- What a model saw only part of (#282). read is what analysis/sessions.read_counts() keeps on a result:
+    {original, sent, cut}. Nothing is said when it read the whole conversation, or when that isn't known. -#}
+{% macro part_of(read) -%}
+{%- if read and read.sent is not none and read.sent < read.original -%}
+{{ '{:,}'.format(read.sent) }} of its {{ '{:,}'.format(read.original) }} messages, without the middle
+{%- elif read and read.cut -%}
+part of its text, as one message was too long
+{%- endif -%}
+{%- endmacro %}
+
+{% macro summary_read(read) -%}
+{% set part = part_of(read) %}{% if part %}<span class="muted read-part">The summary was written from {{ part }}.</span>{% endif %}
+{%- endmacro %}
+
+{% macro loop_read(read) -%}
+{% set part = part_of(read) %}{% if part %}<span class="muted read-part" style="display:block">The conversation was read in part: {{ part }}. A later change there may be missing.</span>{% endif %}
+{%- endmacro %}
