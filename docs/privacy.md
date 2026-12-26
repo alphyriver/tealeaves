@@ -110,7 +110,7 @@ Back up `secrets/pseudonym.key` and `secrets/session.key` separately. Without th
 
 The People page's Forget action deletes everything about a person and keeps them out of later imports. It can't be undone.
 
-- Your direct chats with them are deleted as the Chats page's Delete does: both sides of the conversation, its conversations, summaries, embeddings and rollups. Each leaves a nameless stub so imports skip it.
+- Your direct chats with them are deleted as deleting a chat does (below): both sides of the conversation, its conversations, summaries, embeddings and rollups. Each leaves a nameless stub so imports skip it.
 - Their messages in group chats are deleted, with their scores and embeddings. The summaries of the group conversations they took part in go too, and those conversations are rebuilt from what is left.
 - Their profile picture, findings, rollups, pseudonyms, annotations, chat memberships and metric series are deleted.
 - Questions you asked about them on the Ask page are deleted, and so are questions whose answers read a conversation they were in, since an answer can repeat what was said.
@@ -132,15 +132,15 @@ Ask leaves out every conversation in a chat you keep out, and every one-to-one c
 
 Keeping a chat out deletes none of its messages, conversations or summaries, but connected apps stop getting anything a model made from it at once. `summaries` and `search` leave it out. A topic, open loop, label or profile that read any of its conversations is left out whole, also when it read other chats too, and a check task built on it is dropped. The jobs then make them again from the chats that are left, or retire them when too little is left to read. Counted figures, such as messages sent, follow when the metrics are recalculated, usually within minutes.
 
-Allowing the chat again brings its summaries back at once, and the jobs make the rest again. A label or profile needs enough recent words for that (`analysis.label_min_words`).
+Letting the chat back in brings its summaries back at once, and the jobs make the rest again. A label or profile needs enough recent words for that (`analysis.label_min_words`).
 
 While a one-to-one chat is kept out, your own profile is also left out when it read a conversation that has been grouped again since, as nothing says any more which chat that was. It comes back when it is next made.
 
 ## Deleting a chat
 
-The Chats page's Delete action removes a chat's messages and everything made from them: scores, conversations, summaries, embeddings, the chat's rollups, the answers to your questions that read its conversations, and the requests on the Privacy page made from its conversations, waiting or decided. For a one-to-one chat, the person's labels, topics and open loops and your own profile go too when they read it, baselines kept by a pinned run included, and are made again from what is left. Metrics are recalculated without it. People who appear in no other chat are deleted with it, including their notes, nicknames and profile picture. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes before you type *delete*. It can't be undone.
+Delete, on a chat's own page, removes its messages and everything made from them: scores, conversations, summaries, embeddings, the chat's rollups, the answers to your questions that read its conversations, and the requests on the Privacy page made from its conversations, waiting or decided. For a one-to-one chat, the person's labels, topics and open loops and your own profile go too when they read it, baselines kept by a pinned run included, and are made again from what is left. Metrics are recalculated without it. People who appear in no other chat are deleted with it, including their notes, nicknames and profile picture. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes before you type *delete*. It can't be undone.
 
-By default a stub of the chat stays so that later pulls and uploads skip it. The stub holds only the chat's platform id and kind: no title, members or messages. The Telegram page lists it without its title too. "Include again" under Deleted chats lets it back in. Untick "Keep it out of future imports" (or Remove a stub) to drop the chat completely, so that the next import that includes it brings it back. Once every chat from an upload is deleted, uploading the same file again imports it instead of reporting a duplicate.
+By default a stub of the chat stays so that later pulls and uploads skip it. The stub holds only the chat's platform id and kind: no title, members or messages. The Chats page lists it without its title too, under Kept out, where "Include again" lets it back in. Untick "Keep it out of future imports" to drop the chat completely, so that the next import that includes it brings it back. Once every chat from an upload is deleted, uploading the same file again imports it instead of reporting a duplicate.
 
 ## Other people's messages
 

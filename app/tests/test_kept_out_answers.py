@@ -296,7 +296,7 @@ def test_keeping_a_chat_out_has_your_own_profile_read_again(conn):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
     chat_id, _pid = _seed(conn, sessions=1)
-    TestClient(app).post(f"/chats/{chat_id}/exclude", follow_redirects=False)
+    TestClient(app).post("/chats/pulling", data={"pull": "out", "chat": chat_id}, follow_redirects=False)
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'self_profile' AND status = 'pending'").fetchone()[0] == 1
 
 

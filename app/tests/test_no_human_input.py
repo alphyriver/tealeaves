@@ -34,7 +34,7 @@ def _person(conn):
 def test_no_page_has_a_form_asking_for_your_own_rating_mood_or_label(conn):
     pid = _person(conn)
     c = _client()
-    for path in ("/", "/people", f"/people/{pid}", "/you", "/checks", "/privacy", "/settings", "/import", "/runs"):
+    for path in ("/", "/people", f"/people/{pid}", "/you", "/checks", "/privacy", "/settings", "/chats", "/add-chats", "/runs"):
         r = c.get(path)
         assert r.status_code == 200, path
         assert not ASKING.search(r.text), (path, ASKING.search(r.text).group(0))

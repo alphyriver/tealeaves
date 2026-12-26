@@ -58,8 +58,7 @@ def test_status_shows_the_latest_six_and_links_to_the_rest(conn):
     page = _get("/chats")
     imports = page.split('data-key="imports"')[1].split("</section>")[0]
     assert imports.count("data-import=") == 6
-    assert '<a href="/imports">See all 9 imports and pulls</a>, 50 to a page.' in imports
-    assert '<a href="/import">Add chats</a>' in imports
+    assert '<a href="/imports">All 9 imports</a>' in imports
 
 
 def test_status_links_to_no_list_when_everything_fits(conn):

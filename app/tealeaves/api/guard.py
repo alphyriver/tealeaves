@@ -131,7 +131,7 @@ def same_origin(headers: dict[bytes, bytes]) -> bool:
 
 class SameOriginPosts:
     """ASGI middleware: refuses form posts made by another site's page (cross-site request forgery).
-    The Telegram page can log your account in and out, so this matters more than it did."""
+    The Add chats page can log your account in and out, so this matters more than it did."""
 
     def __init__(self, app):
         self.app = app

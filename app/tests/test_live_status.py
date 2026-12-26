@@ -33,7 +33,7 @@ def test_polls_slowly_when_idle_and_quickly_when_busy(conn):
     assert 'src="/static/live.js?v=' in page
     for key in ("lede", "steps", "queue", "live-say"):
         assert f'data-key="{key}"' in page, key
-    assert 'class="dropzone"' not in page  # uploading moved to /import (#36)
+    assert 'class="dropzone"' not in page  # uploading is on Add chats (#36)
     assert 'data-key="imports"' not in page  # the imports table moved to Chats (#222)
 
     conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('cpu', 'classify', 'test')")
