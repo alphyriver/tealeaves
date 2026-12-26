@@ -11,7 +11,7 @@
 <section class="wide" aria-labelledby="waiting">
 <h2 id="waiting">Waiting for your OK</h2>
 <p class="key">{% if mode == 'never' %}config.yaml lets requests go without asking, so nothing waits here.
-{%- else %}Nothing goes until you approve it{% if waiting and not gate_open %}, and then as soon as every check before sending passes{% endif %}. Preview shows exactly what would be sent.{% if not outside_on and not waiting %} Sending to an outside model is off, so only checks by the reviewing model can ask.{% endif %}{% endif %}</p>
+{%- else %}Nothing goes until you approve it{% if waiting and not gate_open %}, and then as soon as every privacy check passes{% endif %}. Preview shows exactly what would be sent.{% if not outside_on and not waiting %} Sending to an outside model is off, so only checks by the reviewing model can ask.{% endif %}{% endif %}</p>
 {% if waiting %}
 <form method="post" action="/requests/waiting" class="asks">
 {% for w in waiting %}<div class="ask"><div><p class="name">{{ w.title }}{% if w.what %}, {{ w.what }}{% endif %}</p>

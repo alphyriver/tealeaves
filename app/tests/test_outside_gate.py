@@ -136,7 +136,7 @@ def test_requests_says_an_approval_waits_for_the_checks_too(conn, lever):
                     VALUES ('topics', 'outside', '{"hash": "h", "body": {"summaries": ["x"]}}', '[]')""")
     conn.commit()
     page = " ".join(TestClient(app).get("/requests").text.split())
-    assert "Nothing goes until you approve it, and then as soon as every check before sending passes." in page
+    assert "Nothing goes until you approve it, and then as soon as every privacy check passes." in page
 
 
 def test_forgetting_the_person_drops_the_waiting_job(conn, fake_llm, outside, lever):

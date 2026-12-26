@@ -16,7 +16,7 @@
   sentiment-check           compare the mood model at full and half precision before turning half on
   rescore                   score every message's mood again, then count again
   slots-check               compare summaries made one at a time and several at once, before adding model slots
-  pin RUN [--note N] [--off]  pin an analysis run as a baseline (Status and /runs do the same), or unpin it
+  pin RUN [--note N] [--off]  pin an analysis run as a baseline (Findings and Runs do the same), or unpin it
   regression --baseline RUN --candidate RUN
                             compare analysis runs with a pinned baseline; exits 1 when a tolerance is broken
   synth --out PATH          write a synthetic Telegram export for testing

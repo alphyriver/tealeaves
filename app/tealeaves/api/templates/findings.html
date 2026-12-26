@@ -3,8 +3,8 @@
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok" role="status">{{ msg }}</p>{% endif %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
 <p class="lede">Before you look at a run's numbers, write down the question and what you expect to find. Once you have
-looked, add what you found. The question and the expectation can't be changed after they are saved, so the log
-shows what you expected before you opened the data.</p>
+looked, add what you found. The question and the expectation can't be changed after they are saved, so this
+page shows what you expected before you opened the data.</p>
 
 <h2 id="new">A new question</h2>
 <form class="eventform logform" method="post" action="/findings">
@@ -39,7 +39,7 @@ shows what you expected before you opened the data.</p>
 <div><button class="primary">Save the finding</button></div>
 </form>
 <form class="removal" method="post" action="/findings/{{ e.id }}/delete" data-confirm="Delete this entry? This can&#39;t be undone.">
-<p class="key">Deleting removes the question, what you expected and what you found. The analysis runs stay.</p>
+<p class="key">Deleting removes the question, what you expected and what you found. The runs stay.</p>
 <button class="danger">Delete this entry</button></form>
 </details>
 </article>{% endfor %}

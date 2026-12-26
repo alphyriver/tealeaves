@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parent.parent.parent
 
 # Old names, looked for in every file as written, also where a line break falls between two words.
 NAMES = ("Waiting and sent", "Add chats", "Analysis log", "Checks before sending", "checks before sending",
-         "Imports and pulls", "All sent requests", "Your style with each person",                         # until #356
+         "check before sending", "Imports and pulls", "All sent requests", "Your style with each person",  # until #356
          "Approvals page", "approvals page", "Privacy page", "Preview page", "Anonymiser preview", "Telegram page",
          "Import card", "Connected apps page", "Integrations", "Everything sent out", "Sent to Claude", "Mood check-in")
 # Old names that are also ordinary words: looked for only where the app names a page (a title, the menu, a link).
