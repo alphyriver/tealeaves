@@ -38,7 +38,7 @@ x-key: &key { type: volume, source: keys, read_only: true }
 
 x-app: &app
   <<: *hardened
-  image: ghcr.io/alphyriver/tealeaves/app:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+  image: ghcr.io/alphyriver/tealeaves/app:${TEALEAVES_TAG:-0.12.1}  # x-release-please-version
   restart: unless-stopped
   group_add: ["10001"]
   # Every line of .env reaches the app, so TEALEAVES__* settings do. The names below are fixed here, where they win
@@ -60,7 +60,7 @@ services:
   # it has no capabilities, no network, and gives the files to group 10001, which the other services join.
   keys:
     <<: *hardened
-    image: ghcr.io/alphyriver/tealeaves/app:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/alphyriver/tealeaves/app:${TEALEAVES_TAG:-0.12.1}  # x-release-please-version
     user: "0:0"
     group_add: ["10001"]
     network_mode: none
@@ -75,7 +75,7 @@ services:
 
   postgres:
     # Postgres 19 with pgvector.
-    image: ghcr.io/alphyriver/tealeaves/app-postgres:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/alphyriver/tealeaves/app-postgres:${TEALEAVES_TAG:-0.12.1}  # x-release-please-version
     restart: unless-stopped
     stop_grace_period: 1m
     group_add: ["10001"]
@@ -100,7 +100,7 @@ services:
   backup:
     # An encrypted copy of the database every night into ${BACKUP_DIR}: pg_dump through age to the public key in
     # ./secrets/backup_age_recipient. Until it holds one, each night is recorded as failed and Status says so.
-    image: ghcr.io/alphyriver/tealeaves/app-postgres:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/alphyriver/tealeaves/app-postgres:${TEALEAVES_TAG:-0.12.1}  # x-release-please-version
     restart: unless-stopped
     user: "999:999"         # the image's postgres user, writing to ${BACKUP_DIR} through group 10001
     <<: *hardened
@@ -134,7 +134,7 @@ services:
 
   worker:
     <<: *app
-    image: ghcr.io/alphyriver/tealeaves/app-gpu:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/alphyriver/tealeaves/app-gpu:${TEALEAVES_TAG:-0.12.1}  # x-release-please-version
     command: ["python", "-m", "tealeaves", "worker"]
     runtime: ${WORKER_RUNTIME:-nvidia}   # the GPU through the NVIDIA runtime; runc on a machine without one
     environment:
@@ -153,7 +153,7 @@ services:
   names:
     <<: *app
     profiles: [names]
-    image: ghcr.io/alphyriver/tealeaves/app-gpu:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/alphyriver/tealeaves/app-gpu:${TEALEAVES_TAG:-0.12.1}  # x-release-please-version
     command: ["python", "-m", "tealeaves", "names"]
     environment:
       <<: *appenv
@@ -171,7 +171,7 @@ services:
   names-job:
     <<: *app
     profiles: [train]
-    image: ghcr.io/alphyriver/tealeaves/app-gpu:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
+    image: ghcr.io/alphyriver/tealeaves/app-gpu:${TEALEAVES_TAG:-0.12.1}  # x-release-please-version
     restart: "no"
     entrypoint: ["python", "-m", "tealeaves"]
     command: ["names-train"]
