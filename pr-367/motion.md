@@ -125,22 +125,22 @@
 | phone | a refresh that brings nothing new moves nothing on Chats | yes |
 | phone, reduced motion | a refresh that brings nothing new moves nothing on Chats | yes |
 | desktop | the new import, and only it, is marked as new | yes |
-| desktop | the count that grew is tinted | **no**: `[[3, 'arrived fresh', 'num'], [2, '', 'num fresh'], [1, '', 'num']]` |
+| desktop | the count that grew is tinted | yes |
 | desktop | on Chats it fades in with a tint | yes |
 | desktop | the failed job that is new is marked on Status | yes |
 | desktop | on Status it fades in with a tint | yes |
 | desktop, reduced motion | the new import, and only it, is marked as new | yes |
-| desktop, reduced motion | the count that grew is tinted | **no**: `[[3, 'arrived fresh', 'num'], [2, '', 'num fresh'], [1, '', 'num']]` |
+| desktop, reduced motion | the count that grew is tinted | yes |
 | desktop, reduced motion | on Chats nothing moves | yes |
 | desktop, reduced motion | the failed job that is new is marked on Status | yes |
 | desktop, reduced motion | on Status nothing moves | yes |
 | phone | the new import, and only it, is marked as new | yes |
-| phone | the count that grew is tinted | **no**: `[[3, 'arrived fresh', 'num'], [2, '', 'num fresh'], [1, '', 'num']]` |
+| phone | the count that grew is tinted | yes |
 | phone | on Chats it fades in with a tint | yes |
 | phone | the failed job that is new is marked on Status | yes |
 | phone | on Status it fades in with a tint | yes |
 | phone, reduced motion | the new import, and only it, is marked as new | yes |
-| phone, reduced motion | the count that grew is tinted | **no**: `[[3, 'arrived fresh', 'num'], [2, '', 'num fresh'], [1, '', 'num']]` |
+| phone, reduced motion | the count that grew is tinted | yes |
 | phone, reduced motion | on Chats nothing moves | yes |
 | phone, reduced motion | the failed job that is new is marked on Status | yes |
 | phone, reduced motion | on Status nothing moves | yes |
