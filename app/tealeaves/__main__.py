@@ -143,23 +143,24 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         found = [(m.start(), m.end(), m.group(0)) for m in pattern.finditer(body)]
         if not found:
             continue
+        before = [f for _s, _e, f in found]
         out["messages"] += 1
         out["mentions"] += len(found)
         out["capitalised"] += sum(1 for _s, _e, f in found if f[:1].isupper())
         cleaned, _ = anon.clean_text(body, sweep)
-        left = [m.group(0) for m in pattern.finditer(cleaned)]
+        left = names_train.names_left(pattern, before, cleaned)
         out["missed"] += len(left)
         out["missed_capitalised"] += sum(1 for f in left if f[:1].isupper())
         capped, _ = anon._apply(cleaned, an.caps_spans(cleaned, anon.loc))
-        out["missed_with_caps"] += len(pattern.findall(capped))
+        out["missed_with_caps"] += len(names_train.names_left(pattern, before, capped))
         if with_model is None:
             continue
         cleaned, _ = with_model.clean_text(body, sweep)
-        left = [m.group(0) for m in pattern.finditer(cleaned)]
+        left = names_train.names_left(pattern, before, cleaned)
         out["missed_with_model"] += len(left)
         out["missed_with_model_capitalised"] += sum(1 for f in left if f[:1].isupper())
         capped, _ = with_model._apply(cleaned, an.caps_spans(cleaned, with_model.loc))
-        left = pattern.findall(capped)
+        left = names_train.names_left(pattern, before, capped)
         out["missed_with_model_caps"] += len(left)
         out["missed_with_model_caps_lower"] += sum(1 for f in left if not f[:1].isupper())
         if split is not None:
@@ -217,7 +218,8 @@ def _name_detector(conn, c, kind: str):
         return detector, None, model
     if model.get("kind") == "trained":
         share = model.get("test_share")
-        st = names_train.Settings(seed=int(model.get("seed") or st.seed),
+        seed = model.get("seed")
+        st = names_train.Settings(seed=st.seed if seed is None else int(seed),
                                   test_share=st.test_share if share is None else float(share))
     return detector, (lambda pid: names_train.held_out(pid, st.seed, st.test_share)), model
 
