@@ -81,6 +81,7 @@ def test_a_signed_out_page_stays_readable():
 @pytest.mark.parametrize("payload, words", [
     ({"topics_so_far": ["work"]}, "1 topic so far"), ({"topics_so_far": ["work", "food"]}, "2 topics so far"),
     ({"summaries": [1], "messages": [1, 2]}, "1 summary, 2 messages"), ({"address": {"a": 1}}, "1 address"),
+    ({"open_loops": [1], "people": [1]}, "1 open loop, 1 person"), ({"open_loops": [1, 2]}, "2 open loops"),
     ({"text": "hi", "quotes": []}, ""), ([1], "1 item"), ([1, 2], "2 items")])
 def test_what_a_request_holds_is_counted_in_words_that_agree(payload, words):
     assert outbound.counts(payload) == words

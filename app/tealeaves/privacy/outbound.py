@@ -73,8 +73,13 @@ def purpose_label(purpose: str | None) -> str:
     return PURPOSES.get(purpose, purpose.replace("_", " ").capitalize() or "Request")
 
 
+_ONE = {"open_loops": "open loop", "people": "person"}  # where the first word isn't the one that changes, or not by its "s"
+
+
 def _one(key: str) -> str:
     """A part's name for one of it: topics_so_far is "topic so far", summaries is "summary"."""
+    if key in _ONE:
+        return _ONE[key]
     first, *rest = key.split("_")
     if first.endswith("ies"):
         first = first[:-3] + "y"
