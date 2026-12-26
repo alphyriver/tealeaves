@@ -52,6 +52,36 @@
     imports = null;
   });
 
+  // A chat's switch (#343) saves as it is pressed. The answer's address says what was saved (done=). Without that the
+  // switch goes back to what was saved last, and the page says so.
+  var saving = 0, together = false;
+  function isPulling(e) { return e.detail.requestConfig && e.detail.requestConfig.path === '/chats/pulling'; }
+  document.addEventListener('htmx:beforeSend', function (e) {
+    if (isPulling(e) && ++saving > 1) together = true;
+  });
+  document.addEventListener('htmx:afterRequest', function (e) {
+    if (!isPulling(e)) return;
+    var at = e.detail.xhr.responseURL, done = at && new URL(at).searchParams.get('done');
+    var box = e.target.matches('form.pulls') && e.target.querySelector('[role=switch]');
+    if (box && done) box.defaultChecked = done === 'night';
+    else if (box) box.checked = box.defaultChecked;
+    if (!done) {
+      var said = document.createElement('p');
+      said.className = 'said failed';
+      said.textContent = "That wasn't saved, so nothing changed. Reload the page and try again.";
+      document.getElementById('chats-said').replaceChildren(said);
+    }
+    // Changes saved side by side can each come back with counts from before the other, so the last one asks again.
+    if (--saving === 0 && together) {
+      together = false;
+      if (document.getElementById('chats-shows')) window.htmx.trigger('#chats-shows', 'recount');
+    }
+  });
+  // Enter in a form with one box would send it; a switch is pressed with Space.
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && e.target.matches('[role=switch]')) e.preventDefault();
+  });
+
   // A person's Together chart: a click on a month opens Add event with that month filled in.
   document.addEventListener('DOMContentLoaded', function () {
     var box = document.getElementById('add-event');

@@ -2,8 +2,8 @@
 # Runs on every pull request and on main. A push to a branch named screens/... runs it too, which is how a pull
 # request opened before this workflow existed gets screenshots: merge it with main into screens/<name> and push.
 # It then checks what a still can't show in the same browser: the motion on the pages (e2e/motion.py, #229), selecting
-# people and acting on them (e2e/selection.py, #227), and what a screen reader, a keyboard and a narrow phone need
-# (e2e/accessibility.py, #163).
+# people and acting on them (e2e/selection.py, #227), the switch that pulls a chat (e2e/switches.py, #343), and what a
+# screen reader, a keyboard and a narrow phone need (e2e/accessibility.py, #163).
 # Each run also commits its PNGs to the screenshots branch (never merged), in the folder pr-<N> or the branch's name,
 # so a pull request can show them inline with links by commit, as earlier PRs do.
 name: Screenshots
@@ -69,6 +69,10 @@ jobs:
       - name: Check selecting people and acting on them
         if: ${{ !cancelled() }}
         run: python -m e2e.selection --out screenshots
+
+      - name: Check the switch that pulls a chat, and the bar for several
+        if: ${{ !cancelled() }}
+        run: python -m e2e.switches --out screenshots
 
       - name: Get axe-core, the accessibility rules the next check runs in each page
         if: ${{ !cancelled() }}

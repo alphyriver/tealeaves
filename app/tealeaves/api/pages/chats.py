@@ -44,9 +44,11 @@ def _kept_people(conn, tz) -> list[dict]:
 
 
 @router.get("/chats", response_class=HTMLResponse)
-def chats(request: Request, q: str = "", show: str = "all", page: int = 1, done: str = "", at: str = ""):
+def chats(request: Request, q: str = "", show: str = "all", page: int = 1, done: str = "", at: str = "",
+          n: int | None = None, out: int = 0, fixed: int = 0, lost: int = 0):
     """The one list of chats, 50 to a page (#223): how far each is stored and whether it is pulled, with new chats
-    asked about first and the latest imports last. ?done=<choice>&at=<row> says what a change to one chat did."""
+    asked about first and the latest imports last. ?done=<choice>&at=<row> says what a change to one chat did, and
+    ?done=<choice>&n=<how many> what the bar did to the chats selected (#343)."""
     q, show = q.strip(), show if show in chats_page.SHOWS else "all"
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -57,39 +59,43 @@ def chats(request: Request, q: str = "", show: str = "all", page: int = 1, done:
         rows = chats_page.rows(conn, c, tz)
         waiting = {pid for pid, _ in tg.waiting_new_chats(conn, limit)} if mode == "ask" else set()
         recent = _recent_imports(conn)
-        paged = _page_of(chats_page.narrow(rows, show, q), page)
+        paged = _page_of(chats_page.narrow(rows, show, q, keep=at if done else ""), page)
         pictures = photos.shown(conn, c, [r["person"] for r in paged["rows"] if r["person"]])
         people = _kept_people(conn, tz) if show == "out" else []
         connected = tg.state(tg.DbStore(conn)) == "logged_in"
         last_pull = _last_pull(conn, tz)
     now = datetime.now(tz)
     for r in paged["rows"]:
-        r["when"] = "Uploaded once" if r["once"] and r["pull"] != "night" else chats_page.latest(r["last"], now)
+        r["when"] = chats_page.latest(r["last"], now)
     asked = [r for r in rows if r["pid"] in waiting and r["pull"] == "no"]
     return render(request, "chats.html", rows=paged["rows"], paged=paged, q=q, show=show,
-                  shows=chats_page.shows(nightly), choices=chats_page.choices(nightly),
+                  shows=chats_page.shows(nightly), pulled_when=chats_page.pulled_when(nightly),
                   counts={k: len(chats_page.narrow(rows, k, "")) for k in chats_page.SHOWS},
                   can_pull=sum(1 for r in chats_page.narrow(rows, show, q) if r["pullable"] and r["pull"] in ("night", "no")),
                   asked=asked, listed=any(r["pullable"] for r in rows), pulled=last_pull, connected=connected, nightly=nightly,
                   creds=tg.api_credentials() is not None, answer=tg.policy(mode), limit=limit, pictures=pictures,
                   said=chats_page.said(next((r for r in rows if r["key"] == at), None), done, nightly),
+                  said_many=chats_page.said_many(done, n, nightly, out, fixed, lost)
+                  if n is not None and done in chats_page.CHOICES else None,
                   people=people[:KEPT_PEOPLE_FIRST_ROWS], people_total=len(people), **recent)
 
 
-def _chats_back(q: str = "", show: str = "", page: str = "", **more) -> RedirectResponse:
+def _chats_back(q: str = "", show: str = "", page: str = "", anchor: str = "", **more) -> RedirectResponse:
     """Back to Chats with the search, filter and page a form came from."""
     keep = {"q": q.strip(), "show": show if show in chats_page.SHOWS[1:] else "", "page": page if page != "1" else "", **more}
-    keep = {k: v for k, v in keep.items() if v}
-    return RedirectResponse("/chats" + (f"?{urlencode(keep)}" if keep else ""), status_code=303)
+    keep = {k: v for k, v in keep.items() if v or v == 0}
+    return RedirectResponse("/chats" + (f"?{urlencode(keep)}" if keep else "") + (f"#{anchor}" if anchor else ""),
+                            status_code=303)
 
 
 def _choose(conn, c, choice: str, chat_id: int | None, pid: str | None) -> bool:
-    """Set what happens to one chat from now on: pulled, not pulled, or kept out. False if it isn't there."""
+    """Set what happens to one chat from now on: pulled, not pulled, kept out or included again. False if it isn't
+    there."""
     row = conn.execute(
         """SELECT id, platform, platform_chat_id, excluded, skipped_reason FROM chats
            WHERE deleted_at IS NULL AND (id = %s OR (%s::text IS NOT NULL AND platform = 'telegram' AND platform_chat_id = %s))""",
         (chat_id, pid, pid)).fetchone()
-    if row is None and pid is None:
+    if row is None and (pid is None or choice == "in"):
         return False
     if row:
         pid = row[2] if row[1] == "telegram" else None
@@ -99,7 +105,7 @@ def _choose(conn, c, choice: str, chat_id: int | None, pid: str | None) -> bool:
             chat_store.let_in(conn, row[0])
     elif choice == "out" and chat_store.keep_out_unstored(conn, pid) is None:
         return False
-    if pid is not None:
+    if pid is not None and choice != "in":  # including a chat again leaves its switch as it was
         found = conn.execute("SELECT 1 FROM telegram_dialogs WHERE platform_chat_id = %s", (pid,)).fetchone()
         if found:
             tg.set_pull(conn, [pid], choice == "night", c.get("import.platforms.telegram.selection") or "ask")
@@ -108,14 +114,51 @@ def _choose(conn, c, choice: str, chat_id: int | None, pid: str | None) -> bool:
     return True
 
 
+def _choose_picked(conn, c, choice: str, keys: list[str]) -> dict:
+    """The same for every chat selected (#343), by its row's key. Returns how many are as asked now, and how many were
+    left as they are: kept out, not in Telegram's list, or gone."""
+    rows = chats_page.rows(conn, c, cfg.tz(c))
+    # A chat selected before anything was stored from it is found by its Telegram id still.
+    by_key = {f"t{r['pid']}": r for r in rows if r["pullable"]} | {r["key"]: r for r in rows}
+    found = [by_key[k] for k in set(keys) if k in by_key and by_key[k]["pick"]]
+    done, lost = found, len(set(keys)) - len(found)
+    out = [r for r in found if r["pull"] == "out"]
+    if choice == "night":
+        done = [r for r in found if r["switch"]]
+    elif choice == "in":
+        for r in out:
+            chat_store.let_in(conn, r["id"])
+    elif choice == "out":
+        for r in found:
+            if r["id"] is None:
+                chat_store.keep_out_unstored(conn, r["pid"])
+            else:
+                chat_store.keep_out(conn, r["id"])
+    if choice != "in":
+        tg.set_pull(conn, [r["pid"] for r in done if r["pullable"]], choice == "night",
+                    c.get("import.platforms.telegram.selection") or "ask")
+    kept = len(out) if choice == "night" else 0
+    return {"n": len(done), "out": kept, "fixed": len(found) - len(done) - kept, "lost": lost}
+
+
 @router.post("/chats/pulling")
 def chats_pulling(pull: str = Form(""), chat: str = Form(""), pid: str = Form(""), which: str = Form(""),
-                  q: str = Form(""), show: str = Form(""), page: str = Form(""), back: str = Form("")):
-    """Choose what happens to one chat, to every chat a filter and a search show, or to the new chats asked about."""
-    if pull not in chats_page.CHOICES or (which and pull == "out"):
+                  id: list[str] = Form([]), q: str = Form(""), show: str = Form(""), page: str = Form(""),
+                  back: str = Form("")):
+    """Choose what happens to one chat, to the chats selected, to every chat a filter and a search show, or to the new
+    chats asked about."""
+    if pull not in chats_page.CHOICES or (which in ("shown", "waiting") and pull not in ("night", "no")):
         return _chats_back(q, show, page, error="Choose whether to pull the chat or keep it out.")
+    if which == "picked" and not 0 < len(id) <= chats_page.MOST:
+        return _chats_back(q, show, page, error=f"Nothing changed: select up to {chats_page.MOST} chats at once." if id
+                           else "No chat was selected, so nothing changed.")
     with db.tx() as conn:
+        # One change at a time: switches pressed quickly are saved side by side, and the first can change the mode.
+        conn.execute("SELECT pg_advisory_xact_lock(hashtext('tealeaves.pulling'))")
         c = cfg.Config.load(conn)
+        if which == "picked":
+            res = _choose_picked(conn, c, pull, id)
+            return _chats_back(q, show, page, "done", done=pull, **{k: v for k, v in res.items() if v or k == "n"})
         nightly = bool(c.get("import.platforms.telegram.api_pull"))
         if which:
             limit = int(c.get("filters.group_size_limit") or 50)
@@ -130,10 +173,7 @@ def chats_pulling(pull: str = Form(""), chat: str = Form(""), pid: str = Form(""
             row = conn.execute("SELECT id FROM chats WHERE id = %s OR (platform = 'telegram' AND platform_chat_id = %s)",
                                (_int_or_none(chat), pid)).fetchone()
     if which:
-        n = f"{len(pids):,} chat{'s' if len(pids) != 1 else ''}"
-        are = "are" if len(pids) != 1 else "is"
-        return _chats_back(q, show, msg=f"{n} {are} pulled {'each night, ' if nightly else ''}from the next pull on."
-                           if pull == "night" else f"{n} {are}n't pulled. What is stored stays.")
+        return _chats_back(q, show, msg=chats_page.said_many(pull, len(pids), nightly))
     if not found:
         return _chats_back(q, show, page, error="That chat no longer exists.")
     key = f"c{row[0]}" if row else f"t{pid}"
@@ -192,7 +232,7 @@ def chat_page(request: Request, chat_id: int, done: str = ""):
         pictures = photos.shown(conn, c, [row["person"]]) if row["person"] else {}
         nightly = bool(c.get("import.platforms.telegram.api_pull"))
     return render(request, "chat.html", c=row, first=first.astimezone(tz) if first else None, sessions=sessions,
-                  choices=chats_page.choices(nightly), pictures=pictures, said=chats_page.said(row, done, nightly))
+                  pulled_when=chats_page.pulled_when(nightly), pictures=pictures, said=chats_page.said(row, done, nightly))
 
 
 @router.get("/chats/{chat_id}/delete", response_class=HTMLResponse)

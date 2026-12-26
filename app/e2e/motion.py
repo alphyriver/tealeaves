@@ -173,23 +173,22 @@ class Checks:
         p.context.close()
 
     def choosing(self, width: str, still: bool) -> None:
-        """What happens to a chat, chosen in its row on Chats (#223): the list comes back where the reader is."""
+        """A chat's switch pressed in its row on Chats (#343): what it did is said, and no row moves."""
         p = self.page(width, "/chats", reduced_motion="reduce" if still else "no-preference")
         row = p.locator("#chatlist tr:has(a:text-is('Aisyah Rahman'))")
         row.scroll_into_view_if_needed()
-        choice, at = row.locator("select"), p.evaluate("window.scrollY")
-        for value, says in (("out", "Kept out Aisyah Rahman."), ("night", "Aisyah Rahman is pulled")):
+        switch, at = row.get_by_role("switch"), row.bounding_box()["y"]
+        for on, says in ((False, "Aisyah Rahman isn't pulled."), (True, "Aisyah Rahman is pulled")):
             p.evaluate("moved.splice(0)")
-            choice.focus()
-            choice.select_option(value)
-            p.wait_for_selector(f"#chatlist .said:has-text('{says}')")
+            switch.click()
+            p.wait_for_selector(f'#chatlist .said:has-text("{says}")')
             p.wait_for_timeout(300)
             moved = [m["what"] for m in p.evaluate("moved") if m["what"] in ("appear", "fresh")]
-            self.check(f"choosing {value} says so on the same page" + ("" if still else ", fading in"),
+            self.check(f"a switch turned {'on' if on else 'off'} says so on the same page" + ("" if still else ", fading in"),
                        p.url.endswith("/chats") and moved == ([] if still else ["appear"]), (p.url, moved))
-            self.check("the choice stays, with the focus on it", choice.input_value() == value
-                       and choice.evaluate("(el) => el === document.activeElement"), choice.input_value())
-        self.check("the list stays where it was", abs(p.evaluate("window.scrollY") - at) < 200, p.evaluate("window.scrollY") - at)
+            self.check("it stays so, with the focus on it", switch.is_checked() is on
+                       and switch.evaluate("(el) => el === document.activeElement"), switch.is_checked())
+            self.check("the row stays where it was", abs(row.bounding_box()["y"] - at) < 1, row.bounding_box()["y"] - at)
         p.context.close()
 
     def settings(self, width: str, still: bool) -> None:

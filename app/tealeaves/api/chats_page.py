@@ -11,8 +11,9 @@ from datetime import datetime, timedelta
 from .. import chats as chat_store
 from .. import telegram_account as tg
 
-# What a row's choice can be, as the form sends it. Keep out is chats.excluded; the other two are the pull's switch.
-CHOICES = ("night", "no", "out")
+# What can happen to a chat, as the forms send it: the pull's switch on or off, Keep out (chats.excluded), Include again.
+CHOICES = ("night", "no", "out", "in")
+MOST = 500  # chats the bar's buttons take at once
 # The filters, in order. left is the chats never analysed, reached from the line under the list.
 SHOWS = ("all", "night", "no", "out", "left")
 LEFT_OUT_WHY = {"channel": "Channels aren't conversations with people, so they aren't analysed.",
@@ -27,8 +28,8 @@ def shows(nightly: bool) -> dict[str, str]:
             "out": "Kept out"}
 
 
-def choices(nightly: bool) -> dict[str, str]:
-    return {"night": "Each night" if nightly else "When I ask", "no": "Don't pull", "out": "Keep out"}
+def pulled_when(nightly: bool) -> str:
+    return "Each night" if nightly else "When I ask"
 
 
 def kind_name(kind: str, members: int | None) -> str:
@@ -95,7 +96,7 @@ def _state(row: dict, limit: int) -> tuple[str, str, str]:
 
 def rows(conn, c, tz) -> list[dict]:
     """Every chat, the ones with the most messages first, then the newest; deleted chats' nameless stubs last. pull is
-    night, no, out or left; choices are what the row's own switch offers (none for a chat left out or deleted)."""
+    night, no, out or left. Only a chat Telegram lists has the switch; a chat left out or deleted can't be selected."""
     limit = int(c.get("filters.group_size_limit") or 50)
     mode = c.get("import.platforms.telegram.selection") or "ask"
     running = conn.execute("SELECT current_chat FROM imports WHERE status = 'running' AND source = 'api' "
@@ -143,7 +144,7 @@ def rows(conn, c, tz) -> list[dict]:
                "api": api, "uploaded": local(uploaded), "deleted": local(deleted), "forgotten": reason == "forgotten",
                "confirm": confirm, "pull": pull, "pullable": pullable, "new": new and not gone,
                "now": bool(dialog and current == pid),
-               "choices": () if gone or pull == "left" else CHOICES if pullable else CHOICES[1:]}
+               "switch": pullable and pull in ("night", "no"), "pick": not gone and pull != "left"}
         out["state"], out["word"], out["note"] = _state(out, limit)
         return out
 
@@ -157,10 +158,11 @@ def rows(conn, c, tz) -> list[dict]:
     return out
 
 
-def narrow(every: list[dict], show: str, q: str) -> list[dict]:
-    """The rows a filter and a search leave. All is every chat but the ones left out of analysis."""
+def narrow(every: list[dict], show: str, q: str, keep: str = "") -> list[dict]:
+    """The rows a filter and a search leave. All is every chat but the ones left out of analysis. keep is the row that
+    was just changed: it stays in its place, though it may no longer fit the filter, so it can be changed back."""
     q = q.lower()
-    return [r for r in every if (r["pull"] != "left" if show == "all" else r["pull"] == show)
+    return [r for r in every if r["key"] == keep or (r["pull"] != "left" if show == "all" else r["pull"] == show)
             and (not q or q in (r["title"] or "").lower())]
 
 
@@ -175,4 +177,27 @@ def said(row: dict | None, done: str, nightly: bool) -> str | None:
                 else f"Kept out {name}. No pull or upload brings it in.")
     if done == "night":
         return f"{name} is pulled {'each night, ' if nightly else ''}from the next pull on."
+    if done == "in":
+        counts = f" Its {n:,} message{'s count' if n != 1 else ' counts'} from the next figures on." if n else ""
+        off = " It isn't pulled until you switch it on." if row["switch"] and row["pull"] == "no" else ""
+        return f"{name} is included again.{counts}{off}"
     return f"{name} isn't pulled. {kept}." if n else f"{name} isn't pulled."
+
+
+def said_many(done: str, n: int, nightly: bool, out: int = 0, fixed: int = 0, lost: int = 0) -> str:
+    """What a change to several chats did: n are as asked now, and how many were left as they are, being kept out, not
+    in Telegram's list, or gone."""
+    chats, are = f"{n:,} chat{'s' if n != 1 else ''}", "are" if n != 1 else "is"
+    did = {"night": f"{chats} {are} pulled {'each night, ' if nightly else ''}from the next pull on.",
+           "no": f"{chats} {are}n't pulled. What is stored stays.",
+           "out": f"{chats} {are} kept out. What is stored stays, left out of analysis, and no pull or upload adds to it.",
+           "in": f"{chats} {are} included again, and count{'s' if n == 1 else ''} from the next figures on."}[done]
+    said = [did if n else "Nothing changed."]
+    if out:
+        said.append(f"{out:,} {'is' if out == 1 else 'are'} kept out, so not pulled. Include {'it' if out == 1 else 'them'} "
+                    "again first.")
+    if fixed:
+        said.append(f"{fixed:,} {'is' if fixed == 1 else 'are'}n't in Telegram's chat list, so can't be pulled.")
+    if lost:
+        said.append(f"{lost:,} {'is' if lost == 1 else 'are'} no longer here.")
+    return " ".join(said)

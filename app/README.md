@@ -425,8 +425,9 @@ you. Off until you log in:
    The login is stored in the database, encrypted with `secrets/session.key`, and shows in Telegram
    under Settings › Devices. "Disconnect" ends it there too. (`python -m tealeaves telegram-login` does
    the same from a terminal.)
-3. "Get my chat list", then choose for each chat on **Chats**: pull it, don't pull it, or keep it out (its messages
-   stay stored but out of analysis, and no import adds to it). A chat that is new on Telegram is pulled, asked about
+3. "Get my chat list", then switch on each chat to pull on **Chats**; a switch saves as you press it. Select several to
+   pull them, stop pulling them or keep them out (their messages stay stored but out of analysis, and no import adds to
+   them); a chat's own page has Keep out too. A chat that is new on Telegram is pulled, asked about
    first or left alone, as you choose there. Channels, bots, Saved Messages and groups over the size limit are always
    skipped.
 4. "Pull now" starts a pull within a minute; tick "Pull every night" for the 03:00 run. Each pull
