@@ -7,10 +7,13 @@
 | desktop | nothing moves as /people loads | yes |
 | desktop | nothing moves as a person page loads | yes |
 | desktop | nothing moves as /chats loads | yes |
-| desktop | nothing moves as /log loads | yes |
+| desktop | nothing moves as /findings loads | yes |
 | desktop | nothing moves as /checks loads | yes |
-| desktop | nothing moves as /settings/you loads | yes |
+| desktop | nothing moves as /settings/account loads | yes |
+| desktop | nothing moves as /settings/sharing loads | yes |
+| desktop | nothing moves as /requests loads | yes |
 | desktop | nothing moves as /apps loads | yes |
+| desktop | without scripts, a Yes still shows its settings and Save works | yes |
 | desktop | Enter opens a fold and keeps the focus on it | yes |
 | desktop | what a fold holds fades in over about 300 ms, sliding down 6 px | yes |
 | desktop | closing it is instant | yes |
@@ -19,10 +22,21 @@
 | desktop | Saved stays | yes |
 | desktop | one page fades into the next | yes |
 | desktop | the fade takes 200 ms | yes |
-| desktop | the Contents stay still | yes |
+| desktop | the menu stays still | yes |
 | desktop | two presses on a link open that page | yes |
 | desktop | a second press during the fade presses nothing on the new page | yes |
-| desktop | a setting that appears and the save bar slide in | yes |
+| desktop | choosing out says so on the same page, fading in | yes |
+| desktop | the choice stays, with the focus on it | yes |
+| desktop | choosing night says so on the same page, fading in | yes |
+| desktop | the choice stays, with the focus on it | yes |
+| desktop | the list stays where it was | yes |
+| desktop | with nothing changed, there is nothing to save | yes |
+| desktop | the settings a Yes brings and the save bar slide in | yes |
+| desktop | the bar counts the change | yes |
+| desktop | a value put back is no longer a change | yes |
+| desktop | the bar never covers what has the focus | yes |
+| desktop | Discard puts everything back | yes |
+| desktop | Save keeps it | yes |
 | desktop | a progress bar takes 300 ms to reach its new figure | yes |
 | desktop, reduced motion | Enter opens a fold and keeps the focus on it | yes |
 | desktop, reduced motion | what a fold holds shows at once | yes |
@@ -32,17 +46,31 @@
 | desktop, reduced motion | Saved stays | yes |
 | desktop, reduced motion | one page replaces the other at once | yes |
 | desktop, reduced motion | two presses on a link open that page | yes |
-| desktop, reduced motion | a setting that appears and the save bar show at once | yes |
+| desktop, reduced motion | choosing out says so on the same page | yes |
+| desktop, reduced motion | the choice stays, with the focus on it | yes |
+| desktop, reduced motion | choosing night says so on the same page | yes |
+| desktop, reduced motion | the choice stays, with the focus on it | yes |
+| desktop, reduced motion | the list stays where it was | yes |
+| desktop, reduced motion | with nothing changed, there is nothing to save | yes |
+| desktop, reduced motion | the settings a Yes brings and the save bar show at once | yes |
+| desktop, reduced motion | the bar counts the change | yes |
+| desktop, reduced motion | a value put back is no longer a change | yes |
+| desktop, reduced motion | the bar never covers what has the focus | yes |
+| desktop, reduced motion | Discard puts everything back | yes |
+| desktop, reduced motion | Save keeps it | yes |
 | desktop, reduced motion | a progress bar jumps to its new figure | yes |
 | phone | nothing moves as / loads | yes |
 | phone | nothing moves as /status loads | yes |
 | phone | nothing moves as /people loads | yes |
 | phone | nothing moves as a person page loads | yes |
 | phone | nothing moves as /chats loads | yes |
-| phone | nothing moves as /log loads | yes |
+| phone | nothing moves as /findings loads | yes |
 | phone | nothing moves as /checks loads | yes |
-| phone | nothing moves as /settings/you loads | yes |
+| phone | nothing moves as /settings/account loads | yes |
+| phone | nothing moves as /settings/sharing loads | yes |
+| phone | nothing moves as /requests loads | yes |
 | phone | nothing moves as /apps loads | yes |
+| phone | without scripts, a Yes still shows its settings and Save works | yes |
 | phone | Enter opens a fold and keeps the focus on it | yes |
 | phone | what a fold holds fades in over about 300 ms, sliding down 6 px | yes |
 | phone | closing it is instant | yes |
@@ -51,10 +79,21 @@
 | phone | Saved stays | yes |
 | phone | one page fades into the next | yes |
 | phone | the fade takes 200 ms | yes |
-| phone | the Contents stay still | yes |
+| phone | the menu stays still | yes |
 | phone | two presses on a link open that page | yes |
 | phone | a second press during the fade presses nothing on the new page | yes |
-| phone | a setting that appears and the save bar slide in | yes |
+| phone | choosing out says so on the same page, fading in | yes |
+| phone | the choice stays, with the focus on it | yes |
+| phone | choosing night says so on the same page, fading in | yes |
+| phone | the choice stays, with the focus on it | yes |
+| phone | the list stays where it was | yes |
+| phone | with nothing changed, there is nothing to save | yes |
+| phone | the settings a Yes brings and the save bar slide in | yes |
+| phone | the bar counts the change | yes |
+| phone | a value put back is no longer a change | yes |
+| phone | the bar never covers what has the focus | yes |
+| phone | Discard puts everything back | yes |
+| phone | Save keeps it | yes |
 | phone | a progress bar takes 300 ms to reach its new figure | yes |
 | phone, reduced motion | Enter opens a fold and keeps the focus on it | yes |
 | phone, reduced motion | what a fold holds shows at once | yes |
@@ -64,7 +103,18 @@
 | phone, reduced motion | Saved stays | yes |
 | phone, reduced motion | one page replaces the other at once | yes |
 | phone, reduced motion | two presses on a link open that page | yes |
-| phone, reduced motion | a setting that appears and the save bar show at once | yes |
+| phone, reduced motion | choosing out says so on the same page | yes |
+| phone, reduced motion | the choice stays, with the focus on it | yes |
+| phone, reduced motion | choosing night says so on the same page | yes |
+| phone, reduced motion | the choice stays, with the focus on it | yes |
+| phone, reduced motion | the list stays where it was | yes |
+| phone, reduced motion | with nothing changed, there is nothing to save | yes |
+| phone, reduced motion | the settings a Yes brings and the save bar show at once | yes |
+| phone, reduced motion | the bar counts the change | yes |
+| phone, reduced motion | a value put back is no longer a change | yes |
+| phone, reduced motion | the bar never covers what has the focus | yes |
+| phone, reduced motion | Discard puts everything back | yes |
+| phone, reduced motion | Save keeps it | yes |
 | phone, reduced motion | a progress bar jumps to its new figure | yes |
 | pictures | an opening fold stays inside the page (fold-desktop) | yes |
 | pictures | an opening fold stays inside the page (fold-phone) | yes |
