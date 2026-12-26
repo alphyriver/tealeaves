@@ -23,6 +23,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
 import socket
 import threading
 import time
@@ -165,7 +166,9 @@ def passes(c) -> dict:
     with them, as it can't be made again without training again (#316)."""
     from .anonymiser import locale_for
 
-    return {"presidio": bool(c.get("anonymiser.presidio", True)), "regions": list(locale_for(c).regions)}
+    return {"presidio": bool(c.get("anonymiser.presidio", True)), "regions": list(locale_for(c).regions),
+            # which model answers the extra check, at the address LLM uses; not what an alias points at
+            "extra_check": [os.environ.get("LLM_BASE_URL") or _whose(c)[0], _whose(c)[1]]}
 
 
 def _recall_check(conn, c, serving: dict | None = None) -> dict:

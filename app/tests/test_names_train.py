@@ -993,3 +993,72 @@ def test_someone_forgotten_while_a_run_trains_counts_as_forgotten_since(conn, tm
     monkeypatch.setattr(names_train, "train", train)
     _run_groups(conn, _group_cfg(), tmp_path / "v1")
     assert gate.forgotten_since(conn, _serving(tmp_path / "v1")) == 1
+
+
+def test_a_left_out_name_inside_a_username_or_a_longer_word_stays_out_of_its_groups_model(conn):
+    vex, zorblax = _person(conn, "Vex"), _person(conn, "Zorblax")
+    _person(conn, "Mirelda Quill", username="zorblax_quill")
+    _person(conn, "Osgrim Tull", nicknames=["big vex"])
+    _person(conn, "Vexford Bray")
+    texts = ["ask @zorblax_quill now", "zorblaxes came", "big vex left", "see vex_99", "vexford came", "mirelda came"]
+    _messages(conn, _chat(conn, "u"), texts)
+    conn.commit()
+    train, _test, _n = names_train.collect(conn, names_train.name_forms(conn), names_train.Settings(
+        test_share=0.0, negatives=5.0), names_train.Flagger(presidio=False), {vex, zorblax})
+    assert sorted(ex.text for ex in train) == ["mirelda came", "vexford came"]
+
+
+def test_a_letter_outside_ascii_that_folds_to_one_inside_it_isnt_a_measured_name(conn):
+    _person(conn, "Ibrahim Vey")
+    _person(conn, "Quintessa Orrin")
+    _messages(conn, _chat(conn, "i"), ["quintessa and \u0130brahim came", "ibrahim left"])
+    conn.commit()
+    assert sorted(w for g in names_train.make_groups(conn, 5, 7, 300) for w in g.names) == ["ibrahim", "quintessa"]
+
+
+def test_a_hyphenated_name_replaced_by_half_is_missed(conn, tmp_path, monkeypatch):
+    from tealeaves.privacy import gate
+    _group_archive(conn, tmp_path, monkeypatch, people=["Zorblax-Umbriel Vey", "Quintessa Orrin"])
+    _group_run(monkeypatch)  # finds "zorblax" only
+    _run_groups(conn, _group_cfg(), tmp_path / "v1")
+    got = cfg.get_state(conn, gate.GROUPS_KEY)
+    assert (got["held_out_mentions"], got["held_out_missed"]) == (40, 20)
+
+
+def test_a_lost_connection_during_training_doesnt_lose_a_run_in_groups(conn, tmp_path, monkeypatch):
+    from tealeaves.privacy import gate
+    _group_archive(conn, tmp_path, monkeypatch)
+    _group_run(monkeypatch)
+    train, opened = names_train.train, db.connect()
+
+    def cut(*a):
+        with db.tx() as other:
+            other.execute("SELECT pg_terminate_backend(%s)", (opened.info.backend_pid,))
+        return train(*a)
+
+    monkeypatch.setattr(names_train, "train", cut)
+    _run_groups(opened, _group_cfg(), tmp_path / "v1")
+    assert cfg.get_state(conn, gate.GROUPS_KEY)["held_out_missed"] == 0
+
+
+def test_a_forget_under_way_when_training_starts_still_counts_as_since(conn, tmp_path, monkeypatch):
+    from tealeaves.privacy import gate
+    ids = _group_archive(conn, tmp_path, monkeypatch, each=4)
+    _group_run(monkeypatch)
+    train, forget = names_train.train, db.connect()
+    forget.execute("SELECT now()")  # Forget has begun; it commits once training has read the names
+    forget.execute("UPDATE persons SET forgotten_at = now() - interval '5 seconds' WHERE id = %s", (ids["zorblax"],))
+
+    def then_commit(*a):
+        forget.commit()
+        return train(*a)
+
+    monkeypatch.setattr(names_train, "train", then_commit)
+    _run_groups(conn, _group_cfg(), tmp_path / "v1")
+    forget.close()
+    assert gate.forgotten_since(conn, _serving(tmp_path / "v1")) == 1
+
+
+def test_each_half_left_of_a_hyphenated_name_counts():
+    assert names_train._part_left("ann-marie", "[P]-marie met ann-[P]") == 2
+    assert names_train._part_left("ann-marie", "[P] met [P]") == 0 == names_train._part_left("ann", "ann")

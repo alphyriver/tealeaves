@@ -266,7 +266,7 @@ are printed.
    pass, the extra check by your own model included, and the counts are added up. The run stops before training if
    the extra check is off or your model isn't answering. The models trained only to measure are never written to
    disk. Restart the names service afterwards. The figure can't be measured again on its own: after 30 days, or a
-   change to the threshold, Presidio or the regions, train again with `--replace --groups`. `docs/privacy.md` has
+   change to the threshold, Presidio, the regions or your own model, train again with `--replace --groups`. `docs/privacy.md` has
    the details.
 3. Compare it with the baseline:
    ```bash

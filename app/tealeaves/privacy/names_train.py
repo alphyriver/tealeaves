@@ -41,7 +41,7 @@ import time
 import uuid
 from collections import Counter, defaultdict
 from dataclasses import asdict, dataclass, field, replace as replaced
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .. import config as cfg
@@ -237,6 +237,18 @@ def _pattern(forms) -> re.Pattern:
     return re.compile("|".join(alts), re.IGNORECASE)
 
 
+def _inside_pattern(forms) -> re.Pattern:
+    """Any of the forms wherever a model could still learn it: in a longer name ("ann" in "mei ann"), a username
+    ("ann_lee", "ann99") and, from five letters, inside a longer word ("annabel" in "annabellee"). Short names are
+    in too many ordinary words for that."""
+    letter = r"[^\W\d_]"
+    alts = []
+    for f in sorted(forms, key=len, reverse=True):
+        words = re.escape(f).replace(r"\ ", r"\s+")
+        alts.append(words if len(f) >= 5 or _CJK.search(f) else f"(?<!{letter}){words}(?!{letter})")
+    return re.compile("|".join(alts), re.IGNORECASE)
+
+
 def _form(found: str) -> str:
     return " ".join(found.lstrip("@").split()).lower()
 
@@ -294,9 +306,9 @@ def collect(conn, forms: dict[str, set[int]], st: Settings, flagger: Flagger | N
 
     test_forms = {f for f, owners in forms.items() if any(held(p) for p in owners)}
     pat = _pattern(forms)
-    # A left-out name inside someone else's longer one ("ann" in "mei ann") is read as the longer one by pat, so
-    # those names are looked for on their own too: no message with one may reach the training side.
-    left_out_pat = _pattern(test_forms) if left_out else None
+    # pat reads a left-out name inside a longer one as the longer one, so those names are looked for on their own
+    # too: no message with one may reach the training side.
+    inside = _inside_pattern(test_forms) if left_out else None
     per: Counter = Counter()
     pos = {False: [], True: []}
     neg = {False: [], True: []}
@@ -334,7 +346,7 @@ def collect(conn, forms: dict[str, set[int]], st: Settings, flagger: Flagger | N
                 forgotten_set_aside += 1
                 continue
             if not hits:
-                side = held_out(mid, st.seed, st.test_share)
+                side = held_out(mid, st.seed, st.test_share) or bool(inside and inside.search(text))
                 if sum(map(len, neg.values())) + len(to_flag) < neg_cap:
                     (neg[True] if side else to_flag).append(Example(text))
                 if len(to_flag) >= FLAG_BATCH:
@@ -343,7 +355,7 @@ def collect(conn, forms: dict[str, set[int]], st: Settings, flagger: Flagger | N
             names_here = {f for _s, _e, f in hits}
             if all(per[f] >= st.per_form for f in names_here):
                 continue
-            side = bool(names_here & test_forms) or bool(left_out_pat and left_out_pat.search(text))
+            side = bool(names_here & test_forms) or bool(inside and inside.search(text))
             per.update(names_here)
             ex = Example(text, [(s, e, f in test_forms) for s, e, f in hits])
             ex.ignore = [(s, e) for s, e in gone if not _overlaps(s, e, ex.spans)]
@@ -568,8 +580,9 @@ def measured_names(conn) -> dict[str, set[int]]:
 
 
 def measured_pattern(words) -> re.Pattern:
-    return re.compile(r"(?<![\w@])(?:" + "|".join(re.escape(x) for x in sorted(words, key=len, reverse=True))
-                      + r")(?!\w)", re.IGNORECASE)
+    # ASCII inside, as the names are: otherwise "i" also finds a dotted capital I, which isn't one of words lower-cased
+    return re.compile(r"(?<![\w@])(?ai:" + "|".join(re.escape(x) for x in sorted(words, key=len, reverse=True))
+                      + r")(?!\w)")
 
 
 def measured_messages(conn, words, n: int, seed: int) -> list[str]:
@@ -623,6 +636,13 @@ def make_groups(conn, n: int, seed: int, messages: int) -> list[Group]:
     return groups
 
 
+def _part_left(name: str, cleaned: str) -> int:
+    """How often parts of a hyphenated name are still in the text: "ann-marie" replaced by half leaves "marie". A name
+    left whole counts once for each part, so this can only be too high."""
+    parts = [p for p in re.split(r"[-']", name) if len(p) >= 2]
+    return sum(len(measured_pattern([p]).findall(cleaned)) for p in parts) if parts != [name] else 0
+
+
 def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
     """The groups' counts added up: mentions of their names, and those left after every pass (Presidio, the finds of
     the model that never saw them, the extra check and the capitalised-word pass), with contacts and saved finds left
@@ -642,9 +662,13 @@ def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
             anon.sweep_down = None
             cleaned, _ = anon.clean_text(body, True, caps=True)
             out["mentions"] += sum(1 for f in before if f in g.names)
-            # A name that wasn't there before is what is left of a longer one replaced by half: missed too.
-            out["missed"] += sum(1 for f in pattern.findall(cleaned)
-                                 if f.lower() in g.names or f.lower() not in before)
+            here = Counter(f for f in before if f in g.names)
+            left = Counter(f.lower() for f in pattern.findall(cleaned))
+            # A name that wasn't there before is what is left of a longer one replaced by half: missed too. So is a
+            # hyphenated name with a part left.
+            missed = sum(k for f, k in left.items() if f in here or f not in before)
+            missed += sum(max(0, min(k, _part_left(f, cleaned)) - left[f]) for f, k in here.items())
+            out["missed"] += min(missed, here.total())
             out["without_extra_check"] += bool(anon.sweep_down)
         conn.rollback()
     return out
@@ -719,7 +743,7 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
         extra = gate._extra_check(conn, c, gate.reader_place(c))
         if not extra["ok"]:
             raise SystemExit(f"measuring in groups needs the extra check: {gate.REASONS['extra_check', extra['state']]}")
-        llm, keys, passes = LLM(c, conn), an.Keyring.load(), gate.passes(c)
+        keys, passes = an.Keyring.load(), gate.passes(c)
         # each message has at least one name, so this many messages hold the mentions the gate needs, if any do
         groups = make_groups(conn, st.groups, st.seed,
                              max(GROUP_MESSAGES, int(c.get("anonymiser.gate.min_mentions") or 100)))
@@ -772,13 +796,19 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
             # are written only once there is a figure for them.
             model.to("cpu")
             _free_gpu(st.device)
-            result = measure_groups(conn, c, groups, llm, keys, keep)
+            with contextlib.closing(db.connect()) as fresh:  # conn was opened before hours of training
+                result = measure_groups(fresh, c, groups, LLM(c, fresh), keys, keep)
             measured_at = time.time()
         shutil.rmtree(partial, ignore_errors=True)
         model.save_pretrained(partial)
         tokenizer.save_pretrained(partial)
         if not groups:
             result = evaluate(names.TrainedDetector(str(partial), threshold, st.device), test_ex)
+        with db.tx() as tc:  # a Forget under way when the names were read has an earlier time, yet the weights hold the name
+            begun = tc.execute("SELECT min(forgotten_at) FROM persons WHERE id = ANY(%s) AND forgotten_at <= %s",
+                               (sorted(set().union(*forms.values())), trained_at)).fetchone()[0]
+        if begun:
+            trained_at = (begun - timedelta(seconds=1)).astimezone(timezone.utc).isoformat(timespec="seconds")
         meta = {"name": target.name, "version": VERSION, "base": st.base, "labels": list(LABELS),
                 "trained_at": trained_at, "archive_id": archive,
                 "commit": os.environ.get("TEALEAVES_COMMIT", "unknown"), "settings": asdict(st), **counts,

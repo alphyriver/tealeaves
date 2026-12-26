@@ -321,10 +321,9 @@ def cmd_anonymiser_eval(a):
 
 
 def _groups(value: str) -> int:
-    n = int(value)
-    if n < 2:
-        raise argparse.ArgumentTypeError("at least 2 groups are needed")
-    return n
+    if not value.isdecimal() or int(value) < 2:
+        raise argparse.ArgumentTypeError("give a whole number of groups, at least 2")
+    return int(value)
 
 
 def cmd_names_train(a):

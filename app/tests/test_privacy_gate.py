@@ -312,12 +312,17 @@ def test_a_figure_in_groups_that_doesnt_count_keeps_the_gate_shut(conn, monkeypa
     assert says in _gate_rows(st, ZoneInfo("UTC"))[0]["detail"]
 
 
-def test_a_changed_region_or_presidio_setting_ends_a_figure_in_groups(conn, monkeypatch):
+def test_a_changed_setting_of_the_other_passes_ends_a_figure_in_groups(conn, monkeypatch):
     c = _all_good(monkeypatch, GROUPED)
     _in_groups(conn, c)
     for changed in ({"regions": ["sg"]}, {"presidio": False}):
         other = _cfg(name_model={"enabled": True}, **changed)
         assert _by_key(gate.status(conn, other))["recall"]["state"] == "other_settings"
+    with monkeypatch.context() as m:
+        m.setenv("LLM_BASE_URL", "http://another-gateway/v1")
+        assert gate._recall_check(conn, c, GROUPED)["state"] == "other_settings"
+    c.data["analysis"]["models"]["local"] = "another-reader"  # it now answers the extra check
+    assert gate._recall_check(conn, c, GROUPED)["state"] == "other_settings"
 
 
 def test_weights_measured_in_groups_without_a_figure_are_shut(conn, monkeypatch):
