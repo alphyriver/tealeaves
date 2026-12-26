@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_pager.html" import pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_chat_pull.html" import pull_form with context %}{% block title %}Chats{% endblock %}
+{% extends "base.html" %}{% from "_pager.html" import pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_chat_pull.html" import bar, box, pull_cell %}{% block title %}Chats{% endblock %}
 {% block actions %}<a class="button-link" href="/import">Import chats</a>{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
@@ -8,7 +8,7 @@
 {% call notice("No chats yet.", "Every chat you pull from Telegram or upload as an export is listed here, with how far it is stored.", 'calm') %}<a class="button-link" href="/import">Import chats</a>{% endcall %}
 {% include "_chats_imports.html" %}
 {% else %}
-<p class="lede">Every chat tealeaves knows about{% if listed %}, and whether it is pulled {{ 'each night' if nightly else 'from Telegram' }}. {{ "{:,}".format(counts.night) }} of {{ "{:,}".format(counts.all) }} {{ 'is' if counts.night == 1 else 'are' }}{{ ', when you ask' if not nightly }}{% if pulled %}; the last pull, {{ pulled.when }}, brought {{ "{:,}".format(pulled.new) }} message{{ 's' if pulled.new != 1 }}{% endif %}{% endif %}.</p>
+<p class="lede" id="chats-lede">Every chat tealeaves knows about{% if listed %}, and whether it is pulled {{ 'each night' if nightly else 'from Telegram' }}. {{ "{:,}".format(counts.night) }} of {{ "{:,}".format(counts.all) }} {{ 'is' if counts.night == 1 else 'are' }}{{ ', when you ask' if not nightly }}{% if pulled %}; the last pull, {{ pulled.when }}, brought {{ "{:,}".format(pulled.new) }} message{{ 's' if pulled.new != 1 }}{% endif %}{% endif %}.</p>
 {% if listed and not connected %}
 {% call notice("Telegram isn't connected, so nothing is pulled.", "What you choose here is kept for when it is connected again.", '', 'not-connected') %}<a class="button-link" href="/import#telegram">Connect Telegram</a>{% endcall %}
 {% endif %}
@@ -19,7 +19,7 @@
 <p class="key">Nothing is read from {{ 'it' if asked|length == 1 else 'them' }} until you choose.</p>
 {% for a in asked[:6] %}{% set name = a.title or '(no name)' %}<div class="row"><p><b>{{ name }}</b>, {{ 'a direct chat' if a.kind == 'Direct' else ('a group of ' ~ a.members ~ ' people' if a.members else 'a group') }}</p>
 <form class="acts" method="post" action="/chats/pulling"><input type="hidden" name="{{ 'chat' if a.id else 'pid' }}" value="{{ a.id or a.pid }}">
-<button class="primary" name="pull" value="night" aria-label="Pull {{ choices.night|lower }}: {{ name }}">Pull {{ choices.night|lower|replace(' i ', ' I ') }}</button> <button name="pull" value="no" aria-label="Don't pull {{ name }}">Don't pull</button></form></div>
+<button class="primary" name="pull" value="night" aria-label="Pull {{ pulled_when|lower }}: {{ name }}">Pull {{ pulled_when|lower|replace(' i ', ' I ') }}</button> <button name="pull" value="no" aria-label="Don't pull {{ name }}">Don't pull</button></form></div>
 {% endfor %}
 {% if asked|length > 6 %}<div class="row"><p class="muted">And {{ asked|length - 6 }} more, marked new in the list.</p>
 <form class="acts" method="post" action="/chats/pulling"><input type="hidden" name="which" value="waiting">
@@ -28,9 +28,10 @@
 {% endif %}
 
 <div id="chatlist" class="wide">
-{% if said %}<p class="said arrived" role="status">{{ said }}</p>{% endif %}
+{% if said_many %}<p class="said" id="done" tabindex="-1" data-acted>{{ said_many }}</p>{% endif %}
 <div class="showfind">
-<nav class="picker" aria-label="Show">{% for key, label in shows.items() %}{% set args = {'q': q, 'show': key if key != 'all' else ''}|dictsort|selectattr(1)|list|urlencode %}<a href="/chats{{ '?' ~ args if args }}"{% if show == key %} aria-current="page"{% endif %}>{{ label }} {{ "{:,}".format(counts[key]) }}</a>{% endfor %}
+{# Changes saved side by side can each come back with a count from before the other: page.js then asks for them again. #}
+<nav class="picker" aria-label="Show" id="chats-shows" hx-get="/chats{{ '?' ~ {'q': q, 'show': show if show != 'all' else ''}|dictsort|selectattr(1)|list|urlencode if q or show != 'all' }}" hx-trigger="recount" hx-select="#chats-shows" hx-swap="outerHTML" hx-select-oob="#chats-lede,#change-all">{% for key, label in shows.items() %}{% set args = {'q': q, 'show': key if key != 'all' else ''}|dictsort|selectattr(1)|list|urlencode %}<a href="/chats{{ '?' ~ args if args }}"{% if show == key %} aria-current="page"{% endif %}>{{ label }} {{ "{:,}".format(counts[key]) }}</a>{% endfor %}
 {%- if show == 'left' %}<a href="/chats?show=left" aria-current="page">Left out {{ "{:,}".format(counts.left) }}</a>{% endif %}</nav>
 <form class="find" method="get" action="/chats"><label for="chat-q">Find a chat</label> <input type="search" id="chat-q" name="q" value="{{ q }}">{% if show != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %} <button>Find</button></form>
 </div>
@@ -38,30 +39,37 @@
 {% elif show == 'left' %}<p class="key">Channels, bots, Saved Messages and groups of more than {{ limit }} people are never pulled or analysed. <a href="/settings/importing">Change the size limit</a></p>{% endif %}
 
 {% if rows %}
-<table class="register chatlist" aria-label="Chats">
-<tr><th>Chat</th><th>Kind</th><th class="num">Messages</th><th class="wide">Latest</th><th>{% if show == 'left' %}<span class="visually-hidden">No choice</span>{% else %}Pulling{% endif %}</th></tr>
+{% set picks = can_edit and show != 'left' %}
+<div class="picking">
+{% if picks %}{{ bar(q, show, paged.page) }}{% endif %}
+<table class="register chatlist{{ ' picks' if picks }}" aria-label="Chats">
+<tr>{% if picks %}<th><span class="visually-hidden">Select</span></th>{% endif %}<th>Chat</th><th>Kind</th><th class="num">Messages</th><th class="wide">Latest</th><th>{% if show == 'left' %}<span class="visually-hidden">No choice</span>{% else %}Pull{% endif %}</th></tr>
 {% for c in rows %}<tr id="{{ c.key }}">
-<td class="name">{% if c.forgotten %}A forgotten person's chat{% elif c.deleted %}Deleted chat{% else %}{{ avatar(c.person or c.id or loop.index, c.title, pictures.get(c.person)) }}{% if c.id %}<a href="/chats/{{ c.id }}">{{ c.title or '(no name)' }}</a>{% else %}{{ c.title or '(no name)' }}{% endif %}{% endif %}{% if c.new %} <span class="n">new</span>{% endif %}
-{%- if c.note and c.state not in ('done', 'none') %}<span class="note-line st-{{ c.state }}">{{ c.note }}</span>{% endif %}
+{% if picks %}<td class="pick">{% if c.pick %}{{ box(c) }}{% endif %}</td>
+{% endif %}<td class="name">{% if c.forgotten %}A forgotten person's chat{% elif c.deleted %}Deleted chat{% else %}{{ avatar(c.person or c.id or loop.index, c.title, pictures.get(c.person)) }}{% if c.id %}<a href="/chats/{{ c.id }}">{{ c.title or '(no name)' }}</a>{% else %}{{ c.title or '(no name)' }}{% endif %}{% endif %}{% if c.new %} <span class="n">new</span>{% endif %}
+{%- set noted = c.note and c.state not in ('done', 'none') %}<span class="note-line st-{{ c.state }}" id="note-{{ c.key }}"{% if not noted %} hidden{% endif %}>{{ c.note if noted }}</span>
 {%- if c.confirm and c.pull in ('night', 'no') and can_edit %}<form class="size" method="post" action="/chats/{{ c.id }}/confirm-size">
 <label for="size-{{ c.id }}">{{ c.members }} people spoke here, close to the limit. How many are in it?</label>
 <input id="size-{{ c.id }}" name="members" type="number" min="1" size="5" required> <button>Save size</button></form>{% endif %}</td>
 <td class="kind">{{ c.kind }}</td>
 <td class="num">{% if c.messages %}{{ "{:,}".format(c.messages) }}<span class="narrow"> message{{ 's' if c.messages != 1 }}{% if c.when %}. {{ c.when }}{% endif %}</span>{% else %}<span class="wide">0</span>{% endif %}</td>
 <td class="wide when">{{ c.when }}</td>
-<td class="acts">{% if c.choices %}{{ pull_form(c, choices, q, show, paged.page) }}
+<td class="acts">{% if c.pick %}{{ pull_cell(c, pulled_when, can_edit, q=q, show=show, page=paged.page) }}
 {%- elif c.deleted and not c.forgotten and can_edit %}<form class="inline" method="post" action="/chats/{{ c.id }}/include-again"><button>Include again</button></form>{% endif %}</td>
 </tr>{% endfor %}
 </table>
+{# In view at the foot of the window wherever in the list the change was made, so saying it moves no row. #}
+<div id="chats-said" role="status">{% if said %}<p class="said arrived">{{ said }}</p>{% endif %}</div>
+</div>
 {{ pager_of('/chats', paged, {'q': q, 'show': show if show != 'all' else ''}, anchor='#chatlist') }}
-{% if show != 'left' %}<p class="key">Listed by messages. Keep out leaves a chat out of every number and summary, and keeps what is stored; deleting a chat is on its own page.</p>{% endif %}
+{% if show != 'left' %}<p class="key">Listed by messages.{% if can_edit and show != 'out' %} A switch saves as you press it.{% endif %} Keep out leaves a chat out of every number and summary, and keeps what is stored; deleting a chat is on its own page.</p>{% endif %}
 {% if creds and connected and can_edit %}<form method="post" action="/import/dialogs/refresh"><button class="link">Refresh the list from Telegram</button></form>{% endif %}
-{% if can_pull > 1 and can_edit %}
+<div id="change-all">{% if can_pull > 1 and can_edit %}
 <details class="folded"><summary>Change all {{ "{:,}".format(can_pull) }} at once</summary>
 <form class="bulk" method="post" action="/chats/pulling"><input type="hidden" name="which" value="shown"><input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="show" value="{{ show }}">
 <button name="pull" value="night">Pull all {{ "{:,}".format(can_pull) }}</button> <button name="pull" value="no">Don't pull any of them</button>
 <span class="muted">The one-to-one chats and groups Telegram lists{{ ' that match' if q or show != 'all' }}. Chats you kept out stay out.</span></form></details>
-{% endif %}
+{% endif %}</div>
 {% elif q %}<p class="muted">No chats match “{{ q }}”. <a href="/chats{{ '?show=' ~ show if show != 'all' }}">Clear the search</a></p>
 {% else %}<p class="muted">{{ {'night': "No chat is pulled.", 'no': "Every chat is pulled.", 'out': "No chat is kept out."}.get(show, "No chats here.") }}</p>{% endif %}
 {% if show == 'all' and counts.left and not q %}<p class="muted">{{ "{:,}".format(counts.left) }} more {{ 'is' if counts.left == 1 else 'are' }} left out: channels, bots, Saved Messages and groups of more than {{ limit }} people. <a href="/chats?show=left">See what is left out</a></p>{% endif %}
@@ -95,5 +103,6 @@
 <button>Save</button>
 </form>
 {% endif %}
+{% if can_edit %}<script src="{{ asset('selection.js') }}" data-kind="chats"></script>{% endif %}
 {% endif %}
 {% endblock %}

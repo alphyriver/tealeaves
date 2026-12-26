@@ -84,6 +84,16 @@ jobs:
             docker compose -f docker-compose.demo.yml config --quiet
           done
 
+      - name: The install's download commands work with the newest release
+        # Exactly as the pages say them, in an empty folder: main can name a file that no release has yet.
+        run: |
+          for page in README.md docs/install/install.md; do
+            folder=$(mktemp -d)
+            sed -n '/^ *mkdir tealeaves && cd tealeaves$/,/^ *```$/p' "../$page" | grep -v '```' > "$folder/commands.sh"
+            grep -q 'curl .*docker-compose.yml' "$folder/commands.sh"
+            (cd "$folder" && bash -e commands.sh && cd tealeaves && docker compose --profile '*' config --quiet)
+          done
+
       - name: Lock files match pyproject.toml
         # Last, since it installs pip-tools into the same Python as the tests (#33).
         run: bash tools/lock.sh --check
