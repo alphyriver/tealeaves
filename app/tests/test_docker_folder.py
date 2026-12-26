@@ -192,8 +192,9 @@ def test_the_install_guide_downloads_what_each_release_carries():
     """#329: from main, the files can be ahead of the released images and not start with them."""
     latest = "https://github.com/alphyriver/tealeaves/releases/latest/download/"
     for page in ("README.md", "docs/install/install.md"):
-        files = set(re.findall(r"curl .*?(https://\S+)", (ROOT / page).read_text()))
-        assert files == {latest + "docker-compose.yml", latest + "example.env"}, page
+        files = set(re.findall(r"curl -fsSLo (\S+) (https://\S+)", (ROOT / page).read_text()))
+        # compose.yaml, because 0.12.0 has the file under that name only, and every release until 1.0.0 has both names
+        assert files == {("docker-compose.yml", latest + "compose.yaml"), (".env", latest + "example.env")}, page
     steps = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]["publish"]["steps"]
     upload, publish = (next(i for i, s in enumerate(steps) if what in s["run"])
                        for what in ("gh release upload", "draft=false"))
@@ -201,6 +202,13 @@ def test_the_install_guide_downloads_what_each_release_carries():
     run = steps[upload]["run"]
     assert "file docker/docker-compose.yml > docker-compose.yml" in run and "file docker/example.env > example.env" in run
     assert 'gh release upload "$TAG" docker-compose.yml compose.yaml example.env' in run
+
+
+def test_ci_runs_the_download_commands_as_they_are_written():
+    """A file the newest release doesn't have stops a newcomer at the first step, and no test here can see that."""
+    steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["test"]["steps"]
+    run = next(s["run"] for s in steps if s.get("name", "").startswith("The install's download commands"))
+    assert "README.md" in run and "docs/install/install.md" in run and "config --quiet" in run
 
 
 def test_every_file_in_the_folder_says_who_it_is_for_and_where_to_get_it():
