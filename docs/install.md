@@ -163,8 +163,8 @@ Use a model server on another machine that has a GPU, with the lines above, and 
 The bundled Ollama can also run on the processor: set `OLLAMA_RUNTIME=runc`. Expect it to be slow. Models of the
 default size (14B) were [measured](https://github.com/geerlingguy/ai-benchmarks) writing 1 to 11 tokens a second on
 processors, depending on the machine, so one summary can take minutes, and reading a long conversation takes more. A
-request that takes over 10 minutes is stopped and tried again, so a long conversation may never get a summary and can
-hold up the jobs behind it.
+request that takes over 10 minutes is stopped. A job that this happens to three times fails and the others go on, so a
+long conversation may never get a summary.
 
 ## Moving an existing install into compose
 

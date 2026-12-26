@@ -9,7 +9,7 @@ What goes:
 - questions asked about them, and questions whose answers read a conversation they were in;
 - their profile picture, findings, rollups, pseudonyms, annotations, graph edges, chat memberships and
   waiting jobs about them;
-- check items that show them or a group conversation they wrote in, and the requests on the Privacy page made from
+- check items that show them or a group conversation they wrote in, and the requests on Waiting and sent made from
   their conversations or showing their stand-in, waiting or decided (outbound.purge_previews, #275). The outbound
   log keeps only a hash, counts and size of what was sent.
 
@@ -61,7 +61,7 @@ def forget(conn, pid: int) -> dict:
         """SELECT s.id FROM sessions s WHERE s.chat_id = ANY(%s) OR EXISTS (
              SELECT 1 FROM messages m WHERE m.chat_id = s.chat_id AND m.sender_person_id = %s
                AND m.sent_at BETWEEN s.started_at AND s.ended_at)""", (direct, pid))]
-    # Requests on the Privacy page made from their conversations or showing their stand-in, waiting or decided
+    # Requests on Waiting and sent made from their conversations or showing their stand-in, waiting or decided
     # (#275). First, while their pseudonyms are still there to recognise them.
     outbound.purge_previews(conn, [pid], their_sessions)
     deleted_messages = 0

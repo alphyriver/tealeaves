@@ -1,6 +1,6 @@
-"""The Integrations page and MCP tokens (#44): a token's value is shown once and only its hash is kept; rotating
+"""Connected apps and MCP tokens (#44): a token's value is shown once and only its hash is kept; rotating
 keeps the old value for 10 minutes; revoking and expiry stop a token at once; each token lists and calls only
-the tools in its scope; every call is recorded with its token, and what it returned is on Privacy.
+the tools in its scope; every call is recorded with its token, and what it returned is on Waiting and sent.
 Needs DATABASE_URL (see conftest.py)."""
 import os
 import re
@@ -92,13 +92,41 @@ def test_revoke_and_expiry_stop_a_token_at_once(conn, secrets):
     r = c.post(f"/apps/tokens/{tid}/revoke", follow_redirects=False)
     assert r.status_code == 303 and "revoked" in r.headers["location"]
     assert tokens.lookup(conn, new) is None and tokens.lookup(conn, old) is None
-    assert "laptop" not in _flat(c.get("/apps").text).split("Apps over the internet")[0].split("Tokens")[1]
+    assert "laptop" not in _flat(c.get("/apps").text).split("New token")[0].split("Tokens")[1]
     # the name is free again once revoked
     _r, again = _new(c, "laptop", expires="30")
     t = tokens.lookup(conn, again)
     assert t and t.name == "laptop"
     conn.execute("UPDATE mcp_tokens SET expires_at = now() - interval '1 minute' WHERE id = %s", (t.id,))
     assert tokens.lookup(conn, again) is None
+
+
+def test_revoke_asks_first_and_says_what_stops(conn, secrets):
+    """#226: the first press opens a line saying what stops working; only the button inside it revokes."""
+    c = _client()
+    _new(c)
+    tid = conn.execute("SELECT id FROM mcp_tokens").fetchone()[0]
+    page = c.get("/apps").text
+    row = page.split('<details class="revoke">')[1].split("</details>")[0]
+    assert row.startswith('<summary class="danger" aria-label="Revoke laptop">Revoke</summary>')
+    assert f'action="/apps/tokens/{tid}/revoke"' in row and '<button class="danger">Revoke laptop</button>' in row
+    assert "Every app using laptop is refused from its next call; none has used it yet. It can't be undone" in _flat(row)
+    assert page.count(f"/apps/tokens/{tid}/revoke") == 1  # no other way to it
+    conn.execute("UPDATE mcp_tokens SET last_used_at = now() - interval '3 hours'")
+    conn.commit()
+    assert "and it was last used 3 hours ago." in _flat(c.get("/apps").text)
+
+
+def test_the_tokens_come_first_and_each_choice_is_explained_beside_the_picker(conn, secrets):
+    c = _client()
+    _new(c)
+    page = c.get("/apps").text
+    at = [page.index(f'id="{i}"') for i in ("tokens", "new-token-title", "connect", "calls")]
+    assert at == sorted(at)
+    presets = page.split('id="presets"')[1].split("</dl>")[0]
+    for name in re.findall(r'<option value="(?:all|text|checks|metrics)[^"]*"[^>]*>([^<]+)', page):
+        assert f">{name}</dt>" in presets, name
+    assert 'id="summaries-and-search"' in presets and 'id="reviewer-checks"' in presets  # linked to from other pages
 
 
 def test_scope_change_on_the_page(conn, secrets):
@@ -153,13 +181,16 @@ def test_tokens_scope_and_call_record_through_the_server(conn, secrets):
 
     c = _client()
     page = _flat(c.get("/apps").text)
-    assert "open_loops, person all" in page and "Refused: this token may not use that tool" in page
-    assert "the server token" in page and "The server token" in page
+    assert "3 calls so far, the last one answered just now. 1 was refused or failed." in page
+    assert "open_loops, person all" not in page and 'href="/apps/calls">See every call' in c.get("/apps").text
+    assert "The server token" in page
     # the server token keeps its first five tools, so its row names them rather than "All read tools" (#1)
     assert ("List people (as stand-ins), A person&#39;s profile, Your own profile, Metrics over time, Open loops "
             "Retire it on the server") in page
-    assert 'An app connected over MCP, with the token laptop' in _flat(c.get("/privacy").text)
-    assert "Every call" in c.get("/apps/calls").text
+    assert 'Connected app laptop' in _flat(c.get("/sharing").text)
+    every = _flat(c.get("/apps/calls").text)
+    assert "open_loops, person all" in every and "Refused: this token may not use that tool" in every
+    assert "the server token" in every
 
 
 def test_page_says_when_the_mcp_server_is_not_answering(conn, secrets):
@@ -216,7 +247,7 @@ def test_the_mcp_server_notes_it_is_up(conn, secrets):
 def test_page_when_nothing_is_set_up(conn, secrets):
     page = _flat(_client().get("/apps").text)
     assert "No tokens yet" in page and "No calls yet" in page
-    assert "Not available yet" in page and ":8081/mcp" in page
+    assert "can't connect over the internet yet" in page and ":8081/mcp" in page
     assert "Sharing Waiting and sent Connected apps" in page.split("Settings")[0]  # in the contents
 
 

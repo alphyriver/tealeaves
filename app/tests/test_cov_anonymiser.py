@@ -110,7 +110,7 @@ def test_chinese_names_are_matched_without_word_boundaries(conn, keyring):
 
 
 def test_your_names_from_the_settings_become_self_in_any_case(conn, keyring):
-    """#136: Settings, You (me.names) promises your names become Self in anything that leaves the server."""
+    """#136: Settings, Account (me.names) promises your names become Self in anything that leaves the server."""
     _person(conn, "Ah Boy", me=True)
     c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"presidio": False}, "me": {"names": ["QX", " "]}}))
     a = an.Anonymiser(conn, c, keyring=keyring)
@@ -851,7 +851,7 @@ def test_a_transcript_whose_layout_changed_is_not(damaged):
 
 
 def test_a_retired_find_is_not_matched_everywhere_but_a_check_still_replaces_it(conn, keyring, monkeypatch):
-    """#132: retired on the Privacy page, a find is out of pass 1 and the last check; Presidio finding it again in a
+    """#132: retired on Waiting and sent, a find is out of pass 1 and the last check; Presidio finding it again in a
     text still replaces it there, with the same stand-in."""
     a = _anon(conn, keyring)
     tok = a.token_for("person", "Quillon", "presidio")

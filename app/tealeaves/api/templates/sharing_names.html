@@ -1,0 +1,33 @@
+{% extends "base.html" %}{% block title %}Names found{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/sharing#checks">Waiting and sent</a></p>{% endblock %}
+{% block body %}
+{% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
+{% if msg %}<p class="ok">{{ msg }}</p>{% endif %}{% if error %}<p class="bad">{{ error }}</p>{% endif %}
+<p class="lede">A name that the name finder, the name model or the extra check finds is saved, encrypted, and replaced in every later text, even where no check catches it.</p>
+<table class="register privacy-table">
+<tr><th>Found by</th><th class="size">Replaced everywhere</th><th class="size">Retired</th><th>Latest</th></tr>
+{% for f in finds %}<tr><td class="name">{{ f.what }}</td><td class="size">{{ "{:,}".format(f.active) }}</td><td class="size">{{ "{:,}".format(f.retired) }}</td><td>{{ f.last.strftime('%-d %b %Y') if f.last else 'None yet' }}</td></tr>{% endfor %}
+</table>
+{% if ordinary.unreadable %}<p class="bad" role="alert" data-key="unreadable-finds">{{ "{:,}".format(ordinary.unreadable) }} saved find{{ ' is' if ordinary.unreadable == 1 else 's are' }} encrypted with a different pseudonym.key and can't be read, so {{ 'it' if ordinary.unreadable == 1 else 'they' }} can't be replaced. Put the key they were saved with back in the secrets folder, or, if it is gone, retire them below from the day they were saved. Until then nothing goes to the reviewing model or a connected app.</p>{% endif %}
+<h2 id="batch">Retire a batch of finds</h2>
+<p class="key">For when a check started replacing ordinary words. The finds from that check saved on or after a day are no longer replaced everywhere, and a check that finds one again still replaces it there. Restore them the same way.</p>
+<form method="post" action="/sharing/names" class="stack finds">
+<label for="finds-source">Found by</label>
+<select id="finds-source" name="source">{% for f in finds %}<option value="{{ f.source }}">{{ f.what }}</option>{% endfor %}</select>
+<label for="finds-since">Saved on or after</label>
+<input id="finds-since" type="date" name="since" value="{{ today.isoformat() }}" required>
+<div><button name="action" value="retire">Retire these finds</button> <button name="action" value="restore">Restore these finds</button></div>
+</form>
+<h2 id="ordinary">Finds that are ordinary words</h2>
+{% if ordinary.active %}
+<p class="key">{{ "{:,}".format(ordinary.active) }} of the finds replaced everywhere {{ 'is an ordinary English word' if ordinary.active == 1 else 'are ordinary English words' }}, the likeliest to be mistakes. Check the list, then retire them: they are no longer replaced in every text, and a check that finds one again still replaces it there.{% if ordinary.retired %} {{ "{:,}".format(ordinary.retired) }} retired before.{% endif %}</p>
+<details class="folded"><summary>Show the {{ ordinary.words|length }} word{{ 's' if ordinary.words|length != 1 }}</summary><p class="ordinary-words">{{ ordinary.words|join(', ') }}</p></details>
+{% elif ordinary.retired %}
+<p class="key">None of the finds replaced everywhere is an ordinary English word. {{ "{:,}".format(ordinary.retired) }} retired as ordinary words can be restored.</p>
+{% else %}
+<p class="key">None of the saved finds is an ordinary English word.</p>
+{% endif %}
+{% if ordinary.active or ordinary.retired %}<form method="post" action="/sharing/names/ordinary" class="stack">
+<div>{% if ordinary.active %}<button name="action" value="retire">Retire the ordinary words</button>{% endif %}{% if ordinary.retired %} <button name="action" value="restore">Restore the ordinary words</button>{% endif %}</div>
+</form>{% endif %}
+{% endblock %}

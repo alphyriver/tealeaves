@@ -1,7 +1,7 @@
 """The web pages' less travelled paths: Status when its notes are garbled or old, failed jobs naming who they
 were about, the Telegram login steps with Telegram itself faked, People and person actions that go wrong
 (bad field, wrong confirm word, nobody there), chats in every state, Privacy decisions, events with bad input,
-and Integrations' wording for times, failed calls and a configured address.
+and Connected apps' wording for times, failed calls and a configured address.
 
 Needs DATABASE_URL (see conftest.py); skipped without it.
 """
@@ -480,15 +480,15 @@ def test_declining_a_request_fails_its_job_and_nothing_is_sent(conn):
     jid, pid = _pending(conn, "topics", "t1")
     conn.commit()
     client = _client()
-    res = client.post(f"/privacy/waiting/{pid}", data={"action": "send it anyway"}, follow_redirects=False)
-    assert res.headers["location"] == "/privacy#waiting"
+    res = client.post(f"/sharing/waiting/{pid}", data={"action": "send it anyway"}, follow_redirects=False)
+    assert res.headers["location"] == "/sharing#waiting"
     assert conn.execute("SELECT status FROM outbound_pending WHERE id = %s", (pid,)).fetchone()[0] == "pending"
     res = client.post(f"/approvals/{pid}", data={"action": "reject"}, follow_redirects=False)  # the old address
     assert "Declined.+Nothing+was+sent." in res.headers["location"]
     assert conn.execute("SELECT status FROM outbound_pending WHERE id = %s", (pid,)).fetchone()[0] == "rejected"
     assert conn.execute("SELECT status, last_error FROM jobs WHERE id = %s", (jid,)).fetchone() == \
         ("failed", "payload rejected by you")
-    res = client.post(f"/privacy/waiting/{pid}", data={"action": "approve"}, follow_redirects=False)
+    res = client.post(f"/sharing/waiting/{pid}", data={"action": "approve"}, follow_redirects=False)
     assert "no+longer+waiting" in res.headers["location"]
     assert conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0
 
@@ -499,14 +499,14 @@ def test_approving_a_kind_releases_the_other_requests_of_that_kind_only(conn):
     j2, p2 = _pending(conn, "topics", "t2")
     j3, p3 = _pending(conn, "open_loops", "o1")
     conn.commit()
-    _client().post(f"/privacy/waiting/{p1}", data={"action": "approve_type"})
+    _client().post(f"/sharing/waiting/{p1}", data={"action": "approve_type"})
     status = dict(conn.execute("SELECT id, status FROM outbound_pending").fetchall())
     assert status == {p1: "approved", p2: "approved_by_type", p3: "pending"}
     jobs = dict(conn.execute("SELECT id, status FROM jobs").fetchall())
     assert jobs == {j1: "pending", j2: "pending", j3: "awaiting_approval"}
     assert outbound.approved_types(conn) == ["topics"]
     res = _client().post("/settings/revoke/topics", follow_redirects=False)  # the old Settings address
-    assert res.headers["location"] == "/privacy#approved" and outbound.approved_types(conn) == []
+    assert res.headers["location"] == "/sharing#approved" and outbound.approved_types(conn) == []
 
 
 # ---------------------------------------------------------------- events
@@ -522,7 +522,7 @@ def test_editing_an_event_with_bad_input_says_what_to_fix(conn):
     assert conn.execute("SELECT text FROM annotations WHERE id = %s", (aid,)).fetchone()[0] == "Moved to Tampines"
 
 
-# ---------------------------------------------------------------- integrations
+# ---------------------------------------------------------------- connected apps
 
 def test_how_long_ago_in_words():
     from tealeaves.api.app import _since_words
@@ -548,7 +548,7 @@ def secrets(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_integrations_shows_the_configured_address_and_a_failed_call(conn, secrets, tmp_path, monkeypatch):
+def test_connected_apps_shows_the_configured_address_and_a_failed_call(conn, secrets, tmp_path, monkeypatch):
     from tealeaves import config as cfg
     yml = tmp_path / "config.yaml"
     yml.write_text("mcp:\n  public_url: https://tealeaves.example.lan/mcp\n")
@@ -560,7 +560,8 @@ def test_integrations_shows_the_configured_address_and_a_failed_call(conn, secre
     page = _flat(res.text)
     assert 'value="https://tealeaves.example.lan/mcp"' in res.text
     assert "Worked out from this page's address" not in page
-    assert "Failed: an error on this server" in page
+    assert "1 call so far" in page and "1 was refused or failed." in page
+    assert "Failed: an error on this server" in _flat(_client().get("/apps/calls").text)
     assert res.headers["cache-control"] == "no-store"
 
 
