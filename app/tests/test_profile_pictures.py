@@ -120,8 +120,8 @@ def test_nothing_that_sends_data_out_knows_about_pictures():
     not the MCP server, the work tasks, the outbound path, the metrics push or the run export."""
     uses = re.compile(r"person_photos|import .*\bphotos\b")
     assert {str(p.relative_to(SRC)) for p in SRC.rglob("*.py") if uses.search(p.read_text())} == {
-        "photos.py", "api/app.py", "importers/telegram_api.py", "importer_service.py", "people_merge.py",
-        "people_actions.py", "privacy/forget.py"}
+        "photos.py", "importers/telegram_api.py", "importer_service.py", "people_merge.py", "people_actions.py", "privacy/forget.py",
+        *(f"api/pages/{page}.py" for page in ("chats", "people", "settings", "shared", "status", "you"))}
 
 
 # --- the pull ---------------------------------------------------------------------------------------

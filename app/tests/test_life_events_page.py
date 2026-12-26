@@ -58,6 +58,10 @@ def test_add_edit_and_delete(conn):
         res = client.post("/events", data=bad, follow_redirects=False)
         assert why in res.headers["location"]
     assert len(_events(conn)) == 2
+    client.post("/events", data={"at": "2024-01-05", "text": "Moved", "person_id": "\u00b2"})  # read as nobody's
+    assert _events(conn)[2] == ("Moved", None, date(2024, 1, 5))
+    conn.execute("DELETE FROM annotations WHERE text = 'Moved'")
+    conn.commit()
 
     aid = conn.execute("SELECT id FROM annotations WHERE text = 'Had a baby'").fetchone()[0]
     form = client.get(f"/events?edit={aid}").text
@@ -74,6 +78,21 @@ def test_add_edit_and_delete(conn):
     assert "already+deleted" in client.post(f"/events/{aid}", data={"at": "2025-07-01", "text": "x"},
                                             follow_redirects=False).headers["location"]
     assert [e[0] for e in _events(conn)] == ["Started a new job"]
+
+
+def test_an_event_about_someone_no_longer_here_is_not_saved(conn):
+    """Merged or forgotten while the page was open."""
+    gone, mei = _person(conn, "Bo Tan"), _person(conn, "Mei Lin")
+    conn.execute("UPDATE persons SET forgotten_at = now() WHERE id = %s", (gone,))
+    conn.commit()
+    client = _client()
+    client.post("/events", data={"at": "2025-06-10", "text": "Had a baby", "person_id": str(mei)})
+    aid = conn.execute("SELECT id FROM annotations").fetchone()[0]
+    for pid in (gone, 999999):
+        for to in ("/events", f"/events/{aid}"):
+            res = client.post(to, data={"at": "2026-11-02", "text": "x", "person_id": str(pid)}, follow_redirects=False)
+            assert "error=That+person+is+no+longer+here." in res.headers["location"]
+    assert _events(conn) == [("Had a baby", mei, date(2025, 6, 10))]
 
 
 def test_older_years_fold_away_and_import_notes_are_left_out(conn):

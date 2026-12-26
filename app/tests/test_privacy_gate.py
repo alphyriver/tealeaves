@@ -229,7 +229,7 @@ def test_weights_of_another_archive_keep_the_gate_shut(conn, monkeypatch, traine
     no recall figure."""
     from zoneinfo import ZoneInfo
 
-    from tealeaves.api.app import _gate_rows
+    from tealeaves.api.pages.requests import _gate_rows
     serving = {k: v for k, v in TRAINED.items() if k != "archive_id"} | trained_on
     c = _all_good(monkeypatch, serving)
     _measured(conn, model=serving, held_out_mentions=5000, held_out_missed=0)
@@ -284,7 +284,7 @@ def test_weights_measured_in_groups_go_by_the_figure_from_their_training(conn, m
     """#316"""
     from zoneinfo import ZoneInfo
 
-    from tealeaves.api.app import _gate_rows
+    from tealeaves.api.pages.requests import _gate_rows
     c = _all_good(monkeypatch, GROUPED)
     _in_groups(conn, c)
     st = gate.status(conn, c)
@@ -315,7 +315,7 @@ def test_weights_measured_in_groups_go_by_the_figure_from_their_training(conn, m
 def test_a_figure_in_groups_that_doesnt_count_keeps_the_gate_shut(conn, monkeypatch, over, serving, state, says):
     from zoneinfo import ZoneInfo
 
-    from tealeaves.api.app import _gate_rows
+    from tealeaves.api.pages.requests import _gate_rows
     c = _all_good(monkeypatch, {**GROUPED, **serving})
     _in_groups(conn, c, **over)
     st = gate.status(conn, c)
@@ -341,7 +341,7 @@ def test_a_changed_setting_of_the_other_passes_ends_any_measurement(conn, monkey
     """#337: a figure measured with Presidio on said nothing about the anonymiser once it was off."""
     from zoneinfo import ZoneInfo
 
-    from tealeaves.api.app import _gate_rows
+    from tealeaves.api.pages.requests import _gate_rows
     c = _all_good(monkeypatch, model)
     _measured(conn, model=model)
     assert gate.status(conn, c)["open"]
@@ -357,7 +357,7 @@ def test_a_trained_model_measured_without_knowing_its_unseen_names_keeps_the_gat
     """#337"""
     from zoneinfo import ZoneInfo
 
-    from tealeaves.api.app import _gate_rows
+    from tealeaves.api.pages.requests import _gate_rows
     c = _all_good(monkeypatch)
     _measured(conn)
     assert gate.status(conn, c)["open"]
@@ -511,7 +511,7 @@ def test_privacy_lists_each_check_in_words(conn, secrets, monkeypatch):
     assert "Your own model Not yet. Where it runs couldn't be checked" in page
     _all_good(monkeypatch)
     gate._forget_place()
-    monkeypatch.setattr("tealeaves.api.app.gate.status", lambda conn, c: {"open": True, "checks": [
+    monkeypatch.setattr("tealeaves.api.pages.requests.gate.status", lambda conn, c: {"open": True, "checks": [
         {"key": "recall", "ok": True, "state": "ok", "recall": 0.981, "mentions": 412, "need": 0.95,
          "lower_recall": 0.975, "at": datetime(2026, 12, 20, 2, 0, tzinfo=timezone.utc),
          "measured": "gliner, urchade/gliner_multi-v2.1"},
@@ -529,7 +529,7 @@ def test_privacy_lists_each_check_in_words(conn, secrets, monkeypatch):
 def test_gate_rows_say_each_state():
     from zoneinfo import ZoneInfo
 
-    from tealeaves.api.app import _gate_rows
+    from tealeaves.api.pages.requests import _gate_rows
     at = datetime.now(timezone.utc) - timedelta(days=1)
     base = {"recall": 0.9, "mentions": 80, "need": 0.95, "lower_recall": None, "at": at, "measured": "trained, v1",
             "held_out": True}
@@ -640,7 +640,7 @@ def test_without_the_gateways_key_the_gateway_isnt_asked(conn, monkeypatch):
 def test_a_trained_model_from_before_someone_was_forgotten_asks_to_be_trained_again(conn, monkeypatch):
     from zoneinfo import ZoneInfo
 
-    from tealeaves.api.app import _gate_rows
+    from tealeaves.api.pages.requests import _gate_rows
     c = _all_good(monkeypatch)
     _measured(conn)
     trained = datetime.fromisoformat(TRAINED["trained_at"])

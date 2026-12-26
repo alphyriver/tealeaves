@@ -12,6 +12,7 @@ pytest.importorskip("psycopg")
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 TZ = ZoneInfo("Asia/Singapore")
+ODD_NUMBERS = ("\u00b2", "9" * 19, "x")  # digits only to isdigit(), more than an id holds, and no number
 
 
 def _run(conn, kind="rollups", pinned=False, status="done"):
@@ -124,6 +125,11 @@ def test_findings_page_saves_entries_and_findings(conn):
         "/findings?error=No+such+entry."
     r = c.post(f"/findings/{eid}/finding", data={"finding": "f" * 4001}, follow_redirects=False)
     assert r.headers["location"].startswith("/findings?error=Keep+the+finding")
+
+    for odd in ODD_NUMBERS:  # read as no run
+        assert c.get("/findings", params={"run": odd}).status_code == 200
+        r = c.post(f"/findings/{eid}/finding", data={"finding": "F.", "run": odd}, follow_redirects=False)
+        assert r.headers["location"] == f"/findings?msg=Finding+saved.#entry-{eid}"
 
     run_page = c.get(f"/runs/{run}").text
     assert f'<a href="/findings#entry-{eid}">Q?</a>' in run_page and f'href="/findings?run={run}#new"' in run_page

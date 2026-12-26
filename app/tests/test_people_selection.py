@@ -360,7 +360,7 @@ def test_merge_asks_first_and_says_who_goes_and_what_stays(conn, people):
 
 
 def test_three_people_become_one(conn, people, monkeypatch):
-    from tealeaves.api import app as web
+    from tealeaves.api.pages import people as web
     forgotten = []
 
     def forget_series(c, pid):
