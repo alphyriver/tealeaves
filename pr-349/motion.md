@@ -11,6 +11,7 @@
 | desktop | nothing moves as /checks loads | yes |
 | desktop | nothing moves as /settings/account loads | yes |
 | desktop | nothing moves as /settings/sharing loads | yes |
+| desktop | nothing moves as /sharing loads | yes |
 | desktop | nothing moves as /apps loads | yes |
 | desktop | without scripts, a Yes still shows its settings and Save works | yes |
 | desktop | Enter opens a fold and keeps the focus on it | yes |
@@ -67,6 +68,7 @@
 | phone | nothing moves as /checks loads | yes |
 | phone | nothing moves as /settings/account loads | yes |
 | phone | nothing moves as /settings/sharing loads | yes |
+| phone | nothing moves as /sharing loads | yes |
 | phone | nothing moves as /apps loads | yes |
 | phone | without scripts, a Yes still shows its settings and Save works | yes |
 | phone | Enter opens a fold and keeps the focus on it | yes |
