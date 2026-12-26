@@ -304,9 +304,9 @@ def read_secret(name: str, required: bool = True) -> str | None:
     return value
 
 
-# Retired config keys (docs/stability.md): the old key -> (the key it is read as, the release that retired it). A
-# retired key keeps working, with a warning: from 1.0.0 until the next major release, before it for one minor release
-# (#284). The route value claude (now outside) was retired with analysis.claude.
+# Retired config keys (docs/reference/stability.md): the old key -> (the key it is read as, the release that
+# retired it). A retired key keeps working, with a warning: from 1.0.0 until the next major release, before it for one
+# minor release (#284). The route value claude (now outside) was retired with analysis.claude.
 RETIRED_KEYS = {
     "analysis.claude": ("analysis.outside", "0.10.2"),
     "analysis.models.claude": ("analysis.models.outside", "0.10.2"),
@@ -353,7 +353,7 @@ def upgrade_old_names(data: dict) -> list[str]:
 
 
 def public_keys() -> set[str]:
-    """The config keys 1.x keeps (docs/stability.md): every key with a default, and the Settings page's keys."""
+    """The config keys 1.x keeps (docs/reference/stability.md): every key with a default, and the Settings page's keys."""
     return set(flatten(DEFAULTS)) | UI_KEYS
 
 
@@ -394,7 +394,7 @@ def load_yaml() -> dict:
     if found and not _warned_old_names:
         _warned_old_names = True
         log.warning("config.yaml uses retired names, read as the new ones: %s. Rename them; a retired name stops "
-                    "working in a later release (docs/stability.md).",
+                    "working in a later release (docs/reference/stability.md).",
                     ", ".join(f"{k} (now {RETIRED_KEYS[k][0]})" if k in RETIRED_KEYS else f"{k} (now outside)"
                               for k in found))
     unknown = unknown_keys(data or {})
@@ -410,8 +410,8 @@ def load_yaml() -> dict:
 # deployment: TEALEAVES__ and the key's dotted path in capitals, each dot written as a double underscore
 # (storage.photos is TEALEAVES__STORAGE__PHOTOS; single underscores stay part of a name). Values are read as YAML
 # (true, 42, [a, b]); a key whose default is text keeps exactly what was written. The environment wins over
-# config.yaml and the Settings page. docs/install.md has examples, and docs/stability.md keeps these names with the
-# keys.
+# config.yaml and the Settings page. docs/install/install.md has examples, and docs/reference/stability.md keeps these
+# names with the keys.
 ENV_PREFIX = "TEALEAVES__"
 _warned_env: set[str] = set()
 
@@ -503,9 +503,9 @@ def _warn_env(env: EnvSettings) -> None:
     log = logging.getLogger(__name__)
     for kind, items, words in (
             ("retired", env.retired, "The environment uses retired names, read as the new ones: %s. Rename them; a "
-                                     "retired name stops working in a later release (docs/stability.md)."),
+                                     "retired name stops working in a later release (docs/reference/stability.md)."),
             ("unknown", env.unknown, "The environment sets names tealeaves doesn't read: %s. Check their spelling "
-                                     "against docs/install.md."),
+                                     "against docs/install/install.md."),
             ("problems", env.problems, "The environment sets values tealeaves can't use, so those keys keep their "
                                        "config.yaml or Settings value: %s.")):
         text = ", ".join(items)

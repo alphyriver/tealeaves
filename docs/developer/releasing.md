@@ -6,7 +6,7 @@ A release is a version number, a git tag `vX.Y.Z` on main, a GitHub release, and
 |---|---|
 | `ghcr.io/alphyriver/tealeaves/app` | The `base` target: importer, API, MCP server |
 | `ghcr.io/alphyriver/tealeaves/app-gpu` | The `gpu` target: the worker, with PyTorch for CUDA 13.2 |
-| `ghcr.io/alphyriver/tealeaves/app-postgres` | Postgres 19 with pgvector (`app/postgres`, [Postgres](postgres.md)) |
+| `ghcr.io/alphyriver/tealeaves/app-postgres` | Postgres 19 with pgvector (`app/postgres`, [Postgres](../install/postgres.md)) |
 
 Each app image has the commit it was built from baked in as `TEALEAVES_COMMIT`, so every analysis run records exactly which code produced it.
 
@@ -15,12 +15,12 @@ Each app image has the commit it was built from baked in as `TEALEAVES_COMMIT`, 
 Releases are made by [release-please](https://github.com/googleapis/release-please) from the commit messages on main, which follow [Conventional Commits](https://www.conventionalcommits.org/).
 
 1. You merge pull requests as usual. CI runs on each: unit tests, the version check, `docker compose config`, and a build of the base image. The **Security** workflow runs too (see [Security checks](#security-checks)).
-2. After each merge, the **Release** workflow runs the CI checks and the security checks on main and then release-please, which keeps one **release pull request** open, titled `chore(main): release X.Y.Z`. It picks the next version from the commit types since the last release, bumps the version in `app/pyproject.toml`, `app/tealeaves/__init__.py`, `app/docker-compose.yml`, `compose.example.yaml` and `.env.example`, and adds the release notes to [CHANGELOG.md](../CHANGELOG.md). Each later merge updates it.
+2. After each merge, the **Release** workflow runs the CI checks and the security checks on main and then release-please, which keeps one **release pull request** open, titled `chore(main): release X.Y.Z`. It picks the next version from the commit types since the last release, bumps the version in `app/pyproject.toml`, `app/tealeaves/__init__.py`, `app/docker-compose.yml`, `compose.example.yaml` and `.env.example`, and adds the release notes to [CHANGELOG.md](../../CHANGELOG.md). Each later merge updates it.
 3. When you want to release, merge the release pull request. The workflow then:
    - tags the commit `vX.Y.Z` and creates a draft GitHub release with those notes,
    - builds the three images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
    - builds them reproducibly (`SOURCE_DATE_EPOCH` fixed at 2025-01-01, timestamps rewritten), so a layer whose files didn't change keeps its digest and the server pulls only what changed: usually the app's code, a few MB, not the 7 GB PyTorch layer. The images' own creation date therefore reads 2025-01-01; the `org.opencontainers.image.created` label has the real time,
-   - adds the image digests to the notes, and `compose.yaml` and `example.env` for the [install guide](install.md), and publishes the release.
+   - adds the image digests to the notes, and `compose.yaml` and `example.env` for the [install guide](../install/install.md), and publishes the release.
 
 Nothing is released until you merge the release pull request, so you choose when. The release stays a draft until the images are pushed. If a run fails partway, re-run its failed jobs from the Actions tab; release-please won't make the release twice.
 
@@ -56,40 +56,15 @@ To release a specific version, put `Release-As: 0.3.0` in the body of a commit o
 
 The 0.7.0 notes need one such edit. Most of their entries were merged before the repository was rebuilt on 2026-12-21, so their `(#N)` numbers are from the earlier, private repository and link to nothing or the wrong item here. Just before merging the 0.7.0 release pull request, run `python3 app/tools/fix_changelog_links.py CHANGELOG.md` on its branch, and pass its description through the same script with `-` to read standard input. The script turns those numbers into "archived PR N" and leaves later ones as they are, and running it again changes nothing. Releases after 0.7.0 don't need it.
 
-## Running a release on the server
+## Trying a release before it is published
 
-The images are public, so pulling them needs no login. Releases up to 0.7.0-rc.3 were published under the earlier names `ghcr.io/alphyriver/tealeaves`, `-gpu` and `-postgres`, which are private: to run one of those, log in once with a classic personal access token that has only the `read:packages` scope (`echo "<token>" | docker login ghcr.io -u alphyriver --password-stdin`) and set `TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves`. On the server:
-
-```bash
-cd tealeaves && git fetch --tags && git checkout vX.Y.Z   # the compose file and config example that match the images
-cd app
-cat >> .env <<'ENV'
-TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves/app
-TEALEAVES_TAG=X.Y.Z
-ENV
-docker compose pull
-docker compose --profile ollama up -d --no-build
-```
-
-`.env` is ignored by git, so the setting stays when you update. To move to a newer release, check out its tag, change `TEALEAVES_TAG`, pull, and `up -d --no-build` again. Leave both variables out to build the images on the server as before (`TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build`).
-
-To check that an image was built by this repository's workflow from the tagged commit, before you run it, use the GitHub CLI on any computer:
-
-```bash
-gh attestation verify oci://ghcr.io/alphyriver/tealeaves/app:X.Y.Z -R alphyriver/tealeaves
-```
-
-The same works for `app-gpu` and `app-postgres`, and for a pre-release tag. GitHub's docs suggest running `docker login ghcr.io` first if it can't read the image. It checks the build provenance attestation that the release workflow signed with GitHub's Sigstore certificate and pushed beside the image, and prints the workflow and commit it names. Images built after 0.8.0-rc.1 have one; 0.8.0-rc.1 and earlier carry only BuildKit's own provenance and SBOM.
-
-## Trying a release on the server first
-
-Some changes ship switched off until they've been checked on the server, and the commands for those checks only exist in the new version. To get them there before the release is published, build pre-release images by hand:
+Some changes ship switched off until they've been checked on a real install, and the commands for those checks only exist in the new version. To get them there before the release is published, build pre-release images by hand:
 
 ```bash
 gh workflow run prerelease.yml -f tag=0.7.0-rc.1
 ```
 
-The workflow (`.github/workflows/prerelease.yml`) builds the three images from the open release pull request's branch, which is main with the next version filled in, and pushes them as `0.7.0-rc.1` and `sha-<commit>`. The tag has to be that branch's version with `-rc.N` added, or the run stops. It then creates the GitHub release `v0.7.0-rc.1` on that commit, marked as a pre-release and never as latest, with the image digests; it stops rather than replace a release that exists. It never moves the `latest` or `0.7` image tags, so release-please and the published releases are left alone. Run it again with `-rc.2` after more changes merge. Set `TEALEAVES_TAG` to the pre-release tag on the server, as in the previous section.
+The workflow (`.github/workflows/prerelease.yml`) builds the three images from the open release pull request's branch, which is main with the next version filled in, and pushes them as `0.7.0-rc.1` and `sha-<commit>`. The tag has to be that branch's version with `-rc.N` added, or the run stops. It then creates the GitHub release `v0.7.0-rc.1` on that commit, marked as a pre-release and never as latest, with the image digests; it stops rather than replace a release that exists. It never moves the `latest` or `0.7` image tags, so release-please and the published releases are left alone. Run it again with `-rc.2` after more changes merge. Set `TEALEAVES_TAG` in `.env` to the pre-release tag, with the compose file from that commit ([updating](../install/install.md#updating)).
 
 A pre-release may run new migrations, so going back to the previous release afterwards isn't supported: move forward to the next pre-release or the release itself.
 
@@ -115,4 +90,4 @@ Dependabot opens a weekly pull request when any of the pinned GitHub Actions has
 - **Release builds use no cache**, so a release is built from fresh base images and packages rather than from layers a pull request could have written.
 - **Signed build provenance from GitHub as well as BuildKit's.** Each image carries BuildKit's SBOM and provenance, which say what went in, and `actions/attest` adds a SLSA build provenance attestation signed by GitHub, which anyone can check came from this repository's workflow. Attestations are free on a public repository.
 - **Python packages are locked** (#33). The images and CI install from `app/requirements/image.txt` and `app/requirements/test.txt`, which pin every package to a version and its hashes, so two builds of the same commit get the same packages and a release that changes only app code reuses the dependency layer. `bash tools/lock.sh` in `app/` rewrites them after a change to the dependencies in `pyproject.toml` (`--upgrade` moves every pin to the newest allowed version), and CI fails if they no longer match. Dependabot's pip updates change the lock files too. The two spaCy models the anonymiser finds names with are locked in `models.txt` (#351), as release wheels with their hashes, for the spaCy in `image.txt`: when that moves to a version they don't fit, CI fails until `bash tools/lock.sh` has run. Nothing else is installed in either image but the app itself. The GPU image adds two locks (#161), written by the same script: `torch.txt`, PyTorch and its CUDA libraries, and `gpu.txt`, the GPU extra on top (transformers, GLiNER). `torch.txt` takes three packages from PyPI in place of PyTorch's own index: setuptools, at the newest version PyTorch allows, and Jinja2 and MarkupSafe, which that index lists without a hash. PyTorch's 7 GB layer depends on `torch.txt` alone, so it stays the same from release to release, `--upgrade` included. To move it, change `app/requirements/torch.in`, run `bash tools/lock.sh`, check that the worker's models still load on the GPU, and expect the server to pull the layer once.
-- **amd64 only**, for the home server.
+- **amd64 only.** The GPU image is built for NVIDIA cards on x86-64.

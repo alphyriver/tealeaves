@@ -1,0 +1,71 @@
+# Developing tealeaves
+
+How to set up the code, run the tests and take the screenshots. How the parts fit together is in the
+[architecture](architecture.md), and how a change becomes a release in [releasing](releasing.md). Run every command from the
+`app` folder.
+
+## Setup
+
+```bash
+python -m venv .venv && . .venv/bin/activate && pip install -e ".[test]"
+python tools/build_dashboards.py         # regenerate grafana/dashboards/*.json
+python -m tealeaves synth --out /tmp/synth.json
+```
+
+The images and CI install the packages pinned, with hashes, in `requirements/image.txt` and
+`requirements/test.txt`. The images also install the spaCy models in `models.txt`, and the GPU image the packages in
+`torch.txt` and `gpu.txt`. After changing a dependency in `pyproject.toml`, run `bash tools/lock.sh` and commit
+`requirements/` with it; CI fails if the lock files don't match. `bash tools/lock.sh --upgrade` moves every pin
+to the newest version `pyproject.toml` allows; PyTorch's own version is in `requirements/torch.in`. Without Python 3.12 it resolves inside `python:3.12-slim` with Docker.
+
+## Tests
+
+Many tests need a database: Postgres 19 with pgvector, the same image and settings CI uses. The tests empty
+every table in it, so give them a throwaway container, never the one with your chats:
+
+```bash
+docker run -d --name tealeaves-test -p 5432:5432 \
+  -e POSTGRES_USER=tealeaves -e POSTGRES_PASSWORD=tealeaves -e POSTGRES_DB=tealeaves \
+  pgvector/pgvector:1.0.0-pg19
+export DATABASE_URL=postgresql://tealeaves:tealeaves@localhost:5432/tealeaves
+python -m pytest tests -ra --cov --cov-report=term   # what CI runs; fails below 90% coverage
+```
+
+Without `DATABASE_URL` the database tests skip themselves: the run still passes, but it tests less and reports
+lower coverage than CI. CI uses Python 3.12, the Dockerfile's version.
+
+## Screenshots and browser checks
+
+Screenshots of every page on the demo seed (invented people only), at 1280px and 390px wide, as the Screenshots
+workflow takes them for each pull request. They also empty the database:
+
+```bash
+pip install -e ".[e2e]" && python -m playwright install --with-deps chromium
+python -m e2e.screenshots --out screenshots
+```
+
+The same workflow then checks every page for contrast, names for tables and controls, use by keyboard alone, and
+nothing wider than the screen from 320px up. It runs the rules of [axe-core](https://github.com/dequelabs/axe-core)
+in the browser, so it needs that package's script:
+
+```bash
+npm pack axe-core@4.14.1 && tar -xzf axe-core-4.14.1.tgz package/axe.min.js
+python -m e2e.accessibility --axe package/axe.min.js --only people chats   # leave out --only for every page
+```
+
+## Without a model server
+
+`tests/fake_ollama.py` is a stand-in for Ollama used by the end-to-end test (start the stack
+with `--profile ollama`, or point LiteLLM at the stand-in).
+
+## Docs
+
+The docs are sorted by who reads them, and [`docs/README.md`](../README.md) lists every page:
+
+- `install/` and `guides/` are for someone running tealeaves. They never need a page under `developer/`.
+- `reference/` says exactly what the app does and promises. Tests compare parts of it with the code.
+- `developer/` is for changing the code, and `developer/history/` for what is no longer current.
+
+`tests/test_docs.py` fails when a link or a path to a docs page in the code leads nowhere, when a page isn't listed, and when a
+setting in `compose.example.yaml` is missing from the install guide or `.env.example`. Descriptions are generic: name a
+product only where the reader needs its name, and use example values such as `example.com`.

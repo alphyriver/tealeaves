@@ -817,7 +817,9 @@ def _group_run(monkeypatch, misses=(), sweep=None):
 
 
 def _group_cfg(**anon):
-    return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"presidio": False, **anon}}))
+    """A few mentions are enough to measure on, so most archives here can stay small."""
+    return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"presidio": False, "gate": {"min_mentions": 6},
+                                                                    **anon}}))
 
 
 def _serving(out, threshold=0.5):
@@ -1056,7 +1058,7 @@ def test_messages_are_flagged_once_for_all_the_groups():
 
 
 def test_the_gate_reads_the_figure_a_run_in_groups_kept(conn, tmp_path, monkeypatch):
-    """End to end: 140 mentions all caught open the recall check for these weights only; 14 are too few."""
+    """End to end: 140 mentions all caught open the recall check for these weights only."""
     from tealeaves.privacy import gate
     _group_archive(conn, tmp_path, monkeypatch)
     _group_run(monkeypatch)
@@ -1065,12 +1067,10 @@ def test_the_gate_reads_the_figure_a_run_in_groups_kept(conn, tmp_path, monkeypa
     first = _serving(out)
     check = gate._recall_check(conn, c, first)
     assert check["ok"] and check["mentions"] == 140 and check["groups"] == 5
-    conn.execute("DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE body !~ ' [01]$')")
-    conn.commit()
     monkeypatch.setattr(names_train, "datetime", types.SimpleNamespace(
         now=lambda tz: datetime(2099, 1, 1, tzinfo=timezone.utc)))
     _run_groups(conn, c, out, replace=True)
-    assert gate._recall_check(conn, c, _serving(out))["state"] == "too_few"
+    assert gate._recall_check(conn, c, _serving(out))["ok"]
     assert gate._recall_check(conn, c, first)["state"] == "other_model"  # the service hasn't loaded the new ones yet
 
 
@@ -1156,5 +1156,110 @@ def test_a_forget_under_way_when_training_starts_still_counts_as_since(conn, tmp
 
 
 def test_each_half_left_of_a_hyphenated_name_counts():
-    assert names_train._part_left("ann-marie", "[P]-marie met ann-[P]") == 2
-    assert names_train._part_left("ann-marie", "[P] met [P]") == 0 == names_train._part_left("ann", "ann")
+    assert names_train._parts_left("ann-marie", "[P]-Marie met ann-[P]") == ["ann", "Marie"]
+    assert names_train._parts_left("ann-marie", "[P] met [P]") == [] == names_train._parts_left("ann", "ann")
+
+
+@pytest.mark.parametrize("cleaned,left", [
+    ("Zor-Blax and P1-blax", ["Zor-Blax", "zor-blax"]),        # one whole, half of the other
+    ("P1 and P1-blax", ["zor-blax"]),
+    ("P1-Blax and P1", ["Zor-Blax"]),
+    ("P1-Blax and zor-P2", ["Zor-Blax", "zor-blax"]),
+    ("P1-BLAX and P1", ["Zor-Blax"]),                          # written in neither way: the first
+    ("P1 and P1", []),
+])
+def test_a_half_replaced_name_is_given_as_it_was_written_there(cleaned, left):
+    """#338: the first spelling was given, so a lower-case miss could count as a capitalised one."""
+    pat = names_train.measured_pattern({"zor-blax"})
+    assert names_train.names_left(pat, ["Zor-Blax", "zor-blax"], cleaned) == left
+
+
+# ---------- #338: runs that are stopped, killed or cut off ----------
+
+def test_a_run_in_groups_with_too_few_mentions_stops_before_training(conn, tmp_path, monkeypatch):
+    """What the measurement will count is known beforehand, and a username isn't counted."""
+    _group_archive(conn, tmp_path, monkeypatch, each=2)
+    _messages(conn, _chat(conn, "at"), ["ping @zorblax"] * 400 + ["zorblax asked zorblax"])
+    conn.commit()
+    log = _group_run(monkeypatch)
+    groups = names_train.make_groups(conn, 5, 7, 300)
+    assert names_train.group_mentions(groups) == 16 and not any("@" in m for g in groups for m in g.messages)
+    with pytest.raises(SystemExit, match="at least 17 mentions .* your chats have 16. Nothing was trained"):
+        _run_groups(conn, _group_cfg(gate={"min_mentions": 17}), tmp_path / "v1")
+    assert log.trained == []
+    _run_groups(conn, _group_cfg(gate={"min_mentions": 16}), tmp_path / "v1")
+    from tealeaves.privacy import gate
+    assert cfg.get_state(conn, gate.GROUPS_KEY)["held_out_mentions"] == 16
+
+
+def _weights(folder, text):
+    folder.mkdir(parents=True)
+    (folder / "config.json").write_text(text)
+
+
+@pytest.mark.parametrize("replace", [True, False])
+def test_weights_are_never_deleted_before_the_new_ones_are_in_place(conn, tmp_path, monkeypatch, replace):
+    _group_archive(conn, tmp_path, monkeypatch, each=2)
+    _group_run(monkeypatch)
+    out = tmp_path / "models" / "v1"
+    _weights(out, "before")
+    real, moves = names_train.Path.rename, []
+
+    def rename(self, to):
+        moves.append((self.name, to.name))
+        if self.name == "v1.partial":
+            raise OSError("no space left")
+        return real(self, to)
+
+    monkeypatch.setattr(names_train.Path, "rename", rename)
+    with pytest.raises(OSError if replace else SystemExit):
+        _run_groups(conn, _group_cfg(), out, replace=replace)
+    assert moves == ([("v1", "v1.replaced"), ("v1.partial", "v1"), ("v1.replaced", "v1")] if replace else [])
+    assert [p.name for p in out.parent.iterdir()] == ["v1"] and (out / "config.json").read_text() == "before"
+
+
+def test_what_a_killed_run_left_is_cleared_when_the_next_one_starts(tmp_path, caplog):
+    out = tmp_path / "models" / "v1"
+    _weights(out.with_name("v1.partial"), "half")
+    _weights(out.with_name("v1.replaced"), "before")  # killed between the two moves
+    with names_train._writing(out):
+        assert [p.name for p in out.parent.iterdir()] == ["v1"] and (out / "config.json").read_text() == "before"
+        assert "the weights from before are back" in caplog.text
+        with pytest.raises(SystemExit, match="another training run is writing to"):
+            with names_train._writing(out):
+                pass
+        _weights(out.with_name("v1.replaced"), "older")
+    assert [p.name for p in out.parent.iterdir()] == ["v1"] and (out / "config.json").read_text() == "before"
+
+
+def test_a_folder_that_cant_be_locked_or_cleared_is_said(tmp_path, monkeypatch, caplog):
+    out = tmp_path / "v1"
+    _weights(out.with_name("v1.partial"), "half")
+
+    def no_locks(*a):
+        raise OSError("not supported")
+
+    monkeypatch.setattr(names_train.fcntl, "flock", no_locks)
+    monkeypatch.setattr(names_train.shutil, "rmtree", lambda *a, **kw: None)
+    with names_train._writing(out):
+        assert "can't be locked" in caplog.text and "delete it by hand" not in caplog.text  # another run may be writing
+    assert "delete it by hand" in caplog.text
+
+
+def test_a_database_that_is_away_for_a_moment_ends_neither_the_training_nor_its_result(conn, monkeypatch, caplog):
+    import psycopg
+    real = names_train.db.tx
+
+    def away():
+        raise psycopg.OperationalError("connection refused")
+
+    with names_train.holding_gpu(conn, "name model training") as keep:
+        first = jobs.gpu_hold(conn)["until"]
+        conn.rollback()
+        monkeypatch.setattr(names_train.db, "tx", away)
+        assert keep() is False and "trying again later" in caplog.text
+        monkeypatch.setattr(names_train.db, "tx", real)
+        assert keep() and jobs.gpu_hold(conn)["until"] > first
+        conn.rollback()
+        monkeypatch.setattr(names_train.db, "tx", away)
+    assert "stands until it runs out" in caplog.text

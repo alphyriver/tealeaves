@@ -1,3 +1,5 @@
+> **No longer current.** Kept as a record of how tealeaves was planned, with the names and paths of that time. For today's app, see the [milestones](https://github.com/alphyriver/tealeaves/milestones) and the [metrics reference](../../reference/metrics-reference.md#check-status-built-in-36).
+
 # Stock-take: what is built and what is missing
 
 As of 2026-12-18, against the design doc (revision 19, `2026-12-18_design-doc_v2.md`) and the POC build notes. Updated 2026-12-20 for the real-data run: the summary, the compose row and the acceptance-check line below.

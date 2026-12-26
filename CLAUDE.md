@@ -1,15 +1,17 @@
 # Working on tealeaves
 
 tealeaves is a self-hosted app that analyses its owner's own chat history (Telegram now; WhatsApp and Instagram
-exports planned). The app is in `app/`, the design and research docs in `docs/`.
+exports planned). The app is in `app/`, the docs in `docs/`, sorted by who reads them
+(`docs/README.md` lists every page).
 
 ## Before you start
-- Read `README.md` and `docs/` (start with `docs/architecture.md` and `docs/stock-take.md`).
+- Read `README.md` and `docs/` (start with `docs/developer/architecture.md`). `docs/developer/history/` is no longer
+  current.
 - Read the open milestone's tracker issue (titled "X.Y.Z plan: ... (tracking)"). It lists the order of work and a
   decisions log. Read it again after any compaction.
 
 ## Tests
-- Setup is in `app/README.md` under Development: a virtualenv with `pip install -e ".[test]"` and a throwaway
+- Setup is in `docs/developer/development.md`: a virtualenv with `pip install -e ".[test]"` and a throwaway
   Postgres 19 with pgvector (`pgvector/pgvector:1.0.0-pg19`, database `tealeaves`) behind `DATABASE_URL`. The
   tests empty every table, so never point them at a database with real chats. Without `DATABASE_URL` the
   database tests skip and the run tests less than CI.
@@ -22,7 +24,8 @@ exports planned). The app is in `app/`, the design and research docs in `docs/`.
 ## How work runs
 - One issue per change, one PR per issue, branched from main. No stacked PRs.
 - PRs are squash-merged with the PR title as the commit message, so the title must be a conventional commit
-  (`feat:`, `fix:`, `docs:` ...; `docs/releasing.md` says which types reach the release notes).
+  (`feat:`, `fix:`, `docs:` ...; `docs/developer/releasing.md` says which types reach the
+  release notes).
 - Keep the milestone's tracker ticked as PRs merge, and add decisions to its log.
 - File any bug you find as an issue, and ask the owner whether it goes in the current release.
 - A PR that changes a page gets before and after screenshots in its description.
@@ -35,7 +38,8 @@ exports planned). The app is in `app/`, the design and research docs in `docs/`.
 
 ## Privacy
 - Real names from the owner's chats must never reach Claude or any outside LLM. Only the local model may see
-  them, and only when the owner has allowed it. `docs/privacy.md` says what may leave the server and how.
+  them, and only when the owner has allowed it. `docs/reference/privacy.md` says what may leave the server and
+  how.
 - Claude reaches tealeaves only through the tealeaves MCP server, whose responses all pass through
   `Anonymiser.pseudonymise` and the outbound log. Never add a path around that. There is no Anthropic API key, and the
   app's Claude API route stays off.

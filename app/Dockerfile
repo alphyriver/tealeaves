@@ -23,7 +23,7 @@ RUN pip install --require-hashes -r /tmp/req/image.txt \
  && pip install --require-hashes -r /tmp/req/models.txt
 
 # PyTorch first, on the Python base alone, so its 7 GB layer depends only on its own lock (#58, #161). Move it on
-# purpose, in requirements/torch.in (docs/releasing.md): the server pulls the whole layer when it changes.
+# purpose, in requirements/torch.in (docs/developer/releasing.md): the server pulls the whole layer when it changes.
 FROM python AS gpu-deps
 ARG SOURCE_DATE_EPOCH
 COPY requirements/torch.txt /tmp/req/

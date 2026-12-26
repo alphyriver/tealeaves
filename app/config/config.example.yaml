@@ -1,12 +1,12 @@
 # Copy to config/config.yaml and edit. Values you change later in the settings page win over this file.
 # Any key here can also be set in the server's environment, which wins over both: TEALEAVES__ and the key in
-# capitals, with a double underscore for each dot, such as TEALEAVES__STORAGE__PHOTOS=s3 (docs/install.md).
+# capitals, with a double underscore for each dot, such as TEALEAVES__STORAGE__PHOTOS=s3 (docs/install/install.md).
 # `python -m tealeaves config env` prints those lines for the settings in use.
 me:
   display_name: "Me"            # your name as these pages show it; anything sent out says Self
   telegram_user_id: null        # only needed for single-chat exports; full exports carry it
   names: []                     # your display name(s), for group chats in HTML exports (no user ids there)
-timezone: UTC                   # an IANA name such as Europe/Berlin or Asia/Singapore
+timezone: UTC                   # an IANA name such as America/New_York, Europe/Berlin or Asia/Singapore
 
 import:
   inbox_dir: /data/inbox        # drop result.json, an export folder or its .zip here (./data/inbox on the server)
@@ -57,9 +57,8 @@ analysis:
 
 anonymiser:
   # Countries whose own patterns also run, beside the general ones (emails, URLs, international phone numbers,
-  # street addresses, codes, dates). sg: Singapore's towns, phone numbers, NRIC and FIN, postal codes, block and
-  # unit numbers.
-  regions: []                       # e.g. [sg]
+  # street addresses, codes, dates). docs/reference/privacy.md lists the countries that have some.
+  regions: []                       # a list of their codes
   dates: relative                   # relative ("3 days ago") or exact
   llm_sweep: true
   # The name-detection model (#67): finds names written in lower case, which the word lists miss. Train it once
@@ -91,14 +90,14 @@ llm:
   # With the model switch (#82), on llama-server; each should leave the output the same at temperature 0:
   # json_schema: true               # send each job's JSON schema, so the server keeps the answer to it
   # cache_prompt: true              # reuse the shared start of a job's prompts
-  # thinking: off                   # for a model that thinks by default, such as Qwen4
+  # thinking: off                   # for a model that thinks by default
 
 metrics:
   victoriametrics_url: http://victoriametrics:8428   # your existing VM, e.g. http://192.168.1.10:8428
 
 mcp:
   enabled: true
-  # public_url: https://tealeaves-mcp.example.lan/mcp   # the address apps use, shown on the Apps page
+  # public_url: https://tealeaves-mcp.example.com/mcp   # the address apps use, shown on the Apps page
   # internal_url: http://mcp:8081   # where tealeaves reaches it inside the stack; the Apps page asks its /healthz
   calls_keep_days: 180          # each call's record (tool, token, size) is kept this long; 0 keeps them all (#252)
 
@@ -126,11 +125,11 @@ auth:
 storage:
   # Where profile pictures are kept (#270): database (the default) or s3. In S3 each picture is encrypted with a key
   # of its own, which stays in the database, under a random name: the bucket holds nothing readable and nothing that
-  # says whose a picture is, and Forget makes a person's picture unreadable at once (docs/privacy.md). Changing this
-  # deletes the pictures kept in the other place; the next pull fetches them again.
+  # says whose a picture is, and Forget makes a person's picture unreadable at once (docs/reference/privacy.md).
+  # Changing this deletes the pictures kept in the other place; the next pull fetches them again.
   photos: database
   s3:
-    endpoint: ""                # e.g. http://seaweedfs:8333; any S3-compatible server, addressed path-style
+    endpoint: ""                # e.g. https://s3.example.com; any S3-compatible server, addressed path-style
     bucket: ""                  # an existing bucket; turn its versioning off, or old copies stay (encrypted) until it expires them
     prefix: photos/             # put before each object's random name
     region: us-east-1           # what the server expects in signatures; most S3-compatible servers take any

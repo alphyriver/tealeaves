@@ -1,10 +1,12 @@
+> **No longer current.** Kept as a record of how tealeaves was planned, with the names and paths of that time. For today's app, see [architecture](../architecture.md).
+
 <!-- Build notes for the Telegram proof of concept, written 2026-12-18 15:40 SGT against the design doc snapshot 2026-12-18_design-doc_v2.md (revision 19). The live design doc was not edited; these notes record where the code differs from it. Code: ../app/ -->
 
 # Chat analysis app: Telegram POC build notes
 
 Dec 18, 2026
 
-The proof of concept is in `../app/` as a Docker Compose stack. It follows the design doc (revision 19) except for the points below. Setup steps and what was and wasn't tested are in `../app/README.md`.
+The proof of concept is in `../app/` as a Docker Compose stack. It follows the design doc (revision 19) except for the points below. What was and wasn't tested is at the end.
 
 ## Scope as built
 
@@ -42,3 +44,28 @@ The proof of concept is in `../app/` as a Docker Compose stack. It follows the d
 ## Model aliases
 
 - `local-reader-alt` (Qwen3 14B) is added next to `local-reader` (Qwen2.5 14B) for the side-by-side test in decision 4 (`model-bakeoff`).
+
+## Tested before handover, and what was not
+
+Tested in a sandbox without a GPU, on a synthetic export (`python -m tealeaves synth`:
+12 people, 18 chats, 14,149 messages over 2 years, with fake phone numbers, NRICs and addresses):
+
+- Import, file and message de-duplication, edits from a later export, group-size filter and
+  the size confirmation, skipping channels, bots and saved messages.
+- Sessions, lexicon sentiment, all stats and rollups, metrics push to VictoriaMetrics.
+- Local LLM jobs through LiteLLM (summaries, open loops, topics, labels, Self profile,
+  embeddings) against a stand-in for Ollama that returns fixed JSON.
+- The outside model path against a stand-in model: jobs held for approval with nothing sent,
+  approve-type releasing the rest, and no real names, phones, NRICs or addresses in what arrived.
+- Anonymiser test set: 100% caught after adding nicknames (88% before), with and without Presidio.
+- MCP: token required, five tools, pseudonymised answers, calls logged.
+- All 49 Grafana panel queries run without errors and return data where data exists.
+- `docker compose config`, and the base image build and run (importer, api, Presidio, spaCy).
+
+Not tested here, only on your server:
+- The GPU image (PyTorch cu128), the XLM-T sentiment model, and Ollama with real models,
+  so summary quality, labels and the LLM sweep's recall are unknown until you run them.
+- The full `docker compose up` stack, the LiteLLM container image and the NVIDIA runtime.
+- The radar and calendar panels (the plugin could not be installed here; their queries ran).
+- The Telegram API pull and login against real Telegram (no Telegram account was used; the web
+  login was tested end to end with a stand-in for Telegram).

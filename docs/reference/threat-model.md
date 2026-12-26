@@ -1,6 +1,6 @@
 # Threat model
 
-What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md](privacy.md) lists what can leave the server; this page is about everyone who might try to get at the data. It describes the setup in `app/docker-compose.yml` and was written for the 0.11.0 security review (#22).
+What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md](privacy.md) lists what can leave the server; this page is about everyone who might try to get at the data. It holds for the released `compose.yaml` ([installing](../install/install.md)) and for `app/docker-compose.yml`, and was written for the 0.11.0 security review (#22).
 
 ## What there is to protect
 
@@ -12,8 +12,8 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 | The Telegram login (a session gives full access to the account) | Postgres, encrypted with `session.key` | importer, api |
 | The single sign-on client secret | Postgres, encrypted with `session.key`, or `secrets/oidc_client_secret` | api |
 | Sign-in sessions and MCP tokens | Postgres, as SHA-256 hashes only | api, mcp |
-| Secret files: database passwords, keys, the admin password, model API keys | `app/secrets/`, one file each, group 10001, mode 640 | only the services that read each one |
-| Backups | `app/backups/`, encrypted with age to a public key | you, with the private key, off the server |
+| Secret files: database passwords, keys, the admin password, model API keys | With `compose.yaml`, the `keys` volume; with `app/docker-compose.yml`, `app/secrets/`. One file each, group 10001, mode 640 | only the services that read each one |
+| Backups | `backups/`, or `BACKUP_DIR`, encrypted with age to a public key | you, with the private key, off the server |
 
 ## Who might try
 
@@ -30,7 +30,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 
 ### The web app (port 8080)
 
-- **Exposure.** It listens on 127.0.0.1 until you set `API_BIND`. Put it behind an HTTPS reverse proxy before you open it to the network.
+- **Exposure.** It listens on 127.0.0.1 until you set `API_BIND`. Put it behind an HTTPS [reverse proxy](../guides/reverse-proxy.md) before you open it to the network.
 - **Sign-in.** Every page needs a session: either the built-in admin (`secrets/admin_password`) or single sign-on with an allowed group or user.
   - The session token is random, sent in an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` over HTTPS), and stored only as its hash.
   - Password tries are limited to 5 a username and 20 an address in 15 minutes. Behind a proxy, `API_TRUSTED_PROXIES` makes the address the client's, not the proxy's (#211).
@@ -103,7 +103,18 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 
 ## Rotating secrets
 
-Replace the file in `app/secrets/` (keep group 10001 and mode 640), then do what the table says. A file the app reads at each use takes effect at once; one read at start needs that service restarted.
+Replace the secret, then do what the table says:
+
+- **With `app/docker-compose.yml`**, replace the file in `app/secrets/`, and keep group 10001 and mode 640.
+- **With `compose.yaml`**, a secret that comes from elsewhere is a file in `secrets/`: change it, then run `docker compose up -d` and `docker compose restart`. One that tealeaves made is kept in the `keys` volume and never replaced from `secrets/`, so write the new value there:
+
+  ```bash
+  printf '%s' 'the-new-value' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/admin_password'
+  ```
+
+  This works for `admin_password`, `grafana_db_password`, `postgres_password`, `mcp_token`, `litellm_master_key`, `session.key` and `pseudonym.key`. Your shell keeps the line in its history, so remove it there.
+
+A file the app reads at each use takes effect at once; one read at start needs that service restarted.
 
 | Secret | After replacing it |
 |---|---|

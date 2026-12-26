@@ -1,0 +1,104 @@
+# The name-detection model
+
+Before a text leaves the server, the anonymiser replaces the names in it. It always knows your contacts' names. Names of
+other people are harder, above all in chats typed in lower case, where word lists and Presidio miss most of them. The
+name-detection model learns what a name looks like in your own chats, so it finds those too.
+
+You need it only to send jobs to an outside model, or conversations and summaries to an AI client
+([how](outside-models-and-mcp.md)). Those wait until the names caught on your own chats pass a measurement. How the whole
+gate works is in [privacy](../reference/privacy.md#how-pseudonymising-works). Everything below runs on your server and
+prints only counts.
+
+Settings are shown as `.env` lines. In `config.yaml` they are under `anonymiser`.
+
+## Try the anonymiser first
+
+```bash
+docker compose exec worker python -m tealeaves anonymiser-eval
+```
+
+It runs a built-in test set of 20 invented lines with the extra check by your local model on, and prints the share caught.
+A string counts as caught only if neither it nor any word of it of three or more characters is left. The lines use the
+[Singapore patterns](../reference/privacy.md#patterns-for-a-country), whatever your own setting.
+
+The invented lines can't show how it does on your chats. For that, write a file in the same format as
+[`anonymiser_testset.jsonl`](../../app/tests/anonymiser_testset.jsonl), keep it on the server and add its path to the
+command, or measure on your own archive as below. To see what one line looks like after pseudonymising, open **Test
+the checks** on the Requests page.
+
+## Train it
+
+1. **Measure a baseline.** GLiNER is an off-the-shelf model, downloaded once into the models volume:
+   ```bash
+   docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model gliner
+   ```
+   It prints how many of your contacts' names it finds when they are treated as unknown names: on its own, with the other
+   passes, and written in lower case. It also counts the ordinary English words it replaces by mistake.
+2. **Train once:**
+   ```bash
+   docker compose --profile train run --rm names-job
+   ```
+   Your contacts' names, nicknames and usernames in your messages are the examples, so you label nothing. It holds 20% of
+   your contacts out, fine-tunes a small multilingual model on the GPU, prints how many names of the held-out people it
+   finds, and writes the weights to `/models/names/v1`. If you have few chats, [train in groups](#with-few-chats) instead.
+3. **Compare it with the baseline:**
+   ```bash
+   docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model trained
+   ```
+4. **Turn it on.** Add the lines to `.env`, with `gliner` in place of `trained` if the baseline did better:
+   ```bash
+   TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED=true
+   TEALEAVES__ANONYMISER__NAME_MODEL__KIND=trained
+   ```
+   ```bash
+   docker compose --profile names up -d      # with the other profiles you use
+   ```
+   If you set them in `config.yaml`, also run `docker compose restart worker api mcp`.
+
+   The service runs on the processor and reads the models volume read-only. While it is on and doesn't answer, nothing
+   that would leave the server is sent.
+5. **Measure with everything on:**
+   ```bash
+   docker compose exec worker python -m tealeaves anonymiser-eval --archive
+   ```
+   Requests go out only once this catches 95% of at least 100 names (`anonymiser.gate.min_recall` and `min_mentions`). For a
+   trained model, only the names it never saw in training count. **Test the checks** on the Requests page lists every check and
+   what is missing.
+
+The measurement counts for 30 days. Measure again after that, and after you train again, switch models, or change the
+threshold, Presidio, the regions or your own model.
+
+## With few chats
+
+The people held out may be mentioned fewer than the 100 times that are needed. Train in groups then:
+
+```bash
+docker compose --profile train run --rm names-job names-train --groups
+```
+
+It splits the people your messages name into 5 groups, trains one model without each group, trains the model that is
+served on everyone, and adds up what each one found of the people it never saw. That is 6 runs in place of 1, so it
+takes about 6 times as long. It needs the extra check on, your own model answering, and at least 100 mentions of people
+in your chats (`anonymiser.gate.min_mentions`), and stops before training without them. Restart the names service
+afterwards; step 5 isn't needed. After 30 days, or one of the changes above, train again with `--replace --groups`. If
+your chats name people fewer than 100 times in all, requests stay on hold.
+
+## Training again
+
+The weights are written once, so running it again stops. `--replace` trains again and keeps the weights from before
+until the new ones are in place. Only one run at a time writes to a folder. Restart the names service afterwards
+(`docker compose --profile names restart names`), then measure again.
+
+Train again after wiping the database, or after restoring a backup made before the last training: which names the model
+never saw is recorded in the database it was trained on. Train again after forgetting someone too, because the model still
+holds what it learned from their name.
+
+## While it trains
+
+- It runs in a container of its own, with its own memory limit (`NAMES_JOB_MEMORY`, 10 GB by default).
+- It waits until no job is waiting for the GPU, then holds the GPU while it trains and measures, so questions, summaries and
+  mood scoring wait. Status and Ask say so. Stopping the job (`docker stop`) lets go of the GPU and leaves no
+  half-written weights. If it is killed, for example when it runs out of memory, the hold runs out by itself three hours
+  after its last epoch, and the next run clears what was left. `--no-wait` stops instead of waiting.
+- Words that Presidio or the capitalised-word pass read as a name, but that aren't your contacts', are left out of training,
+  so other people's names aren't taught as ordinary words. `--flag-with-gliner` adds what GLiNER finds to those.

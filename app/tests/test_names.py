@@ -79,7 +79,10 @@ def test_device(device, cuda, expected):
 # ---------- stand-ins for torch, transformers and gliner ----------
 
 class _List(list):
-    """A tensor stand-in: .tolist() and .to(device)."""
+    """A tensor stand-in: slices, .tolist() and .to(device)."""
+
+    def __getitem__(self, k):
+        return _List(super().__getitem__(k)) if isinstance(k, slice) else super().__getitem__(k)
 
     def tolist(self):
         return list(self)
@@ -214,6 +217,8 @@ def _fake_transformers(monkeypatch, tmp_path, name_words=("zorblax",), labels=No
         config = types.SimpleNamespace(label2id=labels)
 
         def __call__(self, input_ids, attention_mask):
+            assert len(input_ids) == len(attention_mask)
+            self.batches = [*getattr(self, "batches", []), len(input_ids)]
             o, b = labels["O"], labels["B-PER"]
             probs = []
             for row in input_ids:
@@ -262,6 +267,19 @@ def test_trained_detector_reads_texts_in_overlapping_pieces(tmp_path, monkeypatc
     s = long.index("zorblax")
     assert out[1] == [(s, s + 7, 1.0)]
     assert out[2] == [] and out[3] == [(0, 7, 1.0)]
+
+
+def test_trained_detector_reads_a_long_text_a_batch_of_pieces_at_a_time(tmp_path, monkeypatch):
+    """#338: all the pieces of a long text went to the model at once."""
+    _fake_torch(monkeypatch)
+    _fake_transformers(monkeypatch, tmp_path)
+    long = " ".join(["a", "b", "zorblax", "c", "d"] * 20)
+    all_at_once = names.TrainedDetector(str(tmp_path), max_length=6, stride=1, batch_size=1000)
+    det = names.TrainedDetector(str(tmp_path), max_length=6, stride=1, batch_size=4)
+    texts = ["hi zorblax", long, "nothing", "zorblax"]
+    assert det.find(texts) == all_at_once.find(texts) and len(det.find([long])[0]) == 20
+    assert len(all_at_once.model.batches) == 1 and all_at_once.model.batches[0] > 30
+    assert max(det.model.batches) == 4
 
 
 def test_trained_detector_without_meta_is_named_after_its_folder(tmp_path, monkeypatch):

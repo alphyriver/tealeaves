@@ -17,7 +17,7 @@ tealeaves holds years of private conversations, most of them half written by oth
 Every payload bound for an outside model passes `privacy/anonymiser.py` in three passes:
 
 1. **Known names**: each person's display name and its parts, Telegram usernames, the nicknames you add on the People page, and your own names from Settings, Account, which become Self.
-2. **Patterns and NER**: emails, URLs, international phone numbers, street addresses, booking-style codes and dates; the patterns of each country you list in `anonymiser.regions` (none by default; `sg` adds Singapore's towns, each one always the same place stand-in however it is written, and its phone numbers, NRIC and FIN, postal codes and block and unit numbers); then Presidio with spaCy for names, places and organisations; then, once you turn it on (`anonymiser.name_model.enabled`), the name-detection model, which finds names written in lower case too (below).
+2. **Patterns and NER**: emails, URLs, international phone numbers, street addresses, booking-style codes and dates; the [patterns of each country](#patterns-for-a-country) you list in `anonymiser.regions` (none by default); then Presidio with spaCy for names, places and organisations; then, once you turn it on (`anonymiser.name_model.enabled`), the name-detection model, which finds names written in lower case too (below).
 3. **Local LLM sweep**: the local model lists anything still identifying, and its finds are saved so pass 1 catches them next time. Saved finds from Presidio, the name model and the sweep are counted by source on the Requests page, under Review the names found. If a batch of them starts replacing ordinary words, retire the finds from one check saved on or after a day there: they are no longer replaced in every text, a check that finds one again still replaces it, and nothing is deleted, so you can restore them. The same section counts the finds replaced everywhere that are only ordinary English words (from the same word list, leaving out words that are also names, such as Grace or Mark), lists them in a fold on that page only, and retires or restores just those. A long text is read in overlapping pieces of 6,000 characters, so nothing past the first piece goes unread.
 4. **Capitalised words**, for the conversations and summaries in the reviewing model's label tasks only: any capitalised word, accented ones included, that isn't an ordinary English word (about 10,600, from SCOWL, without the words that are common names), a country on that list, the app's own wording, a day, a month, a family word such as Mum, a title, a chat word or a stand-in becomes `[NAME]`, in case it is the name of someone who isn't a contact. Words that are also common names (Grace, Will, Tan, Jun) are replaced even so. The task's notes say how many words were replaced, and `[NAME]` is never saved.
 
@@ -43,7 +43,7 @@ Presidio and sweep finds that are among the most common English words (about 3,9
 
 The gate reads the summed figure with the same bar: 95% of at least 100 mentions. It measures the way the model is trained, not the exact weights that are served, and the privacy checks say so. The models trained only to measure stay in memory and are never written to disk, so none is left behind, also when a run fails. A failed run keeps the weights and the figure from before.
 
-The figure counts only for the weights made in the same run, on the same archive, with the same threshold, Presidio and regions settings and extra-check model (`analysis.models.local` at `llm.base_url`), and for 30 days. If you put another model behind the same name on your gateway, tealeaves can't tell: train again then. `anonymiser-eval --archive` can't renew it, as the served model learned everyone's names: train again with `names-train --replace --groups`. If your chats name people fewer than 100 times in all, the gate stays shut.
+The figure counts only for the weights made in the same run, on the same archive, with the same threshold, Presidio and regions settings and extra-check model (`analysis.models.local` at `llm.base_url`), and for 30 days. If you put another model behind the same name on your gateway, tealeaves can't tell: train again then. `anonymiser-eval --archive` can't renew it, as the served model learned everyone's names: train again with `names-train --replace --groups`. If your chats name people fewer than 100 times in all, the run stops before it trains anything, as the gate would stay shut.
 
 **After a wiped database.** Which names a trained model never saw is recorded in the database it was trained on. A wiped database no longer knows, so a model trained before the wipe can't be measured on the new one. Each database therefore has a random id of its own, made once and never changed, and training writes it next to the weights. While the names service runs weights trained on another archive, the gate stays shut however many names were read, the privacy checks say so instead of showing a figure, and `anonymiser-eval --archive` keeps no held-out figure. Weights trained before the id was recorded are treated the same way, as it isn't known which archive they were trained on. The model goes on replacing the names it finds meanwhile. To measure it again:
 
@@ -59,11 +59,21 @@ A job routed to an outside model waits while the gate is shut, even one whose re
 
 The MCP tools go through the same gate. While it is shut, label tasks wait and nothing of them is sent; `summaries`, `topics`, `life_events` and `search` refuse; and `person_profile`, `self_profile` and `open_loops` still answer with scores, counts and dates but leave out quotes, summaries, topic names and the words of open loops, with a `withheld` note that says why (#234).
 
-**Your own model at an outside address.** If the model gateway sends `local-reader` to an address that isn't loopback, private or link-local (a cloud model, say), the app treats it as outside: your own model reads stand-ins only, as if Settings said so, the extra check doesn't run (it would show that model whatever the other passes missed), the gate stays shut, and the Server settings say why. Where the gateway doesn't answer, nothing changes until it does, and the gate stays shut. Tailscale and other carrier-grade NAT addresses (100.64.0.0/10) count as outside too, as they aren't private addresses: point the gateway at the model's address on your own network instead.
+**Your own model at an outside address.** If the model gateway sends `local-reader` to an address that isn't loopback, private or link-local (a cloud model, say), the app treats it as outside: your own model reads stand-ins only, as if Settings said so, the extra check doesn't run (it would show that model whatever the other passes missed), the gate stays shut, and the Server settings say why. Where the gateway doesn't answer, nothing changes until it does, and the gate stays shut. Carrier-grade NAT addresses (100.64.0.0/10), which some VPNs such as Tailscale use, count as outside too, as they aren't private addresses: point the gateway at the model's address on your own network instead.
 
 People become stable tokens (`Person_017`), you are always `Self`, organisations become `Org_004`, places other than countries, the towns of any region you switched on included, become `Place_003`, and numbers become typed placeholders such as `[PHONE]`. Real values are stored encrypted with a key in `secrets/pseudonym.key`, never in Postgres in the clear. Answers that come back are swapped to names only when shown to you locally.
 
 **Known limits.** The anonymiser caught 100% of 26 identifying strings in a 20-line synthetic test set, after nicknames were added (88% before). `anonymiser-eval --archive` measures recall on your own chats without any text leaving the server: your contacts' first names and nicknames stand in for unknown names, the messages that mention them are cleaned without the known-names pass, and only counts of what was caught and missed are printed. Someone who isn't one of your contacts and is called by an app word (Claude, Telegram), a listed town or country or a common English word is not caught by Presidio or the sweep; in the reviewing model's label tasks the capitalised-word pass catches such a name only when it is written with a capital and isn't an ordinary word, a day or a month (April, June and May stay as written). A name written all in lower case or all in capitals is left to Presidio, the sweep and, once it is on, the name-detection model. `anonymiser-eval --archive` measures that model too: on its own, with the other passes, for names written in lower case, for the people a trained model never saw, and by how many ordinary English words it replaces in random messages. Pseudonymising removes identifiers, not context: a detailed enough story can still point to a person. That is why slices of raw text (`get_slice`) stay off and need your approval per request when they are built.
+
+### Patterns for a country
+
+The general patterns (emails, URLs, international phone numbers, street addresses, codes and dates) work anywhere. A country's own patterns, such as its ID numbers, are used only when you list it, because they would replace ordinary numbers elsewhere. Set `anonymiser.regions` in `config.yaml`, or `TEALEAVES__ANONYMISER__REGIONS` in `.env`, to a list of codes:
+
+| Code | Country | What it adds |
+|---|---|---|
+| `sg` | Singapore | Towns, each one always the same place stand-in however it is written; phone numbers; NRIC and FIN; postal codes; block and unit numbers |
+
+Other countries have none of their own yet. They are written in `app/tealeaves/privacy/anonymiser.py`, and adding one is a small change.
 
 ## Profile pictures
 
@@ -83,7 +93,7 @@ A Telegram Desktop export holds no profile pictures, so people known only from o
 By default the pictures are in the database. With `storage.photos: s3` (config.yaml, with `storage.s3.endpoint` and
 `bucket`, and the keys in `secrets/s3_access_key` and `secrets/s3_secret_key`), they go to an S3-compatible bucket
 instead. These can also be set in the server's environment (`TEALEAVES__STORAGE__PHOTOS=s3` and so on,
-[install.md](install.md)). While S3 is asked for but any of the four is missing, pictures pause: none is fetched or
+[installing](../install/install.md#settings)). While S3 is asked for but any of the four is missing, pictures pause: none is fetched or
 shown, so pages show initials, and none is deleted, so a key file missing for a moment doesn't empty the bucket.
 Status says what is missing.
 
@@ -119,9 +129,9 @@ The server keeps what you import (messages, chat titles, people's names, usernam
 | Postgres and the import inbox on an encrypted disk | Yours to set up on the server |
 | Pseudonym real values encrypted with their own key | Built |
 | Secrets as files with tight permissions, mounted read-only, each service getting only the files it reads | Built (`tools/make_secrets.sh`, #208) |
-| Web UI only reachable through the sign-in proxy (`API_TRUSTED_PROXIES`, `API_AUTH_HEADER`) | Built; off until you set them |
+| Web app only reachable through your [reverse proxy](../guides/reverse-proxy.md) (`API_TRUSTED_PROXIES`, `API_AUTH_HEADER`) | Built; off until you set them |
 | Telegram login session encrypted | Built (only if you turn on the API pull) |
-| Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them (`docs/backups.md`) | Built; each night fails, and Status says so, until `secrets/backup_age_recipient` holds the public key |
+| Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them ([backups](../guides/backups.md)) | Built; each night fails, and Status says so, until `secrets/backup_age_recipient` holds the public key |
 
 Back up `secrets/pseudonym.key` and `secrets/session.key` separately. Without them the pseudonym table and the Telegram login can't be read.
 

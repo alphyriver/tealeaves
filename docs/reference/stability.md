@@ -19,7 +19,7 @@ deliberate one.
   release.
 - **A default may change** in a minor release when the old value was a mistake. The release notes say so, and the old
   value can still be set.
-- Before 0.12.0, names changed without these rules. Those still read are listed under Retired config keys.
+- Before 0.12.0, names changed without these rules. Those still read are listed under [Retired config keys](#retired-config-keys).
 
 ## Config keys
 
@@ -29,7 +29,7 @@ about a key tealeaves doesn't read, such as a misspelling.
 
 Every key can also be set in the server's environment, under a name that follows the key: `TEALEAVES__`, then the
 key in capitals with each dot written as a double underscore, so `storage.photos` is `TEALEAVES__STORAGE__PHOTOS`
-and `analysis.session_gap_hours` is `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS` (docs/install.md). These names are kept
+and `analysis.session_gap_hours` is `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS` ([installing](../install/install.md#settings)). These names are kept
 with the keys: when a key is retired, its old name keeps working in the environment too, for as long as in
 `config.yaml`. The environment wins over the Settings page and `config.yaml`; the log and Status say when it uses a
 retired name, a name tealeaves doesn't read, or a value a key can't take.
@@ -64,7 +64,7 @@ The route value `claude` (now `outside`) was retired with `analysis.claude`.
 
 - Migrations are forward-only. They are applied in name order, each once, and recorded in `schema_migrations`.
   A database from any earlier release holds a leading part of them, so an upgrade applies the rest in order. Data from
-  0.6.0 or older is still on Postgres 16 and goes through 0.11.0 first ([Postgres](postgres.md)).
+  0.6.0 or older is still on Postgres 16 and goes through 0.11.0 first ([Postgres](../install/postgres.md)).
 - **A released migration never changes.** `app/tests/stability/migrations.txt` holds each file's SHA-256. A new
   migration is added to it, and its name must sort after every released one.
 - **A migration that deletes data** (`DROP TABLE`, `DROP COLUMN`, `DELETE FROM`, `TRUNCATE`) is listed below with

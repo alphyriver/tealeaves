@@ -1,10 +1,10 @@
 # Backups
 
-The backup service makes an encrypted copy of the database every night. It is in both compose files: the `compose.yaml` that [installing](install.md) makes from `compose.example.yaml`, and `app/docker-compose.yml` in the repository. The home server may also back up the whole disk, but a nightly copy of the database adds two things: it is at most a day old, and it can be restored on its own, without restoring the whole host. Postgres writes it while the app runs, and the copy is consistent, unlike a snapshot of a running database's files.
+The backup service makes an encrypted copy of the database every night. It is in both compose files: the released `compose.yaml` ([installing](../install/install.md)) and `app/docker-compose.yml` in the repository. You may already back up the whole machine, but a nightly copy of the database adds two things: it is at most a day old, and it can be restored on its own, without restoring the whole host. Postgres writes it while the app runs, and the copy is consistent, unlike a snapshot of a running database's files.
 
 ## What it does
 
-At `BACKUP_AT` (02:30 by default, in `TZ`, which is UTC unless `.env` sets it, for example `TZ=Europe/Berlin`), `postgres/backup.sh`:
+At `BACKUP_AT` (02:30 by default, in `TZ`, which is UTC unless `.env` sets it, for example `TZ=America/New_York`), it:
 
 1. runs `pg_dump -Fc` with zstd compression, from the same Postgres image as the server, so the versions match;
 2. encrypts the dump with [age](https://age-encryption.org) to the public key in `secrets/backup_age_recipient`, and writes it to `backups/daily/tealeaves-YYYY-MM-DD-HHMMSS.dump.age`;
@@ -88,7 +88,7 @@ When the app starts, it points the dashboards' role at its views in the restored
 A backup holds one database: its tables, and what each role may read in them. It doesn't hold the roles, which belong to the whole Postgres server, so a restore stops at the first grant to the dashboards' role, `grafana_ro`, unless that role exists first. The tealeaves Postgres image makes it on its first start with an empty data folder. The step below makes it on any other server, and does nothing where it exists.
 
 1. If the old server still runs, stop tealeaves there: Telegram can sign out a login that is used from two places.
-2. Set up the install as [installing](install.md) describes, or with `app/docker-compose.yml` as [its setup](../app/README.md#setup-on-the-home-server) describes, up to but not including the first start. Bring over your `.env`, and `config/config.yaml` if you have one: a backup holds neither. If this computer also runs your real install, set another `COMPOSE_PROJECT_NAME` in `.env` now: with `compose.yaml`, every folder otherwise shares the same containers and volumes.
+2. Set up the install as [installing](../install/install.md) describes, or with `app/docker-compose.yml` as [building from source](../install/build-from-source.md) describes, up to but not including the first start. Bring over your `.env`, and `config/config.yaml` if you have one: a backup holds neither. If this computer also runs your real install, set another `COMPOSE_PROJECT_NAME` in `.env` now: with `compose.yaml`, every folder otherwise shares the same containers and volumes.
 3. Before the first start, put your copies of `pseudonym.key` and `session.key` in `secrets/` (see [Keeping the keys](#keeping-the-keys)). Also copy `grafana_db_password` if your Grafana should keep the password it has. The other secrets can be new: the backup doesn't hold the database passwords. With `compose.yaml`, let the `keys` service read the copies through its group: `sudo chgrp 10001 secrets/* && sudo chmod 640 secrets/*`. With `app/docker-compose.yml`, run `sudo bash tools/make_secrets.sh` after copying them in; it keeps them.
 4. Start only the database, make the roles, and restore into the empty `tealeaves` database:
 

@@ -1,4 +1,5 @@
 # PyTorch for the GPU image, with the CUDA wheels it comes from. Move both here on purpose, then run
-# bash tools/lock.sh (docs/releasing.md): torch.txt is a 7 GB image layer, pulled whole each time it changes (#161).
+# bash tools/lock.sh (docs/developer/releasing.md): torch.txt is a 7 GB image layer, pulled whole each time it
+# changes (#161).
 --index-url https://download.pytorch.org/whl/cu132
 torch==2.14.1
