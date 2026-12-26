@@ -244,7 +244,7 @@ services:
   # The model gateway. The app asks it for the aliases below, never for a provider's model; the LLM_* lines in .env
   # say where each one runs. Defaults: the bundled Ollama.
   litellm:
-    image: ghcr.io/berriai/litellm:1.115.0
+    image: ghcr.io/berriai/litellm:1.115.1
     <<: *hardened
     restart: unless-stopped
     group_add: ["10001"]
