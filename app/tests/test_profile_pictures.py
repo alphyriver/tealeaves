@@ -502,7 +502,7 @@ def test_the_switch_deletes_every_picture_and_rebuilds_no_figures(conn, tmp_path
 
 
 def test_the_docs_say_how_long_a_browser_keeps_a_picture():
-    docs = (Path(__file__).resolve().parents[2] / "docs" / "privacy.md").read_text()
+    docs = (Path(__file__).resolve().parents[2] / "docs" / "reference" / "privacy.md").read_text()
     assert photos.BROWSER_SECONDS == 24 * 3600 and "may keep its copy for up to a day" in docs
 
 

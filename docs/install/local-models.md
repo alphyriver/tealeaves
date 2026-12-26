@@ -1,0 +1,150 @@
+# Local models
+
+tealeaves reads your chats with models that run on your own hardware. This page says where they can run, what works
+without a GPU, and how to make them faster.
+
+Paths and commands are for the released `compose.yaml` ([installing](install.md)). A checkout that runs
+`app/docker-compose.yml` ([building from source](build-from-source.md)) sets the same keys in `config/config.yaml` and
+the model server in LiteLLM's file, as [below](#with-appdocker-composeyml).
+
+## What each model does
+
+| Model | What it is for | Where it runs |
+| --- | --- | --- |
+| The reader (`local-reader`) | Summaries, topics, open loops, ratings, answers on the Ask page, the anonymiser's extra check | The bundled Ollama or your own model server |
+| The second reader (`local-reader-alt`) | Only for [comparing two models](#compare-two-models) | The same |
+| The embedding model (`local-embed`) | Finding the summaries closest to a question or topic | The same |
+| The mood model | The mood of each message | The worker, on an NVIDIA GPU |
+| The name-detection model | Finding names before anything leaves ([guide](../guides/name-model.md)) | A service of its own, on the processor. Training it is meant for a GPU |
+
+The app never names a model itself. It asks LiteLLM, the model gateway in the stack, for one of the names in brackets,
+and the `LLM_*` lines in `.env` say which model that is.
+
+## The bundled Ollama
+
+With no `LLM_*` lines set, the models run in the bundled Ollama, started with `--profile ollama`. It and the worker use
+an NVIDIA GPU through Docker's `nvidia` runtime, which comes with the
+[NVIDIA container toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
+
+To check it, `docker info | grep -i runtimes` should list `nvidia`. If it doesn't, register it:
+
+```bash
+sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker
+```
+
+Then this should list the card:
+
+```bash
+docker run --rm --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi
+```
+
+## Your own model server
+
+Any server with an OpenAI-compatible API works, such as llama.cpp's llama-server or vLLM, on this machine or another.
+Leave the `ollama` profile off and set these in `.env`:
+
+```bash
+LLM_API_BASE=http://192.168.1.20:8080/v1
+LLM_READER=openai/qwen2.5-14b-instruct
+LLM_READER_ALT=openai/qwen3-14b
+LLM_EMBED=openai/bge-m3
+TEALEAVES__LLM__MODEL_SERVER__KIND=openai
+TEALEAVES__LLM__MODEL_SERVER__URL=http://192.168.1.20:8080
+```
+
+- `LLM_API_BASE` ends in `/v1`. After `openai/`, each model is an id your server lists at `/v1/models`.
+- The readers need at least 16,384 tokens of context, set on your server.
+- The embedding model must give 1024-dimension vectors, as bge-m3 does, and be served with embeddings on
+  (`--embeddings` for llama-server).
+- If the server needs a key, put it in `secrets/model_server_api_key`.
+- `TEALEAVES__LLM__MODEL_SERVER__URL` is the same server, with or without `/v1`. Each model job records which models it
+  had: llama-server in router mode gives the settings that pick the weights and shape the output, a single-model
+  llama-server gives size, parameter count and quantisation, and other servers may give only the model id.
+- Keep it on your own network. When the reader's address is outside it, the app treats that model as an outside one: it
+  reads stand-ins only, and nothing is sent to an outside model or the reviewing model
+  ([privacy](../reference/privacy.md#how-pseudonymising-works)).
+
+### With app/docker-compose.yml
+
+1. Copy `litellm/config.openai-compatible.yaml`, or edit it in place: set each `api_base` and `model` as above, and keep
+   the aliases.
+2. In `.env`: `LITELLM_CONFIG=./litellm/config.openai-compatible.yaml`.
+3. In `config/config.yaml`:
+   ```yaml
+   llm:
+     model_server:
+       kind: openai
+       url: http://192.168.1.20:8080
+   ```
+4. `docker compose up -d`, without `--profile ollama`.
+
+A LiteLLM file of your own isn't covered by the commit a run records, so each model job also records which model every
+alias led to.
+
+## Without an NVIDIA GPU
+
+Set `WORKER_RUNTIME=runc` and `TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon` in `.env`. The worker then starts
+without a GPU and scores mood with a small word list.
+
+What works then:
+
+| Works as with a GPU | Rougher or slower | Needs a model server |
+| --- | --- | --- |
+| Importing, counts, reply times, style matching, the web app, dashboards, backups | Mood: a word list instead of a model | Summaries, topics, open loops, ratings, Ask, search |
+
+For the last column, the best choice is [a model server](#your-own-model-server) on another machine that has a GPU.
+
+The bundled Ollama can also run on the processor: set `OLLAMA_RUNTIME=runc`. Expect it to be slow. Models of the
+default size (14B) were [measured](https://github.com/geerlingguy/ai-benchmarks) writing 1 to 11 tokens a second on
+processors, depending on the machine, so one summary can take minutes, and reading a long conversation takes more. A
+request that takes over 10 minutes is stopped. A job that this happens to three times fails and the others go on, so a
+long conversation may never get a summary.
+
+`app/docker-compose.yml` has no such setting for the worker, which needs a GPU there.
+
+## Compare two models
+
+```bash
+docker compose exec worker python -m tealeaves model-bakeoff -n 20 --model-a local-reader --model-b local-reader-alt
+```
+
+It summarises the same 20 conversations with both models and shows them on the Checks page as a blind comparison. The
+reviewing model judges each pair without knowing which model wrote which, and its labels of 50 conversations are the main
+measure: the local model whose counts and disagreements match them best is the better one, and the blind comparison only
+breaks a tie. The command also prints seconds per summary and how many answers weren't valid. You rate nothing yourself.
+
+The reviewing model is an AI client that you connect ([how](../guides/outside-models-and-mcp.md#checks-by-the-reviewing-model)).
+Without one, the command still gives the speed and the failed answers.
+
+To switch, set `LLM_READER` in `.env` to the better model and run `docker compose up -d --force-recreate litellm`: the
+gateway reads the `LLM_*` lines only when its container is made. With `app/docker-compose.yml`, change the `local-reader`
+line in LiteLLM's file and run `docker compose restart litellm`. Summaries are then made again with the new model.
+
+## Faster mood scoring
+
+```bash
+docker compose exec worker python -m tealeaves sentiment-check -n 2000
+```
+
+It scores 2,000 messages with the mood model at full and at half precision, stores nothing, and says whether half
+precision keeps at least 99.5% of the labels and every person's mean score within 0.01, with messages per second for
+each. If it passes, set `TEALEAVES__ANALYSIS__CLASSIFIER__HALF_PRECISION=true`
+(`analysis.classifier.half_precision` in `config.yaml`), start the worker with it, and score everything again:
+
+```bash
+docker compose up -d
+docker compose exec worker python -m tealeaves rescore
+```
+
+## Two model jobs at once
+
+On llama-server, run the reader with `--parallel 2`. That splits the context between the two slots, so give it twice the
+`--ctx-size` to keep each request's window. For the bundled Ollama, set `OLLAMA_NUM_PARALLEL=2` in `.env`. Then:
+
+```bash
+docker compose exec worker python -m tealeaves slots-check -n 20
+```
+
+It summarises the same 20 conversations one at a time and two at once, stores nothing, and says whether the answers are
+identical, how much faster two at once are, and the GPU memory in use. If they are identical, set
+`TEALEAVES__ANALYSIS__MODEL_SLOTS=2` (`analysis.model_slots` in `config.yaml`) and run `docker compose up -d`.

@@ -10,7 +10,7 @@
 # the daily file, so it costs no extra writes. Two backups never run at once (a lock in BACKUP_DIR), and a run that
 # was stopped halfway leaves a .part file that the next run deletes. The newest BACKUP_KEEP_DAILY daily and
 # BACKUP_KEEP_WEEKLY weekly files are kept and older ones deleted. Each backup is a row in the backups table (start,
-# end, size, or why it failed) for the Status page. docs/backups.md says how to make the key and how to restore.
+# end, size, or why it failed) for the Status page. docs/guides/backups.md says how to make the key and how to restore.
 set -Eeuo pipefail
 
 BACKUP_DIR=${BACKUP_DIR:-/backups}
@@ -49,7 +49,7 @@ once() {
   local row name part status=0 bytes
   row=$(start_row)
   if [ ! -s "$RECIPIENT" ]; then
-    say "no age public key in $RECIPIENT, so nothing was backed up (docs/backups.md says how to make one)"
+    say "no age public key in $RECIPIENT, so nothing was backed up (docs/guides/backups.md says how to make one)"
     finish_row "$row" failed "" 0 "no age public key in $RECIPIENT"
     return 1
   fi
@@ -60,7 +60,7 @@ once() {
     rm -f -- "$part"
     if grep -q '^age1pq1' "$RECIPIENT"; then   # age 1.4 makes these by default; this image's age 1.1.1 can't use them
       say "the public key in $RECIPIENT is a post-quantum one, which this image's age can't encrypt to: make a key" \
-        "with age-keygen -pq=false (docs/backups.md)"
+        "with age-keygen -pq=false (docs/guides/backups.md)"
       finish_row "$row" failed "" 0 "the public key is a post-quantum one; make a new key with age-keygen -pq=false"
       return 1
     fi

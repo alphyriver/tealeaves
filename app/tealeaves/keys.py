@@ -47,7 +47,7 @@ GENERATED = {
 OUTSIDE = (
     "outside_model_api_key",      # only if you choose an outside model
     "model_server_api_key",       # only if your own model server needs a key
-    "backup_age_recipient",       # the backups' age public key (docs/backups.md)
+    "backup_age_recipient",       # the backups' age public key (docs/guides/backups.md)
     "telegram_api_id",            # the Telegram pull, from https://my.telegram.org
     "telegram_api_hash",
     "oidc_client_secret",         # single sign-on, if your provider gives the client a secret

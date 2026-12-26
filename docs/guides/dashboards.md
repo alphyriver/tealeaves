@@ -1,0 +1,49 @@
+# Dashboards
+
+Six Grafana dashboards chart the numbers over time. They are optional: the web app shows everything it needs without
+them. They read two places: VictoriaMetrics, which holds the figures over time, and views in Postgres with counts, dates,
+labels and people's names. Neither holds any text from your chats
+([what the role can read](../reference/privacy.md#what-can-leave-the-server)).
+
+People appear by name, so decide who can open Grafana.
+
+## With everything in the stack
+
+`app/docker-compose.yml` ([building from source](../install/build-from-source.md)) starts a VictoriaMetrics and a Grafana
+of its own with `--profile obs`. Open <http://127.0.0.1:3000> and sign in as `admin` with the password in
+`secrets/grafana_admin_password`.
+
+The released `compose.yaml` starts only VictoriaMetrics with `--profile obs`. Use a Grafana of your own with it, as below.
+
+## Your own VictoriaMetrics
+
+Set its address in `.env`, or `metrics.victoriametrics_url` in `config.yaml`:
+
+```bash
+TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://192.168.1.10:8428
+```
+
+- The dashboards go back years, so it needs a long retention, for example `-retentionPeriod=100y`. Metrics older than the
+  retention are dropped on import.
+- The worker sends the figures again only when they change. After pointing tealeaves at a new or emptied VictoriaMetrics,
+  send them all once with `docker compose exec worker python -m tealeaves push-metrics`.
+
+## Your own Grafana
+
+The files are in [`app/grafana`](../../app/grafana) in the repository.
+
+1. Install the Business Charts plugin: `grafana cli plugins install volkovlabs-echarts-panel`, or
+   `GF_INSTALL_PLUGINS=volkovlabs-echarts-panel` on the container. It draws the radar and calendar panels; everything
+   else is built in.
+2. Copy `provisioning/datasources/tealeaves.yaml` and `provisioning/dashboards/tealeaves.yaml` into Grafana's
+   provisioning folders, and `dashboards/*.json` into the folder the second file names
+   (`/var/lib/grafana/dashboards/tealeaves`).
+3. Give Grafana these environment variables:
+   - `TEALEAVES_VM_URL`: your VictoriaMetrics address.
+   - `TEALEAVES_PG_HOST`: `127.0.0.1:5433` if Grafana runs on the same host. If it runs in a container or on another
+     machine, set `POSTGRES_BIND` in `.env` to an address it can reach and use that. With `app/docker-compose.yml`, change
+     the address in the postgres service's `ports` instead.
+4. Give it the password of the role it signs in with, `grafana_ro`. Mount the file at
+   `/run/secrets/tealeaves/grafana_db_password`, or replace the `$__file{...}` line with the password itself.
+   - With `compose.yaml`: `docker compose exec api cat /run/secrets/tealeaves/grafana_db_password` prints it.
+   - With `app/docker-compose.yml`: it is `secrets/grafana_db_password`.

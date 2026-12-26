@@ -1,4 +1,4 @@
-"""MCP server for AI clients (streamable HTTP, bearer token, LAN or Tailscale only).
+"""MCP server for AI clients (streamable HTTP, bearer token, on your own network only).
 
 The reviewing model sees pseudonyms (Person_017) and Self, never names. Every response passes pseudonymise() and is
 written to outbound_log. Excluded people return nothing and are never listed. The read tools write nothing
@@ -63,7 +63,7 @@ _WARNED: set[str] = set()
 
 
 def _warn_retired(name: str) -> None:
-    """Once per process for each retired tool name a client still calls (docs/stability.md)."""
+    """Once per process for each retired tool name a client still calls (docs/reference/stability.md)."""
     if name in tokens.RETIRED_TOOLS and name not in _WARNED:
         _WARNED.add(name)
         log.warning("an MCP client called %s, retired in 0.12.0: it answers as %s until 0.13.0", name,

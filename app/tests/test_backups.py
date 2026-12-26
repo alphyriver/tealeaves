@@ -63,7 +63,7 @@ def test_every_backup_setting_reaches_the_backup_service(compose):
         assert env[name] == f"${{{name}:-{default}}}", name
     listed = dict(re.findall(r"^# (BACKUP_\w+)=(\S+)", (REPO / ".env.example").read_text(), re.M))
     assert {n: listed.get(n) for n in settings} == settings
-    docs = (REPO / "docs" / "backups.md").read_text()
+    docs = (REPO / "docs" / "guides" / "backups.md").read_text()
     assert all(f"`{n}`" in docs for n in settings)
 
 
@@ -119,7 +119,7 @@ def test_a_post_quantum_key_is_named_as_the_reason_and_the_docs_make_the_kind_th
     text = (APP / "postgres" / "backup.sh").read_text()
     assert "grep -q '^age1pq1' \"$RECIPIENT\"" in text
     assert "the public key is a post-quantum one; make a new key with age-keygen -pq=false" in text
-    docs = (APP.parent / "docs" / "backups.md").read_text()
+    docs = (APP.parent / "docs" / "guides" / "backups.md").read_text()
     assert "age-keygen -pq=false -o tealeaves-backup-key.txt" in docs
     assert "age-keygen -o" not in docs
 
@@ -135,7 +135,7 @@ def test_the_drill_runs_in_ci_and_the_backups_folder_is_never_committed():
     assert "run: bash tools/check_backup.sh" in ci
     subprocess.run(["bash", "-n", str(APP / "tools" / "check_backup.sh")], check=True)
     assert "**/backups/" in (REPO / ".gitignore").read_text()
-    assert "tools/check_backup.sh" in (REPO / "docs" / "backups.md").read_text()
+    assert "tools/check_backup.sh" in (REPO / "docs" / "guides" / "backups.md").read_text()
 
 
 def _granted_roles() -> set[str]:
@@ -162,7 +162,7 @@ def test_a_new_server_gets_every_role_the_database_grants_to():
     dockerfile = (APP / "postgres" / "Dockerfile").read_text()
     assert "COPY roles.sql /docker-entrypoint-initdb.d/00-tealeaves-roles.sql" in dockerfile
     assert "COPY roles.sql /usr/local/share/tealeaves/roles.sql" in dockerfile
-    docs = (REPO / "docs" / "backups.md").read_text()
+    docs = (REPO / "docs" / "guides" / "backups.md").read_text()
     assert "-f /usr/local/share/tealeaves/roles.sql" in docs
     assert "start the postgres service once, so the database and the `grafana_ro` role exist" not in docs
 

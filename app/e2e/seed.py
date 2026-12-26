@@ -255,8 +255,8 @@ def seed(today: date | None = None) -> dict:
 
         laptop, _ = tokens.create(conn, "laptop", list(tokens.READ_TOOLS))
         tokens.create(conn, "phone", ["list_people", "person_profile"], days=90)
-        tokens.create(conn, "labelling", list(tokens.CHECK_TOOLS))  # Claude's checks (#41)
-        for job in ("check_labels", "check_short", "check_pairs", "check_traits", "check_politeness"):  # on, as for Claude's batches below
+        tokens.create(conn, "labelling", list(tokens.CHECK_TOOLS))  # the reviewing model's checks (#41)
+        for job in ("check_labels", "check_short", "check_pairs", "check_traits", "check_politeness"):  # on, as for its batches below
             cfg.set_ui_setting(conn, f"analysis.routes.{job}", "mcp")
         conn.execute("UPDATE mcp_tokens SET last_used_at = now() - interval '2 hours' WHERE id = %s", (laptop,))
         for tool, status in (("list_people", "ok"), ("person_profile", "ok"), ("open_loops", "refused")):
@@ -267,14 +267,14 @@ def seed(today: date | None = None) -> dict:
                                                   approved_by, preview_shown, what, size_bytes, token_id)
                         VALUES ('mcp', 'mcp:person_profile', 'demo', NULL, 4, 'token', false,
                                 'MCP person profile: 6 traits', 812, %s)""", (laptop,))
-        # Checks (#50): every batch is Claude's (#39). A finished pairs check with a rule, a model comparison under
+        # Checks (#50): every batch is the reviewing model's (#39). A finished pairs check with a rule, a model comparison under
         # way and short conversations being checked.
 
         def first_open(bid):
             return conn.execute("""SELECT id FROM check_items WHERE batch_id = %s AND answered_at IS NULL
                                    ORDER BY position LIMIT 1""", (bid,)).fetchone()[0]
 
-        def judge(bid, pick):  # as check_jobs.submit stores Claude's pick: each pair judged twice, sides swapped
+        def judge(bid, pick):  # as check_jobs.submit stores its pick: each pair judged twice, sides swapped
             orders = [pick, pick] if pick != "same" else ["a", "b"]
             checks.record_reviewer(conn, bid, first_open(bid), {"pick": pick, "orders": orders},
                                  "example-reviewer-1", "check_pairs.v1", None)
@@ -286,7 +286,7 @@ def seed(today: date | None = None) -> dict:
               "text_b": "After the new job started, they planned the weekend."} for i in range(23)],
             {"side": "b", "share": 0.74, "min_decided": 15, "max_ties": 8,
              "text": "Summaries start using life events only if the version with events is preferred in at least "
-                     "74% of the pairs Claude could tell apart (17 of 23 when there are no ties), with at least 15 "
+                     "74% of the pairs the reviewing model could tell apart (17 of 23 when there are no ties), with at least 15 "
                      "such pairs. Pairs judged About the same are counted on their own and left out of that share."},
             seed=1)
         for n in range(23):
@@ -300,7 +300,8 @@ def seed(today: date | None = None) -> dict:
               "text_b": f"{name.split()[0]} and you settle on Saturday lunch and who books. Mood: warm. Topics: lunch."}
              for name, d in (("Mei Ling Tan", 3), ("Darren Koh", 5), ("Priya Nair", 8), ("Mei Ling Tan", 11),
                              ("Darren Koh", 14), ("Priya Nair", 16))],
-            {"note": "The model is picked by how well it agrees with Claude's labels; this only breaks a tie."}, seed=2)
+            {"note": "The model is picked by how well it agrees with the reviewing model's labels; this only breaks "
+                     "a tie."}, seed=2)
         for pick in ("b", "same"):
             judge(model, pick)
 
@@ -309,7 +310,7 @@ def seed(today: date | None = None) -> dict:
                       {"plan": False, "personal": True, "disagreement": False}):
             checks.record_reviewer(conn, short, first_open(short), value, "example-reviewer-1", "check_short.v1", None)
 
-        # Claude's politeness ratings (#38): English conversations, each side rated 1 to 5, close to the word list
+        # The reviewing model's politeness ratings (#38): English conversations, each side rated 1 to 5, close to the word list
         # for your messages and less so for theirs, so the page shows both an agreement and a weaker figure.
         polite = checks.create_politeness_batch(conn, n=8, seed=1)
         for n, (iid, sid) in enumerate(conn.execute(
@@ -320,8 +321,8 @@ def seed(today: date | None = None) -> dict:
             checks.record_reviewer(conn, polite, iid, {"politeness_me": me, "politeness_them": them},
                                  "example-reviewer-1", "check_politeness.v1", None)
 
-        # Claude's labels (#176): a conversations batch Claude is labelling through the MCP server, three of five done,
-        # each answer marked with the model Claude reported and the prompt
+        # The reviewing model's labels (#176): a conversations batch it is labelling through the MCP server, three of five done,
+        # each answer marked with the model its client reported and the prompt
         reviewer = checks.create_session_batch(conn, n=5, seed=2)
         for mine, theirs, me_share, them_share, disagree in ((2, 1, 1, 2, False), (0, 2, 0, 1, False), (3, 1, 2, 1, True)):
             checks.record_reviewer(conn, reviewer, first_open(reviewer), {
@@ -329,7 +330,7 @@ def seed(today: date | None = None) -> dict:
                 "self_disclosure_them": them_share, "disagreement": disagree},
                 "example-reviewer-1", "check_labels.v2", None)
 
-        # Claude's trait ratings (#37): every described person rated again from the same summaries, so the checks page
+        # The reviewing model's trait ratings (#37): every described person rated again from the same summaries, so the checks page
         # can set the two raters side by side. Close to the local model on most traits, the other way round on one.
         traits = checks.create_traits_batch(conn)
         conn.execute(  # the four more people described aren't tracked here: rated too, for a figure
@@ -350,7 +351,7 @@ def seed(today: date | None = None) -> dict:
                 flip = key == "emotional_stability" and local
                 score = (top + 1 - local) if flip else (local or 3) + (n % 3 - 1) * 0.5
                 answer[key] = {"score": max(1, min(top, round(score))), "confidence": 0.6}
-            # the conflict style (#18): the local model's where it gave one, except one person Claude reads
+            # the conflict style (#18): the local model's where it gave one, except one person the reviewing model reads
             # differently and every third it can't tell
             style = (payload.get("conflict_handling") or {}).get("style")
             answer["conflict_handling"] = (checks.CONFLICT_UNCLEAR if style is None or n % 3 == 2 else
@@ -436,7 +437,7 @@ def seed(today: date | None = None) -> dict:
         analysis_log.record_finding(conn, first, "Every figure matched run 1 within its tolerance (run 2's check).", 2)
         conn.execute("UPDATE analysis_log SET created_at = now() - interval '3 days', "
                      "found_at = now() - interval '2 days' WHERE id = %s", (first,))
-        analysis_log.add(conn, "Do the people Claude rates as warmer also get longer replies from you?",
+        analysis_log.add(conn, "Do the people the reviewing model rates as warmer also get longer replies from you?",
                          "A weak link at most, a rank correlation under 0.3: reply length follows the topic more "
                          "than the person.")
         conn.commit()

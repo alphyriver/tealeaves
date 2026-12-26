@@ -13,7 +13,7 @@ Usage (from anywhere in the repo, standard library only):
   python3 app/tools/release.py check    print the version, or fail if the places disagree
 
 Versions are not bumped by hand. release-please keeps a release pull request open that updates all of these
-places and CHANGELOG.md (release-please-config.json, docs/releasing.md); CI runs this check on every pull
+places and CHANGELOG.md (release-please-config.json, docs/developer/releasing.md); CI runs this check on every pull
 request so a hand edit that misses one place is caught.
 """
 from __future__ import annotations
