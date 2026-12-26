@@ -11,6 +11,7 @@ import json
 import logging
 import random
 import re
+from collections import Counter
 from datetime import datetime, timedelta, timezone
 from importlib import resources
 
@@ -118,6 +119,10 @@ class Ctx:
         if self._anon is None:
             self._anon = Anonymiser(self.conn, self.c, llm=self.llm)
         return self._anon
+
+    def none_worked(self, why: str) -> LLMError:
+        """The error for a job when none of its calls worked: a slow model when any answer was slow."""
+        return ModelTooSlow(why, server_up=self.slow[-1].server_up) if self.slow else LLMError(why)
 
     def route(self, job_type: str) -> str:
         return cfg.route(self.c, job_type)
@@ -272,19 +277,37 @@ def _store(ctx: Ctx, *, kind: str, job_key: str, supersede_prefix: str, rows: li
 # ---------------------------------------------------------------- session summaries (map)
 
 def sessions_needing_summary(conn, chat_id: int, version: str, model: str, skipped: str = "false") -> list[tuple]:
-    """Sessions of a chat without a current summary. skipped is tiny.skipped_sql: sessions it is true for get none."""
+    """Sessions of a chat without a current summary: (id, start, content hash, whether the model couldn't summarise it
+    last time), oldest first with those that failed last (#341). skipped is tiny.skipped_sql: sessions it is true for
+    get none."""
     return conn.execute(
-        f"""SELECT s.id, s.started_at, s.content_hash FROM sessions s
+        f"""SELECT s.id, s.started_at, s.content_hash, s.summary_failed_at IS NOT NULL FROM sessions s
            WHERE s.chat_id = %s AND NOT {skipped} AND NOT EXISTS (
                SELECT 1 FROM findings f WHERE f.session_id = s.id AND f.kind = 'summary'
                  AND f.superseded_by IS NULL AND f.prompt_version = %s AND f.model = %s
                  AND f.input_ref->>'content_hash' = s.content_hash)
-           ORDER BY s.started_at""",
+           ORDER BY s.summary_failed_at NULLS FIRST, s.started_at""",
         (chat_id, version, model),
     ).fetchall()
 
 
+def _summarised_before(ctx: Ctx, scope: dict) -> bool:
+    """Whether the later steps still wait for summaries made before this run: by the job whose rest this is, or by an
+    earlier run of this job that was held or stopped part way."""
+    return bool(scope.get("rest")) or ctx.conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM findings f JOIN analysis_runs r ON r.id = f.run_id
+                          WHERE f.kind = 'summary' AND r.job_id = %s)""", (ctx.job_id,)).fetchone()[0]
+
+
+def _last_try(ctx: Ctx) -> bool:
+    row = ctx.conn.execute("SELECT attempts FROM jobs WHERE id = %s", (ctx.job_id,)).fetchone()
+    return row is None or row[0] >= jobs.MAX_TRIES
+
+
 def job_session_summary(ctx: Ctx, scope: dict) -> dict:
+    """Summarise a chat's conversations, then queue what reads the summaries. A conversation the model can't summarise
+    is counted and passed over (#341); the job fails only when none could be. After two slow answers the conversations
+    not read yet get a job of their own (scope "rest"), and the later steps wait for the last of those."""
     chat_id = scope["chat_id"]
     version, template = load_prompt("session_summary")
     model = ctx.model_for(ctx.route("session_summary"))
@@ -296,9 +319,16 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
         return {"skipped": "not tracked or excluded"}  # untracked or excluded after this job was queued
     person_ids = [chat[1]] if chat[1] else []
     todo = sessions_needing_summary(ctx.conn, chat_id, version, model, tiny.skipped_sql(ctx.c))
+    if scope.get("rest"):
+        todo = [t for t in todo if not t[3]]  # those that failed already wait for the chat's next summary job
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
     done, reads = 0, []
-    for sid, started, chash in todo:
+    failed: Counter[str] = Counter()  # why conversations weren't summarised, in counts only
+    not_asked, unread = 0, False
+    for n, (sid, started, chash, failed_before) in enumerate(todo):
+        if ctx.stop_asking:
+            not_asked, unread = len(todo) - n, not failed_before  # the ones never asked about come first
+            break
         whole = session_messages(ctx.conn, sid)
         rows = ends(whole, limit)
         if not any(r[4] for r in rows):
@@ -310,13 +340,22 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
         read = read_counts(len(whole), len(rows), len(sent), cut=fitted != user)
         user = fitted
         ref = {"message_ids": [r[0] for r in sent], "content_hash": chash, "read": read}
-        res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid])
+        try:
+            res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid])
+        except LLMError as e:
+            ctx.carry_on(e)
+            failed[str(e)] += 1
+            ctx.conn.execute("UPDATE sessions SET summary_failed_at = now() WHERE id = %s", (sid,))
+            ctx.conn.commit()
+            continue
         _store(ctx, kind="summary",
                job_key=_job_key("session_summary", f"session:{sid}", chash, model, version),
                supersede_prefix=f"session_summary|session:{sid}|",
                rows=[{"person_id": chat[1], "chat_id": chat_id, "session_id": sid, "window_start": started,
                       "window_end": rows[-1][1], "route": route, "model": model, "prompt_version": version,
                       "input_ref": ref, "payload": res}])
+        ctx.conn.execute("UPDATE sessions SET summary_failed_at = NULL WHERE id = %s AND summary_failed_at IS NOT NULL",
+                         (sid,))
         if ctx.c.get("analysis.embeddings", True):
             # A new summary has no vector yet, and one written again has lost its own (#278). Queued with each one, so
             # a job that fails later leaves none behind. With retrieval on, the reduce steps below choose by them, so
@@ -325,15 +364,29 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
         ctx.conn.commit()  # checkpoint after every session: a crash loses at most one
         done += 1
         reads.append(read)
+    errors = [f"{n} conversation{'s' if n != 1 else ''}: {why}" for why, n in failed.items()]
+    if not_asked:
+        errors.append(f"{not_asked} conversation{'s' if not_asked != 1 else ''} not read after {len(ctx.slow)} slow answers")
+    if failed and not done:
+        # Nothing new. With summaries from before, another try is only worth it for conversations not read yet, and
+        # the last one goes on to the reduce steps, which those summaries still wait for.
+        if not _summarised_before(ctx, scope) or (unread and not _last_try(ctx)):
+            raise ctx.none_worked("session_summary: no conversation could be summarised; " + "; ".join(errors))
+    goes_on = unread and done > 0  # only while conversations are summarised, so it ends
+    if goes_on:
+        jobs.enqueue(ctx.conn, "session_summary", {"chat_id": chat_id, "rest": True}, priority=55)
     # Reduce steps for this person, and the Self profile, once the map step is done.
-    if chat[0] == "direct" and chat[1]:
-        for t in ("open_loops", "topics", "person_labels"):
-            jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=60)
-    jobs.enqueue(ctx.conn, "self_profile", {}, priority=80, delay_seconds=300)
-    jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)
+    if not goes_on:
+        if chat[0] == "direct" and chat[1]:
+            for t in ("open_loops", "topics", "person_labels"):
+                jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=60)
+        jobs.enqueue(ctx.conn, "self_profile", {}, priority=80, delay_seconds=300)
+        jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)
     out = {"chat_id": chat_id, "summarised": done, "pending_before": len(todo), "read": read_totals(reads)}
     if out["read"]["in_part"]:
         out["fit"] = f"{out['read']['in_part']} of {done} conversations read in part"
+    if errors:
+        out |= {"not_summarised": failed.total() + not_asked, "errors": errors}
     return out
 
 
@@ -543,8 +596,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     if not_made:
         failed.append(f"{not_made} call{'s' if not_made != 1 else ''} not made after {len(ctx.slow)} slow answers")
     if failed and not merged:
-        why = "topics: no call gave topics; " + "; ".join(failed)
-        raise ModelTooSlow(why, server_up=ctx.slow[-1].server_up) if ctx.slow else LLMError(why)
+        raise ctx.none_worked("topics: no call gave topics; " + "; ".join(failed))
     fit: dict = {"batches": len(batches), **({"failed": failed_calls} if failed else {})}
     grouped: dict = {}
     not_grouped = ""
