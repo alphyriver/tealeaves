@@ -160,7 +160,7 @@ def test_every_count_of_follow_ups_leaves_out_a_chat_kept_out(conn):
 
     def counts():
         rows = [w["text"] for w in overview.waiting(conn, None, now) if w["key"] == "loops"]
-        return len(rows), figures.follow_up_counts(conn)["offered"], figures.open_with(conn, ana)[1]
+        return len(rows), figures.follow_up_counts(conn)["offered"], sum(g["total"] for g in figures.open_with(conn, ana, "Ana"))
 
     assert counts() == (1, 1, 1)
     for column, out, back in (("excluded", "true", "false"), ("skipped_reason", "'size'", "NULL")):

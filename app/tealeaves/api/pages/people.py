@@ -22,6 +22,7 @@ router = APIRouter()
 
 PEOPLE_PAGE = 50
 TRACKED_FIRST_ROWS = 4
+RECENT_ROWS = 8          # conversations on a person's page, after the one where you left off
 PEOPLE_WHO = {"all": "Everyone", "direct": "One to one", "groups": "Only in groups", "excluded": "Kept out"}
 PEOPLE_SORTS = {"messages": "Most messages", "circle": "Closest circle first", "recent": "Talked most recently",
                 "name": "Name"}
@@ -301,6 +302,16 @@ def _traits(labels: dict) -> list[dict]:
     return out
 
 
+def _span(ratings: list[tuple[str, float]]) -> str:
+    """The highest and the lowest of some 1 to 5 ratings in a few words, for the line that folds them away (#286)."""
+    if not ratings:
+        return ""
+    (top, high), (bottom, low) = max(ratings, key=lambda r: r[1]), min(ratings, key=lambda r: r[1])
+    if high == low:
+        return f"{'each ' if len(ratings) > 1 else ''}{high:g} of 5"
+    return f"from {top} ({high:g} of 5) to {bottom} ({low:g} of 5)"
+
+
 def _ago(then: datetime | None, now: datetime) -> str:
     if then is None:
         return ""
@@ -337,7 +348,7 @@ def person(request: Request, pid: int):
         topics = [p for (p,) in conn.execute(
             """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
                ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
-        loops, loops_total = figures.open_with(conn, pid)
+        follow_ups = figures.open_with(conn, pid, row[1])
         label = conn.execute(
             """SELECT payload, confidence, created_at FROM findings
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
@@ -347,7 +358,16 @@ def person(request: Request, pid: int):
                JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
                WHERE f.kind = 'summary' AND f.superseded_by IS NULL
                  AND ch.counterpart_person_id = %s AND ch.kind = 'direct'
-               ORDER BY s.started_at DESC LIMIT 8""", (pid,)).fetchall()
+               ORDER BY s.started_at DESC LIMIT {RECENT_ROWS + 1}""", (pid,)).fetchall()
+        # where you left off (#286): the newest conversation, summarised or not; the recent ones are those before it
+        left_off = None if row[3] else conn.execute(
+            f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ} FROM sessions s
+               JOIN chats ch ON ch.id = s.chat_id
+               LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+               WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct' AND ch.deleted_at IS NULL
+               ORDER BY s.started_at DESC, s.id DESC LIMIT 1""", (pid,)).fetchone()
+        recent = [r for r in recent if not left_off or r[3] != left_off[3]][:RECENT_ROWS]
+        shown = [r[3] for r in ([left_off] if left_off else []) + recent]
         c = cfg.Config.load(conn)
         tz = cfg.tz(c)
         picture = photos.shown(conn, c, [pid]).get(pid)
@@ -359,25 +379,28 @@ def person(request: Request, pid: int):
         give = figures.give_and_take(conn, pid, today)
         topics = figures.topic_months(conn, topics, today)
         loops_read = figures.loops_read(conn, pid)
-        split = figures.session_split(conn, [r[3] for r in recent])
-        made = runs.person_provenance(conn, pid, [r[3] for r in recent], tz)
+        split = figures.session_split(conn, shown)
+        made = runs.person_provenance(conn, pid, shown, tz)
         readings = figures.model_readings(conn, pid, label[0] if label else None)
         tie = figures.tie_strength(conn, pid)
         words = figures.wording(conn, pid)
         emotions = figures.emotions(conn, pid)
         checked = check_status.person_lines(conn, tz)
         note = _people_note(conn, c, request)
+    traits = _traits(label[0]) if label else []
+    five = [(t["name"], round(t["local"] if t["local"] is not None else t["reviewer"], 1))
+            for t in (readings or {}).get("five", [])]
     now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
     total, theirs, first, last = stats
     profile = {
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
         "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
         "sessions": sess[0], "i_started": sess[1],
-        "topics": topics, "loops": loops, "loops_total": loops_total, "loops_read": loops_read,
-        "recent": recent,
+        "topics": topics, "follow_ups": follow_ups, "loops_read": loops_read,
+        "left_off": left_off, "recent": recent,
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
         "label_made": label[2] if label else None,
-        "traits": _traits(label[0]) if label else [],
+        "traits": traits, "traits_span": _span([(t["name"], t["score"]) for t in traits]), "five_span": _span(five),
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
         "split": split, "today": today, "made": made, "readings": readings, "tie": tie, "wording": words,
         "emotions": emotions, "checked": checked,
