@@ -13,7 +13,7 @@
 {%- elif stopped %}{% set resumable = pull and i.id == last_pull %}<span class="{{ 'bad' if resumable or not pull }}">Stopped for a restart</span>
 <br><span class="muted">{% if pull and i.chats_total %}{{ i.chats_done }} of {{ i.chats_total }} chats done. {% endif %}
 {%- if not pull %}Analysis was queued for what arrived.{% elif resumable %}{{ 'Resuming now.' if pull_waiting else 'The next pull carries on from here.' }}{% else %}Carried on by the next pull.{% endif %}</span>
-{%- if resumable and not pull_waiting %} <form class="inline" method="post" action="/imports/resume"><button class="link">Resume now</button></form>{% endif %}
+{%- if resumable and not pull_waiting %} <form class="inline" method="post" action="/import/resume"><button class="link">Resume now</button></form>{% endif %}
 {%- elif i.status == 'failed' %}<span class="bad">Failed</span>{% if i.error %}<br><span class="muted">{{ i.error[:160] }}</span>{% endif %}
 {%- else %}{{ {'done': 'Done', 'duplicate': 'Already imported'}.get(i.status, i.status|capitalize) }}{% endif %}
 {%- if i.messages_updated or i.chats_skipped %}<br><span class="muted">{% if i.messages_updated %}{{ "{:,}".format(i.messages_updated) }} edited{% endif %}{% if i.messages_updated and i.chats_skipped %}, {% endif %}{% if i.chats_skipped %}{{ i.chats_skipped }} chat{{ 's' if i.chats_skipped != 1 }} skipped{% endif %}</span>{% endif %}</td></tr>

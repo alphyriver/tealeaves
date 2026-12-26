@@ -178,7 +178,7 @@ def test_the_session_file_is_encrypted_and_read_back(secrets):
 def test_a_pull_fetches_wanted_chats_and_only_lists_the_rest(conn, telegram):
     from tealeaves.privacy.forget import suppression_key
     e = _entities()
-    # Switched Off is ticked off on the Telegram page, Deleted is a chat you deleted, Forgotten a forgotten person
+    # Switched Off is ticked off on the Chats page, Deleted is a chat you deleted, Forgotten a forgotten person
     cfg.set_ui_setting(conn, "import.platforms.telegram.selection", "all_except")
     conn.execute("INSERT INTO telegram_dialogs (platform_chat_id, kind, title, exclude) VALUES ('43', 'direct', 'x', true)")
     conn.execute("INSERT INTO chats (platform, platform_chat_id, kind, deleted_at, skipped_reason) "
@@ -206,7 +206,7 @@ def test_a_pull_fetches_wanted_chats_and_only_lists_the_rest(conn, telegram):
     assert row == ("done", "api", "pull_now", 8, 8, None, 4)
     fetched = {cid for cid, _ in fake.min_ids}
     assert fetched == {42, 100, 200, 201}  # saved, bot, channel and the 80-person group are never fetched
-    # every chat seen is listed on the Telegram page; a deleted chat without its title
+    # every chat seen is listed on the Chats page; a deleted chat without its title
     dialogs = dict(conn.execute("SELECT platform_chat_id, title FROM telegram_dialogs").fetchall())
     assert set(dialogs) == {"42", "1", "7", "100", "200", "201", "300", "400", "43", "44", "45"}
     assert dialogs["42"] == "Ana Lee" and dialogs["44"] is None
@@ -343,7 +343,7 @@ def test_a_pull_off_the_main_thread_runs_without_a_signal_handler(conn, telegram
 @needs_db
 def test_the_session_comes_from_the_database_before_the_old_file(conn, secrets):
     ta.save_session("from-file", secrets)
-    assert ta.load_session(conn) == "from-file"  # nobody logged in on the Telegram page yet
+    assert ta.load_session(conn) == "from-file"  # nobody logged in on the Import page yet
     tg.DbStore(conn).save(session_enc=tg.encrypt("from-db"))
     assert ta.load_session(conn) == "from-db"
 

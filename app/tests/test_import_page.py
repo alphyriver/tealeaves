@@ -1,13 +1,26 @@
-"""Uploading an export on Add chats (#36, #223), and the contents list in five labelled groups (#221).
+"""Import (#223): Telegram's connection, Pull now and nightly pulls, then the export steps and the upload, with
+Disconnect alone at the end; and which chats a pull fetches (#38). The old addresses redirect here.
 
 Needs DATABASE_URL (see conftest.py); skipped without it.
 """
 import os
-import re
+from datetime import datetime, timedelta, timezone
 
 import pytest
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+NOW = datetime.now(timezone.utc)
+
+
+@pytest.fixture()
+def logged_in(monkeypatch):
+    from tealeaves import telegram_account as tg
+    monkeypatch.setattr(tg, "api_credentials", lambda: (1, "hash"))
+    monkeypatch.setattr(tg, "state", lambda store: "logged_in")
+    monkeypatch.setattr(tg.DbStore, "load", lambda self: {"session_enc": "x", "phone_hint": "+65 •••• 4821",
+                                                         "logged_in_at": NOW - timedelta(days=2)})
+    return monkeypatch
 
 
 def _client():
@@ -16,99 +29,114 @@ def _client():
     return TestClient(app)
 
 
-def _groups(page: str) -> list[tuple[str, list[str]]]:
-    """(label, entries) for each labelled group of the contents (#221)."""
-    nav = page.split('aria-label="Contents"')[1].split("</nav>")[0]
-    out = []
-    for part in nav.split('<div class="group" role="group"')[1:]:
-        key = re.search(r'aria-labelledby="(contents-[a-z]+)"', part).group(1)
-        label = re.search(rf'<p class="group-label" id="{key}">([^<]+)</p>', part).group(1)
-        out.append((label, re.findall(r"<span>([^<]+)</span>", part.split("</ol>")[0])))
-    return out
+def _dialog(conn, pid, kind="direct", title=None, members=None, last=NOW, include=False, exclude=False,
+            first_seen=None):
+    conn.execute("""INSERT INTO telegram_dialogs (platform_chat_id, kind, title, member_count, last_message_at,
+                                                  include, exclude, first_seen_at)
+                    VALUES (%s, %s, %s, %s, %s, %s, %s, %s)""",
+                 (pid, kind, title or f"Chat {pid}", members, last, include, exclude, first_seen or NOW - timedelta(days=30)))
 
 
-def test_contents_list_has_five_labelled_groups(conn):
-    page = _client().get("/add-chats").text
-    assert _groups(page) == [("Reading", ["Overview", "People", "You", "Ask", "Life events"]),
-                             ("Your chats", ["Chats", "Add chats"]),
-                             ("Sharing", ["Waiting and sent", "Connected apps"]),
-                             ("Quality", ["Checks", "Analysis log"]),
-                             ("System", ["Status", "Settings"])]
-    assert re.search(r'href="/add-chats" aria-current="page"', page)
-    assert "People counts are" not in page  # the counts say what they count, beside each entry
+def _mode(conn, mode):
+    from tealeaves import config as cfg
+    cfg.set_ui_setting(conn, "import.platforms.telegram.selection", mode)
 
 
-def test_overview_and_status_are_each_current_on_their_own_address(conn):
-    home, status = _client().get("/").text, _client().get("/status").text
-    assert re.search(r'href="/" aria-current="page">\s*<span>Overview', home)
-    assert 'href="/status" aria-current' not in home
-    assert re.search(r'href="/status" aria-current="page">\s*<span>Status', status)
-    assert 'href="/" aria-current' not in status
-
-
-def test_moved_addresses_redirect_for_good(conn):
-    client = _client()
-    r = client.get("/integrations", follow_redirects=False)
-    assert r.status_code == 308 and r.headers["location"] == "/apps"
-    r = client.get("/integrations/calls?page=2", follow_redirects=False)
-    assert r.status_code == 308 and r.headers["location"] == "/apps/calls?page=2"
-    r = client.post("/integrations/tokens/5/revoke", follow_redirects=False)
-    assert r.status_code == 308 and r.headers["location"] == "/apps/tokens/5/revoke"  # a POST stays a POST
-    assert client.get("/integrationsx", follow_redirects=False).status_code == 404
-    assert "Connected apps" in client.get("/integrations").text
-
-
-def test_contents_counts_say_what_they_count(conn):
-    from test_reading_pages import _seed
-    _seed(conn)
-    conn.execute("INSERT INTO outbound_pending (job_type, destination, payload, replacements) VALUES ('person_labels', 'outside', '{}', '[]')")
-    conn.commit()
-    nav = _client().get("/add-chats").text.split('aria-label="Contents"')[1].split("</nav>")[0]
-    assert re.search(r'<span class="count">\d+ tracked</span>', nav)
-    assert '<span class="count waiting">1<span class="visually-hidden"> waiting</span></span>' in nav
-
-
-def test_status_holds_neither_the_upload_form_nor_the_imports(conn):
-    page = _client().get("/status").text
-    assert 'type="file"' not in page and 'id="imports"' not in page and 'id="runs"' not in page
-    chats = _client().get("/chats").text  # the imports moved to Chats (#222)
-    assert 'id="imports"' in chats and '<a class="button-link" href="/add-chats">Add chats</a>' in chats
-
-
-def test_upload_lands_in_the_inbox_and_returns_to_add_chats(conn, tmp_path, monkeypatch):
-    inbox = tmp_path / "inbox"
-    (tmp_path / "config.yaml").write_text(f"import:\n  inbox_dir: {inbox}\n")
-    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
-    tmp_path = inbox
-    c = _client()
-    r = c.post("/add-chats", files={"file": ("result.json", b'{"chats": {"list": []}}', "application/json")},
-               follow_redirects=False)
-    assert r.status_code == 303 and r.headers["location"] == "/add-chats?uploaded=1#upload"
-    assert [p.name.endswith("-result.json") for p in tmp_path.iterdir()] == [True]
-    r = c.post("/add-chats", files={"file": ("notes.txt", b"x", "text/plain")}, follow_redirects=False)
-    assert r.headers["location"] == "/add-chats?upload_error=not_export#upload"
-    assert "Export saved." in c.get("/add-chats?uploaded=1").text
-
-
-def test_an_upload_whose_check_fails_leaves_nothing_behind(conn, tmp_path, monkeypatch):
-    from tealeaves.importers import upload_check
-    inbox = tmp_path / "inbox"
-    (tmp_path / "config.yaml").write_text(f"import:\n  inbox_dir: {inbox}\n")
-    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
-
-    def broken(conn, path, suffix):
-        raise OSError("disk trouble")
-    monkeypatch.setattr(upload_check, "check", broken)
-    from fastapi.testclient import TestClient
-    from tealeaves.api.app import app
-    raw = TestClient(app, raise_server_exceptions=False)
-    r = raw.post("/add-chats", files={"file": ("result.json", b"{}", "application/json")}, follow_redirects=False)
-    assert r.status_code == 500 and list(inbox.iterdir()) == []
-
-
-def test_add_chats_without_telegram_access(conn, monkeypatch):
+def test_the_three_answers_and_the_switches(conn):
+    from tealeaves import config as cfg
     from tealeaves import telegram_account as tg
-    monkeypatch.setattr(tg, "api_credentials", lambda: None)
-    page = _client().get("/add-chats").text
-    assert "chats come in as uploaded exports only" in page
-    assert 'id="upload"' in page and 'id="disconnect"' not in page
+    assert tg.wanted("ask", "1", {"1"}, set()) and not tg.wanted("ask", "2", set(), set())
+    assert [tg.policy(m) for m in ("all", "all_except", "ask", "only")] == ["pull", "pull", "ask", "skip"]
+    for pid in ("1", "2", "3"):
+        _dialog(conn, pid)
+    _mode(conn, "all")
+    mode = tg.set_pull(conn, ["2"], False, "all")  # the old "pull everything" becomes all_except, 2 off
+    assert mode == "all_except" == cfg.Config.load(conn).get("import.platforms.telegram.selection")
+    assert tg.selection(conn) == (set(), {"2"})
+    tg.set_pull(conn, ["2", "3"], True, mode)
+    assert tg.selection(conn) == ({"2", "3"}, set())
+    tg.set_policy(conn, "ask")
+    assert cfg.Config.load(conn).get("import.platforms.telegram.selection") == "ask"
+    assert cfg.get_state(conn, "telegram_ask_since")
+
+
+def test_new_chats_are_asked_about_only_after_the_first_pull(conn):
+    from tealeaves import telegram_account as tg
+    _dialog(conn, "1", first_seen=NOW - timedelta(days=30))
+    _dialog(conn, "2", title="Hana", first_seen=NOW - timedelta(hours=2))
+    _dialog(conn, "3", kind="group", title="Book club", members=14, first_seen=NOW - timedelta(hours=1))
+    _dialog(conn, "4", kind="group", title="Huge", members=900, first_seen=NOW - timedelta(hours=1))
+    _dialog(conn, "5", title="Said no", exclude=True, first_seen=NOW - timedelta(hours=1))
+    _dialog(conn, "6", kind="channel", title="News", first_seen=NOW - timedelta(hours=1))
+    assert tg.waiting_new_chats(conn, 50) == []  # never pulled: everything is new, picked from the list
+    conn.execute("INSERT INTO imports (platform, source, status, started_at) VALUES ('telegram', 'api', 'done', %s)",
+                 (NOW - timedelta(days=1),))
+    assert tg.waiting_new_chats(conn, 50) == [("3", "Book club"), ("2", "Hana")]
+
+
+def test_import_counts_the_chats_a_pull_fetches_in_every_mode(conn, logged_in):
+    from tealeaves import telegram_account as tg
+    for pid, inc, exc in (("1", True, False), ("2", False, True), ("3", False, False)):
+        _dialog(conn, pid, include=inc, exclude=exc)
+    _dialog(conn, "9", kind="channel")
+    assert [tg.pulled_count(conn, m, 50) for m in ("all", "all_except", "only", "ask")] == [3, 2, 1, 1]
+
+
+def test_the_connection_comes_first_and_disconnect_last(conn, logged_in):
+    page = " ".join(_client().get("/import").text.split())
+    order = [page.index(x) for x in ('id="telegram"', ">Get my chat list</button>", 'id="upload"', 'id="export-file"', "Export chat history",
+                                     'id="disconnect"', '<button class="danger">Disconnect Telegram</button>')]
+    assert order == sorted(order) and page.count('class="danger"') == 1
+    assert "connected as +65 •••• 4821 since" in page and "None has finished yet." in page and "Pulls run only when you ask." in page
+    assert ">Pull now</button>" not in page  # Telegram's list hasn't been read yet
+    _dialog(conn, "1")
+    _dialog(conn, "2")
+    _mode(conn, "only")
+    conn.commit()
+    assert "No chat is chosen yet" in _client().get("/import").text
+    conn.execute("UPDATE telegram_dialogs SET include = true WHERE platform_chat_id = '1'")
+    conn.commit()
+    page = _client().get("/import").text
+    assert "Get my chat list" not in page and "A pull brings in only what you chose: 1 chat." in page and ">Pull now</button>" in page
+
+
+def test_nightly_pulls_are_switched_here(conn, logged_in):
+    from tealeaves import config as cfg
+    c = _client()
+    page = c.post("/import/nightly", data={"on": "1"}).text
+    assert "Nightly pulls are on." in page and ">Stop nightly pulls</button>" in page and "Pulls run each night at 03:00." in page
+    assert cfg.Config.load(conn).get("import.platforms.telegram.api_pull") is True
+    assert "Nightly pulls are off." in c.post("/import/nightly", data={"on": "0"}).text
+
+
+def test_the_page_says_what_a_pull_is_doing(conn, logged_in):
+    from tealeaves import config as cfg
+    conn.execute("""INSERT INTO imports (platform, source, status, started_at, finished_at, messages_new)
+                    VALUES ('telegram', 'api', 'done', now() - interval '40 days', now() - interval '40 days', 1)""")
+    conn.execute("""INSERT INTO imports (platform, source, status, chats_total, chats_done)
+                    VALUES ('telegram', 'api', 'running', 9, 2)""")
+    conn.commit()
+    page = " ".join(_client().get("/import").text.split())
+    assert "Pulling the chat list" in page and "2 of 9 chats done. 0 new messages so far." in page and "Pull now" not in page
+    assert 'href="/chats#imports">Follow the pull</a>' in page and 'href="/import/history?show=pulls">See past pulls</a>' in page
+    conn.execute("UPDATE imports SET status = 'done', finished_at = now()")
+    conn.commit()
+    _client().post("/import/pull")
+    page = _client().get("/import").text
+    assert "A pull is starting." in page and "Pull now" not in page
+    conn.execute("""INSERT INTO imports (platform, source, status, started_at, finished_at, messages_new, chats_total)
+                    VALUES ('telegram', 'api', 'done', now(), now(), 214, 12)""")
+    cfg.set_state(conn, "telegram_pull_started_for", cfg.get_state(conn, "telegram_pull_requested_at"))
+    conn.commit()
+    assert "brought 214 messages from 12 chats." in _client().get("/import").text
+
+
+def test_new_chats_waiting_link_to_the_decision(conn, logged_in):
+    _dialog(conn, "1", include=True, first_seen=NOW - timedelta(days=30))
+    _dialog(conn, "2", title="Hana Sato", first_seen=NOW - timedelta(hours=1))
+    conn.execute("INSERT INTO imports (platform, source, status, started_at) VALUES ('telegram', 'api', 'done', %s)",
+                 (NOW - timedelta(days=1),))
+    _mode(conn, "ask")
+    conn.commit()
+    page = " ".join(_client().get("/import").text.split())
+    assert '1 new chat is waiting for a decision.</p> <a class="button-link" href="/chats#new">Decide on it</a>' in page

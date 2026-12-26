@@ -24,7 +24,7 @@ CHUNK = 1 << 20
 
 class ExportArchiveError(ValueError):
     """The zip is not a Telegram Desktop export this app can read, or it is unsafe to extract. reason says which, for
-    the Add chats page: not_export, locked, damaged, too_big or other (#240)."""
+    the Import page: not_export, locked, damaged, too_big or other (#240)."""
 
     def __init__(self, message: str, reason: str = "other"):
         super().__init__(message)

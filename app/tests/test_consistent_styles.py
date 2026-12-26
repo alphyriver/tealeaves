@@ -68,7 +68,7 @@ def test_the_strip_has_rows_for_each_screen_width():
 
 
 def test_bold_leads_in_telegram_cards_are_whole_sentences():
-    src = (TEMPLATES / "add_chats.html").read_text().split('id="upload"')[0]
+    src = (TEMPLATES / "import.html").read_text().split('id="upload"')[0]
     leads = re.findall(r"<b>([^<]+)</b>(.)", src)
     assert leads, "the login card has bold leads"
     for text, after in leads:

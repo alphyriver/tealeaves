@@ -94,7 +94,7 @@ yourself and change the code, use [`app/README.md`](../app/README.md).
    To restore it on a new server, put the copy in `secrets/pseudonym.key` before the first start. The same works
    for any other secret tealeaves makes.
 
-To import chats, use the Add chats page in the web app. You can also copy an export into the data volume:
+To import chats, use the Import page in the web app. You can also copy an export into the data volume:
 `docker compose cp result.json importer:/data/inbox/`.
 
 ## Secrets

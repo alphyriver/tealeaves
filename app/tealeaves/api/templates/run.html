@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block title %}Run {{ r.id }}{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/log">Analysis log</a> / <a href="/runs">Analysis runs</a> / Run {{ r.id }}</p>{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/findings">Findings</a> / <a href="/runs">Runs</a> / Run {{ r.id }}</p>{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% if msg %}<p class="ok">{{msg}}</p>{% endif %}
 {% set error = request.query_params.get('error') %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
@@ -45,9 +45,9 @@
 </section>
 
 <section data-key="log">
-<h2>In the analysis log</h2>
-{% if logged %}<ul>{% for e in logged %}<li><a href="/log#entry-{{ e.id }}">{{ e.question }}</a><span class="muted">, written {{ e.created.strftime('%-d %b %Y') }}{{ '; found ' ~ e.found.strftime('%-d %b %Y') if e.found else '; no finding yet' }}</span></li>{% endfor %}</ul>{% endif %}
-<p class="key"><a href="/log?run={{ r.id }}#new">Write a question about this run</a>, with what you expect, before you look at its numbers.</p>
+<h2>Questions about this run</h2>
+{% if logged %}<ul>{% for e in logged %}<li><a href="/findings#entry-{{ e.id }}">{{ e.question }}</a><span class="muted">, written {{ e.created.strftime('%-d %b %Y') }}{{ '; found ' ~ e.found.strftime('%-d %b %Y') if e.found else '; no finding yet' }}</span></li>{% endfor %}</ul>{% endif %}
+<p class="key"><a href="/findings?run={{ r.id }}#new">Write a question about this run</a>, with what you expect, before you look at its numbers.</p>
 </section>
 
 <section class="wide" data-key="how">

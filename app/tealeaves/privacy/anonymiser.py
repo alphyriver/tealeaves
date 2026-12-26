@@ -79,7 +79,7 @@ wah lol haha
 # on the list (#203): the app's text doesn't use one, so a contact called by one is caught like any other name.
 APP_WORDS = frozenset({
     "tealeaves", "telegram", "mcp", "people", "checks", "status", "settings", "privacy",
-    "integrations", "import", "chats", "life events", "mood", "you page", "json", "schema", "boolean", "array", "enum",
+    "integrations", "import", "apps", "chats", "life events", "mood", "you page", "json", "schema", "boolean", "array", "enum",
 })
 
 
@@ -125,7 +125,7 @@ def mid_word(text: str, s: int, e: int) -> bool:
 
 def ordinary_phrase(surface: str) -> bool:
     """Whether a saved find is made only of ordinary English words (#138): the likeliest mistakes among the finds
-    replaced everywhere, flagged on Waiting and sent for you to retire. A word that is also a name (Grace, Mark, Will)
+    replaced everywhere, flagged on the Requests page for you to retire. A word that is also a name (Grace, Mark, Will)
     is never flagged."""
     s = " ".join(surface.split()).lower()
     if not s or _CJK.search(s) or any(ch.isdigit() for ch in s):
@@ -563,7 +563,7 @@ class Anonymiser:
         # Saved finds from earlier Presidio and LLM sweeps.
         # A find refused now (a stopword, the app's own wording) stays in pseudonyms but is never matched again, so
         # rows saved before #51 stop replacing ordinary words without a migration that would need the key. A find
-        # retired on Waiting and sent (#132) isn't matched either.
+        # retired on the Requests page (#132) isn't matched either.
         saved: list[tuple[str, str]] = []
         unreadable = 0
         for kind, enc, tok in self.conn.execute(
@@ -767,7 +767,7 @@ class Anonymiser:
 
         With the name model switched on (#67), every string is first read by it in one request. If it doesn't
         answer, before or while the payload is cleaned, a payload that would leave the server (an MCP answer, an outside model
-        job) raises NameModelUnavailable rather than go out without it; local uses (the Preview page, your own model)
+        job) raises NameModelUnavailable rather than go out without it; local uses (the text you try on Privacy checks, your own model)
         go on without it."""
         if sweep is None:
             sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
@@ -818,7 +818,7 @@ class Anonymiser:
     # ---------- local display ----------
     def ordinary_finds(self, retired: bool = False) -> list[tuple[int, str, str]]:
         """(id, source, value) of the saved finds, replaced everywhere or retired, that are only ordinary English
-        words (#138). Values are decrypted here for Waiting and sent only and never leave the server."""
+        words (#138). Values are decrypted here for the Requests page only and never leave the server."""
         rows = self.conn.execute(
             "SELECT id, source, real_value_enc FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
             "'name_model') AND (retired_at IS NOT NULL) = %s ORDER BY id", (retired,)).fetchall()

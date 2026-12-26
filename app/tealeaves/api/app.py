@@ -345,9 +345,9 @@ def _int_or_none(value: str | None) -> int | None:
     return int(value) if value.isdigit() else None
 
 
-@app.get("/log", response_class=HTMLResponse)
-def log_page(request: Request, run: str | None = None):
-    """The analysis log (#9): questions with what you expected, written before looking, and what you found."""
+@app.get("/findings", response_class=HTMLResponse)
+def findings_page(request: Request, run: str | None = None):
+    """Findings (#9): questions with what you expected, written before looking, and what you found."""
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
         entries = analysis_log.entries(conn, tz)
@@ -355,43 +355,43 @@ def log_page(request: Request, run: str | None = None):
         count = analysis_log.counts(conn)
         recent_runs = runs.status_runs(conn, tz)
         runs_total = conn.execute("SELECT count(*) FROM analysis_runs").fetchone()[0]
-    return render(request, "log.html", entries=entries, choices=choices, counts=count, chosen=_int_or_none(run),
+    return render(request, "findings.html", entries=entries, choices=choices, counts=count, chosen=_int_or_none(run),
                   runs=recent_runs, runs_total=runs_total,
                   limits={"question": analysis_log.QUESTION_MAX, "expectation": analysis_log.EXPECTATION_MAX,
                           "finding": analysis_log.FINDING_MAX})
 
 
-def _log_back(said: str, key: str = "msg", entry: int | None = None) -> RedirectResponse:
-    return RedirectResponse(f"/log?{key}={quote_plus(said)}" + (f"#entry-{entry}" if entry else ""), status_code=303)
+def _findings_back(said: str, key: str = "msg", entry: int | None = None) -> RedirectResponse:
+    return RedirectResponse(f"/findings?{key}={quote_plus(said)}" + (f"#entry-{entry}" if entry else ""), status_code=303)
 
 
-@app.post("/log")
-def log_add(question: str = Form(""), expectation: str = Form(""), run: str | None = Form(None)):
+@app.post("/findings")
+def findings_add(question: str = Form(""), expectation: str = Form(""), run: str | None = Form(None)):
     try:
         with db.tx() as conn:
             eid = analysis_log.add(conn, question, expectation, _int_or_none(run))
     except analysis_log.LogError as e:
-        return _log_back(str(e), "error")
-    return _log_back("Saved. Write what you found once you have looked.", entry=eid)
+        return _findings_back(str(e), "error")
+    return _findings_back("Saved. Write what you found once you have looked.", entry=eid)
 
 
-@app.post("/log/{entry_id}/finding")
-def log_finding(entry_id: int, finding: str = Form(""), run: str | None = Form(None)):
+@app.post("/findings/{entry_id}/finding")
+def findings_found(entry_id: int, finding: str = Form(""), run: str | None = Form(None)):
     try:
         with db.tx() as conn:
             found = analysis_log.record_finding(conn, entry_id, finding, _int_or_none(run))
     except analysis_log.LogError as e:
-        return _log_back(str(e), "error", entry_id)
+        return _findings_back(str(e), "error", entry_id)
     if not found:
-        return _log_back("No such entry.", "error")
-    return _log_back("Finding saved." if finding.strip() else "Finding cleared.", entry=entry_id)
+        return _findings_back("No such entry.", "error")
+    return _findings_back("Finding saved." if finding.strip() else "Finding cleared.", entry=entry_id)
 
 
-@app.post("/log/{entry_id}/delete")
-def log_delete(entry_id: int):
+@app.post("/findings/{entry_id}/delete")
+def findings_delete(entry_id: int):
     with db.tx() as conn:
         gone = analysis_log.delete(conn, entry_id)
-    return _log_back("Entry deleted." if gone else "No such entry.", "msg" if gone else "error")
+    return _findings_back("Entry deleted." if gone else "No such entry.", "msg" if gone else "error")
 
 
 @app.get("/regression/{report_id}", response_class=HTMLResponse)
@@ -400,7 +400,7 @@ def regression_page(request: Request, report_id: int):
     with db.tx() as conn:
         rep = regression.get_report(conn, report_id)
         if rep is None:
-            return RedirectResponse("/log?error=No+such+regression+check.", status_code=303)
+            return RedirectResponse("/findings?error=No+such+regression+check.", status_code=303)
         tz = cfg.tz(cfg.Config.load(conn))
         ids = {x["person_id"] for x in rep["rollups"].get("largest_changes", []) if x.get("person_id")}
         names = dict(conn.execute("SELECT id, display_name FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL",
@@ -470,7 +470,7 @@ def _page_of(items: list, page: int, size: int | None = None) -> dict:
             "last": (page - 1) * size + len(rows), "total": len(items)}
 
 
-CHATS_IMPORTS = 6  # rows of the imports table on Chats (#222); the rest are on /imports
+CHATS_IMPORTS = 6  # rows of the imports table on Chats (#222); the rest are on /import/history
 IMPORTS_PAGE = 50
 IMPORT_SHOWS = {"all": "", "pulls": "WHERE i.source = 'api'", "uploads": "WHERE i.source <> 'api'"}
 
@@ -499,8 +499,8 @@ def _pull_waiting(conn) -> bool:
     return bool(requested and requested != cfg.get_state(conn, "telegram_pull_started_for"))
 
 
-@app.get("/imports", response_class=HTMLResponse)
-def imports_page(request: Request, page: int = 1, show: str = "all"):
+@app.get("/import/history", response_class=HTMLResponse)
+def import_history(request: Request, page: int = 1, show: str = "all"):
     """Every import and Telegram pull, 50 to a page; show narrows it to pulls or uploads."""
     if show not in IMPORT_SHOWS:
         show = "all"
@@ -511,7 +511,7 @@ def imports_page(request: Request, page: int = 1, show: str = "all"):
         rows = _imports(conn, IMPORTS_PAGE, (page - 1) * IMPORTS_PAGE, show)
         last_pull = conn.execute("SELECT max(id) FROM imports WHERE source = 'api'").fetchone()[0]
         pull_waiting = _pull_waiting(conn)
-    return render(request, "imports.html", imports=rows, total=total, page=page, pages=pages, show=show,
+    return render(request, "import_history.html", imports=rows, total=total, page=page, pages=pages, show=show,
                   first=(page - 1) * IMPORTS_PAGE + 1, last=(page - 1) * IMPORTS_PAGE + len(rows),
                   last_pull=last_pull, pull_waiting=pull_waiting)
 
@@ -562,8 +562,8 @@ def retry_job(job_id: int):
     return RedirectResponse("/status", status_code=303)
 
 
-@app.get("/add-chats", response_class=HTMLResponse)
-def add_chats_page(request: Request, msg: str | None = None, error: str | None = None):
+@app.get("/import", response_class=HTMLResponse)
+def import_page(request: Request, msg: str | None = None, error: str | None = None):
     """What you do once to bring chats in (#223): connect Telegram and pull, or upload an export."""
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -586,12 +586,12 @@ def add_chats_page(request: Request, msg: str | None = None, error: str | None =
     if nightly:
         from croniter import croniter
         next_pull = croniter(c.get("import.schedule") or "0 3 * * *", now).get_next(datetime)
-    return render(request, "add_chats.html", creds=tg.api_credentials() is not None, step=step, account=account,
+    return render(request, "import.html", creds=tg.api_credentials() is not None, step=step, account=account,
                   running=running, pulled=pulled, next_pull=next_pull, picked=picked, listed=listed, paused=paused,
                   new_chats=new_chats, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)
 
 
-@app.post("/add-chats")
+@app.post("/import")
 async def upload(file: UploadFile):
     """Save an uploaded export (result.json, a .zip of a JSON or HTML export, or one messages.html) into the
     inbox, after checking that it is a Telegram export that hasn't been imported already."""
@@ -604,7 +604,7 @@ async def upload(file: UploadFile):
     name = re.sub(r"[^\w.-]", "_", file.filename or "result.json")
     suffix = Path(name).suffix.lower()
     if suffix not in (".json", ".zip", ".html"):
-        return RedirectResponse("/add-chats?upload_error=not_export#upload", status_code=303)
+        return RedirectResponse("/import?upload_error=not_export#upload", status_code=303)
     tmp = inbox / f".upload-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}.part"  # two at once don't meet
     with open(tmp, "wb") as f:
         shutil.copyfileobj(file.file, f, 1 << 20)
@@ -619,8 +619,8 @@ async def upload(file: UploadFile):
         if verdict == "duplicate":
             tz = cfg.tz(c)
             day = when.astimezone(tz).strftime("%-d %b %Y") if when else ""
-            return RedirectResponse(f"/add-chats?duplicate={quote_plus(day)}#upload", status_code=303)
-        return RedirectResponse(f"/add-chats?upload_error={verdict}#upload", status_code=303)
+            return RedirectResponse(f"/import?duplicate={quote_plus(day)}#upload", status_code=303)
+        return RedirectResponse(f"/import?upload_error={verdict}#upload", status_code=303)
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
     if suffix == ".html":  # the importer reads an HTML export as a folder of messages*.html pages
         folder = inbox / f".{stamp}-{Path(name).stem}.part"
@@ -629,7 +629,7 @@ async def upload(file: UploadFile):
         folder.rename(inbox / f"{stamp}-{Path(name).stem}")
     else:
         tmp.rename(inbox / f"{stamp}-{name}")
-    return RedirectResponse("/add-chats?uploaded=1#upload", status_code=303)
+    return RedirectResponse("/import?uploaded=1#upload", status_code=303)
 
 
 # ---------------------------------------------------------------- dates in the configured timezone
@@ -775,13 +775,13 @@ def conversation_page(request: Request, sid: int, page: int = 1):
 # ---------------------------------------------------------------- telegram
 
 def _telegram_redirect(msg: str | None = None, error: str | None = None) -> RedirectResponse:
-    """Back to the Telegram section of Add chats, with what happened."""
+    """Back to the Telegram section of Import, with what happened."""
     from urllib.parse import urlencode
     q = {k: v for k, v in (("msg", msg), ("error", error)) if v}
-    return RedirectResponse("/add-chats" + (f"?{urlencode(q)}" if q else ""), status_code=303)
+    return RedirectResponse("/import" + (f"?{urlencode(q)}" if q else ""), status_code=303)
 
 
-@app.post("/add-chats/nightly")
+@app.post("/import/nightly")
 def telegram_nightly(on: str = Form("0")):
     with db.tx() as conn:
         cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", on == "1")
@@ -823,21 +823,21 @@ def _telegram_wait(kind: str) -> str | None:
     return f"Too many tries. Try again in {minutes} minute{'s' if minutes != 1 else ''}."
 
 
-@app.post("/add-chats/login/phone")
+@app.post("/import/login/phone")
 async def telegram_phone(phone: str = Form(...)):
     if wait := _telegram_wait("phone"):
         return _telegram_redirect(error=wait)
     return await _telegram_step(tg.start_login, phone)
 
 
-@app.post("/add-chats/login/code")
+@app.post("/import/login/code")
 async def telegram_code(code: str = Form(...)):
     if wait := _telegram_wait("answer"):
         return _telegram_redirect(error=wait)
     return await _telegram_step(tg.submit_code, code, done="Connected. Get your chat list, then choose what to pull.")
 
 
-@app.post("/add-chats/login/password")
+@app.post("/import/login/password")
 async def telegram_password(password: str = Form(...)):
     if wait := _telegram_wait("answer"):
         return _telegram_redirect(error=wait)
@@ -845,21 +845,21 @@ async def telegram_password(password: str = Form(...)):
                                 done="Connected. Get your chat list, then choose what to pull.")
 
 
-@app.post("/add-chats/login/cancel")
+@app.post("/import/login/cancel")
 def telegram_cancel():
     with db.tx() as conn:
         tg.cancel(tg.DbStore(conn))
     return _telegram_redirect()
 
 
-@app.post("/add-chats/logout")
+@app.post("/import/logout")
 async def telegram_logout():
     _, error = await _telegram_call(lambda conn: tg.logout(tg.DbStore(conn), tg.telethon_client))
     return _telegram_redirect(msg=None if error else "Disconnected. The session is gone from Telegram's device list too.",
                               error=error)
 
 
-@app.post("/add-chats/dialogs/refresh")
+@app.post("/import/dialogs/refresh")
 async def telegram_refresh():
     n, error = await _telegram_call(lambda conn: tg.refresh_dialogs(conn, tg.telethon_client))
     if error:
@@ -868,7 +868,7 @@ async def telegram_refresh():
                                                        "to pull."), status_code=303)
 
 
-@app.post("/add-chats/pull")
+@app.post("/import/pull")
 def telegram_pull():
     with db.tx() as conn:
         if not tg.DbStore(conn).load().get("session_enc"):
@@ -878,7 +878,7 @@ def telegram_pull():
     return _telegram_redirect(msg="Pull queued: the importer starts it within a minute.")
 
 
-@app.post("/imports/resume")
+@app.post("/import/resume")
 def resume_pull():
     """Resume, from the Chats page, a Telegram pull that stopped midway: a new pull carries on from the last
     message each chat stored."""
@@ -1833,10 +1833,10 @@ async def reset_settings(request: Request, section: str, key: str = ""):
 def revoke(job_type: str):
     with db.tx() as conn:
         outbound.revoke_type(conn, job_type)
-    return RedirectResponse("/sharing#approved", status_code=303)
+    return RedirectResponse("/requests#approved", status_code=303)
 
 
-# ---------------------------------------------------------------- waiting and sent
+# ---------------------------------------------------------------- requests
 
 SENT_FIRST_ROWS = 8
 SENT_PAGE = 50
@@ -1989,7 +1989,7 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                            f"names-train --replace.")
         elif key == "extra_check":
             what = "Extra check"
-            detail = {"off": "Off in Settings, under Checks before sending.",
+            detail = {"off": "Off in Settings, under Privacy checks.",
                       "outside": "Off: your own model is at an outside address, so it never reads what the other "
                                  "passes missed.",
                       "down": "Off: your model isn't answering.",
@@ -2005,7 +2005,7 @@ def _gate_rows(st: dict, tz) -> list[dict]:
 
 
 def _checks_now(c, st: dict, tz) -> str:
-    """The checks before sending in a line: how the last test went, and where the extra check is on."""
+    """The privacy checks in a line: how the last test went, and where the extra check is on."""
     recall = next((ch for ch in st["checks"] if ch["key"] == "recall"), {})
     if recall.get("mentions"):
         n = recall["mentions"]
@@ -2020,9 +2020,9 @@ def _checks_now(c, st: dict, tz) -> str:
     return f"{test} The extra check is {where}."
 
 
-@app.get("/sharing", response_class=HTMLResponse)
-def sharing(request: Request):
-    """Waiting and sent (#226): the requests waiting for your OK, the kinds approved for 30 days, and one list of
+@app.get("/requests", response_class=HTMLResponse)
+def requests_page(request: Request):
+    """Requests (#226): the requests waiting for your OK, the kinds approved for 30 days, and one list of
     everything that left this server. Testing the checks and the names found have pages of their own."""
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -2036,27 +2036,27 @@ def sharing(request: Request):
                "sent_total": conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0],
                "sent": _sent_rows(conn, tz, SENT_FIRST_ROWS), "budget": _budget_wait(conn, c, tz),
                "gate_wait": _held_kinds(conn, "waiting_gate"), "unreadable": _ordinary_finds(conn, c)["unreadable"]}
-    return render(request, "sharing.html", mode=c.get("analysis.outside.require_preview") or "per_job_type",
+    return render(request, "requests.html", mode=c.get("analysis.outside.require_preview") or "per_job_type",
                   outside_on=cfg.outside_enabled(c), gate_open=gate_st["open"],
                   gate_reasons=gate.reasons(gate_st), checks_now=_checks_now(c, gate_st, tz),
                   replaced=sum(f["active"] for f in finds), retired=sum(f["retired"] for f in finds), **ctx)
 
 
-@app.get("/sharing/waiting/{pid}", response_class=HTMLResponse)
-def sharing_preview(request: Request, pid: int):
+@app.get("/requests/waiting/{pid}", response_class=HTMLResponse)
+def requests_preview(request: Request, pid: int):
     """One waiting request, exactly as it would be sent, with the same answers as on the list."""
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         found = _waiting(conn, cfg.tz(c), pid)
     if not found:
-        return RedirectResponse("/sharing?msg=" + quote_plus("That request is no longer waiting.") + "#waiting", status_code=303)
-    return render(request, "sharing_preview.html", w=found[0],
+        return RedirectResponse("/requests?msg=" + quote_plus("That request is no longer waiting.") + "#waiting", status_code=303)
+    return render(request, "requests_preview.html", w=found[0],
                   mode=c.get("analysis.outside.require_preview") or "per_job_type")
 
 
-@app.get("/sharing/checks", response_class=HTMLResponse)
-def sharing_checks(request: Request, text: str = "", sample: bool = False):
-    """The checks before sending: what each says now, and a text before and after them. The example runs the
+@app.get("/requests/checks", response_class=HTMLResponse)
+def requests_checks(request: Request, text: str = "", sample: bool = False):
+    """The privacy checks: what each says now, and a text before and after them. The example runs the
     anonymiser only when asked for (sample=1 or your own text): on every visit it loaded the name checks into this
     process and asked the names service for nothing (#161)."""
     text = text.strip()[:2000]
@@ -2066,19 +2066,19 @@ def sharing_checks(request: Request, text: str = "", sample: bool = False):
         gate_st = gate.status(conn, c)
         example = _sample(conn, c, text) if asked else None
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
-    return render(request, "sharing_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c)),
+    return render(request, "requests_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c)),
                   sample=example, asked=asked, has_messages=has_messages, text=text,
                   own_reads=c.get("analysis.own_model_reads") or "names")
 
 
-@app.get("/sharing/names", response_class=HTMLResponse)
-def sharing_names(request: Request):
+@app.get("/requests/names", response_class=HTMLResponse)
+def requests_names(request: Request):
     """The names the checks found: how many are replaced in every text, and retiring a bad batch."""
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         tz = cfg.tz(c)
         finds, ordinary = _finds(conn, tz), _ordinary_finds(conn, c)
-    return render(request, "sharing_names.html", finds=finds, ordinary=ordinary, today=datetime.now(tz).date())
+    return render(request, "requests_names.html", finds=finds, ordinary=ordinary, today=datetime.now(tz).date())
 
 
 # Who saves finds that are then replaced in every later text, as the pages name them (#132).
@@ -2107,11 +2107,11 @@ def _ordinary_finds(conn, c) -> dict:
             "unreadable": anon.unreadable_finds}
 
 
-@app.post("/sharing/names/ordinary")
-def sharing_ordinary_names(action: str = Form(...)):
+@app.post("/requests/names/ordinary")
+def requests_ordinary_names(action: str = Form(...)):
     """Retire, or restore, just the saved finds that are only ordinary English words (#138)."""
     if action not in ("retire", "restore"):
-        return RedirectResponse("/sharing/names", status_code=303)
+        return RedirectResponse("/requests/names", status_code=303)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         ids = [i for i, _s, _v in Anonymiser(conn, c).ordinary_finds(retired=action == "restore")]
@@ -2127,18 +2127,18 @@ def sharing_ordinary_names(action: str = Form(...)):
     else:
         msg = (f"Restored {n:,} saved find{'s' if n != 1 else ''} that {'are' if n != 1 else 'is an'} ordinary "
                f"word{'s' if n != 1 else ''}. They are replaced in every text again.")
-    return RedirectResponse("/sharing/names?msg=" + quote_plus(msg), status_code=303)
+    return RedirectResponse("/requests/names?msg=" + quote_plus(msg), status_code=303)
 
 
-@app.post("/sharing/names")
-def sharing_retire_names(source: str = Form(...), since: str = Form(""), action: str = Form(...)):
+@app.post("/requests/names")
+def requests_retire_names(source: str = Form(...), since: str = Form(""), action: str = Form(...)):
     """Retire, or restore, one detector's finds saved on or after a day: a bad batch stops being replaced everywhere."""
     if source not in FIND_SOURCES or action not in ("retire", "restore"):
-        return RedirectResponse("/sharing/names", status_code=303)
+        return RedirectResponse("/requests/names", status_code=303)
     try:
         day = date.fromisoformat(since)
     except ValueError:
-        return RedirectResponse("/sharing/names?error=" + quote_plus("Choose the first day of the finds to "
+        return RedirectResponse("/requests/names?error=" + quote_plus("Choose the first day of the finds to "
                                                                      f"{action}."), status_code=303)
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
@@ -2159,11 +2159,11 @@ def sharing_retire_names(source: str = Form(...), since: str = Form(""), action:
                "still replaces it there.")
     else:
         msg = f"Restored {n:,} {which}. They are replaced in every text again."
-    return RedirectResponse("/sharing/names?msg=" + quote_plus(msg), status_code=303)
+    return RedirectResponse("/requests/names?msg=" + quote_plus(msg), status_code=303)
 
 
-@app.get("/sharing/sent", response_class=HTMLResponse)
-def sharing_sent(request: Request, page: int = 1):
+@app.get("/requests/sent", response_class=HTMLResponse)
+def requests_sent(request: Request, page: int = 1):
     """Every send, newest first, 50 to a page."""
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
@@ -2171,7 +2171,7 @@ def sharing_sent(request: Request, page: int = 1):
         pages = max(1, -(-total // SENT_PAGE))
         page = min(max(page, 1), pages)
         rows = _sent_rows(conn, tz, SENT_PAGE, (page - 1) * SENT_PAGE)
-    return render(request, "sharing_sent.html", sent=rows, total=total, page=page, pages=pages,
+    return render(request, "requests_sent.html", sent=rows, total=total, page=page, pages=pages,
                   first=(page - 1) * SENT_PAGE + 1, last=(page - 1) * SENT_PAGE + len(rows))
 
 
@@ -2205,56 +2205,36 @@ def _decide(pid: int, action: str) -> str:
         return "Declined. Nothing was sent."
 
 
-@app.post("/sharing/waiting/{pid}")
-def sharing_decide(pid: int, action: str = Form(...), kind: str = Form("")):
+@app.post("/requests/waiting/{pid}")
+def requests_decide(pid: int, action: str = Form(...), kind: str = Form("")):
     """Your answer to one waiting request. kind, ticked, lets that kind go without asking for 30 days."""
     if action not in ("approve", "approve_type", "reject"):
-        return RedirectResponse("/sharing#waiting", status_code=303)
+        return RedirectResponse("/requests#waiting", status_code=303)
     if action == "approve" and kind:
         with db.tx() as conn:  # ticked on a page opened before Settings asked about every request
             action = "approve" if cfg.Config.load(conn).get("analysis.outside.require_preview") == "always" else "approve_type"
-    return RedirectResponse("/sharing?msg=" + quote_plus(_decide(pid, action)) + "#waiting", status_code=303)
+    return RedirectResponse("/requests?msg=" + quote_plus(_decide(pid, action)) + "#waiting", status_code=303)
 
 
-@app.post("/sharing/waiting")
-def sharing_answer(approve: str = Form(""), decline: str = Form(""), kind: str = Form("")):
+@app.post("/requests/waiting")
+def requests_answer(approve: str = Form(""), decline: str = Form(""), kind: str = Form("")):
     """The same, from the list, where one form holds every request's buttons and the one tick under them."""
     pid = _int_or_none(approve or decline)
     if pid is None:
-        return RedirectResponse("/sharing#waiting", status_code=303)
-    return sharing_decide(pid, "approve" if approve else "reject", kind)
+        return RedirectResponse("/requests#waiting", status_code=303)
+    return requests_decide(pid, "approve" if approve else "reject", kind)
 
 
-@app.post("/sharing/approved/{job_type}/stop")
-def sharing_stop(job_type: str):
+@app.post("/requests/approved/{job_type}/stop")
+def requests_stop(job_type: str):
     with db.tx() as conn:
         outbound.revoke_type(conn, job_type)
-    return RedirectResponse("/sharing?msg=" + quote_plus(
+    return RedirectResponse("/requests?msg=" + quote_plus(
         f"Stopped. {outbound.purpose_label(job_type)} requests ask you again from the next one.") + "#approved",
         status_code=303)
 
 
 # The pages Privacy replaced, kept as addresses so old links and bookmarks still land somewhere.
-@app.get("/approvals")
-def approvals_moved():
-    return RedirectResponse("/sharing#waiting", status_code=303)
-
-
-@app.post("/approvals/{pid}")
-def decide(pid: int, action: str = Form(...)):
-    return sharing_decide(pid, action, "")
-
-
-@app.get("/outbound")
-def outbound_moved():
-    return RedirectResponse("/sharing/sent", status_code=303)
-
-
-@app.get("/preview")
-def preview_moved(text: str = ""):
-    return RedirectResponse("/sharing/checks" + ("?text=" + quote_plus(text) if text else "") + "#sees", status_code=303)
-
-
 # ---------------------------------------------------------------- life events
 
 EVENT_YEARS_OPEN = 3  # the most recent years are listed open; older ones fold away
@@ -2353,21 +2333,7 @@ def delete_event(aid: int):
     return RedirectResponse(f"/events?msg={quote_plus(msg)}", status_code=303)
 
 
-@app.get("/annotations")
-def annotations_moved():
-    return RedirectResponse("/events", status_code=301)
-
-
-@app.post("/annotations")
-def add_annotation_moved(at: str = Form(""), text: str = Form(""), person_id: str = Form("")):
-    return add_event(at=at, text=text, person_id=person_id, back="")
-
-
-@app.post("/annotations/{aid}/delete")
-def delete_annotation_moved(aid: int):
-    return delete_event(aid)
-
-# ---------------------------------------------------------------- connected apps
+# ---------------------------------------------------------------- apps
 
 CALLS_PAGE = 50
 MCP_PORT = 8081
@@ -2504,7 +2470,7 @@ def _apps(request: Request, created: dict | None = None, error: str | None = Non
 
 
 @app.get("/apps", response_class=HTMLResponse)
-def connected_apps(request: Request):
+def apps_page(request: Request):
     """Apps that ask tealeaves questions: The reviewing model Code over MCP with its tokens, the reviewing model and ChatGPT, recent calls."""
     return _apps(request)
 
@@ -2584,17 +2550,21 @@ def apps_calls(request: Request, page: int = 1):
                   first=(page - 1) * CALLS_PAGE + 1, last=(page - 1) * CALLS_PAGE + len(rows))
 
 
-# ---------------------------------------------------------------- moved pages (#221)
+# ---------------------------------------------------------------- moved pages (#221, #356)
 
-# Old address: new one. Kept for good, so bookmarks and links keep working.
-MOVED = {"/integrations": "/apps", "/import": "/add-chats", "/telegram": "/add-chats", "/privacy/finds": "/sharing/names",
-         "/privacy": "/sharing"}  # the longer address first
+# Old address: new one, for every address that was in a release. Kept for good, so bookmarks and links keep working, and
+# each goes straight to where the page is now: change the new address here when a page moves again. The longer of two
+# addresses comes first.
+MOVED = {"/integrations": "/apps", "/telegram": "/import", "/imports/resume": "/import/resume", "/imports": "/import/history",
+         "/log": "/findings", "/outbound": "/requests/sent", "/privacy/finds": "/requests/names", "/privacy": "/requests"}
+# Old pages without pages under them; some are a part of a page now.
+MOVED_ALONE = {"/annotations": ("/events", ""), "/approvals": ("/requests", "waiting"), "/preview": ("/requests/checks", "sees")}
 
 
-def _moved(new: str):
+def _moved(new: str, part: str = ""):
     def go(request: Request, rest: str = ""):
         q = request.url.query
-        to = new + ("/" + rest if rest else "") + ("?" + q if q else "")
+        to = new + ("/" + rest if rest else "") + ("?" + q if q else "") + ("#" + part if part else "")
         return RedirectResponse(to, status_code=308)  # permanent, and a form's POST stays a POST
     return go
 
@@ -2602,6 +2572,24 @@ def _moved(new: str):
 for _old, _new in MOVED.items():
     app.add_api_route(_old, _moved(_new), methods=["GET", "HEAD", "POST"], include_in_schema=False)
     app.add_api_route(_old + "/{rest:path}", _moved(_new), methods=["GET", "HEAD", "POST"], include_in_schema=False)
+for _old, (_new, _part) in MOVED_ALONE.items():
+    app.add_api_route(_old, _moved(_new, _part), methods=["GET", "HEAD"], include_in_schema=False)
+
+
+# Their forms, for a page left open across an upgrade.
+@app.post("/approvals/{pid}")
+def decide(pid: int, action: str = Form(...)):
+    return requests_decide(pid, action, "")
+
+
+@app.post("/annotations")
+def add_annotation_moved(at: str = Form(""), text: str = Form(""), person_id: str = Form("")):
+    return add_event(at=at, text=text, person_id=person_id, back="")
+
+
+@app.post("/annotations/{aid}/delete")
+def delete_annotation_moved(aid: int):
+    return delete_event(aid)
 
 
 def main() -> None:

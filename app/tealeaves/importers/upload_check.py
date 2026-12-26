@@ -1,4 +1,4 @@
-"""Checks made on an uploaded export before it goes into the inbox (#56), so the Add chats page can say at once
+"""Checks made on an uploaded export before it goes into the inbox (#56), so the Import page can say at once
 what is wrong with a file instead of leaving it to fail later out of sight.
 
 check() answers one of: ok, not_export (not a Telegram Desktop export), bad_zip, or duplicate with the date

@@ -9,7 +9,7 @@ items of the reviewing model's Checks batches (conversations with stand-ins in p
 first of each kind held for your approval, and check_submit saves the reviewing model's answers on those items and nowhere else.
 A refused answer is recorded in mcp_calls as refused, with the reason.
 
-Each app has its own token, made on Connected apps (tokens.py): a token lists and calls only the tools
+Each app has its own token, made on the Apps page (tokens.py): a token lists and calls only the tools
 in its scope, and every call is recorded in mcp_calls with the token that made it, refused and failed calls too.
 The token in secrets/mcp_token still works as the server token, with every tool, until it is removed.
 """
@@ -82,7 +82,7 @@ class ScopedServer(MCPServer):
         if not _allowed(name):
             if caller is not None and (name in tokens.TOOLS or name in tokens.RETIRED_TOOLS):
                 await anyio.to_thread.run_sync(_record, caller, name, args, "refused", "not in this token's scope")
-            raise ToolError(f"This token may not use {name}. Its scope is set on the Connected apps page.")
+            raise ToolError(f"This token may not use {name}. Its scope is set on the Apps page.")
         _warn_retired(name)
         state: dict = {}
         mark = _CALL.set(state)
@@ -663,7 +663,7 @@ def _gate(conn, c) -> None:
     st = gate.status(conn, c)
     if not st["open"]:
         raise Refused("This tool answers only once every privacy check before free text leaves passes, and now "
-                      + "; ".join(gate.reasons(st)) + ". Waiting and sent in tealeaves shows the checks.")
+                      + "; ".join(gate.reasons(st)) + ". The Requests page in tealeaves shows the checks.")
 
 
 _WITHHELD_KEEP = frozenset({"withheld"})  # the note is the app's own words: no stand-ins needed
@@ -677,7 +677,7 @@ def _withheld(conn, c) -> str | None:
     if st["open"]:
         return None
     return ("Quotes, summaries, topic names and the words of open loops are left out until every privacy check "
-            "before free text leaves passes, and now " + "; ".join(gate.reasons(st)) + ". Waiting and sent in "
+            "before free text leaves passes, and now " + "; ".join(gate.reasons(st)) + ". The Requests page in "
             "tealeaves shows the checks.")
 
 
@@ -903,7 +903,7 @@ FAILED_WINDOW = 15 * 60    # seconds, as for password tries
 
 
 class TokenAuth:
-    """ASGI middleware: a bearer token made on Connected apps, or the server token from secrets.
+    """ASGI middleware: a bearer token made on the Apps page, or the server token from secrets.
     Each token has its own rate limit, and each address its own limit on refused tokens, so nobody can try tokens
     without end. Behind a reverse proxy, set MCP_TRUSTED_PROXIES to the addresses it connects from, so the address
     is the client's (from X-Forwarded-For) and one client's wrong tokens don't lock out the rest. The caller is
@@ -968,7 +968,7 @@ HEARTBEAT_SECONDS = 300  # every 5 minutes: each beat is a database write, so no
 
 
 def beat() -> None:
-    """Note that the MCP server is up, so Connected apps can tell when it isn't, and drop the records of
+    """Note that the MCP server is up, so the Apps page can tell when it isn't, and drop the records of
     calls older than mcp.calls_keep_days (#252)."""
     with db.tx() as conn:
         cfg.set_state(conn, "mcp_heartbeat", datetime.now(timezone.utc).isoformat())

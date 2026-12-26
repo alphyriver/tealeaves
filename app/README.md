@@ -14,7 +14,7 @@ doc (snapshots in `../docs/`).
 
 | Service | What it does | Port (host) |
 |---|---|---|
-| postgres | Messages, scores, rollups, findings, pseudonyms (encrypted), settings | 127.0.0.1:5433 |
+| postgres | Messages, scores, rollups, model results, pseudonyms (encrypted), settings | 127.0.0.1:5433 |
 | importer | Watches `data/inbox` for Telegram exports (JSON, HTML or a zip of either); optional nightly pull (off) | none |
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metrics push (GPU) | none |
 | api | Settings, tracking, exclusions, approvals, outbound log, anonymiser preview | 127.0.0.1:8080 |
@@ -195,7 +195,7 @@ not covered by the recorded git commit.
 1. In Telegram Desktop: Settings, Advanced, Export Telegram data. Tick personal chats, private
    groups and "Account information", untick media (photos, videos, files) to keep it small,
    choose **Machine-readable JSON**, and set the date range to all time.
-2. Upload `result.json`, or the export's `.zip`, on the Import card of the status page, or copy
+2. Upload `result.json`, or the export's `.zip`, on the Import page, or copy
    the file, the zip or the export folder to `data/inbox/`. The importer picks it up within a
    minute. From a zip it takes only the chat data (`result.json` or the `messages*.html` pages),
    never the media, and at most `import.max_extract_bytes` of it (2 GiB). Importing the same
@@ -227,7 +227,7 @@ prints the share caught. The set is written with Singapore's patterns in mind, s
 `anonymiser.regions`; a file of your own runs with your regions as they are. The result also shows on the
 Pipeline dashboard. A string counts as caught only if neither it nor any word of it of three or more characters is left, in any case. Write your own test file
 in the same format (`tests/anonymiser_testset.jsonl`) with real-looking lines from your chats to
-get an honest number; keep that file on the server. The Preview page shows exactly what a line
+get an honest number; keep that file on the server. The Privacy checks page shows exactly what a line
 would look like after pseudonymising.
 
 ## Train the name-detection model
@@ -303,7 +303,7 @@ are printed.
    settings doesn't count. After
    wiping the database, train again with `--replace` or switch to GLiNER, and restart the names service: weights
    trained on another archive, or before the archive was recorded with them, keep the label tasks waiting. The
-   checks before sending, on Waiting and sent, list each one.
+   Privacy checks page lists each one.
 
 ## Faster mood scoring
 
@@ -358,9 +358,9 @@ answer, or label from a fixed list in a result) and `manifest.json` (the run, ea
 SHA-256, and how many values were left out). Message text, quotes, evidence references, topic names
 and anything else a model wrote in its own words are never written. Exporting again replaces the files.
 
-## The analysis log
+## Findings
 
-Before you look at a run's numbers, open Analysis log in the contents and write the question, what you
+Before you look at a run's numbers, open Findings in the menu and write the question, what you
 expect to find and the run it is about. Add what you found once you have looked. The question and the
 expectation can't be changed after they are saved, so each entry shows what was expected before the data
 was opened. Entries are kept in the database, so they are backed up with the rest; the dashboards' role
@@ -379,7 +379,7 @@ percent-format scripts, so they open as notebooks in Jupyter or VS Code, and the
 Each one connects only as `grafana_ro`, the dashboards' role, which reads only the views in schema `grafana`,
 and refuses any other connection. It prints a Markdown report that names the run it is
 about. From another machine, set `TEALEAVES_RO_URL` to the role's address. Write the question and what you
-expect in the analysis log before you run one, and paste the finding there afterwards.
+expect on the Findings page before you run one, and add what you found there afterwards.
 
 ## Sending work to an outside model (off by default)
 
@@ -388,14 +388,14 @@ point the `outside-reader` alias in `litellm/config.yaml` at any model LiteLLM s
 key in `secrets/outside_model_api_key` (the shipped file reads it as `OUTSIDE_MODEL_API_KEY`;
 `tools/make_secrets.sh` copies an older `secrets/anthropic_api_key` into it once), `docker compose restart
 litellm`, then set the route. With the default "per job type" preview, the first payload of each job type waits on the
-Approvals page; approving the type lets the rest of that type through until you revoke it. Every
-payload that leaves is listed on Waiting and sent. Results come back with the pseudonyms swapped
+Requests page; approving the type lets the rest of that type through until you revoke it. Every
+payload that leaves is listed on the Requests page. Results come back with the pseudonyms swapped
 back to names on the server.
 
 ## Connect an AI client through MCP
 
 The MCP endpoint is `http://<server>:8081/mcp` (streamable HTTP). Make a token for each app on
-Connected apps: it shows the value once, keeps only a hash, and lets you limit the token to some tools,
+the Apps page: it shows the value once, keeps only a hash, and lets you limit the token to some tools,
 rotate it (the old value works for 10 more minutes) or revoke it. Send it as `Authorization: Bearer <token>`.
 The token in `secrets/mcp_token`, if present, still works as "the server token", with the read tools it had
 before newer ones came (newer tools go only to tokens made on the page with them ticked); once every app
@@ -403,11 +403,11 @@ uses a token made on the page, remove that file and restart the MCP server.
 
 To reach the server from elsewhere, set `MCP_BIND` and `MCP_ALLOWED_HOSTS` (for example
 `tealeaves-mcp.example.home:443`) in `.env`, put it behind your reverse proxy, and set `mcp.public_url` in
-config.yaml so Connected apps shows that address. Set `mcp.internal_url` (for example
-`http://mcp:8081`) too, and Connected apps asks the server's `/healthz` each time it opens, instead of going by
+config.yaml so the Apps page shows that address. Set `mcp.internal_url` (for example
+`http://mcp:8081`) too, and the Apps page asks the server's `/healthz` each time it opens, instead of going by
 the note the server writes every 5 minutes. Everything it returns uses pseudonyms, for every
-token. Each call is recorded on Connected apps with its token, and what it returned is listed on
-Waiting and sent. Clients that add servers from a terminal take the same three things: the name `tealeaves`, the address
+token. Each call is recorded on the Apps page with its token, and what it returned is listed on
+the Requests page. Clients that add servers from a terminal take the same three things: the name `tealeaves`, the address
 and the `Authorization` header.
 
 ## Optional: pull straight from Telegram
@@ -417,7 +417,7 @@ you. Off until you log in:
 1. Create an app at my.telegram.org (any name, platform "Other") and save its api_id and api_hash in
    `secrets/telegram_api_id` and `secrets/telegram_api_hash` (the setup script made them empty), then restart
    the api and importer.
-2. Open **Add chats**, enter your phone number, then the code Telegram sends to your app, then
+2. Open **Import**, enter your phone number, then the code Telegram sends to your app, then
    your two-step verification password if you have one (it goes straight to Telegram, never stored).
    The login is stored in the database, encrypted with `secrets/session.key`, and shows in Telegram
    under Settings › Devices. "Disconnect" ends it there too. (`python -m tealeaves telegram-login` does
@@ -436,7 +436,7 @@ you. Off until you log in:
 
 ## Forgetting someone
 
-A person's profile page (People, then their name), Forget: blanks their message text, deletes their profile picture, scores, findings,
+A person's profile page (People, then their name), Forget: blanks their message text, deletes their profile picture, scores, results,
 pseudonyms and metrics, and excludes them from future imports. It cannot be undone.
 
 ## Tested before handover, and what was not

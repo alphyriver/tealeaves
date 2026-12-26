@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_coverage.html" import loop_read %}
-{% block title %}{{ 'Your style with each person' if which == 'style' else 'What you owe' }}{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/you">You</a> / {{ 'Your style with each person' if which == 'style' else 'What you owe' }}</p>{% endblock %}
+{% block title %}{{ 'Your style' if which == 'style' else 'What you owe' }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/you">You</a> / {{ 'Your style' if which == 'style' else 'What you owe' }}</p>{% endblock %}
 {% block body %}
 {% if which == 'style' %}
 <p class="key">How you write to each person you've sent at least five messages to one to one, set against your own average across everyone. More messages first. Figures in brackets, and the emoji and style matching columns, are the difference from your own average.</p>

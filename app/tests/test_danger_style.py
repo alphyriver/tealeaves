@@ -39,7 +39,7 @@ def test_enter_in_a_form_never_presses_a_destructive_button_ahead_of_a_safe_one(
             assert danger[-1] and sum(danger) == 1, (name, form[:80])
 
 
-@pytest.mark.parametrize("name", ["ask.html", "ask_question.html", "events.html", "log.html"])
+@pytest.mark.parametrize("name", ["ask.html", "ask_question.html", "events.html", "findings.html"])
 def test_a_delete_asks_first_and_says_what_goes_and_what_stays(name):
     (form,) = [f for n, f in FORMS if n == name and 'class="danger"' in f]
     assert "data-confirm=" in form and "be undone" in form

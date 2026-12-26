@@ -1,6 +1,6 @@
 """A request held for the outside model budget is released once what it needs fits, not over and over (#283): one
 larger than the whole budget stays until the budget is raised, one that fits only next month goes then, and
-Waiting and sent says which is which. The chats are made up and the model is a stand-in. Needs DATABASE_URL (see
+The Requests page says which is which. The chats are made up and the model is a stand-in. Needs DATABASE_URL (see
 conftest.py)."""
 import os
 
@@ -50,7 +50,7 @@ def _statuses(conn, *ids):
 def _privacy():
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
-    return _flat(TestClient(app).get("/sharing").text)
+    return _flat(TestClient(app).get("/requests").text)
 
 
 def test_a_request_larger_than_the_whole_budget_stays_until_it_is_raised(conn, fake_llm, outside):
@@ -115,7 +115,7 @@ def test_new_work_for_a_waiting_job_has_its_need_counted_again(conn):
     assert outbound.release_budget_waits(conn, _cfg(1000)) == 1
 
 
-def test_the_privacy_page_tells_the_two_kinds_of_wait_apart(conn):
+def test_the_requests_page_tells_the_two_kinds_of_wait_apart(conn):
     _set(conn, analysis__outside__monthly_token_budget=1000)
     _used(conn, 900)
     _held(conn, 300)

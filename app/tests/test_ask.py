@@ -537,11 +537,11 @@ def test_a_conversation_that_is_gone_says_why(conn):
     assert r.status_code == 303 and "That+conversation+is+gone" in r.headers["location"]
 
 
-def test_the_nav_and_the_checks_before_sending_name_the_ask_page(conn):
+def test_the_menu_and_the_privacy_checks_name_the_ask_page(conn):
     from pathlib import Path
     tpl = Path(__file__).resolve().parents[1] / "tealeaves" / "api" / "templates"
     assert "{{ entry('/ask', 'Ask') }}" in (tpl / "base.html").read_text()
-    assert "answered here by your own model and never sent out" in (tpl / "sharing_checks.html").read_text()
+    assert "answered here by your own model and never sent out" in (tpl / "requests_checks.html").read_text()
     assert 'data-live-every="off"' in (tpl / "ask_question.html").read_text()
     js = (tpl.parent / "static" / "live.js").read_text()
     assert 'liveEvery === "off"' in js

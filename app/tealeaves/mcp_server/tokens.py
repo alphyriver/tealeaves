@@ -1,4 +1,4 @@
-"""Tokens for apps that call the MCP server (#44), shared by Connected apps and the MCP server.
+"""Tokens for apps that call the MCP server (#44), shared by the Apps page and the MCP server.
 
 A token is a long random value. tealeaves keeps only its SHA-256 hash and its last 4 characters: the value is
 shown once, when it is made, and can't be shown again. A token is random and 256 bits long, so a plain hash is
@@ -40,7 +40,7 @@ READ_TOOLS = {
     "import_status": "Import status (counts)",
 }
 # The server token keeps the tools it had before new ones came (#1): a new tool reaches an app only on a token made
-# or changed on Connected apps with it ticked, as tokens made before it don't list it either.
+# or changed on the Apps page with it ticked, as tokens made before it don't list it either.
 SERVER_TOOLS = ("list_people", "person_profile", "self_profile", "get_metrics", "open_loops")
 # Free text with stand-ins (#1): conversation summaries, topic names, life events and search over summaries. A name
 # the anonymiser misses would go out with them, so they have their own preset, like the check tools, and every one

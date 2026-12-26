@@ -1,5 +1,5 @@
 """Status takes in the Telegram pull history (#37): what started each pull, how far a running one has got,
-the latest few imports with the rest on /imports (50 to a page), and step notes that say what they wait for.
+the latest few imports with the rest on /import/history (50 to a page), and step notes that say what they wait for.
 
 Needs DATABASE_URL (see conftest.py); skipped without it.
 """
@@ -58,37 +58,40 @@ def test_status_shows_the_latest_six_and_links_to_the_rest(conn):
     page = _get("/chats")
     imports = page.split('data-key="imports"')[1].split("</section>")[0]
     assert imports.count("data-import=") == 6
-    assert '<a href="/imports">All 9 imports</a>' in imports
+    assert '<a href="/import/history">All 9 imports</a>' in imports
 
 
 def test_status_links_to_no_list_when_everything_fits(conn):
     _imports(conn, 2)
     conn.commit()
-    assert 'href="/imports"' not in _get("/chats").split('data-key="imports"')[1].split("</section>")[0]
+    assert 'href="/import/history"' not in _get("/chats").split('data-key="imports"')[1].split("</section>")[0]
 
 
 def test_the_full_list_pages_at_fifty_and_keeps_the_filter_in_the_url(conn):
     _imports(conn, 110)
     _imports(conn, 3, source="desktop_json")
     conn.commit()
-    page = _get("/imports?page=2")
+    page = _get("/import/history?page=2")
     assert page.count("data-import=") == 50
     assert "51–100 of 113" in page
-    assert 'href="/imports?page=1" rel="prev">Previous</a>' in page and 'href="/imports?page=3" rel="next">Next</a>' in page
-    assert re.search(r'href="/imports\?page=2" aria-current="page">2</a>', page)
+    assert 'href="/import/history?page=1" rel="prev">Previous</a>' in page and 'href="/import/history?page=3" rel="next">Next</a>' in page
+    assert re.search(r'href="/import/history\?page=2" aria-current="page">2</a>', page)
 
-    uploads = _get("/imports?show=uploads")
+    assert '<p class="crumb"><a href="/import">Import</a></p>' in page  # the menu marks Import too, as it's under /import
+    assert re.search(r'href="/import" aria-current="page">\s*<span>Import<', page)
+
+    uploads = _get("/import/history?show=uploads")
     assert uploads.count("data-import=") == 3 and "1–3 of 3" in uploads
     assert 'aria-current="page">Uploaded exports</a>' in uploads
     assert 'aria-label="Pages"' in uploads and "Next</a>" not in uploads.split('aria-label="Pages"')[1]
 
-    pulls = _get("/imports?show=pulls&page=99")  # past the end: the last page
-    assert "101–110 of 110" in pulls and 'href="/imports?show=pulls&amp;page=2" rel="prev"' in pulls
-    assert _get("/imports?show=nonsense").count("data-import=") == 50  # an unknown filter shows everything
+    pulls = _get("/import/history?show=pulls&page=99")  # past the end: the last page
+    assert "101–110 of 110" in pulls and 'href="/import/history?show=pulls&amp;page=2" rel="prev"' in pulls
+    assert _get("/import/history?show=nonsense").count("data-import=") == 50  # an unknown filter shows everything
 
 
 def test_the_full_list_when_empty(conn):
-    page = _get("/imports?show=pulls")
+    page = _get("/import/history?show=pulls")
     assert "No Telegram pulls yet." in page and 'aria-label="Pages"' not in page
 
 
@@ -113,4 +116,4 @@ def test_import_times_show_in_the_configured_timezone(conn, singapore):
     conn.execute("""INSERT INTO imports (platform, source, status, started_at)
                     VALUES ('telegram', 'api', 'done', '2026-12-19 16:22:00+00')""")
     conn.commit()
-    assert "20 Dec, 00:22" in _get("/imports")  # in Asia/Singapore, as configured
+    assert "20 Dec, 00:22" in _get("/import/history")  # in Asia/Singapore, as configured

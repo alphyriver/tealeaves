@@ -5,5 +5,5 @@
 <section class="wide" id="imports" data-key="imports"{% if running %} hx-get="/chats/imports" hx-trigger="every 10s" hx-swap="outerHTML"{% endif %}>
 <h2>Recent imports</h2>
 {{ imports_table(imports, last_pull, pull_waiting) }}
-{% if imports_total > imports|length %}<p><a href="/imports">All {{ "{:,}".format(imports_total) }} imports</a></p>{% endif %}
+{% if imports_total > imports|length %}<p><a href="/import/history">All {{ "{:,}".format(imports_total) }} imports</a></p>{% endif %}
 </section>

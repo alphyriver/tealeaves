@@ -1,5 +1,5 @@
-{% extends "base.html" %}{% block title %}Checks before sending{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/sharing#checks">Waiting and sent</a></p>{% endblock %}
+{% extends "base.html" %}{% block title %}Privacy checks{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/requests#checks">Requests</a></p>{% endblock %}
 {% block body %}
 <p class="lede">Anything that leaves this server first goes through these checks, which replace names, numbers and places. Your own model reads your chats here, with {{ 'stand-ins in place of real names' if own_reads == 'stand_ins' else 'real names' }}. A question on Ask is answered here by your own model and never sent out. <a href="/settings/sharing">Choose what may leave</a></p>
 
@@ -17,16 +17,16 @@
 <dt>Stored here</dt><dd>{{ sample.stored }}</dd>
 <dt>Sent out</dt><dd>{{ sample.sent|highlight }}</dd>
 </dl>
-<p class="key">Names, numbers and places replaced: {{ sample.replaced }}.{% if not text %} <a href="/sharing/checks?sample=1#sees">Show another message</a>{% endif %}</p>
+<p class="key">Names, numbers and places replaced: {{ sample.replaced }}.{% if not text %} <a href="/requests/checks?sample=1#sees">Show another message</a>{% endif %}</p>
 {% elif asked or not has_messages %}
 <p class="key">Once you have messages here, a message from your own chats can be shown before and after the anonymiser. Or try your own text.</p>
 {% else %}
 <p class="key">See a message from your own chats before and after names, numbers and places are replaced. Nothing on this page is sent anywhere.</p>
-<p><a href="/sharing/checks?sample=1#sees">Show a message from your chats</a></p>
+<p><a href="/requests/checks?sample=1#sees">Show a message from your chats</a></p>
 {% endif %}
-<form method="get" action="/sharing/checks#sees" class="stack">
+<form method="get" action="/requests/checks#sees" class="stack">
 <label for="try-text">Try your own text</label>
 <textarea id="try-text" name="text" rows="3">{{ text }}</textarea>
-<div><button>Show what would be sent</button>{% if text %} <a href="/sharing/checks?sample=1#sees">Show a message from your chats instead</a>{% endif %}</div>
+<div><button>Show what would be sent</button>{% if text %} <a href="/requests/checks?sample=1#sees">Show a message from your chats instead</a>{% endif %}</div>
 </form>
 {% endblock %}

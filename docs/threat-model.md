@@ -110,7 +110,7 @@ Replace the file in `app/secrets/` (keep group 10001 and mode 640), then do what
 | `admin_password` | Takes effect at the next sign-in. Sessions already open stay open; end them with Sign out on other devices, under Settings, Account, Sign-in. |
 | `grafana_db_password` | Restart `api`; it sets the role's password at start. Give Grafana the new one. |
 | `postgres_password` | Change the role's password in Postgres first (`ALTER ROLE`), then replace the file and restart every service that reads it. |
-| `mcp_token` | Restart `mcp`. Tokens made on the Connected apps page rotate there instead; the old value works for 10 more minutes. |
+| `mcp_token` | Restart `mcp`. Tokens made on the Apps page rotate there instead; the old value works for 10 more minutes. |
 | `litellm_master_key`, `model_server_api_key`, `outside_model_api_key` | Restart `litellm`, then the services that read them. |
 | `telegram_api_id`, `telegram_api_hash` | Restart `importer` and `api`; log in to Telegram again if Telegram ends the session. |
 | `oidc_client_secret` | Replace it at the provider and here, or enter it again in Settings, Account, Sign-in. |

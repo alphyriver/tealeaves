@@ -187,7 +187,7 @@ services:
       # Behind a sign-in proxy on a LAN: refuse requests that skip it (tealeaves/api/guard.py).
       API_TRUSTED_PROXIES: ${API_TRUSTED_PROXIES:-}
       API_AUTH_HEADER: ${API_AUTH_HEADER:-}
-    ports: ["${API_BIND:-127.0.0.1}:8080:8080"]   # settings and approvals page: put it behind your OIDC proxy
+    ports: ["${API_BIND:-127.0.0.1}:8080:8080"]   # the web app, Settings and Requests included: put it behind your OIDC proxy
     volumes:
       - ./config:/config:ro
       - ./data:/data

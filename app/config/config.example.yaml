@@ -14,7 +14,7 @@ import:
   schedule: "0 3 * * *"         # when the optional nightly pull runs
   platforms:
     telegram:
-      api_pull: false           # the nightly pull; log in on the Add chats page first
+      api_pull: false           # the nightly pull; log in on the Import page first
       selection: ask            # what happens to a new chat: all_except (pulled), ask (waits for your answer on the Chats page) or only (left out)
       profile_pictures: true    # fetch the Telegram pictures of the people you track or analyse, and yours; false shows initials
 
@@ -98,8 +98,8 @@ metrics:
 
 mcp:
   enabled: true
-  # public_url: https://tealeaves-mcp.example.lan/mcp   # the address apps use, shown on Connected apps
-  # internal_url: http://mcp:8081   # where tealeaves reaches it inside the stack; Connected apps asks its /healthz
+  # public_url: https://tealeaves-mcp.example.lan/mcp   # the address apps use, shown on the Apps page
+  # internal_url: http://mcp:8081   # where tealeaves reaches it inside the stack; the Apps page asks its /healthz
   calls_keep_days: 180          # each call's record (tool, token, size) is kept this long; 0 keeps them all (#252)
 
 exports:

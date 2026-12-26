@@ -3,7 +3,7 @@
 The outside route is off unless a job is routed to the outside model (analysis.routes) and sending to it is on
 (analysis.outside.enabled); a reviewing model reaches tealeaves through the MCP server, whose responses all go
 through log_mcp. Items that carry conversation text (the Checks labelling tools, #176) also pass
-hold_for_mcp: the first of each kind waits for your approval on Waiting and sent.
+hold_for_mcp: the first of each kind waits for your approval on the Requests page.
 
 send_to_outside() takes a CleanPayload (made only by Anonymiser.pseudonymise), holds the job while the privacy
 gate is shut (gate.py, #235), refuses excluded people, holds the job for preview until you approve its job type,
@@ -53,11 +53,11 @@ class OverBudget(Exception):
 
 APPROVAL_DAYS = 30  # approving a whole kind of request lasts this long, then it asks again
 
-# What each kind of request is called on Waiting and sent.
+# What each kind of request is called on the Requests page.
 PURPOSES = {
     "session_summary": "Conversation summary", "open_loops": "Open loops", "topics": "Topics",
     "person_labels": "How someone comes across", "self_profile": "Your own profile", "ask": "A question you asked",
-    "preview": "Anonymiser preview",
+    "preview": "Privacy check preview",
     "check_labels": "The reviewing model's labels for a conversation",
     "check_short": "The reviewing model's labels for a short conversation",
     "check_pairs": "The reviewing model's pick between two summaries",
@@ -185,7 +185,7 @@ FINDERS = ("presidio", "name_model", "llm_sweep")
 
 
 def caught(clean: CleanPayload) -> int:
-    """How many different names and other details in a payload only the checks before sending found (#226)."""
+    """How many different names and other details in a payload only the privacy checks found (#226)."""
     return len({r["token"] for r in clean.replacements if r.get("source") in FINDERS})
 
 
@@ -275,7 +275,7 @@ def lock_sources(conn, session_ids) -> bool:
 def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_item_id: int | None = None,
                  person_ids=(), session_ids=()) -> str:
     """Whether an MCP item that carries conversation text may go: "go", "held" (it waits for your approval on
-    Waiting and sent, which it is put on now), "rejected" (you declined it) or "gone" (its check item or a conversation
+    the Requests page, which it is put on now), "rejected" (you declined it) or "gone" (its check item or a conversation
     it was made from was deleted, by Forget perhaps, before it could be held). The same approval as the outside route: approving the kind lasts
     APPROVAL_DAYS; with "Ask about every request", every item waits. The held row names what it was made from (the
     check item, its people and conversation), so Forget and deleting a chat delete it (purge_previews, #275)."""
@@ -309,7 +309,7 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_
 
 
 def purge_previews(conn, person_ids=(), session_ids=()) -> int:
-    """Delete the requests on Waiting and sent made from these people's or conversations' text, waiting or decided
+    """Delete the requests on the Requests page made from these people's or conversations' text, waiting or decided
     (#275): a row linked to one of them, an outside model request of a job about one of these people or about a
     chat these conversations are in, or a row whose replacements hold a stand-in of one of these people. A row that
     doesn't name its conversations (made before they were recorded), or names one that is gone (grouped again since), goes when it is about the person these chats are

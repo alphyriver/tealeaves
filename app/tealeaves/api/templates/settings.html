@@ -57,7 +57,7 @@
 <div class="what">
 <h3>{{ r.title }}{% if one %}{{ chip(r.fields[0]) }}{% endif %}</h3>
 <p>{{ r.explain }}
-{%- if r.id == 'asking' %} <a href="/sharing#approved">See or stop {{ approved ~ ' approval' ~ ('s' if approved != 1) if approved else 'approvals' }}</a>
+{%- if r.id == 'asking' %} <a href="/requests#approved">See or stop {{ approved ~ ' approval' ~ ('s' if approved != 1) if approved else 'approvals' }}</a>
 {%- elif r.id == 'budget' %} Used this month: {{ '{:,}'.format(used) }} tokens.
 {%- elif r.id == 'length' and short_effect %} {{ short_effect }}{% endif %}</p>
 {% if r.id == 'pull_time' and sp.daily_time(values[r.fields[0].key]) is none %}<p>config.yaml runs it on the schedule <code>{{ values[r.fields[0].key] }}</code>. Pick a time to run it once a day instead.</p>{% endif %}
@@ -65,7 +65,7 @@
 </div>
 <div class="how">
 {%- if r.id == 'telegram_id' -%}
-<p>{{ 'Connected.' if telegram else 'Not connected.' }} <a href="/add-chats#telegram">{{ 'Change the connection' if telegram else 'Connect Telegram' }}</a></p>
+<p>{{ 'Connected.' if telegram else 'Not connected.' }} <a href="/import#telegram">{{ 'Change the connection' if telegram else 'Connect Telegram' }}</a></p>
 <div class="kv"><label for="{{ fid(r.fields[0]) }}">Telegram user id</label>{{ control(r.fields[0]) }}</div>
 {%- elif r.id == 'signin' -%}
 <p>{{ signin_now }}. <a href="/settings/signin">Manage sign-in</a></p>
@@ -78,7 +78,7 @@
 <div class="kv">{% for f in r.fields %}{% if f.kind in ('bool', 'tick') %}<div class="whole">{{ control(f) }}</div>{% else %}<label for="{{ fid(f) }}">{{ f.label }}{{ chip(f) }}</label>{{ control(f) }}{% endif %}{% endfor %}</div>
 {%- else -%}
 {{ control(r.fields[0]) }}
-{%- if r.id == 'pull_time' %}<p class="note">{{ tz }} time.{% if not nightly %} Nightly pulls are off. <a href="/add-chats#telegram">Turn nightly pulls on</a>{% endif %}</p>{% endif %}
+{%- if r.id == 'pull_time' %}<p class="note">{{ tz }} time.{% if not nightly %} Nightly pulls are off. <a href="/import#telegram">Turn nightly pulls on</a>{% endif %}</p>{% endif %}
 {%- endif -%}
 </div>
 </div>

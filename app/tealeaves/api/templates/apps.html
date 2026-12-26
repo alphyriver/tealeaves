@@ -1,7 +1,7 @@
-{% extends "base.html" %}{% block title %}Connected apps{% endblock %}{% block body %}
+{% extends "base.html" %}{% block title %}Apps{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set qerror = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error or qerror %}<p class="bad">{{ error or qerror }}</p>{% endif %}
-<p class="lede">Apps that may ask tealeaves questions, each with a token of its own. They get stand-ins such as Person_001 and never real names, whatever the token. <a href="/sharing#sent">See what was sent to them</a></p>
+<p class="lede">Apps that may ask tealeaves questions, each with a token of its own. They get stand-ins such as Person_001 and never real names, whatever the token. <a href="/requests#sent">See what was sent to them</a></p>
 {% if not mcp_on %}<p class="bad">The MCP server is off: mcp.enabled is false in config.yaml, so no app can connect.</p>{% endif %}
 {% if mcp_down %}<div class="notice bad-notice" role="alert"><p class="title">The MCP server isn't answering.</p>
 <p> Connected apps can't reach tealeaves until it is back.
@@ -71,7 +71,7 @@
 </form>
 <dl class="presets" id="presets">
 <dt>All read tools</dt><dd>People, profiles, open loops, metrics and import status.</dd>
-<dt id="summaries-and-search">Summaries and search</dt><dd>Conversation summaries, topics and life events, and search over the summaries. A missed name would go with that text, so these answer only while every check before sending passes. <a href="/sharing/checks">See the checks</a></dd>
+<dt id="summaries-and-search">Summaries and search</dt><dd>Conversation summaries, topics and life events, and search over the summaries. A missed name would go with that text, so these answer only while every check before sending passes. <a href="/requests/checks">See the checks</a></dd>
 <dt id="reviewer-checks">Checks by the reviewing model</dt><dd>The conversations the reviewing model labels, and saving its answers. You choose which kinds, and the first of each waits for your OK. <a href="/settings/sharing#reviewer-checks">Choose the kinds</a></dd>
 <dt>Metrics only</dt><dd>Figures over time, and nothing else.</dd>
 </dl>

@@ -66,7 +66,7 @@ def test_five_sections_and_the_first_opens_on_a_computer(conn):
     assert 'class="settings wide index"' in page and "Your names" in page and "in five sections" in page
     page = _text(client.get("/settings/sharing").text)
     for words in ["Sending to an outside model", "No, everything stays here", "Asking before a send",
-                  "Where each job runs", "Checks before sending",
+                  "Where each job runs", "Privacy checks",
                   "3 more settings appear when this is Yes: asking before a send, where each job runs and the monthly budget."]:
         assert words in page
     assert client.get("/settings/nope", follow_redirects=False).headers["location"] == "/settings"
@@ -137,7 +137,7 @@ def test_sending_to_outside_no_keeps_routes_but_sends_nothing(conn):
 
 
 @needs_db
-def test_the_checks_before_sending_show_and_save_while_the_outside_model_is_off(conn):
+def test_the_privacy_checks_show_and_save_while_the_outside_model_is_off(conn):
     """They decide what a connected app gets too, so they never wait for a Yes to the outside model."""
     from tealeaves import config as cfg
     client = _client()

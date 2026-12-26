@@ -1,5 +1,5 @@
-"""Waiting and sent (#226): what's waiting for your OK, approvals by kind that last 30 days, what has left this server
-(described in structure and counts only), the checks before sending, and the names they found.
+"""Requests (#226): what's waiting for your OK, approvals by kind that last 30 days, what has left this server
+(described in structure and counts only), the privacy checks, and the names they found.
 Needs DATABASE_URL (see conftest.py)."""
 import os
 import re
@@ -51,13 +51,13 @@ def test_a_send_is_described_in_counts_only():
 
 
 def test_every_part_explains_itself_when_empty(conn, key):
-    page = _flat(_client().get("/sharing").text)
+    page = _flat(_client().get("/requests").text)
     for part in ("Nothing is waiting for your OK.", "Approved for 30 days None, so every kind of request asks first.",
                  "Nothing has left this server.", "They haven&#39;t been tested on your own chats yet.",
                  "0 names found in your chats are being replaced; 0 are retired."):
         assert part in page, part
-    assert "Once you have messages here" in _flat(_client().get("/sharing/checks").text)
-    assert "Nothing has left this server yet." in _client().get("/sharing/sent").text
+    assert "Once you have messages here" in _flat(_client().get("/requests/checks").text)
+    assert "Nothing has left this server yet." in _client().get("/requests/sent").text
 
 
 def test_a_waiting_request_can_be_approved_for_its_kind(conn, key, gate_open):
@@ -69,25 +69,25 @@ def test_a_waiting_request_can_be_approved_for_its_kind(conn, key, gate_open):
                             '[{"token": "Person_001"}]')""", (jid,))
     conn.commit()
     client = _client()
-    page = client.get("/sharing").text
+    page = client.get("/requests").text
     assert "Topics, 3 summaries To the outside model. About " in _flat(page) and "checks passed." in _flat(page)
     assert page.count('name="kind"') == 1 and "let that kind go without asking for 30 days" in page  # one tick for the list
     pid = conn.execute("SELECT id FROM outbound_pending").fetchone()[0]
-    preview = client.get(f"/sharing/waiting/{pid}").text
+    preview = client.get(f"/requests/waiting/{pid}").text
     assert "Person_001" in preview and "said hi" in preview and "said hi" not in page
     assert "It holds 3 summaries, about" in _flat(preview) and "Names, numbers and places replaced: 1." in _flat(preview)
-    res = client.post("/sharing/waiting", data={"approve": pid, "kind": "1"}, follow_redirects=False)
+    res = client.post("/requests/waiting", data={"approve": pid, "kind": "1"}, follow_redirects=False)
     assert "Topics+requests+go+without+asking+for+30+days" in res.headers["location"]
     assert outbound.approved_types(conn) == ["topics"]
     assert conn.execute("SELECT status FROM jobs WHERE id = %s", (jid,)).fetchone()[0] == "pending"
-    page = _flat(client.get("/sharing").text)
+    page = _flat(client.get("/requests").text)
     assert re.search(r"Topics, to the outside model, until \d+ \w+\. Stop", page)
-    res = client.post("/sharing/approved/topics/stop", follow_redirects=False)
+    res = client.post("/requests/approved/topics/stop", follow_redirects=False)
     assert "Stopped" in res.headers["location"] and outbound.approved_types(conn) == []
-    assert "no+longer+waiting" in client.post("/sharing/waiting", data={"decline": pid},
+    assert "no+longer+waiting" in client.post("/requests/waiting", data={"decline": pid},
                                             follow_redirects=False).headers["location"]
-    assert "no+longer+waiting" in client.get(f"/sharing/waiting/{pid}", follow_redirects=False).headers["location"]
-    assert client.post("/sharing/waiting", data={}, follow_redirects=False).headers["location"] == "/sharing#waiting"
+    assert "no+longer+waiting" in client.get(f"/requests/waiting/{pid}", follow_redirects=False).headers["location"]
+    assert client.post("/requests/waiting", data={}, follow_redirects=False).headers["location"] == "/requests#waiting"
 
 
 def test_the_tick_is_left_out_when_every_request_asks(conn, key):
@@ -102,12 +102,12 @@ def test_the_tick_is_left_out_when_every_request_asks(conn, key):
     cfg.set_ui_setting(conn, "analysis.outside.require_preview", "always")
     conn.commit()
     client = _client()
-    page, preview = client.get("/sharing").text, client.get(f"/sharing/waiting/{pid}").text
+    page, preview = client.get("/requests").text, client.get(f"/requests/waiting/{pid}").text
     assert 'name="kind"' not in page + preview
     assert "To the reviewing model, through a connected app." in _flat(page) and "About 2 tokens" in _flat(preview)
     assert "About 2 tokens." in _flat(page) and "checks passed" not in page  # not while one still has to pass
-    res = client.post(f"/sharing/waiting/{pid}", data={"action": "approve", "kind": "1"}, follow_redirects=False)
-    assert res.headers["location"].startswith("/sharing?msg=Approved") and outbound.approved_types(conn) == []
+    res = client.post(f"/requests/waiting/{pid}", data={"action": "approve", "kind": "1"}, follow_redirects=False)
+    assert res.headers["location"].startswith("/requests?msg=Approved") and outbound.approved_types(conn) == []
 
 
 def test_a_send_counts_the_names_only_the_checks_found(conn, key):
@@ -122,7 +122,7 @@ def test_a_send_counts_the_names_only_the_checks_found(conn, key):
                     VALUES ('outside', 'topics', 'h', 1, now() - interval '40 days')""")  # from before it was counted
     conn.commit()
     assert conn.execute("SELECT caught FROM outbound_log ORDER BY id").fetchall() == [(2,), (0,), (None,)]
-    tags = re.findall(r'<td class="tagged"><span class="tag[^"]*">([^<]+)', _client().get("/sharing").text)
+    tags = re.findall(r'<td class="tagged"><span class="tag[^"]*">([^<]+)', _client().get("/requests").text)
     assert sorted(tags) == ["2 names caught", "Checked", "Passed"]
 
 
@@ -149,10 +149,10 @@ def test_the_send_log_shows_eight_then_pages(conn, key):
                       f"Send {i:02}: 3 people", 2048 if i == 0 else 300, i))
     conn.commit()
     client = _client()
-    page = _flat(client.get("/sharing").text)
+    page = _flat(client.get("/requests").text)
     assert "Send 00: 3 people Approved by you 10 tokens" in page and "Send 07" in page and "Send 08" not in page
-    assert "Showing 8 of 60. Size in tokens. All sent requests" in page and "Connected app" in page
-    full = _flat(client.get("/sharing/sent?page=2").text)
+    assert "Showing 8 of 60. Size in tokens. See every sent request" in page and "Connected app" in page
+    full = _flat(client.get("/requests/sent?page=2").text)
     assert "51–60 of 60" in full and "Send 50" in full and "Send 49" not in full
 
 
@@ -162,27 +162,21 @@ def test_what_an_outside_model_sees(conn, key, singapore):
     conn.execute("UPDATE messages SET body = 'see you at the climbing gym on Saturday, it opens at nine'")
     conn.commit()
     client = _client()
-    page = _flat(client.get("/sharing/checks").text)  # a visit alone runs no anonymiser (#161)
+    page = _flat(client.get("/requests/checks").text)  # a visit alone runs no anonymiser (#161)
     assert "Stored here" not in page and "Show a message from your chats" in page
-    page = _flat(client.get("/sharing/checks", params={"sample": "1"}).text)
+    page = _flat(client.get("/requests/checks", params={"sample": "1"}).text)
     assert "A message from your own chats" in page and "Stored here see you at the climbing gym" in page
     assert "Show another message" in page
-    page = _flat(client.get("/sharing/checks", params={"text": "Call Ana on 9123 4567"}).text)
+    page = _flat(client.get("/requests/checks", params={"text": "Call Ana on 9123 4567"}).text)
     assert "Your text" in page and "Stored here Call Ana on 9123 4567" in page
     sent = page.split("Sent out")[1].split("Names, numbers")[0]
     assert "9123 4567" not in sent
 
 
-def test_the_old_pages_lead_here(conn):
+def test_the_menu_calls_it_requests(conn):
     client = _client()
-    assert client.get("/approvals", follow_redirects=False).headers["location"] == "/sharing#waiting"
-    assert client.get("/outbound", follow_redirects=False).headers["location"] == "/sharing/sent"
-    assert client.get("/preview?text=hi there", follow_redirects=False).headers["location"] == "/sharing/checks?text=hi+there#sees"
-    for old, new in (("/privacy", "/sharing"), ("/privacy/sent?page=2", "/sharing/sent?page=2"),
-                     ("/privacy/finds", "/sharing/names")):
-        assert client.get(old, follow_redirects=False).headers["location"] == new
-    nav = client.get("/sharing/checks").text.split('aria-label="Contents"')[1].split("</nav>")[0]
-    assert ">Waiting and sent<" in nav and "Approvals" not in nav and "Anonymiser preview" not in nav
+    nav = client.get("/requests/checks").text.split('aria-label="Menu"')[1].split("</nav>")[0]
+    assert ">Requests<" in nav
 
 
 def test_finds_can_be_retired_and_restored_by_check_and_day(conn, key, no_presidio, singapore):
@@ -197,29 +191,29 @@ def test_finds_can_be_retired_and_restored_by_check_and_day(conn, key, no_presid
     conn.execute("UPDATE pseudonyms SET created_at = now() - interval '10 days' WHERE token = 'Person_002'")
     conn.commit()
     client = _client()
-    finds = _flat(client.get("/sharing/names").text)
+    finds = _flat(client.get("/requests/names").text)
     assert "Presidio 1 0" in finds and "Name model 0 0 None yet" in finds and "Extra check 2 0" in finds
     today = datetime.now().date().isoformat()
-    res = client.post("/sharing/names", data={"source": "llm_sweep", "since": today, "action": "retire"},
+    res = client.post("/requests/names", data={"source": "llm_sweep", "since": today, "action": "retire"},
                       follow_redirects=False)
     assert "Retired+1+Extra+check+finds+saved+on+or+after" in res.headers["location"]
     assert Anonymiser(conn, cfg.Config.load(conn)).clean_text("Brimley and Ysolde", False)[0] == "Person_002 and Ysolde"
-    finds = _flat(client.get("/sharing/names").text)
+    finds = _flat(client.get("/requests/names").text)
     assert "Extra check 1 1" in finds
-    res = client.post("/sharing/names", data={"source": "llm_sweep", "since": today, "action": "retire"},
+    res = client.post("/requests/names", data={"source": "llm_sweep", "since": today, "action": "retire"},
                       follow_redirects=False)
     assert "No+Extra+check+finds" in res.headers["location"]
-    res = client.post("/sharing/names", data={"source": "llm_sweep", "since": "2020-01-01", "action": "restore"},
+    res = client.post("/requests/names", data={"source": "llm_sweep", "since": "2020-01-01", "action": "restore"},
                       follow_redirects=False)
     assert "Restored+1+" in res.headers["location"]
     assert Anonymiser(conn, cfg.Config.load(conn)).clean_text("Ysolde", False)[0] == "Person_003"
     assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 3  # nothing deleted
-    res = client.post("/sharing/names", data={"source": "llm_sweep", "since": "", "action": "retire"},
+    res = client.post("/requests/names", data={"source": "llm_sweep", "since": "", "action": "retire"},
                       follow_redirects=False)
     assert "error=Choose+the+first+day" in res.headers["location"]
     for bad in ({"source": "known", "since": today, "action": "retire"},
                 {"source": "presidio", "since": today, "action": "delete"}):
-        assert client.post("/sharing/names", data=bad, follow_redirects=False).headers["location"] == "/sharing/names"
+        assert client.post("/requests/names", data=bad, follow_redirects=False).headers["location"] == "/requests/names"
     assert conn.execute("SELECT count(*) FROM pseudonyms WHERE retired_at IS NOT NULL").fetchone()[0] == 0
 
 
@@ -233,21 +227,21 @@ def test_saved_finds_that_are_ordinary_words_can_be_retired_and_restored(conn, k
     a.token_for("person", "Quillon", "presidio")
     conn.commit()
     client = _client()
-    section = client.get("/sharing/names").text.split('id="ordinary"')[1]
+    section = client.get("/requests/names").text.split('id="ordinary"')[1]
     assert "2 of the finds replaced everywhere are ordinary English words" in _flat(section)
     assert "creative, kettle" in section and "Quillon" not in section
-    res = client.post("/sharing/names/ordinary", data={"action": "retire"}, follow_redirects=False)
+    res = client.post("/requests/names/ordinary", data={"action": "retire"}, follow_redirects=False)
     assert "Retired+2+saved+finds+that+are+ordinary+words" in res.headers["location"]
     clean = Anonymiser(conn, cfg.Config.load(conn)).clean_text("kettle, creative and Quillon", False)[0]
     assert clean == "kettle, creative and Person_002"
-    section = _flat(client.get("/sharing/names").text.split('id="ordinary"')[1])
+    section = _flat(client.get("/requests/names").text.split('id="ordinary"')[1])
     assert "None of the finds replaced everywhere is an ordinary English word. 2 retired" in section
-    res = client.post("/sharing/names/ordinary", data={"action": "retire"}, follow_redirects=False)
+    res = client.post("/requests/names/ordinary", data={"action": "retire"}, follow_redirects=False)
     assert "No+saved+finds+that+are+ordinary+words+were+left+to+retire" in res.headers["location"]
-    res = client.post("/sharing/names/ordinary", data={"action": "restore"}, follow_redirects=False)
+    res = client.post("/requests/names/ordinary", data={"action": "restore"}, follow_redirects=False)
     assert "Restored+2+" in res.headers["location"]
-    assert client.post("/sharing/names/ordinary", data={"action": "delete"},
-                       follow_redirects=False).headers["location"] == "/sharing/names"
+    assert client.post("/requests/names/ordinary", data={"action": "delete"},
+                       follow_redirects=False).headers["location"] == "/requests/names"
     assert conn.execute("SELECT count(*) FROM pseudonyms WHERE retired_at IS NOT NULL").fetchone()[0] == 0
     assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 3  # nothing deleted
 
@@ -258,15 +252,15 @@ def test_saved_finds_another_key_saved_are_counted_with_the_way_out(conn, key):
     from cryptography.fernet import Fernet
     from tealeaves import config as cfg
     from tealeaves.privacy import anonymiser as an
-    assert 'data-key="unreadable-finds"' not in _client().get("/sharing/names").text
+    assert 'data-key="unreadable-finds"' not in _client().get("/requests/names").text
     old = an.Keyring(Fernet.generate_key().decode())
     an.Anonymiser(conn, cfg.Config.load(conn), keyring=old, name_detector=None).token_for("person", "Zorbelina",
                                                                                          "presidio")
     conn.commit()
-    page = _client().get("/sharing/names").text
+    page = _client().get("/requests/names").text
     assert 'data-key="unreadable-finds"' in page and "1 saved find is encrypted with a different pseudonym.key" in page
     assert "retire them below" in page
-    page = _flat(_client().get("/sharing").text)
+    page = _flat(_client().get("/requests").text)
     assert "1 can't be read with this pseudonym.key" in page and "Fix the names found" in page
 
 
@@ -275,9 +269,9 @@ def test_a_visit_runs_no_anonymiser_until_an_example_is_asked_for(conn, key, mon
     calls = []
     monkeypatch.setattr(app_mod, "_sample", lambda conn, c, text: calls.append(text) or None)
     client = _client()
-    page = _flat(client.get("/sharing/checks").text)  # no messages yet: nothing to offer
+    page = _flat(client.get("/requests/checks").text)  # no messages yet: nothing to offer
     assert calls == [] and "Once you have messages here" in page and "Show a message" not in page
-    page = _flat(client.get("/sharing/checks", params={"sample": "1"}).text)
+    page = _flat(client.get("/requests/checks", params={"sample": "1"}).text)
     assert calls == [""] and "Once you have messages here" in page
-    client.get("/sharing/checks", params={"text": "hello there"})
+    client.get("/requests/checks", params={"text": "hello there"})
     assert calls == ["", "hello there"]

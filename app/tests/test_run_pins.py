@@ -311,7 +311,7 @@ def test_pages_show_runs_and_pin_them(seeded):
     from tealeaves.api.app import app
     c = TestClient(app)
     base = seeded["pinned_run"]
-    status = c.get("/log").text
+    status = c.get("/findings").text
     assert 'id="runs"' in status and "Before the model switch" in status and "See all 21 runs" in status
     assert f'<td class="acts"><form class="inline" method="post" action="/runs/{base}/pin">' in status
     assert status.count('data-run="') == 8  # latest of seven kinds (asking a question is one), and the pinned count
@@ -328,8 +328,8 @@ def test_pages_show_runs_and_pin_them(seeded):
     assert c.get("/runs/999999", follow_redirects=False).headers["location"] == "/runs?error=No+such+run."
 
     latest = max(seeded_ids(c))
-    r = c.post(f"/runs/{latest}/pin", data={"note": "check", "back": "/log#runs"}, follow_redirects=False)
-    assert r.headers["location"] == f"/log?msg=Pinned+run+{latest}.#runs"
+    r = c.post(f"/runs/{latest}/pin", data={"note": "check", "back": "/findings#runs"}, follow_redirects=False)
+    assert r.headers["location"] == f"/findings?msg=Pinned+run+{latest}.#runs"
     r = c.post(f"/runs/{latest}/pin", data={"pinned": "no", "back": "/runs?show=pinned"}, follow_redirects=False)
     assert r.headers["location"] == f"/runs?show=pinned&msg=Unpinned+run+{latest}."
     r = c.post(f"/runs/{base}/pin", data={"back": "https://evil.example/"}, follow_redirects=False)

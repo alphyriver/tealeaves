@@ -106,7 +106,7 @@ class Checks:
     # ------------------------------------------------------------ what the reader does
 
     def loading(self, width: str) -> None:
-        for path in ("/", "/status", "/people", self.person, "/chats", "/log", "/checks", "/settings/account", "/settings/sharing", "/sharing", "/apps"):
+        for path in ("/", "/status", "/people", self.person, "/chats", "/findings", "/checks", "/settings/account", "/settings/sharing", "/requests", "/apps"):
             p = self.page(width, path)
             moved = p.evaluate("[...moved, ...folds]")
             self.check(f"nothing moves as {path if path != self.person else 'a person page'} loads", moved == [], moved)
@@ -154,7 +154,7 @@ class Checks:
             fades = p.evaluate("window.fades || []")
             pages = [ms for part, ms in fades if part.endswith("(root)") and "group" not in part]
             self.check("the fade takes 200 ms", pages and set(pages) == {200}, fades)
-            self.check("the Contents stay still", not [f for f in fades if "(contents)" in f[0]], fades)
+            self.check("the menu stays still", not [f for f in fades if "(menu)" in f[0]], fades)
         p.go_back(wait_until="commit")
         p.wait_for_url("**/people")
         p.locator("main a[href^='/people/']").first.dblclick()
