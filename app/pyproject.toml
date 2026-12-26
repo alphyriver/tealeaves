@@ -20,7 +20,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-nlp = ["presidio-analyzer>=2.2", "spacy>=3.7,<4"]
+# spacy-pkuseg: the Chinese spaCy model splits words with it. The models themselves are in requirements/models.txt.
+nlp = ["presidio-analyzer>=2.2", "spacy>=3.7,<4", "spacy-pkuseg>=1,<2"]
 # gliner: the name-detection baseline (#67). 0.2.23 and 0.2.24 ask only transformers>=4.57.3. Later releases cap
 # transformers (below 5.2.0 in 0.2.25, below 5.23 in 0.2.30), which would downgrade it under the worker's models in
 # this shared GPU image. PyTorch is in requirements/torch.in: with 2.16, transformers 5.22 can't import

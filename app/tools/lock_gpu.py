@@ -25,7 +25,8 @@ from pip._vendor.packaging.requirements import Requirement
 
 APP = Path(__file__).resolve().parent.parent
 REQ = APP / "requirements"
-# Packages that PyTorch caps and image.txt has newer: gpu.txt, installed last, puts PyTorch's version back.
+# Packages that PyTorch caps and image.txt has newer: gpu.txt, installed last, puts PyTorch's version back. torch.txt
+# takes them from PyPI by address, as PyTorch's own index stops at an old version with a known vulnerability (#351).
 TORCH_CAPS = {"setuptools"}
 MADE_FROM = "# Made by tools/lock.sh from: "
 NEEDS = "# needs of image.txt: "
@@ -36,10 +37,11 @@ def name_of(package: str) -> str:
 
 
 def pins(path: Path) -> dict[str, str]:
-    """name -> version of each package in a lock file."""
+    """name -> version of each package in a lock file, pinned as name==version or as name @ a wheel's address."""
     if not path.exists():
         return {}
-    return {name_of(n): v for n, v in re.findall(r"^([A-Za-z0-9._-]+)==([^\s;\\]+)", path.read_text(), re.M)}
+    found = re.findall(r"^([A-Za-z0-9._-]+)(?:==([^\s;\\]+)| @ \S+/[^/\s-]+-([^/\s-]+)-\S+\.whl)", path.read_text(), re.M)
+    return {name_of(n): version or in_address for n, version, in_address in found}
 
 
 def torch_in() -> list[str]:
@@ -66,26 +68,33 @@ def problems() -> list[str]:
     both = pins(REQ / "gpu.txt").keys() & (pins(REQ / "image.txt").keys() | pins(REQ / "torch.txt").keys()) - TORCH_CAPS
     if both:
         out.append(f"requirements/gpu.txt repeats packages of the other locks: {', '.join(sorted(both))}")
-    image = pins(REQ / "image.txt")
-    for line in (REQ / "gpu.txt").read_text().splitlines() if (REQ / "gpu.txt").exists() else ():
+    return out + [f"the GPU packages need {need}, and requirements/image.txt has {has}"
+                  for need, has in unmet(REQ / "gpu.txt", pins(REQ / "image.txt"))]
+
+
+def unmet(lock: Path, image: dict[str, str]) -> list[tuple[Requirement, str]]:
+    """What lock records that it needs of image.txt (needs, below) and doesn't get, with what image.txt has."""
+    out = []
+    for line in lock.read_text().splitlines() if lock.exists() else ():
         if line.startswith(NEEDS):
             need = Requirement(line.removeprefix(NEEDS))
             has = image.get(name_of(need.name))
             if has is None or not need.specifier.contains(has, prereleases=True):
-                out.append(f"the GPU packages need {need}, and requirements/image.txt has {has or 'none'}")
+                out.append((need, has or "none"))
     return out
 
 
-def needs(packages: list[dict], image: dict[str, str]) -> list[str]:
-    """What packages (pip's metadata) ask of those in image.txt. gpu.txt records it, as CI doesn't build the GPU image:
-    a newer version in image.txt could otherwise break the next release's."""
-    found = set()
-    for p in packages:
-        for r in map(Requirement, p.get("requires_dist", [])):
-            if name_of(r.name) in image and name_of(r.name) not in TORCH_CAPS and (
-                    r.marker is None or r.marker.evaluate({"extra": ""})):
-                found.add(f"{name_of(r.name)}{r.specifier}")
-    return sorted(found)
+def requirements(packages: list[dict]) -> list[Requirement]:
+    """What packages (pip's metadata) ask of others here, without their extras and other systems."""
+    asked = [Requirement(r) for p in packages for r in p.get("requires_dist", [])]
+    return [r for r in asked if r.marker is None or r.marker.evaluate({"extra": ""})]
+
+
+def needs(packages: list[dict], image: dict[str, str] | None = None) -> list[str]:
+    """What packages ask of those in image.txt, or everything they ask without image. gpu.txt records it, as CI doesn't
+    build the GPU image: a newer version in image.txt could otherwise break the next release's."""
+    return sorted({f"{name_of(r.name)}{r.specifier}" for r in requirements(packages)
+                   if image is None or name_of(r.name) in image and name_of(r.name) not in TORCH_CAPS})
 
 
 def resolve(args: list[str], keep: dict[str, str]) -> list[dict]:
@@ -103,6 +112,12 @@ def resolve(args: list[str], keep: dict[str, str]) -> list[dict]:
     return json.loads(r.stdout)["install"]
 
 
+def capped(packages: list[dict]) -> list[dict]:
+    """pip's report of the TORCH_CAPS packages at the newest versions on PyPI that PyTorch and its packages allow."""
+    asked = [f"{name_of(r.name)}{r.specifier}" for r in requirements(packages) if name_of(r.name) in TORCH_CAPS]
+    return resolve(asked, {}) if asked else []
+
+
 def write(lock: str, args: list[str], fixed: dict[str, str], old: dict[str, str], without=frozenset(), image=None) -> None:
     """Resolve args with fixed's versions, and old's where they still fit, and write lock without those packages, with
     what they all need of image's."""
@@ -116,9 +131,12 @@ def write(lock: str, args: list[str], fixed: dict[str, str], old: dict[str, str]
     lines = [MADE_FROM + made_from()[lock]]
     lines += [NEEDS + n for n in needs([i["metadata"] for i in found if name_of(i["metadata"]["name"]) not in (image or {})],
                                        image or {})]
-    wheels = {name_of(i["metadata"]["name"]): (i["metadata"]["version"], i["download_info"]["archive_info"]["hashes"]["sha256"])
-              for i in found}
-    lines += [f"{n}=={v} \\\n    --hash=sha256:{h}" for n, (v, h) in sorted(wheels.items()) if n not in without]
+    pinned = {name_of(i["metadata"]["name"]): (f"=={i['metadata']['version']}", i) for i in found}
+    if lock == "torch.txt":  # installed from PyTorch's index alone, so what comes from PyPI goes in by its address
+        pinned |= {name_of(i["metadata"]["name"]): (f" @ {i['download_info']['url']}", i)
+                   for i in capped([i["metadata"] for i in found])}
+    lines += [f"{n}{at} \\\n    --hash=sha256:{i['download_info']['archive_info']['hashes']['sha256']}"
+              for n, (at, i) in sorted(pinned.items()) if n not in without]
     (REQ / lock).write_text("\n".join(lines) + "\n")
 
 
