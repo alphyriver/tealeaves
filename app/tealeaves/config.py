@@ -34,7 +34,7 @@ DEFAULTS: dict[str, Any] = {
         "platforms": {
             "telegram": {"api_pull": False,
                          # which chats the API pull fetches (telegram_account.SELECTION_MODES): each chat is
-                         # switched on or off on the Telegram page; a new chat is pulled under all_except,
+                         # switched on or off on the Chats page; a new chat is pulled under all_except,
                          # left out under only, and left out but asked about under ask (the default)
                          "selection": "ask",
                          # fetch and show the pictures of the people you track or analyse, and your own (#156)
@@ -305,8 +305,8 @@ def read_secret(name: str, required: bool = True) -> str | None:
 
 
 # Retired config keys (docs/stability.md): the old key -> (the key it is read as, the release that retired it). A
-# retired key keeps working, with a warning, for at least one minor release after the one that retired it. The
-# route value claude (now outside) was retired with analysis.claude.
+# retired key keeps working, with a warning: from 1.0.0 until the next major release, before it for one minor release
+# (#284). The route value claude (now outside) was retired with analysis.claude.
 RETIRED_KEYS = {
     "analysis.claude": ("analysis.outside", "0.10.2"),
     "analysis.models.claude": ("analysis.models.outside", "0.10.2"),

@@ -34,8 +34,9 @@ from starlette.routing import Mount, Route
 
 from .. import check_jobs, check_status
 from .. import config as cfg
-from .. import db
+from .. import db, eligible
 from ..analysis import llm_jobs
+from ..analysis.sessions import SUMMARY_READ
 from ..api import guard
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
@@ -340,16 +341,21 @@ def _numbers_only(v):
 
 def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
     """The latest labels of a kind for a person. text=False (the privacy gate is shut, #234): no quotes, summaries
-    or other words the model wrote, only scores, confidences, evidence and when."""
+    or other words the model wrote, only scores, confidences, evidence and when. None too when it read a conversation
+    in a chat kept out since (#307): its scores were made from all it read, so none of it can be told apart."""
     row = conn.execute(
-        """SELECT payload, confidence, route, model, prompt_version, created_at FROM findings
+        """SELECT payload, confidence, route, model, prompt_version, created_at, input_ref FROM findings
            WHERE kind = %s AND person_id = %s AND superseded_by IS NULL ORDER BY id DESC LIMIT 1""",
         (kind, pid)).fetchone()
     if not row:
         return None
-    payload, conf, route, model, version, created = row
+    payload, conf, route, model, version, created, read = row
     ids: set[int] = set()
     _evidence_ids(payload, ids)
+    every = sorted(ids | set((read or {}).get("session_ids") or []))
+    if conn.execute(f"SELECT {eligible.rests_on_left_out('%(ids)s::bigint[]', '%(pid)s::bigint')}",
+                    {"ids": every, "pid": pid if kind == "label" else None}).fetchone()[0]:
+        return None
     now = datetime.now(timezone.utc)
     sessions = {}
     for sid, started, summary in conn.execute(
@@ -369,10 +375,20 @@ def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
                     "found word for word in their messages."}
 
 
+# Topics whose conversations include one in a chat kept out since: left out until the topics job has run again (#307).
+_TOPIC_LEFT_OUT = eligible.rests_on_left_out(eligible.session_ids("f.payload"), "f.person_id")
+
+
+# The same for open loops, by every conversation the model read to find them, not only the one a loop is cited from.
+_LOOP_LEFT_OUT = eligible.rests_on_left_out(f"(ARRAY[f.session_id] || {eligible.session_ids('f.input_ref')})",
+                                            "f.person_id")
+
+
 def _topics(conn, pid: int, n: int = 10, text: bool = True) -> list[dict]:
     """A person's busiest topics; text=False leaves the names out (#234)."""
     rows = conn.execute(
-        """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
+        f"""SELECT payload FROM findings f WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
+             AND NOT {_TOPIC_LEFT_OUT}
            ORDER BY (payload->>'count')::int DESC LIMIT %s""", (pid, n)).fetchall()
     today = datetime.now(timezone.utc)
     return [{**({"topic": p["name"]} if text else {}), "sessions": p["count"],
@@ -382,9 +398,10 @@ def _topics(conn, pid: int, n: int = 10, text: bool = True) -> list[dict]:
 def _loops(conn, pid: int | None, owner: str, status: str, me: int, text: bool = True) -> list[dict]:
     """Open loops; text=False leaves each loop's words out (#234)."""
     rows = conn.execute(
-        """SELECT f.person_id, f.payload, s.started_at FROM findings f
+        f"""SELECT f.person_id, f.payload, s.started_at, f.input_ref->'read' FROM findings f
            LEFT JOIN sessions s ON s.id = f.session_id
            JOIN persons p ON p.id = f.person_id AND NOT p.excluded
+             AND NOT {_LOOP_LEFT_OUT}
            WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL
              AND (%s::bigint IS NULL OR f.person_id = %s)
              AND (%s = 'any' OR f.payload->>'owner' = %s)
@@ -395,7 +412,9 @@ def _loops(conn, pid: int | None, owner: str, status: str, me: int, text: bool =
     return [{"person_id": p, **({"text": pl.get("text")} if text else {}),
              "owed_by": "Self" if pl.get("owner") == "me" else "them",
              "kind": pl.get("kind"), "status": pl.get("status"),
-             "age_days": (today - started).days if started else None} for p, pl, started in rows]
+             "age_days": (today - started).days if started else None,
+             "conversation_messages": (read or {}).get("original"), "messages_read": (read or {}).get("sent")}
+            for p, pl, started, read in rows]
 
 
 def _tokenise_ids(conn, c, items: list[dict]) -> list[dict]:
@@ -465,8 +484,8 @@ def person_profile(person: str, window_days: int = 180) -> dict:
         since = _since(window_days)
         withheld = _withheld(conn, c)
         last = conn.execute(
-            """SELECT max(m.sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-               WHERE ch.counterpart_person_id = %s""", (pid,)).fetchone()[0]
+            f"""SELECT max(m.sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+               WHERE ch.counterpart_person_id = %s AND {eligible.CHAT}""", (pid,)).fetchone()[0]
         payload = {
             "person": person, "window_days": window_days,
             "last_contact_days_ago": (datetime.now(timezone.utc) - last).days if last else None,
@@ -550,8 +569,9 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
 
 @server.tool(description="Open loops (promises, questions, plans) with who owes them, oldest first. person: token or "
                          "all. owner: me (Self owes), them, or any. status: open, done, dropped or any. 20 come a "
-                         "page; pass next_cursor as cursor for the next. Each loop's words come only while every privacy "
-                         "check passes; else withheld says why.")
+                         "page; pass next_cursor as cursor for the next. messages_read below conversation_messages means "
+                         "the middle of that conversation wasn't read, so a later change may be missing. Each loop's "
+                         "words come only while every privacy check passes; else withheld says why.")
 def open_loops(person: str = "all", owner: str = "any", status: str = "open", cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -606,7 +626,7 @@ def import_status() -> dict:
         waiting: dict[str, dict[str, int]] = {}
         for typ, status, n in conn.execute(
                 """SELECT type, status, count(*) FROM jobs
-                   WHERE status IN ('running', 'pending', 'awaiting_approval', 'waiting_budget')
+                   WHERE status IN ('running', 'pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')
                    GROUP BY 1, 2 ORDER BY 1, 2""").fetchall():
             waiting.setdefault(status, {})[typ] = n
         failed = dict(conn.execute(
@@ -622,7 +642,8 @@ def import_status() -> dict:
                      "nightly_pull": bool(c.get("import.platforms.telegram.api_pull"))},
         "jobs": {"running": waiting.get("running", {}), "waiting": waiting.get("pending", {}),
                  "waiting_for_approval": waiting.get("awaiting_approval", {}),
-                 "waiting_for_budget": waiting.get("waiting_budget", {}), "failed_last_day": failed},
+                 "waiting_for_budget": waiting.get("waiting_budget", {}),
+                 "waiting_for_privacy_checks": waiting.get("waiting_gate", {}), "failed_last_day": failed},
         "notes": "Times are hours ago. Job types are tealeaves' own names for its analysis steps. A failed job's "
                  "error isn't given: it can hold text from the chats.",
     }
@@ -689,15 +710,16 @@ _SUMMARY_FROM = """FROM findings f JOIN sessions s ON s.id = f.session_id JOIN c
 
 
 def _summary_item(c, anon, row, now: datetime) -> dict:
-    sid, started, count, pid, text = row[:5]
-    return {"session": sid, **_when(c, started, now), "messages": count, "person": anon.person_token(pid),
-            "summary": (text or "")[:SUMMARY_CHARS]}
+    sid, started, count, pid, text, read = row[:6]
+    return {"session": sid, **_when(c, started, now), "messages": count, "messages_read": read["sent"],
+            "person": anon.person_token(pid), "summary": (text or "")[:SUMMARY_CHARS]}
 
 
 @server.tool(description="Conversation summaries, newest first, with stand-ins: one per conversation (a session of "
                          "messages) in the last window_days (default 30). person: a token from list_people, or all for "
-                         "every tracked person. 20 come a page; pass next_cursor as cursor for the next. Answers only "
-                         "while the privacy checks in tealeaves pass.")
+                         "every tracked person. messages_read below messages means the summary was written from the "
+                         "start and end of a long conversation, or before its newest messages came in. 20 come a page; pass next_cursor as cursor for the next. "
+                         "Answers only while the privacy checks in tealeaves pass.")
 def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> dict:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -707,7 +729,8 @@ def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> d
             return _respond("summaries", error)
         now = datetime.now(timezone.utc)
         rows = conn.execute(
-            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary' {_SUMMARY_FROM}
+            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary', {SUMMARY_READ}
+                  {_SUMMARY_FROM}
                   AND s.started_at >= %s ORDER BY s.started_at DESC, s.id DESC LIMIT 2000""",
             (pid, pid, now - timedelta(days=max(1, min(int(window_days), MAX_WINDOW_DAYS))))).fetchall()
         page, more = _page(rows, cursor)
@@ -730,10 +753,10 @@ def topics(person: str = "all", cursor: str = "") -> dict:
             return _respond("topics", error)
         now = datetime.now(timezone.utc)
         rows = conn.execute(
-            """SELECT f.person_id, f.payload->>'name', (f.payload->>'count')::int, f.payload->>'last_seen'
+            f"""SELECT f.person_id, f.payload->>'name', (f.payload->>'count')::int, f.payload->>'last_seen'
                FROM findings f JOIN persons p ON p.id = f.person_id
                WHERE f.kind = 'topic' AND f.superseded_by IS NULL AND NOT p.excluded AND p.forgotten_at IS NULL
-                 AND p.tracked AND (%s::bigint IS NULL OR f.person_id = %s)
+                 AND p.tracked AND (%s::bigint IS NULL OR f.person_id = %s) AND NOT {_TOPIC_LEFT_OUT}
                ORDER BY (f.payload->>'count')::int DESC, f.id LIMIT 2000""", (pid, pid)).fetchall()
         page, more = _page(rows, cursor)
         anon = Anonymiser(conn, c)
@@ -790,7 +813,7 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
             llm.http.close()
         now = datetime.now(timezone.utc)
         rows = conn.execute(
-            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary',
+            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary', {SUMMARY_READ},
                        e.vector <=> %s::vector AS distance
                 FROM embeddings e JOIN ({_replace_select(_SUMMARY_FROM)}) q ON q.sid = e.ref_id AND q.fid = e.finding_id
                 JOIN findings f ON f.id = q.fid JOIN sessions s ON s.id = q.sid
@@ -799,7 +822,7 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
             (json.dumps(vector), pid, pid, llm.embed_alias, SEARCH_MATCHES)).fetchall()
         page, more = _page(rows, cursor)
         anon = Anonymiser(conn, c)
-        items = [{**_summary_item(c, anon, r, now), "closeness": round(1 - float(r[5]), 3)} for r in page]
+        items = [{**_summary_item(c, anon, r, now), "closeness": round(1 - float(r[6]), 3)} for r in page]
     return _respond("search", {"query": query, "matches": items, "total": len(rows), "next_cursor": more,
                                "notes": "closeness is 1 minus the cosine distance between the query's embedding and "
                                         "the summary's: higher is closer."}, keep=frozenset({"notes"}))

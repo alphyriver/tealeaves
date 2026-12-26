@@ -294,8 +294,8 @@ def test_weights_measured_in_groups_go_by_the_figure_from_their_training(conn, m
     ({"at": time.time() - 40 * 86400}, {}, "old", "older than 30 days"),
     ({"sweep": False}, {}, "not_measured", "isn't in this database"),
     ({"model": None}, {}, "not_measured", "isn't in this database"),
-    ({"passes": {"presidio": False, "regions": []}}, {}, "other_settings", "setting has changed"),
-    ({"passes": None}, {}, "other_settings", "setting has changed"),
+    ({"passes": {"presidio": False, "regions": []}}, {}, "other_settings", "makes the extra check, has changed"),
+    ({"passes": None}, {}, "other_settings", "makes the extra check, has changed"),
     ({}, {"trained_at": "2026-12-21T00:00:00+00:00"}, "other_model", "restart the names service"),
     ({}, {"threshold": 0.4}, "other_model", "restart the names service"),
     ({"model": TRAINED}, {}, "other_model", "restart the names service"),
@@ -458,7 +458,7 @@ def test_privacy_lists_each_check_in_words(conn, secrets, monkeypatch):
     _routes(monkeypatch, None)
     conn.commit()
     page = _flat(_client().get("/privacy").text)
-    assert "Checks before free text goes out" in page and "those tasks wait and nothing of them is sent" in page
+    assert "Checks before free text goes out" in page and "they wait and nothing of them is sent" in page
     assert "Names caught on your own chats Not yet. Not measured yet" in page
     assert "Name model Not yet. Off. Train it" in page
     assert "Your own model Not yet. Where it runs couldn't be checked" in page

@@ -88,6 +88,20 @@ def test_since_your_last_visit_tags_each_line_by_how_it_was_made(conn):
     assert re.search(r"Counted \d+ new things? left open\. Models agree", _flat(_client().get("/").text))
 
 
+def test_conversations_in_a_chat_kept_out_arent_counted_until_it_is_allowed_again(conn):
+    from test_reading_pages import _seed
+    _seed(conn)
+    counted = lambda: re.findall(r"Ana (\d+) new conversations?", _flat(_client().get("/").text))  # noqa: E731
+    before = counted()
+    assert before and int(before[0]) > 0
+    c = _client()
+    chat = conn.execute("SELECT id FROM chats WHERE platform_chat_id = '555'").fetchone()[0]
+    c.post("/chats/pulling", data={"pull": "out", "chat": chat}, follow_redirects=False)
+    assert counted() == []
+    c.post("/chats/pulling", data={"pull": "no", "chat": chat}, follow_redirects=False)
+    assert counted() == before
+
+
 def test_quiet_people_and_nobody_tracked(conn):
     from tealeaves.api import overview
     from test_reading_pages import _seed

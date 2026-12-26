@@ -3,8 +3,7 @@
 {% from "_imports.html" import imports_table %}
 {% set running = imports|selectattr('status', 'equalto', 'running')|list or pull_waiting %}
 <section class="wide" id="imports" data-key="imports"{% if running %} hx-get="/chats/imports" hx-trigger="every 10s" hx-swap="outerHTML"{% endif %}>
-<h2>Imports and pulls</h2>
-<p class="key">Every way messages came in, newest first: Telegram pulls and the exports you uploaded.</p>
+<h2>Recent imports</h2>
 {{ imports_table(imports, last_pull, pull_waiting) }}
-<p class="muted">{% if imports_total > imports|length %}<a href="/imports">See all {{ "{:,}".format(imports_total) }} imports and pulls</a>, 50 to a page. {% endif %}<a href="/import">Add chats</a></p>
+{% if imports_total > imports|length %}<p><a href="/imports">All {{ "{:,}".format(imports_total) }} imports</a></p>{% endif %}
 </section>

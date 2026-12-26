@@ -1,3 +1,8 @@
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="logo/tealeaves-dark.svg">
+  <img src="logo/tealeaves-light.svg" alt="tealeaves" height="48">
+</picture>
+
 # Installing with Docker Compose
 
 This guide sets up tealeaves from the released images, starting in an empty folder. It needs no copy of the
@@ -15,18 +20,24 @@ yourself and change the code, use [`app/README.md`](../app/README.md).
 - For the worker, an NVIDIA GPU with the NVIDIA container toolkit, registered with Docker as the `nvidia` runtime. The
   worker uses it for the mood model, and the bundled Ollama uses it for the local language models.
   [`app/README.md`](../app/README.md#setup-on-the-home-server) shows how to check this. If you have no GPU, set
-  `WORKER_RUNTIME=runc` and `TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon`; mood scores are then rougher.
+  `WORKER_RUNTIME=runc` and `TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon`; mood scores are then rougher. The
+  language models then need [another place to run](#without-an-nvidia-gpu).
 - Disk space for the images (about 3 GB for the worker's) and for the models.
 
 ## From an empty folder to a running app
 
-1. Get the two files:
+1. Get the two files of the latest release. They need 0.12.0 or later: until that is on the
+   [releases page](https://github.com/alphyriver/tealeaves/releases/latest), the downloads below answer 404, and
+   you can try the [demo](../README.md#try-it-with-demo-data) instead.
 
    ```bash
    mkdir tealeaves && cd tealeaves
-   curl -fsSLo compose.yaml https://raw.githubusercontent.com/alphyriver/tealeaves/main/compose.example.yaml
-   curl -fsSLo .env https://raw.githubusercontent.com/alphyriver/tealeaves/main/.env.example
+   curl -fsSLo compose.yaml https://github.com/alphyriver/tealeaves/releases/latest/download/compose.yaml
+   curl -fsSLo .env https://github.com/alphyriver/tealeaves/releases/latest/download/example.env
    ```
+
+   They are `compose.example.yaml` and `.env.example` as they were at that release, so they fit its images. Don't
+   take them from `main`, which can be ahead of the released images.
 
 2. Edit `.env`. Every line is optional, and each one is explained in the file. Most installs set these:
    - `TZ` and `TEALEAVES__TIMEZONE`, your time zone, such as `Europe/Berlin`. The first sets when the nightly
@@ -122,8 +133,8 @@ Single sign-on keeps the names it already had: `TEALEAVES_OIDC_ISSUER`, `TEALEAV
 others in [Signing in](../app/README.md#signing-in). Its client secret goes in `secrets/oidc_client_secret`.
 
 `.env` also holds the stack's own settings: the release (`TEALEAVES_TAG`), addresses and ports (`API_BIND`,
-`API_PUBLISH_PORT`), the backup folder and time (`BACKUP_DIR`, `BACKUP_AT`) and the model server (`LLM_*`). Their
-names never clash with what the app reads.
+`API_PUBLISH_PORT`), the backup folder, time and number of copies (`BACKUP_DIR`, `BACKUP_AT`, `BACKUP_KEEP_DAILY`,
+`BACKUP_KEEP_WEEKLY`) and the model server (`LLM_*`). Their names never clash with what the app reads.
 
 ## Where the models run
 
@@ -145,6 +156,16 @@ TEALEAVES__LLM__MODEL_SERVER__URL=http://192.168.1.20:8080
 The embedding model must give 1024-dimension vectors. [Your own model server](../app/README.md#your-own-model-server)
 has the rest, such as context length and embeddings.
 
+### Without an NVIDIA GPU
+
+Use a model server on another machine that has a GPU, with the lines above, and leave the `ollama` profile off.
+
+The bundled Ollama can also run on the processor: set `OLLAMA_RUNTIME=runc`. Expect it to be slow. Models of the
+default size (14B) were [measured](https://github.com/geerlingguy/ai-benchmarks) writing 1 to 11 tokens a second on
+processors, depending on the machine, so one summary can take minutes, and reading a long conversation takes more. A
+request that takes over 10 minutes is stopped and tried again, so a long conversation may never get a summary and can
+hold up the jobs behind it.
+
 ## Moving an existing install into compose
 
 An install made from `app/docker-compose.yml` with a `config.yaml` can move its settings into `.env`:
@@ -159,9 +180,10 @@ Settings page and the environment. Secrets are files and never config keys, so n
 lines into `.env`.
 
 - Settings in `.env` reach `app/docker-compose.yml` too, so you can keep that file and delete `config.yaml`.
-- To move to `compose.example.yaml` instead, copy each file in `app/secrets/` into the new `secrets/` folder
-  before the first start. The `keys` service then uses them instead of making new ones. This includes
-  `pseudonym.key`, `session.key`, `postgres_password` and the admin password.
+- To move to the release's `compose.yaml` instead (the [first steps](#from-an-empty-folder-to-a-running-app)
+  download it), copy each file in `app/secrets/` into the new `secrets/` folder before the first start. The `keys`
+  service then uses them instead of making new ones. This includes `pseudonym.key`, `session.key`,
+  `postgres_password` and the admin password.
 - The new stack starts with its own empty database, so restore your newest backup into it, as
   [backups](backups.md) describes.
 
@@ -170,11 +192,12 @@ Settings page shows that key as set in the environment.
 
 ## Updating
 
-Each release updates the default `TEALEAVES_TAG` in `compose.example.yaml`. To update, either set `TEALEAVES_TAG`
-in `.env` to the new version, or fetch the new `compose.example.yaml`. Then run:
+Each release carries its own `compose.yaml`, with that version as the default `TEALEAVES_TAG`. To update, download
+it again as in step 1; keep your `.env`, and remove `TEALEAVES_TAG` from it if you set it. Then run:
 
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-The release notes say when a release changes the compose file itself.
+If you changed `compose.yaml`, set `TEALEAVES_TAG` in `.env` to the new version instead. The release notes say when a
+release changes the compose file itself, and you then need to make the same change in yours.

@@ -57,7 +57,7 @@ def test_a_new_install_says_how_to_start(conn, secrets):
     assert "needs API access set up on the server first" in status
     (secrets / "telegram_api_id").write_text("1")
     (secrets / "telegram_api_hash").write_text("x")
-    assert 'href="/telegram">Connect Telegram' in c.get("/").text
+    assert 'href="/add-chats#telegram">Connect Telegram' in c.get("/").text
 
     assert "No people yet. People appear here once a chat is imported." in _flat(c.get("/people").text)
     chats = _flat(c.get("/chats").text)
@@ -204,8 +204,8 @@ def test_telegram_signing_tealeaves_out_pauses_pulls(conn, secrets, monkeypatch,
 
     c = _client()
     assert "Telegram signed tealeaves out. Pulls are paused." in _flat(c.get("/").text)
-    assert 'href="/telegram">Log in again' in c.get("/").text
-    tele = _flat(c.get("/telegram").text)
+    assert 'href="/add-chats#telegram">Log in again' in c.get("/").text
+    tele = _flat(c.get("/add-chats").text)
     assert "Telegram signed tealeaves out." in tele and "Log in below to carry on." in tele
     assert "Log in to Telegram" in tele
 
@@ -246,7 +246,7 @@ def _zip(files: dict) -> bytes:
 
 
 def _post(c, name, body):
-    return c.post("/import", files={"file": (name, body, "application/octet-stream")}, follow_redirects=False)
+    return c.post("/add-chats", files={"file": (name, body, "application/octet-stream")}, follow_redirects=False)
 
 
 def test_an_upload_that_is_not_an_export_is_said_at_once(conn, inbox):
@@ -259,12 +259,12 @@ def test_an_upload_that_is_not_an_export_is_said_at_once(conn, inbox):
         ("page.html", b"<html><body>hello</body></html>", "not_export"),
     ]:
         r = _post(c, name, body)
-        assert r.headers["location"] == f"/import?upload_error={verdict}", name
+        assert r.headers["location"] == f"/add-chats?upload_error={verdict}#upload", name
     assert [p for p in inbox.iterdir() if not p.name.startswith(".")] == []
-    page = _flat(c.get("/import?upload_error=not_export").text)
+    page = _flat(c.get("/add-chats?upload_error=not_export").text)
     assert "That file isn't a Telegram export. Upload the result.json from a Telegram Desktop export" in page
     assert "Choose another file" in page
-    assert "That zip can't be opened." in _flat(c.get("/import?upload_error=bad_zip").text)
+    assert "That zip can't be opened." in _flat(c.get("/add-chats?upload_error=bad_zip").text)
 
 
 def test_an_export_already_imported_is_said_with_its_date(conn, inbox):
@@ -276,16 +276,16 @@ def test_an_export_already_imported_is_said_with_its_date(conn, inbox):
     c = _client()
     for name, data in [("result.json", body), ("export.zip", _zip({"ChatExport/result.json": body}))]:
         r = _post(c, name, data)
-        assert r.headers["location"] == "/import?duplicate=17+Dec+2026", name
+        assert r.headers["location"] == "/add-chats?duplicate=17+Dec+2026#upload", name
     page = _flat(c.get(r.headers["location"]).text)
     assert "This export was already imported on 17 Dec 2026. Nothing new was found in it." in page
-    assert _post(c, "result.json", b'{"chats": {"list": [], "about": "other"}}').headers["location"] == "/import?uploaded=1"
+    assert _post(c, "result.json", b'{"chats": {"list": [], "about": "other"}}').headers["location"] == "/add-chats?uploaded=1#upload"
 
 
 def test_one_messages_html_is_saved_as_an_export_folder(conn, inbox):
     page = b'<html><head><title>Exported Data</title></head><body><div class="history"></div></body></html>'
     r = _post(_client(), "messages.html", page)
-    assert r.headers["location"] == "/import?uploaded=1"
+    assert r.headers["location"] == "/add-chats?uploaded=1#upload"
     (folder,) = [p for p in inbox.iterdir() if not p.name.startswith(".")]
     assert folder.is_dir() and (folder / "messages.html").read_bytes() == page
     from tealeaves.importer_service import _candidates
@@ -316,6 +316,7 @@ def test_a_used_up_budget_says_what_waits_and_until_when(conn, secrets):
     conn.execute("INSERT INTO llm_usage (route, model, job_type, prompt_tokens, completion_tokens) "
                  "VALUES ('outside', 'outside-reader', 'person_labels', 900, 200)")
     cfg.set_ui_setting(conn, "analysis.outside.monthly_token_budget", 1000)
+    cfg.set_ui_setting(conn, "analysis.routes.person_labels", "outside")
     conn.commit()
     page = _flat(_client().get("/privacy").text)
     first = (datetime.now().replace(day=1) + timedelta(days=32)).replace(day=1)

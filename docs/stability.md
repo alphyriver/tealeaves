@@ -8,14 +8,18 @@ deliberate one.
 
 ## The deprecation rule
 
-- **Nothing covered here is removed or renamed without a deprecation first.** A retired config key or MCP tool keeps
-  working, read as its new name, with a warning in the log, for at least one minor release after the one that
-  retired it. It may be removed after that, and the release notes say so.
+- **Nothing covered here is removed or renamed without being retired first.** A retired config key or MCP tool keeps
+  working, read as its new name, with a warning in the log.
+- **From 1.0.0, a retired name works until the next major release.** One retired in any 1.x release works in every
+  later 1.x release and may be removed in 2.0.0 at the earliest. The release notes say when a name is retired and when
+  it is removed.
+- **Before 1.0.0, a retired name may be removed one minor release later.** One that still works in 1.0.0 is covered
+  from then on, so it works until 2.0.0 too.
 - **Additions are free.** A new config key, MCP tool, optional tool parameter or answer field may come in any minor
   release.
 - **A default may change** in a minor release when the old value was a mistake. The release notes say so, and the old
   value can still be set.
-- Before 1.0.0, names changed without this rule. Those still read are listed under Retired config keys.
+- Before 0.12.0, names changed without these rules. Those still read are listed under Retired config keys.
 
 ## Config keys
 
@@ -71,11 +75,14 @@ The route value `claude` (now `outside`) was retired with `analysis.claude`.
 | `020_message_rescore.sql` | The `messages.needs_rescore` flag, moved to a table of its own |
 | `037_drop_human_input.sql` | The mood check-in and own-rating tables, self-labelled Checks batches and the labeller columns, all unused since human input was removed |
 | `044_outbound_pending_sources.sql` | Approval previews of the reviewing model's check tasks whose check item is already gone (deleted, by Forget perhaps), which nothing can serve and which may show a forgotten person; and outside model requests about someone already forgotten or a chat already deleted |
+| `048_readings_of_deleted_chats.sql` | Labels and topics of someone with no one-to-one chat left. For someone with another one left: those made before you deleted a chat with them that cite a conversation that no longer exists. Your own profile, old copies included, if it was made before you deleted a one-to-one chat or forgot someone and cites such a conversation. They can hold quotes from what was deleted. A conversation also goes missing when a chat is grouped again, so this can delete a reading made only from a chat you still have. What still has something to read is made again, also where a reading stayed but cites a conversation that no longer exists: after a chat deleted without keeping it out, or a deleted HTML copy |
 
 ## MCP tools
 
 Connected apps can rely on these tool names and parameters. Within 1.x, a tool's required parameters don't change,
-optional ones may be added, and the fields of its answer may be added to but are not removed or renamed.
+optional ones may be added, and the fields of its answer may be added to but are not removed or renamed. A field keeps
+its type too. `app/tests/stability/mcp_answers.json` holds what each tool answers on made-up data, field by field, and
+a test compares the tools with it.
 
 | Tool | Parameters (? = optional) |
 | --- | --- |
@@ -96,7 +103,8 @@ optional ones may be added, and the fields of its answer may be added to but are
 ### Retired MCP tools
 
 Each answers as the tool that replaced it, with a warning in the MCP server's log, until it is removed. Tokens given
-a retired tool were moved to its new name by the migration that retired it.
+a retired tool were moved to its new name by the migration that retired it. The `work_*` names go before 1.0.0, so 1.x
+never has them.
 
 | Retired tool | Answers as | Retired in | Removed in |
 | --- | --- | --- | --- |

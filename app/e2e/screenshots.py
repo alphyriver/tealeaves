@@ -3,7 +3,7 @@
     DATABASE_URL=... python -m e2e.screenshots --out screenshots     # from the app folder; empties that database
 
 Runs the web app in this process on the demo seed (e2e/seed.py), with Telegram stood in for, so the signed-in and
-signed-out Telegram pages can both be shown. Fails if a page answers with an error or logs a script error. Writes one
+signed-out Telegram states can both be shown. Fails if a page answers with an error or logs a script error. Writes one
 PNG per page and width, and index.md listing them with any page wider than the phone screen.
 """
 from __future__ import annotations
@@ -92,6 +92,31 @@ def _reader(place: str | None) -> None:
     gate.reader_place = _REAL_READER_PLACE[0] if place is None else (lambda c: place)
 
 
+_REAL_RECALL = []
+
+
+def _measured_in_groups(on: bool) -> None:
+    """A name model trained and measured in groups (#316): what the gate reads about it, or the seed's own state."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    from tealeaves.privacy import gate
+    key = "anonymiser_archive_recall"
+    with db.tx() as conn:
+        if not _REAL_RECALL:
+            _REAL_RECALL.append(cfg.get_state(conn, key))
+        conn.execute("DELETE FROM settings WHERE key = ANY(%s) AND source = 'state'",
+                     ([f"state.{gate.GROUPS_KEY}", f"state.{key}"],))
+        if _REAL_RECALL[0] is not None:
+            cfg.set_state(conn, key, _REAL_RECALL[0])
+        if on:
+            model = {"kind": "trained", "model": "names-v1", "threshold": 0.5, "groups": 5,
+                     "trained_at": "2026-01-01T00:00:00+00:00", "archive_id": cfg.archive_id(conn)}
+            both = {"sweep": True, "model": model, "at": time.time()}
+            cfg.set_state(conn, key, both)
+            cfg.set_state(conn, gate.GROUPS_KEY, {**both, "held_out_mentions": 214, "held_out_missed": 5,
+                                                  "passes": gate.passes(cfg.Config.load(conn))})
+
+
 def _backup(state: str) -> None:
     """The newest backup try: "ok" (last night's, from the seed) or "failed" (a try after it that failed, #4)."""
     from tealeaves import db
@@ -110,6 +135,88 @@ def _gpu_hold(on: bool) -> None:
         jobs.release_gpu(conn)
         if on:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
+
+
+def _new_chats(on: bool) -> None:
+    """Two chats new on Telegram since a first pull, with new ones asked about and nightly pulls on (#223), or not."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM telegram_dialogs WHERE platform_chat_id = 'demo-new-2'")
+        conn.execute("DELETE FROM imports WHERE source = 'api' AND file_name = 'demo-first-pull'")
+        cfg.set_ui_setting(conn, "import.platforms.telegram.selection", "ask" if on else "only")
+        cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", on)
+        if on:
+            conn.execute("""INSERT INTO telegram_dialogs (platform_chat_id, kind, title, member_count, last_message_at,
+                                                          first_seen_at)
+                            VALUES ('demo-new-2', 'group', 'Sunday hikers', 12, now() - interval '3 hours',
+                                    now() - interval '1 hour')""")
+            conn.execute("""INSERT INTO imports (platform, source, file_name, status, started_by, chats_total, chats_done, messages_new,
+                                                 started_at, finished_at)
+                            VALUES ('telegram', 'api', 'demo-first-pull', 'done', 'schedule', 12, 12, 214,
+                                    now() - interval '1 day', now() - interval '1 day')""")
+
+
+def _kept_out(on: bool) -> None:
+    """A chat and a person kept out, and a deleted chat's stub (#223), or none."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM chats WHERE platform_chat_id = 'demo-deleted'")
+        conn.execute("""UPDATE chats SET excluded = %s, skipped_reason = %s WHERE title = 'Kenneth Goh'""",
+                     (on, "excluded" if on else None))
+        conn.execute("UPDATE persons SET excluded = %s WHERE display_name = 'Benjamin Sim'", (on,))
+        if on:
+            conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, excluded, skipped_reason, deleted_at)
+                            VALUES ('telegram', 'demo-deleted', 'direct', true, 'deleted', now() - interval '9 days')""")
+
+
+def _read_in_part(seeded: dict, on: bool) -> None:
+    """Mei's conversation with something left open, and the one an answer cites, as long ones the model read the ends
+    of (#282): 260 messages, 200 read for the summary and 120 for what is left open. Or as the seed made them."""
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import db
+    from tealeaves.analysis.sessions import SESSION_MESSAGES
+    mei, cited = seeded["people"]["Mei Ling Tan"], seeded["conversation"]
+    with db.tx() as conn:
+        ids = {cited} | {r[0] for r in conn.execute(
+            """SELECT session_id FROM findings WHERE kind = 'open_loop' AND person_id = %s
+                 AND payload->>'owner' = 'me'""", (mei,)).fetchall()}
+        for sid in ids:
+            if on:
+                conn.execute("UPDATE sessions SET message_count = 260 WHERE id = %s", (sid,))
+            else:
+                conn.execute(f"UPDATE sessions SET message_count = (SELECT count(*) {SESSION_MESSAGES}) WHERE id = %s",
+                             (sid, sid))
+            for kind, sent in (("summary", 200), ("open_loop", 120)):
+                conn.execute(
+                    """UPDATE findings SET input_ref = CASE WHEN %s THEN coalesce(input_ref, '{}') || %s
+                                                       ELSE nullif(input_ref - 'read', '{}') END
+                       WHERE kind = %s AND session_id = %s""",
+                    (on, Jsonb({"read": {"original": 260, "selected": sent, "sent": sent}}), kind, sid))
+        conn.execute("UPDATE analysis_runs r SET result = CASE WHEN %s THEN r.result || %s "
+                     "ELSE r.result - 'read' - 'person_id' END FROM jobs j WHERE j.id = r.job_id "
+                     "AND r.kind = 'open_loops' AND j.scope->>'person_id' = %s",
+                     (on, Jsonb({"person_id": mei, "read": {"conversations": 8, "in_part": 1}}), str(mei)))
+
+
+def _keep_out(chat_id: int, out: bool) -> None:
+    """One chat kept out, as choosing Keep out does it, or let in again."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("UPDATE chats SET excluded = %s, skipped_reason = %s WHERE id = %s",
+                     (out, "excluded" if out else None, chat_id))
+
+
+def _held(held: tuple = ()) -> None:
+    """Jobs for the outside model set aside in a waiting status: (type, status, what it needs of the budget) each, or
+    none (#235, #283)."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'held|%%'")
+        for n, (job_type, status, tokens) in enumerate(held):
+            conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, budget_tokens)
+                            VALUES ('gpu', %s, %s, %s, %s)""", (job_type, f"held|{n}", status, tokens))
 
 
 def _sign_in_setup() -> dict:
@@ -166,6 +273,7 @@ def _oidc(on: bool) -> None:
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
+    tracked = list(seeded["people"].values())
     edit_event = f"/events?edit={seeded['event']}"
     return [
         ("overview", "/", {}),
@@ -176,10 +284,19 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
+        ("people-selected", "/people", {"select": 2}),  # the bar for several people at once (#227)
+        ("people-selected-dark", "/people", {"select": 2, "dark": True}),
+        ("people-tracked-selected", "/people?tracked=all#tracked", {"select": 1}),
+        ("people-done", f"/people?done=track&ids={tracked[0]}.{tracked[1]}#done", {}),
+        ("people-merge", f"/people/merge?id={tracked[0]}&id={tracked[1]}&id={tracked[2]}", {}),
         ("person", f"/people/{mei}", {}),
         ("person-dark", f"/people/{mei}", {"dark": True}),
         ("you", "/you", {}),
         ("you-style", "/you/style", {}),
+        ("person-read-in-part", f"/people/{mei}", {"read_in_part": True}),
+        ("you-owed-read-in-part", "/you/owed", {"read_in_part": True}),
+        ("conversation-read-in-part", f"/conversations/{seeded['conversation']}", {"read_in_part": True}),
+        ("ask-read-in-part", "/ask/1", {"read_in_part": True}),
         ("person-merge", f"/people/{mei}/merge", {}),
         ("events", "/events", {}),
         ("events-edit", edit_event, {}),
@@ -189,21 +306,42 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-answered", "/ask/1", {}),
         ("ask-answered-dark", "/ask/1", {"dark": True}),
         ("ask-answered-outdated", "/ask/3", {}),
+        ("ask-kept-out", "/ask", {"keep_out": True}),
+        ("ask-refused", "/ask", {"fill": {"[name=question]": "When did we last talk about moving?",
+                                          "[name=date_from]": "2026-06-30", "[name=date_to]": "2026-06-01"},
+                                 "press": ".askform button"}),
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         ("chats", "/chats", {}),
-        ("chats-kept-all", "/chats?kept=all#kept", {}),
+        ("chats-dark", "/chats", {"dark": True}),
+        ("chats-new", "/chats", {"new_chats": True}),
+        ("chats-not-connected", "/chats", {"telegram": "logged_out"}),
+        ("chats-page-2", "/chats?show=no&page=2", {}),
+        ("chats-search", "/chats?q=contact", {}),
+        ("chats-kept-out", "/chats?show=out", {"kept_out": True}),
+        ("chats-left-out", "/chats?show=left", {}),
+        ("chats-changed", "/chats?done=no&at=c" + str(chat), {}),
+        ("chats-read-only", "/chats", {"session": "user", "deploy": True}),
+        ("chat", f"/chats/{chat}", {}),
+        ("chat-dark", f"/chats/{chat}", {"dark": True}),
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("imports", "/imports", {}),
-        ("import-connected", "/import", {"telegram": "logged_in"}),
-        ("import-not-connected", "/import", {"telegram": "logged_out"}),
-        ("telegram", "/telegram", {"telegram": "logged_in"}),
-        ("telegram-all-chats", "/telegram?open=direct&page_direct=2#g-direct", {"telegram": "logged_in"}),
-        ("telegram-login", "/telegram", {"telegram": "logged_out"}),
+        ("add-chats", "/add-chats", {"telegram": "logged_in"}),
+        ("add-chats-dark", "/add-chats", {"telegram": "logged_in", "dark": True}),
+        ("add-chats-nightly", "/add-chats", {"telegram": "logged_in", "new_chats": True}),
+        ("add-chats-not-connected", "/add-chats", {"telegram": "logged_out"}),
+        ("add-chats-wrong-file", "/add-chats?upload_error=not_export", {"telegram": "logged_in"}),
         ("privacy", "/privacy", {}),
+        ("privacy-gate-wait", "/privacy", {"held": (("person_labels", "waiting_gate", None),
+                                                    ("topics", "waiting_gate", None)),
+                                           "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true"}}),
+        ("privacy-names-in-groups", "/privacy", {"in_groups": True}),
+        ("privacy-over-budget", "/privacy", {"held": (("self_profile", "waiting_budget", 48_000),),
+                                             "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
+                                                     "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
         ("privacy-sent", "/privacy/sent", {}),
         ("settings-you", "/settings/you", {}),
         ("settings-importing", "/settings/importing", {}),
@@ -285,9 +423,15 @@ def main(argv=None) -> int:
             _backup(setup.get("backup", "ok"))
             _gpu_hold(setup.get("gpu_hold", False))
             _reader(setup.get("reader"))
+            _read_in_part(seeded, setup.get("read_in_part", False))
+            _keep_out(seeded["chat"], setup.get("keep_out", False))
+            _held(setup.get("held", ()))
+            _measured_in_groups(setup.get("in_groups", False))
             _oidc(setup.get("oidc", False))
             _deploy(setup.get("deploy", False))
             _env(setup.get("env"))
+            _new_chats(setup.get("new_chats", False))
+            _kept_out(setup.get("kept_out", False))
             for width_name, (w, h) in WIDTHS.items():
                 context = browser.new_context(viewport={"width": w, "height": h},
                                               reduced_motion="reduce",  # a still of the page, not of it moving (#229)
@@ -304,11 +448,18 @@ def main(argv=None) -> int:
                 status = res.status if res else 0
                 if setup.get("banner"):  # the session ended while the page was open (session.js)
                     page.evaluate("document.dispatchEvent(new CustomEvent('tl:signed-out'))")
+                for box in page.locator('input[form="pickbar"]').all()[:setup.get("select", 0)]:  # rows selected (#227)
+                    box.check()
                 if setup.get("contents_open"):  # the Contents disclosure, opened as on a phone (#221)
                     page.evaluate("document.getElementById('contents').open = true")
                 if status >= 400:
                     problems.append(f"{name} ({width_name}): HTTP {status}")
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
+                for field, value in setup.get("fill", {}).items():
+                    page.fill(field, value)
+                if setup.get("press"):  # a form sent, for the page that comes back
+                    page.click(setup["press"])
+                    page.wait_for_load_state("networkidle")
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
                 page.screenshot(path=str(out / file), full_page=True)

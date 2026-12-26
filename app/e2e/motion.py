@@ -172,6 +172,26 @@ class Checks:
                        fading and p.url.endswith("/people"), (fading, p.url))
         p.context.close()
 
+    def choosing(self, width: str, still: bool) -> None:
+        """What happens to a chat, chosen in its row on Chats (#223): the list comes back where the reader is."""
+        p = self.page(width, "/chats", reduced_motion="reduce" if still else "no-preference")
+        row = p.locator("#chatlist tr:has(a:text-is('Aisyah Rahman'))")
+        row.scroll_into_view_if_needed()
+        choice, at = row.locator("select"), p.evaluate("window.scrollY")
+        for value, says in (("out", "Kept out Aisyah Rahman."), ("night", "Aisyah Rahman is pulled")):
+            p.evaluate("moved.splice(0)")
+            choice.focus()
+            choice.select_option(value)
+            p.wait_for_selector(f"#chatlist .said:has-text('{says}')")
+            p.wait_for_timeout(300)
+            moved = [m["what"] for m in p.evaluate("moved") if m["what"] in ("appear", "fresh")]
+            self.check(f"choosing {value} says so on the same page" + ("" if still else ", fading in"),
+                       p.url.endswith("/chats") and moved == ([] if still else ["appear"]), (p.url, moved))
+            self.check("the choice stays, with the focus on it", choice.input_value() == value
+                       and choice.evaluate("(el) => el === document.activeElement"), choice.input_value())
+        self.check("the list stays where it was", abs(p.evaluate("window.scrollY") - at) < 200, p.evaluate("window.scrollY") - at)
+        p.context.close()
+
     def ready_for_settings(self, width: str, still: bool) -> None:
         """The two uses whose pages come with #224, on a stand-in."""
         p = self.page(width, "/settings/you", reduced_motion="reduce" if still else "no-preference")
@@ -206,9 +226,8 @@ class Checks:
             for _, status in views.values():
                 status.wait_for_timeout(100)
 
-        def rows(chats) -> list:
-            return chats.evaluate("""() => [...document.querySelectorAll('#imports tr[data-import]')].map((tr) => [
-                Number(tr.dataset.import), tr.className, tr.querySelector('[data-flash]').className])""")
+        listed = """[...document.querySelectorAll('#imports tr[data-import]')].map((tr) => [
+            Number(tr.dataset.import), tr.className, tr.querySelector('[data-flash]').className])"""
 
         wait(lambda: None)
         for (w, still), (chats, _) in views.items():
@@ -227,21 +246,26 @@ class Checks:
             made["job"] = _sql("""INSERT INTO jobs (queue, type, scope, dedupe_key, status, attempts, last_error)
                                   VALUES ('gpu', 'topics', '{}', 'motion-2', 'failed', 3, 'timed out') RETURNING id""")
             _arrive(first, 9)
+        for chats, _ in views.values():  # noted as each refresh settles: the next one takes the marks away again
+            chats.evaluate("""() => { window.marked = []; document.addEventListener('htmx:afterSettle', () =>
+                window.marked.push(...%s.filter((row) => row[1] || row[2]))); }""" % listed)
         for p in shots.values():  # stopped 90 ms into the refresh that brings the new import, for a picture
             p.evaluate("""() => document.addEventListener('htmx:afterSettle', () => {
                 const stop = %s; if (document.querySelector('#imports .arrived')) { stop(90); window.stopped = true; }
             })""" % STOP_AT)
         wait(change)
+        for chats, _ in views.values():
+            self.until(chats, f"marked.some((row) => row[0] === {made['import']})")
         for name, p in shots.items():
             self.until(p, "window.stopped === true")
             self.picture(p, f"new-import-{name}", "#imports")
             p.context.close()
         for (w, still), (chats, status) in views.items():
             self.where = f"{w}{', reduced motion' if still else ''}"
-            got = rows(chats)
-            self.check("the new import, and only it, is marked as new", [r[0] for r in got if "arrived" in r[1]]
-                       == [made["import"]], got)
-            self.check("the count that grew is tinted", [r[0] for r in got if r[2] == "fresh"] == [first], got)
+            got = chats.evaluate("marked")
+            self.check("the new import, and only it, is marked as new", {r[0] for r in got if "arrived" in r[1]}
+                       == {made["import"]}, got)
+            self.check("the count that grew is tinted", {r[0] for r in got if r[2] == "fresh"} == {first}, got)
             moved = sorted({m["what"] for m in chats.evaluate("moved")})
             self.check("on Chats " + ("nothing moves" if still else "it fades in with a tint"),
                        moved == ([] if still else ["appear", "fresh"]), moved)
@@ -272,7 +296,7 @@ class Checks:
         chats.route(IMPORTS, slow)
         _sql("UPDATE imports SET status = 'done', finished_at = now() WHERE id = %s", made["import"])
         self.until(chats, f"document.querySelector('tr[data-import=\"{made['import']}\"]').dataset.status === 'done'")
-        got = rows(chats)
+        got = chats.evaluate(listed)
         self.check("then the import that ended is tinted", [r[0] for r in got if r[1] == "fresh"] == [made["import"]], got)
         for pages in views.values():
             for p in pages:
@@ -318,7 +342,7 @@ def main(argv=None) -> int:
             c.loading(width)
             for still in (False, True):
                 c.where = f"{width}{', reduced motion' if still else ''}"
-                for step in (c.fold, c.saved, c.between_pages, c.ready_for_settings, c.progress_bar):
+                for step in (c.fold, c.saved, c.between_pages, c.choosing, c.ready_for_settings, c.progress_bar):
                     step(width, still)
         c.where = "pictures"
         c.pictures()
