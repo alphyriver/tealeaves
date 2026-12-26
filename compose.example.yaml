@@ -110,6 +110,8 @@ services:
     environment:
       TZ: ${TZ:-UTC}
       BACKUP_AT: ${BACKUP_AT:-02:30}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
       PGHOST: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password
     volumes:

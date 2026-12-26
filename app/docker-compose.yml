@@ -68,8 +68,9 @@ services:
 
   backup:
     # An encrypted copy of the database every night (#4): pg_dump through age to your public key, into ./backups,
-    # keeping 7 nightly and 4 weekly copies. Uses the Postgres image above, so pg_dump matches the server. Until
-    # secrets/backup_age_recipient holds a public key, each night is recorded as failed and Status says so.
+    # keeping 7 nightly and 4 weekly copies unless .env says otherwise. Uses the Postgres image above, so pg_dump
+    # matches the server. Until secrets/backup_age_recipient holds a public key, each night is recorded as failed and
+    # Status says so.
     # docs/backups.md has the key, the schedule and the restore drill.
     build: { context: ./postgres }
     image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
@@ -82,6 +83,8 @@ services:
     environment:
       TZ: ${TZ:-UTC}                      # the time zone BACKUP_AT is in: set TZ in .env, for example Europe/Berlin
       BACKUP_AT: ${BACKUP_AT:-02:30}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}  # how many copies stay; older ones are deleted
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
       PGHOST: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password
     volumes:
