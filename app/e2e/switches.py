@@ -55,6 +55,16 @@ class Switches(Checks):
         self.check("the filter counts it, though its row stays", p.get_by_role("link", name="Not pulled 62").count() == 1
                    and box.is_visible(), p.locator("#chats-shows").inner_text())
         self.shot(p, f"pressed-{width}")
+        low = self.switch(p, "Contact 30")  # one at the very foot of the window, pressed with the mouse where it is
+        low.evaluate("(el) => scrollBy(0, el.getBoundingClientRect().bottom - innerHeight + 8)")
+        p.evaluate("document.getElementById('chats-said').replaceChildren()")
+        at = low.bounding_box()
+        p.mouse.click(at["x"] + at["width"] / 2, at["y"] + at["height"] / 2)
+        p.wait_for_selector("#chats-said >> text=Contact 30 is pulled")
+        p.wait_for_timeout(300)
+        self.check("nor does a press at the foot of the window move anything", abs(low.bounding_box()["y"] - at["y"]) < 1,
+                   (at["y"], low.bounding_box()["y"]))
+        box.focus()
         p.keyboard.press("Space")
         p.wait_for_selector("#chats-said >> text=Contact 20 isn't pulled.")
         self.check("Space turns it off again", not box.is_checked() and self.pulled("Contact 20") == 0)
