@@ -642,7 +642,7 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   h2 { font-size: 1.5rem; margin-top: 2.5rem; }
   .lede { font-size: 1.0625rem; line-height: 1.5; margin-bottom: 1.75rem; }
   .profile .standfirst { font-size: 1.2rem; }
-  .jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0 1.25rem; font-size: 0.9rem; color: var(--ink-soft); border-block: 1px solid var(--vein); }
+  .jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.85rem; font-size: 0.9rem; color: var(--ink-soft); border-block: 1px solid var(--vein); }
   .jump a { display: inline-flex; align-items: center; min-height: 44px; }
   .timeline .day { grid-template-columns: 1fr; gap: 0; }
   .register li:has(.strip) { grid-template-columns: 1fr; }
