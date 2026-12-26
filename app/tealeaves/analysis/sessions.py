@@ -77,9 +77,41 @@ def session_messages(conn, session_id: int, limit: int | None = None) -> list[tu
     """(message id, sent_at, sender_person_id, is_me, body, display_name) for a session, in order."""
     q = ("SELECT m.id, m.sent_at, m.sender_person_id, m.is_me, m.body, p.display_name, m.media_type "
          + SESSION_MESSAGES + " ORDER BY m.sent_at, m.id")
-    rows = conn.execute(q, (session_id,)).fetchall()
+    return ends(conn.execute(q, (session_id,)).fetchall(), limit)
+
+
+def ends(rows: list, limit: int | None) -> list:
+    """The start and the end of a very long session's messages: at most limit of them, the middle left out."""
     if limit and len(rows) > limit:
-        # Keep the start and the end of very long sessions.
         half = limit // 2
-        rows = rows[:half] + rows[-half:]
+        return rows[:half] + rows[-half:]
     return rows
+
+
+# ---------- how much of a conversation a model read (#282) ----------
+
+def read_counts(original: int, selected: int, sent: int, cut: bool = False) -> dict:
+    """What a model call read of one conversation, kept on what it found (input_ref.read): its messages, those left
+    by the job's own limit, and those sent once they fit the model's window. cut: a message's text was cut too."""
+    return {"original": original, "selected": selected, "sent": sent, **({"cut": True} if cut else {})}
+
+
+def in_part(read: dict) -> bool:
+    return read["sent"] < read["original"] or bool(read.get("cut"))
+
+
+def read_totals(reads: list[dict]) -> dict:
+    """read_counts() of every conversation a job read, added up for its run's result."""
+    return {"conversations": len(reads), "in_part": sum(map(in_part, reads)),
+            **{k: sum(r[k] for r in reads) for k in ("original", "selected", "sent")}}
+
+
+# What the model read of the conversation behind a summary f of session s, as read_counts() gives it. Summaries from
+# before the counts were kept hold the ids of the messages sent, which say the same while the conversation is as it was
+# then: messages that came in since weren't left out of the middle.
+SUMMARY_READ = """jsonb_build_object(
+    'original', coalesce(f.input_ref->'read'->'original', to_jsonb(CASE
+        WHEN f.input_ref->>'content_hash' = s.content_hash THEN s.message_count
+        ELSE jsonb_array_length(f.input_ref->'message_ids') END)),
+    'sent', coalesce(f.input_ref->'read'->'sent', to_jsonb(jsonb_array_length(f.input_ref->'message_ids'))),
+    'cut', f.input_ref->'read'->'cut')"""

@@ -8,7 +8,10 @@ What goes:
   rebuilt from what is left;
 - questions asked about them, and questions whose answers read a conversation they were in;
 - their profile picture, findings, rollups, pseudonyms, annotations, graph edges, chat memberships and
-  waiting jobs about them.
+  waiting jobs about them;
+- check items that show them or a group conversation they wrote in, and the requests on the Privacy page made from
+  their conversations or showing their stand-in, waiting or decided (outbound.purge_previews, #275). The outbound
+  log keeps only a hash, counts and size of what was sent.
 
 What stays: a tombstone person row ("Forgotten person", excluded, forgotten_at set) and their handles,
 rewritten to suppression_key() hashes. An import that meets one of their ids resolves it to the
@@ -28,6 +31,7 @@ from __future__ import annotations
 import hashlib
 
 from .. import ask, chats, db, jobs, photos
+from . import outbound
 
 PREFIX = "forgotten:"
 
@@ -57,6 +61,9 @@ def forget(conn, pid: int) -> dict:
         """SELECT s.id FROM sessions s WHERE s.chat_id = ANY(%s) OR EXISTS (
              SELECT 1 FROM messages m WHERE m.chat_id = s.chat_id AND m.sender_person_id = %s
                AND m.sent_at BETWEEN s.started_at AND s.ended_at)""", (direct, pid))]
+    # Requests on the Privacy page made from their conversations or showing their stand-in, waiting or decided
+    # (#275). First, while their pseudonyms are still there to recognise them.
+    outbound.purge_previews(conn, [pid], their_sessions)
     deleted_messages = 0
     for chat_id in direct:
         deleted_messages += chats.delete(conn, chat_id, keep_out=True, delete_people=False,
@@ -82,6 +89,8 @@ def forget(conn, pid: int) -> dict:
 
     for sql in ("DELETE FROM findings WHERE person_id = %(p)s",
                 "DELETE FROM check_items WHERE %(p)s = ANY(person_ids)",  # pairs and labels that show them (#50)
+                # and those of a group conversation with their messages in it (#275)
+                "DELETE FROM check_items WHERE session_id = ANY(%(s)s)",
                 "DELETE FROM metric_rollups WHERE person_id = %(p)s",
                 "DELETE FROM metric_rollups_history WHERE person_id = %(p)s",
                 "DELETE FROM pseudonyms WHERE person_id = %(p)s",
@@ -92,8 +101,8 @@ def forget(conn, pid: int) -> dict:
                 "UPDATE chats SET counterpart_person_id = NULL WHERE counterpart_person_id = %(p)s",
                 "UPDATE sessions SET initiator_person_id = NULL WHERE initiator_person_id = %(p)s",
                 """DELETE FROM jobs WHERE scope->>'person_id' = %(ps)s
-                     AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'failed')"""):
-        conn.execute(sql, {"p": pid, "ps": str(pid)})
+                     AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):
+        conn.execute(sql, {"p": pid, "ps": str(pid), "s": their_sessions})
 
     # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model
     # leaves their mentions in other people's messages out of what it learns, instead of teaching their names as

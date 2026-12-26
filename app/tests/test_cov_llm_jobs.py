@@ -232,7 +232,8 @@ def test_clean_labels_with_nothing_usable_has_zero_confidence():
 def test_session_summary_writes_one_finding_per_session_and_queues_the_reduce_steps(conn):
     chat_id, pid = _seed(conn)
     ctx, res = _summarise(conn, chat_id)
-    assert res == {"chat_id": chat_id, "summarised": 4, "pending_before": 4}
+    assert res == {"chat_id": chat_id, "summarised": 4, "pending_before": 4,
+                   "read": {"conversations": 4, "in_part": 0, "original": 16, "selected": 16, "sent": 16}}
     rows = conn.execute(
         """SELECT f.session_id, f.person_id, f.route, f.model, f.prompt_version, f.payload, f.input_ref, s.content_hash
            FROM findings f JOIN sessions s ON s.id = f.session_id WHERE f.kind = 'summary' ORDER BY s.started_at"""
@@ -246,7 +247,7 @@ def test_session_summary_writes_one_finding_per_session_and_queues_the_reduce_st
     first = ctx.llm.calls[0]["messages"]
     assert first[0]["content"].startswith("You read one conversation") and "Me is the archive's owner" in first[0]["content"]
     assert re.match(r"\[Day 0 \w{3} \d\d:\d\d\] Me: I think", first[1]["content"]) and "] Ana: Yes" in first[1]["content"]
-    assert _jobs(conn) == sorted([("open_loops", json.dumps({"person_id": pid})),
+    assert _jobs(conn) == sorted([("embed_sessions", "{}"), ("open_loops", json.dumps({"person_id": pid})),
                                   ("topics", json.dumps({"person_id": pid})),
                                   ("person_labels", json.dumps({"person_id": pid})),
                                   ("self_profile", "{}"), ("rollups", "{}")])
@@ -301,11 +302,11 @@ def test_group_chat_summary_queues_no_reduce_steps_for_a_person(conn):
     chat_id, _ = _seed(conn, sessions=1)
     conn.execute("UPDATE chats SET kind = 'group' WHERE id = %s", (chat_id,))
     _summarise(conn, chat_id)
-    assert _jobs(conn) == [("rollups", "{}"), ("self_profile", "{}")]
+    assert _jobs(conn) == [("embed_sessions", "{}"), ("rollups", "{}"), ("self_profile", "{}")]
 
 
 @needs_db
-def test_outside_route_sends_only_stand_ins_and_stores_real_names(conn, tmp_path, monkeypatch):
+def test_outside_route_sends_only_stand_ins_and_stores_real_names(conn, tmp_path, monkeypatch, gate_open):
     from cryptography.fernet import Fernet
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
@@ -340,7 +341,7 @@ def test_own_model_on_stand_ins_reads_no_names_and_marks_the_model(conn, tmp_pat
 
 
 @needs_db
-def test_outside_route_never_runs_for_an_excluded_person(conn, tmp_path, monkeypatch):
+def test_outside_route_never_runs_for_an_excluded_person(conn, tmp_path, monkeypatch, gate_open):
     from cryptography.fernet import Fernet
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
@@ -361,7 +362,9 @@ def test_open_loops_keep_only_evidenced_loops_with_owner_and_status_normalised(c
     chat_id, pid = _seed(conn)
     _summarise(conn, chat_id)
     ctx = _ctx(conn)
-    assert llm_jobs.job_open_loops(ctx, {"person_id": pid}) == {"person_id": pid, "loops": 2, "fit": "1 call"}
+    assert llm_jobs.job_open_loops(ctx, {"person_id": pid}) == {
+        "person_id": pid, "loops": 2, "fit": "1 call",
+        "read": {"conversations": 4, "in_part": 0, "original": 16, "selected": 16, "sent": 16}}
     rows = conn.execute(
         """SELECT f.payload, f.session_id, f.person_id, f.input_ref FROM findings f
            JOIN sessions s ON s.id = f.session_id WHERE f.kind = 'open_loop' ORDER BY s.started_at""").fetchall()
@@ -403,7 +406,7 @@ def test_open_loops_skip_untracked_excluded_and_unsummarised_people(conn):
     assert llm_jobs.job_open_loops(ctx, {"person_id": 999999}) == {"skipped": "not tracked or excluded"}
     # untracked people are fine once analysis.tracked_only_llm is off, but nothing is summarised yet
     loose = _ctx(conn, c=_cfg(analysis__tracked_only_llm=False))
-    assert llm_jobs.job_open_loops(loose, {"person_id": pid}) == {"loops": 0}
+    assert llm_jobs.job_open_loops(loose, {"person_id": pid}) == {"person_id": pid, "loops": 0}
     assert llm_jobs.job_topics(loose, {"person_id": pid}) == {"topics": 0}
     conn.execute("UPDATE persons SET tracked = true, excluded = true WHERE id = %s", (pid,))
     assert llm_jobs.job_open_loops(loose, {"person_id": pid}) == {"skipped": "not tracked or excluded"}
@@ -422,7 +425,7 @@ def test_the_person_jobs_leave_out_an_excluded_or_deleted_direct_chat(conn):
                    "skipped_reason = 'bot'"):
         conn.execute(f"UPDATE chats SET {change} WHERE id = %s", (chat_id,))
         assert llm_jobs._person_sessions(ctx, pid, None, None) == []
-        assert llm_jobs.job_open_loops(ctx, {"person_id": pid}) == {"loops": 0}
+        assert llm_jobs.job_open_loops(ctx, {"person_id": pid}) == {"person_id": pid, "loops": 0}
         assert llm_jobs.job_topics(ctx, {"person_id": pid}) == {"topics": 0}
         conn.execute("UPDATE chats SET excluded = false, deleted_at = NULL, skipped_reason = NULL WHERE id = %s",
                      (chat_id,))
@@ -460,7 +463,7 @@ def test_open_loops_and_topics_with_nothing_left_to_read_are_retired(conn):
     assert conn.execute(current, ("topic", pid)).fetchone()[0] > 0
     conn.execute("UPDATE chats SET excluded = true, skipped_reason = 'excluded' WHERE id = %s", (chat_id,))
     ctx = _ctx(conn)
-    assert llm_jobs.job_open_loops(ctx, {"person_id": pid}) == {"loops": 0}
+    assert llm_jobs.job_open_loops(ctx, {"person_id": pid}) == {"person_id": pid, "loops": 0}
     assert llm_jobs.job_topics(ctx, {"person_id": pid}) == {"topics": 0}
     assert ctx.llm.calls == []
     for kind in ("open_loop", "topic"):

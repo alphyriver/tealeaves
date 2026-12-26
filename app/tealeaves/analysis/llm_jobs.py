@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, jobs
+from .. import db, eligible, jobs
 from ..llm import LLMError, ModelServerDown
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
@@ -26,7 +26,7 @@ from . import budget as tb
 from . import retrieval
 from . import tiny
 from . import topic_groups
-from .sessions import session_messages
+from .sessions import ends, in_part, read_counts, read_totals, session_messages
 
 log = logging.getLogger(__name__)
 
@@ -138,20 +138,23 @@ class Ctx:
         return tb.Budget(self.llm, self.route(job_type), kind or job_type, system)
 
     def run(self, job_type: str, system: str, user: str, person_ids: list[int],
-            schema: str | None = None, answer_schema: dict | None = None) -> tuple[dict, str, str]:
+            schema: str | None = None, answer_schema: dict | None = None,
+            session_ids=()) -> tuple[dict, str, str]:
         """Run one LLM call on the configured route. Returns (result, route, model). A prompt over the token
         budget is never sent: PromptTooLong. schema names a call other than the job's main one (period notes),
         which still runs on the job's route. answer_schema replaces the named schema for this one call (topics
-        sets the batch size in it, #59)."""
+        sets the batch size in it, #59). session_ids: the conversations the prompt was made from, so that deleting
+        one deletes a request held from it (#275)."""
         route = self.route(job_type)
         self.budget(job_type, system, schema).check(user)
         schema = answer_schema or SCHEMAS[schema or job_type]
         if route == "outside":
+            outbound.check_gate(self.conn, self.c)  # before the work of replacing names; send_to_outside checks again
             clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"outside:{job_type}")
             msgs = [{"role": "system", "content": clean.payload["system"]},
                     {"role": "user", "content": clean.payload["user"]}]
             res = outbound.send_to_outside(self.conn, self.c, self.llm, self.job_id, job_type, clean, msgs, schema,
-                                          person_ids)
+                                          person_ids, session_ids)
             res = _map_strings(res, self.anon.detokenise)
             return res, route, self.llm.outside_alias
         if self.stand_ins:
@@ -276,37 +279,43 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
     person_ids = [chat[1]] if chat[1] else []
     todo = sessions_needing_summary(ctx.conn, chat_id, version, model, tiny.skipped_sql(ctx.c))
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
-    done = trimmed = 0
+    done, reads = 0, []
     for sid, started, chash in todo:
-        rows = session_messages(ctx.conn, sid, limit)
+        whole = session_messages(ctx.conn, sid)
+        rows = ends(whole, limit)
         if not any(r[4] for r in rows):
             continue
         system = fill(template, owner=ctx.me_name)
         bud = ctx.budget("session_summary", system)
         sent, user = tb.keep_ends(rows, lambda rs: transcript(ctx, rs, started), bud)
-        user = tb.shorten(user, bud)  # one message longer than the whole window
-        ref = {"message_ids": [r[0] for r in sent], "content_hash": chash}
-        if len(sent) < len(rows):
-            ref["fit"] = {"messages": [len(sent), len(rows)]}
-            trimmed += 1
-        res, route, model = ctx.run("session_summary", system, user, person_ids)
+        fitted = tb.shorten(user, bud)  # one message longer than the whole window
+        read = read_counts(len(whole), len(rows), len(sent), cut=fitted != user)
+        user = fitted
+        ref = {"message_ids": [r[0] for r in sent], "content_hash": chash, "read": read}
+        res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid])
         _store(ctx, kind="summary",
                job_key=_job_key("session_summary", f"session:{sid}", chash, model, version),
                supersede_prefix=f"session_summary|session:{sid}|",
                rows=[{"person_id": chat[1], "chat_id": chat_id, "session_id": sid, "window_start": started,
                       "window_end": rows[-1][1], "route": route, "model": model, "prompt_version": version,
                       "input_ref": ref, "payload": res}])
+        if ctx.c.get("analysis.embeddings", True):
+            # A new summary has no vector yet, and one written again has lost its own (#278). Queued with each one, so
+            # a job that fails later leaves none behind. With retrieval on, the reduce steps below choose by them, so
+            # they come first; otherwise indexing runs once, after everything else.
+            jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=55 if retrieval.on(ctx.c) else 95)
         ctx.conn.commit()  # checkpoint after every session: a crash loses at most one
         done += 1
+        reads.append(read)
     # Reduce steps for this person, and the Self profile, once the map step is done.
     if chat[0] == "direct" and chat[1]:
         for t in ("open_loops", "topics", "person_labels"):
             jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=60)
     jobs.enqueue(ctx.conn, "self_profile", {}, priority=80, delay_seconds=300)
     jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)
-    out = {"chat_id": chat_id, "summarised": done, "pending_before": len(todo)}
-    if trimmed:
-        out["fit"] = f"{trimmed} of {done} conversations shortened to fit the model"
+    out = {"chat_id": chat_id, "summarised": done, "pending_before": len(todo), "read": read_totals(reads)}
+    if out["read"]["in_part"]:
+        out["fit"] = f"{out['read']['in_part']} of {done} conversations read in part"
     return out
 
 
@@ -360,6 +369,9 @@ def _allowed_person(ctx: Ctx, person_id: int) -> bool:
 
 # ---------------------------------------------------------------- open loops
 
+OPEN_LOOPS_MESSAGES = 120  # most messages of a conversation read for open loops, its start and end kept
+
+
 def job_open_loops(ctx: Ctx, scope: dict) -> dict:
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
@@ -372,7 +384,7 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
                job_key=_job_key("open_loops", f"person:{pid}", "rolling", ctx.model_for(ctx.route("open_loops")),
                                 version),
                supersede_prefix=f"open_loops|person:{pid}|", rows=[])
-        return {"loops": 0}
+        return {"person_id": pid, "loops": 0}
     sessions, chosen = _pick(ctx, "open_loops", sessions, None)
     ref_map, lines = _refs(sessions)
     other = _name(ctx, pid)
@@ -380,17 +392,19 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
     bud = ctx.budget("open_loops", system)
     # Chunk the transcripts by tokens so each call fits the model's context (#81); a session too long for one
     # call alone keeps its first and last messages.
-    blocks, shortened = [], 0
+    blocks, reads = [], {}
     for ref, started, _p in lines:
-        rows = session_messages(ctx.conn, ref_map[ref], 120)
+        whole = session_messages(ctx.conn, ref_map[ref])
+        rows = ends(whole, OPEN_LOOPS_MESSAGES)
         head = f"=== {ref} ({_fmt_time(started, ctx, start)}) ===\n"
         kept, block = tb.keep_ends(rows, lambda rs, head=head: head + transcript(ctx, rs, start), bud)
-        shortened += len(kept) < len(rows)
         blocks.append(tb.shorten(block, bud))
+        reads[ref_map[ref]] = read_counts(len(whole), len(rows), len(kept), cut=blocks[-1] != block)
+    shortened = sum(map(in_part, reads.values()))
     chunks = ["\n\n".join(blocks[i] for i in idx) for idx in tb.pack(blocks, bud)]
     loops, route, model = [], "local", ctx.llm.local_alias
     for ch in chunks:
-        res, route, model = ctx.run("open_loops", system, ch, [pid])
+        res, route, model = ctx.run("open_loops", system, ch, [pid], session_ids=ref_map.values())
         loops += res.get("loops", [])
     fit = {"chunks": len(chunks), "sessions_shortened": shortened}
     if chosen:
@@ -403,13 +417,14 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
         owner = "me" if str(lp.get("owner")).lower() in ("me", "self", ctx.me_name.lower()) else "them"
         rows.append({"person_id": pid, "session_id": sid, "window_start": start, "window_end": end,
                      "route": route, "model": model, "prompt_version": version,
-                     "input_ref": {"session_ids": list(ref_map.values()), "fit": fit},
+                     "input_ref": {"session_ids": list(ref_map.values()), "fit": fit, "read": reads[sid]},
                      "payload": {"text": lp.get("text"), "owner": owner, "kind": lp.get("kind", "promise"),
                                  "status": lp.get("status", "open") if lp.get("status") in ("open", "done", "dropped") else "open"}})
     _store(ctx, kind="open_loop", job_key=_job_key("open_loops", f"person:{pid}", "rolling", model, version),
            supersede_prefix=f"open_loops|person:{pid}|", rows=rows)
-    return {"person_id": pid, "loops": len(rows), "fit": f"{len(chunks)} call{'s' if len(chunks) != 1 else ''}"
-            + (f", {shortened} long conversation{'s' if shortened != 1 else ''} shortened" if shortened else "")}
+    return {"person_id": pid, "loops": len(rows), "read": read_totals(list(reads.values())),
+            "fit": f"{len(chunks)} call{'s' if len(chunks) != 1 else ''}"
+            + (f", {shortened} long conversation{'s' if shortened != 1 else ''} read in part" if shortened else "")}
 
 
 # ---------------------------------------------------------------- topics
@@ -486,7 +501,8 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     for n, idx in enumerate(batches, 1):
         body = "\n".join(texts[i] for i in idx)
         try:
-            res, route, model = ctx.run("topics", system, body, [pid], answer_schema=topics_schema(len(idx)))
+            res, route, model = ctx.run("topics", system, body, [pid], answer_schema=topics_schema(len(idx)),
+                                        session_ids=ref_map.values())
         except LLMError as e:
             if isinstance(e, ModelServerDown):
                 raise
@@ -566,7 +582,8 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
                     break
                 listed.append(m)
             try:
-                res, _route, _model = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group")
+                res, _route, _model = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group",
+                                              session_ids=set().union(*(merged[m] for m in listed)))
                 given = str(res.get("name", "")).strip().lower()[:TOPIC_NAME_CHARS]
             except LLMError as e:
                 if isinstance(e, ModelServerDown):
@@ -723,7 +740,8 @@ SAMPLE_FLOOR = 40      # sample messages a profile keeps before it drops any sum
 SUMMARY_SHARE = 0.5    # share of the summaries a profile keeps before it reads period notes instead
 
 
-def _period_notes(ctx: Ctx, job_type: str, other: str, lines: list[str], person_ids: list[int]) -> list[str]:
+def _period_notes(ctx: Ctx, job_type: str, other: str, lines: list[str], person_ids: list[int],
+                  session_ids=()) -> list[str]:
     """Summaries too many for one call, read in chunks that fit and turned into shorter notes that keep their
     session references (map); the profile then reads the notes (reduce)."""
     _version, template = load_prompt("period_notes")
@@ -733,7 +751,7 @@ def _period_notes(ctx: Ctx, job_type: str, other: str, lines: list[str], person_
     notes = []
     for idx in tb.pack(texts, bud, sep="\n"):
         res, _route, _model = ctx.run(job_type, system, "\n".join(texts[i] for i in idx), person_ids,
-                                      schema="period_notes")
+                                      schema="period_notes", session_ids=session_ids)
         for n in res.get("notes", []):
             refs = [str(r) for r in n.get("refs", []) if str(r).strip()]
             if str(n.get("text", "")).strip():
@@ -742,7 +760,8 @@ def _period_notes(ctx: Ctx, job_type: str, other: str, lines: list[str], person_
 
 
 def _fit_profile(ctx: Ctx, job_type: str, system: str, other: str, summaries: list[str], sample_head: str,
-                 samples: list[str], extra: str, person_ids: list[int]) -> tuple[str, str, dict]:
+                 samples: list[str], extra: str, person_ids: list[int],
+                 session_ids=()) -> tuple[str, str, dict]:
     """The profile prompt, fitted to the model's context (#81): all of it if it fits; else fewer sample messages,
     down to SAMPLE_FLOOR; else fewer of the oldest summaries, down to SUMMARY_SHARE of them; else period notes
     made from all the summaries, with as many sample messages as then fit. Returns (body, the sample text sent,
@@ -785,7 +804,7 @@ def _fit_profile(ctx: Ctx, job_type: str, system: str, other: str, summaries: li
     if kept is not None:
         fit["summaries"][0] = len(kept[0])
         return done(sums(kept[0]), samples[:floor])
-    notes = _period_notes(ctx, job_type, other, summaries, person_ids)
+    notes = _period_notes(ctx, job_type, other, summaries, person_ids, session_ids)
     fit["period_notes"] = len(notes)
     head = "Notes on the conversations, each with the sessions that show it:"
     kept = tb.keep_newest(notes, lambda ls: body(sums(ls, head), []), bud, floor=0)
@@ -832,10 +851,10 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     body, sample, fit = _fit_profile(
         ctx, "person_labels", system, other, [f"{ref}: {p.get('summary', '')}" for ref, _s, p in lines],
         f"Messages written by {other}:", _sample_messages(ctx, "m.sender_person_id = %s", (pid,), ref_by_session),
-        "", [pid])
+        "", [pid], ref_map.values())
     if chosen:
         fit["chosen"] = chosen
-    res, route, model = ctx.run("person_labels", system, body, [pid])
+    res, route, model = ctx.run("person_labels", system, body, [pid], session_ids=ref_map.values())
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
     _store(ctx, kind="label", job_key=_job_key("person_labels", f"person:{pid}", f"{days}d", model, version),
@@ -889,10 +908,11 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
     body, sample, fit = _fit_profile(
         ctx, "self_profile", system, "the people they talk to",
         [f"S{i} (with {r[3]}): {r[2].get('summary', '')}" for i, r in enumerate(sessions, 1)],
-        f"Messages written by {ctx.me_name}:", _sample_messages(ctx, "m.is_me", (), ref_by_session, 200), extra, [])
+        f"Messages written by {ctx.me_name}:", _sample_messages(ctx, "m.is_me", (), ref_by_session, 200), extra, [],
+        ref_map.values())
     if chosen:
         fit["chosen"] = chosen
-    res, route, model = ctx.run("self_profile", system, body, [])
+    res, route, model = ctx.run("self_profile", system, body, [], session_ids=ref_map.values())
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
     _store(ctx, kind="self_profile", job_key=_job_key("self_profile", "self", f"{days}d", model, version),
@@ -906,23 +926,28 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
 # ---------------------------------------------------------------- embeddings
 
 def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
+    """Embed each current summary that has no vector made from it (#278): new ones, and those written again since
+    their vector was made, by another reader model or prompt. A vector records the summary it was made from, and
+    replaces the conversation's older one; a summary deleted meanwhile gets none."""
     rows = ctx.conn.execute(
-        """SELECT f.session_id, f.payload->>'summary' FROM findings f
+        """SELECT f.id, f.session_id, f.payload->>'summary' FROM findings f
            WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
-             SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s)
-           LIMIT 500""", (ctx.llm.embed_alias,)).fetchall()
+             SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
+               AND e.finding_id = f.id)
+           ORDER BY f.id LIMIT 500""", (ctx.llm.embed_alias,)).fetchall()
     n = 0
     for i in range(0, len(rows), 32):
         batch = rows[i:i + 32]
-        vecs = ctx.llm.embed([t or "" for _s, t in batch])
-        for (sid, _t), v in zip(batch, vecs):
+        vecs = ctx.llm.embed([t or "" for _f, _s, t in batch])
+        for (fid, sid, _t), v in zip(batch, vecs):
             if len(v) != 1024:
                 raise ValueError(f"embedding model returned {len(v)} dimensions; the schema expects 1024 (bge-m3)")
-            ctx.conn.execute(
-                """INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, %s, %s::vector)
-                   ON CONFLICT (scope, ref_id, model) DO UPDATE SET vector = EXCLUDED.vector""",
-                (sid, ctx.llm.embed_alias, json.dumps(v)))
-            n += 1
+            n += ctx.conn.execute(
+                """INSERT INTO embeddings (scope, ref_id, model, vector, finding_id)
+                   SELECT 'session', %s, %s, %s::vector, f.id FROM findings f WHERE f.id = %s
+                   ON CONFLICT (scope, ref_id, model) DO UPDATE SET vector = EXCLUDED.vector,
+                       finding_id = EXCLUDED.finding_id, created_at = now()""",
+                (sid, ctx.llm.embed_alias, json.dumps(v), fid)).rowcount
         ctx.conn.commit()
     if len(rows) == 500:
         jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=90)
@@ -943,7 +968,8 @@ def ask_sessions(c) -> int:
 
 def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, limit: int) -> list[tuple]:
     """The summarised conversations closest to the question, closest first: (session id, started, chat name,
-    payload). Excluded and deleted chats, excluded or forgotten people and superseded summaries are left out. With a
+    payload, summary id). Conversations that may not be analysed (eligible.py) and superseded summaries are left out,
+    and so is a vector made from an earlier version of a summary (#278) until the indexer makes it again. With a
     person, only their direct chat and group chats they are in; with dates, only conversations started in them.
 
     The distances are worked out for every conversation that passes the filters, and only then sorted (an exact
@@ -951,21 +977,21 @@ def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, l
     afterwards, so a question narrowed to one person or a few weeks would read only the handful of those that are
     theirs. The table holds one vector per conversation, so the exact search stays quick."""
     return ctx.conn.execute(
-        """WITH candidates AS MATERIALIZED (
+        f"""WITH candidates AS MATERIALIZED (
                SELECT s.id, s.started_at, coalesce(p.display_name, ch.title, 'a chat') AS who, f.payload,
-                      e.vector <=> %(v)s::vector AS distance
+                      f.id AS summary_id, e.vector <=> %(v)s::vector AS distance
                FROM embeddings e
                JOIN sessions s ON s.id = e.ref_id
-               JOIN chats ch ON ch.id = s.chat_id AND NOT ch.excluded AND ch.deleted_at IS NULL
+               JOIN chats ch ON ch.id = s.chat_id
                LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-               JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
-               WHERE e.scope = 'session' AND e.model = %(model)s
-                 AND (p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))
+               JOIN findings f ON f.id = e.finding_id AND f.session_id = s.id AND f.kind = 'summary'
+                    AND f.superseded_by IS NULL
+               WHERE e.scope = 'session' AND e.model = %(model)s AND {eligible.CONVERSATION}
                  AND (%(pid)s::bigint IS NULL OR ch.counterpart_person_id = %(pid)s OR EXISTS (
                       SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(pid)s))
                  AND (%(start)s::date IS NULL OR s.started_at >= %(start)s::date::timestamp AT TIME ZONE %(tz)s)
                  AND (%(end)s::date IS NULL OR s.started_at < (%(end)s::date + 1)::timestamp AT TIME ZONE %(tz)s))
-           SELECT id, started_at, who, payload FROM candidates ORDER BY distance, id LIMIT %(n)s""",
+           SELECT id, started_at, who, payload, summary_id FROM candidates ORDER BY distance, id LIMIT %(n)s""",
         {"model": ctx.llm.embed_alias, "pid": person_id, "start": start, "end": end, "tz": str(ctx.tz),
          "v": json.dumps(vector), "n": limit}).fetchall()
 
@@ -1003,18 +1029,23 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
         payload = {"answer": str(res.get("answer", "")).strip(), "cited": cited,
                    "made_up_refs": sum(1 for r in res.get("refs", []) if r not in ref_map)}
     read = [r[0] for r in kept]
-    # The model took a while. Store nothing if, meanwhile, the question was deleted, or a conversation it read was
-    # deleted or summarised again (a person forgotten, a chat deleted): the answer could repeat what is gone. The
-    # question row and the summaries are locked until this commits, so a delete that starts now waits and then sees
-    # the conversations this answer read.
+    summary_ids = [r[4] for r in kept]
+    # The model took a while. Store nothing if, meanwhile, the question was deleted, or a summary it read stopped
+    # being the current one or became one it may not read: its conversation deleted or summarised again (by another
+    # reader model or prompt too, #278), its chat excluded or deleted, its person excluded or forgotten. The answer
+    # could repeat what is gone, or cite text it never read. The question row and the summaries are locked until this
+    # commits, so a delete that starts now waits and then sees the conversations this answer read.
     if ctx.conn.execute("SELECT 1 FROM questions WHERE id = %s FOR UPDATE",
                         (scope["question_id"],)).fetchone() is None:
         return {"skipped": "the question was deleted while it was being answered"}
     still = ctx.conn.execute(
-        """SELECT f.session_id FROM findings f JOIN sessions s ON s.id = f.session_id
-           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND f.session_id = ANY(%s) FOR SHARE""",
-        (read,)).fetchall()
-    if len({r[0] for r in still}) < len(read):
+        f"""SELECT f.id FROM findings f JOIN sessions s ON s.id = f.session_id
+           JOIN chats ch ON ch.id = s.chat_id
+           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND f.id = ANY(%s) AND {eligible.CONVERSATION}
+           FOR SHARE OF f""",
+        (summary_ids,)).fetchall()
+    if len({r[0] for r in still}) < len(summary_ids):
         job = jobs.enqueue(ctx.conn, "ask", {"question_id": scope["question_id"]}, priority=ask_store.PRIORITY,
                            delay_seconds=5)
         ctx.conn.execute("UPDATE questions SET job_id = %s WHERE id = %s", (job, scope["question_id"]))
@@ -1026,7 +1057,8 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
                  rows=[{"person_id": pid, "window_start": min((r[1] for r in kept), default=None),
                         "window_end": max((r[1] for r in kept), default=None), "route": "local", "model": model,
                         "prompt_version": version, "payload": payload,
-                        "input_ref": {"question_id": scope["question_id"], "session_ids": read, "fit": fit}}])
+                        "input_ref": {"question_id": scope["question_id"], "session_ids": read,
+                                      "summary_ids": summary_ids, "fit": fit}}])
     ctx.conn.execute("UPDATE questions SET finding_id = %s, read_session_ids = %s WHERE id = %s",
                      (ids[0], read, scope["question_id"]))
     return {"question_id": scope["question_id"], "read": len(read), "cited": len(payload["cited"])}
@@ -1035,7 +1067,7 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
 def _ask_lines(ctx: Ctx, rows) -> str:
     return "\n".join(f"S{i} ({started.astimezone(ctx.tz):%Y-%m-%d}, with {who}): {p.get('summary', '')}"
                      + (f" [topics: {', '.join(map(str, p.get('topics', [])))}]" if p.get("topics") else "")
-                     for i, (_sid, started, who, p) in enumerate(rows, 1))
+                     for i, (_sid, started, who, p, *_rest) in enumerate(rows, 1))
 
 
 HANDLERS = {

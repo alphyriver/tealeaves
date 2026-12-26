@@ -758,9 +758,19 @@ def owed(conn, limit: int = YOU_ROWS, offset: int = 0) -> tuple[list[dict], int]
                  AND coalesce(f.payload->>'status', 'open') = 'open' AND NOT p.excluded AND p.forgotten_at IS NULL"""
     total = conn.execute(f"SELECT count(*) {where}").fetchone()[0]
     rows = conn.execute(
-        f"""SELECT f.payload->>'text', p.id, p.display_name, s.started_at {where}
+        f"""SELECT f.payload->>'text', p.id, p.display_name, s.started_at, f.input_ref->'read' {where}
             ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
-    return [{"text": t, "pid": pid, "name": name, "at": at} for t, pid, name, at in rows], total
+    return [{"text": t, "pid": pid, "name": name, "at": at, "read": read} for t, pid, name, at, read in rows], total
+
+
+def loops_read(conn, pid: int) -> dict | None:
+    """How much of the conversations with this person the latest search for open loops read
+    (sessions.read_totals), whether or not it found any. None before the first one that counted."""
+    row = conn.execute(
+        """SELECT result->'read' FROM analysis_runs
+           WHERE kind = 'open_loops' AND status = 'done' AND result->>'person_id' = %s
+           ORDER BY started_at DESC, id DESC LIMIT 1""", (str(pid),)).fetchone()
+    return row[0] if row else None
 
 
 def self_summary(conn, me: int, today: date) -> dict:

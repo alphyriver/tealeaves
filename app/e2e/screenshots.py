@@ -112,6 +112,55 @@ def _gpu_hold(on: bool) -> None:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
+def _read_in_part(seeded: dict, on: bool) -> None:
+    """Mei's conversation with something left open, and the one an answer cites, as long ones the model read the ends
+    of (#282): 260 messages, 200 read for the summary and 120 for what is left open. Or as the seed made them."""
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import db
+    from tealeaves.analysis.sessions import SESSION_MESSAGES
+    mei, cited = seeded["people"]["Mei Ling Tan"], seeded["conversation"]
+    with db.tx() as conn:
+        ids = {cited} | {r[0] for r in conn.execute(
+            """SELECT session_id FROM findings WHERE kind = 'open_loop' AND person_id = %s
+                 AND payload->>'owner' = 'me'""", (mei,)).fetchall()}
+        for sid in ids:
+            if on:
+                conn.execute("UPDATE sessions SET message_count = 260 WHERE id = %s", (sid,))
+            else:
+                conn.execute(f"UPDATE sessions SET message_count = (SELECT count(*) {SESSION_MESSAGES}) WHERE id = %s",
+                             (sid, sid))
+            for kind, sent in (("summary", 200), ("open_loop", 120)):
+                conn.execute(
+                    """UPDATE findings SET input_ref = CASE WHEN %s THEN coalesce(input_ref, '{}') || %s
+                                                       ELSE nullif(input_ref - 'read', '{}') END
+                       WHERE kind = %s AND session_id = %s""",
+                    (on, Jsonb({"read": {"original": 260, "selected": sent, "sent": sent}}), kind, sid))
+        conn.execute("UPDATE analysis_runs r SET result = CASE WHEN %s THEN r.result || %s "
+                     "ELSE r.result - 'read' - 'person_id' END FROM jobs j WHERE j.id = r.job_id "
+                     "AND r.kind = 'open_loops' AND j.scope->>'person_id' = %s",
+                     (on, Jsonb({"person_id": mei, "read": {"conversations": 8, "in_part": 1}}), str(mei)))
+
+
+def _keep_out(chat_id: int, out: bool) -> None:
+    """One chat kept out, as its Exclude button does it, or let in again."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("UPDATE chats SET excluded = %s, skipped_reason = %s WHERE id = %s",
+                     (out, "excluded" if out else None, chat_id))
+
+
+def _held(held: tuple = ()) -> None:
+    """Jobs for the outside model set aside in a waiting status: (type, status, what it needs of the budget) each, or
+    none (#235, #283)."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'held|%%'")
+        for n, (job_type, status, tokens) in enumerate(held):
+            conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, budget_tokens)
+                            VALUES ('gpu', %s, %s, %s, %s)""", (job_type, f"held|{n}", status, tokens))
+
+
 def _sign_in_setup() -> dict:
     """Sessions for the pages (#6): the built-in admin for every page, and a single sign-on account still waiting
     for an admin, for the waiting page. Single sign-on is set up with a demo issuer; no page here contacts it."""
@@ -166,6 +215,7 @@ def _oidc(on: bool) -> None:
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
+    tracked = list(seeded["people"].values())
     edit_event = f"/events?edit={seeded['event']}"
     return [
         ("overview", "/", {}),
@@ -176,10 +226,19 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
+        ("people-selected", "/people", {"select": 2}),  # the bar for several people at once (#227)
+        ("people-selected-dark", "/people", {"select": 2, "dark": True}),
+        ("people-tracked-selected", "/people?tracked=all#tracked", {"select": 1}),
+        ("people-done", f"/people?done=track&ids={tracked[0]}.{tracked[1]}#done", {}),
+        ("people-merge", f"/people/merge?id={tracked[0]}&id={tracked[1]}&id={tracked[2]}", {}),
         ("person", f"/people/{mei}", {}),
         ("person-dark", f"/people/{mei}", {"dark": True}),
         ("you", "/you", {}),
         ("you-style", "/you/style", {}),
+        ("person-read-in-part", f"/people/{mei}", {"read_in_part": True}),
+        ("you-owed-read-in-part", "/you/owed", {"read_in_part": True}),
+        ("conversation-read-in-part", f"/conversations/{seeded['conversation']}", {"read_in_part": True}),
+        ("ask-read-in-part", "/ask/1", {"read_in_part": True}),
         ("person-merge", f"/people/{mei}/merge", {}),
         ("events", "/events", {}),
         ("events-edit", edit_event, {}),
@@ -188,6 +247,11 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-dark", "/ask", {"dark": True}),
         ("ask-answered", "/ask/1", {}),
         ("ask-answered-dark", "/ask/1", {"dark": True}),
+        ("ask-answered-outdated", "/ask/3", {}),
+        ("ask-kept-out", "/ask", {"keep_out": True}),
+        ("ask-refused", "/ask", {"fill": {"[name=question]": "When did we last talk about moving?",
+                                          "[name=date_from]": "2026-06-30", "[name=date_to]": "2026-06-01"},
+                                 "press": ".askform button"}),
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
@@ -203,6 +267,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("telegram-all-chats", "/telegram?open=direct&page_direct=2#g-direct", {"telegram": "logged_in"}),
         ("telegram-login", "/telegram", {"telegram": "logged_out"}),
         ("privacy", "/privacy", {}),
+        ("privacy-gate-wait", "/privacy", {"held": (("person_labels", "waiting_gate", None),
+                                                    ("topics", "waiting_gate", None)),
+                                           "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true"}}),
+        ("privacy-over-budget", "/privacy", {"held": (("self_profile", "waiting_budget", 48_000),),
+                                             "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
+                                                     "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
         ("privacy-sent", "/privacy/sent", {}),
         ("settings-you", "/settings/you", {}),
         ("settings-importing", "/settings/importing", {}),
@@ -284,6 +354,9 @@ def main(argv=None) -> int:
             _backup(setup.get("backup", "ok"))
             _gpu_hold(setup.get("gpu_hold", False))
             _reader(setup.get("reader"))
+            _read_in_part(seeded, setup.get("read_in_part", False))
+            _keep_out(seeded["chat"], setup.get("keep_out", False))
+            _held(setup.get("held", ()))
             _oidc(setup.get("oidc", False))
             _deploy(setup.get("deploy", False))
             _env(setup.get("env"))
@@ -303,11 +376,18 @@ def main(argv=None) -> int:
                 status = res.status if res else 0
                 if setup.get("banner"):  # the session ended while the page was open (session.js)
                     page.evaluate("document.dispatchEvent(new CustomEvent('tl:signed-out'))")
+                for box in page.locator('input[form="pickbar"]').all()[:setup.get("select", 0)]:  # rows selected (#227)
+                    box.check()
                 if setup.get("contents_open"):  # the Contents disclosure, opened as on a phone (#221)
                     page.evaluate("document.getElementById('contents').open = true")
                 if status >= 400:
                     problems.append(f"{name} ({width_name}): HTTP {status}")
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
+                for field, value in setup.get("fill", {}).items():
+                    page.fill(field, value)
+                if setup.get("press"):  # a form sent, for the page that comes back
+                    page.click(setup["press"])
+                    page.wait_for_load_state("networkidle")
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
                 page.screenshot(path=str(out / file), full_page=True)

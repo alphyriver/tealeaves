@@ -9,7 +9,7 @@ from __future__ import annotations
 from datetime import date
 
 from . import jobs
-from .analysis.sessions import SESSION_MESSAGES
+from .analysis.sessions import SESSION_MESSAGES, SUMMARY_READ
 
 MAX_QUESTION = 500     # characters in a question
 FIRST_ROWS = 8         # questions listed under the form before "See all"
@@ -49,7 +49,7 @@ def ask(conn, question: str, person_id: str | int | None = None, date_from: str 
             raise QuestionError("Pick the person again.") from None
         row = conn.execute("SELECT excluded OR forgotten_at IS NOT NULL FROM persons WHERE id = %s", (pid,)).fetchone()
         if row is None or row[0]:
-            raise QuestionError("That person is excluded or forgotten, so their conversations can't be asked about.")
+            raise QuestionError("That person is kept out or forgotten, so their conversations can't be asked about.")
     start, end = _day(date_from, "from"), _day(date_to, "to")
     if start and end and start > end:
         raise QuestionError("The from date is after the to date. Swap them, or leave one empty.")
@@ -81,12 +81,30 @@ def _row(r) -> dict:
             "asked": asked, "state": state, "error": error if state == "failed" else None, "attempts": attempts,
             "answer": (payload or {}).get("answer"), "cited": (payload or {}).get("cited", []),
             "model": model, "prompt_version": version, "run_id": run_id, "answered": answered,
-            "fit": (ref or {}).get("fit", {}), "read": list(read or []), "job_id": job_id}
+            "fit": (ref or {}).get("fit", {}), "read": list(read or []), "job_id": job_id,
+            "summary_ids": (ref or {}).get("summary_ids"), "outdated": 0, "unindexed": 0}
 
 
 def get(conn, qid: int) -> dict | None:
     row = conn.execute(_SELECT + " WHERE q.id = %s", (qid,)).fetchone()
-    return _row(row) if row else None
+    if row is None:
+        return None
+    q = _row(row)
+    q["outdated"], q["unindexed"] = outdated(conn, q["read"], q["summary_ids"])
+    return q
+
+
+def outdated(conn, read: list[int], summary_ids: list[int] | None) -> tuple[int, int]:
+    """How many of the conversations an answer read have had their summary written again since (#278), by another
+    reader model or prompt, or after an edit. The page shows only current summaries, never the earlier text, so it
+    says how many differ. Then how many of those have no vector yet, so that asking again wouldn't find them until
+    the worker has indexed them. (0, 0) for an answer saved before the summaries it read were recorded."""
+    if not read or not summary_ids:
+        return 0, 0
+    return conn.execute(
+        """SELECT count(*), count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.finding_id = f.id))
+             FROM findings f WHERE f.kind = 'summary' AND f.superseded_by IS NULL
+              AND f.session_id = ANY(%s) AND NOT f.id = ANY(%s)""", (read, summary_ids)).fetchone()
 
 
 def recent(conn, limit: int = FIRST_ROWS, offset: int = 0) -> list[dict]:
@@ -149,15 +167,16 @@ def conversations(conn, session_ids: list[int]) -> dict[int, dict]:
     if not session_ids:
         return {}
     rows = conn.execute(
-        """SELECT s.id, s.started_at, s.message_count, coalesce(p.display_name, ch.title, 'a chat'), ch.kind,
-                  ch.counterpart_person_id, f.payload
+        f"""SELECT s.id, s.started_at, s.message_count, coalesce(p.display_name, ch.title, 'a chat'), ch.kind,
+                  ch.counterpart_person_id, f.payload, {SUMMARY_READ}
            FROM sessions s JOIN chats ch ON ch.id = s.chat_id AND ch.deleted_at IS NULL
            LEFT JOIN persons p ON p.id = ch.counterpart_person_id
            LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
            WHERE s.id = ANY(%s)""", (list(session_ids),)).fetchall()
     return {sid: {"id": sid, "started": started, "messages": n, "who": who, "group": kind != "direct",
-                  "person_id": pid, "summary": (payload or {}).get("summary")}
-            for sid, started, n, who, kind, pid, payload in rows}
+                  "person_id": pid, "summary": (payload or {}).get("summary"),
+                  "read": read if payload else None}
+            for sid, started, n, who, kind, pid, payload, read in rows}
 
 
 def conversation(conn, session_id: int, page: int, per_page: int = PAGE) -> dict | None:
