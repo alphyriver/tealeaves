@@ -18,6 +18,16 @@
 | people-tracked-all | `/people?tracked=all#tracked` | phone | people-tracked-all-phone.png |  |
 | people-dark | `/people` | desktop | people-dark-desktop.png |  |
 | people-dark | `/people` | phone | people-dark-phone.png |  |
+| people-selected | `/people` | desktop | people-selected-desktop.png |  |
+| people-selected | `/people` | phone | people-selected-phone.png |  |
+| people-selected-dark | `/people` | desktop | people-selected-dark-desktop.png |  |
+| people-selected-dark | `/people` | phone | people-selected-dark-phone.png |  |
+| people-tracked-selected | `/people?tracked=all#tracked` | desktop | people-tracked-selected-desktop.png |  |
+| people-tracked-selected | `/people?tracked=all#tracked` | phone | people-tracked-selected-phone.png |  |
+| people-done | `/people?done=track&ids=2.3#done` | desktop | people-done-desktop.png |  |
+| people-done | `/people?done=track&ids=2.3#done` | phone | people-done-phone.png |  |
+| people-merge | `/people/merge?id=2&id=3&id=4` | desktop | people-merge-desktop.png |  |
+| people-merge | `/people/merge?id=2&id=3&id=4` | phone | people-merge-phone.png |  |
 | person | `/people/2` | desktop | person-desktop.png |  |
 | person | `/people/2` | phone | person-phone.png | yes |
 | person-dark | `/people/2` | desktop | person-dark-desktop.png |  |
@@ -78,6 +88,8 @@
 | telegram-login | `/telegram` | phone | telegram-login-phone.png |  |
 | privacy | `/privacy` | desktop | privacy-desktop.png |  |
 | privacy | `/privacy` | phone | privacy-phone.png |  |
+| privacy-gate-wait | `/privacy` | desktop | privacy-gate-wait-desktop.png |  |
+| privacy-gate-wait | `/privacy` | phone | privacy-gate-wait-phone.png |  |
 | privacy-sent | `/privacy/sent` | desktop | privacy-sent-desktop.png |  |
 | privacy-sent | `/privacy/sent` | phone | privacy-sent-phone.png |  |
 | settings-you | `/settings/you` | desktop | settings-you-desktop.png |  |
