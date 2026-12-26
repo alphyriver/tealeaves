@@ -72,16 +72,19 @@ def _round(v: float | None, places: int = 3) -> float | None:
 
 # ---------------------------------------------------------------- The reviewing model's labels
 
-LABELS_SQL = """SELECT i.session_id, i.answer, i.label_model
-                FROM check_items i JOIN check_batches b ON b.id = i.batch_id
-                WHERE b.kind = 'session_labels'
-                  AND i.answered_at IS NOT NULL AND i.session_id IS NOT NULL
-                ORDER BY i.answered_at, i.id"""
+LABELLED = """FROM check_items i JOIN check_batches b ON b.id = i.batch_id
+              WHERE b.kind = 'session_labels' AND i.answered_at IS NOT NULL AND i.session_id IS NOT NULL"""
+LABELS_SQL = f"SELECT i.session_id, i.answer, i.label_model {LABELLED} ORDER BY i.answered_at, i.id"
 
 
 def session_labels(conn) -> dict[int, dict]:
     """{session id: answer} for every conversation the reviewing model labelled; a later answer wins over an earlier one."""
     return {sid: answer for sid, answer, _model in conn.execute(LABELS_SQL).fetchall()}
+
+
+def last_labelled(conn):
+    """When the reviewing model last labelled a conversation, or None."""
+    return conn.execute(f"SELECT max(i.answered_at) {LABELLED}").fetchone()[0]
 
 
 def label_sources(conn) -> dict:
