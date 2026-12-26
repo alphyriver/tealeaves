@@ -151,13 +151,14 @@ def _keep_out(chat_id: int, out: bool) -> None:
 
 
 def _held(held: tuple = ()) -> None:
-    """Jobs for the outside model set aside in a waiting status: (type, status) each, or none (#235)."""
+    """Jobs for the outside model set aside in a waiting status: (type, status, what it needs of the budget) each, or
+    none (#235, #283)."""
     from tealeaves import db
     with db.tx() as conn:
         conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'held|%%'")
-        for n, (job_type, status) in enumerate(held):
-            conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', %s, %s, %s)",
-                         (job_type, f"held|{n}", status))
+        for n, (job_type, status, tokens) in enumerate(held):
+            conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, budget_tokens)
+                            VALUES ('gpu', %s, %s, %s, %s)""", (job_type, f"held|{n}", status, tokens))
 
 
 def _sign_in_setup() -> dict:
@@ -266,8 +267,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("telegram-all-chats", "/telegram?open=direct&page_direct=2#g-direct", {"telegram": "logged_in"}),
         ("telegram-login", "/telegram", {"telegram": "logged_out"}),
         ("privacy", "/privacy", {}),
-        ("privacy-gate-wait", "/privacy", {"held": (("person_labels", "waiting_gate"), ("topics", "waiting_gate")),
+        ("privacy-gate-wait", "/privacy", {"held": (("person_labels", "waiting_gate", None),
+                                                    ("topics", "waiting_gate", None)),
                                            "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true"}}),
+        ("privacy-over-budget", "/privacy", {"held": (("self_profile", "waiting_budget", 48_000),),
+                                             "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
+                                                     "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
         ("privacy-sent", "/privacy/sent", {}),
         ("settings-you", "/settings/you", {}),
         ("settings-importing", "/settings/importing", {}),

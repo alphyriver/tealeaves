@@ -203,7 +203,8 @@ SECTIONS = [
             "Default: off for every kind",
             [Field(f"analysis.routes.{j}", "choice", words, choices=CHECK_CHOICES) for j, words in CHECK_ROWS]),
         Row("budget", "Monthly outside model budget",
-            "Requests that would go over it wait until the next month.",
+            "Requests that would go over it wait until the next month. One that needs more than the whole budget waits "
+            "until you raise it. 0 means no limit.",
             "Default: 2,000,000 tokens",
             [Field("analysis.outside.monthly_token_budget", "int", "Monthly outside model budget", "tokens",
                    low=0, high=10 ** 10)],
