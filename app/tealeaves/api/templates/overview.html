@@ -40,6 +40,6 @@ Telegram, or by uploading an export of one chat.</p>
 <p>{% if o.chats %}{{ o.chats.text }}{% else %}No chats have come in yet.{% endif %} <a href="/chats">See your chats</a></p>
 </section>
 
-<p class="ov-system{{ ' bad' if not o.system.ok }}" data-key="system">{{ o.system.text }} <a href="/status">See Status</a></p>
+<p class="ov-system{{ ' bad' if not o.system.ok }}" data-key="system">{{ o.system.text }}{% for href, words in o.system.links %} <a href="{{ href }}">{{ words }}</a>{% endfor %} <a href="/status">See Status</a></p>
 </div>
 {% endblock %}

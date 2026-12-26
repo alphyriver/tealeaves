@@ -89,7 +89,8 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 </section>{% endif %}
 {% if p.loops %}<section>
 <h2>What's left open</h2>
-<ul class="loops">
+{% if p.loops_total > p.loops|length %}<p class="key">The newest {{ p.loops|length }} of {{ p.loops_total }}.</p>
+{% endif %}<ul class="loops">
 {% for pl, started in p.loops %}<li class="{{ 'theirs' if pl.owner != 'me' }}">{{ pl.text }} <span class="muted" style="display:block">{{ 'You owe this' if pl.owner == 'me' else p.name ~ ' owes this' }}{% if started %}, from {{ started.strftime('%-d %b %Y') }}{% set age = (p.today - started.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% endif %}</span></li>
 {% endfor %}</ul>
 <p class="key">A hollow mark is yours to follow up; a filled one is {{ p.name }}'s.</p>

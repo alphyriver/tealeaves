@@ -1361,11 +1361,7 @@ def person(request: Request, pid: int):
         topics = [p for (p,) in conn.execute(
             """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
                ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
-        loops = conn.execute(
-            """SELECT f.payload, s.started_at FROM findings f LEFT JOIN sessions s ON s.id = f.session_id
-               WHERE f.kind = 'open_loop' AND f.person_id = %s AND f.superseded_by IS NULL
-                 AND coalesce(f.payload->>'status', 'open') = 'open'
-               ORDER BY s.started_at DESC NULLS LAST LIMIT 20""", (pid,)).fetchall()
+        loops, loops_total = figures.open_with(conn, pid)
         label = conn.execute(
             """SELECT payload, confidence, created_at FROM findings
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
@@ -1400,7 +1396,7 @@ def person(request: Request, pid: int):
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
         "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
         "sessions": sess[0], "i_started": sess[1],
-        "topics": topics, "loops": loops, "recent": recent,
+        "topics": topics, "loops": loops, "loops_total": loops_total, "recent": recent,
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
         "label_made": label[2] if label else None,
         "traits": _traits(label[0]) if label else [],
@@ -2043,9 +2039,7 @@ def _budget_wait(conn, c, tz) -> dict | None:
     held = _held_kinds(conn, "waiting_budget")
     if not held:
         return None
-    now = datetime.now(tz)
-    first = (now.replace(day=1) + timedelta(days=32)).replace(day=1)
-    return {**held, "resets": f"{first:%-d %b}",
+    return {**held, "resets": overview.budget_resets(datetime.now(tz)),
             "budget": int(c.get("analysis.outside.monthly_token_budget") or 0), "used": outbound.month_tokens(conn)}
 
 
