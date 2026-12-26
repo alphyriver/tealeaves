@@ -201,6 +201,23 @@ def _requests(on: bool) -> None:
                           f"How someone comes across: {20 + i % 9} messages", 5600, 2 if i % 4 == 1 else 0))
 
 
+LONG_NAMES = ("Maximiliana-Konstantina Featherstonehaugh-Cholmondeley van der Westhuizen",
+              "averyveryverylongaddresswithoutasinglespace@mail.example.org")
+_SHORT_NAMES = {}
+
+
+def _long_names(seeded: dict, on: bool) -> None:
+    """Two people, and their chats with you, under names longer than a phone is wide (#163), or their own again."""
+    from tealeaves import db
+    with db.tx() as conn:
+        for who, name in zip(("Mei Ling Tan", "Darren Koh"), LONG_NAMES):
+            pid = seeded["people"][who]
+            for table, column, key in (("persons", "display_name", "id"), ("chats", "title", "counterpart_person_id")):
+                was = conn.execute(f"SELECT {column} FROM {table} WHERE {key} = %s", (pid,)).fetchone()[0]
+                own = _SHORT_NAMES.setdefault((table, pid), was)
+                conn.execute(f"UPDATE {table} SET {column} = %s WHERE {key} = %s", (name if on else own, pid))
+
+
 def _first_waiting() -> int:
     from tealeaves import db
     with db.tx() as conn:
@@ -344,6 +361,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people-merge", f"/people/merge?id={tracked[0]}&id={tracked[1]}&id={tracked[2]}", {}),
         ("person", f"/people/{mei}", {}),
         ("person-dark", f"/people/{mei}", {"dark": True}),
+        ("person-long-names", f"/people/{mei}", {"long_names": True}),
+        ("people-long-names", "/people", {"long_names": True}),
         ("you", "/you", {}),
         ("you-style", "/you/style", {}),
         ("person-read-in-part", f"/people/{mei}", {"read_in_part": True}),
@@ -370,6 +389,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         ("chats", "/chats", {}),
         ("chats-dark", "/chats", {"dark": True}),
+        ("chats-long-names", "/chats", {"long_names": True}),
         ("chats-new", "/chats", {"new_chats": True}),
         ("chats-not-connected", "/chats", {"telegram": "logged_out"}),
         ("chats-page-2", "/chats?show=no&page=2", {}),
@@ -460,6 +480,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-signin-dark", "/settings/signin", {"oidc": True, "dark": True}),
         ("settings-signin-deploy", "/settings/signin", {"deploy": True}),
         ("people-read-only", "/people", {"session": "user", "deploy": True}),
+        ("not-found", "/no-such-page", {"answers": 404}),
     ]
 
 
@@ -476,6 +497,48 @@ def start() -> tuple:
     port = _free_port()
     server = _serve(port)
     return seeded, port, server, _sign_in_setup()
+
+
+def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
+    """The database and settings as this page's setup asks, and the page's path."""
+    TELEGRAM["state"] = setup.get("telegram", "logged_in")
+    _heartbeat(setup.get("heartbeat", 0.2))
+    _mcp_url(setup.get("mcp_url"), port)
+    _backup(setup.get("backup", "ok"))
+    _gpu_hold(setup.get("gpu_hold", False))
+    _reader(setup.get("reader"))
+    _read_in_part(seeded, setup.get("read_in_part", False))
+    _keep_out(seeded["chat"], setup.get("keep_out", False))
+    _skip_group(setup.get("skip_group"))
+    _held(setup.get("held", ()))
+    _measured_in_groups(setup.get("in_groups", False))
+    _oidc(setup.get("oidc", False))
+    _deploy(setup.get("deploy", False))
+    _env(setup.get("env"))
+    _new_chats(setup.get("new_chats", False))
+    _kept_out(setup.get("kept_out", False))
+    _requests(setup.get("requests", False))
+    _long_names(seeded, setup.get("long_names", False))
+    return path.replace("/waiting/first", f"/waiting/{_first_waiting()}")
+
+
+def arrange(page, setup: dict) -> None:
+    """What a reader did on the page before it is shown: rows selected, a fold opened, a form sent."""
+    if setup.get("banner"):  # the session ended while the page was open (session.js)
+        page.evaluate("document.dispatchEvent(new CustomEvent('tl:signed-out'))")
+    for box in page.locator('input[form="pickbar"]').all()[:setup.get("select", 0)]:  # rows selected (#227)
+        box.check()
+    if setup.get("menu_open"):  # the menu, opened as on a phone (#221)
+        page.evaluate("document.getElementById('menu').open = true")
+    if setup.get("choose"):  # a choice made on the page and not saved yet (#224)
+        page.locator(setup["choose"]).check()
+    if setup.get("open"):  # a fold on the page, opened (#226)
+        page.locator(setup["open"]).first.click()
+    for field, value in setup.get("fill", {}).items():
+        page.fill(field, value)
+    if setup.get("press"):  # a form sent, for the page that comes back
+        page.click(setup["press"])
+        page.wait_for_load_state("networkidle")
 
 
 def main(argv=None) -> int:
@@ -495,24 +558,7 @@ def main(argv=None) -> int:
         for name, path, setup in pages(seeded):
             if a.only and name not in a.only:
                 continue
-            TELEGRAM["state"] = setup.get("telegram", "logged_in")
-            _heartbeat(setup.get("heartbeat", 0.2))
-            _mcp_url(setup.get("mcp_url"), port)
-            _backup(setup.get("backup", "ok"))
-            _gpu_hold(setup.get("gpu_hold", False))
-            _reader(setup.get("reader"))
-            _read_in_part(seeded, setup.get("read_in_part", False))
-            _keep_out(seeded["chat"], setup.get("keep_out", False))
-            _skip_group(setup.get("skip_group"))
-            _held(setup.get("held", ()))
-            _measured_in_groups(setup.get("in_groups", False))
-            _oidc(setup.get("oidc", False))
-            _deploy(setup.get("deploy", False))
-            _env(setup.get("env"))
-            _new_chats(setup.get("new_chats", False))
-            _kept_out(setup.get("kept_out", False))
-            _requests(setup.get("requests", False))
-            path = path.replace("/waiting/first", f"/waiting/{_first_waiting()}")
+            path = prepare(seeded, port, path, setup)
             for width_name, (w, h) in WIDTHS.items():
                 context = browser.new_context(viewport={"width": w, "height": h},
                                               reduced_motion="reduce",  # a still of the page, not of it moving (#229)
@@ -524,27 +570,14 @@ def main(argv=None) -> int:
                 page = context.new_page()
                 errors = []
                 page.on("pageerror", lambda e, errors=errors: errors.append(str(e)))
-                page.on("console", lambda m, errors=errors: errors.append(m.text) if m.type == "error" else None)
+                if "answers" not in setup:  # the browser logs an answer that isn't 200 as an error of its own
+                    page.on("console", lambda m, errors=errors: errors.append(m.text) if m.type == "error" else None)
                 res = page.goto(f"http://127.0.0.1:{port}{path}", wait_until="networkidle")
                 status = res.status if res else 0
-                if setup.get("banner"):  # the session ended while the page was open (session.js)
-                    page.evaluate("document.dispatchEvent(new CustomEvent('tl:signed-out'))")
-                for box in page.locator('input[form="pickbar"]').all()[:setup.get("select", 0)]:  # rows selected (#227)
-                    box.check()
-                if setup.get("menu_open"):  # the menu, opened as on a phone (#221)
-                    page.evaluate("document.getElementById('menu').open = true")
-                if setup.get("choose"):  # a choice made on the page and not saved yet (#224)
-                    page.locator(setup["choose"]).check()
-                if setup.get("open"):  # a fold on the page, opened (#226)
-                    page.locator(setup["open"]).first.click()
-                if status >= 400:
+                arrange(page, setup)
+                if status != setup.get("answers", 200):
                     problems.append(f"{name} ({width_name}): HTTP {status}")
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
-                for field, value in setup.get("fill", {}).items():
-                    page.fill(field, value)
-                if setup.get("press"):  # a form sent, for the page that comes back
-                    page.click(setup["press"])
-                    page.wait_for_load_state("networkidle")
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
                 # A whole page in one picture has no scrolling, so a bar that stays in view goes where it rests.

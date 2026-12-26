@@ -52,7 +52,7 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 <section class="wide" id="style">
 <h2>Your style</h2>
 <p class="key">How you write to each person you've sent at least five messages to one to one, set against your own average across everyone. More messages first.</p>
-<table class="you-style">
+<table class="you-style" aria-label="How you write to each person">
 <thead><tr><th scope="col">Person</th><th scope="col">Messages you sent</th><th scope="col">Words a message</th><th scope="col">Emoji per 100 words</th><th scope="col">Style matching</th><th scope="col">Your typical reply</th></tr></thead>
 <tbody>{% for r in style %}<tr>
 <td class="name"><a href="/people/{{ r.id }}">{{ r.name }}</a></td>

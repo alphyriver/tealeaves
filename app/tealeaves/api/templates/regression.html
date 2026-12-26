@@ -15,10 +15,10 @@
 <h2>Agreement with the reviewing model's labels</h2>
 <p class="prose">{{ rep.labels.note }}</p>
 {% if rep.labels.available %}{% set lb, lc = rep.labels.baseline, rep.labels.candidate %}
-<table class="regression"><tr><th>Label</th><th style="text-align:right">Baseline</th><th style="text-align:right">Candidate</th></tr>
-{% for key, f in (lb.fields or lc.fields).items() %}<tr><td>{{ f.label }}</td>
-{% for side in (lb, lc) %}{% set x = (side.fields or {}).get(key) %}<td style="text-align:right">{% if x and x.spearman is not none %}{{ '%.2f'|format(x.spearman) }}<br><span class="muted">off by {{ x.mean_gap }} on average</span>{% else %}none{% endif %}</td>{% endfor %}</tr>{% endfor %}
-<tr><td>Disagreed or not</td>{% for side in (lb, lc) %}{% set d = side.disagreement %}<td style="text-align:right">{% if d and d.kappa is not none %}kappa {{ '%.2f'|format(d.kappa) }}<br><span class="muted">{{ pct(d.share_same) }} the same</span>{% else %}none{% endif %}</td>{% endfor %}</tr>
+<table class="regression phone-rows" aria-label="Agreement with the reviewing model's labels"><tr><th>Label</th><th class="num">Baseline</th><th class="num">Candidate</th></tr>
+{% for key, f in (lb.fields or lc.fields).items() %}<tr><td class="lead">{{ f.label }}</td>
+{% for side in (lb, lc) %}{% set x = (side.fields or {}).get(key) %}<td class="num" data-label="{{ 'Baseline' if loop.first else 'Candidate' }}">{% if x and x.spearman is not none %}{{ '%.2f'|format(x.spearman) }}<br><span class="muted">off by {{ x.mean_gap }} on average</span>{% else %}none{% endif %}</td>{% endfor %}</tr>{% endfor %}
+<tr><td class="lead">Disagreed or not</td>{% for side in (lb, lc) %}{% set d = side.disagreement %}<td class="num" data-label="{{ 'Baseline' if loop.first else 'Candidate' }}">{% if d and d.kappa is not none %}kappa {{ '%.2f'|format(d.kappa) }}<br><span class="muted">{{ pct(d.share_same) }} the same</span>{% else %}none{% endif %}</td>{% endfor %}</tr>
 </table>{% endif %}
 </section>
 
@@ -28,14 +28,14 @@
 {% if not r.compared %}<p class="prose">{{ r.note }}</p>{% else %}
 <p class="key">Rollups run {{ r.baseline_run }} against {{ r.candidate_run }}: {{ "{:,}".format(r.rows) }} values. A count must match exactly unless the check set a tolerance for it.{% set same = r.metrics|rejectattr('broken')|rejectattr('max_change')|list|length %} {{ same }} of {{ r.metrics|length }} metrics are identical.</p>
 {% set moved = r.metrics|selectattr('max_change')|list + r.metrics|selectattr('broken')|rejectattr('max_change')|list %}
-{% if moved %}<table class="regression"><tr><th>Metric</th><th style="text-align:right">Values</th><th style="text-align:right">Beyond tolerance</th><th style="text-align:right">Largest change</th></tr>
-{% for m in moved %}<tr{% if m.broken %} class="broken"{% endif %}><td>{{ m.metric }}{% if m.missing or m.added %}<br><span class="muted">{% if m.missing %}{{ m.missing }} missing{% endif %}{% if m.missing and m.added %}, {% endif %}{% if m.added %}{{ m.added }} added{% endif %}</span>{% endif %}</td>
-<td style="text-align:right">{{ "{:,}".format(m.rows) }}</td><td style="text-align:right">{{ "{:,}".format(m.changed) }}{% if m.tolerance %}<br><span class="muted">over {{ m.tolerance }}</span>{% endif %}</td>
-<td style="text-align:right">{{ '{:g}'.format(m.max_change) if m.max_change is not none else 'appeared or went' }}</td></tr>{% endfor %}</table>{% endif %}
+{% if moved %}<table class="regression phone-rows" aria-label="Counts that moved"><tr><th>Metric</th><th class="num">Values</th><th class="num">Beyond tolerance</th><th class="num">Largest change</th></tr>
+{% for m in moved %}<tr{% if m.broken %} class="broken"{% endif %}><td class="lead">{{ m.metric }}{% if m.missing or m.added %}<br><span class="muted">{% if m.missing %}{{ m.missing }} missing{% endif %}{% if m.missing and m.added %}, {% endif %}{% if m.added %}{{ m.added }} added{% endif %}</span>{% endif %}</td>
+<td class="num" data-label="Values">{{ "{:,}".format(m.rows) }}</td><td class="num" data-label="Beyond tolerance">{{ "{:,}".format(m.changed) }}{% if m.tolerance %}<br><span class="muted">over {{ m.tolerance }}</span>{% endif %}</td>
+<td class="num" data-label="Largest change">{{ '{:g}'.format(m.max_change) if m.max_change is not none else 'appeared or went' }}</td></tr>{% endfor %}</table>{% endif %}
 {% if r.largest_changes %}<details><summary class="muted">The {{ r.largest_changes|length }} largest changes</summary>
-<table><tr><th>Metric</th><th>Who, when</th><th style="text-align:right">Before</th><th style="text-align:right">After</th></tr>
-{% for x in r.largest_changes %}<tr><td>{{ x.metric }}</td><td>{% if x.person_id %}{{ names.get(x.person_id, 'Person ' ~ x.person_id) }}{% else %}Everyone{% endif %}<br><span class="muted">{{ x.period }} from {{ x.period_start }}</span></td>
-<td style="text-align:right">{{ '{:g}'.format(x.baseline) if x.baseline is not none else 'none' }}</td><td style="text-align:right">{{ '{:g}'.format(x.candidate) if x.candidate is not none else 'none' }}</td></tr>{% endfor %}</table></details>{% endif %}
+<table class="phone-rows" aria-label="The largest changes"><tr><th>Metric</th><th>Who, when</th><th class="num">Before</th><th class="num">After</th></tr>
+{% for x in r.largest_changes %}<tr><td class="lead">{{ x.metric }}</td><td>{% if x.person_id %}{{ names.get(x.person_id, 'Person ' ~ x.person_id) }}{% else %}Everyone{% endif %}<br><span class="muted">{{ x.period }} from {{ x.period_start }}</span></td>
+<td class="num" data-label="Before">{{ '{:g}'.format(x.baseline) if x.baseline is not none else 'none' }}</td><td class="num" data-label="After">{{ '{:g}'.format(x.candidate) if x.candidate is not none else 'none' }}</td></tr>{% endfor %}</table></details>{% endif %}
 {% if r.new_metrics %}<p class="key">New in the candidate, so not compared: {{ r.new_metrics|join(', ') }}.</p>{% endif %}
 {% if r.lost_metrics %}<p class="bad">Missing from the candidate: {{ r.lost_metrics|join(', ') }}.</p>{% endif %}
 {% endif %}
@@ -45,10 +45,10 @@
 <section class="wide" data-key="output">
 <h2>The model's output</h2>
 <p class="key">Each subject is a conversation or a person. A subject counts as changed when anything in its results differs, wording included.</p>
-{% if f.kinds %}<table class="regression"><tr><th>Kind</th><th style="text-align:right">On both sides</th><th style="text-align:right">Changed</th><th style="text-align:right">Only before</th><th style="text-align:right">Only after</th></tr>
-{% for k in f.kinds %}<tr{% if k.broken %} class="broken"{% endif %}><td>{{ k.kind|replace('_', ' ') }}</td><td style="text-align:right">{{ "{:,}".format(k.matched) }}</td>
-<td style="text-align:right">{{ "{:,}".format(k.changed) }}<br><span class="muted">{{ pct(k.share_changed) }}{% if k.max_changed is not none %}, limit {{ pct(k.max_changed) }}{% endif %}</span></td>
-<td style="text-align:right">{{ "{:,}".format(k.only_baseline) }}</td><td style="text-align:right">{{ "{:,}".format(k.only_candidate) }}</td></tr>{% endfor %}</table>
+{% if f.kinds %}<table class="regression phone-rows" aria-label="The model's output"><tr><th>Kind</th><th class="num">On both sides</th><th class="num">Changed</th><th class="num">Only before</th><th class="num">Only after</th></tr>
+{% for k in f.kinds %}<tr{% if k.broken %} class="broken"{% endif %}><td class="lead">{{ k.kind|replace('_', ' ') }}</td><td class="num" data-label="On both sides">{{ "{:,}".format(k.matched) }}</td>
+<td class="num" data-label="Changed">{{ "{:,}".format(k.changed) }}<br><span class="muted">{{ pct(k.share_changed) }}{% if k.max_changed is not none %}, limit {{ pct(k.max_changed) }}{% endif %}</span></td>
+<td class="num" data-label="Only before">{{ "{:,}".format(k.only_baseline) }}</td><td class="num" data-label="Only after">{{ "{:,}".format(k.only_candidate) }}</td></tr>{% endfor %}</table>
 {% else %}<p class="prose">Neither side wrote any.</p>{% endif %}
 {% if f.json_valid.baseline.calls or f.json_valid.candidate.calls %}<p class="prose">Replies that were valid JSON: {{ pct(f.json_valid.baseline.share) }} of {{ "{:,}".format(f.json_valid.baseline.calls) }} calls before, {{ pct(f.json_valid.candidate.share) }} of {{ "{:,}".format(f.json_valid.candidate.calls) }} after.</p>{% endif %}
 {% set tr, tp = f.get('traits') or {}, f.get('topics') or {} %}{% if tr.get('spearman') is not none %}<p class="prose" data-key="traits">The same people's trait ratings agree by rank {{ '%.2f'|format(tr.spearman) }} (1 is the same order) over {{ "{:,}".format(tr.compared) }} ratings of {{ tr.people }} {{ 'person' if tr.people == 1 else 'people' }}, off by {{ tr.mean_gap }} on average.</p>{% endif %}
@@ -60,8 +60,8 @@
 <section class="wide" data-key="status">
 <h2>How far each metric is checked</h2>
 <p class="key">The status of each metric as of the newest run on each side: Descriptive, AI not checked, Models agree or Models disagree. A change is reported, never a break.</p>
-{% if st.changed %}<table class="regression"><tr><th>Metric</th><th>Before</th><th>After</th></tr>
-{% for x in st.changed %}<tr><td>{{ x.name }}</td><td>{{ x.before }}</td><td>{{ x.after }}</td></tr>{% endfor %}</table>
+{% if st.changed %}<table class="regression phone-rows" aria-label="Status changes"><tr><th>Metric</th><th>Before</th><th>After</th></tr>
+{% for x in st.changed %}<tr><td class="lead">{{ x.name }}</td><td data-label="Before">{{ x.before }}</td><td data-label="After">{{ x.after }}</td></tr>{% endfor %}</table>
 {% else %}<p class="prose">No status changed between the two sides, across {{ st.metrics }} metrics.</p>{% endif %}
 </section>
 {% endif %}
@@ -70,10 +70,10 @@
 <section class="wide" data-key="time">
 <h2>Time and tokens</h2>
 {% set kinds = (t.baseline.by_kind.keys()|list + t.candidate.by_kind.keys()|list)|unique|sort %}
-{% if kinds %}<table class="regression"><tr><th>Job</th><th style="text-align:right">Before</th><th style="text-align:right">After</th></tr>
-{% for k in kinds %}{% set x, y = t.baseline.by_kind.get(k), t.candidate.by_kind.get(k) %}<tr><td>{{ kind_names.get(k, k|replace('_', ' ')) }}</td>
-<td style="text-align:right">{% if x %}{{ x.seconds }} s<br><span class="muted">{{ x.runs }} run{{ 's' if x.runs != 1 }}</span>{% else %}none{% endif %}</td>
-<td style="text-align:right">{% if y %}{{ y.seconds }} s<br><span class="muted">{{ y.runs }} run{{ 's' if y.runs != 1 }}</span>{% else %}none{% endif %}</td></tr>{% endfor %}</table>{% endif %}
+{% if kinds %}<table class="regression phone-rows" aria-label="Time and tokens"><tr><th>Job</th><th class="num">Before</th><th class="num">After</th></tr>
+{% for k in kinds %}{% set x, y = t.baseline.by_kind.get(k), t.candidate.by_kind.get(k) %}<tr><td class="lead">{{ kind_names.get(k, k|replace('_', ' ')) }}</td>
+<td class="num" data-label="Before">{% if x %}{{ x.seconds }} s<br><span class="muted">{{ x.runs }} run{{ 's' if x.runs != 1 }}</span>{% else %}none{% endif %}</td>
+<td class="num" data-label="After">{% if y %}{{ y.seconds }} s<br><span class="muted">{{ y.runs }} run{{ 's' if y.runs != 1 }}</span>{% else %}none{% endif %}</td></tr>{% endfor %}</table>{% endif %}
 {% for side, word in [('baseline', 'Before'), ('candidate', 'After')] %}{% set pc = t[side].per_call %}{% if pc.calls %}
 <p class="prose">{{ word }}: {{ "{:,}".format(pc.calls) }} model call{{ 's' if pc.calls != 1 }}, on average {{ pc.prompt_tokens }} tokens in, {{ pc.completion_tokens }} out{% if pc.seconds is not none %}, {{ pc.seconds }} s each{% endif %}.</p>{% endif %}{% endfor %}
 </section>

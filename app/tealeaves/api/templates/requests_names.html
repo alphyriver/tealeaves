@@ -4,9 +4,9 @@
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{ msg }}</p>{% endif %}{% if error %}<p class="bad">{{ error }}</p>{% endif %}
 <p class="lede">A name that the name finder, the name model or the extra check finds is saved, encrypted, and replaced in every later text, even where no check catches it.</p>
-<table class="register privacy-table">
+<table class="register privacy-table phone-rows" aria-label="Names found, by the check that found them">
 <tr><th>Found by</th><th class="size">Replaced everywhere</th><th class="size">Retired</th><th>Latest</th></tr>
-{% for f in finds %}<tr><td class="name">{{ f.what }}</td><td class="size">{{ "{:,}".format(f.active) }}</td><td class="size">{{ "{:,}".format(f.retired) }}</td><td>{{ f.last.strftime('%-d %b %Y') if f.last else 'None yet' }}</td></tr>{% endfor %}
+{% for f in finds %}<tr><td class="name lead">{{ f.what }}</td><td class="size" data-label="Replaced everywhere">{{ "{:,}".format(f.active) }}</td><td class="size" data-label="Retired">{{ "{:,}".format(f.retired) }}</td><td class="when" data-label="Latest">{{ f.last.strftime('%-d %b %Y') if f.last else 'None yet' }}</td></tr>{% endfor %}
 </table>
 {% if ordinary.unreadable %}<p class="bad" role="alert" data-key="unreadable-finds">{{ "{:,}".format(ordinary.unreadable) }} saved find{{ ' is' if ordinary.unreadable == 1 else 's are' }} encrypted with a different pseudonym.key and can't be read, so {{ 'it' if ordinary.unreadable == 1 else 'they' }} can't be replaced. Put the key they were saved with back in the secrets folder, or, if it is gone, retire them below from the day they were saved. Until then nothing goes to the reviewing model or a connected app.</p>{% endif %}
 <h2 id="batch">Retire a batch of finds</h2>

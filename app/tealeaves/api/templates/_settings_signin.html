@@ -6,7 +6,7 @@
 Anyone else is turned away.</p>
 {% else %}<p class="key">Who may open tealeaves. Accounts from single sign-on wait here until an admin lets them in as an
 admin, or as a user who can read every page but not change anything.</p>{% endif %}
-<table class="accounts"><thead><tr><th scope="col">Account</th><th scope="col">Signs in with</th>
+<table class="accounts" aria-label="Accounts"><thead><tr><th scope="col">Account</th><th scope="col">Signs in with</th>
 <th scope="col">Access</th><th scope="col"><span class="visually-hidden">Change</span></th></tr></thead>
 <tbody>{% for a in s.accounts %}<tr>
 <th scope="row">{{ a.username }}{% if a.id == s.me.id %} <span class="key">(you)</span>{% endif %}</th>

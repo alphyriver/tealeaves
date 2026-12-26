@@ -502,5 +502,14 @@ pip install -e ".[e2e]" && python -m playwright install --with-deps chromium
 python -m e2e.screenshots --out screenshots
 ```
 
+The same workflow then checks every page for contrast, names for tables and controls, use by keyboard alone, and
+nothing wider than the screen from 320px up. It runs the rules of [axe-core](https://github.com/dequelabs/axe-core)
+in the browser, so it needs that package's script:
+
+```bash
+npm pack axe-core@4.14.1 && tar -xzf axe-core-4.14.1.tgz package/axe.min.js
+python -m e2e.accessibility --axe package/axe.min.js --only people chats   # leave out --only for every page
+```
+
 `tests/fake_ollama.py` is a stand-in for Ollama used by the end-to-end test (start the stack
 with `--profile ollama`, or point LiteLLM at the stand-in).

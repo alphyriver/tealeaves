@@ -118,7 +118,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% if p.tie %}{% set t = p.tie %}
 <div class="tie">
 <p class="tie-rank">Tie strength from your messages: <b>{{ t.rank }} of {{ t.n }}</b> people you talk to one to one.</p>
-<table class="tie-cues">
+<table class="tie-cues" aria-label="What tie strength weighs">
 <thead><tr><th scope="col">What it weighs</th><th scope="col">{{ p.name }}</th><th scope="col">Middle of everyone</th></tr></thead>
 <tbody>{% for f in t.features %}<tr><th scope="row">{{ f.name }}</th><td>{{ f.shown }}</td><td>{{ f.middle_shown }}</td></tr>{% endfor %}</tbody>
 </table>
@@ -175,7 +175,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <h3>Politeness, in English messages</h3>
 {% if w.them.messages or w.you.messages %}
 <p>{% if w.them.messages %}{{ p.name }}: <b>{{ '%+.2f'|format(w.them.score) }}</b> over {{ '{:,}'.format(w.them.messages) }} English message{{ 's' if w.them.messages != 1 }}.{% endif %}{% if w.you.messages %} You: <b>{{ '%+.2f'|format(w.you.score) }}</b> over {{ '{:,}'.format(w.you.messages) }}.{% endif %}</p>
-{% if w.strategies %}<table class="wording">
+{% if w.strategies %}<table class="wording" aria-label="Politeness strategies used most">
 <thead><tr><th scope="col">Used most</th><th scope="col">{{ p.name }}</th><th scope="col">You</th></tr></thead>
 <tbody>{% for s in w.strategies %}<tr><th scope="row">{{ s.name }}</th><td>{{ '%d%%'|format((s.them * 100)|round) if s.them is not none else '' }}</td><td>{{ '%d%%'|format((s.you * 100)|round) if s.you is not none else '' }}</td></tr>{% endfor %}</tbody>
 </table>{% endif %}
@@ -186,12 +186,12 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <h3>Values words</h3>
 {% if w.value_rows %}
 {% macro value_rows(rows) %}{% for v in rows %}<tr><th scope="row">{{ v.name }}</th><td>{{ '%.1f'|format(v.them) if v.them is not none else '' }}</td><td>{{ '%.1f'|format(v.you) if v.you is not none else '' }}</td></tr>{% endfor %}{% endmacro %}
-<table class="wording">
+<table class="wording" aria-label="Values words">
 <thead><tr><th scope="col">Per 1,000 words</th><th scope="col">{{ p.name }}</th><th scope="col">You</th></tr></thead>
 <tbody>{{ value_rows(w.value_rows[:6]) }}</tbody>
 </table>
 {% if w.value_rows|length > 6 %}<details class="folded"><summary>Show the other {{ w.value_rows|length - 6 }} values</summary>
-<table class="wording"><tbody>{{ value_rows(w.value_rows[6:]) }}</tbody></table></details>{% endif %}
+<table class="wording" aria-label="The other values words"><tbody>{{ value_rows(w.value_rows[6:]) }}</tbody></table></details>{% endif %}
 <p class="key">Words from the Personal Values Dictionary (Ponizovskiy et al. 2020), one list for each of Schwartz's ten values, counted in English messages only. In its tests, counts like these agreed only weakly with the values people reported (about 0.1 to 0.3, for 7 of the 10), so they show what comes up in conversation more than what someone holds dear.</p>
 {% elif w.values_error %}<p class="bad">Values words aren't counted: {{ w.values_error }}. Fix the file named under analysis.values_dictionary in the config, and they're counted at the next count of messages.</p>
 {% else %}<p class="key">Values words aren't counted yet. They need the Personal Values Dictionary file, named under analysis.values_dictionary in the config.</p>{% endif %}
@@ -200,12 +200,12 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% if w.categories %}
 <h3>What the words are about</h3>
 {% macro category_rows(rows) %}{% for c in rows %}<tr><th scope="row">{{ c.name }}</th><td>{{ '%.1f'|format(c.them) if c.them is not none else '' }}</td><td>{{ '%.1f'|format(c.you) if c.you is not none else '' }}</td></tr>{% endfor %}{% endmacro %}
-<table class="wording">
+<table class="wording" aria-label="What the words are about">
 <thead><tr><th scope="col">Per 1,000 words</th><th scope="col">{{ p.name }}</th><th scope="col">You</th></tr></thead>
 <tbody>{{ category_rows(w.categories[:6]) }}</tbody>
 </table>
 {% if w.categories|length > 6 %}<details class="folded"><summary>Show the other {{ w.categories|length - 6 }} categor{{ 'ies' if w.categories|length - 6 != 1 else 'y' }}</summary>
-<table class="wording"><tbody>{{ category_rows(w.categories[6:]) }}</tbody></table></details>{% endif %}
+<table class="wording" aria-label="The other things the words are about"><tbody>{{ category_rows(w.categories[6:]) }}</tbody></table></details>{% endif %}
 <p class="key">Words from Empath's open word lists (Fast et al. 2016), counted for {{ w.category_total }} of its categories in English messages only, listing those that came up: {{ '{:,}'.format(w.category_words.them) }} words from {{ p.name }} and {{ '{:,}'.format(w.category_words.you) }} from you. Its categories agreed closely with the matching ones in LIWC, the licensed standard (0.906 on average), but neither has been tested on chats or Singlish, and a word counts whatever its sense.</p>
 {% endif %}
 {{ checked(p.checked.wording) }}
@@ -218,12 +218,12 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <p class="key">Each message, in English, Chinese or a mix, gets the emotion a model reads in it most strongly, or none if no emotion is clear. {% if e.them %}{{ p.name }}: {{ '{:,}'.format(e.them) }} message{{ 's' if e.them != 1 }}, {{ '%d%%'|format((e.neutral.them * 100)|round) }} with no clear emotion.{% endif %}{% if e.you %} You: {{ '{:,}'.format(e.you) }}, {{ '%d%%'|format((e.neutral.you * 100)|round) }} with none.{% endif %}</p>
 {% if e.rows %}
 {% macro emotion_rows(rows) %}{% for r in rows %}<tr><th scope="row">{{ r.name }}</th><td>{{ '%d%%'|format((r.them * 100)|round) if r.them is not none else '' }}</td><td>{{ '%d%%'|format((r.you * 100)|round) if r.you is not none else '' }}</td></tr>{% endfor %}{% endmacro %}
-<table class="wording">
+<table class="wording" aria-label="Emotions">
 <thead><tr><th scope="col">Share of messages</th><th scope="col">{{ p.name }}</th><th scope="col">You</th></tr></thead>
 <tbody>{{ emotion_rows(e.rows[:5]) }}</tbody>
 </table>
 {% if e.rows|length > 5 %}<details class="folded"><summary>Show the other {{ e.rows|length - 5 }} emotion{{ 's' if e.rows|length - 5 != 1 }}</summary>
-<table class="wording"><tbody>{{ emotion_rows(e.rows[5:]) }}</tbody></table></details>{% endif %}
+<table class="wording" aria-label="The other emotions"><tbody>{{ emotion_rows(e.rows[5:]) }}</tbody></table></details>{% endif %}
 {% endif %}
 <p class="key">The model (tabularisai's multilingual emotion classifier) was trained on example messages written by language models in 23 languages, not on real chats, and its makers give no accuracy figures for each language. Sarcasm and Singlish can fool it, so a share is a rough guide to tone, not a measure of how anyone felt.</p>
 {{ checked(p.checked.emotions) }}

@@ -73,13 +73,23 @@ def purpose_label(purpose: str | None) -> str:
     return PURPOSES.get(purpose, purpose.replace("_", " ").capitalize() or "Request")
 
 
+def _one(key: str) -> str:
+    """A part's name for one of it: topics_so_far is "topic so far", summaries is "summary"."""
+    first, *rest = key.split("_")
+    if first.endswith("ies"):
+        first = first[:-3] + "y"
+    elif first.endswith("s") and not first.endswith("ss"):
+        first = first[:-1]
+    return " ".join([first, *rest])
+
+
 def counts(payload) -> str:
     """What a payload holds, as counts of its parts: "42 messages, 3 summaries"."""
     parts = []
     if isinstance(payload, dict):
         for key, value in payload.items():
             if isinstance(value, (list, dict)) and value:
-                parts.append(f"{len(value):,} {key.replace('_', ' ')}")
+                parts.append(f"{len(value):,} {_one(key) if len(value) == 1 else key.replace('_', ' ')}")
     elif isinstance(payload, list):
         parts.append(f"{len(payload):,} item{'s' if len(payload) != 1 else ''}")
     return ", ".join(parts[:4])

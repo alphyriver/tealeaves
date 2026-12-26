@@ -26,7 +26,7 @@
 </div>
 {% endif %}
 {% if tokens or server_token %}
-<table class="register token-table">
+<table class="register token-table" aria-label="Tokens">
 <tr><th>Name</th><th>Last used</th><th>Can use</th><th><span class="visually-hidden">Change, rotate or revoke</span></th></tr>
 {% for t in tokens %}<tr>
 <td class="name">{{ t.name }}<br><span class="muted">Ends in {{ t.last4 }}. Created {{ t.created.strftime('%-d %b') }}.{% if t.expired %} <span class="bad">Stopped working on {{ t.expires.strftime('%-d %b') }}.</span>{% elif t.expires %} Stops working on {{ t.expires.strftime('%-d %b %Y') }}.{% endif %}{% if t.grace %} The old value works until {{ t.grace.strftime('%H:%M') }}.{% endif %}</span></td>

@@ -1,7 +1,7 @@
 {# Analysis runs: the table on Findings (the latest of each kind and pinned runs) and on /runs, and the line under
    a person page's sections saying which run made what is shown (#55). #}
 {% macro runs_table(runs, back, empty='No runs yet. The worker records one each time it counts messages or asks the model something.') %}
-<table class="runs"><tr><th>Run</th><th>What it did</th><th>Made with</th><th></th></tr>
+<table class="runs" aria-label="Runs"><tr><th>Run</th><th>What it did</th><th>Made with</th><th><span class="visually-hidden">Pin or export</span></th></tr>
 {% for r in runs %}<tr data-run="{{ r.id }}" data-status="{{ r.status }}"{% if r.pinned %} data-pinned{% endif %}>
 <td><a href="/runs/{{ r.id }}">Run {{ r.id }}</a><br><span class="muted" style="white-space:nowrap">{{ r.started.strftime('%-d %b, %H:%M') if r.started }}</span></td>
 <td>{% if r.href %}<a href="{{ r.href }}">{{ r.what }}</a>{% else %}{{ r.what }}{% endif %}{% if r.who %} <span class="muted">for {{ r.who }}</span>{% endif %}

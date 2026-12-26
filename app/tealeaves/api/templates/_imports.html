@@ -1,12 +1,12 @@
 {# One table of imports and Telegram pulls, newest first. Used on Chats (the latest few) and on /imports. #}
 {% macro imports_table(imports, last_pull, pull_waiting, empty='No imports yet.') %}
-<table class="imports"><tr><th>When</th><th>How</th><th style="text-align:right">New messages</th><th>Result</th></tr>
+<table class="imports phone-rows" aria-label="Imports"><tr><th>When</th><th>How</th><th class="num">New messages</th><th>Result</th></tr>
 {% for i in imports %}{% set pull = i.source == 'api' %}{% set stopped = i.status == 'failed' and (i.error or '').startswith('interrupted') %}
 <tr data-import="{{ i.id }}" data-status="{{ i.status }}">
-<td>{{ i.started_at.strftime('%-d %b, %H:%M') if i.started_at }}</td>
-<td style="overflow-wrap:break-word">{% if pull %}{{ 'Nightly pull' if i.started_by == 'schedule' else 'Telegram pull' }}{% if i.started_by in ('pull_now', 'resume') %}<br><span class="muted">{{ {'pull_now': 'Started with Pull now', 'resume': 'Carried on after a restart'}[i.started_by] }}</span>{% endif %}
+<td class="when">{{ i.started_at.strftime('%-d %b, %H:%M') if i.started_at }}</td>
+<td class="lead">{% if pull %}{{ 'Nightly pull' if i.started_by == 'schedule' else 'Telegram pull' }}{% if i.started_by in ('pull_now', 'resume') %}<br><span class="muted">{{ {'pull_now': 'Started with Pull now', 'resume': 'Carried on after a restart'}[i.started_by] }}</span>{% endif %}
 {%- else %}Uploaded export{% if i.file_name %}<br><span class="muted">{{ i.file_name }}</span>{% endif %}{% endif %}</td>
-<td style="text-align:right" data-flash>{{ "{:,}".format(i.arrived if i.status == 'running' else i.messages_new) }}</td>
+<td class="num" data-label="New messages" data-flash>{{ "{:,}".format(i.arrived if i.status == 'running' else i.messages_new) }}</td>
 <td>{% if i.status == 'running' %}
 {%- if pull and i.chat %}Running: {{ i.chat }}{% else %}Running{% endif %}
 {%- if pull %}<br><span class="muted">{% if i.chats_total is none %}Reading the chat list{% else %}{{ i.chats_done }} of {{ i.chats_total }} chat{{ 's' if i.chats_total != 1 }} done{% endif %}</span>{% endif %}

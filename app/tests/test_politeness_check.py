@@ -214,7 +214,7 @@ def test_the_checks_page_shows_each_sides_agreement(conn, keys):
     page = client.get(f"/checks/{bid}").text
     assert "The reviewing model&#39;s ratings against the politeness word list" in page or \
         "The reviewing model's ratings against the politeness word list" in page
-    assert "<td>Your messages</td>" in page and "<td>Agree</td>" in page
-    assert "<td>Their messages</td>" in page and "No figure: the scores do not vary" in page  # all a 3
+    assert ">Your messages</td>" in page and "<td>Agree</td>" in page
+    assert ">Their messages</td>" in page and "No figure: the scores do not vary" in page  # all a 3
     assert "Rated by the reviewing model through the MCP server (reviewer-test" in page
     assert "Danescu-Niculescu-Mizil" in page and "6 of 6 conversations rated" in page

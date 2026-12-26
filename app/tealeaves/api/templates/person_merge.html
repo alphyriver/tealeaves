@@ -10,7 +10,7 @@ Pick the other copy of {{ person.name }}.</p>
 </form>
 {% if found %}
 <p class="key">{% if q %}People matching "{{ q }}"{% else %}People with the same name or nickname{% endif %}, most messages first.</p>
-<table class="register everyone-table">
+<table class="register everyone-table" aria-label="People to merge with">
 <tr><th>Person</th><th style="text-align:right">Messages</th><th class="wide">Chats</th><th><span class="visually-hidden">Merge</span></th></tr>
 {% for p in found %}<tr>
 <td class="name"><a href="/people/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{% if p.direct %}One to one{% if p.groups %}, {% endif %}{% endif %}{{ p.groups[:2]|join(', ') }}{% if p.groups|length > 2 %} and {{ p.groups|length - 2 }} more{% endif %}</span></td>

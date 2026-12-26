@@ -4,10 +4,10 @@
 <p class="lede">Every call from an app connected over MCP, newest first, with the token that made it. What each call
 asked for is shown as the app sent it: stand-ins and numbers, never names. <a href="/requests/sent">See what was sent back</a></p>
 {% if calls %}
-<table class="register token-table calls">
+<table class="register token-table calls phone-rows" aria-label="Calls">
 <tr><th>When</th><th>Token</th><th>Asked for</th><th>Result</th></tr>
-{% for r in calls %}<tr><td>{{ r.when }}</td><td>{{ r.token }}</td><td>{{ r.asked }}</td><td{% if r.status != 'ok' %} class="bad"{% endif %}>{{ r.result }}</td></tr>{% endfor %}
+{% for r in calls %}<tr><td class="when">{{ r.when }}</td><td data-label="Token">{{ r.token }}</td><td class="lead">{{ r.asked }}</td><td{% if r.status != 'ok' %} class="bad"{% endif %}>{{ r.result }}</td></tr>{% endfor %}
 </table>
 {{ pager('/apps/calls', page, pages, first, last, total) }}
-{% else %}<p class="muted">No calls yet.</p>{% endif %}
+{% else %}<p class="muted">No calls yet. <a href="/apps#new-token-title">Make a token</a> and connect an app with it, and its calls are listed here.</p>{% endif %}
 {% endblock %}
