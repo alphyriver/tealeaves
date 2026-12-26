@@ -343,8 +343,10 @@ def run_export_route(run_id: int, back: str | None = Form(None)):
 
 
 def _int_or_none(value: str | None) -> int | None:
+    """A number from a form or an address, or None. Plain digits only, since isdigit() alone also takes characters
+    int() doesn't, such as a superscript two, and few enough to fit an id (#365)."""
     value = (value or "").strip()
-    return int(value) if value.isdigit() else None
+    return int(value) if value.isascii() and value.isdigit() and len(value) <= 18 else None
 
 
 @app.get("/findings", response_class=HTMLResponse)
@@ -1055,7 +1057,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
 
 def _ids(values) -> list[int]:
     """People's ids from a form or an address, each once; anything that isn't one is dropped."""
-    return list(dict.fromkeys(int(v) for v in values if v.isascii() and v.isdigit() and len(v) <= 18))
+    return list(dict.fromkeys(n for n in map(_int_or_none, values) if n is not None))
 
 
 def _people_note(conn, c: cfg.Config, request: Request) -> dict | None:
@@ -2256,7 +2258,12 @@ def _event_form(at: str, text: str, person_id: str) -> tuple[date, str, int | No
         day = date.fromisoformat(at)
     except ValueError:
         return "Pick the date it happened."
-    return day, text, int(person_id) if person_id.isdigit() else None
+    pid = _int_or_none(person_id)
+    if pid is not None:
+        with db.tx() as conn:
+            if not conn.execute("SELECT 1 FROM persons WHERE id = %s AND forgotten_at IS NULL", (pid,)).fetchone():
+                return "That person is no longer here."  # merged or forgotten since the page was opened
+    return day, text, pid
 
 
 def _event_back(back: str) -> tuple[str, str]:
@@ -2494,13 +2501,15 @@ async def apps_new_token(request: Request):
                              form=keep)
     if not scope:
         return _apps(request, error="Tick at least one tool the token may use.", form=keep)
+    if days not in tokens.EXPIRY_CHOICES:
+        return _apps(request, error="Pick when the token stops working.", form=keep)
     with db.tx() as conn:
         taken = conn.execute("SELECT 1 FROM mcp_tokens WHERE lower(name) = lower(%s) AND revoked_at IS NULL",
                              (name,)).fetchone()
         if taken:
             return _apps(request, error=f'A token called "{name}" already exists. Pick another name, or '
                                                 f'rotate that one.', form=keep)
-        tid, value = tokens.create(conn, name, scope, int(days) if days.isdigit() else None)
+        tid, value = tokens.create(conn, name, scope, int(days) if days else None)
     return _apps(request, created={"id": tid, "name": name, "value": value, "rotated": False})
 
 
