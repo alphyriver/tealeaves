@@ -37,7 +37,7 @@ from dataclasses import dataclass
 import jsonschema
 from psycopg.types.json import Jsonb
 
-from . import checks
+from . import checks, eligible
 from . import config as cfg
 from .analysis import budget as tb
 from .analysis import llm_jobs
@@ -188,12 +188,16 @@ def open_batches(conn, c: cfg.Config, kind: Kind | None = None) -> list[dict]:
 
 def drop_unsendable(conn, bid: int) -> int:
     """Unanswered items that may not or can't go out any more: someone excluded or forgotten since the batch was
-    made, a chat excluded, skipped or deleted, or no conversation to read. Removed, so the batch can finish."""
+    made, a chat excluded, skipped or deleted (for a reading, any chat it read, #307), or no conversation to read.
+    Removed, so the batch can finish."""
     return conn.execute(
-        """DELETE FROM check_items i WHERE i.batch_id = %s AND i.answered_at IS NULL AND (
+        f"""DELETE FROM check_items i WHERE i.batch_id = %s AND i.answered_at IS NULL AND (
                (i.session_id IS NULL AND i.finding_id IS NULL)
                OR EXISTS (SELECT 1 FROM persons p WHERE p.id = ANY(i.person_ids)
                             AND (p.excluded OR p.forgotten_at IS NOT NULL))
+               OR EXISTS (SELECT 1 FROM findings f WHERE f.id = i.finding_id AND {eligible.rests_on_left_out(
+                            eligible.session_ids("f.input_ref"),
+                            "(CASE WHEN f.kind = 'self_profile' THEN NULL ELSE f.person_id END)")})
                OR EXISTS (SELECT 1 FROM sessions s JOIN chats ch ON ch.id = s.chat_id WHERE s.id = i.session_id
                             AND (ch.excluded OR ch.skipped_reason IS NOT NULL OR ch.deleted_at IS NOT NULL)))""",
         (bid,)).rowcount

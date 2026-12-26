@@ -420,6 +420,7 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
                      "input_ref": {"session_ids": list(ref_map.values()), "fit": fit, "read": reads[sid]},
                      "payload": {"text": lp.get("text"), "owner": owner, "kind": lp.get("kind", "promise"),
                                  "status": lp.get("status", "open") if lp.get("status") in ("open", "done", "dropped") else "open"}})
+    _still_there(ctx, ref_map.values())
     _store(ctx, kind="open_loop", job_key=_job_key("open_loops", f"person:{pid}", "rolling", model, version),
            supersede_prefix=f"open_loops|person:{pid}|", rows=rows)
     return {"person_id": pid, "loops": len(rows), "read": read_totals(list(reads.values())),
@@ -535,6 +536,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
                      "input_ref": {"session_ids": sorted(sids), "fit": fit},
                      "payload": {"name": name, "session_ids": sorted(sids), "count": len(sids),
                                  "first_seen": times[0].isoformat(), "last_seen": times[-1].isoformat()}})
+    _still_there(ctx, ref_map.values())
     _store(ctx, kind="topic", job_key=_job_key("topics", f"person:{pid}", "all", model, version),
            supersede_prefix=f"topics|person:{pid}|", rows=rows)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
@@ -826,6 +828,25 @@ def _fit_words(fit: dict) -> str:
     return ", ".join(parts)
 
 
+def _still_there(ctx: Ctx, session_ids) -> None:
+    """Stop before storing a reading when a conversation it read was deleted during the model call: nothing would
+    delete the reading after that (#307). The job then runs again, on what is left. Kept until this commits, so a
+    delete starting now waits and then finds the reading."""
+    if not outbound.lock_sources(ctx.conn, session_ids):
+        raise outbound.SourceGone("a conversation this read was deleted meanwhile; it is made again from what is left")
+
+
+def _retire_left_out(ctx: Ctx, kind: str, pid: int, job_key: str, prefix: str) -> None:
+    """Retire a reading that isn't made again now, when it read a conversation in a chat kept out since (#307). Your
+    own profile only when that is known: one of its conversations grouped again says nothing about which chat."""
+    read = eligible.session_ids("f.input_ref")
+    left_out = eligible.rests_on_left_out(read, "f.person_id") if kind == "label" else eligible.read_left_out(read)
+    if ctx.conn.execute(
+            f"""SELECT EXISTS (SELECT 1 FROM findings f WHERE f.kind = %s AND f.person_id = %s
+                                AND f.superseded_by IS NULL AND {left_out})""", (kind, pid)).fetchone()[0]:
+        _store(ctx, kind=kind, job_key=job_key, supersede_prefix=prefix, rows=[])
+
+
 def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
@@ -834,13 +855,18 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     days = int(ctx.c.get("analysis.label_window_days") or 180)
     start, end = _window(ctx, days)
     words = ctx.conn.execute(
-        """SELECT coalesce(sum(word_count), 0) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-           WHERE m.sender_person_id = %s AND ch.kind = 'direct' AND m.sent_at >= %s""", (pid, start)).fetchone()[0]
+        f"""SELECT coalesce(sum(word_count), 0) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+           WHERE m.sender_person_id = %s AND ch.kind = 'direct' AND m.sent_at >= %s AND {eligible.CHAT}""",
+        (pid, start)).fetchone()[0]
+    prefix = f"person_labels|person:{pid}|"
+    planned = _job_key("person_labels", f"person:{pid}", f"{days}d", ctx.model_for(ctx.route("person_labels")), version)
     min_words = int(ctx.c.get("analysis.label_min_words") or 2000)
     if words < min_words:
+        _retire_left_out(ctx, "label", pid, planned, prefix)
         return {"skipped": f"only {words} words in the window (minimum {min_words})"}
     sessions = _person_sessions(ctx, pid, start, end)
     if not sessions:
+        _retire_left_out(ctx, "label", pid, planned, prefix)
         return {"skipped": "no summaries yet"}
     sessions, chosen = _pick(ctx, "person_labels", sessions, 200)
     ref_map, lines = _refs(sessions)
@@ -857,8 +883,9 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     res, route, model = ctx.run("person_labels", system, body, [pid], session_ids=ref_map.values())
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
+    _still_there(ctx, ref_map.values())
     _store(ctx, kind="label", job_key=_job_key("person_labels", f"person:{pid}", f"{days}d", model, version),
-           supersede_prefix=f"person_labels|person:{pid}|",
+           supersede_prefix=prefix,
            rows=[{"person_id": pid, "window_start": start, "window_end": end, "route": route, "model": model,
                   "prompt_version": version, "input_ref": {"session_ids": list(ref_map.values()), "fit": fit},
                   "payload": labels, "confidence": conf}])
@@ -880,7 +907,9 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
                 AND ch.deleted_at IS NULL AND ch.skipped_reason IS NULL
            JOIN persons p ON p.id = ch.counterpart_person_id AND NOT p.excluded AND (p.tracked OR NOT %s)
            WHERE m.is_me AND m.sent_at >= %s""", (tracked_only, start)).fetchone()[0]
+    planned = _job_key("self_profile", "self", f"{days}d", ctx.model_for(ctx.route("self_profile")), version)
     if words < int(ctx.c.get("analysis.label_min_words") or 2000):
+        _retire_left_out(ctx, "self_profile", ctx.me, planned, "self_profile|self|")
         return {"skipped": f"only {words} of your words in the window"}
     sessions = ctx.conn.execute(
         """SELECT s.id, s.started_at, f.payload, p.display_name FROM sessions s
@@ -891,6 +920,7 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
            WHERE s.started_at >= %s ORDER BY s.started_at DESC LIMIT %s""",
         (tracked_only, start, None if retrieval.on(ctx.c) else 200)).fetchall()
     if not sessions:
+        _retire_left_out(ctx, "self_profile", ctx.me, planned, "self_profile|self|")
         return {"skipped": "no summaries yet"}
     sessions, chosen = _pick(ctx, "self_profile", sessions[::-1], None)
     ref_map = {f"S{i}": r[0] for i, r in enumerate(sessions, 1)}
@@ -915,6 +945,7 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
     res, route, model = ctx.run("self_profile", system, body, [], session_ids=ref_map.values())
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
+    _still_there(ctx, ref_map.values())
     _store(ctx, kind="self_profile", job_key=_job_key("self_profile", "self", f"{days}d", model, version),
            supersede_prefix="self_profile|self|",
            rows=[{"person_id": ctx.me, "window_start": start, "window_end": end, "route": route, "model": model,

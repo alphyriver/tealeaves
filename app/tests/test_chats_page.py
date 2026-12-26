@@ -203,7 +203,7 @@ def test_keeping_a_direct_chat_out_works_its_person_out_again(conn):
         _choose(pull, chat=ids["Ben"])
         queued = {(t, s.get("person_id")) for t, s in conn.execute("SELECT type, scope FROM jobs")}
         assert {("track_changed", ben), ("open_loops", ben), ("topics", ben), ("person_labels", ben),
-                ("rollups", None)} == queued, pull
+                ("rollups", None), ("self_profile", None)} == queued, pull
 
 
 def test_a_chat_kept_out_stays_out_of_later_imports(conn):
