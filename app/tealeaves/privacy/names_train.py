@@ -28,6 +28,7 @@ read-only afterwards. Nothing from the chats is written anywhere else, and only 
 from __future__ import annotations
 
 import contextlib
+import fcntl
 import hashlib
 import hmac
 import json
@@ -43,7 +44,10 @@ from collections import Counter, defaultdict
 from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace as replaced
 from datetime import datetime, timedelta, timezone
+from itertools import islice
 from pathlib import Path
+
+import psycopg
 
 from .. import config as cfg
 from .. import db, jobs
@@ -522,12 +526,18 @@ def holding_gpu(conn, by: str, wait: bool = True, poll_seconds: int = 60, sleep=
     """Hold the GPU queue for the block (#78): wait while another one-off job holds it and until the queue is empty
     (gpu_free), hold it so the worker claims no GPU job, wait for any job the worker claimed just before the hold to
     finish, and let go of this hold at the end, however the block ends. Yields keep(), which pushes the hold on by
-    HOLD_HOURS; a long job calls it now and then. With wait=False, stop instead of waiting."""
+    HOLD_HOURS; a long job calls it now and then. A database that doesn't answer for a moment ends neither the job nor
+    its result: the hold stands until it runs out, so the next keep() pushes it on. With wait=False, stop instead of
+    waiting."""
     hold_id = uuid.uuid4().hex
 
     def keep() -> bool:
-        with db.tx() as c:
-            kept = jobs.hold_gpu(c, hold_id, by, HOLD_HOURS)
+        try:
+            with db.tx() as c:
+                kept = jobs.hold_gpu(c, hold_id, by, HOLD_HOURS)
+        except psycopg.OperationalError:
+            log.warning("the database didn't answer, so this job's GPU hold wasn't pushed on; trying again later")
+            return False
         if not kept:
             log.warning("this job's GPU hold ran out and another job holds the GPU now")
         return kept
@@ -553,8 +563,11 @@ def holding_gpu(conn, by: str, wait: bool = True, poll_seconds: int = 60, sleep=
         conn.rollback()
         yield keep
     finally:
-        with db.tx() as c:
-            jobs.release_gpu(c, hold_id)
+        try:
+            with db.tx() as c:
+                jobs.release_gpu(c, hold_id)
+        except psycopg.OperationalError:
+            log.warning("the database didn't answer, so this job's GPU hold stands until it runs out")
 
 
 def recall_line(r: dict) -> str:
@@ -603,10 +616,14 @@ def random_messages(conn, n: int, seed: int) -> list[str]:
 
 
 def measured_messages(conn, words, n: int, seed: int) -> list[str]:
-    """n messages that mention one of words, the same ones for the same seed."""
-    return [body for (body,) in conn.execute(
-        f"SELECT m.body {_READ} AND m.body ~* %s ORDER BY md5(m.id::text || %s) LIMIT %s",
-        (r"\m(" + "|".join(re.escape(x) for x in words) + r")\M", str(seed), n))]
+    """n messages that mention one of words, the same ones for the same seed. The database's search also finds messages
+    that only hold one as a username ("@name"), which measured_pattern doesn't count, so those are passed over (#338)."""
+    pattern = measured_pattern(words)
+    with conn.cursor(name="measured_messages") as cur:  # on the server's side: only as many as needed are read
+        cur.itersize = n
+        cur.execute(f"SELECT m.body {_READ} AND m.body ~* %s ORDER BY md5(m.id::text || %s)",
+                    (r"\m(" + "|".join(re.escape(x) for x in words) + r")\M", str(seed)))
+        return list(islice((body for (body,) in cur if pattern.search(body)), n))
 
 
 # ---------- the names a trained model never saw (#337) ----------
@@ -682,23 +699,50 @@ def make_groups(conn, n: int, seed: int, messages: int) -> list[Group]:
     return groups
 
 
-def _part_left(name: str, cleaned: str) -> int:
-    """How often parts of a hyphenated name are still in the text: "ann-marie" replaced by half leaves "marie". A name
-    left whole counts once for each part, so this can only be too high."""
-    parts = [p for p in re.split(r"[-']", name) if len(p) >= 2]
-    return sum(len(measured_pattern([p]).findall(cleaned)) for p in parts) if parts != [name] else 0
+def group_mentions(groups: list[Group]) -> int:
+    """How many mentions measure_groups will count, known before anything is trained."""
+    pattern = measured_pattern(set().union(*(g.names for g in groups)))
+    return sum(f.lower() in g.names for g in groups for body in g.messages for f in pattern.findall(body))
+
+
+def _parts(name: str) -> list[str]:
+    """The parts of a hyphenated name: "ann-marie" is "ann" and "marie"."""
+    return [p for p in re.split(r"[-']", name) if len(p) >= 2]
+
+
+def _parts_left(name: str, cleaned: str) -> list[str]:
+    """The parts of a hyphenated name still in the text, as they are written there: "ann-marie" replaced by half leaves
+    "marie". A name left whole counts once for each part, so there can only be too many."""
+    parts = _parts(name)
+    return [f for p in parts for f in measured_pattern([p]).findall(cleaned)] if parts != [name] else []
 
 
 def names_left(pattern: re.Pattern, before: list[str], cleaned: str) -> list[str]:
     """The names pattern still finds in a cleaned text, and each hyphenated one of before (the names found in the text
-    as it was) with a part left: half replaced isn't caught (#321)."""
+    as it was) with a part left: half replaced isn't caught (#321). When one is written in two ways, the way whose
+    parts are left is the one given (#338)."""
     left = pattern.findall(cleaned)
-    whole = Counter(f.lower() for f in left)
+    whole: dict[str, list[str]] = {}
+    for f in left:
+        whole.setdefault(f.lower(), []).append(f)
     was: dict[str, list[str]] = {}
     for f in before:
         was.setdefault(f.lower(), []).append(f)
     for f, written in was.items():
-        left += written[:max(0, min(len(written), _part_left(f, cleaned)) - whole[f])]
+        parts, still = Counter(_parts_left(f, cleaned)), whole.get(f, [])
+        more = min(len(written), parts.total()) - len(still)
+        if more <= 0:
+            continue
+        for w in still:  # their parts aren't what is left of another
+            parts.subtract(_parts(w))
+        half, rest = [], []
+        for w in (Counter(written) - Counter(still)).elements():
+            if part := next((p for p in _parts(w) if parts[p] > 0), None):
+                parts[part] -= 1
+                half.append(w)
+            else:
+                rest.append(w)
+        left += (half + rest)[:more]
     return left
 
 
@@ -769,6 +813,48 @@ def _free_gpu(device: str) -> None:
             torch.cuda.empty_cache()
 
 
+def _beside(target: Path) -> tuple[Path, Path]:
+    """Where new weights are written, and where the ones from before wait while they are replaced: beside target, so
+    each move is a rename."""
+    return target.with_name(target.name + ".partial"), target.with_name(target.name + ".replaced")
+
+
+def _settle(target: Path) -> None:
+    """Leave one set of weights at target, the new ones or the ones from before, and no other: both were learned from
+    the chats (#255)."""
+    partial, old = _beside(target)
+    if old.exists() and not target.exists():
+        old.rename(target)
+        log.warning("the weights from before are back at %s, as replacing them wasn't finished", target)
+    for folder in (partial, old):
+        shutil.rmtree(folder, ignore_errors=True)
+        if folder.exists():
+            log.warning("%s holds name model weights and couldn't be deleted: delete it by hand", folder)
+
+
+@contextlib.contextmanager
+def _writing(target: Path):
+    """The block writes target, and nobody else does meanwhile: a second run stops. What a run that was killed left
+    behind is cleared first, and whatever ends this one is cleared after it (#338)."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    folder = os.open(target.parent, os.O_RDONLY)
+    try:
+        try:
+            fcntl.flock(folder, fcntl.LOCK_EX | fcntl.LOCK_NB)  # let go of when the process ends, however it ends
+        except BlockingIOError:
+            raise SystemExit(f"another training run is writing to {target.parent}; run this again once it ends") from None
+        except OSError:  # a file system without locks: another run could be writing, so nothing is cleared yet
+            log.warning("%s can't be locked, so make sure only one training run writes to it", target.parent)
+        else:
+            _settle(target)
+        try:
+            yield
+        finally:
+            _settle(target)
+    finally:
+        os.close(folder)
+
+
 def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, gpu=None) -> dict:
     """Build the data, train, write the weights once to out, measure them on the held-out people and keep the
     counts with the weights (names.META_FILE). Returns what was kept. gpu, when given, is a holding_gpu(...) context:
@@ -780,6 +866,11 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
     first, and what they caught together is kept for the privacy gate (gate.GROUPS_KEY). A run that fails keeps
     neither weights nor a figure, and leaves the weights and the figure from before as they were."""
     target = Path(out)
+    with _writing(target):
+        return _run(conn, c, st, target, replace, printer, gpu)
+
+
+def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> dict:
     if target.exists() and not replace:
         raise SystemExit(f"{target} already holds a name model. Weights are written once; pass --replace to train "
                          f"again and replace them")
@@ -805,8 +896,11 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
             raise SystemExit(f"measuring in groups needs the extra check: {gate.REASONS['extra_check', extra['state']]}")
         keys, passes = an.Keyring.load(), gate.passes(c)
         # each message has at least one name, so this many messages hold the mentions the gate needs, if any do
-        groups = make_groups(conn, st.groups, st.seed,
-                             max(GROUP_MESSAGES, int(c.get("anonymiser.gate.min_mentions") or 100)))
+        least = int(c.get("anonymiser.gate.min_mentions") or 100)
+        groups = make_groups(conn, st.groups, st.seed, max(GROUP_MESSAGES, least))
+        if (mentions := group_mentions(groups)) < least:
+            raise SystemExit(f"measuring in groups needs at least {least} mentions of contacts' first names and "
+                             f"nicknames, and your chats have {mentions}. Nothing was trained")
         st = replaced(st, groups=len(groups), test_share=0.0)
     with contextlib.ExitStack() as held:
         keep = held.enter_context(gpu) if gpu is not None and st.flag_with_gliner else None
@@ -847,9 +941,7 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
         if gpu is not None and keep is None:
             keep = held.enter_context(gpu)
         _train_groups(groups, group_data, st, threshold, keep, printer)
-        partial = target.with_name(target.name + ".partial")  # beside it, so the move at the end is a rename
-        # Weights learned from the chats: a run that fails after writing them leaves none behind (#255).
-        held.callback(shutil.rmtree, partial, ignore_errors=True)
+        partial, old = _beside(target)
         model, tokenizer = train(train_ex, st, keep)
         if groups:
             # The local model reads what the groups' models left, so the GPU is given back to it first. The weights
@@ -878,8 +970,8 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
             with db.tx() as tc:
                 keep_unseen(tc, key, trained_at, {f for f, owners in measured.items()
                                                   if any(held_out(p, st.seed, st.test_share) for p in owners)})
-        if target.exists():
-            shutil.rmtree(target)
+        if target.exists():  # kept until the new weights are in place (_settle)
+            target.rename(old)
         partial.rename(target)
     if groups:
         with db.tx() as tc:

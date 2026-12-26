@@ -11,11 +11,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from tealeaves.api import app as web
+from tealeaves.api.pages import shared
 
-STATIC = web.HERE / "static"
+STATIC = shared.HERE / "static"
 REPO = Path(__file__).resolve().parents[2]
 # base.html carries every page with a menu; bare.html the sign-in and waiting pages
-TEMPLATES = {n: (web.HERE / "templates" / n).read_text() for n in ("base.html", "bare.html")}
+TEMPLATES = {n: (shared.HERE / "templates" / n).read_text() for n in ("base.html", "bare.html")}
 SVGS = [STATIC / "logo.svg", STATIC / "favicon.svg", *sorted((REPO / "docs" / "logo").glob("*.svg"))]
 ICONS = {"favicon.ico": ("image/vnd.microsoft.icon", "image/x-icon"), "favicon.svg": ("image/svg+xml",),
          "apple-touch-icon.png": ("image/png",), "logo.svg": ("image/svg+xml",)}
@@ -38,7 +39,7 @@ def test_every_page_names_the_browser_and_phone_icons(page):
 
 @pytest.mark.parametrize("name", ICONS)
 def test_the_icons_are_served_before_signing_in(name, real_sign_in):
-    res = TestClient(web.app).get(web.asset(name), follow_redirects=False)
+    res = TestClient(web.app).get(shared.asset(name), follow_redirects=False)
     assert res.status_code == 200 and res.content == (STATIC / name).read_bytes()
     assert res.headers["content-type"].split(";")[0] in ICONS[name]
 

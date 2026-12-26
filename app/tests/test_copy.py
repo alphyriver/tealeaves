@@ -10,7 +10,7 @@ import pytest
 
 PKG = pathlib.Path(__file__).resolve().parents[1] / "tealeaves"
 TEMPLATES = sorted((PKG / "api" / "templates").glob("*.html"))
-UI_SOURCES = [PKG / "api" / "app.py", PKG / "api" / "settings_page.py", PKG / "telegram_account.py"]
+UI_SOURCES = [*sorted((PKG / "api" / "pages").glob("*.py")), PKG / "api" / "settings_page.py", PKG / "telegram_account.py"]
 
 
 def _text(path: pathlib.Path) -> str:
@@ -53,6 +53,6 @@ def test_telegram_login_messages_are_sentences():
 
 
 def test_log_in_first_is_a_sentence_in_the_routes():
-    src = (PKG / "api" / "app.py").read_text()
+    src = (PKG / "api" / "pages" / "imports.py").read_text()
     assert 'error="log in to Telegram first"' not in src
     assert src.count('error="Log in to Telegram first."') == 2

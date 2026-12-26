@@ -13,5 +13,5 @@
 {% if page < pages %}<a href="{{ pre }}{{ page + 1 }}{{ anchor }}" rel="next">Next</a>{% else %}<a aria-disabled="true">Next</a>{% endif %}
 </div>{% endif %}</nav>
 {% endmacro %}
-{# The same for a page dict from _page_of() in app.py. #}
+{# The same for a page dict from _page_of() in pages/shared.py. #}
 {% macro pager_of(base, p, params={}, key='page', anchor='') %}{{ pager(base, p.page, p.pages, p.first, p.last, p.total, params, key, anchor) }}{% endmacro %}

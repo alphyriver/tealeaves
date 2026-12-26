@@ -1,0 +1,203 @@
+"""The Overview and Status pages."""
+from __future__ import annotations
+
+from datetime import datetime
+from urllib.parse import quote_plus
+
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from ... import config as cfg, db, health, jobs, photos, telegram_account as tg
+from .. import figures, overview
+from .shared import render, TRACKED_PEOPLE
+
+router = APIRouter()
+
+
+def _problems(conn, tz) -> list[dict]:
+    """What has paused work and needs saying (#56): Telegram signed out, Telegram asking to wait, a one-off job
+    holding the GPU (#78), the model server not answering."""
+    out = []
+    now = datetime.now(tz)
+    if tg.signed_out_at(conn) and tg.state(tg.DbStore(conn)) != "logged_in":
+        out.append({"kind": "signed_out"})
+    flood = cfg.get_state(conn, "telegram_flood_wait")
+    if flood:
+        try:
+            until = datetime.fromisoformat(flood["until"]).astimezone(tz)
+        except (KeyError, TypeError, ValueError):
+            until = None
+        if until and until > now:
+            out.append({"kind": "flood", "until": _since_day(until, now),  # after midnight, with its date
+                        "minutes": max(1, round((until - now).total_seconds() / 60))})
+    hold = _gpu_paused(conn, tz)
+    if hold:
+        out.append(hold)
+    ms = health.state(conn)
+    if ms["down_since"]:
+        out.append({"kind": "model", "since": ms["down_since"].astimezone(tz),
+                    "last_ok": _since_day(ms["last_ok"].astimezone(tz), now) if ms["last_ok"] else None})
+    return out
+
+
+def _gpu_paused(conn, tz) -> dict | None:
+    """The notice for a one-off job holding the GPU queue (#78), or None while nothing holds it."""
+    hold = jobs.gpu_hold(conn)
+    if not hold:
+        return None
+    return {"kind": "gpu_hold", "by": hold["by"], "until": _since_day(hold["until"].astimezone(tz), datetime.now(tz))}
+
+
+BACKUP_STALE_DAYS = 2      # a backup older than this is a warning on Status (#4)
+BACKUP_STUCK_HOURS = 6     # a backup still marked running after this was stopped before it finished
+
+
+def _size(n: int) -> str:
+    """Bytes as the Status page says them: 1.2 GB, 340 MB, 12 KB."""
+    for unit, size in (("GB", 1024 ** 3), ("MB", 1024 ** 2)):
+        if n >= size:
+            return f"{n / size:.1f} {unit}" if n < 10 * size else f"{n / size:,.0f} {unit}"
+    return f"{max(1, round(n / 1024)):,} KB"
+
+
+def _backup(conn, tz) -> dict:
+    """Where the nightly backups stand (#4): the newest good one, and whether the newest try failed or it is too old.
+    kind is none (no backup has ever been tried), ok, failed or stale."""
+    rows = conn.execute(
+        """SELECT status, started_at, finished_at, bytes, error,
+                  status = 'running' AND started_at < now() - make_interval(hours => %s)
+           FROM backups ORDER BY started_at DESC, id DESC LIMIT 50""", (BACKUP_STUCK_HOURS,)).fetchall()
+    if not rows:
+        return {"kind": "none"}
+    now = datetime.now(tz)
+    good = next((r for r in rows if r[0] == "done"), None)
+    out = {"last_ok": _day_and_time(good[2].astimezone(tz), now) if good else None,
+           "size": _size(good[3] or 0) if good else None}
+    newest = next((r for r in rows if r[0] != "running" or r[5]), None)  # a try that has ended
+    if newest and newest is not good and (good is None or newest[1] > good[1]):
+        error = "it stopped before it finished" if newest[5] else (newest[4] or "no reason was recorded")
+        return {**out, "kind": "failed", "error": error}
+    if good is None:
+        return {**out, "kind": "running"}
+    days = (now - good[2].astimezone(tz)).days
+    if days >= BACKUP_STALE_DAYS:
+        return {**out, "kind": "stale", "days": days}
+    return {**out, "kind": "ok"}
+
+
+def _day_and_time(then: datetime, now: datetime) -> str:
+    """today at 02:30, yesterday at 02:30, or 18 Dec at 02:30."""
+    days = (now.date() - then.date()).days
+    day = "today" if days == 0 else "yesterday" if days == 1 else f"{then:%-d %b}"
+    return f"{day} at {then:%H:%M}"
+
+
+def _since_day(then: datetime, now: datetime) -> str:
+    """A time today as 20:31, one on another day, earlier or later, as 18 Dec, 20:31."""
+    return f"{then:%H:%M}" if then.date() == now.date() else f"{then:%-d %b, %H:%M}"
+
+
+@router.post("/model-server/check")
+def model_server_check():
+    """Ask the worker to try the model server at once instead of waiting out the minute."""
+    with db.tx() as conn:
+        health.check_now(conn)
+    return RedirectResponse("/status?msg=" + quote_plus("Asked the worker to try the model server now. This page "
+                                                   "updates when it answers."), status_code=303)
+
+
+@router.get("/", response_class=HTMLResponse)
+def home(request: Request):
+    """The Overview (#222): what waits for you and what changed since your last visit."""
+    account = request.state.account if hasattr(request.state, "account") else None
+    live = request.headers.get("x-tealeaves-live") == "1" or "hx-request" in request.headers
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        now = datetime.now(tz)
+        since = None if live else overview.visit(conn, account and account.get("id"), now)
+        view = overview.build(conn, c, tz, since, now)
+        paused = _problems(conn, tz)
+    return render(request, "overview.html", o=view, paused=paused)
+
+
+@router.get("/status", response_class=HTMLResponse)
+def status_page(request: Request):
+    """The worker's steps, problems, backups, coverage and the job queue: Status, under System."""
+    with db.tx() as conn:
+        q = conn.execute(
+            """SELECT queue, status, count(*) FROM jobs WHERE status <> 'done' OR finished_at > now() - interval '1 day'
+               GROUP BY 1, 2 ORDER BY 1, 2""").fetchall()
+        # A failed job whose same work (its dedupe key) has finished since needs no look: it was redone.
+        failed = conn.execute(
+            """SELECT id, type, scope, attempts, last_error FROM jobs f WHERE status = 'failed'
+               AND NOT EXISTS (SELECT 1 FROM jobs d WHERE d.dedupe_key = f.dedupe_key AND d.id > f.id
+                                 AND d.status = 'done')
+               ORDER BY id DESC LIMIT 20""").fetchall()
+        counts = conn.execute(
+            f"""SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM chats WHERE skipped_reason IS NULL AND NOT excluded AND deleted_at IS NULL),
+                      (SELECT count(*) FROM chats WHERE skipped_reason IS NOT NULL),
+                      ({TRACKED_PEOPLE}), (SELECT count(*) FROM sessions),
+                      (SELECT count(*) FROM findings WHERE superseded_by IS NULL)""").fetchone()
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        pictures = photos.status(conn, c)
+        steps = figures.pipeline(conn)
+        cover = figures.coverage(conn, datetime.now(tz).date())
+        whose = _job_people(conn, failed)
+        imports_any = conn.execute("SELECT EXISTS (SELECT 1 FROM imports)").fetchone()[0]
+        paused = _problems(conn, tz)
+        creds = tg.api_credentials() is not None
+        backup = _backup(conn, tz)
+        collation = [f"{n}: set up with {old}, the server has {new}" for n, old, new in db.collation_mismatches(conn)]
+    problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
+                 "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
+    return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
+                  paused=paused, creds=creds, backup=backup, collation=collation, imports_any=imports_any,
+                  pictures=pictures, env=cfg.from_env())
+
+
+JOB_WHAT = {
+    "session_summary": "Summarising conversations", "topics": "Finding topics", "open_loops": "Finding open loops",
+    "person_labels": "Describing how someone writes", "self_profile": "Your own profile",
+    "post_import": "Reading an import", "classify": "Scoring moods", "rollups": "Counting messages",
+    "embed_sessions": "Indexing conversations for search", "metrics_push": "Sending figures to Grafana",
+    "track_changed": "Starting on a newly tracked person", "ask": "Answering a question",
+}
+
+
+def _job_people(conn, failed) -> dict:
+    """{job id: the person a failed job was about}, from a person_id or a direct chat in its scope."""
+    out = {}
+    for job_id, _type, scope, *_ in failed:
+        scope = scope or {}
+        row = None
+        if scope.get("person_id"):
+            row = conn.execute("SELECT display_name FROM persons WHERE id = %s AND forgotten_at IS NULL",
+                               (scope["person_id"],)).fetchone()
+        elif scope.get("chat_id"):
+            row = conn.execute(
+                """SELECT p.display_name FROM chats ch JOIN persons p ON p.id = ch.counterpart_person_id
+                   WHERE ch.id = %s AND ch.kind = 'direct' AND p.forgotten_at IS NULL""", (scope["chat_id"],)).fetchone()
+        if row:
+            out[job_id] = row[0]
+    return out
+
+
+@router.post("/jobs/{job_id}/retry")
+def retry_job(job_id: int):
+    """Try a failed job again. If the same work has been queued again since, the failed copy is cleared instead."""
+    with db.tx() as conn:
+        row = conn.execute("SELECT status, dedupe_key FROM jobs WHERE id = %s", (job_id,)).fetchone()
+        if row is None or row[0] != "failed":
+            return RedirectResponse("/status?msg=" + quote_plus("That job isn't waiting to be tried again."), status_code=303)
+        if row[1] and conn.execute(
+                """SELECT 1 FROM jobs WHERE dedupe_key = %s AND id <> %s
+                   AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')""",
+                (row[1], job_id)).fetchone():
+            conn.execute("DELETE FROM jobs WHERE id = %s", (job_id,))
+            return RedirectResponse("/status?msg=" + quote_plus("The same work is already queued again, so the failed "
+                                                         "copy was cleared."), status_code=303)
+        conn.execute("""UPDATE jobs SET status = 'pending', attempts = 0, run_after = now(), last_error = NULL,
+                               finished_at = NULL WHERE id = %s""", (job_id,))
+    return RedirectResponse("/status", status_code=303)

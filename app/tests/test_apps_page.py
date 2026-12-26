@@ -82,6 +82,14 @@ def test_rotate_keeps_the_old_value_ten_minutes(conn, secrets):
     assert tokens.lookup(conn, new).id == tid
 
 
+def test_a_token_ends_only_as_the_form_offers(conn, secrets):
+    c = _client()
+    for odd in ("\u00b2", "9" * 12, "7"):
+        r, value = _new(c, expires=odd)
+        assert value is None and "Pick when the token stops working." in _flat(r.text)
+    assert conn.execute("SELECT count(*) FROM mcp_tokens").fetchone()[0] == 0
+
+
 def test_revoke_and_expiry_stop_a_token_at_once(conn, secrets):
     from tealeaves.mcp_server import tokens
     c = _client()
@@ -222,7 +230,7 @@ def test_page_says_when_the_mcp_server_is_not_answering(conn, secrets):
 def test_last_answer_gives_the_day_when_it_was_before_midnight(conn, secrets, monkeypatch, now, beat, shown, singapore):
     from datetime import datetime
     from tealeaves import config as cfg
-    from tealeaves.api import app as app_mod
+    from tealeaves.api.pages import apps
     fixed = datetime.fromisoformat(now)
 
     class Pinned(datetime):
@@ -230,7 +238,7 @@ def test_last_answer_gives_the_day_when_it_was_before_midnight(conn, secrets, mo
         def now(cls, tz=None):
             return fixed.astimezone(tz) if tz else fixed
 
-    monkeypatch.setattr(app_mod, "datetime", Pinned)
+    monkeypatch.setattr(apps, "datetime", Pinned)
     cfg.set_state(conn, "mcp_heartbeat", datetime.fromisoformat(beat).isoformat())
     conn.commit()
     assert shown in _flat(_client().get("/apps").text)
@@ -267,7 +275,7 @@ class _Answer:
 def _live(monkeypatch, url, answer=None, raises=None):
     import httpx
     from datetime import datetime, timezone
-    from tealeaves.api import app as app_module
+    from tealeaves.api.pages import apps
     from tealeaves.config import Config, DEFAULTS
     asked = []
 
@@ -279,7 +287,7 @@ def _live(monkeypatch, url, answer=None, raises=None):
 
     monkeypatch.setattr(httpx, "get", get)
     c = Config({**DEFAULTS, "mcp": {**DEFAULTS["mcp"], "internal_url": url}})
-    return app_module._mcp_live(c, datetime(2026, 12, 24, 21, 30, tzinfo=timezone.utc)), asked
+    return apps._mcp_live(c, datetime(2026, 12, 24, 21, 30, tzinfo=timezone.utc)), asked
 
 
 def test_the_live_check_answering_not_answering_timing_out_and_unset(monkeypatch):

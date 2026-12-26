@@ -209,13 +209,13 @@ def test_deleting_a_chat_deletes_the_previews_made_from_it(conn, keys):
 
 @needs_db
 def test_approving_a_preview_while_it_is_forgotten_approves_nothing(conn, keys):
-    from tealeaves.api import app as webapp
+    from tealeaves.api.pages import requests
     from tealeaves.privacy import forget
     arch = _archive(conn)
     held = _held(conn)
     forget.forget(conn, arch["pid"])  # not committed yet: the approval waits for it
     said = []
-    t = threading.Thread(target=lambda: said.append(webapp._decide(held, "approve")))
+    t = threading.Thread(target=lambda: said.append(requests._decide(held, "approve")))
     t.start()
     time.sleep(0.5)
     assert t.is_alive(), "the approval should wait for Forget's transaction"

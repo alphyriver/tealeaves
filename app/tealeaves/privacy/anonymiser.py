@@ -619,8 +619,9 @@ class Anonymiser:
             for t, spans in zip(todo, self.name_detector.find(todo)):
                 self._found[t] = spans
         except Exception as e:
-            self.name_model_down = str(e) if isinstance(e, name_model.NameModelUnavailable) else type(e).__name__
-            log.warning("the name model didn't answer: %s", self.name_model_down)
+            self.name_model_down = (str(e) if isinstance(e, name_model.NameModelUnavailable)
+                                    else f"the name model failed ({type(e).__name__})")
+            log.warning("a text was read without the name model: %s", self.name_model_down)
 
     def _name_model_spans(self, text: str) -> list[tuple[int, int, float]]:
         self._ask_name_model([text])

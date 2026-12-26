@@ -203,12 +203,12 @@ def test_the_worker_queues_indexing_at_start_only_when_a_summary_needs_it(conn, 
 
 def test_coverage_and_retrieval_leave_out_a_vector_of_an_older_summary(conn, chat):
     from tealeaves.analysis import retrieval
-    from tealeaves.api import app as webapp
+    from tealeaves.api.pages import ask
     _chat_id, _pid, sids = chat
     retrieval._query_cache.clear()
-    assert tuple(webapp._ask_coverage(conn)) == (4, 4, 0)
+    assert tuple(ask._ask_coverage(conn)) == (4, 4, 0)
     _rewrite(conn, sids[1], "reader")
-    assert tuple(webapp._ask_coverage(conn)) == (3, 4, 0)
+    assert tuple(ask._ask_coverage(conn)) == (3, 4, 0)
     for sid in (sids[0], *sids[2:]):
         _rewrite(conn, sid, "reader")
     llm = EmbedLLM()

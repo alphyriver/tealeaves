@@ -76,16 +76,18 @@ The people held out may be mentioned fewer than the 100 times that are needed. T
 docker compose --profile train run --rm names-job names-train --groups
 ```
 
-It splits the people your messages name into 5 groups, trains one model without each group, trains the model that is served
-on everyone, and adds up what each one found of the people it never saw. That is 6 runs in place of 1, so it takes about 6
-times as long. It needs the extra check on and your own model answering, and stops before training if they aren't. Restart
-the names service afterwards; step 5 isn't needed. After 30 days, or one of the changes above, train again with
-`--replace --groups`. If your chats name people fewer than 100 times in all, requests stay on hold.
+It splits the people your messages name into 5 groups, trains one model without each group, trains the model that is
+served on everyone, and adds up what each one found of the people it never saw. That is 6 runs in place of 1, so it
+takes about 6 times as long. It needs the extra check on, your own model answering, and at least 100 mentions of people
+in your chats (`anonymiser.gate.min_mentions`), and stops before training without them. Restart the names service
+afterwards; step 5 isn't needed. After 30 days, or one of the changes above, train again with `--replace --groups`. If
+your chats name people fewer than 100 times in all, requests stay on hold.
 
 ## Training again
 
-The weights are written once, so running it again stops. `--replace` trains again and replaces them; restart the names
-service afterwards (`docker compose --profile names restart names`), then measure again.
+The weights are written once, so running it again stops. `--replace` trains again and keeps the weights from before
+until the new ones are in place. Only one run at a time writes to a folder. Restart the names service afterwards
+(`docker compose --profile names restart names`), then measure again.
 
 Train again after wiping the database, or after restoring a backup made before the last training: which names the model
 never saw is recorded in the database it was trained on. Train again after forgetting someone too, because the model still
@@ -95,7 +97,8 @@ holds what it learned from their name.
 
 - It runs in a container of its own, with its own memory limit (`NAMES_JOB_MEMORY`, 10 GB by default).
 - It waits until no job is waiting for the GPU, then holds the GPU while it trains and measures, so questions, summaries and
-  mood scoring wait. Status and Ask say so. If the job stops without letting go, the hold runs out by itself three hours
-  after its last epoch. `--no-wait` stops instead of waiting.
+  mood scoring wait. Status and Ask say so. Stopping the job (`docker stop`) lets go of the GPU and leaves no
+  half-written weights. If it is killed, for example when it runs out of memory, the hold runs out by itself three hours
+  after its last epoch, and the next run clears what was left. `--no-wait` stops instead of waiting.
 - Words that Presidio or the capitalised-word pass read as a name, but that aren't your contacts', are left out of training,
   so other people's names aren't taught as ordinary words. `--flag-with-gliner` adds what GLiNER finds to those.

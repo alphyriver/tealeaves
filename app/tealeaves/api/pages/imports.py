@@ -1,0 +1,258 @@
+"""Import: uploads, the import history, and the Telegram login and pull."""
+from __future__ import annotations
+
+import logging
+import re
+import secrets
+import shutil
+from datetime import datetime
+from pathlib import Path
+from urllib.parse import quote_plus, urlencode
+
+from fastapi import APIRouter, Form, Request, UploadFile
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from ... import auth, config as cfg, db, logs, telegram_account as tg
+from .. import overview
+from .shared import render
+from .status import _day_and_time, _problems
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+CHATS_IMPORTS = 6  # rows of the imports table on Chats (#222); the rest are on /import/history
+IMPORTS_PAGE = 50
+IMPORT_SHOWS = {"all": "", "pulls": "WHERE i.source = 'api'", "uploads": "WHERE i.source <> 'api'"}
+
+
+def _imports(conn, limit: int, offset: int = 0, show: str = "all") -> list[dict]:
+    """Imports newest first, as dicts. A running import carries what it has stored so far (its own totals are
+    written only when it ends) and, for a Telegram pull, the name of the chat it is on."""
+    cur = conn.execute(
+        f"""SELECT i.id, i.source, i.file_name, i.started_at, i.finished_at, i.messages_new, i.messages_updated,
+                   i.chats_skipped, i.status, i.error, i.started_by, i.chats_total, i.chats_done, d.title AS chat, i.current_chat AS current,
+                   CASE WHEN i.status = 'running'
+                        THEN (SELECT count(*) FROM messages m WHERE m.import_id = i.id) END AS arrived
+            FROM imports i LEFT JOIN telegram_dialogs d ON d.platform_chat_id = i.current_chat
+            {IMPORT_SHOWS[show]} ORDER BY i.id DESC LIMIT %s OFFSET %s""", (limit, offset))
+    names = [c.name for c in cur.description]
+    tz = cfg.tz(cfg.Config.load(conn))
+    rows = [dict(zip(names, r)) for r in cur.fetchall()]
+    for r in rows:  # shown in the configured timezone, not the database's
+        r["started_at"] = r["started_at"] and r["started_at"].astimezone(tz)
+    return rows
+
+
+def _pull_waiting(conn) -> bool:
+    """Whether a pull was asked for that the importer hasn't started yet."""
+    requested = cfg.get_state(conn, "telegram_pull_requested_at")
+    return bool(requested and requested != cfg.get_state(conn, "telegram_pull_started_for"))
+
+
+@router.get("/import/history", response_class=HTMLResponse)
+def import_history(request: Request, page: int = 1, show: str = "all"):
+    """Every import and Telegram pull, 50 to a page; show narrows it to pulls or uploads."""
+    if show not in IMPORT_SHOWS:
+        show = "all"
+    with db.tx() as conn:
+        total = conn.execute(f"SELECT count(*) FROM imports i {IMPORT_SHOWS[show]}").fetchone()[0]
+        pages = max(1, -(-total // IMPORTS_PAGE))
+        page = min(max(page, 1), pages)
+        rows = _imports(conn, IMPORTS_PAGE, (page - 1) * IMPORTS_PAGE, show)
+        last_pull = conn.execute("SELECT max(id) FROM imports WHERE source = 'api'").fetchone()[0]
+        pull_waiting = _pull_waiting(conn)
+    return render(request, "import_history.html", imports=rows, total=total, page=page, pages=pages, show=show,
+                  first=(page - 1) * IMPORTS_PAGE + 1, last=(page - 1) * IMPORTS_PAGE + len(rows),
+                  last_pull=last_pull, pull_waiting=pull_waiting)
+
+
+@router.get("/import", response_class=HTMLResponse)
+def import_page(request: Request, msg: str | None = None, error: str | None = None):
+    """What you do once to bring chats in (#223): connect Telegram and pull, or upload an export."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        now = datetime.now(tz)
+        store = tg.DbStore(conn)
+        account = store.load()
+        step = tg.state(store)
+        latest = _imports(conn, 1, show="pulls")
+        running = latest[0] if latest and latest[0]["status"] == "running" else None
+        pulled = _last_pull(conn, tz)
+        picked = tg.pulled_count(conn, c.get("import.platforms.telegram.selection") or "ask",
+                                 int(c.get("filters.group_size_limit") or 50))
+        new_chats = overview.new_chats(conn, c)
+        listed = conn.execute("SELECT EXISTS (SELECT 1 FROM telegram_dialogs)").fetchone()[0]
+        paused = [p for p in _problems(conn, tz) if p["kind"] in ("signed_out", "flood")]
+        pull_waiting = _pull_waiting(conn)
+    nightly = bool(c.get("import.platforms.telegram.api_pull"))
+    next_pull = None
+    if nightly:
+        from croniter import croniter
+        next_pull = croniter(c.get("import.schedule") or "0 3 * * *", now).get_next(datetime)
+    return render(request, "import.html", creds=tg.api_credentials() is not None, step=step, account=account,
+                  running=running, pulled=pulled, next_pull=next_pull, picked=picked, listed=listed, paused=paused,
+                  new_chats=new_chats, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)
+
+
+@router.post("/import")
+async def upload(file: UploadFile):
+    """Save an uploaded export (result.json, a .zip of a JSON or HTML export, or one messages.html) into the
+    inbox, after checking that it is a Telegram export that hasn't been imported already."""
+    from ...importers import upload_check
+
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+    inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
+    inbox.mkdir(parents=True, exist_ok=True)
+    name = re.sub(r"[^\w.-]", "_", file.filename or "result.json")
+    suffix = Path(name).suffix.lower()
+    if suffix not in (".json", ".zip", ".html"):
+        return RedirectResponse("/import?upload_error=not_export#upload", status_code=303)
+    tmp = inbox / f".upload-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}.part"  # two at once don't meet
+    with open(tmp, "wb") as f:
+        shutil.copyfileobj(file.file, f, 1 << 20)
+    try:
+        with db.tx() as conn:
+            verdict, when = upload_check.check(conn, tmp, suffix)
+    except Exception:
+        tmp.unlink(missing_ok=True)  # a check that fails leaves no half-checked upload in the inbox
+        raise
+    if verdict != "ok":
+        tmp.unlink()
+        if verdict == "duplicate":
+            tz = cfg.tz(c)
+            day = when.astimezone(tz).strftime("%-d %b %Y") if when else ""
+            return RedirectResponse(f"/import?duplicate={quote_plus(day)}#upload", status_code=303)
+        return RedirectResponse(f"/import?upload_error={verdict}#upload", status_code=303)
+    stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
+    if suffix == ".html":  # the importer reads an HTML export as a folder of messages*.html pages
+        folder = inbox / f".{stamp}-{Path(name).stem}.part"
+        folder.mkdir()
+        tmp.rename(folder / "messages.html")
+        folder.rename(inbox / f"{stamp}-{Path(name).stem}")
+    else:
+        tmp.rename(inbox / f"{stamp}-{name}")
+    return RedirectResponse("/import?uploaded=1#upload", status_code=303)
+
+
+def _telegram_redirect(msg: str | None = None, error: str | None = None) -> RedirectResponse:
+    """Back to the Telegram section of Import, with what happened."""
+    q = {k: v for k, v in (("msg", msg), ("error", error)) if v}
+    return RedirectResponse("/import" + (f"?{urlencode(q)}" if q else ""), status_code=303)
+
+
+@router.post("/import/nightly")
+def telegram_nightly(on: str = Form("0")):
+    with db.tx() as conn:
+        cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", on == "1")
+    return _telegram_redirect(msg="Nightly pulls are on." if on == "1" else "Nightly pulls are off.")
+
+
+async def _telegram_call(fn, *args) -> tuple[object, str | None]:
+    """Run one Telegram action in a transaction that commits even when the action fails, so state it
+    saved on the way (an expired code clears the pending login) is kept."""
+    with db.tx() as conn:
+        try:
+            return await fn(conn, *args), None
+        except tg.LoginError as e:
+            return None, str(e)
+        except Exception as e:  # anything unexpected from Telegram: say what, not the request's details
+            log.error("Telegram action failed: %s\n%s", logs.what(e), logs.where(e))
+            return None, f"Telegram returned an error: {type(e).__name__}"
+
+
+async def _telegram_step(fn, *args, done: str | None = None):
+    step, error = await _telegram_call(lambda conn, *a: fn(tg.DbStore(conn), tg.telethon_client, *a), *args)
+    if step == "logged_in":
+        with db.tx() as conn:
+            cfg.set_state(conn, "telegram_signed_out", None)  # pulls carry on
+    return _telegram_redirect(msg=done if step == "logged_in" else None, error=error)
+
+
+# Tries per 15 minutes (#6). Each phone number sent makes Telegram send a code, and too many codes can get the
+# account limited by Telegram; codes and the two-step password share one count, so neither can be guessed at.
+TELEGRAM_TRIES = {"phone": 3, "answer": 8}
+
+
+def _telegram_wait(kind: str) -> str | None:
+    with db.tx() as conn:
+        until = auth.use_try(conn, f"telegram:{kind}", TELEGRAM_TRIES[kind])
+    if until is None:
+        return None
+    minutes = max(1, -(-int((until - auth._now()).total_seconds()) // 60))
+    return f"Too many tries. Try again in {minutes} minute{'s' if minutes != 1 else ''}."
+
+
+@router.post("/import/login/phone")
+async def telegram_phone(phone: str = Form(...)):
+    if wait := _telegram_wait("phone"):
+        return _telegram_redirect(error=wait)
+    return await _telegram_step(tg.start_login, phone)
+
+
+@router.post("/import/login/code")
+async def telegram_code(code: str = Form(...)):
+    if wait := _telegram_wait("answer"):
+        return _telegram_redirect(error=wait)
+    return await _telegram_step(tg.submit_code, code, done="Connected. Get your chat list, then choose what to pull.")
+
+
+@router.post("/import/login/password")
+async def telegram_password(password: str = Form(...)):
+    if wait := _telegram_wait("answer"):
+        return _telegram_redirect(error=wait)
+    return await _telegram_step(tg.submit_password, password,
+                                done="Connected. Get your chat list, then choose what to pull.")
+
+
+@router.post("/import/login/cancel")
+def telegram_cancel():
+    with db.tx() as conn:
+        tg.cancel(tg.DbStore(conn))
+    return _telegram_redirect()
+
+
+@router.post("/import/logout")
+async def telegram_logout():
+    _, error = await _telegram_call(lambda conn: tg.logout(tg.DbStore(conn), tg.telethon_client))
+    return _telegram_redirect(msg=None if error else "Disconnected. The session is gone from Telegram's device list too.",
+                              error=error)
+
+
+@router.post("/import/dialogs/refresh")
+async def telegram_refresh():
+    n, error = await _telegram_call(lambda conn: tg.refresh_dialogs(conn, tg.telethon_client))
+    if error:
+        return _telegram_redirect(error=error)
+    return RedirectResponse("/chats?msg=" + quote_plus(f"Telegram lists {n:,} chat{'s' if n != 1 else ''}. Choose which "
+                                                       "to pull."), status_code=303)
+
+
+@router.post("/import/pull")
+def telegram_pull():
+    with db.tx() as conn:
+        if not tg.DbStore(conn).load().get("session_enc"):
+            return _telegram_redirect(error="Log in to Telegram first.")
+        from ...importer_service import request_pull
+        request_pull(conn, "pull_now")
+    return _telegram_redirect(msg="Pull queued: the importer starts it within a minute.")
+
+
+@router.post("/import/resume")
+def resume_pull():
+    """Resume, from the Chats page, a Telegram pull that stopped midway: a new pull carries on from the last
+    message each chat stored."""
+    with db.tx() as conn:
+        if not tg.DbStore(conn).load().get("session_enc"):
+            return _telegram_redirect(error="Log in to Telegram first.")
+        from ...importer_service import request_pull
+        request_pull(conn, "resume")
+    return RedirectResponse("/chats#imports", status_code=303)
+
+
+def _last_pull(conn, tz) -> dict | None:
+    """The last pull that finished: when, in words, how many messages it brought and from how many chats."""
+    row = conn.execute("""SELECT finished_at, messages_new, chats_total FROM imports WHERE source = 'api' AND status = 'done'
+                            AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1""").fetchone()
+    return row and {"when": _day_and_time(row[0].astimezone(tz), datetime.now(tz)), "new": row[1] or 0, "chats": row[2]}

@@ -211,7 +211,7 @@ class GlinerDetector:
 
 class TrainedDetector:
     """The model `tealeaves names-train` fine-tuned on your archive, loaded read-only from its folder. A long text is
-    read in overlapping pieces of max_length tokens."""
+    read in overlapping pieces of max_length tokens, batch_size pieces at a time."""
 
     kind = "trained"
 
@@ -259,11 +259,12 @@ class TrainedDetector:
                                  return_tensors="pt")
             sample = enc.pop("overflow_to_sample_mapping").tolist()
             offsets = enc.pop("offset_mapping").tolist()
-            inputs = {k: v.to(self.device) for k, v in enc.items()}
-            with self.torch.no_grad():
-                probs = self.model(**inputs).logits.softmax(-1).tolist()
-            for row, p in enumerate(probs):
-                found[g + sample[row]] += token_spans(offsets[row], p, self.threshold, self.outside)
+            for b in range(0, len(sample), self.batch_size):  # a long text is many pieces: never all at once (#338)
+                inputs = {k: v[b:b + self.batch_size].to(self.device) for k, v in enc.items()}
+                with self.torch.no_grad():
+                    probs = self.model(**inputs).logits.softmax(-1).tolist()
+                for row, p in enumerate(probs, b):
+                    found[g + sample[row]] += token_spans(offsets[row], p, self.threshold, self.outside)
         return [to_words(t, _merge(s)) for t, s in zip(texts, found)]
 
 
