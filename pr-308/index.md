@@ -36,6 +36,14 @@
 | you | `/you` | phone | you-phone.png |  |
 | you-style | `/you/style` | desktop | you-style-desktop.png |  |
 | you-style | `/you/style` | phone | you-style-phone.png |  |
+| person-read-in-part | `/people/2` | desktop | person-read-in-part-desktop.png |  |
+| person-read-in-part | `/people/2` | phone | person-read-in-part-phone.png | yes |
+| you-owed-read-in-part | `/you/owed` | desktop | you-owed-read-in-part-desktop.png |  |
+| you-owed-read-in-part | `/you/owed` | phone | you-owed-read-in-part-phone.png |  |
+| conversation-read-in-part | `/conversations/127` | desktop | conversation-read-in-part-desktop.png |  |
+| conversation-read-in-part | `/conversations/127` | phone | conversation-read-in-part-phone.png |  |
+| ask-read-in-part | `/ask/1` | desktop | ask-read-in-part-desktop.png |  |
+| ask-read-in-part | `/ask/1` | phone | ask-read-in-part-phone.png |  |
 | person-merge | `/people/2/merge` | desktop | person-merge-desktop.png |  |
 | person-merge | `/people/2/merge` | phone | person-merge-phone.png |  |
 | events | `/events` | desktop | events-desktop.png |  |
