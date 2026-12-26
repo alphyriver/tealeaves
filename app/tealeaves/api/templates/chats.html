@@ -62,7 +62,7 @@
 <div id="chats-said" role="status">{% if said %}<p class="said arrived">{{ said }}</p>{% endif %}</div>
 </div>
 {{ pager_of('/chats', paged, {'q': q, 'show': show if show != 'all' else ''}, anchor='#chatlist') }}
-{% if show != 'left' %}<p class="key">Listed by messages.{% if can_edit %} A switch saves as you press it.{% endif %} Keep out leaves a chat out of every number and summary, and keeps what is stored; deleting a chat is on its own page.</p>{% endif %}
+{% if show != 'left' %}<p class="key">Listed by messages.{% if can_edit and show != 'out' %} A switch saves as you press it.{% endif %} Keep out leaves a chat out of every number and summary, and keeps what is stored; deleting a chat is on its own page.</p>{% endif %}
 {% if creds and connected and can_edit %}<form method="post" action="/import/dialogs/refresh"><button class="link">Refresh the list from Telegram</button></form>{% endif %}
 <div id="change-all">{% if can_pull > 1 and can_edit %}
 <details class="folded"><summary>Change all {{ "{:,}".format(can_pull) }} at once</summary>
