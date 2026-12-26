@@ -173,13 +173,15 @@ async def apps_new_token(request: Request):
                              form=keep)
     if not scope:
         return _apps(request, error="Tick at least one tool the token may use.", form=keep)
+    if days not in tokens.EXPIRY_CHOICES:
+        return _apps(request, error="Pick when the token stops working.", form=keep)
     with db.tx() as conn:
         taken = conn.execute("SELECT 1 FROM mcp_tokens WHERE lower(name) = lower(%s) AND revoked_at IS NULL",
                              (name,)).fetchone()
         if taken:
             return _apps(request, error=f'A token called "{name}" already exists. Pick another name, or '
                                                 f'rotate that one.', form=keep)
-        tid, value = tokens.create(conn, name, scope, int(days) if days.isdigit() else None)
+        tid, value = tokens.create(conn, name, scope, int(days) if days else None)
     return _apps(request, created={"id": tid, "name": name, "value": value, "rotated": False})
 
 

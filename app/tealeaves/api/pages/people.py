@@ -15,7 +15,7 @@ from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
 from ...privacy import forget as forget_store
 from .. import figures, overview
-from .shared import _go, _page_of, render, TRACKED_PEOPLE
+from .shared import _go, _int_or_none, _page_of, render, TRACKED_PEOPLE
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -181,7 +181,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
 
 def _ids(values) -> list[int]:
     """People's ids from a form or an address, each once; anything that isn't one is dropped."""
-    return list(dict.fromkeys(int(v) for v in values if v.isascii() and v.isdigit() and len(v) <= 18))
+    return list(dict.fromkeys(n for n in map(_int_or_none, values) if n is not None))
 
 
 def _people_note(conn, c: cfg.Config, request: Request) -> dict | None:

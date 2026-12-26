@@ -87,7 +87,8 @@ def test_a_waiting_request_can_be_approved_for_its_kind(conn, key, gate_open):
     assert "no+longer+waiting" in client.post("/requests/waiting", data={"decline": pid},
                                             follow_redirects=False).headers["location"]
     assert "no+longer+waiting" in client.get(f"/requests/waiting/{pid}", follow_redirects=False).headers["location"]
-    assert client.post("/requests/waiting", data={}, follow_redirects=False).headers["location"] == "/requests#waiting"
+    for nothing in ({}, {"approve": "\u00b2"}, {"decline": "9" * 19}):
+        assert client.post("/requests/waiting", data=nothing, follow_redirects=False).headers["location"] == "/requests#waiting"
 
 
 def test_the_tick_is_left_out_when_every_request_asks(conn, key):

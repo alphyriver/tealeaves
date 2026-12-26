@@ -64,8 +64,10 @@ def _go(to: str, default: str) -> RedirectResponse:
 
 
 def _int_or_none(value: str | None) -> int | None:
+    """A number from a form or an address, or None. Plain digits only, since isdigit() alone also takes characters
+    int() doesn't, such as a superscript two, and few enough to fit an id (#365)."""
     value = (value or "").strip()
-    return int(value) if value.isdigit() else None
+    return int(value) if value.isascii() and value.isdigit() and len(value) <= 18 else None
 
 
 LIST_PAGE = 50  # rows a page of every long list (#269), as the paged tables already have

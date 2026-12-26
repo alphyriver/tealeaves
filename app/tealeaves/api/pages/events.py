@@ -9,7 +9,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import db
-from .shared import _go, render, _today, _tz_name
+from .shared import _go, _int_or_none, render, _today, _tz_name
 
 router = APIRouter()
 
@@ -34,7 +34,12 @@ def _event_form(at: str, text: str, person_id: str) -> tuple[date, str, int | No
         day = date.fromisoformat(at)
     except ValueError:
         return "Pick the date it happened."
-    return day, text, int(person_id) if person_id.isdigit() else None
+    pid = _int_or_none(person_id)
+    if pid is not None:
+        with db.tx() as conn:
+            if not conn.execute("SELECT 1 FROM persons WHERE id = %s AND forgotten_at IS NULL", (pid,)).fetchone():
+                return "That person is no longer here."  # merged or forgotten since the page was opened
+    return day, text, pid
 
 
 def _event_back(back: str) -> tuple[str, str]:
