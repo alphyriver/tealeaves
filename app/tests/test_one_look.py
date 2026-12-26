@@ -65,9 +65,11 @@ def test_choosing_a_file_uses_the_browsers_own_input():
     assert "border: 1px solid var(--ink-soft);" in _rule("input[type=file]::file-selector-button")
 
 
-def test_every_filter_is_the_same_flat_row():
-    for name in ("chats.html", "runs.html", "imports.html"):
+def test_a_short_filter_is_the_same_flat_row_and_a_long_one_a_list():
+    """Analysis runs has 15 choices: as a row they took 12 lines on a phone, above the first run."""
+    for name in ("chats.html", "imports.html"):
         assert re.search(r'<nav class="picker[^"]*" aria-label="Show">', (TEMPLATES / name).read_text()), name
+    assert '<select id="runs-show" name="show">' in (TEMPLATES / "runs.html").read_text()
     assert "filters" not in CSS
 
 

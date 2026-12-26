@@ -10,7 +10,11 @@ settings, models and prompts it used. Each number and summary on the other pages
 the model's output after later runs replace them; unpinning lets them go. Before you look at a run's numbers,
 <a href="/log">write the question and what you expect in the analysis log</a>.</p>
 
-<nav class="picker wide" aria-label="Show">{% for key, label in [('all', 'All'), ('pinned', 'Pinned')] + kinds %}<a href="/runs{{ '?show=' ~ key if key != 'all' }}"{% if show == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+<form class="find wide" method="get" action="/runs">
+<span class="labelled"><label for="runs-show">Runs</label> <select id="runs-show" name="show">
+{% for key, label in [('all', 'All'), ('pinned', 'Pinned')] + kinds %}<option value="{{ key }}"{{ ' selected' if show == key }}>{{ label }}</option>{% endfor %}
+</select></span> <button>Show</button>
+</form>
 
 {{ runs_table(runs, request.url.path ~ ('?' ~ request.url.query if request.url.query else ''),
    empty='No pinned runs yet.' if show == 'pinned' else 'No runs of this kind yet.' if show != 'all' else 'No runs yet.') }}

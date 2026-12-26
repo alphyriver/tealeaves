@@ -92,6 +92,7 @@ td.name, td.name a { font: 1.125rem/1.3 var(--serif); }
 td.name a { color: var(--ink); text-decoration: none; }
 td.name a:hover, td.name a:focus-visible { color: var(--sencha); text-decoration: underline; }
 td.acts form.inline + form.inline { margin-left: 0.4rem; }
+table.runs td.acts { white-space: nowrap; }
 td.acts button.link { white-space: nowrap; }
 th[scope=row] { vertical-align: middle; border-bottom-color: var(--vein); }
 pre { white-space: pre-wrap; background: var(--paper-deep); padding: 0.9rem 1rem; border-radius: 4px; max-height: 480px; overflow: auto; font-size: 0.85rem; }
@@ -379,7 +380,8 @@ p.aside { margin: 0.5rem 0 0; }
 .choice legend { font: 1.2rem var(--serif); margin-bottom: 0.4rem; }
 .choice label { display: block; padding: 0.3rem 0; }
 .find { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin: 2rem 0 0.5rem; }
-.find .labelled { display: inline-flex; gap: 0.5rem; align-items: center; }  /* a label never parts from its field */
+.find .labelled { display: inline-flex; gap: 0.5rem; align-items: center; max-width: 100%; }  /* a label never parts from its field */
+.find .labelled select { min-width: 0; }
 .bulk { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin-bottom: 1rem; }
 
 .undo { border-left-color: var(--sencha); }
