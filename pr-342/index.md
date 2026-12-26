@@ -18,6 +18,8 @@
 | people-tracked-all | `/people?tracked=all#tracked` | phone | people-tracked-all-phone.png |  |
 | people-dark | `/people` | desktop | people-dark-desktop.png |  |
 | people-dark | `/people` | phone | people-dark-phone.png |  |
+| people-skipped-group | `/people?q=Member+3-1&sort=name` | desktop | people-skipped-group-desktop.png |  |
+| people-skipped-group | `/people?q=Member+3-1&sort=name` | phone | people-skipped-group-phone.png |  |
 | people-selected | `/people` | desktop | people-selected-desktop.png |  |
 | people-selected | `/people` | phone | people-selected-phone.png |  |
 | people-selected-dark | `/people` | desktop | people-selected-dark-desktop.png |  |
