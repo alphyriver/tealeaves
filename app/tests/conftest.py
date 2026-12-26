@@ -19,7 +19,7 @@ def _local(host) -> bool:
 
 
 @pytest.fixture(autouse=True)
-def _no_network(monkeypatch):
+def _no_network():
     """Tests reach this computer only. The settings' default addresses are short names such as victoriametrics, which
     a home network's DNS can turn into a real server: a test would then wait on it, or send it made-up figures."""
     look_up, connect = socket.getaddrinfo, socket.socket.connect
@@ -34,8 +34,10 @@ def _no_network(monkeypatch):
             raise ConnectionRefusedError("tests don't use the network")
         return connect(self, address)
 
-    monkeypatch.setattr(socket, "getaddrinfo", getaddrinfo)
-    monkeypatch.setattr(socket.socket, "connect", local_connect)
+    with pytest.MonkeyPatch.context() as own:  # its own, so a test that undoes its changes keeps this one
+        own.setattr(socket, "getaddrinfo", getaddrinfo)
+        own.setattr(socket.socket, "connect", local_connect)
+        yield
 
 
 @pytest.fixture()

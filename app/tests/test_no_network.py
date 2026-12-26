@@ -15,6 +15,12 @@ def test_an_address_is_refused_without_a_look_up():
         s.connect(("192.0.2.1", 80))
 
 
+def test_a_test_that_undoes_its_own_changes_stays_offline(monkeypatch):
+    monkeypatch.undo()
+    with pytest.raises(OSError, match="tests don't use the network"):
+        socket.create_connection(("192.0.2.1", 80), timeout=1)
+
+
 def test_this_computer_can_be_reached():
     with socket.create_server(("127.0.0.1", 0)) as server:
         for host in ("127.0.0.1", "localhost"):
