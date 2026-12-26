@@ -3,7 +3,7 @@
 {% block body %}
 <p class="lede">You're signed in as <strong>{{ account.username }}</strong>. This is the first time that account has
 used tealeaves, so an admin has to let it in before any page opens.</p>
-<p class="notice" role="status" data-waiting>Ask an admin to open Settings, Sign-in, Accounts and choose Make admin next to
+<p class="notice" role="status" data-waiting>Ask an admin to open Settings, Account, Sign-in, Accounts and choose Make admin next to
 {{ account.username }}, or to run <code>tealeaves auth make-admin {{ account.username }}</code> on the server. This page
 opens tealeaves by itself once they do.</p>
 <form method="post" action="/sign-out"><button class="link">Sign out</button></form>

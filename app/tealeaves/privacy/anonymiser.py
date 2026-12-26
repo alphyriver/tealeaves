@@ -2,7 +2,7 @@
 
 Passes, in order:
 1. Known names: every person's display name (and its parts), Telegram usernames, saved nicknames
-   and your names from Settings, You (me.names), which become Self.
+   and your names from Settings, Account (me.names), which become Self.
 2. Pattern and NER pass: emails, URLs, international phone numbers, street addresses, codes and dates; the
    patterns of each country set in anonymiser.regions (#204), such as Singapore's (sg: towns, phone numbers, NRIC
    and FIN, postal codes, block and unit numbers); then Presidio with spaCy for names, places and organisations when installed.
@@ -535,7 +535,7 @@ class Anonymiser:
             for f in forms:
                 if f and not f.lower().startswith("unknown "):
                     entries.append((f, tok))
-        # Your names from Settings, You (me.names): what people call you, initials too, become Self (#136).
+        # Your names from Settings, Account (me.names): what people call you, initials too, become Self (#136).
         entries += [(n.strip(), SELF_TOKEN) for n in (self.c.get("me.names") or []) if n and n.strip()]
         for pid, username in handles:
             tok = SELF_TOKEN if pid == me else self.person_token(pid)

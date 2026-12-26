@@ -7,7 +7,7 @@
 {% if window %}<p>{{ window }}</p>{% endif %}
 <p class="key">{% if measured %}Times are estimated from your recent summaries, about {{ each }} seconds each.{% else %}There are too few recent summaries to time, so this assumes about {{ each }} seconds each.{% endif %} The figures and
 everything else keep working while it runs; Status shows the work left.</p>
-<form method="post" action="/settings/{{ sec.id }}">
+<form method="post" action="{{ action }}">
 {% for k, v in fields %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
 <input type="hidden" name="confirmed" value="1">
 <p class="controls"><button class="primary">Save and rewrite the summaries</button>

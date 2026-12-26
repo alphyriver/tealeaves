@@ -75,4 +75,4 @@ def test_settings_sign_in_lets_test_sign_in_reach_the_provider(conn):
     c = _client()
     assert c.get("/settings/signin").headers["content-security-policy"].endswith(
         "form-action 'self' https://auth.example.net")
-    assert c.get("/settings/you").headers["content-security-policy"].endswith("form-action 'self'")
+    assert c.get("/settings/account").headers["content-security-policy"].endswith("form-action 'self'")

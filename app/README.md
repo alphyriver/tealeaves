@@ -112,22 +112,22 @@ so, with a link back to it after signing in again.
   characters). Nobody types a password into a setup page, and none is stored in the database. Five wrong tries
   for a username, or twenty from one address, in 15 minutes make it wait until the oldest try is 15 minutes old.
 - **Single sign-on, with any OpenID Connect provider:** in the provider, make a client for tealeaves
-  (confidential or public, the redirect URI that Settings, Sign-in shows, scopes `openid profile
+  (confidential or public, the redirect URI that Settings, Account, Sign-in shows, scopes `openid profile
   email`). Then fill in the issuer URL, client ID, client secret (left empty for a public client) and the allowed
-  group or user in Settings, Sign-in, and run Test sign-in. The client secret is stored encrypted with
+  group or user in Settings, Account, Sign-in, and run Test sign-in. The client secret is stored encrypted with
   `secrets/session.key`; a `secrets/oidc_client_secret` file, if present, is used instead. The sign-in uses the
   authorization code flow with PKCE, and the ID token's signature, issuer, audience, expiry and nonce are checked.
   A public client needs a provider signing key (RS256 or ES256), since HS256 tokens are checked with the secret.
 - **Or from the deploy config (#190):** set `TEALEAVES_OIDC_ISSUER` and `TEALEAVES_OIDC_CLIENT_ID` on the API
   container (or `auth.oidc` in `config.yaml`; the environment wins), plus `TEALEAVES_OIDC_CLIENT_SECRET_FILE` for a
-  confidential client. Settings, Sign-in then shows the setup read-only. With `TEALEAVES_OIDC_ADMIN_GROUPS` and/or
+  confidential client. Settings, Account, Sign-in then shows the setup read-only. With `TEALEAVES_OIDC_ADMIN_GROUPS` and/or
   `TEALEAVES_OIDC_USER_GROUPS` (comma-separated), the ID token's `groups` claim (`TEALEAVES_OIDC_GROUPS_CLAIM`)
   decides access at every sign-in: admin, user (reads every page but the admin ones, changes nothing) or turned
   away. Removing someone from a group takes effect at their next sign-in. `TEALEAVES_OIDC_PROVIDER_NAME` names
   the sign-in button (default: Sign in with SSO).
 - **New single sign-on accounts wait** (without admin or user groups). The first sign-in of an allowed user makes an account that sees only a
-  waiting page, until an admin chooses Make admin in Settings, Sign-in, Accounts (or Turn away).
-- **Then turn the built-in admin off** in Settings, Sign-in. That's allowed only while a single sign-on account is an
+  waiting page, until an admin chooses Make admin in Settings, Account, Sign-in, Accounts (or Turn away).
+- **Then turn the built-in admin off** in Settings, Account, Sign-in. That's allowed only while a single sign-on account is an
   admin, so you can't lock yourself out.
 
 From the server, when no admin can sign in:
@@ -143,7 +143,7 @@ Sign out ends the session in tealeaves only; the provider's own session stays, s
 comes straight back in. Connected apps (MCP) keep their own tokens and don't sign in.
 
 Every response also carries a Content-Security-Policy (scripts only from `/static`, no framing, forms post only
-to tealeaves, plus the provider on Settings, Sign-in for Test sign-in), `X-Content-Type-Options: nosniff` and
+to tealeaves, plus the provider on Settings, Account, Sign-in for Test sign-in), `X-Content-Type-Options: nosniff` and
 `Referrer-Policy: same-origin`. The Telegram login steps have their own limit: three phone numbers (each makes
 Telegram send a code) and eight codes or two-step passwords in 15 minutes.
 
