@@ -237,6 +237,19 @@ def _kept_out(on: bool) -> None:
                             VALUES ('telegram', 'demo-deleted', 'direct', true, 'deleted', now() - interval '9 days')""")
 
 
+def _uploaded(on: bool) -> None:
+    """One chat that only came from an upload: Telegram's list doesn't have it, so it has no switch (#343)."""
+    from tealeaves import db
+    with db.tx() as conn:
+        if on:
+            conn.execute("DELETE FROM telegram_dialogs WHERE title = 'Siew Hua Ong'")
+        else:
+            conn.execute("""INSERT INTO telegram_dialogs (platform_chat_id, kind, title, last_message_at, include, first_seen_at)
+                            SELECT platform_chat_id, 'direct', title, (SELECT max(sent_at) FROM messages WHERE chat_id = chats.id),
+                                   true, now() - interval '30 days'
+                            FROM chats WHERE title = 'Siew Hua Ong' ON CONFLICT DO NOTHING""")
+
+
 def _read_in_part(seeded: dict, on: bool) -> None:
     """Mei's conversation with something left open, and the one an answer cites, as long ones the model read the ends
     of (#282): 260 messages, 200 read for the summary and 120 for what is left open. Or as the seed made them."""
@@ -394,12 +407,16 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chats-not-connected", "/chats", {"telegram": "logged_out"}),
         ("chats-page-2", "/chats?show=no&page=2", {}),
         ("chats-search", "/chats?q=contact", {}),
+        ("chats-selected", "/chats", {"select": 3, "uploaded": True, "kept_out": True}),
+        ("chats-selected-dark", "/chats", {"select": 3, "uploaded": True, "kept_out": True, "dark": True}),
         ("chats-kept-out", "/chats?show=out", {"kept_out": True}),
+        ("chats-kept-out-dark", "/chats?show=out", {"kept_out": True, "dark": True}),
         ("chats-left-out", "/chats?show=left", {}),
         ("chats-changed", "/chats?done=no&at=c" + str(chat), {}),
         ("chats-read-only", "/chats", {"session": "user", "deploy": True}),
         ("chat", f"/chats/{chat}", {}),
         ("chat-dark", f"/chats/{chat}", {"dark": True}),
+        ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("import-history", "/import/history", {}),
         ("import", "/import", {"telegram": "logged_in"}),
@@ -517,6 +534,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _env(setup.get("env"))
     _new_chats(setup.get("new_chats", False))
     _kept_out(setup.get("kept_out", False))
+    _uploaded(setup.get("uploaded", False))
     _requests(setup.get("requests", False))
     _long_names(seeded, setup.get("long_names", False))
     return path.replace("/waiting/first", f"/waiting/{_first_waiting()}")

@@ -1,12 +1,44 @@
-{# What happens to one chat from now on (#223): pulled, not pulled, or kept out. Choosing is enough: htmx posts it and
-   brings back the list, or the browser posts the form where scripts are off. Everyone else reads the choice as text. #}
-{% macro pull_form(c, choices, q='', show='all', page=1, back='') %}
-{% if request.state.account and request.state.account.access == 'user' %}<span class="muted">{{ {'night': choices.night, 'no': "Not pulled", 'out': "Kept out"}[c.pull] }}</span>
-{% else %}<form class="pulls" method="post" action="/chats/pulling"{% if not back %} hx-post="/chats/pulling" hx-trigger="change" hx-target="#chatlist" hx-select="#chatlist" hx-swap="outerHTML"{% endif %}>
-{% if c.id %}<input type="hidden" name="chat" value="{{ c.id }}">{% else %}<input type="hidden" name="pid" value="{{ c.pid }}">{% endif %}
-{% for k, v in {'q': q, 'show': show if show != 'all' else '', 'page': page if page != 1 else '', 'back': back}.items() if v %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
-<label class="visually-hidden" for="pull-{{ c.key }}">Pulling for {{ c.title or 'this chat' }}</label>
-<select id="pull-{{ c.key }}" name="pull" autocomplete="off">{% for k in c.choices %}<option value="{{ k }}"{% if c.pull == k %} selected{% endif %}>{{ choices[k] }}</option>{% endfor %}</select>
-{% if back %}<button>Save</button>{% else %}<noscript><button>Save</button></noscript>{% endif %}
-</form>{% endif %}
+{# What happens to one chat from now on (#223, #343). Pulling is a switch that saves as it is pressed: htmx posts it and
+   brings back the words around it, never the switch itself, so no press is lost; page.js puts the switch back if the
+   answer doesn't say it was saved. Without scripts a Save button sends it. #}
+
+{# Where a form came from, so the page after it is the same one. #}
+{% macro kept(q='', show='all', page=1, back='') %}{% for k, v in {'q': q, 'show': show if show != 'all' else '', 'page': page if page != 1 else '', 'back': back}.items() if v %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}{% endmacro %}
+
+{% macro which(c) %}{% if c.id %}<input type="hidden" name="chat" value="{{ c.id }}">{% else %}<input type="hidden" name="pid" value="{{ c.pid }}">{% endif %}{% endmacro %}
+
+{# An unticked box sends nothing, so "no" goes first and a ticked one overrides it. words are the parts of the page the
+   answer brings back. #}
+{% macro pull_switch(c, words) %}
+<form class="pulls" method="post" action="/chats/pulling" hx-post="/chats/pulling" hx-trigger="change" hx-swap="none" hx-select-oob="#chats-said:innerHTML,{{ words }}">
+{{ which(c) }}{{ kept(**kwargs) }}<input type="hidden" name="pull" value="no">
+<label class="switch"><input type="checkbox" role="switch" id="pull-{{ c.key }}" name="pull" value="night" autocomplete="off"{% if c.pull == 'night' %} checked{% endif %}> {{ caller() }}</label>
+<noscript><button>Save</button></noscript></form>
 {% endmacro %}
+
+{# A row's last cell on Chats: the switch, or why there is none. Include again brings back the whole row, with its
+   switch, which takes the focus by its id. #}
+{% macro pull_cell(c, pulled_when, can_edit) %}
+{% set shared = '#chats-lede,#chats-shows,#change-all' %}
+{% if c.pull == 'out' %}<span class="muted">Kept out</span>{% if can_edit %}
+<form class="pulls" method="post" action="/chats/pulling" hx-post="/chats/pulling" hx-target="closest tr" hx-select="#{{ c.key }}" hx-swap="outerHTML" hx-select-oob="#chats-said:innerHTML,{{ shared }}">
+{{ which(c) }}{{ kept(**kwargs) }}<button id="pull-{{ c.key }}" name="pull" value="in">Include again<span class="visually-hidden">: {{ c.title or 'this chat' }}</span></button></form>{% endif %}
+{% elif not c.switch %}<span class="muted" id="pull-{{ c.key }}" tabindex="-1">{{ 'Uploaded once' if c.once else 'Not pulled' }}</span>
+{% elif not can_edit %}<span class="muted">{{ pulled_when if c.pull == 'night' else 'Not pulled' }}</span>
+{% else %}{% call pull_switch(c, shared ~ ',#note-' ~ c.key, **kwargs) %}<span class="narrow" aria-hidden="true">Pull</span><span class="visually-hidden">Pull {{ c.title or 'this chat' }}</span>{% endcall %}{% endif %}
+{% endmacro %}
+
+{# The bar for the chats selected (#343), like the one on People (#227): selection.js fills it, and keeps the selection
+   while you page, search and filter. #}
+{% macro bar(q, show, page) %}
+<form class="pickbar" id="pickbar" method="post" action="/chats/pulling" data-once tabindex="-1" aria-label="Actions for the chats selected">
+<input type="hidden" name="which" value="picked">{{ kept(q, show, page) }}
+<p class="hint">{% if show == 'out' %}Select chats to include them again.{% else %}Select chats to pull them, stop pulling them or keep them out.{% endif %}</p>
+<p class="count" role="status" data-count></p>
+<div class="acts"><button type="button" class="link" data-clear>Clear</button>
+{% if show == 'out' %}<button class="primary" name="pull" value="in">Include again</button>
+{% else %}<button name="pull" value="out">Keep out</button> <button name="pull" value="no">Don't pull</button> <button class="primary" name="pull" value="night">Pull</button>{% endif %}</div>
+</form>
+{% endmacro %}
+
+{% macro box(c) %}<label class="box"><input type="checkbox" name="id" value="{{ c.key }}" form="pickbar" autocomplete="off"><span class="visually-hidden">Select {{ c.title or 'this chat' }}</span></label>{% endmacro %}

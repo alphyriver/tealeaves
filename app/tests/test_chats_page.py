@@ -31,12 +31,12 @@ def _body(url="/chats"):
 
 def _table(url="/chats"):
     page = _body(url)
-    return page.split('<table class="register chatlist"')[1].split(">", 1)[1].split("</table>")[0] if "chatlist" in page else ""
+    return page.split('<table class="register chatlist')[1].split(">", 1)[1].split("</table>")[0] if "chatlist" in page else ""
 
 
 def _row(title, url="/chats"):
-    """The row of the chat with this name: (its words, its HTML)."""
-    for tr in _table(url).split("<tr")[1:]:
+    """The row of the chat with this name: (its words after the box that selects it, its HTML)."""
+    for tr in re.sub(r'<td class="pick">.*?</td>', "", _table(url)).split("<tr")[1:]:
         text = _flat("<tr" + tr)
         if text.startswith(title + " "):
             return text, tr
@@ -76,6 +76,12 @@ def _out(conn, chat_id):
     return conn.execute("SELECT excluded, skipped_reason FROM chats WHERE id = %s", (chat_id,)).fetchone()
 
 
+def _switch(html):
+    """Whether a row's switch is on, or None where it has none."""
+    m = re.search(r'<input type="checkbox" role="switch"[^>]*>', html)
+    return m and " checked" in m[0]
+
+
 def _choose(pull, **form):
     return _client().post("/chats/pulling", data={"pull": pull, **form}, follow_redirects=False)
 
@@ -91,15 +97,15 @@ def test_one_list_says_how_far_each_chat_is_and_what_happens_to_it(conn):
     assert "whether it is pulled from Telegram. 2 of 4 are, when you ask; the last pull, today at " in page and "brought 8 messages." in page
     text, html = _row("Ben")
     assert "Ben Pulled up to 1 Dec 2026; the rest comes with the next pull. Direct 4 messages. " in text
-    assert '<option value="night" selected>When I ask</option>' in html and '<option value="out">Keep out</option>' in html
+    assert _switch(html) is True and '<span class="visually-hidden">Pull Ben</span>' in html and "Keep out" not in html
     assert _row("Cleo")[0].startswith("Cleo Direct 4 messages.")  # up to date, so there is nothing to say
     text, html = _row("Ana")
     assert text.startswith("Ana Direct 6 messages.")
     chat = _flat(_body(re.search(r'href="(/chats/\d+)"', html)[1]))
     assert re.search(r"Stored\. From Telegram, up to 1 Dec 2026, and an export uploaded \d+ \w+\.", chat), chat
-    assert 'value="night"' not in html and '<option value="no" selected>Don&#39;t pull</option>' in html  # not in Telegram's list
+    assert _switch(html) is None and text.endswith("Not pulled")  # not in Telegram's list
     text, html = _row("Dina")
-    assert text.startswith("Dina Direct 0 ") and 'name="pid" value="700"' in html and 'href="/chats/' not in html
+    assert text.startswith("Dina Direct 0 ") and _switch(html) is False and 'name="pid" value="700"' in html and 'href="/chats/' not in html
     order = [_table().index(f">{n}<") for n in ("Ana", "Ben", "Cleo")] + [_table().index("Dina")]
     assert order == sorted(order)  # the most messages first, then the newest
 
@@ -121,7 +127,8 @@ def test_the_filters_count_and_narrow_and_the_search_keeps_them(conn):
     assert 'name="show" value="no"' in _body("/chats?show=no")
     assert "No chats match “nobody”." in _body("/chats?q=nobody") and 'href="/chats">Clear the search' in _body("/chats?q=nobody")
     left = _body("/chats?show=left")
-    assert "News" in left and "Everyone" in left and "More than 50 people" in left and "<select" not in _table("/chats?show=left")
+    assert "News" in left and "Everyone" in left and "More than 50 people" in left and "<input" not in _table("/chats?show=left")
+    assert "pickbar" not in left  # nothing here can be chosen, so nothing can be selected
     assert "No chat is pulled." in _flat(_body("/chats?show=night")) or "Ben" in _table("/chats?show=night")
     assert '<a href="/chats" aria-current="page">All 4</a>' in _body("/chats?show=nonsense")
 
@@ -132,7 +139,7 @@ def test_an_empty_filter_says_so(conn):
     assert "No chat is pulled." in _body("/chats?show=night") and "No chat is kept out." in _body("/chats?show=out")
     page = _body()
     assert "Every chat tealeaves knows about." in page and "All 1</a>" in page and "the last pull" not in page
-    assert "Uploaded once" in _row("Ana")[0]
+    assert _row("Ana")[0].endswith("Uploaded once") and _switch(_row("Ana")[1]) is None
     assert "Telegram isn't connected" not in page and "When a new chat appears" not in page  # nothing to pull
 
 
@@ -142,7 +149,9 @@ def test_nightly_pulls_change_the_words(conn):
     cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", True)
     conn.commit()
     page = _body()
-    assert "whether it is pulled each night. 2 of 3 are; the last pull" in page and "Pulled each night 2" in page and ">Each night</option>" in page
+    assert "whether it is pulled each night. 2 of 3 are; the last pull" in page and "Pulled each night 2" in page
+    ben = conn.execute("SELECT id FROM chats WHERE title = 'Ben'").fetchone()[0]
+    assert "<span>Pull this chat each night</span>" in _body(f"/chats/{ben}")
     assert "Cleo is pulled each night, from the next pull on." in _flat(_client().post(
         "/chats/pulling", data={"pull": "night", "pid": "556"}).text)
 
@@ -261,6 +270,139 @@ def test_every_chat_shown_can_be_changed_at_once(conn):
     assert tg.selection(conn) == (set(), {"555", "556", "700", "701"}) and _out(conn, ids["Cleo"])[0]
 
 
+# ---------------------------------------------------------------- the switch, and the bar for several (#343)
+
+def test_a_ticked_switch_sends_on_and_an_unticked_one_off(conn):
+    """Without scripts the form is sent as the browser would: "no" always, and "night" after it when it is ticked."""
+    from tealeaves import telegram_account as tg
+    _seed(conn)
+    form = _row("Ben")[1]
+    assert form.index('name="pull" value="no"') < form.index('name="pull" value="night"') and "<noscript><button>Save" in form
+    c = _client()
+    c.post("/chats/pulling", data={"pid": "555", "pull": ["no"]})
+    assert "555" not in tg.selection(conn)[0]
+    c.post("/chats/pulling", data={"pid": "555", "pull": ["no", "night"]})
+    assert "555" in tg.selection(conn)[0]
+
+
+def test_what_a_switch_brings_back_is_all_on_the_page(conn):
+    """htmx takes these parts from the answer by id. The switch isn't one of them, so a second press is never lost."""
+    ids = _seed(conn)
+    _dialog(conn, "700", title="Dina")
+    conn.commit()
+    for url, row in (("/chats", "t700"), ("/chats?show=no", "t700"), (f"/chats/{ids['Ben']}", f"c{ids['Ben']}")):
+        page = _body(url)
+        form = next(f for f in page.split('<form class="pulls"')[1:] if f'id="pull-{row}"' in f).split("</form>")[0]
+        parts = re.search(r'hx-select-oob="([^"]+)"', form)[1].split(",")
+        assert 'hx-swap="none"' in form and "#chats-said:innerHTML" in parts and f"#pull-{row}" not in parts
+        for part in parts:
+            assert f'id="{part[1:].split(":")[0]}"' in page, (url, part)
+
+
+def test_a_chat_switched_in_a_filter_keeps_its_row_until_the_next_visit(conn):
+    _seed(conn)
+    _dialog(conn, "700", title="Dina")
+    conn.commit()
+    res = _choose("night", pid="700", show="no")
+    after = res.headers["location"]
+    assert after == "/chats?show=no&done=night&at=t700"
+    assert "Nothing stored yet" in _row("Dina")[0] and "Nothing stored yet" not in _row("Dina", after)[0]
+    assert _switch(_row("Dina", after)[1]) is True and "Not pulled 1</a>" in _body(after)
+    assert "Dina" not in _table("/chats?show=no")
+
+
+def test_a_chat_kept_out_is_let_back_in_from_its_row(conn):
+    ids = _seed(conn)
+    _choose("out", chat=ids["Ben"])
+    text, html = _row("Ben")
+    assert _switch(html) is None and "Kept out Include again : Ben" in text and f'hx-select="#c{ids["Ben"]}"' in html
+    res = _choose("in", chat=ids["Ben"], show="out")
+    assert _out(conn, ids["Ben"]) == (False, None) and _flags(conn, "555") == (False, True)
+    assert _switch(_row("Ben", res.headers["location"])[1]) is False
+    _choose("night", chat=ids["Ben"])
+    _choose("in", chat=ids["Ben"])  # again, from an old page: it was let in already, and stays pulled
+    assert _flags(conn, "555") == (True, False)
+    _choose("out", chat=ids["Ana"])
+    assert "until you switch" not in _body(f"/chats/{ids['Ana']}")  # an upload has no switch
+    res = _choose("in", chat=ids["Ana"])
+    assert "Ana is included again. Its 6 messages count from the next figures on.</p>" in _body(res.headers["location"])
+    assert _choose("in", pid="nobody").headers["location"] == "/chats?error=That+chat+no+longer+exists."
+
+
+def _picked(pull, *keys, **form):
+    return _choose(pull, which="picked", id=list(keys), **form)
+
+
+def test_rows_are_selected_and_the_bar_acts_on_them(conn):
+    ids = _seed(conn)
+    _dialog(conn, "700", title="Dina")
+    conn.commit()
+    bar = lambda url: re.findall(r"<button[^>]*>([^<]+)</button>",  # noqa: E731
+                                 _body(url).split('id="pickbar"')[1].split("</form>")[0])
+    _choose("out", chat=ids["Cleo"])
+    assert bar("/chats") == ["Clear", "Keep out", "Don't pull", "Pull"]
+    assert bar("/chats?show=out") == ["Clear", "Include again"]
+    boxes = re.findall(r'<input type="checkbox" name="id" value="(\w+)" form="pickbar"', _table())
+    assert sorted(boxes) == sorted([f"c{i}" for i in ids.values()] + ["t700"])
+    assert '<span class="visually-hidden">Select Dina</span>' in _table()
+
+    res = _picked("night", f"c{ids['Ben']}", f"c{ids['Cleo']}", f"c{ids['Ana']}", "t700", "c999999", q="", show="")
+    assert res.headers["location"] == "/chats?done=night&n=2&out=1&fixed=1&lost=1#done"
+    assert ('id="done" tabindex="-1" data-acted>2 chats are pulled from the next pull on. 1 is kept out, so not pulled. '
+            "Include it again first. 1 isn&#39;t in Telegram&#39;s chat list, so can&#39;t be pulled. 1 is no longer here.</p>"
+            ) in _body(res.headers["location"])
+    assert _flags(conn, "555") == (True, False) == _flags(conn, "700") and _out(conn, ids["Cleo"])[0]
+
+    res = _picked("no", f"c{ids['Ben']}", "t700", q="e", show="night", page="2")
+    assert res.headers["location"] == "/chats?q=e&show=night&page=2&done=no&n=2#done"
+    assert "2 chats aren&#39;t pulled. What is stored stays." in _body(res.headers["location"])
+    assert _flags(conn, "555") == (False, True) == _flags(conn, "700")
+
+
+def test_several_are_kept_out_and_included_again(conn):
+    ids = _seed(conn)
+    _dialog(conn, "700", title="Dina", include=True)
+    conn.commit()
+    res = _picked("out", f"c{ids['Ben']}", "t700")
+    dina = conn.execute("SELECT id FROM chats WHERE platform_chat_id = '700'").fetchone()[0]
+    assert _out(conn, ids["Ben"]) == (True, "excluded") == _out(conn, dina) and _out(conn, ids["Cleo"]) == (False, None)
+    assert _flags(conn, "700") == (False, True) == _flags(conn, "555")
+    assert "2 chats are kept out. What is stored stays, left out of analysis" in _body(res.headers["location"])
+    assert "Nothing changed. 2 are kept out, so not pulled. Include them again first." in _body(
+        _picked("night", f"c{ids['Ben']}", "t700").headers["location"])  # t700 still finds the chat, stored since
+    assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'rollups'").fetchone()[0] == 1
+    res = _picked("in", f"c{ids['Ben']}", f"c{dina}", show="out")
+    assert res.headers["location"] == "/chats?show=out&done=in&n=2#done"
+    assert "2 chats are included again, and count from the next figures on." in _body(res.headers["location"])
+    assert _out(conn, ids["Ben"]) == (False, None) == _out(conn, dina)
+
+
+def test_the_bar_with_nothing_or_too_much_selected_changes_nothing(conn):
+    ids = _seed(conn)
+    assert "error=No+chat+was+selected" in _choose("night", which="picked").headers["location"]
+    assert "select+up+to+500" in _picked("out", *[f"c{i}" for i in range(501)], f"c{ids['Ben']}").headers["location"]
+    assert _out(conn, ids["Ben"]) == (False, None)
+    assert "done" not in _body("/chats?done=nonsense&n=3").split("<table")[0]
+
+
+def test_the_first_switch_under_the_old_all_mode_turns_off_only_its_own_chats(conn):
+    """set_pull turns the old mode into one with a switch per chat, once, however many chats are changed together."""
+    from tealeaves import telegram_account as tg
+    ids = _seed(conn)
+    _dialog(conn, "700", title="Dina")
+    _mode(conn, "all")
+    _picked("no", f"c{ids['Ben']}", "t700")
+    assert tg.selection(conn) == (set(), {"555", "700"}) and _switch(_row("Cleo")[1]) is True
+
+
+def test_what_was_done_to_several_reads_right_for_one():
+    from tealeaves.api.chats_page import said_many
+    assert said_many("in", 1, True) == "1 chat is included again, and counts from the next figures on."
+    assert said_many("night", 1, True) == "1 chat is pulled each night, from the next pull on."
+    assert said_many("night", 0, True, fixed=2, lost=2) == ("Nothing changed. 2 aren't in Telegram's chat list, so can't be "
+                                                            "pulled. 2 are no longer here.")
+
+
 # ---------------------------------------------------------------- new chats
 
 def test_new_chats_are_asked_about_first(conn):
@@ -327,11 +469,18 @@ def test_a_chat_has_a_page_of_its_own_with_delete(conn):
     page = _body(f"/chats/{ids['Ben']}")
     assert ">Ben</h1>" in page and "Direct chat. 4 messages stored, all from 1 December 2026" in _flat(page)
     assert f'class="button-link danger" href="/chats/{ids["Ben"]}/delete">Delete this chat</a>' in page
+    assert _switch(page) is True and "Pull this chat when I ask" in page
+    assert '<button name="pull" value="out">Keep out</button>' in page and "Include again" not in page
     assert "/delete" not in _table()  # Delete left the list
     res = _choose("out", chat=ids["Ben"], back="chat")
     assert res.headers["location"] == f"/chats/{ids['Ben']}?done=out"
     page = _body(res.headers["location"])
     assert "Kept out Ben." in page and "Direct chat, kept out." in _flat(page)
+    assert _switch(page) is None and "<h2>Kept out</h2>" in page
+    res = _choose("in", chat=ids["Ben"], back="chat")
+    page = _body(res.headers["location"])
+    assert "Ben is included again. Its 4 messages count from the next figures on. It isn&#39;t pulled until you switch it on." in page
+    assert _switch(page) is False
     assert "only grows when you upload a newer export" in _body(f"/chats/{ids['Ana']}")
     assert "That+chat+no+longer+exists" in _client().get("/chats/999999", follow_redirects=False).headers["location"]
 
@@ -408,6 +557,7 @@ def test_an_account_that_only_reads_sees_the_choice_as_words(conn, monkeypatch):
     ids = _seed(conn)
     _choose("out", chat=ids["Cleo"])
     monkeypatch.setattr(signin, "lookup", lambda token: ({**SIGNED_IN, "access": "user"}, False))
-    assert "<select" not in _table() and _row("Ben")[0].endswith("When I ask") and _row("Cleo")[0].endswith("Kept out")
+    assert _row("Ben")[0].endswith("When I ask") and _row("Cleo")[0].endswith("Kept out") and _row("Ana")[0].endswith("Not pulled")
+    assert "<input" not in _table() and "<button" not in _table() and "pickbar" not in _body() and "selection.js" not in _body()
     page = _body(f"/chats/{ids['Ben']}")
-    assert "/delete" not in page and "<select" not in page
+    assert "/delete" not in page and "/chats/pulling" not in page and "Pulled when I ask." in _flat(page)
