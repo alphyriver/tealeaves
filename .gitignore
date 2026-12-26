@@ -18,9 +18,13 @@ bakeoff.md
 __pycache__/
 *.pyc
 .venv/
+/.venv-docs/
 
 # Left behind by pip install . in the test container
 app/build/
+# The docs website as built (zensical.toml); a release publishes it
+/site/
+/.cache/
 *.egg-info/
 .coverage
 coverage.xml

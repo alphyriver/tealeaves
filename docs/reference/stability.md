@@ -9,16 +9,16 @@ deliberate one.
 ## The deprecation rule
 
 - **Nothing covered here is removed or renamed without being retired first.** A retired config key or MCP tool keeps
-  working, read as its new name, with a warning in the log.
+    working, read as its new name, with a warning in the log.
 - **From 1.0.0, a retired name works until the next major release.** One retired in any 1.x release works in every
-  later 1.x release and may be removed in 2.0.0 at the earliest. The release notes say when a name is retired and when
-  it is removed.
+    later 1.x release and may be removed in 2.0.0 at the earliest. The release notes say when a name is retired and when
+    it is removed.
 - **Before 1.0.0, a retired name may be removed one minor release later.** One that still works in 1.0.0 is covered
-  from then on, so it works until 2.0.0 too.
+    from then on, so it works until 2.0.0 too.
 - **Additions are free.** A new config key, MCP tool, optional tool parameter or answer field may come in any minor
-  release.
+    release.
 - **A default may change** in a minor release when the old value was a mistake. The release notes say so, and the old
-  value can still be set.
+    value can still be set.
 - Before 0.12.0, names changed without these rules. Those still read are listed under [Retired config keys](#retired-config-keys).
 
 ## Config keys
@@ -63,12 +63,12 @@ The route value `claude` (now `outside`) was retired with `analysis.claude`.
 ## Database migrations
 
 - Migrations are forward-only. They are applied in name order, each once, and recorded in `schema_migrations`.
-  A database from any earlier release holds a leading part of them, so an upgrade applies the rest in order. Data from
-  0.6.0 or older is still on Postgres 16 and goes through 0.11.0 first ([Postgres](../install/postgres.md)).
+    A database from any earlier release holds a leading part of them, so an upgrade applies the rest in order. Data from
+    0.6.0 or older is still on Postgres 16 and goes through 0.11.0 first ([Postgres](../install/postgres.md)).
 - **A released migration never changes.** `app/tests/stability/migrations.txt` holds each file's SHA-256. A new
-  migration is added to it, and its name must sort after every released one.
+    migration is added to it, and its name must sort after every released one.
 - **A migration that deletes data** (`DROP TABLE`, `DROP COLUMN`, `DELETE FROM`, `TRUNCATE`) is listed below with
-  what it removes, and the release that ships it says so in its notes.
+    what it removes, and the release that ships it says so in its notes.
 
 | Migration | What it removes |
 | --- | --- |

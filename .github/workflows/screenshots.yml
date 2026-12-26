@@ -3,7 +3,8 @@
 # request opened before this workflow existed gets screenshots: merge it with main into screens/<name> and push.
 # It then checks what a still can't show in the same browser: the motion on the pages (e2e/motion.py, #229), selecting
 # people and acting on them (e2e/selection.py, #227), and what a screen reader, a keyboard and a narrow phone need
-# (e2e/accessibility.py, #163).
+# (e2e/accessibility.py, #163). The docs website gets the same look, and may ask no other site for anything
+# (e2e/docs_site.py, #380).
 # Each run also commits its PNGs to the screenshots branch (never merged), in the folder pr-<N> or the branch's name,
 # so a pull request can show them inline with links by commit, as earlier PRs do.
 name: Screenshots
@@ -81,6 +82,14 @@ jobs:
       - name: Check every page for screen readers, the keyboard and narrow phones
         if: ${{ !cancelled() }}
         run: python -m e2e.accessibility --axe "$RUNNER_TEMP/package/axe.min.js" --out screenshots
+
+      - name: Check the docs website, and that it asks no other site for anything
+        if: ${{ !cancelled() }}
+        run: |
+          python -m venv "$RUNNER_TEMP/docs"   # apart from the app, whose packages have other versions
+          "$RUNNER_TEMP/docs/bin/pip" install --quiet --require-hashes -r requirements/docs.txt
+          (cd .. && "$RUNNER_TEMP/docs/bin/zensical" build --strict)
+          python -m e2e.docs_site --site ../site --out screenshots
 
       - name: List them in the job summary
         if: always()

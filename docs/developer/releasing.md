@@ -15,22 +15,29 @@ Each app image has the commit it was built from baked in as `TEALEAVES_COMMIT`, 
 Releases are made by [release-please](https://github.com/googleapis/release-please) from the commit messages on main, which follow [Conventional Commits](https://www.conventionalcommits.org/).
 
 1. You merge pull requests as usual. CI runs on each: unit tests, the version check, `docker compose config`, and a build of the base image. The **Security** workflow runs too (see [Security checks](#security-checks)).
-2. After each merge, the **Release** workflow runs the CI checks and the security checks on main and then release-please, which keeps one **release pull request** open, titled `chore(main): release X.Y.Z`. It picks the next version from the commit types since the last release, bumps the version in `app/pyproject.toml`, `app/tealeaves/__init__.py`, `app/docker-compose.yml`, `docker/docker-compose.yml` and `docker/example.env`, and adds the release notes to [CHANGELOG.md](../../CHANGELOG.md). Each later merge updates it.
+2. After each merge, the **Release** workflow runs the CI checks and the security checks on main and then release-please, which keeps one **release pull request** open, titled `chore(main): release X.Y.Z`. It picks the next version from the commit types since the last release, bumps the version in `app/pyproject.toml`, `app/tealeaves/__init__.py`, `app/docker-compose.yml`, `docker/docker-compose.yml`, `docker/example.env` and `zensical.toml`, and adds the release notes to [CHANGELOG.md](https://github.com/alphyriver/tealeaves/blob/main/CHANGELOG.md). Each later merge updates it.
 3. When you want to release, merge the release pull request. The workflow then:
-   - tags the commit `vX.Y.Z` and creates a draft GitHub release with those notes,
-   - builds the three images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
-   - builds them reproducibly (`SOURCE_DATE_EPOCH` fixed at 2025-01-01, timestamps rewritten), so a layer whose files didn't change keeps its digest and the server pulls only what changed: usually the app's code, a few MB, not the 7 GB PyTorch layer. The images' own creation date therefore reads 2025-01-01; the `org.opencontainers.image.created` label has the real time,
-   - adds the image digests to the notes, and `docker-compose.yml` and `example.env` for the [install guide](../install/install.md) (and the first also as `compose.yaml`, its name in 0.12.0), and publishes the release.
+    - tags the commit `vX.Y.Z` and creates a draft GitHub release with those notes,
+    - builds the three images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
+    - builds them reproducibly (`SOURCE_DATE_EPOCH` fixed at 2025-01-01, timestamps rewritten), so a layer whose files didn't change keeps its digest and the server pulls only what changed: usually the app's code, a few MB, not the 7 GB PyTorch layer. The images' own creation date therefore reads 2025-01-01; the `org.opencontainers.image.created` label has the real time,
+    - adds the image digests to the notes, and `docker-compose.yml` and `example.env` for the [install guide](../install/install.md) (and the first also as `compose.yaml`, its name in 0.12.0), and publishes the release,
+    - builds the [docs website](https://tealeaves.pages.dev/) from the tag and publishes it.
 
 Nothing is released until you merge the release pull request, so you choose when. The release stays a draft until the images are pushed. If a run fails partway, re-run its failed jobs from the Actions tab; release-please won't make the release twice.
 
-The version check (`python3 app/tools/release.py check`) runs in CI and fails if those five files and `.release-please-manifest.json` disagree. Don't bump versions by hand.
+The version check (`python3 app/tools/release.py check`) runs in CI and fails if those six files and `.release-please-manifest.json` disagree. Don't bump versions by hand.
+
+## The docs website
+
+The Release workflow publishes it to Cloudflare Pages after each release, from the release's tag, so it describes the version people run and not `main`. The job uses the `docs-site` environment, which only `main` can use and which holds `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (a token that can only edit Pages). Without the token, the job says so and publishes nothing, and the release is out all the same.
+
+To publish it again, run the Release workflow by hand with the release's tag in `docs_tag`; nothing else runs then. With `main` there, it makes a preview at an address of its own, which the job's log shows, and the website stays as it is. The version of wrangler, Cloudflare's tool, is in the workflow; Dependabot doesn't update it.
 
 ## Security checks
 
 The **Security** workflow (`.github/workflows/security.yml`, #159) runs on every pull request and push to main, every Monday (new advisories appear without a code change), and inside the Release workflow, so nothing is released while it fails:
 
-- **Dependency audit:** `pip-audit` over the lock files (`app/requirements/image.txt`, `test.txt`, and `audit.txt`, its own tools). They are pinned with hashes, so nothing is resolved. Any known vulnerability fails, since PyPI advisories often carry no severity.
+- **Dependency audit:** `pip-audit` over the lock files (`app/requirements/image.txt`, `test.txt`, `audit.txt`, its own tools, and `docs.txt`, for the docs website). They are pinned with hashes, so nothing is resolved. Any known vulnerability fails, since PyPI advisories often carry no severity.
 - **Image scan:** Trivy over the base and Postgres images, built from the pull request. It fails on a HIGH or CRITICAL finding that has a fixed version; findings with no fix yet are counted in the job summary but don't fail. The Postgres image runs `apt-get upgrade` when it is built, so Debian's fixes since the base image are in. The GPU image is only built at release, so the Release workflow scans it after the push, as a report.
 - **Secret scan:** gitleaks over a pull request's own commits, or the whole history on main and on the weekly run. Found values are redacted in the log.
 

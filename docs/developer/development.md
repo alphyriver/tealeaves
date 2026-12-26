@@ -66,6 +66,19 @@ The docs are sorted by who reads them, and [`docs/README.md`](../README.md) list
 - `reference/` says exactly what the app does and promises. Tests compare parts of it with the code.
 - `developer/` is for changing the code, and `developer/history/` for what is no longer current.
 
+They are also a website, <https://tealeaves.pages.dev/>, built with [Zensical](https://zensical.org/) from `zensical.toml`, with
+its colours in `docs/assets/site.css` and its templates in `docs-site/`. To see it while you write, from the repository's folder:
+
+```bash
+python -m venv .venv-docs && .venv-docs/bin/pip install --require-hashes -r app/requirements/docs.txt
+.venv-docs/bin/zensical serve             # http://localhost:8000
+.venv-docs/bin/zensical build --strict    # what CI runs: fails on a broken link
+```
+
+Two things look right on GitHub and wrong on the website, so a test looks for them. What belongs to a list item is indented by
+four spaces a level, and a blank line comes before a list. A link out of `docs/` has the file's address on GitHub. A new page goes
+in a menu in `zensical.toml`, and nothing on the website may load from another site.
+
 `tests/test_docs.py` fails when a link or a path to a docs page in the code leads nowhere, when a page isn't listed, and when a
 setting in `docker/docker-compose.yml` is missing from the install guide or `docker/example.env`. Descriptions are generic: name a
 product only where the reader needs its name, and use example values such as `example.com`.
