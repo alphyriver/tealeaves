@@ -930,9 +930,10 @@ def _when(then: datetime | None, now: datetime) -> str:
 
 def _people_rows(conn, me: int | None, tz) -> list[dict]:
     """Everyone you have messages with (not you, not forgotten): their messages in any chat plus yours in your
-    one-to-one chat with them, when you last talked, and the chats they are in."""
+    one-to-one chat with them, when you last talked, and the chats they are in. A chat that was skipped isn't
+    counted (#312), but someone who is only in one stays on the list with no messages: this is where you forget them."""
     rows = conn.execute(
-        """WITH live AS (SELECT id, kind, title, counterpart_person_id FROM chats
+        """WITH live AS (SELECT id, kind, title, counterpart_person_id, skipped_reason IS NULL AS counted FROM chats
                          WHERE NOT excluded AND deleted_at IS NULL),
                 theirs AS (SELECT m.sender_person_id AS pid, m.chat_id, count(*) AS n, max(m.sent_at) AS last
                            FROM messages m JOIN live ON live.id = m.chat_id
@@ -943,11 +944,12 @@ def _people_rows(conn, me: int | None, tz) -> list[dict]:
                 both_ AS (SELECT pid, chat_id, n, 0 AS mine_n, last FROM theirs
                           UNION ALL SELECT pid, chat_id, 0, n, last FROM mine)
            SELECT p.id, p.display_name, p.tracked, p.excluded, p.nicknames,
-                  sum(b.n)::int, sum(b.mine_n)::int, max(b.last),
+                  coalesce(sum(b.n) FILTER (WHERE live.counted), 0)::int,
+                  coalesce(sum(b.mine_n) FILTER (WHERE live.counted), 0)::int, max(b.last) FILTER (WHERE live.counted),
                   bool_or(live.kind = 'direct'),
-                  array_agg(DISTINCT coalesce(live.title, '') ORDER BY coalesce(live.title, ''))
-                      FILTER (WHERE live.kind <> 'direct'),
-                  count(DISTINCT b.chat_id)::int
+                  array_agg(DISTINCT live.title || CASE WHEN live.counted THEN '' ELSE ' (not analysed)' END)
+                      FILTER (WHERE live.kind <> 'direct' AND live.title <> ''),
+                  (count(DISTINCT b.chat_id) FILTER (WHERE live.counted))::int
            FROM both_ b JOIN persons p ON p.id = b.pid JOIN live ON live.id = b.chat_id
            WHERE p.id IS DISTINCT FROM %s AND p.forgotten_at IS NULL
            GROUP BY p.id""", (me,)).fetchall()
@@ -1007,7 +1009,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
         st = strips.get(r["id"]) or {}
         r["strip"], r["drift"] = st.get("weeks"), st.get("drift")
         r["about"] = (_rhythm(st.get("active", 0)) + (f", mostly about {topics[r['id']]}" if topics.get(r["id"]) else "")
-                      if r["messages"] else "No messages yet")
+                      if r["messages"] else "Only in chats that aren't analysed" if r["groups"] else "No messages yet")
     followed.sort(key=lambda r: (r["drift"] is None, -(r["last"].timestamp() if r["last"] else 0)))
     others = [r for r in rows if not r["tracked"] and not r["excluded"]]
     counts = {"all": len(others), "direct": sum(1 for r in others if r["direct"]),

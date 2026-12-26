@@ -112,6 +112,15 @@ def _gpu_hold(on: bool) -> None:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
+def _skip_group(title: str | None) -> None:
+    """The group with this title skipped for its size, as when it grew after messages of it were stored (#312)."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("""UPDATE chats SET skipped_reason = CASE WHEN title = %s THEN 'group_size>30' END
+                        WHERE title = %s OR (kind = 'group' AND skipped_reason = 'group_size>30' AND EXISTS (
+                            SELECT 1 FROM messages m WHERE m.chat_id = chats.id))""", (title, title))
+
+
 def _new_chats(on: bool) -> None:
     """Two chats new on Telegram since a first pull, with new ones asked about and nightly pulls on (#223), or not."""
     from tealeaves import config as cfg
@@ -259,6 +268,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
+        ("people-skipped-group", "/people?q=Member+3-1&sort=name", {"skip_group": "Condo residents"}),
         ("people-selected", "/people", {"select": 2}),  # the bar for several people at once (#227)
         ("people-selected-dark", "/people", {"select": 2, "dark": True}),
         ("people-tracked-selected", "/people?tracked=all#tracked", {"select": 1}),
@@ -399,6 +409,7 @@ def main(argv=None) -> int:
             _reader(setup.get("reader"))
             _read_in_part(seeded, setup.get("read_in_part", False))
             _keep_out(seeded["chat"], setup.get("keep_out", False))
+            _skip_group(setup.get("skip_group"))
             _held(setup.get("held", ()))
             _oidc(setup.get("oidc", False))
             _deploy(setup.get("deploy", False))
