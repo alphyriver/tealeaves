@@ -5,7 +5,7 @@
 # version pyproject.toml allows. --check exits 1 if the pinned versions no longer match pyproject.toml (CI runs it);
 # it compares versions only, since a package can add wheels, and so hashes, to a version it already published.
 # The GPU image's two locks (torch.txt and gpu.txt) are made by tools/lock_gpu.py, from requirements/torch.in and the
-# gpu extra; --check only compares those with what the locks were made from.
+# gpu extra; --check asks no index for those, and --upgrade leaves torch.txt alone.
 #
 #   bash tools/lock.sh             # after changing dependencies in pyproject.toml (uses Docker without Python 3.12)
 #   bash tools/lock.sh --upgrade   # refresh every pin, then run the tests
@@ -39,7 +39,7 @@ pins() {   # name==version lines of the lock files, without hashes or comments
 
 if [ "${TEALEAVES_LOCK_INSIDE:-}" != 1 ] && ! python3 -c 'import sys; sys.exit(sys.version_info[:2] != (3, 12))' 2>/dev/null; then
   # Not Python 3.12 here: resolve inside the Dockerfile's base image instead.
-  exec docker run --rm -v "$PWD:/src" -w /src -e TEALEAVES_LOCK_INSIDE=1 -e HOME=/tmp \
+  exec docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src -e TEALEAVES_LOCK_INSIDE=1 -e HOME=/tmp \
     --user "$(id -u):$(id -g)" python:3.12-slim \
     bash -c "pip install --quiet --user '$PIP_TOOLS' && PATH=/tmp/.local/bin:\$PATH bash tools/lock.sh $mode"
 fi

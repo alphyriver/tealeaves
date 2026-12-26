@@ -14,6 +14,8 @@ updates:
   # app/pyproject.toml. These change what the images install, so they go in the release notes under Dependencies.
   - package-ecosystem: pip
     directory: /app
+    # The GPU image's locks: PyTorch moves on purpose (docs/releasing.md), and only tools/lock.sh fits them together.
+    exclude-paths: ["requirements/torch.in", "requirements/torch.txt", "requirements/gpu.txt"]
     schedule:
       interval: weekly
     commit-message:
@@ -30,7 +32,6 @@ updates:
         versions: [">=3"]
       - dependency-name: gliner    # 0.2.25 and later cap transformers below the GPU image's (pyproject.toml, gpu)
         versions: [">=0.2.25"]
-      - dependency-name: torch     # moved on purpose, in app/requirements/torch.in (docs/releasing.md)
 
   # python:3.12-slim in app/Dockerfile. A move to another Python version is its own change (CI pins 3.12 too).
   - package-ecosystem: docker
