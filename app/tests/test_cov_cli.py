@@ -162,7 +162,7 @@ def testset(tmp_path):
     return p
 
 
-def test_anonymiser_eval_reports_recall_and_misses(conn, secrets, testset, capsys):
+def test_anonymiser_eval_reports_recall_and_misses(conn, secrets, no_presidio, testset, capsys):
     from tealeaves import config as cfg
     with pytest.raises(SystemExit) as e:
         _run("anonymiser-eval", str(testset), "--no-sweep", "--min", "0.5")
@@ -176,7 +176,7 @@ def test_anonymiser_eval_reports_recall_and_misses(conn, secrets, testset, capsy
     assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0
 
 
-def test_anonymiser_eval_fails_below_the_minimum(conn, secrets, testset, capsys):
+def test_anonymiser_eval_fails_below_the_minimum(conn, secrets, no_presidio, testset, capsys):
     with pytest.raises(SystemExit) as e:
         _run("anonymiser-eval", str(testset), "--no-sweep", "--min", "0.9")
     assert e.value.code == 1
@@ -199,7 +199,7 @@ def _archive_with_names(conn):
     conn.commit()
 
 
-def test_anonymiser_eval_on_the_archive_counts_misses_of_names_treated_as_unknown(conn, secrets, capsys):
+def test_anonymiser_eval_on_the_archive_counts_misses_of_names_treated_as_unknown(conn, secrets, no_presidio, capsys):
     """#60: contacts' first names and nicknames stand in for unknown names; only counts are printed or kept."""
     from tealeaves import config as cfg
     _archive_with_names(conn)
@@ -220,7 +220,8 @@ def test_anonymiser_eval_on_the_archive_counts_misses_of_names_treated_as_unknow
     assert e.value.code == 1
 
 
-def test_anonymiser_eval_on_the_archive_keeps_contacts_unknown_after_a_sweep_find(conn, secrets, monkeypatch, capsys):
+def test_anonymiser_eval_on_the_archive_keeps_contacts_unknown_after_a_sweep_find(conn, secrets, no_presidio,
+                                                                                 monkeypatch, capsys):
     """A sweep that saves a find resets the anonymiser's name list; contacts must still not be matched after it."""
     import tealeaves.llm
     from tealeaves import config as cfg
