@@ -62,6 +62,14 @@ def gate_open(monkeypatch):
     monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True, "checks": []})
 
 
+@pytest.fixture()
+def no_presidio(monkeypatch):
+    """Presidio missing, whether or not it is installed here: for tests that count what the other checks find, or miss.
+    CI doesn't install it (#352)."""
+    from tealeaves.privacy import anonymiser
+    monkeypatch.setattr(anonymiser, "_PRESIDIO", {"engine": None})
+
+
 @pytest.fixture(autouse=True)
 def _fresh_reader_place():
     """Where local-reader runs is remembered for a minute in a process (#3); no test inherits another's answer."""
