@@ -1,5 +1,5 @@
-"""The Privacy page's opening says what really happens with the settings in force (#101): what your own model
-reads, and whether requests to the Claude API wait for your OK. Needs DATABASE_URL (see conftest.py) except the
+"""Waiting and sent says what really happens with the settings in force (#101): what your own model
+reads, and whether requests to an outside model wait for your OK. Needs DATABASE_URL (see conftest.py) except the
 template check."""
 import os
 import pathlib
@@ -18,23 +18,20 @@ def key(tmp_path, monkeypatch):
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
 
 
-def _lede(conn):
+def _page(path):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
-    page = TestClient(app).get("/privacy").text
-    lede = page.split('<p class="lede">', 1)[1].split("</p>", 1)[0]
-    return " ".join(re.sub(r"<[^>]+>", " ", lede).split())
+    page = TestClient(app).get(path).text.split("<main", 1)[1]
+    return " ".join(re.sub(r"<[^>]+>", " ", page).split())
 
 
 @needs_db
-def test_with_sending_off_nothing_goes_to_outside(conn, key):
+def test_with_sending_off_only_the_reviewing_models_checks_can_ask(conn, key):
     from tealeaves import config as cfg
     cfg.set_ui_setting(conn, "analysis.outside.enabled", False)
     conn.commit()
-    lede = _lede(conn)
-    assert "your own model, which sees real names." in lede
-    assert "Nothing is sent to the outside model, because Sending to an outside model is set to No." in lede
-    assert "until you approve it" not in lede
+    assert "Sending to an outside model is off, so only checks by the reviewing model can ask." in _page("/sharing")
+    assert "Your own model reads your chats here, with real names." in _page("/sharing/checks")
 
 
 @needs_db
@@ -43,7 +40,9 @@ def test_with_sending_on_requests_wait_for_approval(conn, key):
     cfg.set_ui_setting(conn, "analysis.outside.enabled", True)
     cfg.set_ui_setting(conn, "analysis.outside.require_preview", "always")
     conn.commit()
-    assert "Nothing goes to the outside model until you approve it." in _lede(conn)
+    page = _page("/sharing")
+    assert "Nothing goes until you approve it. Preview shows exactly what would be sent. Nothing is waiting for your OK." in page
+    assert "Approved for 30 days" not in page  # every request asks, so no kind can be let through
 
 
 @needs_db
@@ -53,11 +52,12 @@ def test_send_without_asking_and_stand_ins_are_said_plainly(conn, key):
     cfg.set_ui_setting(conn, "analysis.outside.require_preview", "never")
     cfg.set_ui_setting(conn, "analysis.own_model_reads", "stand_ins")
     conn.commit()
-    lede = _lede(conn)
-    assert "which sees stand-ins in place of real names." in lede
-    assert "Requests to the outside model go without asking" in lede and "until you approve it" not in lede
+    page = _page("/sharing")
+    assert "config.yaml lets requests go without asking, so nothing waits here." in page
+    assert "until you approve it" not in page
+    assert "with stand-ins in place of real names." in _page("/sharing/checks")
 
 
 def test_the_mcp_link_says_it_reloads():
-    page = (TEMPLATES / "integrations.html").read_text()
+    page = (TEMPLATES / "apps.html").read_text()
     assert ">Reload to check again</a>" in page and "Check again now" not in page
