@@ -7,6 +7,7 @@ Needs DATABASE_URL (see conftest.py).
 """
 import json
 import os
+import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -344,6 +345,114 @@ def test_anonymiser_eval_uses_the_names_a_trained_model_never_saw_and_waits_for_
         capsys.readouterr().out
 
 
+@pytest.mark.parametrize("fails_at", ["one message", "the random messages"])
+def test_anonymiser_eval_stops_without_saving_when_the_name_model_fails_once(conn, secrets, monkeypatch, fails_at):
+    """#338: every message after it counted as missed, and the low figure replaced a good one."""
+    from tealeaves import config as cfg
+    from tealeaves.privacy import names
+    _archive_with_names(conn)
+    cfg.set_state(conn, "anonymiser_archive_recall", {"mentions": 1})
+    conn.commit()
+
+    class Fails(_NameModel):
+        def find(self, texts):
+            if (len(texts) > 1) == (fails_at == "the random messages"):
+                raise names.NameModelUnavailable("the name model at http://names:8082 didn't answer (ReadTimeout)")
+            return super().find(texts)
+
+    monkeypatch.setattr(names, "load", lambda c, kind: Fails(["espie"]))
+    with pytest.raises(SystemExit, match=r"nothing was saved: the name model at .* didn't answer \(ReadTimeout\)"):
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "gliner")
+    assert cfg.get_state(conn, "anonymiser_archive_recall") == {"mentions": 1}
+
+    class Broken(_NameModel):
+        def find(self, texts):
+            raise RuntimeError("the text of a message")
+
+    if fails_at == "one message":  # a model loaded here
+        monkeypatch.setattr(names, "load", lambda c, kind: Broken([]))
+        with pytest.raises(SystemExit, match=r"nothing was saved: the name model failed \(RuntimeError\)\."):
+            _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "gliner")
+
+
+@pytest.mark.parametrize("model", [False, True])
+def test_anonymiser_eval_says_when_the_extra_check_didnt_answer(conn, secrets, no_presidio, monkeypatch, capsys, model):
+    import tealeaves.llm
+    from tealeaves import config as cfg
+    from tealeaves.privacy import anonymiser, names
+    _archive_with_names(conn)
+
+    class Sweep:
+        def __init__(self, c, conn=None):
+            pass
+
+        def complete_json(self, job_type, messages, schema=None, route=None):
+            if "is here" in messages[-1]["content"]:
+                raise RuntimeError("down")
+            return {"items": []}
+
+    anonymiser._sweep_cache_clear()
+    monkeypatch.setattr(tealeaves.llm, "LLM", Sweep)
+    monkeypatch.setattr(names, "load", lambda c, kind: _NameModel(["espie"]))
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive", "--name-model", "gliner" if model else "none")
+    assert capsys.readouterr().out.splitlines()[1] == (
+        "  1 messages were measured without the extra check, as your model didn't answer; the shares caught may be higher "
+        "than these")
+    assert cfg.get_state(conn, "anonymiser_archive_recall")["without_extra_check"] == 1
+
+
+def test_anonymiser_eval_pushes_its_gpu_hold_on(conn, secrets, monkeypatch):
+    from tealeaves import __main__, config as cfg
+    _archive_with_names(conn)
+    chat = conn.execute("SELECT id FROM chats").fetchone()[0]
+    for k in range(60):
+        conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body, word_count) "
+                     "VALUES (%s, %s, true, now(), 'espie says hi', 3)", (chat, f"k{k}"))
+    conn.commit()
+    kept = []
+    __main__._archive_recall(conn, cfg.Config.load(conn), None, 100, detector=_NameModel(["espie"]),
+                             keep=lambda: kept.append(1))
+    assert len(kept) == 3  # 62 messages, every 50, and before the random ones
+
+
+def test_docker_stop_ends_a_one_off_job_as_an_error_would(conn, secrets, monkeypatch):
+    """#338: the signal ended the process at once, so the GPU stayed held and half-written weights stayed behind."""
+    import signal
+    from tealeaves import jobs
+    from tealeaves.privacy import names, names_train
+    _archive_with_names(conn)
+    before, ended = signal.getsignal(signal.SIGTERM), []
+
+    def run(conn, c, st, out, replace, gpu):
+        with gpu:
+            try:
+                os.kill(os.getpid(), signal.SIGTERM)
+                time.sleep(5)
+            finally:
+                os.kill(os.getpid(), signal.SIGTERM)  # a second one doesn't end the cleaning up
+                ended.append(jobs.gpu_hold(conn)["by"])
+
+    monkeypatch.setattr(names_train, "run", run)
+    with pytest.raises(SystemExit) as e:
+        _run("names-train")
+    assert e.value.code == 143 and ended == ["name model training"] and jobs.gpu_hold(conn) is None
+    conn.rollback()
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.name_model.device', '\"cuda\"', 'ui')")
+    conn.commit()
+
+    def load(c, kind):
+        ended.append(jobs.gpu_hold(conn)["by"])
+        os.kill(os.getpid(), signal.SIGTERM)
+        time.sleep(5)
+
+    monkeypatch.setattr(names, "load", load)
+    with pytest.raises(SystemExit) as e:
+        _run("anonymiser-eval", "--archive", "--name-model", "gliner")
+    assert e.value.code == 143 and ended[-1] == "name model check" and jobs.gpu_hold(conn) is None
+    assert signal.getsignal(signal.SIGTERM) == before
+
+
 def test_only_names_nobody_in_training_had_count_as_unseen(conn, secrets, monkeypatch, capsys):
     """#337: a held-out contact who comes later with a name the model learned doesn't make it an unseen one, and
     another training run's names say nothing about this model."""
@@ -400,7 +509,7 @@ def test_the_measurement_reads_what_training_reads_and_keeps_the_other_passes(co
         conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body, word_count, media_type) "
                      "VALUES (%s, 's1', true, now(), 'Esperanza joined with Espie', 4, %s)", (chat, media))
     conn.commit()
-    assert len(names_train.measured_messages(conn, ["esperanza", "espie"], 100, 7)) == 3  # and "ping @espie"
+    assert len(names_train.measured_messages(conn, ["esperanza", "espie"], 100, 7)) == 2  # not "ping @espie" (#338)
     assert set(names_train.random_messages(conn, 100, 1)) == before
     model = _NameModel(["espie"])
     model.kind, model.name = "gliner", "test/gliner"

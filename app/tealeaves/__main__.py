@@ -29,6 +29,7 @@ import contextlib
 import json
 import logging
 import random
+import signal
 import sys
 import time
 from pathlib import Path
@@ -98,23 +99,27 @@ def _recall(anon, rows) -> tuple[float, list[dict]]:
     return (caught / total if total else 1.0), misses
 
 
-def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=None) -> dict:
+def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=None, keep=None) -> dict:
     """#60: how many names the anonymiser would miss if they weren't contacts. Your contacts' first names and nicknames
     stand in for the names of people who aren't: messages that mention one are cleaned with the contacts' pass and
     the saved finds left out, so only Presidio, the local-model sweep and the capitalised-word pass can catch them.
     With a name-detection model (#67, detector), it is measured on its own and with the other passes, by mentions
     written in lower case, on held-out people (split: (name, its people) -> bool, the names a trained model never
     saw; without it their counts are None, not measured), and by the ordinary English words it replaces in n random
-    messages. Only counts come back; no text or name leaves this function."""
+    messages. Only counts come back; no text or name leaves this function. It stops with NameModelUnavailable when the
+    model fails once, as the counts would then say it missed what it never read (#338); a message the extra check
+    didn't answer for is counted without it, which can only make the shares too low. keep, when given, is
+    holding_gpu's, called now and then."""
     import re
 
     from .privacy import anonymiser as an
+    from .privacy import names as name_model
     from .privacy import names_train
 
     owners = names_train.measured_names(conn)
     names = set(owners)
     out = {"names": len(names), "messages": 0, "mentions": 0, "capitalised": 0, "missed": 0,
-           "missed_capitalised": 0, "missed_with_caps": 0}
+           "missed_capitalised": 0, "missed_with_caps": 0, "without_extra_check": 0}
     if detector is not None:
         out.update({k: 0 for k in ("model_caught", "model_caught_lower", "missed_with_model",
                                    "missed_with_model_capitalised", "missed_with_model_caps",
@@ -139,14 +144,15 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         return split(f.lower(), owners[f.lower()])
 
     sweep = bool(c.get("anonymiser.llm_sweep")) and llm is not None
-    for body in rows:
+    for k, body in enumerate(rows):
+        if keep and k % 50 == 0:
+            keep()
         found = [(m.start(), m.end(), m.group(0)) for m in pattern.finditer(body)]
-        if not found:
-            continue
         before = [f for _s, _e, f in found]
         out["messages"] += 1
         out["mentions"] += len(found)
         out["capitalised"] += sum(1 for _s, _e, f in found if f[:1].isupper())
+        anon.sweep_down = None
         cleaned, _ = anon.clean_text(body, sweep)
         left = names_train.names_left(pattern, before, cleaned)
         out["missed"] += len(left)
@@ -154,8 +160,14 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         capped, _ = anon._apply(cleaned, an.caps_spans(cleaned, anon.loc))
         out["missed_with_caps"] += len(names_train.names_left(pattern, before, capped))
         if with_model is None:
+            out["without_extra_check"] += bool(anon.sweep_down)
             continue
+        with_model.sweep_down = None
         cleaned, _ = with_model.clean_text(body, sweep)
+        spans = with_model._name_model_spans(body)
+        if with_model.name_model_down:
+            raise name_model.NameModelUnavailable(with_model.name_model_down)
+        out["without_extra_check"] += bool(anon.sweep_down or with_model.sweep_down)
         left = names_train.names_left(pattern, before, cleaned)
         out["missed_with_model"] += len(left)
         out["missed_with_model_capitalised"] += sum(1 for f in left if f[:1].isupper())
@@ -166,12 +178,13 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         if split is not None:
             out["held_out_mentions"] += sum(1 for _s, _e, f in found if held(f))
             out["held_out_missed"] += sum(1 for f in left if held(f))
-        spans = with_model._name_model_spans(body)
         for s, e, f in found:
             if names_train._covered(body, s, e, spans):
                 out["model_caught"] += 1
                 out["model_caught_lower"] += not f[:1].isupper()
     if detector is not None:
+        if keep:
+            keep()
         texts = names_train.random_messages(conn, n, seed + 1)
         for text, spans in zip(texts, detector.find(texts) if texts else []):
             out["random_messages"] += 1
@@ -180,6 +193,21 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
                 out["ordinary_replaced"] += sum(1 for w in re.findall(r"[^\W\d_]+", text[s:e].lower())
                                                 if w in an.ORDINARY_ENGLISH or w in an.COMMON_ENGLISH)
     return out
+
+
+@contextlib.contextmanager
+def _stopping_cleanly():
+    """Let `docker stop` end the block as an error would, so it lets go of the GPU and leaves no half-written weights
+    (#338). By default the signal ends a process at once, or is ignored by a container's first one until it is killed."""
+    def stop(signum, _frame):
+        signal.signal(signum, signal.SIG_IGN)  # once: a second one mustn't end the cleaning up
+        sys.exit(128 + signum)
+
+    before = signal.signal(signal.SIGTERM, stop)
+    try:
+        yield
+    finally:
+        signal.signal(signal.SIGTERM, before)
 
 
 def _name_model_kind(c, kind: str | None) -> str:
@@ -230,11 +258,11 @@ def cmd_anonymiser_eval(a):
     from . import config as cfg
     from . import db
     from .llm import LLM
-    from .privacy import gate, names_train
+    from .privacy import gate, names, names_train
     from .privacy.anonymiser import Anonymiser
 
     if a.archive:
-        with db.connect() as conn:
+        with _stopping_cleanly(), db.connect() as conn:
             c = cfg.Config.load(conn)
             if a.no_sweep:
                 c.data.setdefault("anonymiser", {})["llm_sweep"] = False
@@ -244,10 +272,14 @@ def cmd_anonymiser_eval(a):
             hold = (names_train.holding_gpu(conn, "name model check", wait=not a.no_wait) if on_gpu
                     else contextlib.nullcontext())
             passes = gate.passes(c)
-            with hold:
+            with hold as keep:
                 detector, split, model = _name_detector(conn, c, kind)
-                r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector,
-                                    split=split)
+                try:
+                    r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector,
+                                        split=split, keep=keep)
+                except names.NameModelUnavailable as e:
+                    sys.exit(f"anonymiser-eval: stopped, and nothing was saved: {e}. Run it again once the name model "
+                             f"answers")
                 problem = gate.archive_problem(conn, model) if model else None
             conn.rollback()  # nothing found here is kept
             with db.tx() as c2:
@@ -265,6 +297,9 @@ def cmd_anonymiser_eval(a):
         lower = r["mentions"] - r["capitalised"]
         print(f"{r['mentions']} mentions of {r['names']} contacts' first names and nicknames in {r['messages']} "
               f"messages, treated as unknown names")
+        if r["without_extra_check"]:
+            print(f"  {r['without_extra_check']} messages were measured without the extra check, as your model didn't "
+                  f"answer; the shares caught may be higher than these")
         print(f"  Presidio and the sweep: {r['mentions'] - r['missed']} caught ({rec:.1%}), {r['missed']} missed "
               f"({r['missed_capitalised']} of them capitalised)")
         print(f"  with the capitalised-word pass (the reviewing model's label tasks): {r['mentions'] - r['missed_with_caps']} "
@@ -339,7 +374,7 @@ def cmd_names_train(a):
     st = names_train.Settings(base=a.base, device=a.device, seed=a.seed, test_share=a.test_share, epochs=a.epochs,
                               batch_size=a.batch_size, learning_rate=a.learning_rate, max_messages=a.max_messages,
                               flag_with_gliner=a.flag_with_gliner, groups=a.groups)
-    with db.connect() as conn:
+    with _stopping_cleanly(), db.connect() as conn:
         c = cfg.Config.load(conn)
         # the GPU queue is held once the data is built (run() enters it); --no-wait stops before building it
         gpu = names_train.holding_gpu(conn, "name model training", wait=not a.no_wait) if a.device != "cpu" else None
