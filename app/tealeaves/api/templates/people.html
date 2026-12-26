@@ -77,14 +77,14 @@ Anyone much quieter than their own past year comes first, then whoever is furthe
 <h2 id="everyone">Everyone else</h2>
 <p class="key">{{ "{:,}".format(counts.all) }} {{ 'person' if counts.all == 1 else 'people' }}, from one-to-one chats and groups. Messages count theirs in every chat that is analysed and yours one to one.
 Bars are scaled to the busiest person in the list: your share in green, theirs in brown. Circle says whether they are in your closest 5, 15, 50 or 150 by the words you sent them one to one in the last 12 months. People you keep out are left out of this list unless you pick Kept out.</p>
-<form class="find" method="get" action="/people#everyone">
-<label for="people-q">Search names</label> <input type="search" id="people-q" name="q" value="{{ q }}" size="20">
-<label for="people-who">Who</label> <select id="people-who" name="who">
+<form class="find wide" method="get" action="/people#everyone">
+<span class="labelled"><label for="people-q">Search names</label> <input type="search" id="people-q" name="q" value="{{ q }}" size="20"></span>
+<span class="labelled"><label for="people-who">Who</label> <select id="people-who" name="who">
 {% for key, label in whos.items() %}{% if key == 'all' or counts[key] or who == key %}<option value="{{ key }}"{{ ' selected' if who == key }}>{{ label }} ({{ counts[key] }})</option>{% endif %}{% endfor %}
-</select>
-<label for="people-sort">Sort by</label> <select id="people-sort" name="sort">
+</select></span>
+<span class="labelled"><label for="people-sort">Sort by</label> <select id="people-sort" name="sort">
 {% for key, label in sorts.items() %}<option value="{{ key }}"{{ ' selected' if sort == key }}>{{ label }}</option>{% endfor %}
-</select> <button>Show</button>
+</select></span> <button>Show</button>
 </form>
 {{ said(note, back, can_edit) }}
 {% if people %}

@@ -79,7 +79,7 @@ def test_the_full_list_pages_at_fifty_and_keeps_the_filter_in_the_url(conn):
 
     uploads = _get("/imports?show=uploads")
     assert uploads.count("data-import=") == 3 and "1–3 of 3" in uploads
-    assert '<span aria-current="true">Uploaded exports</span>' in uploads
+    assert 'aria-current="page">Uploaded exports</a>' in uploads
     assert 'aria-label="Pages"' in uploads and "Next</a>" not in uploads.split('aria-label="Pages"')[1]
 
     pulls = _get("/imports?show=pulls&page=99")  # past the end: the last page

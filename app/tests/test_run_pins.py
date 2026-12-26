@@ -319,7 +319,7 @@ def test_pages_show_runs_and_pin_them(seeded):
     assert "Unpin" in status and "local-reader (qwen2.5-14b-instruct), prompt v1" in status
 
     runs_page = c.get("/runs?show=pinned").text
-    assert runs_page.count('data-run="') == 1 and '<span aria-current="true">Pinned</span>' in runs_page
+    assert runs_page.count('data-run="') == 1 and '<option value="pinned" selected>Pinned</option>' in runs_page
     assert c.get("/runs?show=embed_sessions").text.count("No runs of this kind yet.") == 1
     assert "No pinned runs" not in c.get("/runs?show=bogus&page=9").text
     page = c.get(f"/runs/{base}").text
