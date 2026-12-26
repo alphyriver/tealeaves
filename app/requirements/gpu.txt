@@ -1,0 +1,46 @@
+# Made by tools/lock.sh from: transformers>=5.27.1 sentencepiece protobuf gliner>=0.2.24,<0.2.25 on --index-url https://download.pytorch.org/whl/cu128 torch==2.11.0
+# needs of image.txt: click<9.0.0,>=8.4.2
+# needs of image.txt: filelock
+# needs of image.txt: filelock>=3.10.0
+# needs of image.txt: httpx2<3,>=2.0.0
+# needs of image.txt: jinja2
+# needs of image.txt: numpy>=1.17
+# needs of image.txt: numpy>=1.21.6
+# needs of image.txt: packaging
+# needs of image.txt: packaging>=20.0
+# needs of image.txt: packaging>=20.9
+# needs of image.txt: pyyaml>=5.1
+# needs of image.txt: pyyaml>=6
+# needs of image.txt: regex>=2025.10.22
+# needs of image.txt: tqdm
+# needs of image.txt: tqdm>=4.42.1
+# needs of image.txt: tqdm>=4.60
+# needs of image.txt: typer
+# needs of image.txt: typing-extensions>=4.1.0
+# needs of image.txt: typing-extensions>=4.10.0
+flatbuffers==26.12.11 \
+    --hash=sha256:d66fbef33012bcb895eed8254f91ced8c3d5ef4ed6019ae3fe96195edd53e6b3
+gliner==0.2.24 \
+    --hash=sha256:efe614e05b31d06d848373aef8270f567e34fe1b4e96f816a8c70cef24908a6c
+hf-xet==1.8.2 \
+    --hash=sha256:37ca99065226ae1795d51108603d3b7822e2f95b6e643aa10a10ab59d0704802
+huggingface-hub==2.8.0 \
+    --hash=sha256:e70940e7dda7b2c49d5bfe521d380501322ba9b96c33745318ffd902793c5ad6
+kernels==0.19.3 \
+    --hash=sha256:93e947f89d41afb366e51578def8bc992ee8acb053e47ca4dd7199656037b40e
+onnxruntime==1.32.0 \
+    --hash=sha256:99e1074c4b2197accd5073052a465361be17b89c093b8ffb6e6bd8f986c52df8
+protobuf==7.37.1 \
+    --hash=sha256:bd78ca54d30a0569dafd4230d20891906145c06a98343e83bf71b186fca81417
+safetensors==0.8.0 \
+    --hash=sha256:fd6f3f93c9a0a7cc2788ee63fb763353d4bd2e89b0751bc78fcf7dda00bea774
+sentencepiece==0.2.3 \
+    --hash=sha256:cc3189b79c1ffda767f71b04238c27ac746f3b7abc263eab9a41c4cf46aee49e
+setuptools==78.1.0 \
+    --hash=sha256:3e386e96793c8702ae83d17b853fb93d3e09ef82ec62722e61da5cd22376dcd8
+tokenizers==0.23.3 \
+    --hash=sha256:376851d22bcf9d650a5c3090bb83e6cf9e895fbf0595369fa4cd43c1f69b5f87
+tomlkit==0.15.3 \
+    --hash=sha256:a83ce6de3b648e68dd9b50aabadad749ba823eb58b1d026f3c0a283c4767a9c1
+transformers==5.27.1 \
+    --hash=sha256:fa82934c056b7cbec8f5db14b2a9ed6ea80ca9e61594f35e434ce208ed5f3ca8

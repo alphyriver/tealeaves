@@ -14,6 +14,8 @@ updates:
   # app/pyproject.toml. These change what the images install, so they go in the release notes under Dependencies.
   - package-ecosystem: pip
     directory: /app
+    # The GPU image's locks: PyTorch moves on purpose (docs/releasing.md), and only tools/lock.sh fits them together.
+    exclude-paths: ["requirements/torch.in", "requirements/torch.txt", "requirements/gpu.txt"]
     schedule:
       interval: weekly
     commit-message:
