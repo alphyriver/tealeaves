@@ -716,7 +716,7 @@ def test_checks_page_shows_reviewers_progress_and_whose_labels_they_are(conn, ke
     assert "Review the waiting request" in client.get(f"/checks/{ids['session_labels']}").text
     (keys / "config.yaml").write_text(BASE_YAML + "analysis:\n" + _routes(check_labels="none"))
     page = client.get(f"/checks/{ids['session_labels']}").text
-    assert "This kind of check is switched off" in page and 'href="/settings/privacy#reviewer-checks"' in page
+    assert "This kind of check is switched off" in page and 'href="/settings/sharing#reviewer-checks"' in page
     assert 'id="reviewer-prompt"' not in page
     (keys / "config.yaml").write_text(NEVER_YAML)
     conn.execute("DELETE FROM outbound_pending")
@@ -783,7 +783,7 @@ def test_bakeoff_starts_reviewers_labels_says_they_are_unfinished_and_hands_over
     out = capsys.readouterr().out
     assert "pairs, which the reviewing model judges next." in out
     assert "The reviewing model is still labelling conversations (0 of 3 done), so scoring used only those" in out
-    assert "No labelled conversations yet: switch on labelling by the reviewing model under Settings, Privacy" in out
+    assert "No labelled conversations yet: switch on labelling by the reviewing model under Settings, Sharing" in out
     (model,) = [b for b in checks.batches(conn) if b["purpose"] == "model"]
     assert model["title"].endswith("(the reviewing model's labels)")
     assert model["sides"]["whose"] == "the reviewing model's labels"
@@ -893,9 +893,9 @@ def test_settings_switch_each_kind_of_work_and_start_off(conn, keys):
     from tealeaves.api import settings_page as sp
     from tealeaves.api.app import app
     (keys / "config.yaml").write_text(BASE_YAML)
-    page = TestClient(app).get("/settings/privacy").text
-    assert 'id="reviewer-checks"' in page and "Checks by the reviewing model" in page and "Default: off for every kind" in page
-    fields = [f for f in sp.BY_ID["privacy"].rows if f.id == "reviewer-checks"][0].fields
+    page = TestClient(app).get("/settings/sharing").text
+    assert 'id="reviewer-checks"' in page and "Checks by the reviewing model" in page
+    fields = [f for f in sp.BY_ID["sharing"].rows if f.id == "reviewer-checks"][0].fields
     assert [f.key for f in fields] == [f"analysis.routes.{j}" for j in cfg.CHECK_JOB_TYPES]
     c = cfg.Config.load(conn)
     assert [sp.current(c, f) for f in fields] == ["none"] * 5

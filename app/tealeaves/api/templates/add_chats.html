@@ -1,0 +1,88 @@
+{% extends "base.html" %}{% from "_notice.html" import problems %}{% block title %}Add chats{% endblock %}{% block body %}
+{% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+<p class="lede">Two ways to bring chats in: connect Telegram once for nightly pulls, or upload an export. Then <a href="/chats">choose which chats are pulled</a>.</p>
+
+<h2 id="telegram">Telegram</h2>
+{{ problems(paused, 'telegram') }}
+{% if not creds %}
+<div class="card"><b>Telegram API access isn't set up.</b>
+<p>Create an app at <a href="https://my.telegram.org/apps" rel="noreferrer">my.telegram.org</a> (any name; platform "Other"),
+then save its <i>api_id</i> and <i>api_hash</i> as the secrets <code>telegram_api_id</code> and <code>telegram_api_hash</code>,
+next to <code>session.key</code>, and restart the app. Until then, chats come in as uploaded exports only.</p></div>
+{% elif step == 'logged_in' %}
+<div id="pulls" data-key="pulls">
+<div class="addrow"><p><span class="tag agree">Connected</span>
+{%- if running %} Pulling {{ running.chat or 'the chat list' }}{% if running.chats_total %}, {{ running.chats_done }} of {{ running.chats_total }} chats done{% endif %}. {{ "{:,}".format(running.arrived) }} new message{{ 's' if running.arrived != 1 }} so far.
+{%- elif pull_waiting %} A pull is starting. The importer picks it up within a minute.
+{%- else %} {% if next_pull %}Pulls run each night at {{ next_pull.strftime('%H:%M') }}.{% else %}Pulls run only when you ask.{% endif %}
+{%- if pulled %} The last one, {{ pulled.when }}, brought {{ "{:,}".format(pulled.new) }} message{{ 's' if pulled.new != 1 }}{% if pulled.chats %} from {{ "{:,}".format(pulled.chats) }} chat{{ 's' if pulled.chats != 1 }}{% endif %}.{% else %} None has finished yet.{% endif %}
+{%- endif %}</p>
+{% if running or pull_waiting %}<a class="button-link" href="/chats#imports">Follow the pull</a>
+{% elif listed %}<form action="/add-chats/pull" method="post"><button>Pull now</button></form>
+{% else %}<form action="/add-chats/dialogs/refresh" method="post"><button class="primary">Get my chat list</button></form>{% endif %}</div>
+{% if new_chats %}<div class="addrow"><p>{{ "{:,}".format(new_chats) }} new chat{{ 's are' if new_chats != 1 else ' is' }} waiting for a decision.</p>
+<a class="button-link" href="/chats#new">Decide on {{ 'them' if new_chats != 1 else 'it' }}</a></div>
+{% elif not listed %}<div class="addrow"><p>A pull brings in only the chats you choose, so start with the list. Nothing is read from a chat until then.</p></div>
+{% elif not picked %}<div class="addrow"><p>No chat is chosen yet, so a pull brings nothing in.</p><a class="button-link" href="/chats">Choose chats</a></div>{% endif %}
+<div class="addrow"><p>{% if next_pull %}Nightly pulls are on, for {{ "{:,}".format(picked) }} chat{{ 's' if picked != 1 }}.{% else %}A pull brings in only what you chose: {{ "{:,}".format(picked) }} chat{{ 's' if picked != 1 }}.{% endif %}</p>
+<form action="/add-chats/nightly" method="post"><input type="hidden" name="on" value="{{ '0' if next_pull else '1' }}"><button>{{ 'Stop nightly pulls' if next_pull else 'Pull each night' }}</button></form></div>
+</div>
+<details class="folded"><summary>How connecting works</summary>
+<p>tealeaves signs in to Telegram as you, with a code Telegram sends to your app, and keeps that session on this server, encrypted, to read your chats each night. Messages are only read, never sent or marked as read.</p>
+<p>It is connected as {{ account.phone_hint or account.display_name or 'your account' }} since {{ account.logged_in_at.astimezone(tz).strftime('%-d %B %Y') }}. The session also shows in Telegram under Settings, then Devices, where you can end it from your phone.</p></details>
+<p class="muted"><a href="/imports?show=pulls">See past pulls</a></p>
+{% else %}
+<div class="card">
+{% if step == 'code' %}
+  <form action="/add-chats/login/code" method="post"><b>Enter the code.</b> Telegram just sent it to your Telegram app, or by SMS.<br>
+  <input name="code" aria-label="Login code" inputmode="numeric" autocomplete="one-time-code" required autofocus> <button class="primary">Continue</button></form>
+  <form class="inline" action="/add-chats/login/cancel" method="post"><button class="link">Start again</button></form>
+{% elif step == 'password' %}
+  <form action="/add-chats/login/password" method="post"><b>Two-step verification.</b> Enter your Telegram password.
+  It goes straight to Telegram and isn't stored.<br>
+  <input type="password" name="password" aria-label="Telegram password" autocomplete="current-password" required autofocus> <button class="primary">Log in</button></form>
+  <form class="inline" action="/add-chats/login/cancel" method="post"><button class="link">Start again</button></form>
+{% else %}
+  <form action="/add-chats/login/phone" method="post"><b>Log in to Telegram.</b> Pull chats straight from your account
+  instead of exporting them by hand.<br>
+  <input name="phone" type="tel" aria-label="Phone number, with its country code" placeholder="+65 9123 4567" autocomplete="tel" required> <button class="primary">Send code</button></form>
+  <p class="muted">Telegram sends a login code to your Telegram app, and you may get a "new login" alert. Messages are
+  only read, never sent or marked as read.</p>
+{% endif %}
+</div>
+{% endif %}
+
+<h2 id="upload">Upload an export</h2>
+{% set q = request.query_params %}{% set ue = q.get('upload_error') %}{% set dup = q.get('duplicate') %}
+{% if q.get('uploaded') %}<p class="ok">Export saved. The importer picks it up within a minute. <a href="/chats#imports">See the latest imports</a></p>{% endif %}
+{% if ue %}<div class="notice bad-notice" role="alert"><p class="title">{{ "That zip can't be opened." if ue == 'bad_zip' else "That file isn't a Telegram export." }}</p>
+<p>{% if ue == 'bad_zip' %}It may be cut short or damaged. Make the zip again, or upload the export's result.json on its own.{% else %}Upload the result.json from a Telegram Desktop export, the whole export folder as a .zip, or its messages.html.{% endif %}</p>
+<a class="button-link" href="#export-file">Choose another file</a></div>{% endif %}
+{% if dup is not none %}<div class="notice" role="status"><p class="title">This export was already imported{% if dup %} on {{ dup }}{% endif %}.</p>
+<p>Nothing new was found in it. Delete that chat first if you want to import it again from scratch.</p></div>{% endif %}
+<p class="key">For chats from before you connected, or from an account you no longer use. Three steps, in this order.</p>
+<ol class="numbered">
+<li><p>In Telegram Desktop, open <b>Settings</b>, then <b>Advanced</b>, then <b>Export Telegram data</b>.</p></li>
+<li><p>Tick personal chats and private groups, choose <b>Machine-readable JSON</b>, and leave photos and files out.</p></li>
+<li><div><p>Upload the result.json file it makes.</p>
+<form action="/add-chats" method="post" enctype="multipart/form-data">
+<label for="export-file">Export file</label>
+<input id="export-file" type="file" name="file" accept=".json,.zip,.html" required> <button class="primary">Upload</button></form></div></li>
+</ol>
+<p class="key">Messages already imported are skipped, so uploading the same export twice changes nothing. <a href="/chats#imports">Follow an upload's progress</a></p>
+<details class="folded"><summary>Other kinds of export</summary>
+<p><b>One chat.</b> In Telegram Desktop, open the chat, then its three-dot menu, then Export chat history.</p>
+<p><b>A folder, zipped.</b> Upload the whole export folder as a .zip. Only chat data is read from it; photos and files are skipped.</p>
+<p><b>HTML.</b> A messages.html works too, but it carries no ids for people, so someone who also comes in through a pull or a JSON export can show up as two people. In group chats, your own messages are recognised only if your display name is one of your names. <a href="/settings/account">Set your names</a></p>
+<p><b>A very large export.</b> Copying it straight into the inbox folder on the server is quicker than uploading it.</p></details>
+<p class="muted"><a href="/imports?show=uploads">See past uploads</a></p>
+
+{% if creds and step == 'logged_in' %}
+<section class="danger-zone" aria-labelledby="disconnect">
+<h2 id="disconnect">Disconnect Telegram</h2>
+<p>Nightly pulls stop and the stored session is deleted. Chats already imported stay, with every summary.</p>
+<form action="/add-chats/logout" method="post" data-confirm="Disconnect Telegram? Nightly pulls stop until you connect it again.">
+<button class="danger">Disconnect Telegram</button></form>
+</section>
+{% endif %}
+{% endblock %}

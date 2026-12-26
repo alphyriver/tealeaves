@@ -15,7 +15,7 @@ You approve the first request of each kind before anything is sent, and nothing 
 
 {% if not batch.finished %}
 <p class="key" data-key="reviewer-state">{% if reviewer_state == 'held' %}The first conversation of this kind waits for your approval, and nothing goes to the reviewing model until you give it. <a href="/privacy#waiting">Review the waiting request</a>
-{% elif reviewer_state == 'off' %}This kind of check is switched off, or the MCP server is, so the rest wait and nothing is sent. <a href="/settings/privacy#reviewer-checks">Switch it on in Settings</a>
+{% elif reviewer_state == 'off' %}This kind of check is switched off, or the MCP server is, so the rest wait and nothing is sent. <a href="/settings/sharing#reviewer-checks">Switch it on in Settings</a>
 {% else %}Waiting for the reviewing model: {{ reviewer_waiting }} {{ 'task waits' if reviewer_waiting == 1 else 'tasks wait' }} in the checks titled “The reviewing model's labels”. tealeaves never starts the reviewing model itself: open your MCP client, connected to the tealeaves MCP server with a token given Checks by the reviewing model, and paste this in. This page shows each answer as it comes in. <a href="/apps#reviewer-checks">Make a token for checks by the reviewing model</a>{% endif %}</p>
 {% if reviewer_state == 'waiting' %}<label for="reviewer-prompt" class="notelabel">What to ask the reviewing model</label>
 <textarea id="reviewer-prompt" class="reviewerprompt" readonly rows="4">{{ reviewer_prompt }}</textarea>
@@ -80,7 +80,7 @@ You approve the first request of each kind before anything is sent, and nothing 
 <table class="checks"><tr><th scope="col">Check</th><th scope="col">State</th><th scope="col"></th></tr>
 {% for b in batches %}{% if not batch or b.id != batch.id %}<tr><td><a href="/checks/{{ b.id }}">{{ b.title }}</a></td><td>{{ words(b) }}</td><td class="acts"><a class="button-link" href="/checks/{{ b.id }}">{{ 'See the result' if b.finished else 'See progress' }}</a></td></tr>{% endif %}{% endfor %}
 {% for kind, label, what in not_started %}<tr><td>The reviewing model's labels: {{ label }}</td><td class="muted">Not started. {{ what }} {% if reviewer_on %}The reviewing model's batch is made at the worker's next start.{% else %}It starts once labelling by the reviewing model is switched on.{% endif %}</td>
-<td class="acts">{% if not reviewer_on %}<a class="button-link" href="/settings/privacy#reviewer-checks">Switch it on in Settings</a>{% endif %}</td></tr>{% endfor %}
+<td class="acts">{% if not reviewer_on %}<a class="button-link" href="/settings/sharing#reviewer-checks">Switch it on in Settings</a>{% endif %}</td></tr>{% endfor %}
 {% if not batches|selectattr('purpose', 'equalto', 'model')|list %}<tr><td>Model comparison</td><td class="muted">Not started. It appears here once the second model has summarised the same conversations, which runs on the server with <code>tealeaves model-bakeoff</code>.</td><td></td></tr>{% endif %}
 </table>
 </section>

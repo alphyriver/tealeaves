@@ -1,5 +1,5 @@
 """The Privacy page: what's waiting for your OK, approvals by kind that last 30 days, what has left this server
-(described in structure and counts only), what an outside model sees, and who is kept out.
+(described in structure and counts only), and what an outside model sees.
 Needs DATABASE_URL (see conftest.py)."""
 import os
 import re
@@ -53,7 +53,7 @@ def test_a_send_is_described_in_counts_only():
 def test_every_part_explains_itself_when_empty(conn, key):
     page = _flat(_client().get("/privacy").text)
     for part in ("Nothing is waiting.", "Approved for 30 days None.", "Nothing has left this server.",
-                 "Once you have messages here", "Kept out entirely Nobody."):
+                 "Once you have messages here"):
         assert part in page, part
 
 
@@ -114,22 +114,6 @@ def test_what_an_outside_model_sees(conn, key, singapore):
     assert "Your text" in page and "Stored here Call Ana on 9123 4567" in page
     sent = page.split("Sent out")[1].split("Names, numbers")[0]
     assert "9123 4567" not in sent
-
-
-def test_kept_out_lists_excluded_and_forgotten_people(conn, key):
-    from test_people_page import _direct, _import
-    _import(conn, [_direct("10", "Ana", 4), _direct("11", "Ben", 4)])
-    conn.execute("UPDATE persons SET excluded = true WHERE display_name = 'Ana'")
-    conn.execute("UPDATE persons SET excluded = true, forgotten_at = now(), display_name = 'Forgotten person' "
-                 "WHERE display_name = 'Ben'")
-    conn.commit()
-    client = _client()
-    kept = _flat(client.get("/privacy").text.split('id="kept"')[1])
-    assert "Ana Kept out of profiles Include again" in kept and re.search(r"A forgotten person Forgotten on \d+", kept)
-    ana = conn.execute("SELECT id FROM persons WHERE display_name = 'Ana'").fetchone()[0]
-    res = client.post(f"/privacy/people/{ana}/include", follow_redirects=False)
-    assert "Ana+is+included+again" in res.headers["location"]
-    assert conn.execute("SELECT excluded FROM persons WHERE id = %s", (ana,)).fetchone()[0] is False
 
 
 def test_the_old_pages_lead_to_privacy(conn):

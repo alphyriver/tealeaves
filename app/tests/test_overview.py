@@ -96,9 +96,9 @@ def test_conversations_in_a_chat_kept_out_arent_counted_until_it_is_allowed_agai
     assert before and int(before[0]) > 0
     c = _client()
     chat = conn.execute("SELECT id FROM chats WHERE platform_chat_id = '555'").fetchone()[0]
-    c.post(f"/chats/{chat}/exclude", follow_redirects=False)
+    c.post("/chats/pulling", data={"pull": "out", "chat": chat}, follow_redirects=False)
     assert counted() == []
-    c.post(f"/chats/{chat}/allow", follow_redirects=False)
+    c.post("/chats/pulling", data={"pull": "no", "chat": chat}, follow_redirects=False)
     assert counted() == before
 
 
@@ -196,8 +196,8 @@ def test_jobs_waiting_on_the_budget_are_not_called_done(conn):
     assert "Every job is done" not in flat
     assert re.search(r"The worker is idle\. 1 job is waiting for the outside model budget and can go when it resets on "
                      r"1 \w{3}, or once you raise it\. Raise the budget See Status", flat)
-    assert 'href="/settings/privacy#budget">Raise the budget' in page
-    assert 'id="budget"' in _client().get("/settings/privacy").text  # the link lands on the setting
+    assert 'href="/settings/sharing#budget">Raise the budget' in page
+    assert 'id="budget"' in _client().get("/settings/sharing").text  # the link lands on the setting
     conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('cpu', 'classify', 'b2', 'running'), "
                  "('gpu', 'person_labels', 'b3', 'waiting_budget')")
     conn.commit()
@@ -214,7 +214,7 @@ def test_a_job_larger_than_the_whole_budget_is_not_said_to_go_next_month(conn):
     line = overview.system_line(conn, now, 1000)
     assert "1 job is waiting for the outside model budget" in line["text"]
     assert "1 job needs more than the whole outside model budget, so it waits until you raise it." in line["text"]
-    assert line["links"] == [("/settings/privacy#budget", "Raise the budget")]
+    assert line["links"] == [("/settings/sharing#budget", "Raise the budget")]
     assert "budget" not in overview.system_line(conn, now, 0)["text"]  # no limit any more: they go within a minute
 
 

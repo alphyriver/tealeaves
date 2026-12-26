@@ -232,7 +232,7 @@ def system_line(conn, now: datetime, budget: int) -> dict:
         line["text"] += (f" {_plural(n, 'job')} {'needs' if n == 1 else 'need'} more than the whole outside model "
                          f"budget, so {'it waits' if n == 1 else 'they wait'} until you raise it.")
     if held.get("waiting_budget") or held.get("too_large"):
-        line["links"].append(("/settings/privacy#budget", "Raise the budget"))
+        line["links"].append(("/settings/sharing#budget", "Raise the budget"))
     if n := held.get("waiting_gate"):
         line["text"] += (f" {_plural(n, 'job')} for the outside model {'is' if n == 1 else 'are'} waiting until every "
                          f"privacy check passes.")

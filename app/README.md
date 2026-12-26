@@ -37,7 +37,8 @@ the worker and Ollama get the GPU through `runtime: nvidia` (the compose file sa
 `docker info | grep -i runtimes` doesn't list `nvidia`, run
 `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`. Then
 `docker run --rm --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi`
-should list the card.
+should list the card. Without a card, Ollama can run on the processor with `OLLAMA_RUNTIME=runc` in `.env`, which is
+[slow](../docs/install.md#without-an-nvidia-gpu); the worker here still needs one.
 
 1. Copy this `app` folder to the server, for example `/opt/tealeaves`, and `cd` into it.
 2. Make the secrets and data folders:
@@ -111,22 +112,22 @@ so, with a link back to it after signing in again.
   characters). Nobody types a password into a setup page, and none is stored in the database. Five wrong tries
   for a username, or twenty from one address, in 15 minutes make it wait until the oldest try is 15 minutes old.
 - **Single sign-on, with any OpenID Connect provider:** in the provider, make a client for tealeaves
-  (confidential or public, the redirect URI that Settings, Sign-in shows, scopes `openid profile
+  (confidential or public, the redirect URI that Settings, Account, Sign-in shows, scopes `openid profile
   email`). Then fill in the issuer URL, client ID, client secret (left empty for a public client) and the allowed
-  group or user in Settings, Sign-in, and run Test sign-in. The client secret is stored encrypted with
+  group or user in Settings, Account, Sign-in, and run Test sign-in. The client secret is stored encrypted with
   `secrets/session.key`; a `secrets/oidc_client_secret` file, if present, is used instead. The sign-in uses the
   authorization code flow with PKCE, and the ID token's signature, issuer, audience, expiry and nonce are checked.
   A public client needs a provider signing key (RS256 or ES256), since HS256 tokens are checked with the secret.
 - **Or from the deploy config (#190):** set `TEALEAVES_OIDC_ISSUER` and `TEALEAVES_OIDC_CLIENT_ID` on the API
   container (or `auth.oidc` in `config.yaml`; the environment wins), plus `TEALEAVES_OIDC_CLIENT_SECRET_FILE` for a
-  confidential client. Settings, Sign-in then shows the setup read-only. With `TEALEAVES_OIDC_ADMIN_GROUPS` and/or
+  confidential client. Settings, Account, Sign-in then shows the setup read-only. With `TEALEAVES_OIDC_ADMIN_GROUPS` and/or
   `TEALEAVES_OIDC_USER_GROUPS` (comma-separated), the ID token's `groups` claim (`TEALEAVES_OIDC_GROUPS_CLAIM`)
   decides access at every sign-in: admin, user (reads every page but the admin ones, changes nothing) or turned
   away. Removing someone from a group takes effect at their next sign-in. `TEALEAVES_OIDC_PROVIDER_NAME` names
   the sign-in button (default: Sign in with SSO).
 - **New single sign-on accounts wait** (without admin or user groups). The first sign-in of an allowed user makes an account that sees only a
-  waiting page, until an admin chooses Make admin in Settings, Sign-in, Accounts (or Turn away).
-- **Then turn the built-in admin off** in Settings, Sign-in. That's allowed only while a single sign-on account is an
+  waiting page, until an admin chooses Make admin in Settings, Account, Sign-in, Accounts (or Turn away).
+- **Then turn the built-in admin off** in Settings, Account, Sign-in. That's allowed only while a single sign-on account is an
   admin, so you can't lock yourself out.
 
 From the server, when no admin can sign in:
@@ -142,7 +143,7 @@ Sign out ends the session in tealeaves only; the provider's own session stays, s
 comes straight back in. Connected apps (MCP) keep their own tokens and don't sign in.
 
 Every response also carries a Content-Security-Policy (scripts only from `/static`, no framing, forms post only
-to tealeaves, plus the provider on Settings, Sign-in for Test sign-in), `X-Content-Type-Options: nosniff` and
+to tealeaves, plus the provider on Settings, Account, Sign-in for Test sign-in), `X-Content-Type-Options: nosniff` and
 `Referrer-Policy: same-origin`. The Telegram login steps have their own limit: three phone numbers (each makes
 Telegram send a code) and eight codes or two-step passwords in 15 minutes.
 
@@ -210,7 +211,7 @@ not covered by the recorded git commit.
    two or more copies of the same person into one, after a page that says what goes and what stays.
    Open a name to read their profile once the worker has summarised your conversations, and add the
    nicknames people use for each other there; the anonymiser uses them.
-4. On the Chats page, confirm or exclude groups close to the size limit (default 50 members;
+4. On the Chats page, confirm or keep out groups close to the size limit (default 50 members;
    bigger groups, channels and bots are skipped).
 5. The worker builds sessions, sentiment and stats, then queues local summaries, open loops,
    topics, labels and your Self profile. Progress shows on the home page and the Pipeline dashboard.
@@ -283,8 +284,10 @@ are printed.
    model's label tasks go out only once that measurement catches `anonymiser.gate.min_recall` of the names (95% by
    default; set it from the baseline in step 1), the name model and the extra check answer, and your own model is
    on this network. For a trained model only the people it held out of training count. Measure again after you
-   retrain, switch models or change the threshold: a measurement of another model doesn't count. The Privacy page
-   lists each check.
+   retrain, switch models or change the threshold: a measurement of another model doesn't count. After
+   wiping the database, train again with `--replace` or switch to GLiNER, and restart the names service: weights
+   trained on another archive, or before the archive was recorded with them, keep the label tasks waiting. The
+   Privacy page lists each check.
 
 ## Faster mood scoring
 
@@ -398,15 +401,15 @@ you. Off until you log in:
 1. Create an app at my.telegram.org (any name, platform "Other") and save its api_id and api_hash in
    `secrets/telegram_api_id` and `secrets/telegram_api_hash` (the setup script made them empty), then restart
    the api and importer.
-2. Open the **Telegram** page, enter your phone number, then the code Telegram sends to your app, then
+2. Open **Add chats**, enter your phone number, then the code Telegram sends to your app, then
    your two-step verification password if you have one (it goes straight to Telegram, never stored).
    The login is stored in the database, encrypted with `secrets/session.key`, and shows in Telegram
-   under Settings › Devices. "Log out" ends it there too. (`python -m tealeaves telegram-login` does
+   under Settings › Devices. "Disconnect" ends it there too. (`python -m tealeaves telegram-login` does
    the same from a terminal.)
-3. "Refresh the chat list", then choose what to pull: **all chats**; **only** the chats ticked under
-   Pull (new chats are ignored until you tick them); or **all except** the chats ticked under Skip (new
-   chats are pulled). Channels, bots, Saved Messages and groups over the size limit are always
-   skipped. Both tick lists are kept when you switch modes.
+3. "Get my chat list", then choose for each chat on **Chats**: pull it, don't pull it, or keep it out (its messages
+   stay stored but out of analysis, and no import adds to it). A chat that is new on Telegram is pulled, asked about
+   first or left alone, as you choose there. Channels, bots, Saved Messages and groups over the size limit are always
+   skipped.
 4. "Pull now" starts a pull within a minute; tick "Pull every night" for the 03:00 run. Each pull
    fetches messages newer than the last one stored and rechecks the last 7 days for edits. Messages
    are only read, never sent or marked as read.

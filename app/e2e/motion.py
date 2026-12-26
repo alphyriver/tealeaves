@@ -106,7 +106,7 @@ class Checks:
     # ------------------------------------------------------------ what the reader does
 
     def loading(self, width: str) -> None:
-        for path in ("/", "/status", "/people", self.person, "/chats", "/log", "/checks", "/settings/you", "/apps"):
+        for path in ("/", "/status", "/people", self.person, "/chats", "/log", "/checks", "/settings/account", "/settings/sharing", "/apps"):
             p = self.page(width, path)
             moved = p.evaluate("[...moved, ...folds]")
             self.check(f"nothing moves as {path if path != self.person else 'a person page'} loads", moved == [], moved)
@@ -172,15 +172,76 @@ class Checks:
                        fading and p.url.endswith("/people"), (fading, p.url))
         p.context.close()
 
-    def ready_for_settings(self, width: str, still: bool) -> None:
-        """The two uses whose pages come with #224, on a stand-in."""
-        p = self.page(width, "/settings/you", reduced_motion="reduce" if still else "no-preference")
-        p.evaluate("""() => { const [row, bar] = [document.querySelector('.set'), document.querySelector('.save')];
-                              row.classList.add('opens'); bar.classList.add('rises'); }""")
+    def choosing(self, width: str, still: bool) -> None:
+        """What happens to a chat, chosen in its row on Chats (#223): the list comes back where the reader is."""
+        p = self.page(width, "/chats", reduced_motion="reduce" if still else "no-preference")
+        row = p.locator("#chatlist tr:has(a:text-is('Aisyah Rahman'))")
+        row.scroll_into_view_if_needed()
+        choice, at = row.locator("select"), p.evaluate("window.scrollY")
+        for value, says in (("out", "Kept out Aisyah Rahman."), ("night", "Aisyah Rahman is pulled")):
+            p.evaluate("moved.splice(0)")
+            choice.focus()
+            choice.select_option(value)
+            p.wait_for_selector(f"#chatlist .said:has-text('{says}')")
+            p.wait_for_timeout(300)
+            moved = [m["what"] for m in p.evaluate("moved") if m["what"] in ("appear", "fresh")]
+            self.check(f"choosing {value} says so on the same page" + ("" if still else ", fading in"),
+                       p.url.endswith("/chats") and moved == ([] if still else ["appear"]), (p.url, moved))
+            self.check("the choice stays, with the focus on it", choice.input_value() == value
+                       and choice.evaluate("(el) => el === document.activeElement"), choice.input_value())
+        self.check("the list stays where it was", abs(p.evaluate("window.scrollY") - at) < 200, p.evaluate("window.scrollY") - at)
+        p.context.close()
+
+    def settings(self, width: str, still: bool) -> None:
+        """A section of Settings (#224): what a Yes brings in, and the bar that counts what isn't saved."""
+        p = self.page(width, "/settings/sharing", reduced_motion="reduce" if still else "no-preference")
+        yes, more = p.locator("input[name='analysis.outside.enabled'][value=True]"), p.locator(".when-yes")
+        said, save, discard = p.locator(".unsaved"), p.locator(".savebar .primary"), p.locator(".savebar .discard")
+
+        def bar() -> tuple:
+            return said.inner_text(), save.is_enabled(), discard.is_visible(), more.is_visible()
+
+        clean, one = ("No unsaved changes.", False, False, False), ("1 unsaved change.", True, True, True)
+        self.check("with nothing changed, there is nothing to save", bar() == clean, bar())
+        yes.check()
         p.wait_for_timeout(400)
-        moved = sorted(m["what"] for m in p.evaluate("moved"))
-        self.check("a setting that appears and the save bar " + ("show at once" if still else "slide in"),
+        moved = sorted(m["what"] for m in p.evaluate("moved") if m["what"] in ("open", "rise"))
+        self.check("the settings a Yes brings and the save bar " + ("show at once" if still else "slide in"),
                    moved == ([] if still else ["open", "rise"]), moved)
+        self.check("the bar counts the change", bar() == one, bar())
+        box = p.locator("#f-analysis-outside-monthly_token_budget")
+        was = box.input_value()
+        box.fill("5")
+        two = bar()[0]
+        box.fill(was)
+        self.check("a value put back is no longer a change", (two, bar()) == ("2 unsaved changes.", one), (two, bar()))
+        for _ in range(60):  # nothing the keyboard reaches is under the bar
+            p.keyboard.press("Tab")
+            hidden = p.evaluate("""() => { const el = document.activeElement, bar = document.querySelector('.savebar');
+                if (!el.closest('form[data-savebar]') || bar.contains(el)) return false;
+                return el.getBoundingClientRect().bottom > bar.getBoundingClientRect().top + 1; }""")
+            if hidden:
+                break
+        self.check("the bar never covers what has the focus", not hidden, p.evaluate("document.activeElement.name"))
+        discard.click()
+        self.check("Discard puts everything back", bar() == clean, bar())
+        yes.check()
+        save.click()
+        p.wait_for_selector("text=Saved.")
+        self.check("Save keeps it", bar() == ("No unsaved changes.", False, False, True), bar())
+        p.locator("input[name='analysis.outside.enabled'][value=False]").check()
+        save.click()
+        p.wait_for_selector("text=Saved.")
+        p.context.close()
+
+    def settings_without_scripts(self, width: str) -> None:
+        p = self.page(width, java_script_enabled=False)
+        self.go(p, "/settings/sharing")
+        more = p.locator(".when-yes")
+        before = more.is_visible()
+        p.locator("input[name='analysis.outside.enabled'][value=True]").check()
+        self.check("without scripts, a Yes still shows its settings and Save works",
+                   (before, more.is_visible(), p.locator(".savebar .primary").is_enabled()) == (False, True, True))
         p.context.close()
 
     # ------------------------------------------------------------ pages that refresh themselves
@@ -320,9 +381,10 @@ def main(argv=None) -> int:
         for width in WIDTHS:
             c.where = width
             c.loading(width)
+            c.settings_without_scripts(width)
             for still in (False, True):
                 c.where = f"{width}{', reduced motion' if still else ''}"
-                for step in (c.fold, c.saved, c.between_pages, c.ready_for_settings, c.progress_bar):
+                for step in (c.fold, c.saved, c.between_pages, c.choosing, c.settings, c.progress_bar):
                     step(width, still)
         c.where = "pictures"
         c.pictures()

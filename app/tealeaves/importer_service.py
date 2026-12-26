@@ -97,7 +97,7 @@ REFUSED = {"not_export": "not a Telegram export: no result.json or messages.html
 
 def _record_refused(path: Path, e: Exception) -> None:
     """An export refused before it was read (not an export, a damaged or locked zip): list it with the imports,
-    with why, so the Import page and Status show it instead of the file quietly moving to inbox/failed."""
+    with why, so Chats and Status show it instead of the file quietly moving to inbox/failed."""
     from .importers.common import finish_import, start_import
 
     why = REFUSED.get(getattr(e, "reason", ""), str(e)[:200])
@@ -144,7 +144,7 @@ def run_api_pull(c: cfg.Config, started_by: str | None = None) -> dict:
 
     with db.tx() as conn:
         if signed_out_at(conn) and logged_in_session(conn) is None:
-            # Telegram signed tealeaves out: pulls pause until you log in again on the Telegram page.
+            # Telegram signed tealeaves out: pulls pause until you log in again on the Add chats page.
             return {"status": "paused", "reason": "signed out of Telegram"}
         return asyncio.run(telegram_api.pull(conn, c, started_by=started_by))
 

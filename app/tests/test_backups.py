@@ -52,6 +52,68 @@ def test_the_image_has_age_and_the_backup_script():
     assert "Sunday" not in text
 
 
+@pytest.mark.parametrize("compose", [APP / "docker-compose.yml", REPO / "compose.example.yaml"], ids=lambda p: p.name)
+def test_every_backup_setting_reaches_the_backup_service(compose):
+    # .env only fills in the compose file: a setting it doesn't pass on does nothing (#330).
+    env = yaml.safe_load(compose.read_text())["services"]["backup"]["environment"]
+    script = (APP / "postgres" / "backup.sh").read_text()
+    settings = dict(re.findall(r"^\w+=\$\{(BACKUP_(?:AT|KEEP_\w+)):-([^}]+)\}", script, re.M))
+    assert set(settings) == {"BACKUP_AT", "BACKUP_KEEP_DAILY", "BACKUP_KEEP_WEEKLY"}
+    for name, default in settings.items():
+        assert env[name] == f"${{{name}:-{default}}}", name
+    listed = dict(re.findall(r"^# (BACKUP_\w+)=(\S+)", (REPO / ".env.example").read_text(), re.M))
+    assert {n: listed.get(n) for n in settings} == settings
+    docs = (REPO / "docs" / "backups.md").read_text()
+    assert all(f"`{n}`" in docs for n in settings)
+
+
+def _backup_once(tmp_path, **env) -> subprocess.CompletedProcess:
+    """The script's `once` in a folder of its own, with stand-ins for the database and age."""
+    tools = tmp_path / "bin"
+    tools.mkdir(exist_ok=True)
+    for name, does in (("psql", "exit 0"), ("pg_dump", "echo dump"), ("age", 'cat > "$4"')):  # age -R key -o file
+        (tools / name).write_text(f"#!/bin/sh\n{does}\n")
+        (tools / name).chmod(0o755)
+    (tmp_path / "key").write_text("age1synthetic\n")
+    return subprocess.run(["bash", str(APP / "postgres" / "backup.sh"), "once"], capture_output=True, text=True,
+                          env={"PATH": f"{tools}:{os.environ['PATH']}", "BACKUP_DIR": str(tmp_path / "backups"),
+                               "BACKUP_RECIPIENT_FILE": str(tmp_path / "key"), **env})
+
+
+def _old_copies(tmp_path, n: int = 9) -> None:
+    for folder in ("daily", "weekly"):
+        (tmp_path / "backups" / folder).mkdir(parents=True)
+        for d in range(1, n + 1):
+            f = tmp_path / "backups" / folder / f"tealeaves-2026-01-0{d}-023000.dump.age"
+            f.touch()
+            os.utime(f, (0, 0))
+
+
+def _kept(tmp_path) -> tuple[int, int]:
+    return tuple(len(list((tmp_path / "backups" / f).glob("tealeaves-*.dump.age"))) for f in ("daily", "weekly"))
+
+
+@pytest.mark.parametrize("env, kept", [({}, (7, 4)), ({"BACKUP_KEEP_DAILY": "3", "BACKUP_KEEP_WEEKLY": "2"}, (3, 2)),
+                                       ({"BACKUP_KEEP_DAILY": "1", "BACKUP_KEEP_WEEKLY": "0"}, (1, 0))])
+def test_as_many_copies_stay_as_the_settings_say(tmp_path, env, kept):
+    _old_copies(tmp_path)
+    r = _backup_once(tmp_path, **env)
+    assert r.returncode == 0, r.stderr
+    assert _kept(tmp_path) == kept
+    newest = max((tmp_path / "backups" / "daily").glob("tealeaves-*.dump.age"))
+    assert newest.name > "tealeaves-2026-02" and newest.read_text() == "dump\n"   # tonight's copy is one of them
+
+
+@pytest.mark.parametrize("name, value", [("BACKUP_KEEP_DAILY", "0"), ("BACKUP_KEEP_DAILY", "week"),
+                                         ("BACKUP_KEEP_DAILY", "-1"), ("BACKUP_KEEP_DAILY", "08"),
+                                         ("BACKUP_KEEP_WEEKLY", "none"), ("BACKUP_KEEP_WEEKLY", "1.5")])
+def test_a_number_of_copies_that_makes_no_sense_stops_before_anything_is_deleted(tmp_path, name, value):
+    _old_copies(tmp_path)
+    r = _backup_once(tmp_path, **{name: value})
+    assert r.returncode == 1 and f"{name} must be a whole number" in r.stderr and f"not {value}" in r.stderr
+    assert _kept(tmp_path) == (9, 9)
+
+
 def test_a_post_quantum_key_is_named_as_the_reason_and_the_docs_make_the_kind_that_works():
     # Debian 12's age (1.1.1) can't encrypt to the post-quantum keys that age 1.4 makes by default (#87).
     text = (APP / "postgres" / "backup.sh").read_text()
@@ -74,6 +136,53 @@ def test_the_drill_runs_in_ci_and_the_backups_folder_is_never_committed():
     subprocess.run(["bash", "-n", str(APP / "tools" / "check_backup.sh")], check=True)
     assert "**/backups/" in (REPO / ".gitignore").read_text()
     assert "tools/check_backup.sh" in (REPO / "docs" / "backups.md").read_text()
+
+
+def _granted_roles() -> set[str]:
+    """Every role a migration grants to or revokes from, other than PUBLIC: the roles a restore needs first."""
+    roles = set()
+    for f in sorted((APP / "tealeaves" / "migrations").glob("*.sql")):
+        for statement in re.sub(r"--[^\n]*", "", f.read_text()).split(";"):
+            m = re.search(r"\b(?:GRANT\b.*\bTO|REVOKE\b.*\bFROM)\s+([\w, ]+?)\s*$", statement.strip(), re.S | re.I)
+            if m:
+                roles |= {r.strip().lower() for r in m.group(1).split(",")}
+    return roles - {"public"}
+
+
+def test_a_new_server_gets_every_role_the_database_grants_to():
+    # A one-database dump carries the grants but not the roles, so a restore on a new server stopped at the first
+    # GRANT ... TO grafana_ro (#276). roles.sql makes them, on the image's first start and by hand before a restore.
+    roles = _granted_roles()
+    assert roles == {"grafana_ro"}
+    sql = (APP / "postgres" / "roles.sql").read_text()
+    for role in roles:
+        assert f"IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}')" in sql   # safe to run again
+        assert f"CREATE ROLE {role} LOGIN;" in sql
+    assert "PASSWORD" not in re.sub(r"--[^\n]*", "", sql).upper()   # the app sets it from secrets/grafana_db_password
+    dockerfile = (APP / "postgres" / "Dockerfile").read_text()
+    assert "COPY roles.sql /docker-entrypoint-initdb.d/00-tealeaves-roles.sql" in dockerfile
+    assert "COPY roles.sql /usr/local/share/tealeaves/roles.sql" in dockerfile
+    docs = (REPO / "docs" / "backups.md").read_text()
+    assert "-f /usr/local/share/tealeaves/roles.sql" in docs
+    assert "start the postgres service once, so the database and the `grafana_ro` role exist" not in docs
+
+
+def test_the_scripted_upgrade_is_checked_with_the_image_that_makes_the_roles():
+    # The script replays the old server's roles; the image has made grafana_ro by then, so making it again failed (#276).
+    script = (APP / "tools" / "upgrade_postgres.sh").read_text()
+    assert 'grep -v -E "^CREATE ROLE ($HAVE);$"' in script
+    assert 'script_upgrade "$PG_IMAGE" "$OWN_VOL"' in (APP / "tools" / "check_postgres_upgrade.sh").read_text()
+
+
+def test_the_drill_restores_on_a_second_empty_server():
+    sh = (APP / "tools" / "check_backup.sh").read_text()
+    section = sh.split("== Restore on a new, empty server")[1].split("== Only the newest")[0]
+    assert '"$RUN-new"' in section and "PORT2" in sh
+    assert "-f /usr/local/share/tealeaves/roles.sql" in section
+    assert "pg_restore -U tealeaves -d tealeaves --single-transaction" in section
+    assert 'user="grafana_ro"' in section and "SELECT count(body) FROM public.messages" in section
+    assert '"/sign-in"' in section and "import-file" in section
+    assert 'docker rm -fv "$RUN-db" "$RUN-new"' in sh   # no volumes left behind
 
 
 def test_sizes_read_as_people_say_them():
@@ -154,3 +263,19 @@ def test_day_and_time():
     assert _day_and_time(now.replace(hour=2, minute=30), now) == "today at 02:30"
     assert _day_and_time(now - timedelta(days=1), now) == "yesterday at 09:00"
     assert _day_and_time(now - timedelta(days=4), now) == "18 Dec at 09:00"
+
+
+@needs_db
+def test_starting_the_app_points_the_dashboards_role_at_its_views_after_a_restore(conn):
+    # The role's search_path belongs to the server, so a restored database comes without it (#276).
+    from psycopg import sql
+    from tealeaves import db
+    name = conn.execute("SELECT current_database()").fetchone()[0]
+    conn.execute(sql.SQL("ALTER ROLE grafana_ro IN DATABASE {} RESET search_path").format(sql.Identifier(name)))
+    assert db.grafana_search_path(conn) is True
+    assert db.grafana_search_path(conn) is False   # written only when missing
+    [config] = conn.execute(
+        """SELECT s.setconfig FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole
+           JOIN pg_database d ON d.oid = s.setdatabase WHERE r.rolname = 'grafana_ro' AND d.datname = %s""",
+        (name,)).fetchone()
+    assert "search_path=grafana" in config

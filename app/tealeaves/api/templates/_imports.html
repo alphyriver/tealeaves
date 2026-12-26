@@ -1,11 +1,12 @@
 {# One table of imports and Telegram pulls, newest first. Used on Chats (the latest few) and on /imports. #}
 {% macro imports_table(imports, last_pull, pull_waiting, empty='No imports yet.') %}
-<table class="imports"><tr><th>Started</th><th>From</th><th>Result</th><th style="text-align:right">New</th></tr>
+<table class="imports"><tr><th>When</th><th>How</th><th style="text-align:right">New messages</th><th>Result</th></tr>
 {% for i in imports %}{% set pull = i.source == 'api' %}{% set stopped = i.status == 'failed' and (i.error or '').startswith('interrupted') %}
 <tr data-import="{{ i.id }}" data-status="{{ i.status }}">
 <td>{{ i.started_at.strftime('%-d %b, %H:%M') if i.started_at }}</td>
-<td style="overflow-wrap:break-word">{% if pull %}Telegram pull{% if i.started_by %}<br><span class="muted">{{ {'schedule': 'Nightly', 'pull_now': 'Started with Pull now', 'resume': 'Carried on after a restart'}[i.started_by] }}</span>{% endif %}
-{%- else %}{{ i.file_name or 'Uploaded export' }}{% endif %}</td>
+<td style="overflow-wrap:break-word">{% if pull %}{{ 'Nightly pull' if i.started_by == 'schedule' else 'Telegram pull' }}{% if i.started_by in ('pull_now', 'resume') %}<br><span class="muted">{{ {'pull_now': 'Started with Pull now', 'resume': 'Carried on after a restart'}[i.started_by] }}</span>{% endif %}
+{%- else %}Uploaded export{% if i.file_name %}<br><span class="muted">{{ i.file_name }}</span>{% endif %}{% endif %}</td>
+<td style="text-align:right" data-flash>{{ "{:,}".format(i.arrived if i.status == 'running' else i.messages_new) }}</td>
 <td>{% if i.status == 'running' %}
 {%- if pull and i.chat %}Running: {{ i.chat }}{% else %}Running{% endif %}
 {%- if pull %}<br><span class="muted">{% if i.chats_total is none %}Reading the chat list{% else %}{{ i.chats_done }} of {{ i.chats_total }} chat{{ 's' if i.chats_total != 1 }} done{% endif %}</span>{% endif %}
@@ -14,8 +15,7 @@
 {%- if not pull %}Analysis was queued for what arrived.{% elif resumable %}{{ 'Resuming now.' if pull_waiting else 'The next pull carries on from here.' }}{% else %}Carried on by the next pull.{% endif %}</span>
 {%- if resumable and not pull_waiting %} <form class="inline" method="post" action="/imports/resume"><button class="link">Resume now</button></form>{% endif %}
 {%- elif i.status == 'failed' %}<span class="bad">Failed</span>{% if i.error %}<br><span class="muted">{{ i.error[:160] }}</span>{% endif %}
-{%- else %}{{ {'done': 'Finished', 'duplicate': 'Already imported'}.get(i.status, i.status|capitalize) }}{% endif %}
-{%- if i.messages_updated or i.chats_skipped %}<br><span class="muted">{% if i.messages_updated %}{{ "{:,}".format(i.messages_updated) }} edited{% endif %}{% if i.messages_updated and i.chats_skipped %}, {% endif %}{% if i.chats_skipped %}{{ i.chats_skipped }} chat{{ 's' if i.chats_skipped != 1 }} skipped{% endif %}</span>{% endif %}</td>
-<td style="text-align:right" data-flash>{{ "{:,}".format(i.arrived if i.status == 'running' else i.messages_new) }}</td></tr>
+{%- else %}{{ {'done': 'Done', 'duplicate': 'Already imported'}.get(i.status, i.status|capitalize) }}{% endif %}
+{%- if i.messages_updated or i.chats_skipped %}<br><span class="muted">{% if i.messages_updated %}{{ "{:,}".format(i.messages_updated) }} edited{% endif %}{% if i.messages_updated and i.chats_skipped %}, {% endif %}{% if i.chats_skipped %}{{ i.chats_skipped }} chat{{ 's' if i.chats_skipped != 1 }} skipped{% endif %}</span>{% endif %}</td></tr>
 {% else %}<tr><td colspan=4 class="muted">{{ empty }}</td></tr>{% endfor %}</table>
 {% endmacro %}

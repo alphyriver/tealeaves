@@ -1,4 +1,7 @@
-"""Deleting a chat: its messages, everything derived from them, and the people found nowhere else.
+"""Keeping a chat out, letting it back in, and deleting one.
+
+Keeping a chat out (excluded, in the database) leaves its messages stored and out of analysis, and imports skip it.
+Deleting a chat removes its messages, everything derived from them, and the people found nowhere else.
 
 The usual reason is a chat stored twice, once from an uploaded export and once from the Telegram pull.
 An HTML export names senders only by display name, so it creates its own person for the contact, and
@@ -10,11 +13,63 @@ later pull or upload brings the chat back.
 """
 from __future__ import annotations
 
-from . import ask, db, jobs
+from . import ask, db, eligible, jobs
 from .privacy import outbound
 
 # Jobs that are not running yet; a job that is already running finishes or fails on its own.
 _WAITING = ("pending", "awaiting_approval", "waiting_budget", "waiting_gate", "failed")
+
+# Why an import leaves a chat out by its kind (chats.skipped_reason); a group over the limit says group_size>N.
+LEFT_OUT = ("channel", "bot", "saved_messages")
+
+
+def _requeue(conn, chat_id: int) -> None:
+    """After a chat is kept out or let back in, the figures are counted again. For a direct chat its person's open
+    loops, topics and labels are worked out again too, from the chats that count now (#237): through their summaries,
+    which queue those jobs when they end."""
+    jobs.enqueue(conn, "rollups", {}, priority=30)
+    row = conn.execute("SELECT counterpart_person_id FROM chats WHERE id = %s AND kind = 'direct'",
+                       (chat_id,)).fetchone()
+    if row and row[0]:
+        jobs.enqueue(conn, "track_changed", {"person_id": row[0]}, priority=15)
+        for job in ("open_loops", "topics", "person_labels"):
+            jobs.enqueue(conn, job, {"person_id": row[0]}, priority=60)
+        # your own profile read that chat too (#307); later, once the summaries and figures it reads are done
+        jobs.enqueue(conn, "self_profile", {}, priority=80, delay_seconds=300)
+
+
+def keep_out(conn, chat_id: int) -> bool:
+    """Leave a stored chat out of analysis and of every later import. False if there is no such chat, or it is
+    deleted; keeping out one that is out already changes nothing."""
+    if conn.execute("""UPDATE chats SET excluded = true, skipped_reason = 'excluded'
+                       WHERE id = %s AND deleted_at IS NULL AND NOT excluded RETURNING id""", (chat_id,)).fetchone():
+        _requeue(conn, chat_id)
+        return True
+    return conn.execute("SELECT EXISTS (SELECT 1 FROM chats WHERE id = %s AND deleted_at IS NULL)",
+                        (chat_id,)).fetchone()[0]
+
+
+def keep_out_unstored(conn, platform_chat_id: str) -> int | None:
+    """Keep out a chat Telegram lists that nothing is stored from: it gets a row of its own, so a pull and an upload
+    both skip it. Returns that row's id, or None for a chat Telegram doesn't list."""
+    row = conn.execute(
+        """INSERT INTO chats (platform, platform_chat_id, kind, title, member_count, member_count_source, excluded,
+                              skipped_reason)
+           SELECT 'telegram', platform_chat_id, kind, title, member_count,
+                  CASE WHEN member_count IS NOT NULL THEN 'api' END, true, 'excluded'
+           FROM telegram_dialogs WHERE platform_chat_id = %s
+           ON CONFLICT (platform, platform_chat_id) DO NOTHING RETURNING id""", (platform_chat_id,)).fetchone()
+    return row[0] if row else None
+
+
+def let_in(conn, chat_id: int) -> bool:
+    """Undo keep_out: the chat is analysed again and later imports bring it up to date. False if it wasn't kept out."""
+    if not conn.execute("""UPDATE chats SET excluded = false, skipped_reason = NULL
+                           WHERE id = %s AND deleted_at IS NULL AND skipped_reason = 'excluded' RETURNING id""",
+                        (chat_id,)).fetchone():
+        return False
+    _requeue(conn, chat_id)
+    return True
 
 
 def _people_only_here(conn, chat_id: int, me: int | None) -> list[tuple[int, str]]:
@@ -53,6 +108,30 @@ def preview(conn, chat_id: int) -> dict | None:
             "sessions": row[5], "findings": row[6], "sources": row[7] or "", "people": [p[1] for p in people]}
 
 
+def _forget_readings(conn, chat_id: int, session_ids: list[int]) -> list[int]:
+    """Delete what the models made from a one-to-one chat about to be deleted, beyond its own conversations: the
+    person's labels, topics and open loops, and your own profile, when they read one of its conversations (#307).
+    After the delete nothing could tell that they did. One that read a conversation since grouped again, or doesn't
+    say what it read, goes too, as it can't be told to be clean. Returns the person, whose jobs make them again
+    from what is left."""
+    person = conn.execute("SELECT counterpart_person_id FROM chats WHERE id = %s AND kind = 'direct'",
+                          (chat_id,)).fetchone()
+    if not person or person[0] is None:
+        return []
+    read = f"""({eligible.session_ids("f.input_ref")} || {eligible.session_ids("f.payload")})"""
+    gone = [r[0] for r in conn.execute(
+        f"""SELECT f.id FROM findings f
+            WHERE ((f.kind IN ('label', 'topic', 'open_loop') AND f.person_id = %(p)s) OR f.kind = 'self_profile')
+              AND ({read} && %(s)s::bigint[] OR cardinality({read}) = 0
+                   OR EXISTS (SELECT 1 FROM unnest({read}) r(id) WHERE NOT EXISTS (
+                                SELECT 1 FROM sessions s WHERE s.id = r.id)))""",
+        {"p": person[0], "s": list(session_ids)})]
+    if gone:  # older ones retired by these would count as current again (ON DELETE SET NULL)
+        conn.execute("UPDATE findings SET superseded_by = id WHERE superseded_by = ANY(%s)", (gone,))
+        conn.execute("DELETE FROM findings WHERE id = ANY(%s)", (gone,))
+    return [person[0]]
+
+
 def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True,
            reason: str = "deleted") -> dict:
     """Delete the chat's messages and analysis, and (with delete_people) the people who appear only in it.
@@ -83,6 +162,8 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     conn.execute("DELETE FROM jobs WHERE scope->>'chat_id' = %s AND status = ANY(%s)",
                  (str(chat_id), list(_WAITING)))
 
+    # Its conversations are locked by now (purge_previews): a job storing a reading of them is waited for and found.
+    readers = _forget_readings(conn, chat_id, sessions)
     if keep_out:
         # Messages take their scores and reactions with them; sessions take their findings.
         conn.execute("DELETE FROM messages WHERE chat_id = %s", (chat_id,))
@@ -97,7 +178,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
             """UPDATE chats SET excluded = true, skipped_reason = %s, deleted_at = now(), title = NULL,
                       member_count = NULL, member_count_source = NULL, counterpart_person_id = NULL,
                       size_confirm_needed = false WHERE id = %s""", (reason, chat_id))
-        # The Telegram page's chat list keeps the selection flags but loses the title.
+        # Telegram's chat list keeps the selection flags but loses the title.
         conn.execute(
             """UPDATE telegram_dialogs SET title = NULL WHERE platform_chat_id =
                  (SELECT platform_chat_id FROM chats WHERE id = %s AND platform = 'telegram')""", (chat_id,))
@@ -120,4 +201,9 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
     # Last, so an answer that a running job saves meanwhile (it locks the summaries it read) is found too.
     ask.forget_sessions(conn, sessions)
     jobs.enqueue(conn, "rollups", {}, priority=30)
+    for pid in set(readers) - set(people):
+        for job in ("open_loops", "topics", "person_labels"):
+            jobs.enqueue(conn, job, {"person_id": pid}, priority=60)
+    if readers:
+        jobs.enqueue(conn, "self_profile", {}, priority=80, delay_seconds=300)
     return {"messages": messages, "people": people, "kept_out": keep_out}
