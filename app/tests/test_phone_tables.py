@@ -27,9 +27,9 @@ def test_rows_with_an_action_stack_and_buttons_are_44px():
 
 
 def test_every_action_column_is_marked():
-    """Pull, Track, Exclude, Stop, Include again and the sign-in account actions: each sits in a td.acts, so it stays in view on a phone."""
+    """Pull, Exclude, Stop, Include again and the sign-in account actions: each sits in a td.acts, so it stays in view on a phone."""
     for name, action in [("_telegram_connected.html", 'name="pid" value="{{ x.pid }}"'),
-                         ("people.html", "compact=True %}{% include"), ("chats.html", "/exclude"),
+                         ("chats.html", "/exclude"),
                          ("privacy.html", "/stop"), ("privacy.html", "/include"),
                          ("_settings_signin.html", "/settings/signin/accounts/")]:
         src = (API / "templates" / name).read_text()

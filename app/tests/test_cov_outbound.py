@@ -22,6 +22,11 @@ SCHEMA = {"type": "object"}
 MESSAGES = [{"role": "user", "content": "Person_001: see you Saturday"}]
 
 
+@pytest.fixture(autouse=True)
+def _gate(gate_open):
+    """Nothing goes to the outside model while the privacy gate is shut (#235); test_outside_gate.py covers it shut."""
+
+
 def _cfg(mode="per_job_type", budget=2_000_000):
     return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {"outside": {
         "require_preview": mode, "monthly_token_budget": budget}}}))
@@ -91,7 +96,7 @@ def test_over_the_monthly_budget_nothing_goes(conn):
     conn.execute("UPDATE llm_usage SET at = now() - interval '40 days' WHERE prompt_tokens = 99999")
     assert outbound.month_tokens(conn) == 9500  # Claude only, this month only
     model = Model()
-    with pytest.raises(outbound.OverBudget, match="10000"):
+    with pytest.raises(outbound.OverBudget, match="500 of this month's outside model budget of 10,000 are left"):
         _send(conn, _cfg(budget=10_000), model, _job(conn))
     assert model.calls == [] and _log_rows(conn) == []
     assert _send(conn, _cfg(budget=0), model, _job(conn)) == {"summary": "fine"}  # 0 means no limit
@@ -231,7 +236,9 @@ def test_budget_waits_go_back_in_the_queue_when_there_is_room(conn):
     other = _job(conn, "ask", status="failed")
     conn.execute("INSERT INTO llm_usage (route, model, prompt_tokens, completion_tokens) "
                  "VALUES ('outside', 'c', 80, 30)")
-    assert outbound.release_budget_waits(conn, _cfg(budget=100)) == 0  # 110 used of 100
+    outside = {"analysis": {"routes": {"session_summary": "outside", "topics": "outside"}}}
+    c = cfg.Config(cfg._deep_merge(_cfg(budget=100).data, outside))
+    assert outbound.release_budget_waits(conn, c) == 0  # 110 used of 100
     assert outbound.release_budget_waits(conn, _cfg(budget=0)) == 2  # no limit now
     rows = dict(conn.execute("SELECT id, status FROM jobs").fetchall())
     assert [rows[j] for j in waiting] == ["pending", "pending"] and rows[other] == "failed"

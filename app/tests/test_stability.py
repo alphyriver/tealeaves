@@ -255,7 +255,7 @@ def test_the_read_tools_answer_with_the_recorded_fields(archive, keys, conn, mon
         conn.execute("""INSERT INTO imports (platform, source, status, started_at, finished_at)
                         VALUES ('telegram', %s, %s, %s, %s)""",
                      (source, status, now, None if status == "running" else now - timedelta(hours=hours)))
-    for status in ("pending", "running", "awaiting_approval", "waiting_budget", "failed"):
+    for status in ("pending", "running", "awaiting_approval", "waiting_budget", "waiting_gate", "failed"):
         conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, finished_at) VALUES ('gpu', 'topics', %s, %s, %s)""",
                      (status, status, now if status == "failed" else None))
     for person in (archive["ana"], None):

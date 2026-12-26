@@ -1,7 +1,8 @@
 # Screenshots of every page on the demo seed (app/e2e), at desktop width and at 390px, for checking page changes.
 # Runs on every pull request and on main. A push to a branch named screens/... runs it too, which is how a pull
 # request opened before this workflow existed gets screenshots: merge it with main into screens/<name> and push.
-# It then checks the motion on the pages in the same browser (e2e/motion.py, #229), which a still can't show.
+# It then checks what a still can't show in the same browser: the motion on the pages (e2e/motion.py, #229) and
+# selecting people and acting on them (e2e/selection.py, #227).
 # Each run also commits its PNGs to the screenshots branch (never merged), in the folder pr-<N> or the branch's name,
 # so a pull request can show them inline with links by commit, as earlier PRs do.
 name: Screenshots
@@ -63,6 +64,9 @@ jobs:
       - name: Check what moves on the pages, and that reduced motion stops it
         run: python -m e2e.motion --out screenshots
 
+      - name: Check selecting people and acting on them
+        run: python -m e2e.selection --out screenshots
+
       - name: List them in the job summary
         if: always()
         run: cat screenshots/index.md >> "$GITHUB_STEP_SUMMARY" || true
@@ -86,14 +90,18 @@ jobs:
           if [ -n "$PR_NUMBER" ]; then name="pr-$PR_NUMBER"; else name=$(printf '%s' "$BRANCH" | tr -c 'A-Za-z0-9._-' '-'); fi
           remote="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           work=$(mktemp -d)
+          # Without the other folders' files, which take over a minute to fetch: another run would push meanwhile.
           for try in 1 2 3 4 5; do
-            rm -rf "$work" && git clone -q --depth 1 --branch screenshots "$remote" "$work"
-            rm -rf "$work/$name" && mkdir -p "$work/$name" && cp screenshots/* "$work/$name/"
-            git -C "$work" add -A
-            git -C "$work" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
-              commit -qm "Screenshots for $name at $GITHUB_SHA (demo seed)" || exit 0
-            if git -C "$work" push -q origin HEAD:screenshots; then
-              sha=$(git -C "$work" rev-parse HEAD)
+            rm -rf "$work" && git clone -q --depth 1 --filter=blob:none --no-checkout --branch screenshots "$remote" "$work"
+            mkdir -p "$work/$name" && cp screenshots/* "$work/$name/"
+            git -C "$work" read-tree HEAD
+            git -C "$work" rm -rfq --cached --ignore-unmatch -- "$name"
+            git -C "$work" add -- "$name"
+            tree=$(git -C "$work" write-tree --missing-ok)
+            [ "$tree" != "$(git -C "$work" rev-parse 'HEAD^{tree}')" ] || exit 0
+            sha=$(git -C "$work" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
+              commit-tree "$tree" -p HEAD -m "Screenshots for $name at $GITHUB_SHA (demo seed)")
+            if git -C "$work" push -q origin "$sha:refs/heads/screenshots"; then
               echo "Screenshots: https://github.com/${GITHUB_REPOSITORY}/tree/$sha/$name" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi

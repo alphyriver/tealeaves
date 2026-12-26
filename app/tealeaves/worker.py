@@ -229,6 +229,8 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         state["budget_checked"] = time.time()
         if (n := outbound.release_budget_waits(conn, c)):
             log.info("the outside model budget has room again: %s waiting requests queued", n)
+        if (n := outbound.release_gate_waits(conn, c)):
+            log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
@@ -276,6 +278,12 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         finish_run(conn, run_id, "held", {"reason": str(e)})
         conn.commit()
         log.info("[%s] %s held: %s", queue, job_type, e)
+    except outbound.GateShut as e:
+        conn.rollback()
+        finish_run(conn, run_id, "held", {"reason": str(e)})
+        jobs.hold(conn, job_id, "waiting_gate", str(e))
+        conn.commit()
+        log.info("[%s] %s %s", queue, job_type, e)
     except ModelServerDown as e:
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
@@ -286,7 +294,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
     except outbound.OverBudget as e:
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
-        jobs.finish(conn, job_id, "waiting_budget", str(e))
+        jobs.hold(conn, job_id, "waiting_budget", str(e), budget_tokens=e.tokens)
         conn.commit()
     except Exception as e:
         if conn.broken:  # the database went away mid-job: loop() reconnects and puts the job back

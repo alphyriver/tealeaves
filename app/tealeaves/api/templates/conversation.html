@@ -1,9 +1,9 @@
-{% extends "base.html" %}{% from "_pager.html" import pager %}
+{% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_coverage.html" import part_of %}
 {% block title %}{{ 'In ' if conv.group else 'With ' }}{{ conv.who }}, {{ conv.started.strftime('%-d %b %Y') }}{% endblock %}
 {% block crumb %}<p class="crumb">{% if conv.person_id %}<a href="/people/{{ conv.person_id }}">{{ conv.who }}</a>{% else %}<a href="/chats">Chats</a>{% endif %}</p>{% endblock %}
 {% block body %}
 <p class="lede">{{ conv.summary or 'This conversation has no summary yet.' }}</p>
-<p class="key">{{ conv.messages }} message{{ 's' if conv.messages != 1 }}, starting {{ conv.started.strftime('%A %-d %b %Y at %H:%M') }}.{% if conv.summary %} The summary above was written by your own model.{% endif %}</p>
+<p class="key">{{ conv.messages }} message{{ 's' if conv.messages != 1 }}, starting {{ conv.started.strftime('%A %-d %b %Y at %H:%M') }}.{% if conv.summary %} The summary above was written by your own model{% set part = part_of(conv.read) %}{% if part %}, from {{ part }}{% endif %}.{% endif %}</p>
 <h2>Messages</h2>
 {% if conv.lines %}
 <ol class="transcript">
