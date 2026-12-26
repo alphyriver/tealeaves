@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from .. import config as cfg
 from .. import ask as ask_store
 from .. import db, eligible, jobs
-from ..llm import LLMError, ModelServerDown
+from ..llm import LLMError, ModelServerDown, ModelTooSlow
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
 from . import budget as tb
@@ -98,6 +98,9 @@ def _number(value, default: float) -> float | None:
         return None
 
 
+SLOW_ANSWERS = 2  # how many slow answers one try of a job of many calls waits for (#334)
+
+
 class Ctx:
     def __init__(self, conn, c: cfg.Config, llm, job_id: int, run_id: int | None = None):
         self.conn, self.c, self.llm, self.job_id, self.run_id = conn, c, llm, job_id, run_id
@@ -108,6 +111,7 @@ class Ctx:
             raise NoOwner("you aren't known yet: import a chat, or set me.names or me.telegram_user_id, first")
         self.me_name = row[0]
         self._anon = None
+        self.slow: list[ModelTooSlow] = []  # the slow answers of this try, for a job that carries on after one
 
     @property
     def anon(self) -> Anonymiser:
@@ -136,6 +140,20 @@ class Ctx:
         """The token budget of one call of this job on its route (#81); kind names the call when it isn't the
         job's main one (period notes)."""
         return tb.Budget(self.llm, self.route(job_type), kind or job_type, system)
+
+    def carry_on(self, e: LLMError) -> None:
+        """For a job that keeps what its other calls gave when one fails: raises when the model server is down, which
+        holds the job, and notes a slow answer."""
+        if isinstance(e, ModelServerDown):
+            raise e
+        if isinstance(e, ModelTooSlow):
+            self.slow.append(e)
+
+    @property
+    def stop_asking(self) -> bool:
+        """Whether this try has had its share of slow answers (#334): each waits the whole Model timeout, and the jobs
+        behind this one wait with it."""
+        return len(self.slow) >= SLOW_ANSWERS
 
     def run(self, job_type: str, system: str, user: str, person_ids: list[int],
             schema: str | None = None, answer_schema: dict | None = None,
@@ -499,14 +517,17 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
                         f"[topics: {', '.join(p.get('topics', []))}]", bud) for ref, started, p in lines]
     batches = tb.pack(texts, bud, sep="\n", max_blocks=topics_per_call(bud, lines[-1][0]))
     failed: list[str] = []
+    not_made = 0
     for n, idx in enumerate(batches, 1):
+        if ctx.stop_asking:
+            not_made = len(batches) - n + 1
+            break
         body = "\n".join(texts[i] for i in idx)
         try:
             res, route, model = ctx.run("topics", system, body, [pid], answer_schema=topics_schema(len(idx)),
                                         session_ids=ref_map.values())
         except LLMError as e:
-            if isinstance(e, ModelServerDown):
-                raise
+            ctx.carry_on(e)
             # The batches that worked are kept (#59); this one is counted and said why, in counts only.
             failed.append(f"call {n} of {len(batches)}: {e}{_answer_shape(ctx.llm)}")
             continue
@@ -518,9 +539,13 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
             for i in entry.get("topics", [])[:TOPICS_PER_SESSION]:
                 if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(names) and names[i]:
                     merged.setdefault(names[i], set()).add(sid)
+    failed_calls = len(failed) + not_made
+    if not_made:
+        failed.append(f"{not_made} call{'s' if not_made != 1 else ''} not made after {len(ctx.slow)} slow answers")
     if failed and not merged:
-        raise LLMError("topics: no call gave topics; " + "; ".join(failed))
-    fit: dict = {"batches": len(batches), **({"failed": len(failed)} if failed else {})}
+        why = "topics: no call gave topics; " + "; ".join(failed)
+        raise ModelTooSlow(why, server_up=ctx.slow[-1].server_up) if ctx.slow else LLMError(why)
+    fit: dict = {"batches": len(batches), **({"failed": failed_calls} if failed else {})}
     grouped: dict = {}
     not_grouped = ""
     if len(merged) > topic_groups.max_topics(ctx.c):
@@ -545,7 +570,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     elif grouped:
         out["grouped"] = f"{grouped['grouped_from']} topics grouped into {len(rows)}"
     if failed:
-        out |= {"failed_calls": len(failed), "errors": failed}
+        out |= {"failed_calls": failed_calls, "errors": failed}
     return out
 
 
@@ -563,8 +588,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
         for i in range(0, len(names), 32):
             vectors += ctx.llm.embed(names[i:i + 32])
     except LLMError as e:
-        if isinstance(e, ModelServerDown):
-            raise
+        ctx.carry_on(e)
         # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
         return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (
             f"the model gateway answered {e.status})" if e.status else "the embedding call failed)")
@@ -577,7 +601,9 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
     for group in groups:
         members = [names[i] for i in group]  # already largest first
         name = members[0]
-        if len(members) > 1:
+        if len(members) > 1 and ctx.stop_asking:
+            unnamed += 1
+        elif len(members) > 1:
             listed = [members[0]]  # every topic name is already within TOPIC_NAME_CHARS
             for m in members[1:]:  # as many of the group's names as fit, largest first
                 if not bud.fits("\n".join(listed + [m])):
@@ -588,8 +614,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
                                               session_ids=set().union(*(merged[m] for m in listed)))
                 given = str(res.get("name", "")).strip().lower()[:TOPIC_NAME_CHARS]
             except LLMError as e:
-                if isinstance(e, ModelServerDown):
-                    raise
+                ctx.carry_on(e)
                 given = ""
             if given:
                 name = given

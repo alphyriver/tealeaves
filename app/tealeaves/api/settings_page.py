@@ -157,7 +157,9 @@ SECTIONS = [
             [Field(f"analysis.routes.{j}", "choice", words, choices=CHECK_CHOICES) for j, words in CHECK_ROWS]),
     ]),
     Section("server", "Server", "How the server runs. Most of it is set in config.yaml and read at start-up.", [
-        Row("timeout", "Model timeout", "How long to wait for one answer before giving up on it.",
+        Row("timeout", "Model timeout",
+            "How long to wait for one answer. A job that runs out of time three times fails, and the others go on. The "
+            "model gateway's own limit (request_timeout in its config, 600 seconds) applies too.",
             [Field("llm.timeout_seconds", "int", "Model timeout", "seconds", low=10, high=7200)]),
         Row("series", "Smallest chat on the dashboards", "Smaller chats get no series of their own in Grafana.",
             [Field("metrics.min_messages_for_series", "int", "Smallest chat on the dashboards", "messages",
