@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import made_by %}{% from "_avatar.html" import avatar %}{% block title %}You{% endblock %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import made_by %}{% from "_avatar.html" import avatar %}{% from "_coverage.html" import loop_read %}{% block title %}You{% endblock %}
 {% block crumb %}{% if self_ %}{{ avatar(self_.id, self_.name, self_.picture, 'large', me=True) }}{% endif %}{% endblock %}
 {% block body %}
 {% set s = summary %}
@@ -72,7 +72,7 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 <h2>What you owe</h2>
 <p class="key">Open loops that are yours to follow up, newest conversation first, as the local model found them in the conversation summaries.</p>
 <ul class="loops">
-{% for o in owe %}<li>{{ o.text }} <span class="muted" style="display:block">To <a href="/people/{{ o.pid }}">{{ o.name }}</a>{% if o.at %}, from {{ o.at.strftime('%-d %b %Y') }}{% endif %}</span></li>
+{% for o in owe %}<li>{{ o.text }} <span class="muted" style="display:block">To <a href="/people/{{ o.pid }}">{{ o.name }}</a>{% if o.at %}, from {{ o.at.strftime('%-d %b %Y') }}{% endif %}</span>{{ loop_read(o.read) }}</li>
 {% endfor %}</ul>
 {% if owe_total > owe|length %}<p class="key"><a href="/you/owed">See all {{ '{:,}'.format(owe_total) }} things you owe</a>, 50 to a page.</p>{% endif %}
 </section>
