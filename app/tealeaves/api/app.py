@@ -1878,26 +1878,32 @@ def _sample(conn, c, text: str):
     return {"stored": text, "sent": clean.payload, "replaced": len(clean.replacements)}
 
 
-def _held_kinds(conn, status: str) -> dict | None:
-    """The requests waiting in a status: {"kinds": which, in words, "total"}, or None when none wait."""
-    rows = conn.execute("SELECT type, count(*) FROM jobs WHERE status = %s GROUP BY type ORDER BY count(*) DESC, type",
-                        (status,)).fetchall()
+def _held_kinds(conn, status: str, also: str = "", args: tuple = ()) -> dict | None:
+    """The requests waiting in a status, by kind: {"kinds": in words, "total", "tokens": the most one needs of the
+    budget}, or None when none wait. also narrows them (SQL, with args)."""
+    rows = conn.execute(f"""SELECT type, count(*), max(budget_tokens) FROM jobs WHERE status = %s {also}
+                            GROUP BY type ORDER BY count(*) DESC, type""", (status, *args)).fetchall()
     if not rows:
         return None
-    kinds = [outbound.purpose_label(t) + (f" ({n:,} requests)" if n > 1 else "") for t, n in rows]
+    kinds = [outbound.purpose_label(t) + (f" ({n:,} requests)" if n > 1 else "") for t, n, _k in rows]
     return {"kinds": " and ".join(filter(None, [", ".join(kinds[:-1]), kinds[-1]])),
-            "total": sum(n for _t, n in rows)}
+            "total": sum(n for _t, n, _k in rows), "tokens": max((k or 0 for _t, _n, k in rows))}
 
 
 def _budget_wait(conn, c, tz) -> dict | None:
-    """Requests waiting because this month's outside model budget is used up: which kinds, and when it resets."""
-    held = _held_kinds(conn, "waiting_budget")
-    if not held:
+    """Requests waiting for the outside model budget, by kind and in two groups: those that wait for the next month,
+    with when it starts, and those larger than the whole budget, which only a higher one lets out (#283)."""
+    budget = int(c.get("analysis.outside.monthly_token_budget") or 0)
+    if not budget:  # no limit any more: the worker lets them go within a minute
+        return None
+    later = _held_kinds(conn, "waiting_budget", "AND coalesce(budget_tokens, 0) <= %s", (budget,))
+    never = _held_kinds(conn, "waiting_budget", "AND budget_tokens > %s", (budget,))
+    if not (later or never):
         return None
     now = datetime.now(tz)
     first = (now.replace(day=1) + timedelta(days=32)).replace(day=1)
-    return {**held, "resets": f"{first:%-d %b}",
-            "budget": int(c.get("analysis.outside.monthly_token_budget") or 0), "used": outbound.month_tokens(conn)}
+    return {"later": later, "never": never, "resets": f"{first:%-d %b}", "budget": budget,
+            "left": max(budget - outbound.month_tokens(conn), 0)}
 
 
 def _gate_rows(st: dict, tz) -> list[dict]:

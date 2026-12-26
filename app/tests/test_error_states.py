@@ -316,6 +316,7 @@ def test_a_used_up_budget_says_what_waits_and_until_when(conn, secrets):
     conn.execute("INSERT INTO llm_usage (route, model, job_type, prompt_tokens, completion_tokens) "
                  "VALUES ('outside', 'outside-reader', 'person_labels', 900, 200)")
     cfg.set_ui_setting(conn, "analysis.outside.monthly_token_budget", 1000)
+    cfg.set_ui_setting(conn, "analysis.routes.person_labels", "outside")
     conn.commit()
     page = _flat(_client().get("/privacy").text)
     first = (datetime.now().replace(day=1) + timedelta(days=32)).replace(day=1)
