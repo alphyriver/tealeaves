@@ -272,6 +272,15 @@ def test_trained_detector_without_meta_is_named_after_its_folder(tmp_path, monke
     assert det.find(["ask zorblax"]) == [[(4, 11, 1.0)]]
 
 
+def test_a_model_just_trained_is_read_without_its_folder(tmp_path, monkeypatch):
+    _fake_torch(monkeypatch)
+    loaded = _fake_transformers(monkeypatch, tmp_path)
+    tf = sys.modules["transformers"]
+    det = names.TrainedDetector.in_memory(tf.AutoModelForTokenClassification.factory(), tf.AutoTokenizer.factory(), 0.4)
+    assert loaded == [] and det.threshold == 0.4 and det.meta == {} and det.model.mode == "eval"
+    assert det.find(["ask zorblax"]) == [[(4, 11, 1.0)]]
+
+
 # ---------- the service and its client ----------
 
 class StubDetector:

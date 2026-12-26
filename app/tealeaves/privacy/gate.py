@@ -7,7 +7,8 @@ measurement on your own chats (`anonymiser-eval --archive`).
 
 - recall: the latest measurement on your own chats ran with the extra check and the name model, read at least
   anonymiser.gate.min_mentions mentions, caught at least anonymiser.gate.min_recall of them with every pass on, and
-  is at most anonymiser.gate.max_age_days old. A trained model must have been trained on this archive (#231).
+  is at most anonymiser.gate.max_age_days old. A trained model must have been trained on this archive (#231). For
+  one trained with names-train --groups, the measurement is the one made while it was trained (#316).
 - name_model: the name-detection model is switched on and answering.
 - extra_check: the extra check (the local model's sweep) is on and the model server is answering.
 - reader: your own model is on this network. If the model gateway sends local-reader to an address that isn't
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import ipaddress
 import logging
+import os
 import socket
 import threading
 import time
@@ -36,6 +38,7 @@ RECORD_REFRESH_SECONDS = 600  # the worker rewrites an unchanged record this oft
 RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the worker has stopped or can't see it
 _PLACE: dict = {}
 _PLACE_LOCK = threading.Lock()
+GROUPS_KEY = "name_model_groups"  # in app state: what names-train --groups measured (#316)
 LOCAL_PROVIDERS = ("ollama/", "ollama_chat/")  # LiteLLM sends these to localhost when no address is given
 
 
@@ -158,12 +161,23 @@ def archive_problem(conn, model: dict) -> str | None:
     return None if model["archive_id"] == cfg.get_state(conn, "archive_id") else "other_archive"
 
 
+def passes(c) -> dict:
+    """The settings of the passes beside the name model that change what they catch. A measurement in groups is kept
+    with them, as it can't be made again without training again (#316)."""
+    from .anonymiser import locale_for
+
+    return {"presidio": bool(c.get("anonymiser.presidio", True)), "regions": list(locale_for(c).regions),
+            # which model answers the extra check, at the address LLM uses; not what an alias points at
+            "extra_check": [os.environ.get("LLM_BASE_URL") or _whose(c)[0], _whose(c)[1]]}
+
+
 def _recall_check(conn, c, serving: dict | None = None) -> dict:
     """The last anonymiser-eval --archive measurement against the gate's bar. For a trained model only the people it
     held out of training count, as it learned the others' names; GLiNER saw none of them, so all count. serving is
     what the names service says it runs now: a measurement of another model, threshold or training doesn't count.
     For weights trained on another archive, or on one they don't name, there is no figure at all, whatever was
-    measured (archive_problem)."""
+    measured (archive_problem). Weights trained with names-train --groups learned everyone's names, so only the
+    figure from that training counts, and only while the other passes' settings are the same (#316)."""
     from .. import config as cfg
     from . import names
 
@@ -176,11 +190,16 @@ def _recall_check(conn, c, serving: dict | None = None) -> dict:
     running = serving if serving is not None else model  # the service isn't answering: the model measured last
     if isinstance(running, dict) and (problem := archive_problem(conn, running)):
         return {**check, "state": problem}
-    if not r.get("sweep") or not isinstance(model, dict) or "missed_with_model_caps" not in r:
+    groups = running.get("groups") if isinstance(running, dict) else None
+    if groups:
+        r = cfg.get_state(conn, GROUPS_KEY) or {}
+        model = r.get("model")
+        check["groups"] = groups
+    if not r.get("sweep") or not isinstance(model, dict) or not (groups or "missed_with_model_caps" in r):
         return {**check, "state": "not_measured"}
     at = datetime.fromtimestamp(float(r.get("at") or 0), timezone.utc)
     age = (datetime.now(timezone.utc) - at).days
-    held_out = model.get("kind") == "trained"
+    held_out = bool(groups) or model.get("kind") == "trained"
     if held_out:
         mentions = int(r.get("held_out_mentions") or 0)
         recall = 1 - int(r.get("held_out_missed") or 0) / mentions if mentions else 0.0
@@ -194,6 +213,8 @@ def _recall_check(conn, c, serving: dict | None = None) -> dict:
                  measured=f"{model.get('kind')}, {model.get('model')}")
     if serving is not None and any(model.get(k) != serving.get(k) for k in names.IDENTITY_KEYS):
         return {**check, "state": "other_model"}
+    if groups and r.get("passes") != passes(c):
+        return {**check, "state": "other_settings"}
     if mentions < least:
         return {**check, "state": "too_few", "least": least}
     if age > days:
@@ -261,6 +282,8 @@ REASONS = {
                                  "own chats can't be measured",
     ("recall", "unknown_archive"): "it isn't known which archive the name model was trained on, so how many names it "
                                    "catches on your own chats can't be measured",
+    ("recall", "other_settings"): "names caught on your own chats were measured with other settings than the ones "
+                                  "in use now",
     ("recall", "too_few"): "the measurement on your own chats read too few names",
     ("recall", "old"): "the measurement on your own chats is out of date",
     ("recall", "low"): "too few names were caught on your own chats",

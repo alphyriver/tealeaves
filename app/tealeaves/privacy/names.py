@@ -144,20 +144,31 @@ def _threads(torch, device: str) -> None:
         torch.set_num_threads(cpu_limit())
 
 
-IDENTITY_KEYS = ("kind", "model", "threshold", "trained_at", "archive_id")  # what tells one serving model from another
+# What tells one serving model from another.
+IDENTITY_KEYS = ("kind", "model", "threshold", "trained_at", "archive_id", "groups")
 
 
 def identity(detector) -> dict:
     """What a detector is, so a measurement can be tied to the model it measured: its kind, model and threshold, and
     for a trained model when it was trained, on which archive (cfg.archive_id, None when its weights don't say) and
-    which people it held out (seed and test share)."""
+    which people it held out (seed and test share), or in how many groups it was measured instead (#316)."""
     out = {"kind": detector.kind, "model": detector.name, "threshold": getattr(detector, "threshold", None)}
     meta = getattr(detector, "meta", None)
     if meta:
-        saved = meta.get("settings") or {}
-        out.update(trained_at=meta.get("trained_at"), seed=saved.get("seed"), test_share=saved.get("test_share"),
-                   archive_id=meta.get("archive_id"))
+        out.update(_training(meta))
     return out
+
+
+def _training(meta: dict) -> dict:
+    saved = meta.get("settings") or {}
+    out = {"trained_at": meta.get("trained_at"), "seed": saved.get("seed"), "test_share": saved.get("test_share"),
+           "archive_id": meta.get("archive_id")}
+    return {**out, "groups": saved["groups"]} if saved.get("groups") else out
+
+
+def trained_identity(meta: dict, threshold: float) -> dict:
+    """identity() of the weights meta describes, once a service loads them with this threshold."""
+    return {"kind": TrainedDetector.kind, "model": meta["name"], "threshold": threshold, **_training(meta)}
 
 
 def read_meta(path) -> dict:
@@ -208,16 +219,30 @@ class TrainedDetector:
                  stride: int = 32, batch_size: int = 16):
         if not (Path(path) / "config.json").exists():
             raise FileNotFoundError(f"no trained name model at {path}: run `tealeaves names-train` first")
-        import torch
         from transformers import AutoModelForTokenClassification, AutoTokenizer
 
-        self.torch = torch
         self.meta = read_meta(path)
         self.name = self.meta.get("name") or Path(path).name
+        self._use(AutoModelForTokenClassification.from_pretrained(path, local_files_only=True),
+                  AutoTokenizer.from_pretrained(path, local_files_only=True), threshold, device, max_length, stride,
+                  batch_size)
+
+    @classmethod
+    def in_memory(cls, model, tokenizer, threshold: float = 0.5, device: str = "cpu") -> "TrainedDetector":
+        """A model just trained, read as it would be from its folder, without writing it anywhere (#316)."""
+        self = cls.__new__(cls)
+        self.meta, self.name = {}, "in memory"
+        self._use(model, tokenizer, threshold, device)
+        return self
+
+    def _use(self, model, tokenizer, threshold: float, device: str, max_length: int = 256, stride: int = 32,
+             batch_size: int = 16) -> None:
+        import torch
+
+        self.torch = torch
         self.threshold = threshold
         self.max_length, self.stride, self.batch_size = max_length, stride, batch_size
-        self.tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
-        self.model = AutoModelForTokenClassification.from_pretrained(path, local_files_only=True)
+        self.tokenizer, self.model = tokenizer, model
         self.outside = int(self.model.config.label2id.get("O", 0))
         self.device = _device(torch, device)
         _threads(torch, self.device)
