@@ -137,6 +137,19 @@ def test_the_stacks_own_env_lines_never_reach_the_app_as_something_else():
     assert not (env_names & reads) - PASSED_ON - {"TEALEAVES_OIDC_ISSUER"}
 
 
+def test_ollama_and_the_worker_can_run_without_an_nvidia_gpu():
+    # WORKER_RUNTIME alone left the bundled Ollama asking for the nvidia runtime, so it couldn't start (#331).
+    runtimes = {name: s["runtime"] for name, s in _services().items() if "runtime" in s}
+    assert runtimes == {"worker": "${WORKER_RUNTIME:-nvidia}", "names-job": "${WORKER_RUNTIME:-nvidia}",
+                        "ollama": "${OLLAMA_RUNTIME:-nvidia}"}
+    own = yaml.safe_load((APP / "docker-compose.yml").read_text())["services"]
+    assert own["ollama"]["runtime"] == "${OLLAMA_RUNTIME:-nvidia}"
+    guide = (ROOT / "docs" / "install.md").read_text()
+    assert "(#without-an-nvidia-gpu)" in guide and "### Without an NVIDIA GPU" in guide
+    for name in ("WORKER_RUNTIME", "OLLAMA_RUNTIME"):
+        assert f"`{name}=runc`" in guide and re.search(rf"^# {name}=nvidia ", ENV.read_text(), re.M), name
+
+
 def test_the_example_env_sets_only_settings_tealeaves_reads_and_no_secret():
     lines = dict(re.findall(r"^# (TEALEAVES__[A-Z0-9_]+)=(\S.*?)(?:[ \t]+#.*)?$", ENV.read_text(), re.M))
     for must in ("TEALEAVES__STORAGE__PHOTOS", "TEALEAVES__STORAGE__S3__ENDPOINT", "TEALEAVES__STORAGE__S3__BUCKET",

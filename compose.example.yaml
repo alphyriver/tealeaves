@@ -238,7 +238,8 @@ services:
       OLLAMA_CONTEXT_LENGTH: "16384"
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
-    runtime: nvidia   # not deploy.resources.reservations.devices: app/docker-compose.yml says why
+    # The GPU, or runc for the processor. Not deploy.resources.reservations.devices: app/docker-compose.yml says why.
+    runtime: ${OLLAMA_RUNTIME:-nvidia}
 
   # The model gateway. The app asks it for the aliases below, never for a provider's model; the LLM_* lines in .env
   # say where each one runs. Defaults: the bundled Ollama.
