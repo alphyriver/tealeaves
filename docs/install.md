@@ -25,13 +25,18 @@ yourself and change the code, use [`app/README.md`](../app/README.md).
 
 ## From an empty folder to a running app
 
-1. Get the two files:
+1. Get the two files of the latest release. They need 0.12.0 or later: until that is on the
+   [releases page](https://github.com/alphyriver/tealeaves/releases/latest), the downloads below answer 404, and
+   you can try the [demo](../README.md#try-it-with-demo-data) instead.
 
    ```bash
    mkdir tealeaves && cd tealeaves
-   curl -fsSLo compose.yaml https://raw.githubusercontent.com/alphyriver/tealeaves/main/compose.example.yaml
-   curl -fsSLo .env https://raw.githubusercontent.com/alphyriver/tealeaves/main/.env.example
+   curl -fsSLo compose.yaml https://github.com/alphyriver/tealeaves/releases/latest/download/compose.yaml
+   curl -fsSLo .env https://github.com/alphyriver/tealeaves/releases/latest/download/example.env
    ```
+
+   They are `compose.example.yaml` and `.env.example` as they were at that release, so they fit its images. Don't
+   take them from `main`, which can be ahead of the released images.
 
 2. Edit `.env`. Every line is optional, and each one is explained in the file. Most installs set these:
    - `TZ` and `TEALEAVES__TIMEZONE`, your time zone, such as `Europe/Berlin`. The first sets when the nightly
@@ -175,11 +180,12 @@ Settings page shows that key as set in the environment.
 
 ## Updating
 
-Each release updates the default `TEALEAVES_TAG` in `compose.example.yaml`. To update, either set `TEALEAVES_TAG`
-in `.env` to the new version, or fetch the new `compose.example.yaml`. Then run:
+Each release carries its own `compose.yaml`, with that version as the default `TEALEAVES_TAG`. To update, download
+it again as in step 1; keep your `.env`, and remove `TEALEAVES_TAG` from it if you set it. Then run:
 
 ```bash
 docker compose pull && docker compose up -d
 ```
 
-The release notes say when a release changes the compose file itself.
+If you changed `compose.yaml`, set `TEALEAVES_TAG` in `.env` to the new version instead. The release notes say when a
+release changes the compose file itself, and you then need to make the same change in yours.
