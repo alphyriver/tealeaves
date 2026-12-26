@@ -2,8 +2,8 @@
 # and transformers for the sentiment model; the default image runs everything else.
 #
 # Layers run from what changes least to what changes most (#58): the Python base, then (GPU image only) PyTorch,
-# then the dependencies at the versions and hashes in requirements/image.txt (#33, written by tools/lock.sh), then
-# the app's code, then the commit it was built from. A release that changes only app code then shares every layer
+# then the dependencies and the spaCy models at the versions and hashes in requirements/ (#33, #351, written by
+# tools/lock.sh), then the app's code, then the commit it was built from. A release that changes only app code then shares every layer
 # but the last few small ones with the release before, as long as the build is reproducible: the release workflows
 # set SOURCE_DATE_EPOCH and rewrite-timestamp, so a layer with the same files gets the same digest even though they
 # build without a cache. The lock keeps the dependency layer's files the same until the lock itself changes.
@@ -18,10 +18,9 @@ WORKDIR /app
 
 FROM python AS deps
 ARG SOURCE_DATE_EPOCH
-COPY requirements/image.txt /tmp/req/
+COPY requirements/image.txt requirements/models.txt /tmp/req/
 RUN pip install --require-hashes -r /tmp/req/image.txt \
- && python -m spacy download en_core_web_sm \
- && python -m spacy download zh_core_web_sm
+ && pip install --require-hashes -r /tmp/req/models.txt
 
 # PyTorch first, on the Python base alone, so its 7 GB layer depends only on its own lock (#58, #161). Move it on
 # purpose, in requirements/torch.in (docs/releasing.md): the server pulls the whole layer when it changes.
@@ -29,11 +28,10 @@ FROM python AS gpu-deps
 ARG SOURCE_DATE_EPOCH
 COPY requirements/torch.txt /tmp/req/
 RUN pip install --require-hashes --index-url https://download.pytorch.org/whl/cu128 -r /tmp/req/torch.txt
-COPY requirements/image.txt requirements/gpu.txt /tmp/req/
+COPY requirements/image.txt requirements/gpu.txt requirements/models.txt /tmp/req/
 RUN pip install --require-hashes -r /tmp/req/image.txt \
  && pip install --require-hashes -r /tmp/req/gpu.txt \
- && python -m spacy download en_core_web_sm \
- && python -m spacy download zh_core_web_sm
+ && pip install --require-hashes -r /tmp/req/models.txt
 
 # The app's code and the commit last: these are the only layers a code change touches.
 FROM deps AS base
