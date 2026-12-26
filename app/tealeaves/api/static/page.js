@@ -14,6 +14,17 @@
     }
   }, true);
 
+  // A form with data-once is sent once: a second press while the first is on its way does nothing (#227). Coming back
+  // to the page with Back lets it be sent again.
+  document.addEventListener('submit', function (e) {
+    var form = e.target;
+    if (e.defaultPrevented || !form.dataset || form.dataset.once === undefined) return;
+    if (form.dataset.sent) e.preventDefault(); else form.dataset.sent = '1';
+  });
+  window.addEventListener('pageshow', function () {
+    document.querySelectorAll('form[data-sent]').forEach(function (form) { delete form.dataset.sent; });
+  });
+
   // The imports on Chats ask for themselves again while one runs, and htmx swaps the whole section: its htmx-added
   // class would fade the section every 10 seconds. So each row is compared with the one it replaces: a new import
   // fades in with a tint, and one that ends, or its count of new messages, is tinted (#229).

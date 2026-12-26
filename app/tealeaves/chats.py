@@ -14,7 +14,7 @@ from . import ask, db, eligible, jobs
 from .privacy import outbound
 
 # Jobs that are not running yet; a job that is already running finishes or fails on its own.
-_WAITING = ("pending", "awaiting_approval", "waiting_budget", "failed")
+_WAITING = ("pending", "awaiting_approval", "waiting_budget", "waiting_gate", "failed")
 
 
 def _people_only_here(conn, chat_id: int, me: int | None) -> list[tuple[int, str]]:

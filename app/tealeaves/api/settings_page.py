@@ -100,7 +100,7 @@ SECTIONS = [
                    choices=((7, "7 days"), (30, "30 days"), (0, "Never")))]),
         Row("pictures", "Profile pictures",
             "The Telegram pull fetches the current profile picture of each person you track or analyse, and your own. "
-            "The pictures stay on this server and show only on these pages. Someone you exclude or stop "
+            "The pictures stay on this server and show only on these pages. Someone you keep out or stop "
             "tracking has theirs deleted. Turning this off deletes them all, and everyone gets their initials.",
             "Default: on",
             [Field("import.platforms.telegram.profile_pictures", "choice", "Profile pictures",
@@ -169,7 +169,7 @@ SECTIONS = [
         Row("outside", "Sending to an outside model",
             "Whether any job may use the outside model at all. With No, every job runs on your own model and "
             "nothing is sent. With Yes, only the jobs you set to the outside model below are sent, always with stand-ins "
-            "in place of names.",
+            "in place of names, and only while every privacy check passes.",
             "Default: no, everything stays on this server",
             [Field("analysis.outside.enabled", "radio", "Sending to an outside model",
                    choices=((False, "No, everything stays on this server"), (True, "Yes, for the jobs I choose")))]),

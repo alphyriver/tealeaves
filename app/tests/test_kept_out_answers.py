@@ -281,12 +281,13 @@ def test_the_worker_runs_a_job_again_when_its_chat_was_deleted_meanwhile(conn, m
     assert _states(conn, "topics") == ["done", "pending"]
 
 
-@pytest.mark.parametrize("ends", ["fail", "wait_for_model"])
+@pytest.mark.parametrize("ends", ["fail", "wait_for_model", "hold"])
 def test_a_job_that_goes_back_in_the_queue_gives_way_to_a_newer_copy(conn, ends):
     from tealeaves import jobs
     jid = _claimed(conn, "rollups", {})
     jobs.enqueue(conn, "rollups", {})
-    getattr(jobs, ends)(conn, jid, *((1, "boom") if ends == "fail" else ("down", 60)))
+    getattr(jobs, ends)(conn, jid, *{"fail": (1, "boom"), "wait_for_model": ("down", 60),
+                                     "hold": ("waiting_gate", "a check is shut")}[ends])
     conn.commit()
     assert _states(conn, "rollups") == ["done", "pending"]
 
@@ -347,19 +348,25 @@ def test_the_upgrade_clears_readings_of_chats_deleted_before_it(archive, conn):
     out = {reading("topic", dan, [gone], 9, "payload"), reading("self_profile", me, [gone, here], 9)}
     older = reading("label", cleo, [here], 20, by=min(cleos))  # replaced by one that goes
     everything = keep | cleos | out | {older}
+    again = {("person_labels", ben), ("topics", ana), ("person_labels", dan), ("topics", dan), ("self_profile", None)}
+
+    def waiting():
+        return {(t, sc.get("person_id")) for t, sc in conn.execute("SELECT type, scope FROM jobs WHERE status = 'pending'")}
+
     conn.execute("DELETE FROM jobs")
     assert left() == everything  # no chat was ever deleted: conversations were only grouped again
     forgotten = person("703")
     conn.execute("UPDATE persons SET forgotten_at = now() - interval '15 days' WHERE id = %s", (forgotten,))
     stub("somebody", "forgotten")
     assert left() == everything  # the profile was made after the Forget: it is only made again
-    assert conn.execute("SELECT type, dedupe_key FROM jobs").fetchall() == [("self_profile", "self_profile|{}")]
+    assert waiting() == again | {("person_labels", cleo)}  # whatever cites a missing conversation is made again
+    conn.execute("DELETE FROM jobs")
     conn.execute("DELETE FROM chats WHERE counterpart_person_id = %s", (cleo,))  # deleted without keeping it out
     assert left() == keep | out
     stub("702")
     assert left() == keep
-    waiting = {(t, k) for t, k in conn.execute("SELECT type, dedupe_key FROM jobs WHERE status = 'pending'")}
-    assert waiting == {(t, jobs.dedupe_key(t, sc)) for t, sc in (("topics", {"person_id": dan}), ("self_profile", {}))}
+    assert waiting() == again
+    assert all(k == jobs.dedupe_key(t, sc) for t, sc, k in conn.execute("SELECT type, scope, dedupe_key FROM jobs"))
     # a profile made before a Forget goes, its replaced copy too; one that cites nothing missing stays
     conn.execute("DELETE FROM chats WHERE skipped_reason = 'deleted'")
     current = reading("self_profile", me, [gone, here], 20)

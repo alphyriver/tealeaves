@@ -1,4 +1,4 @@
-"""The People page with many people: tracked people first (6 rows), then everyone else in a table you can
+"""The People page with many people: tracked people first (the 4 that changed most), then everyone else in a table you can
 search, filter, sort and page, counting group messages too; and the fairer "Quieter than usual".
 Needs DATABASE_URL (see conftest.py)."""
 import os
@@ -52,8 +52,8 @@ def _person(conn, name):
 
 
 def _rows(page):
-    """The Everyone else table, one line of text per row."""
-    table = page.split('class="register everyone-table"')[1].split("</table>")[0]
+    """The Everyone else table, one line of text per row, without the checkbox."""
+    table = re.sub(r'<td class="pick">.*?</td>', "", page.split('class="register everyone-table')[1].split("</table>")[0])
     return [" ".join(re.sub(r"<[^>]+>", " ", tr).split()) for tr in table.split("<tr>")[2:]]
 
 
@@ -64,7 +64,7 @@ def test_everyone_else_counts_group_messages_and_filters(conn):
     assert "You track 0 people, out of 3 you have messages with." in " ".join(page.split())
     rows = _rows(page)
     # Joanne: 30 in Climbing + 13 in Book club, all hers; Ana: 20 hers + 20 yours one to one; Ken 30.
-    assert rows[0].startswith("Joanne Book club, Climbing 43") and rows[0].endswith("2 Track")
+    assert rows[0].startswith("Joanne Book club, Climbing 43") and rows[0].endswith(" 2")
     assert rows[1].startswith("Ana One to one 40")
     assert rows[2].startswith("Ken Climbing 30")
     assert '<option value="groups">Only in groups (2)</option>' in page
@@ -79,7 +79,7 @@ def test_everyone_else_counts_group_messages_and_filters(conn):
     assert 'class="mine" style="width:46.5%"' in ana and 'class="theirs" style="width:46.5%"' in ana
 
 
-def test_excluded_people_leave_the_table_until_you_pick_excluded(conn):
+def test_excluded_people_leave_the_table_until_you_pick_kept_out(conn):
     _import(conn, [_direct("10", "Ana", 40), _direct("11", "Ben", 10)])
     conn.execute("UPDATE persons SET excluded = true WHERE display_name = 'Ben'")
     conn.commit()
@@ -88,26 +88,19 @@ def test_excluded_people_leave_the_table_until_you_pick_excluded(conn):
     assert [r.split()[0] for r in _rows(page)] == ["Ana"]
     assert "You track 0 people, out of 1 you have messages with." in " ".join(page.split())
     rows = _rows(client.get("/people?who=excluded").text)
-    assert len(rows) == 1 and rows[0].startswith("Ben") and "Excluded" in rows[0]
+    assert len(rows) == 1 and rows[0].startswith("Ben")
+    assert '<option value="excluded">Kept out (1)</option>' in page
 
 
-def test_tracking_from_the_table_keeps_the_compact_switch(conn):
-    _import(conn, [_direct("10", "Ana", 40)])
-    pid = _person(conn, "Ana")
-    res = _client().post(f"/people/{pid}/toggle", data={"field": "tracked", "compact": "1"})
-    assert ">Tracked</button>" in res.text and "Exclude" not in res.text
-    assert '"compact":"1"' in res.text
-
-
-def test_tracked_shows_six_then_links_to_all(conn):
+def test_tracked_shows_four_then_links_to_all(conn):
     _import(conn, [_direct(str(10 + i), f"Person {i}", 20, end=NOW - timedelta(days=i)) for i in range(8)])
     conn.execute("UPDATE persons SET tracked = true WHERE display_name LIKE 'Person %'")
     conn.commit()
     client = _client()
     page = client.get("/people").text
     tracked = page.split('id="tracked"')[1].split('id="everyone"')[0]
-    assert tracked.count('class="who"') == 6 and "See all 8 tracked people" in tracked
-    assert "Person 0" in tracked and "Person 7" not in tracked  # most recent first
+    assert tracked.count('<td class="name">') == 4 and "See all 8 tracked people" in tracked
+    assert "The 4 that changed most in the last 7 days." in tracked
     page = client.get("/people?tracked=all").text
     assert page.split('id="tracked"')[1].count('class="who"') == 8 and 'id="everyone"' not in page
 
@@ -127,7 +120,7 @@ def test_all_tracked_people_page_fifty_at_a_time(conn, monkeypatch):
     last = tracked("/people?tracked=all&tracked_page=3")
     assert last.count('class="who"') == 2 and "7–8 of 8" in last and "Person 7" in last
     assert tracked("/people?tracked=all&tracked_page=40") == last  # a page past the end shows the last
-    assert '<a href="/people#tracked">Show the first 6 again</a>' in last
+    assert '<a href="/people">Show everyone again</a>' in last
 
 
 def test_quieter_with_everyone_is_said_once():

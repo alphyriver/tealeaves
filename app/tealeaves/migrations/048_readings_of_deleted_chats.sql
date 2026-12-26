@@ -6,6 +6,8 @@
 --     that no longer exists;
 --   * your own profile, which reads everyone's, if it was made before a one-to-one chat was deleted or someone was
 --     forgotten and cites a conversation that no longer exists.
+-- A conversation also goes missing when a chat is grouped again, and nothing kept says which it was. So this can also
+-- delete a reading made only from a chat that is still here; the owner allowed that (26 December 2026).
 -- A chat you deleted keeps its platform's id, which is how its person is known (an HTML export has none, so the reading
 -- of a deleted HTML copy stays while the person has another chat). A chat deleted without a trace deletes nothing of
 -- your own profile: it is only made again if it cites a conversation that no longer exists.
@@ -44,7 +46,7 @@ UPDATE findings SET superseded_by = id WHERE superseded_by IN (SELECT id FROM re
 DELETE FROM findings WHERE id IN (SELECT id FROM readings_of_deleted);
 
 -- What is left is read again: the labels and topics of anyone with a one-to-one chat left, and your own profile, also
--- when it stayed but cites a conversation that no longer exists.
+-- when a current one stayed but cites a conversation that no longer exists.
 INSERT INTO jobs (queue, type, scope, dedupe_key, priority)
 SELECT 'gpu', w.type, w.scope, w.key, 80
   FROM (SELECT DISTINCT CASE kind WHEN 'label' THEN 'person_labels' WHEN 'topic' THEN 'topics' ELSE kind END AS type,
@@ -55,7 +57,10 @@ SELECT 'gpu', w.type, w.scope, w.key, 80
           FROM (SELECT kind, person_id FROM readings_of_deleted WHERE chat_left OR kind = 'self_profile'
                 UNION ALL
                 SELECT f.kind, f.person_id FROM findings f
-                 WHERE f.kind = 'self_profile' AND f.superseded_by IS NULL AND EXISTS (
+                 WHERE f.superseded_by IS NULL AND (f.kind = 'self_profile' OR f.kind IN ('label', 'topic') AND EXISTS (
+                     SELECT 1 FROM chats ch WHERE ch.kind = 'direct' AND ch.deleted_at IS NULL
+                                              AND ch.counterpart_person_id = f.person_id))
+                   AND EXISTS (
                      SELECT 1 FROM (VALUES (f.input_ref->'session_ids'), (f.payload->'session_ids')) r(ids)
                        CROSS JOIN LATERAL jsonb_array_elements_text(
                            CASE WHEN jsonb_typeof(r.ids) = 'array' THEN r.ids ELSE '[]'::jsonb END) u(id)

@@ -9,11 +9,12 @@ Questions you ask about your chats are answered here by your own model and never
 Anything that leaves, calls from connected apps included, goes out with names, numbers and places replaced. This page
 shows what's waiting, what has left, and what it looks like.</p>
 
-{% if budget %}{% call notice("This month's outside model budget is used up.", (budget.kinds|join(', ')) ~ (' wait' if budget.total > 1 else ' waits') ~ " until the budget resets on " ~ budget.resets ~ ". Nothing is sent before then unless you raise it.", '', 'budget') %}<a class="button-link" href="/settings/privacy#analysis.outside.monthly_token_budget">Raise the budget</a>{% endcall %}{% endif %}
+{% if budget %}{% call notice("This month's outside model budget is used up.", budget.kinds ~ (' wait' if budget.total > 1 else ' waits') ~ " until the budget resets on " ~ budget.resets ~ ". Nothing is sent before then unless you raise it.", '', 'budget') %}<a class="button-link" href="/settings/privacy#analysis.outside.monthly_token_budget">Raise the budget</a>{% endcall %}{% endif %}
+{% if gate_wait and not gate_open %}{% call notice("Requests to the outside model wait for the privacy checks.", gate_wait.kinds ~ (' wait' if gate_wait.total > 1 else ' waits') ~ ", and nothing of " ~ ('them' if gate_wait.total > 1 else 'it') ~ " is sent, because " ~ (gate_reasons|join('; ')) ~ ". This carries on by itself once every check passes.", '', 'gate-wait') %}<a class="button-link" href="#checks">See the checks</a>{% endcall %}{% endif %}
 
 <h2 id="waiting">Waiting for your OK</h2>
 {% if waiting %}
-<p class="key">{{ waiting|length }} request{{ 's' if waiting|length != 1 }}. Approving sends exactly what the preview shows, once.</p>
+<p class="key">{{ waiting|length }} request{{ 's' if waiting|length != 1 }}. Approving sends exactly what the preview shows, once{% if not gate_open %}, as soon as every privacy check passes{% endif %}.</p>
 <ol class="register asks">
 {% for w in waiting %}<li>
 <span class="who">{{ w.title }}</span>
@@ -56,7 +57,7 @@ fingerprint of each send are kept, never the text.</p>
 {% endif %}
 
 <h2 id="checks">Checks before free text goes out</h2>
-<p class="key">Conversations and summaries are where a missed name would leak, so the reviewing model's label tasks go out only while every check below passes.{% if gate_open %} They all pass.{% else %} Until then, those tasks wait and nothing of them is sent.{% endif %}</p>
+<p class="key">Conversations and summaries are where a missed name would leak, so requests to the outside model and the reviewing model's label tasks go out only while every check below passes.{% if gate_open %} They all pass.{% else %} Until then, they wait and nothing of them is sent.{% endif %}</p>
 <table class="register privacy-table">
 <tr><th>Check</th><th>State</th></tr>
 {% for g in gate_rows %}<tr><td class="name">{{ g.what }}</td><td><span class="{{ 'ok' if g.ok else 'bad' }}">{{ 'Passes' if g.ok else 'Not yet' }}.</span> {{ g.detail }}</td></tr>{% endfor %}
@@ -111,16 +112,16 @@ fingerprint of each send are kept, never the text.</p>
 
 <h2 id="kept">Kept out entirely</h2>
 {% if kept %}
-<p class="key">People you excluded or forgot. Excluded people are never analysed or sent anywhere; forgetting also
+<p class="key">People you keep out or forgot. People kept out are never analysed or sent anywhere; forgetting also
 deleted their messages and keeps them from coming back.</p>
 <table class="register privacy-table">
 <tr><th>Who</th><th>State</th><th><span class="visually-hidden">Include again</span></th></tr>
 {% for k in kept %}<tr><td class="name">{% if k.forgotten %}A forgotten person{% else %}<a href="/people/{{ k.id }}">{{ k.name }}</a>{% endif %}</td>
-<td>{% if k.forgotten %}Forgotten on {{ k.forgotten.strftime('%-d %b %Y') }}{% else %}Excluded from profiles{% endif %}</td>
+<td>{% if k.forgotten %}Forgotten on {{ k.forgotten.strftime('%-d %b %Y') }}{% else %}Kept out of profiles{% endif %}</td>
 <td class="acts">{% if not k.forgotten %}<form class="inline" method="post" action="/privacy/people/{{ k.id }}/include"><button>Include again</button></form>{% endif %}</td></tr>{% endfor %}
 </table>
-{% if kept_total > kept|length %}<p><a href="/people?who=excluded#everyone">See all {{ kept_total }} excluded people</a></p>{% endif %}
+{% if kept_total > kept|length %}<p><a href="/people?who=excluded#everyone">See all {{ kept_total }} people kept out</a></p>{% endif %}
 {% else %}
-<p class="key">Nobody. Exclude someone from their page or from People to keep them out of profiles and anything sent out.</p>
+<p class="key">Nobody. Press Keep out on someone's page, or on People, to leave them out of profiles and anything sent out.</p>
 {% endif %}
 {% endblock %}

@@ -164,10 +164,11 @@ def test_pages_render_the_figures(conn):
                   "Ana moves house", "weekend plans", "see you soon", 'class="split"'):
         assert piece in page, piece
     head = page[page.index('<header class="masthead"'):page.index("</header>")]
-    assert '<a href="/people">People</a>' in head and 'id="flags-' in head  # switches sit beside the name
+    assert '<a href="/people">People</a>' in head and 'class="flags"' in head  # its buttons sit beside the name
     assert 'href="/static/tealeaves.css?v=' in page
     people = client.get("/people").text
-    assert "You track 1 person, out of 1 you have messages with." in " ".join(people.split()) and 'class="mirror small"' in people
+    assert "You track 1 person, out of 1 you have messages with." in " ".join(people.split())
+    assert 'class="mirror small"' in client.get("/people?tracked=all").text
     status = client.get("/status").text
     assert "Reading through your chats" in status and "What has been read" in status
     assert "840 messages in the 1 chat you analyse" in status

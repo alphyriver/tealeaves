@@ -1,6 +1,9 @@
-<span id="flags-{{pid}}" class="flags">
-<button hx-post="/people/{{pid}}/toggle" hx-vals='{"field":"tracked"{% if compact %},"compact":"1"{% endif %}}' hx-target="#flags-{{pid}}" hx-swap="outerHTML" aria-pressed="{{ 'true' if tracked else 'false' }}">{{ 'Tracked' if tracked else 'Track' }}</button>
-{%- if not compact or excluded %}
-<button class="danger" hx-post="/people/{{pid}}/toggle" hx-vals='{"field":"excluded"{% if compact %},"compact":"1"{% endif %}}' hx-target="#flags-{{pid}}" hx-swap="outerHTML" aria-pressed="{{ 'true' if excluded else 'false' }}">{{ 'Excluded' if excluded else 'Exclude' }}</button>
-{%- endif %}
-</span>
+{# Whether you track someone, said apart from the buttons that change it (#227): a tag names the state, a button names
+   what pressing it does. #}
+{% if tracked and not excluded %}<span class="tag agree">Tracked</span>{% elif excluded %}<span class="tag">Kept out</span>{% endif %}
+<form class="flags" method="post" action="/people/act" data-once>
+<input type="hidden" name="id" value="{{ pid }}"><input type="hidden" name="back" value="{{ pid }}">
+{% if excluded %}<button name="action" value="include">Include again</button>
+{% else %}{% if tracked %}<button name="action" value="untrack">Stop tracking</button>{% else %}<button name="action" value="track">Track</button>{% endif %}
+<button name="action" value="exclude">Keep out</button>{% endif %}
+</form>

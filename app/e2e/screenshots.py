@@ -120,6 +120,16 @@ def _keep_out(chat_id: int, out: bool) -> None:
                      (out, "excluded" if out else None, chat_id))
 
 
+def _held(held: tuple = ()) -> None:
+    """Jobs for the outside model set aside in a waiting status: (type, status) each, or none (#235)."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'held|%%'")
+        for n, (job_type, status) in enumerate(held):
+            conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', %s, %s, %s)",
+                         (job_type, f"held|{n}", status))
+
+
 def _sign_in_setup() -> dict:
     """Sessions for the pages (#6): the built-in admin for every page, and a single sign-on account still waiting
     for an admin, for the waiting page. Single sign-on is set up with a demo issuer; no page here contacts it."""
@@ -174,6 +184,7 @@ def _oidc(on: bool) -> None:
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
+    tracked = list(seeded["people"].values())
     edit_event = f"/events?edit={seeded['event']}"
     return [
         ("overview", "/", {}),
@@ -184,6 +195,11 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
+        ("people-selected", "/people", {"select": 2}),  # the bar for several people at once (#227)
+        ("people-selected-dark", "/people", {"select": 2, "dark": True}),
+        ("people-tracked-selected", "/people?tracked=all#tracked", {"select": 1}),
+        ("people-done", f"/people?done=track&ids={tracked[0]}.{tracked[1]}#done", {}),
+        ("people-merge", f"/people/merge?id={tracked[0]}&id={tracked[1]}&id={tracked[2]}", {}),
         ("person", f"/people/{mei}", {}),
         ("person-dark", f"/people/{mei}", {"dark": True}),
         ("you", "/you", {}),
@@ -216,6 +232,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("telegram-all-chats", "/telegram?open=direct&page_direct=2#g-direct", {"telegram": "logged_in"}),
         ("telegram-login", "/telegram", {"telegram": "logged_out"}),
         ("privacy", "/privacy", {}),
+        ("privacy-gate-wait", "/privacy", {"held": (("person_labels", "waiting_gate"), ("topics", "waiting_gate")),
+                                           "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true"}}),
         ("privacy-sent", "/privacy/sent", {}),
         ("settings-you", "/settings/you", {}),
         ("settings-importing", "/settings/importing", {}),
@@ -298,6 +316,7 @@ def main(argv=None) -> int:
             _gpu_hold(setup.get("gpu_hold", False))
             _reader(setup.get("reader"))
             _keep_out(seeded["chat"], setup.get("keep_out", False))
+            _held(setup.get("held", ()))
             _oidc(setup.get("oidc", False))
             _deploy(setup.get("deploy", False))
             _env(setup.get("env"))
@@ -317,6 +336,8 @@ def main(argv=None) -> int:
                 status = res.status if res else 0
                 if setup.get("banner"):  # the session ended while the page was open (session.js)
                     page.evaluate("document.dispatchEvent(new CustomEvent('tl:signed-out'))")
+                for box in page.locator('input[form="pickbar"]').all()[:setup.get("select", 0)]:  # rows selected (#227)
+                    box.check()
                 if setup.get("contents_open"):  # the Contents disclosure, opened as on a phone (#221)
                     page.evaluate("document.getElementById('contents').open = true")
                 if status >= 400:
