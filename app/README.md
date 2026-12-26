@@ -253,10 +253,12 @@ are printed.
    (`NAMES_JOB_MEMORY`, 10 GB by default), not in the worker. Once the data is built (before it, with
    `--flag-with-gliner`, as GLiNER flags on the GPU) it waits until no job is waiting for the GPU, then holds the
    GPU queue while it trains and measures, so the worker starts no GPU job meanwhile (questions included); Status
-   and Ask say so while it does. If the job stops without letting go, the hold runs out by itself three hours
-   after its last epoch. One job holds the GPU at a time: another that needs it waits for the hold to end, or
-   stops with `--no-wait`.
-   Running it again stops, as the weights are written once; `--replace` trains again and replaces them.
+   and Ask say so while it does. Stopping the job (`docker stop`) lets go of the GPU and leaves no half-written
+   weights. If it is killed instead, for example when it runs out of memory, the hold runs out by itself three hours
+   after its last epoch, and the next run clears what was left. One job holds the GPU at a time: another that needs
+   it waits for the hold to end, or stops with `--no-wait`.
+   Running it again stops, as the weights are written once; `--replace` trains again and replaces them, and keeps the
+   ones from before until the new ones are in place. Only one run at a time writes to a folder: a second one stops.
    Names that aren't your contacts' are not taught as "not a name": words that Presidio or the capitalised-word
    pass read as a name are left out of training, and so are training messages without a contact's name in which
    they find one (the held-out messages keep them, so the count of ordinary words replaced stays honest).
@@ -272,7 +274,8 @@ are printed.
    each group, and then trains the model that is served on everyone. That is 6 training runs instead of 1, so it
    takes about 6 times as long, with the GPU queue held throughout. The messages of each group then go through every
    pass, the extra check by your own model included, and the counts are added up. The run stops before training if
-   the extra check is off or your model isn't answering. The models trained only to measure are never written to
+   the extra check is off, your model isn't answering, or your chats name people fewer times than
+   `anonymiser.gate.min_mentions` (100). The models trained only to measure are never written to
    disk. Restart the names service afterwards. The figure can't be measured again on its own: after 30 days, or a
    change to the threshold, Presidio, the regions or your own model, train again with `--replace --groups`. `docs/privacy.md` has
    the details.
