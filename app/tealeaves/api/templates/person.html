@@ -1,9 +1,10 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import checked, made_by, run_links %}{% from "_avatar.html" import avatar %}{% from "_coverage.html" import loop_read, summary_read %}{% block title %}{{ p.name }}{% endblock %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import checked, made_by, run_links %}{% from "_avatar.html" import avatar %}{% from "_people_actions.html" import said %}{% from "_coverage.html" import loop_read, summary_read %}{% block title %}{{ p.name }}{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/people">People</a> / {{ p.name }}</p>{{ avatar(p.id, p.name, p.picture, 'large') }}{% endblock %}
 {% block actions %}<div class="actions">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</div>{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+{{ said(note, p.id) }}
 {% set m = p.monthly %}
 <article class="profile">
 <p class="standfirst">
@@ -22,7 +23,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% if m.msgs_spark or m.reply_spark %}<p class="key">Each small line covers the last 12 months: green is your side, brown is {{ p.name }}'s.{% if p.made.counts %} Counts from {{ run_links(p.made.counts.runs) }}{% if p.made.counts.latest %} on {{ p.made.counts.latest.strftime('%-d %b %Y') }}{% endif %}.{% endif %}</p>{% endif %}
 
 {% if p.excluded %}
-<div class="note"><b>Excluded.</b> {{ p.name }} is never analysed and never sent anywhere. Include them again to build a profile.</div>
+<div class="note"><b>Kept out.</b> {{ p.name }} is never analysed and never sent anywhere. Include them again to build a profile.</div>
 {% elif not p.tracked %}
 <div class="note"><b>Not tracked yet.</b> Track {{ p.name }} to summarise your conversations, find topics and open loops, and describe how they write. The figures below come from message counts alone.</div>
 {% endif %}

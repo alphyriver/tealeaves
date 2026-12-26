@@ -206,9 +206,8 @@ class Checks:
             for _, status in views.values():
                 status.wait_for_timeout(100)
 
-        def rows(chats) -> list:
-            return chats.evaluate("""() => [...document.querySelectorAll('#imports tr[data-import]')].map((tr) => [
-                Number(tr.dataset.import), tr.className, tr.querySelector('[data-flash]').className])""")
+        listed = """[...document.querySelectorAll('#imports tr[data-import]')].map((tr) => [
+            Number(tr.dataset.import), tr.className, tr.querySelector('[data-flash]').className])"""
 
         wait(lambda: None)
         for (w, still), (chats, _) in views.items():
@@ -227,21 +226,26 @@ class Checks:
             made["job"] = _sql("""INSERT INTO jobs (queue, type, scope, dedupe_key, status, attempts, last_error)
                                   VALUES ('gpu', 'topics', '{}', 'motion-2', 'failed', 3, 'timed out') RETURNING id""")
             _arrive(first, 9)
+        for chats, _ in views.values():  # noted as each refresh settles: the next one takes the marks away again
+            chats.evaluate("""() => { window.marked = []; document.addEventListener('htmx:afterSettle', () =>
+                window.marked.push(...%s.filter((row) => row[1] || row[2]))); }""" % listed)
         for p in shots.values():  # stopped 90 ms into the refresh that brings the new import, for a picture
             p.evaluate("""() => document.addEventListener('htmx:afterSettle', () => {
                 const stop = %s; if (document.querySelector('#imports .arrived')) { stop(90); window.stopped = true; }
             })""" % STOP_AT)
         wait(change)
+        for chats, _ in views.values():
+            self.until(chats, f"marked.some((row) => row[0] === {made['import']})")
         for name, p in shots.items():
             self.until(p, "window.stopped === true")
             self.picture(p, f"new-import-{name}", "#imports")
             p.context.close()
         for (w, still), (chats, status) in views.items():
             self.where = f"{w}{', reduced motion' if still else ''}"
-            got = rows(chats)
-            self.check("the new import, and only it, is marked as new", [r[0] for r in got if "arrived" in r[1]]
-                       == [made["import"]], got)
-            self.check("the count that grew is tinted", [r[0] for r in got if r[2] == "fresh"] == [first], got)
+            got = chats.evaluate("marked")
+            self.check("the new import, and only it, is marked as new", {r[0] for r in got if "arrived" in r[1]}
+                       == {made["import"]}, got)
+            self.check("the count that grew is tinted", {r[0] for r in got if r[2] == "fresh"} == {first}, got)
             moved = sorted({m["what"] for m in chats.evaluate("moved")})
             self.check("on Chats " + ("nothing moves" if still else "it fades in with a tint"),
                        moved == ([] if still else ["appear", "fresh"]), moved)
@@ -272,7 +276,7 @@ class Checks:
         chats.route(IMPORTS, slow)
         _sql("UPDATE imports SET status = 'done', finished_at = now() WHERE id = %s", made["import"])
         self.until(chats, f"document.querySelector('tr[data-import=\"{made['import']}\"]').dataset.status === 'done'")
-        got = rows(chats)
+        got = chats.evaluate(listed)
         self.check("then the import that ended is tinted", [r[0] for r in got if r[1] == "fresh"] == [made["import"]], got)
         for pages in views.values():
             for p in pages:
