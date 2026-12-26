@@ -179,7 +179,7 @@ def test_the_drill_restores_on_a_second_empty_server():
 
 
 def test_sizes_read_as_people_say_them():
-    from tealeaves.api.app import _size
+    from tealeaves.api.pages.status import _size
     assert [_size(n) for n in (0, 2048, 5 * 1024 ** 2, 1288490189, 12 * 1024 ** 3)] == \
         ["1 KB", "2 KB", "5.0 MB", "1.2 GB", "12 GB"]
 
@@ -250,7 +250,7 @@ def test_the_first_backup_running_and_an_old_one_that_is_stale(conn):
 
 
 def test_day_and_time():
-    from tealeaves.api.app import _day_and_time
+    from tealeaves.api.pages.status import _day_and_time
     tz = ZoneInfo("Asia/Singapore")
     now = datetime(2026, 12, 22, 9, 0, tzinfo=tz)
     assert _day_and_time(now.replace(hour=2, minute=30), now) == "today at 02:30"

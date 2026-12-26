@@ -51,7 +51,8 @@ def test_stylesheet_links_carry_a_content_hash_and_cache_headers():
     """A deploy must never be hidden behind the browser's copy of the last release's stylesheet."""
     import re
     from fastapi.testclient import TestClient
-    from tealeaves.api.app import app, asset
+    from tealeaves.api.app import app
+    from tealeaves.api.pages.shared import asset
     url = asset("tealeaves.css")
     assert re.fullmatch(r"/static/tealeaves\.css\?v=[0-9a-f]{12}", url)
     client = TestClient(app)

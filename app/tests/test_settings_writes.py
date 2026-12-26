@@ -81,7 +81,7 @@ def test_a_state_note_with_the_same_value_writes_nothing(conn):
 
 
 def test_the_mcp_server_beats_every_five_minutes_and_is_down_after_two_missed():
-    from tealeaves.api import app
+    from tealeaves.api.pages import apps
     from tealeaves.mcp_server import server
     assert server.HEARTBEAT_SECONDS == 300
-    assert app.MCP_SILENT.total_seconds() > 2 * server.HEARTBEAT_SECONDS
+    assert apps.MCP_SILENT.total_seconds() > 2 * server.HEARTBEAT_SECONDS

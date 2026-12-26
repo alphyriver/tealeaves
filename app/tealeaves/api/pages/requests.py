@@ -1,0 +1,412 @@
+"""Requests: what waits to be sent, what was sent, the privacy checks and the names found."""
+from __future__ import annotations
+
+import json
+from datetime import date, datetime, timedelta
+from urllib.parse import quote_plus
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from ... import config as cfg, db
+from ...privacy import gate, outbound
+from ...privacy.anonymiser import Anonymiser
+from .. import overview
+from .shared import _int_or_none, render
+
+router = APIRouter()
+
+SENT_FIRST_ROWS = 8
+SENT_PAGE = 50
+
+
+def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
+    """What left this server, the newest first: requests to the outside model and answers to connected apps alike."""
+    rows = conn.execute(
+        """SELECT o.at, o.destination, o.purpose, o.what, o.size_bytes, o.token_count, o.approved_by, o.caught, t.name
+           FROM outbound_log o LEFT JOIN mcp_tokens t ON t.id = o.token_id
+           ORDER BY o.at DESC, o.id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
+    now = datetime.now(tz)
+    out = []
+    for at, dest, purpose, what, size, n_tokens, approved_by, caught, token_name in rows:
+        local = at.astimezone(tz)
+        day = ("Today" if local.date() == now.date() else "Yesterday" if (now.date() - local.date()).days == 1
+               else f"{local:%-d %b}" if local.year == now.year else f"{local:%-d %b %Y}")
+        out.append({"when": f"{day} {local:%H:%M}",
+                    "to": "Outside model" if dest == "outside" else "Connected app", "token": token_name,
+                    "what": what or outbound.purpose_label(purpose),
+                    "ok": {"preview": "Approved by you", "job_type_approval": "Approved for 30 days"}.get(approved_by or "", ""),
+                    "size": n_tokens if n_tokens is not None else (size or 0) // 4, "caught": caught})
+    return out
+
+
+def _waiting(conn, tz, pid: int | None = None) -> list[dict]:
+    """The requests waiting for your OK, the oldest first, or just one of them."""
+    rows = conn.execute(
+        """SELECT id, job_type, destination, payload, replacements, created_at FROM outbound_pending
+           WHERE status = 'pending' AND (%s::bigint IS NULL OR id = %s) ORDER BY id""", (pid, pid)).fetchall()
+    out = []
+    for pid, job_type, dest, payload, reps, created in rows:
+        body = payload.get("body", payload) if isinstance(payload, dict) else payload
+        out.append({"id": pid, "title": outbound.purpose_label(job_type), "what": outbound.counts(body),
+                    "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
+                    "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
+                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body})
+    return out
+
+
+def _sample(conn, c, text: str):
+    """(stored, sent out) for the anonymiser section: your own text, or a message picked from your chats."""
+    if not text:
+        row = conn.execute(
+            """SELECT m.body FROM messages m JOIN chats ch ON ch.id = m.chat_id
+               LEFT JOIN persons p ON p.id = m.sender_person_id
+               WHERE NOT ch.excluded AND ch.deleted_at IS NULL AND coalesce(NOT p.excluded, true)
+                 AND m.media_type IS NULL AND length(m.body) BETWEEN 40 AND 280
+               ORDER BY random() LIMIT 1""").fetchone()
+        if not row:
+            return None
+        text = row[0]
+    clean = Anonymiser(conn, c).pseudonymise(text, purpose="preview", sweep=False)
+    return {"stored": text, "sent": clean.payload, "replaced": len(clean.replacements)}
+
+
+def _held_kinds(conn, status: str, also: str = "", args: tuple = ()) -> dict | None:
+    """The requests waiting in a status, by kind: {"kinds": in words, "total", "tokens": the most one needs of the
+    budget}, or None when none wait. also narrows them (SQL, with args)."""
+    rows = conn.execute(f"""SELECT type, count(*), max(budget_tokens) FROM jobs WHERE status = %s {also}
+                            GROUP BY type ORDER BY count(*) DESC, type""", (status, *args)).fetchall()
+    if not rows:
+        return None
+    kinds = [outbound.purpose_label(t) + (f" ({n:,} requests)" if n > 1 else "") for t, n, _k in rows]
+    return {"kinds": " and ".join(filter(None, [", ".join(kinds[:-1]), kinds[-1]])),
+            "total": sum(n for _t, n, _k in rows), "tokens": max((k or 0 for _t, _n, k in rows))}
+
+
+def _budget_wait(conn, c, tz) -> dict | None:
+    """Requests waiting for the outside model budget, by kind and in two groups: those that wait for the next month,
+    with when it starts, and those larger than the whole budget, which only a higher one lets out (#283)."""
+    budget = int(c.get("analysis.outside.monthly_token_budget") or 0)
+    if not budget:  # no limit any more: the worker lets them go within a minute
+        return None
+    later = _held_kinds(conn, "waiting_budget", "AND coalesce(budget_tokens, 0) <= %s", (budget,))
+    never = _held_kinds(conn, "waiting_budget", "AND budget_tokens > %s", (budget,))
+    if not (later or never):
+        return None
+    return {"later": later, "never": never, "resets": overview.budget_resets(datetime.now(tz)), "budget": budget,
+            "left": max(budget - outbound.month_tokens(conn), 0)}
+
+
+def _gate_rows(st: dict, tz) -> list[dict]:
+    """The privacy gate's checks (#3) in words: {"ok", "what", "detail"} each, with no names from the chats."""
+    rows = []
+    for ch in st["checks"]:
+        key, state = ch["key"], ch["state"]
+        if key == "recall":
+            what = "Names caught on your own chats"
+            again = " On the server, train it again with names-train --replace --groups, then restart the names service."
+            if state == "not_measured" and ch.get("groups"):
+                detail = ("The name model was trained in groups, but what it caught then isn't in this database." + again)
+            elif state == "not_measured":
+                detail = ("Not measured yet with the extra check and the name model on. On the server, run "
+                          "anonymiser-eval --archive with both on.")
+            elif state in ("other_archive", "unknown_archive"):
+                why = ("The name model was trained on another archive, or on this one before its database was wiped"
+                       if state == "other_archive" else "It isn't known which archive the name model was trained on")
+                detail = (f"{why}, so how many names it catches on your own chats can't be measured. On the server, "
+                          "train it again with names-train --replace, or set anonymiser.name_model.kind: gliner in "
+                          "config.yaml. Then restart the names service and run anonymiser-eval --archive.")
+            elif state == "unknown_names":
+                detail = ("It isn't known which names the name model never saw, so how many it catches on your own chats "
+                          "can't be measured. If you have just trained it again, restart the names service; if not, "
+                          "train it again on the server with names-train --replace and then restart it. Then run "
+                          "anonymiser-eval --archive.")
+            else:
+                when = ch["at"].astimezone(tz).strftime("%-d %b")
+                lower = (f", {ch['lower_recall']:.1%} of those written in lower case"
+                         if ch.get("lower_recall") is not None else "")
+                whose = (f" of people left out of training in turn, in {ch['groups']} groups" if ch.get("groups") else
+                         " of people the name model never saw in training" if ch.get("held_out") else "")
+                detail = (f"{ch['recall']:.1%} of {ch['mentions']:,} names{whose}{lower}, measured {when} with "
+                          f"{ch['measured']}. Needs {ch['need']:.0%}.")
+                if ch.get("groups"):
+                    detail += " This measures the way the model is trained, not these exact weights."
+                    detail += {"other_model": " The names service runs another model, threshold or training now. If you "
+                                              "have just trained it again, restart the names service; if not, train "
+                                              "it again on the server with names-train --replace --groups.",
+                               "other_settings": " The Presidio or regions setting, or the model that makes the "
+                                                 "extra check, has changed since." + again,
+                               "too_few": f" The measurement needs at least {ch.get('least', 0):,} names, and your "
+                                          "chats mention fewer. Train it again once there are more, or set "
+                                          "anonymiser.name_model.kind: gliner in config.yaml.",
+                               "old": f" It is older than {ch.get('days')} days." + again}.get(state, "")
+                elif state == "other_model":
+                    detail += (" The names service runs another model, threshold or training now; run "
+                               "anonymiser-eval --archive again.")
+                elif state == "other_settings":
+                    detail += (" It was measured before this version of tealeaves, or the Presidio or regions setting, or "
+                               "the model that makes the extra check, has changed since. On the server, run "
+                               "anonymiser-eval --archive again.")
+                elif state == "too_few":
+                    detail += f" The measurement needs at least {ch['least']:,} names; run it with a larger -n."
+                    if ch.get("held_out"):
+                        detail += (" If your chats name too few of those people, train the model again with "
+                                   "names-train --replace --groups.")
+                elif state == "old":
+                    detail += f" It is older than {ch['days']} days; run it again."
+        elif key == "name_model":
+            what = "Name model"
+            detail = {"off": "Off. Train it, start the names service and turn on anonymiser.name_model in "
+                             "config.yaml.",
+                      "down": "On, but the names service isn't answering.",
+                      "ok": f"On and answering ({ch.get('model')})."}[state]
+            if ch.get("forgotten_since"):
+                n = ch["forgotten_since"]
+                detail += (f" It was trained before {n:,} {'person was' if n == 1 else 'people were'} forgotten, so "
+                           f"it still holds what it learned from their names. Train it again on the server: "
+                           f"names-train --replace.")
+        elif key == "extra_check":
+            what = "Extra check"
+            detail = {"off": "Off in Settings, under Privacy checks.",
+                      "outside": "Off: your own model is at an outside address, so it never reads what the other "
+                                 "passes missed.",
+                      "down": "Off: your model isn't answering.",
+                      "ok": "On: your own model reads each payload after the replacements."}[state]
+        else:
+            what = "Your own model"
+            detail = {"lan": "On this network.",
+                      "outside": "At an outside address, so it is treated as outside: it reads stand-ins only "
+                                 "and the extra check doesn't run.",
+                      "unknown": "Where it runs couldn't be checked: the model gateway didn't answer."}[state]
+        rows.append({"ok": ch["ok"], "what": what, "detail": detail})
+    return rows
+
+
+def _checks_now(c, st: dict, tz) -> str:
+    """The privacy checks in a line: how the last test went, and where the extra check is on."""
+    recall = next((ch for ch in st["checks"] if ch["key"] == "recall"), {})
+    if recall.get("mentions"):
+        n = recall["mentions"]
+        when = recall["at"].astimezone(tz).strftime("%-d %b")
+        test = f"The last test, on {when}, caught {round(recall['recall'] * n):,} of {n:,} names."
+    else:
+        test = "They haven't been tested on your own chats yet."
+    on = {k: bool(c.get(f"anonymiser.{k}")) for k in ("llm_sweep", "llm_sweep_mcp")}
+    where = ("on" if all(on.values()) else "off" if not any(on.values())
+             else f"{'on' if on['llm_sweep'] else 'off'} for the outside model and "
+                  f"{'on' if on['llm_sweep_mcp'] else 'off'} for connected apps")
+    return f"{test} The extra check is {where}."
+
+
+@router.get("/requests", response_class=HTMLResponse)
+def requests_page(request: Request):
+    """Requests (#226): the requests waiting for your OK, the kinds approved for 30 days, and one list of
+    everything that left this server. Testing the checks and the names found have pages of their own."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        gate_st = gate.status(conn, c)
+        finds = _finds(conn, tz)
+        ctx = {"waiting": _waiting(conn, tz),
+               "approved": [{"kind": k, "title": outbound.purpose_label(k), "reviewer": k in cfg.CHECK_JOB_TYPES,
+                             "until": (v + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz)}
+                            for k, v in sorted(outbound.approvals(conn).items(), key=lambda kv: kv[1])],
+               "sent_total": conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0],
+               "sent": _sent_rows(conn, tz, SENT_FIRST_ROWS), "budget": _budget_wait(conn, c, tz),
+               "gate_wait": _held_kinds(conn, "waiting_gate"), "unreadable": _ordinary_finds(conn, c)["unreadable"]}
+    return render(request, "requests.html", mode=c.get("analysis.outside.require_preview") or "per_job_type",
+                  outside_on=cfg.outside_enabled(c), gate_open=gate_st["open"],
+                  gate_reasons=gate.reasons(gate_st), checks_now=_checks_now(c, gate_st, tz),
+                  replaced=sum(f["active"] for f in finds), retired=sum(f["retired"] for f in finds), **ctx)
+
+
+@router.get("/requests/waiting/{pid}", response_class=HTMLResponse)
+def requests_preview(request: Request, pid: int):
+    """One waiting request, exactly as it would be sent, with the same answers as on the list."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        found = _waiting(conn, cfg.tz(c), pid)
+    if not found:
+        return RedirectResponse("/requests?msg=" + quote_plus("That request is no longer waiting.") + "#waiting", status_code=303)
+    return render(request, "requests_preview.html", w=found[0],
+                  mode=c.get("analysis.outside.require_preview") or "per_job_type")
+
+
+@router.get("/requests/checks", response_class=HTMLResponse)
+def requests_checks(request: Request, text: str = "", sample: bool = False):
+    """The privacy checks: what each says now, and a text before and after them. The example runs the
+    anonymiser only when asked for (sample=1 or your own text): on every visit it loaded the name checks into this
+    process and asked the names service for nothing (#161)."""
+    text = text.strip()[:2000]
+    asked = bool(text or sample)
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        gate_st = gate.status(conn, c)
+        example = _sample(conn, c, text) if asked else None
+        has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
+    return render(request, "requests_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c)),
+                  sample=example, asked=asked, has_messages=has_messages, text=text,
+                  own_reads=c.get("analysis.own_model_reads") or "names")
+
+
+@router.get("/requests/names", response_class=HTMLResponse)
+def requests_names(request: Request):
+    """The names the checks found: how many are replaced in every text, and retiring a bad batch."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        finds, ordinary = _finds(conn, tz), _ordinary_finds(conn, c)
+    return render(request, "requests_names.html", finds=finds, ordinary=ordinary, today=datetime.now(tz).date())
+
+
+# Who saves finds that are then replaced in every later text, as the pages name them (#132).
+FIND_SOURCES = {"presidio": "Name finder", "name_model": "Name model", "llm_sweep": "Extra check"}
+
+
+def _finds(conn, tz) -> list[dict]:
+    """Saved finds by who found them: how many are replaced everywhere, how many are retired, and the latest."""
+    by = {r[0]: r for r in conn.execute(
+        """SELECT source, count(*) FILTER (WHERE retired_at IS NULL), count(*) FILTER (WHERE retired_at IS NOT NULL),
+                  max(created_at)
+           FROM pseudonyms WHERE source = ANY(%s) GROUP BY source""", (list(FIND_SOURCES),))}
+    return [{"source": s, "what": w, "active": by[s][1] if s in by else 0, "retired": by[s][2] if s in by else 0,
+             "last": by[s][3].astimezone(tz) if s in by else None} for s, w in FIND_SOURCES.items()]
+
+
+def _ordinary_finds(conn, c) -> dict:
+    """The saved finds that are only ordinary English words (#138): the words replaced everywhere, for you to check,
+    and how many are retired. Shown on this server only."""
+    try:
+        anon = Anonymiser(conn, c)
+        active, retired = anon.ordinary_finds(), anon.ordinary_finds(retired=True)
+    except Exception:  # no key, so nothing saved can be read
+        return {"words": [], "active": 0, "retired": 0, "unreadable": 0}
+    return {"words": sorted({v.lower() for _i, _s, v in active}), "active": len(active), "retired": len(retired),
+            "unreadable": anon.unreadable_finds}
+
+
+@router.post("/requests/names/ordinary")
+def requests_ordinary_names(action: str = Form(...)):
+    """Retire, or restore, just the saved finds that are only ordinary English words (#138)."""
+    if action not in ("retire", "restore"):
+        return RedirectResponse("/requests/names", status_code=303)
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        ids = [i for i, _s, _v in Anonymiser(conn, c).ordinary_finds(retired=action == "restore")]
+        if ids:
+            conn.execute("UPDATE pseudonyms SET retired_at = " + ("now()" if action == "retire" else "NULL")
+                         + " WHERE id = ANY(%s)", (ids,))
+    n = len(ids)
+    if not n:
+        msg = f"No saved finds that are ordinary words were left to {action}."
+    elif action == "retire":
+        msg = (f"Retired {n:,} saved find{'s' if n != 1 else ''} that {'are' if n != 1 else 'is an'} ordinary "
+               f"word{'s' if n != 1 else ''}. A check that finds one again still replaces it in that text.")
+    else:
+        msg = (f"Restored {n:,} saved find{'s' if n != 1 else ''} that {'are' if n != 1 else 'is an'} ordinary "
+               f"word{'s' if n != 1 else ''}. They are replaced in every text again.")
+    return RedirectResponse("/requests/names?msg=" + quote_plus(msg), status_code=303)
+
+
+@router.post("/requests/names")
+def requests_retire_names(source: str = Form(...), since: str = Form(""), action: str = Form(...)):
+    """Retire, or restore, one detector's finds saved on or after a day: a bad batch stops being replaced everywhere."""
+    if source not in FIND_SOURCES or action not in ("retire", "restore"):
+        return RedirectResponse("/requests/names", status_code=303)
+    try:
+        day = date.fromisoformat(since)
+    except ValueError:
+        return RedirectResponse("/requests/names?error=" + quote_plus("Choose the first day of the finds to "
+                                                                     f"{action}."), status_code=303)
+    with db.tx() as conn:
+        tz = cfg.tz(cfg.Config.load(conn))
+        start = datetime(day.year, day.month, day.day, tzinfo=tz)
+        if action == "retire":
+            n = conn.execute("""UPDATE pseudonyms SET retired_at = now()
+                                WHERE source = %s AND created_at >= %s AND retired_at IS NULL""",
+                             (source, start)).rowcount
+        else:
+            n = conn.execute("""UPDATE pseudonyms SET retired_at = NULL
+                                WHERE source = %s AND created_at >= %s AND retired_at IS NOT NULL""",
+                             (source, start)).rowcount
+    which = f"{FIND_SOURCES[source]} finds saved on or after {day.strftime('%-d %b %Y')}"
+    if not n:
+        msg = f"No {which} were left to {action}."
+    elif action == "retire":
+        msg = (f"Retired {n:,} {which}. They are no longer replaced in every text; a check that finds one again "
+               "still replaces it there.")
+    else:
+        msg = f"Restored {n:,} {which}. They are replaced in every text again."
+    return RedirectResponse("/requests/names?msg=" + quote_plus(msg), status_code=303)
+
+
+@router.get("/requests/sent", response_class=HTMLResponse)
+def requests_sent(request: Request, page: int = 1):
+    """Every send, newest first, 50 to a page."""
+    with db.tx() as conn:
+        tz = cfg.tz(cfg.Config.load(conn))
+        total = conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0]
+        pages = max(1, -(-total // SENT_PAGE))
+        page = min(max(page, 1), pages)
+        rows = _sent_rows(conn, tz, SENT_PAGE, (page - 1) * SENT_PAGE)
+    return render(request, "requests_sent.html", sent=rows, total=total, page=page, pages=pages,
+                  first=(page - 1) * SENT_PAGE + 1, last=(page - 1) * SENT_PAGE + len(rows))
+
+
+def _decide(pid: int, action: str) -> str:
+    """Approve, approve the kind for 30 days, or decline one waiting request. Returns what to say."""
+    with db.tx() as conn:
+        # Locked: a Forget deleting this request right now (#275) finishes first, and then there is nothing to approve.
+        row = conn.execute("""SELECT job_id, job_type FROM outbound_pending WHERE id = %s AND status = 'pending'
+                              FOR UPDATE""", (pid,)).fetchone()
+        if not row:  # decided already, or deleted with what it was made from
+            return "That request is no longer waiting."
+        job_id, job_type = row
+        label = outbound.purpose_label(job_type)
+        if action in ("approve", "approve_type"):
+            conn.execute("UPDATE outbound_pending SET status = 'approved', decided_at = now() WHERE id = %s", (pid,))
+            if action == "approve_type":
+                outbound.approve_type(conn, job_type)
+                # the other requests of this kind that were waiting go too
+                held = [r[0] for r in conn.execute(
+                    """UPDATE outbound_pending SET status = 'approved_by_type', decided_at = now()
+                       WHERE job_type = %s AND status = 'pending' RETURNING job_id""", (job_type,))]
+                if held:
+                    conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0
+                                    WHERE id = ANY(%s) AND status = 'awaiting_approval'""", (held,))
+            conn.execute("UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0 WHERE id = %s", (job_id,))
+            return (f"Approved. {label} requests go without asking for {outbound.APPROVAL_DAYS} days."
+                    if action == "approve_type" else "Approved. It goes out once, exactly as previewed.")
+        conn.execute("UPDATE outbound_pending SET status = 'rejected', decided_at = now() WHERE id = %s", (pid,))
+        conn.execute("UPDATE jobs SET status = 'failed', last_error = 'payload rejected by you' WHERE id = %s",
+                     (job_id,))
+        return "Declined. Nothing was sent."
+
+
+@router.post("/requests/waiting/{pid}")
+def requests_decide(pid: int, action: str = Form(...), kind: str = Form("")):
+    """Your answer to one waiting request. kind, ticked, lets that kind go without asking for 30 days."""
+    if action not in ("approve", "approve_type", "reject"):
+        return RedirectResponse("/requests#waiting", status_code=303)
+    if action == "approve" and kind:
+        with db.tx() as conn:  # ticked on a page opened before Settings asked about every request
+            action = "approve" if cfg.Config.load(conn).get("analysis.outside.require_preview") == "always" else "approve_type"
+    return RedirectResponse("/requests?msg=" + quote_plus(_decide(pid, action)) + "#waiting", status_code=303)
+
+
+@router.post("/requests/waiting")
+def requests_answer(approve: str = Form(""), decline: str = Form(""), kind: str = Form("")):
+    """The same, from the list, where one form holds every request's buttons and the one tick under them."""
+    pid = _int_or_none(approve or decline)
+    if pid is None:
+        return RedirectResponse("/requests#waiting", status_code=303)
+    return requests_decide(pid, "approve" if approve else "reject", kind)
+
+
+@router.post("/requests/approved/{job_type}/stop")
+def requests_stop(job_type: str):
+    with db.tx() as conn:
+        outbound.revoke_type(conn, job_type)
+    return RedirectResponse("/requests?msg=" + quote_plus(
+        f"Stopped. {outbound.purpose_label(job_type)} requests ask you again from the next one.") + "#approved",
+        status_code=303)
