@@ -1,7 +1,7 @@
 """The person profile page: label ratings flattened into named traits, and plain-language ages."""
 from datetime import datetime, timedelta, timezone
 
-from tealeaves.api.app import _ago, _traits
+from tealeaves.api.pages.people import _ago, _traits
 
 
 def r(score, **kw):

@@ -88,7 +88,7 @@ def test_what_a_request_holds_is_counted_in_words_that_agree(payload, words):
 
 
 def test_the_name_finder_has_one_name():
-    from tealeaves.api.app import FIND_SOURCES
+    from tealeaves.api.pages.requests import FIND_SOURCES
     assert FIND_SOURCES["presidio"] == "Name finder"
     assert not [p.name for p in TEMPLATES if "Presidio" in p.read_text()]
 
