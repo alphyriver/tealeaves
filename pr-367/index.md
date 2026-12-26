@@ -258,8 +258,3 @@
 | people-read-only | `/people` | phone | people-read-only-phone.png |  |
 | not-found | `/no-such-page` | desktop | not-found-desktop.png |  |
 | not-found | `/no-such-page` | phone | not-found-phone.png |  |
-
-## Problems
-
-- ask-refused (desktop): Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)
-- ask-refused (phone): Failed to load resource: the server responded with a status of 422 (Unprocessable Entity)
