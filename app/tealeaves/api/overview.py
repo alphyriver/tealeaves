@@ -11,6 +11,7 @@ from datetime import datetime, timedelta
 
 from .. import check_status, db, eligible
 from .. import telegram_account as tg
+from . import figures
 
 VISIT_GAP = timedelta(hours=1)   # a page opened again within this is the same visit: no write
 FIRST_LOOK = timedelta(days=7)   # with no earlier visit to go by, "since" is this long ago
@@ -72,10 +73,7 @@ def waiting(conn, c, now: datetime) -> list[dict]:
                      f"{'is' if pending == 1 else 'are'} waiting for your OK.",
                      "href": "/sharing#waiting", "action": "Review requests", "primary": True})
     old = conn.execute(
-        """SELECT count(*) FROM findings f JOIN persons p ON p.id = f.person_id
-           LEFT JOIN sessions s ON s.id = f.session_id
-           WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.payload->>'owner' = 'me'
-             AND coalesce(f.payload->>'status', 'open') = 'open' AND NOT p.excluded AND p.forgotten_at IS NULL
+        f"""SELECT count(*) {figures.OPEN_LOOPS} AND f.payload->>'owner' = 'me'
              AND coalesce(s.started_at, f.created_at) < %s""", (now - OLD_LOOP,)).fetchone()[0]
     if old:
         rows.append({"key": "loops", "text": f"{_plural(old, 'thing')} you said you would do "
@@ -91,11 +89,22 @@ def new_chats(conn, c) -> int:
     return len(tg.waiting_new_chats(conn, int(c.get("filters.group_size_limit") or 50)))
 
 
+def _open_now(mine: int, theirs: int) -> str:
+    """What is open with someone, by who follows it up; empty when nothing is."""
+    if mine and theirs:
+        return f"Currently open: {_plural(mine, 'thing')} for you to follow up and {theirs:,} for them."
+    if mine or theirs:
+        return f"Currently open: {_plural(mine or theirs, 'thing')} for {'you' if mine else 'them'} to follow up."
+    return ""
+
+
 def _changes(conn, since: datetime) -> list[dict]:
     """Each tracked person, by name, with what changed since then: "lines" for the page, each with its tag, and "off",
     how many conversations one to one they are away from their usual number for that long. A count line when they had
-    conversations one to one, or none against a usual one a week or more; a line for new things left open; and a
-    line when how they come across was read again."""
+    conversations one to one, or none against a usual one a week or more; with new conversations, a line for what is
+    open now; and a line when there is a new reading of how they come across.
+
+    Follow-ups are stored again on every run, so nothing here can tell a new one from an old one (#279)."""
     me = db.me_person_id(conn)
     people = conn.execute(
         """SELECT id, display_name FROM persons WHERE tracked AND NOT excluded AND forgotten_at IS NULL
@@ -112,11 +121,12 @@ def _changes(conn, since: datetime) -> list[dict]:
            WHERE ch.kind = 'direct' AND {eligible.CONVERSATION} AND ch.counterpart_person_id = ANY(%(ids)s)
              AND s.started_at >= %(back)s
            GROUP BY 1""", {"since": since, "back": since - timedelta(weeks=USUAL_WEEKS), "ids": ids})}
-    loops = dict(conn.execute(
-        """SELECT person_id, count(*) FROM findings WHERE kind = 'open_loop' AND superseded_by IS NULL
-             AND created_at >= %s AND person_id = ANY(%s) GROUP BY 1""", (since, ids)).fetchall())
+    loops = {pid: (mine, theirs) for pid, mine, theirs in conn.execute(
+        f"""SELECT f.person_id, count(*) FILTER (WHERE f.payload->>'owner' = 'me'),
+                   count(*) FILTER (WHERE f.payload->>'owner' = 'them')
+            {figures.OPEN_LOOPS} AND f.person_id = ANY(%s) GROUP BY 1""", (ids,))}
     reread = {r[0] for r in conn.execute(
-        """SELECT DISTINCT person_id FROM findings WHERE kind = 'person_labels' AND superseded_by IS NULL
+        """SELECT DISTINCT person_id FROM findings WHERE kind = 'label' AND superseded_by IS NULL
              AND created_at >= %s AND person_id = ANY(%s)""", (since, ids))}
     statuses = check_status.latest(conn)
     trait_keys = [key for key, _name, _top in check_status.checks.TRAIT_FIELDS]
@@ -133,12 +143,12 @@ def _changes(conn, since: datetime) -> list[dict]:
         elif usual >= 1 and weeks >= 1:
             lines.append({"tag": TAGS["count"],
                           "text": f"No conversations one to one in that time, against {usual_text}."})
-        if loops.get(pid):
-            lines.append({"tag": _status_tag(statuses, ["open_loops"]),
-                          "text": f"{_plural(loops[pid], 'new thing')} left open."})
+        open_now = _open_now(*loops.get(pid, (0, 0)))
+        if new and open_now:
+            lines.append({"tag": _status_tag(statuses, ["open_loops"]), "text": open_now})
         if pid in reread:
             lines.append({"tag": _status_tag(statuses, trait_keys),
-                          "text": "How they come across was read again."})
+                          "text": "There is a new reading of how they come across."})
         out.append({"pid": pid, "name": name, "lines": lines, "off": abs(new - usual * weeks) if lines else 0})
     return out
 
@@ -194,23 +204,58 @@ def chats_line(conn, tz) -> dict | None:
     return {"text": f"{what}, {when}, brought {_plural(new or 0, 'new message')}{where}."}
 
 
-def system_line(conn) -> dict:
-    """One line about the worker and its jobs, for the link to Status."""
+def budget_resets(now: datetime) -> str:
+    """The day the monthly outside model budget starts again."""
+    return f"{(now.replace(day=1) + timedelta(days=32)).replace(day=1):%-d %b}"
+
+
+def system_line(conn, now: datetime, budget: int) -> dict:
+    """One line about the worker and its jobs, for the link to Status. Jobs for the outside model that wait for your
+    OK, its budget or the privacy checks are said too, with what they wait for and what to do (#279). budget: the
+    outside model's tokens a month, 0 for no limit; a job that needs more than all of it waits until it is raised."""
+    line = {**_worker_line(conn), "links": []}
+    held = dict(conn.execute("""SELECT CASE WHEN budget_tokens > %s AND status = 'waiting_budget' THEN 'too_large'
+                                            ELSE status END, count(*) FROM jobs
+                                WHERE status IN ('awaiting_approval', 'waiting_budget', 'waiting_gate')
+                                GROUP BY 1""", (budget,)).fetchall())
+    if not budget:  # no limit any more: the worker lets them go within a minute
+        held = {k: n for k, n in held.items() if k not in ("waiting_budget", "too_large")}
+    approval = held.pop("awaiting_approval", 0)
+    if (held or approval) and not line["busy"]:
+        line["text"] = "The worker is idle."
+    if approval:
+        line["text"] += f" {_plural(approval, 'job')} {'waits' if approval == 1 else 'wait'} for your OK."
+    if n := held.get("waiting_budget"):
+        line["text"] += (f" {_plural(n, 'job')} {'is' if n == 1 else 'are'} waiting for the outside model budget and "
+                         f"can go when it resets on {budget_resets(now)}, or once you raise it.")
+    if n := held.get("too_large"):
+        line["text"] += (f" {_plural(n, 'job')} {'needs' if n == 1 else 'need'} more than the whole outside model "
+                         f"budget, so {'it waits' if n == 1 else 'they wait'} until you raise it.")
+    if held.get("waiting_budget") or held.get("too_large"):
+        line["links"].append(("/settings/sharing#budget", "Raise the budget"))
+    if n := held.get("waiting_gate"):
+        line["text"] += (f" {_plural(n, 'job')} for the outside model {'is' if n == 1 else 'are'} waiting until every "
+                         f"privacy check passes.")
+        line["links"].append(("/privacy#checks", "See the checks"))
+    return line
+
+
+def _worker_line(conn) -> dict:
     running, waiting_n, failed = conn.execute(
         """SELECT count(*) FILTER (WHERE status = 'running'), count(*) FILTER (WHERE status = 'pending'),
                   count(*) FILTER (WHERE status = 'failed' AND NOT EXISTS (
                       SELECT 1 FROM jobs d WHERE d.dedupe_key = f.dedupe_key AND d.id > f.id AND d.status = 'done'))
            FROM jobs f""").fetchone()
     if failed:
-        return {"ok": False, "text": f"{_plural(failed, 'job')} failed and {'needs' if failed == 1 else 'need'} "
+        return {"ok": False, "busy": True, "text": f"{_plural(failed, 'job')} failed and {'needs' if failed == 1 else 'need'} "
                                      f"a look."}
     if running:
         more = f", with {waiting_n:,} more waiting" if waiting_n else ""
-        return {"ok": True, "text": f"The worker is running {_plural(running, 'job')}{more}."}
+        return {"ok": True, "busy": True, "text": f"The worker is running {_plural(running, 'job')}{more}."}
     if waiting_n:
-        return {"ok": True, "text": f"{_plural(waiting_n, 'job')} {'is' if waiting_n == 1 else 'are'} waiting for "
+        return {"ok": True, "busy": True, "text": f"{_plural(waiting_n, 'job')} {'is' if waiting_n == 1 else 'are'} waiting for "
                                     f"the worker."}
-    return {"ok": True, "text": "Every job is done and the worker is idle."}
+    return {"ok": True, "busy": False, "text": "Every job is done and the worker is idle."}
 
 
 def build(conn, c, tz, since: datetime | None, now: datetime) -> dict:
@@ -219,6 +264,7 @@ def build(conn, c, tz, since: datetime | None, now: datetime) -> dict:
     lines, tracked = since_visit(conn, since)
     return {"waiting": waiting(conn, c, now), "new_chats": new_chats(conn, c), "people": by_person(lines),
             "tracked": tracked, "since": since.astimezone(tz), "first": first,
-            "chats": chats_line(conn, tz), "system": system_line(conn),
+            "chats": chats_line(conn, tz),
+            "system": system_line(conn, now.astimezone(tz), int(c.get("analysis.outside.monthly_token_budget") or 0)),
             "messages": conn.execute("SELECT count(*) FROM messages").fetchone()[0],
             "creds": tg.api_credentials() is not None}
