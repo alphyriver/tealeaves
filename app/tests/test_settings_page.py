@@ -66,7 +66,8 @@ def test_five_sections_and_the_first_opens_on_a_computer(conn):
     assert 'class="settings wide index"' in page and "Your names" in page and "in five sections" in page
     page = _text(client.get("/settings/sharing").text)
     for words in ["Sending to an outside model", "No, everything stays here", "Asking before a send",
-                  "Where each job runs", "Checks before sending", "4 more settings appear when this is Yes"]:
+                  "Where each job runs", "Checks before sending",
+                  "3 more settings appear when this is Yes: asking before a send, where each job runs and the monthly budget."]:
         assert words in page
     assert client.get("/settings/nope", follow_redirects=False).headers["location"] == "/settings"
     for old, new in (("you", "account"), ("schedule", "importing"), ("privacy", "sharing")):
@@ -119,9 +120,8 @@ def test_sending_to_outside_no_keeps_routes_but_sends_nothing(conn):
     from tealeaves import config as cfg
     client = _client()
     page = client.get("/settings/sharing").text  # shown only with Yes, by the style sheet, and settable in one save
-    when_yes = page.split('class="when-yes"')[1].split('id="own_reads"')[0]
-    for name in ("analysis.outside.require_preview", "analysis.routes.topics", "analysis.outside.monthly_token_budget",
-                 "anonymiser.presidio"):
+    when_yes = page.split('class="when-yes"')[1].split('id="checks"')[0]
+    for name in ("analysis.outside.require_preview", "analysis.routes.topics", "analysis.outside.monthly_token_budget"):
         assert re.search(rf'name="{name}"(?![^>]*disabled)', when_yes), name
     client.post("/settings/sharing", data={"analysis.outside.enabled": "True",
                                            "analysis.outside.require_preview": "per_job_type"})
@@ -134,6 +134,59 @@ def test_sending_to_outside_no_keeps_routes_but_sends_nothing(conn):
                                            "analysis.outside.require_preview": "per_job_type"})
     c = cfg.Config.load(conn)
     assert c.get("analysis.routes.topics") == "outside" and cfg.route(c, "topics") == "local"
+
+
+@needs_db
+def test_the_checks_before_sending_show_and_save_while_the_outside_model_is_off(conn):
+    """They decide what a connected app gets too, so they never wait for a Yes to the outside model."""
+    from tealeaves import config as cfg
+    client = _client()
+    page = client.get("/settings/sharing").text
+    when_yes, rest = page.split('class="when-yes"')[1].split('id="checks"')
+    assert when_yes.count("</div>") == when_yes.count("<div")  # closed again: its own <div is before this text, the checks' at its end
+    hint = page.split('class="until-yes">')[1].split("</p>")[0]  # it names every setting it stands in for
+    assert all(title.lower() in hint for title in re.findall("<h3>([^<]+)</h3>", when_yes))
+    assert "anonymiser." not in when_yes and "answers to connected apps included" in rest
+    for name in ("anonymiser.presidio", "anonymiser.llm_sweep", "anonymiser.llm_sweep_mcp", "anonymiser.dates"):
+        assert f'name="{name}"' in rest
+    client.post("/settings/sharing", data={"analysis.outside.enabled": "False", "anonymiser.presidio": "on",
+                                           "anonymiser.llm_sweep": "on", "anonymiser.dates": "on",
+                                           "anonymiser.llm_sweep_mcp": "on"})
+    c = cfg.Config.load(conn)
+    assert c.get("anonymiser.llm_sweep_mcp") is True and not cfg.outside_enabled(c)
+    assert {k for k in _ui(conn) if k.startswith("anonymiser.")} == {"anonymiser.llm_sweep_mcp"}
+
+
+@needs_db
+def test_going_back_for_every_setting_never_switches_the_outside_model_on(conn, tmp_path, monkeypatch):
+    from tealeaves import config as cfg
+    yaml = tmp_path / "config.yaml"
+    yaml.write_text("analysis:\n  outside:\n    enabled: true\n")
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(yaml))
+    client = _client()
+    cfg.set_ui_setting(conn, "analysis.outside.enabled", False)
+    cfg.set_ui_setting(conn, "analysis.outside.monthly_token_budget", 5000)
+    conn.commit()
+    said = "Sending+to+an+outside+model+stays+No+here%2C+though+config.yaml+says+Yes."
+    where = client.post("/settings/sharing/reset", follow_redirects=False).headers["location"]
+    assert "1+setting+uses+the+config.yaml+value+again." in where and said in where
+    assert _ui(conn) == {"analysis.outside.enabled": False} and not cfg.outside_enabled(cfg.Config.load(conn))
+    where = client.post("/settings/sharing/reset", follow_redirects=False).headers["location"]
+    assert "Nothing+changed." in where and said in where
+    page = client.get("/settings/sharing").text  # its own button still does it
+    assert 'formaction="/settings/sharing/reset/analysis.outside.enabled"' in page
+    where = client.post("/settings/sharing/reset/analysis.outside.enabled", follow_redirects=False).headers["location"]
+    assert "Sending+to+an+outside+model+uses+the+config.yaml+value+again." in where and said not in where
+    assert cfg.outside_enabled(cfg.Config.load(conn))
+
+
+@needs_db
+def test_going_back_for_every_setting_can_switch_the_outside_model_off(conn):
+    from tealeaves import config as cfg
+    cfg.set_ui_setting(conn, "analysis.outside.enabled", True)
+    conn.commit()
+    where = _client().post("/settings/sharing/reset", follow_redirects=False).headers["location"]
+    assert "stays+No" not in where and not cfg.outside_enabled(cfg.Config.load(conn))
 
 
 @needs_db

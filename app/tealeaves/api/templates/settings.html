@@ -88,8 +88,9 @@
 {% else %}<form method="post" action="/settings/{{ sec.id }}" data-savebar>
 {% for r in sec.rows if not r.less and not r.outside %}{{ row(r) }}
 {% if r.id == 'outside' %}{# CSS shows one or the other by the choice above, so it works without scripts and before a save. #}
-<p class="until-yes">4 more settings appear when this is Yes: asking before a send, where each job runs, the monthly budget and the checks before sending. Connected apps go through the checks either way.</p>
-<div class="when-yes">{% for d in sec.rows if d.outside %}{{ row(d) }}{% endfor %}</div>
+{% set hidden = sec.rows|selectattr('outside')|list %}
+<p class="until-yes">{{ hidden|length }} more settings appear when this is Yes: asking before a send, where each job runs and the monthly budget.</p>
+<div class="when-yes">{% for d in hidden %}{{ row(d) }}{% endfor %}</div>
 {% endif %}{% endfor %}
 {% if sec.rows|selectattr('less')|list %}
 <h3 class="less">Changed less often</h3>

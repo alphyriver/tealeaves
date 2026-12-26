@@ -541,6 +541,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .settings .kv .whole { grid-column: 1 / -1; }
 .settings h3.less { margin: 2.25rem 0 0; font: 1.25rem/1.3 var(--serif); font-style: normal; color: var(--ink-soft); }
 .settings .save { margin: 1.25rem 0 0; }
+.settings .kv .tag { margin-left: 0; }
 /* What matters only while an outside model may be used is shown by the choice itself, so nothing waits for a save. */
 .settings .until-yes { margin: 0; padding: 0.9rem 0 1.1rem 1.1rem; border-bottom: 1px solid var(--vein); font-size: 0.87rem; color: var(--ink-soft); }
 .settings .when-yes { padding-left: 1.1rem; border-left: 2px solid var(--vein); border-bottom: 1px solid var(--vein); }
@@ -550,6 +551,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .server-yaml { margin-top: 1.25rem; }
 .server-yaml > summary { cursor: pointer; color: var(--sencha); }
 .savebar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 0.6rem 0.75rem; align-items: center; justify-content: flex-end; margin-top: 2rem; padding: 0.85rem 0 1.1rem; background: var(--paper); border-top: 1px solid var(--ink-soft); }
+.savebar button.primary { transition-property: filter; }  /* the script turns it off as the page loads: nothing moves then */
 .savebar .unsaved { margin-right: auto; font-size: 0.9rem; }
 .savebar button.primary:disabled { background: var(--track); border-color: var(--track); color: var(--ink-soft); opacity: 1; }
 html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reaches is never under the bar */

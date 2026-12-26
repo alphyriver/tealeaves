@@ -448,6 +448,8 @@ def main(argv=None) -> int:
                     page.wait_for_load_state("networkidle")
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
+                # A whole page in one picture has no scrolling, so a bar that stays in view goes where it rests.
+                page.evaluate("document.querySelectorAll('.savebar').forEach(b => b.style.position = 'static')")
                 page.screenshot(path=str(out / file), full_page=True)
                 rows.append((name, path, width_name, file, wide))
                 context.close()

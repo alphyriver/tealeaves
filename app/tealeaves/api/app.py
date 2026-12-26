@@ -1801,7 +1801,8 @@ def _settings_confirm(request, conn, c, sec, form, changes, rewrites, action="")
 @app.post("/settings/{section}/reset/{key}")
 async def reset_settings(request: Request, section: str, key: str = ""):
     """Go back to config.yaml, for one setting or for every one changed in the section: drop what the page stored.
-    It asks first where that writes summaries again, as saving the same value would."""
+    It asks first where that writes summaries again, as saving the same value would. Going back for every setting never
+    switches sending to an outside model on: that takes its own button, or Yes on the page."""
     sec = settings_page.BY_ID.get(section)
     if sec is None or (key and all(key != f.key for r in sec.rows for f in r.fields)):
         return RedirectResponse("/settings", status_code=303)
@@ -1812,6 +1813,9 @@ async def reset_settings(request: Request, section: str, key: str = ""):
         changes = settings_page.changed_here(c, cfg.load_yaml(), sources, sec)
         if key:
             changes = {k: v for k, v in changes.items() if k == key}
+        stays_off = not key and changes.get("analysis.outside.enabled") is True
+        if stays_off:
+            del changes["analysis.outside.enabled"]
         rewrites = [k for k in settings_page.CONFIRM if k in changes]
         if rewrites and form.get("confirmed") != "1":
             return _settings_confirm(request, conn, c, sec, form, changes, rewrites, action=request.url.path)
@@ -1821,7 +1825,10 @@ async def reset_settings(request: Request, section: str, key: str = ""):
     n = len(changes)
     msg = (f"{settings_page.FIELDS[key].label} uses the config.yaml value again." if key else
            f"{n} setting{'s use' if n != 1 else ' uses'} the config.yaml value again." if n else "Nothing changed.")
-    return RedirectResponse(f"/settings/{section}?msg={quote_plus(msg + notes)}", status_code=303)
+    if stays_off:
+        notes += (" Sending to an outside model stays No here, though config.yaml says Yes. To switch it on, choose Yes, "
+                  "or use its own button under See what differs.")
+    return RedirectResponse(f"/settings/{sec.id}?msg={quote_plus(msg + notes)}", status_code=303)
 
 
 @app.post("/settings/revoke/{job_type}")
