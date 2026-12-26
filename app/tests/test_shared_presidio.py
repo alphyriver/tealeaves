@@ -2,6 +2,10 @@
 one per call, several at once, got the MCP container killed for going past its memory limit."""
 import threading
 import time
+from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
+
+import pytest
 
 from tealeaves.privacy import anonymiser
 
@@ -35,3 +39,68 @@ def test_a_missing_presidio_is_remembered(monkeypatch):
     assert anonymiser.shared_presidio() is None
     assert anonymiser.shared_presidio() is None
     assert len(builds) == 1
+
+
+# ---------------------------------------------------------------- memory while it reads (#161)
+
+class _Engine:
+    """Finds the word Ana in a text, and notes how many texts it is reading at once."""
+    supported_languages = ("en",)
+
+    def __init__(self, fail=False):
+        self.fail, self.reading, self.most, self.texts = fail, 0, 0, 0
+
+    def analyze(self, text, language, entities):
+        self.reading += 1
+        self.most = max(self.most, self.reading)
+        time.sleep(0.02)  # long enough for the other threads to arrive
+        self.reading -= 1
+        self.texts += 1
+        if self.fail:
+            raise ValueError(text)
+        at = text.index("Ana")
+        return [SimpleNamespace(start=at, end=at + 3, entity_type="PERSON", score=0.9)]
+
+
+def _read(engine, texts):
+    with ThreadPoolExecutor(len(texts)) as pool:
+        return list(pool.map(lambda t: anonymiser.presidio_finds(engine, t, ["PERSON"]), texts))
+
+
+def test_threads_take_turns_and_each_gets_the_finds_of_its_own_text():
+    engine = _Engine()
+    found = _read(engine, ["x" * n + " Ana" for n in range(8)])
+    assert engine.most == 1 and engine.texts == 8
+    assert [r[0].start for r in found] == [n + 1 for n in range(8)]
+
+
+def test_a_text_presidio_fails_on_doesnt_hold_up_the_next(caplog):
+    engine = _Engine(fail=True)
+    assert _read(engine, ["one Ana", "two Ana"]) == [[], []] and engine.texts == 2
+    assert "presidio failed: ValueError" in caplog.text and "Ana" not in caplog.text
+
+
+@pytest.mark.parametrize("fail", [False, True])
+def test_memory_is_handed_back_after_each_text_and_after_the_build(monkeypatch, fail):
+    back = []
+    monkeypatch.setattr(anonymiser.ctypes, "CDLL", lambda name: SimpleNamespace(malloc_trim=back.append))
+    anonymiser.presidio_finds(_Engine(fail), "Ana", ["PERSON"])
+    assert back == [0]
+    anonymiser.presidio_finds(_Engine(), "  ", ["PERSON"])     # nothing to read
+    assert back == [0]
+    monkeypatch.setattr(anonymiser, "_build_presidio", object)
+    monkeypatch.setattr(anonymiser, "_PRESIDIO", {})
+    anonymiser.shared_presidio()
+    anonymiser.shared_presidio()
+    assert back == [0, 0]
+
+
+def _no_library(name):
+    raise OSError("no such library")
+
+
+@pytest.mark.parametrize("library", [_no_library, lambda name: object()], ids=["no library", "no malloc_trim"])
+def test_a_system_without_malloc_trim_finds_the_same(monkeypatch, library):
+    monkeypatch.setattr(anonymiser.ctypes, "CDLL", library)
+    (find,) = anonymiser.presidio_finds(_Engine(), "with Ana", ["PERSON"])
+    assert (find.start, find.end) == (5, 8)
