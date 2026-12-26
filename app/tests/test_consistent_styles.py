@@ -56,6 +56,14 @@ def test_no_label_covers_another_or_a_higher_mark():
                     assert not (a <= x2 <= b), (strip, i, j)
 
 
+def test_a_label_goes_where_a_phone_has_room_for_it():
+    """#163: at 63% of the narrowest strip a long label ran past the edge and widened the page."""
+    assert figures._on_the_left(63, "Moved to Tampines") and not figures._on_the_left(63, "New job")
+    assert figures._on_the_left(71, "New job") and not figures._on_the_left(20, "A label longer than any phone is wide")
+    css = (TEMPLATES.parent / "static" / "tealeaves.css").read_text()
+    assert "max-width: calc(100% - var(--at)); overflow: hidden; text-overflow: ellipsis;" in css  # and one too long is cut
+
+
 def test_the_strip_has_rows_for_each_screen_width():
     keys = [k for k, _ in figures.EVENT_STRIPS]
     assert keys == ["lane", "lane_mid", "lane_narrow"]

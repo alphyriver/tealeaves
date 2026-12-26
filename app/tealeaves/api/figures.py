@@ -129,6 +129,12 @@ def years_together(conn, pid: int) -> dict | None:
             "first": keys[0], "last": keys[-1], "span": span}
 
 
+def _on_the_left(left: float, text: str) -> bool:
+    """Whether a label sits left of its mark: near the end of the strip, or where the narrowest strip has more room."""
+    room = (100 - left) / 100 * EVENT_STRIPS[-1][1]
+    return left > 70 or left > 50 and len(text) * EVENT_CHAR_PX + EVENT_PAD_PX > room
+
+
 def life_events(conn, pid: int, first: date, span_days: int) -> list[dict]:
     """Life events about this person or about you, placed along the years strip."""
     rows = conn.execute(
@@ -138,7 +144,7 @@ def life_events(conn, pid: int, first: date, span_days: int) -> list[dict]:
     for at, text in rows:
         left = (at.date() - first).days / span_days * 100
         if 0 <= left <= 100:
-            out.append({"left": round(left, 1), "text": text, "at": at, "flip": left > 70})
+            out.append({"left": round(left, 1), "text": text, "at": at, "flip": _on_the_left(left, text)})
     for key, strip_px in EVENT_STRIPS:
         for e, lane in zip(out, event_lanes(out, strip_px)):
             e[key] = lane
@@ -148,7 +154,7 @@ def life_events(conn, pid: int, first: date, span_days: int) -> list[dict]:
 # Widths used to keep life event labels apart on the years strip: the narrowest the strip gets at each of the
 # stylesheet's screen widths (1200px and up, 761px and up with the menu beside it, a phone), and a generous
 # width per character of the italic label.
-EVENT_STRIPS = (("lane", 860), ("lane_mid", 460), ("lane_narrow", 330))
+EVENT_STRIPS = (("lane", 860), ("lane_mid", 460), ("lane_narrow", 280))
 EVENT_CHAR_PX = 7.5
 EVENT_PAD_PX = 12
 
