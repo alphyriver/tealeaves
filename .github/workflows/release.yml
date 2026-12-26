@@ -295,6 +295,8 @@ jobs:
       # release is a draft: a published one can't change. GitHub renames files that start with a dot.
       - name: Add the compose file and its settings
         run: |
+          # A job run again after it published: the files are there, and nothing can replace them.
+          if [ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq .draft)" = false ]; then exit 0; fi
           file() { gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/$1?ref=${RELEASE_SHA}"; }
           file compose.example.yaml > compose.yaml
           file .env.example > example.env

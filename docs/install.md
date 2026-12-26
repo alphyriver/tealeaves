@@ -169,9 +169,10 @@ Settings page and the environment. Secrets are files and never config keys, so n
 lines into `.env`.
 
 - Settings in `.env` reach `app/docker-compose.yml` too, so you can keep that file and delete `config.yaml`.
-- To move to `compose.example.yaml` instead, copy each file in `app/secrets/` into the new `secrets/` folder
-  before the first start. The `keys` service then uses them instead of making new ones. This includes
-  `pseudonym.key`, `session.key`, `postgres_password` and the admin password.
+- To move to the release's `compose.yaml` instead (the [first steps](#from-an-empty-folder-to-a-running-app)
+  download it), copy each file in `app/secrets/` into the new `secrets/` folder before the first start. The `keys`
+  service then uses them instead of making new ones. This includes `pseudonym.key`, `session.key`,
+  `postgres_password` and the admin password.
 - The new stack starts with its own empty database, so restore your newest backup into it, as
   [backups](backups.md) describes.
 
