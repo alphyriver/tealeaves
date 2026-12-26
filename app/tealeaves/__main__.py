@@ -7,7 +7,7 @@
   api                       run the settings and approvals web page
   mcp                       run the MCP server
   push-metrics              push rollups and pipeline metrics to VictoriaMetrics now, even if unchanged
-  telegram-login            log in for the Telegram API pull from a terminal (the web UI's Telegram page does the same)
+  telegram-login            log in for the Telegram API pull from a terminal (the web UI's Add chats page does the same)
   anonymiser-eval [FILE]    measure how much the anonymiser catches on a labelled test set
   anonymiser-eval --archive measure it on your own chats, with your contacts' names standing in for unknown names
   names                     run the name-detection model service the anonymiser asks
@@ -103,9 +103,9 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
     stand in for the names of people who aren't: messages that mention one are cleaned with the contacts' pass and
     the saved finds left out, so only Presidio, the local-model sweep and the capitalised-word pass can catch them.
     With a name-detection model (#67, detector), it is measured on its own and with the other passes, by mentions
-    written in lower case, on held-out people (split: person id -> bool, the people a trained model never saw), and
-    by the ordinary English words it replaces in n random messages. Only counts come back; no text or name leaves
-    this function."""
+    written in lower case, on held-out people (split: person id -> bool, the people a trained model never saw;
+    without it their counts are None, not measured), and by the ordinary English words it replaces in n random
+    messages. Only counts come back; no text or name leaves this function."""
     import re
 
     from .db import me_person_id
@@ -130,6 +130,8 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
                                    "missed_with_model_capitalised", "missed_with_model_caps",
                                    "missed_with_model_caps_lower", "held_out_mentions", "held_out_missed",
                                    "random_messages", "random_words", "ordinary_replaced")})
+        if split is None:
+            out.update(held_out_mentions=None, held_out_missed=None)
     if not names:
         return out
     pattern = re.compile(r"(?<![\w@])(?:" + "|".join(re.escape(x) for x in sorted(names, key=len, reverse=True))
@@ -147,7 +149,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         with_model._known_names = lambda: []
 
     def held(f: str) -> bool:
-        return bool(split) and any(split(p) for p in owners[f.lower()])
+        return any(split(p) for p in owners[f.lower()])
 
     sweep = bool(c.get("anonymiser.llm_sweep")) and llm is not None
     for (body,) in rows:
@@ -173,8 +175,9 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         left = pattern.findall(capped)
         out["missed_with_model_caps"] += len(left)
         out["missed_with_model_caps_lower"] += sum(1 for f in left if not f[:1].isupper())
-        out["held_out_mentions"] += sum(1 for _s, _e, f in found if held(f))
-        out["held_out_missed"] += sum(1 for f in left if held(f))
+        if split is not None:
+            out["held_out_mentions"] += sum(1 for _s, _e, f in found if held(f))
+            out["held_out_missed"] += sum(1 for f in left if held(f))
         spans = with_model._name_model_spans(body)
         for s, e, f in found:
             if names_train._covered(body, s, e, spans):
@@ -197,11 +200,12 @@ def _name_model_kind(c, kind: str | None) -> str:
     return kind or ("service" if c.get("anonymiser.name_model.enabled") else "none")
 
 
-def _name_detector(c, kind: str):
+def _name_detector(conn, c, kind: str):
     """(detector, split, model) for anonymiser-eval --archive: the names service, or a model loaded here, which
-    people count as held out (a trained model's own split, also behind the service, else the default), and what the
-    model is (names.identity; for the service, what it says it serves)."""
-    from .privacy import names, names_train
+    people count as held out (a trained model's own split, also behind the service, else the default; None for
+    weights of another archive or of one they don't name, #231), and what the model is (names.identity; for the
+    service, what it says it serves)."""
+    from .privacy import gate, names, names_train
 
     if kind == "none":
         return None, None, None
@@ -222,6 +226,8 @@ def _name_detector(c, kind: str):
         except FileNotFoundError as e:
             sys.exit(f"anonymiser-eval: {e}")
         model = names.identity(detector)
+    if gate.archive_problem(conn, model):
+        return detector, None, model
     if model.get("kind") == "trained":
         st = names_train.Settings(seed=int(model.get("seed") or st.seed),
                                   test_share=float(model.get("test_share") or st.test_share))
@@ -237,7 +243,7 @@ def cmd_anonymiser_eval(a):
     from . import config as cfg
     from . import db
     from .llm import LLM
-    from .privacy import names_train
+    from .privacy import gate, names_train
     from .privacy.anonymiser import Anonymiser
 
     if a.archive:
@@ -251,9 +257,10 @@ def cmd_anonymiser_eval(a):
             hold = (names_train.holding_gpu(conn, "name model check", wait=not a.no_wait) if on_gpu
                     else contextlib.nullcontext())
             with hold:
-                detector, split, model = _name_detector(c, kind)
+                detector, split, model = _name_detector(conn, c, kind)
                 r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector,
                                     split=split)
+                problem = gate.archive_problem(conn, model) if model else None
             conn.rollback()  # nothing found here is kept
             with db.tx() as c2:
                 cfg.set_state(c2, "anonymiser_archive_recall",
@@ -287,9 +294,14 @@ def cmd_anonymiser_eval(a):
         print(f"  with the name model and the capitalised-word pass (the reviewing model's label tasks): "
               f"{r['mentions'] - r['missed_with_model_caps']} caught ({rec_all:.1%}); written in lower case "
               f"{share(lower - r['missed_with_model_caps_lower'], lower)}")
-        print(f"  people a trained model never saw: "
-              f"{share(r['held_out_mentions'] - r['held_out_missed'], r['held_out_mentions'])} mentions caught by "
-              f"everything together")
+        if problem:
+            why = ("the model was trained on another archive" if problem == "other_archive"
+                   else "it isn't known which archive the model was trained on")
+            print(f"  people a trained model never saw: not measured, as {why}")
+        else:
+            print(f"  people a trained model never saw: "
+                  f"{share(r['held_out_mentions'] - r['held_out_missed'], r['held_out_mentions'])} mentions caught by "
+                  f"everything together")
         per = 1000 * r["ordinary_replaced"] / r["random_words"] if r["random_words"] else 0.0
         print(f"  in {r['random_messages']} random messages the name model replaced {r['ordinary_replaced']} ordinary "
               f"English words ({per:.1f} per 1,000 words)")

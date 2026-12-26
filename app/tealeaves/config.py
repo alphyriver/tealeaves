@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -33,7 +34,7 @@ DEFAULTS: dict[str, Any] = {
         "platforms": {
             "telegram": {"api_pull": False,
                          # which chats the API pull fetches (telegram_account.SELECTION_MODES): each chat is
-                         # switched on or off on the Telegram page; a new chat is pulled under all_except,
+                         # switched on or off on the Chats page; a new chat is pulled under all_except,
                          # left out under only, and left out but asked about under ask (the default)
                          "selection": "ask",
                          # fetch and show the pictures of the people you track or analyse, and your own (#156)
@@ -599,6 +600,17 @@ def get_state(conn, key: str, default: Any = None) -> Any:
     """Internal runtime state kept in settings under the state. prefix."""
     row = conn.execute("SELECT value FROM settings WHERE key = %s", (f"state.{key}",)).fetchone()
     return row[0] if row else default
+
+
+def archive_id(conn) -> str:
+    """This database's own random id, made the first time it is asked for (db.migrate asks at every start) and never
+    changed (#231). It tells which archive the name model was trained on: a restored backup carries it, and a wiped
+    database gets another."""
+    if (known := get_state(conn, "archive_id")) is None:
+        conn.execute("""INSERT INTO settings (key, value, source) VALUES ('state.archive_id', %s, 'state')
+                        ON CONFLICT (key) DO NOTHING""", (json.dumps(uuid.uuid4().hex),))
+        known = get_state(conn, "archive_id")  # another process's, when it was first
+    return known
 
 
 def claim_state(conn, key: str, value: dict) -> bool:

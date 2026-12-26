@@ -291,6 +291,12 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         health.mark_down(conn, str(e))
         conn.commit()
         log.warning("[%s] %s waits: %s", queue, job_type, e)
+    except outbound.SourceGone as e:  # deleted while the model read it: nothing was stored or sent (#307)
+        conn.rollback()
+        finish_run(conn, run_id, "held", {"reason": str(e)})
+        jobs.again(conn, job_id, str(e))
+        conn.commit()
+        log.info("[%s] %s runs again: %s", queue, job_type, e)
     except outbound.OverBudget as e:
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})

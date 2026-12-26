@@ -52,6 +52,68 @@ def test_the_image_has_age_and_the_backup_script():
     assert "Sunday" not in text
 
 
+@pytest.mark.parametrize("compose", [APP / "docker-compose.yml", REPO / "compose.example.yaml"], ids=lambda p: p.name)
+def test_every_backup_setting_reaches_the_backup_service(compose):
+    # .env only fills in the compose file: a setting it doesn't pass on does nothing (#330).
+    env = yaml.safe_load(compose.read_text())["services"]["backup"]["environment"]
+    script = (APP / "postgres" / "backup.sh").read_text()
+    settings = dict(re.findall(r"^\w+=\$\{(BACKUP_(?:AT|KEEP_\w+)):-([^}]+)\}", script, re.M))
+    assert set(settings) == {"BACKUP_AT", "BACKUP_KEEP_DAILY", "BACKUP_KEEP_WEEKLY"}
+    for name, default in settings.items():
+        assert env[name] == f"${{{name}:-{default}}}", name
+    listed = dict(re.findall(r"^# (BACKUP_\w+)=(\S+)", (REPO / ".env.example").read_text(), re.M))
+    assert {n: listed.get(n) for n in settings} == settings
+    docs = (REPO / "docs" / "backups.md").read_text()
+    assert all(f"`{n}`" in docs for n in settings)
+
+
+def _backup_once(tmp_path, **env) -> subprocess.CompletedProcess:
+    """The script's `once` in a folder of its own, with stand-ins for the database and age."""
+    tools = tmp_path / "bin"
+    tools.mkdir(exist_ok=True)
+    for name, does in (("psql", "exit 0"), ("pg_dump", "echo dump"), ("age", 'cat > "$4"')):  # age -R key -o file
+        (tools / name).write_text(f"#!/bin/sh\n{does}\n")
+        (tools / name).chmod(0o755)
+    (tmp_path / "key").write_text("age1synthetic\n")
+    return subprocess.run(["bash", str(APP / "postgres" / "backup.sh"), "once"], capture_output=True, text=True,
+                          env={"PATH": f"{tools}:{os.environ['PATH']}", "BACKUP_DIR": str(tmp_path / "backups"),
+                               "BACKUP_RECIPIENT_FILE": str(tmp_path / "key"), **env})
+
+
+def _old_copies(tmp_path, n: int = 9) -> None:
+    for folder in ("daily", "weekly"):
+        (tmp_path / "backups" / folder).mkdir(parents=True)
+        for d in range(1, n + 1):
+            f = tmp_path / "backups" / folder / f"tealeaves-2026-01-0{d}-023000.dump.age"
+            f.touch()
+            os.utime(f, (0, 0))
+
+
+def _kept(tmp_path) -> tuple[int, int]:
+    return tuple(len(list((tmp_path / "backups" / f).glob("tealeaves-*.dump.age"))) for f in ("daily", "weekly"))
+
+
+@pytest.mark.parametrize("env, kept", [({}, (7, 4)), ({"BACKUP_KEEP_DAILY": "3", "BACKUP_KEEP_WEEKLY": "2"}, (3, 2)),
+                                       ({"BACKUP_KEEP_DAILY": "1", "BACKUP_KEEP_WEEKLY": "0"}, (1, 0))])
+def test_as_many_copies_stay_as_the_settings_say(tmp_path, env, kept):
+    _old_copies(tmp_path)
+    r = _backup_once(tmp_path, **env)
+    assert r.returncode == 0, r.stderr
+    assert _kept(tmp_path) == kept
+    newest = max((tmp_path / "backups" / "daily").glob("tealeaves-*.dump.age"))
+    assert newest.name > "tealeaves-2026-02" and newest.read_text() == "dump\n"   # tonight's copy is one of them
+
+
+@pytest.mark.parametrize("name, value", [("BACKUP_KEEP_DAILY", "0"), ("BACKUP_KEEP_DAILY", "week"),
+                                         ("BACKUP_KEEP_DAILY", "-1"), ("BACKUP_KEEP_DAILY", "08"),
+                                         ("BACKUP_KEEP_WEEKLY", "none"), ("BACKUP_KEEP_WEEKLY", "1.5")])
+def test_a_number_of_copies_that_makes_no_sense_stops_before_anything_is_deleted(tmp_path, name, value):
+    _old_copies(tmp_path)
+    r = _backup_once(tmp_path, **{name: value})
+    assert r.returncode == 1 and f"{name} must be a whole number" in r.stderr and f"not {value}" in r.stderr
+    assert _kept(tmp_path) == (9, 9)
+
+
 def test_a_post_quantum_key_is_named_as_the_reason_and_the_docs_make_the_kind_that_works():
     # Debian 12's age (1.1.1) can't encrypt to the post-quantum keys that age 1.4 makes by default (#87).
     text = (APP / "postgres" / "backup.sh").read_text()

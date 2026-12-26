@@ -2,6 +2,7 @@
 wait_for_db retrying until Postgres answers, migrations running once, the Grafana role's password being set
 from secrets, and the owner's person row. Needs DATABASE_URL (see conftest.py)."""
 import os
+import re
 import secrets as pysecrets
 
 import psycopg
@@ -149,3 +150,40 @@ def test_a_fresh_database_gets_every_migration_in_order(monkeypatch, tmp_path):
     finally:
         with psycopg.connect(base, autocommit=True) as admin:
             admin.execute("DROP DATABASE IF EXISTS cov_fresh WITH (FORCE)")
+
+
+def test_migrate_makes_the_archive_id_once_and_a_restored_copy_keeps_it(conn):
+    """#231: made at the first start, so every backup from then on carries it."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    db.migrate()
+    first = cfg.get_state(conn, "archive_id")
+    assert re.fullmatch(r"[0-9a-f]{32}", first)
+    db.migrate()
+    assert cfg.archive_id(conn) == cfg.get_state(conn, "archive_id") == first
+    # a restore brings the settings rows back into a new database: the id comes with them
+    saved = conn.execute("SELECT key, value::text, source FROM settings").fetchall()
+    conn.execute("TRUNCATE settings")
+    with conn.cursor() as cur:
+        cur.executemany("INSERT INTO settings (key, value, source) VALUES (%s, %s, %s)", saved)
+    conn.commit()
+    db.migrate()
+    assert cfg.archive_id(conn) == first
+    conn.execute("TRUNCATE settings")  # a wipe: another archive
+    assert cfg.archive_id(conn) != first
+
+
+def test_two_callers_get_the_same_archive_id(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves import db
+    real = cfg.get_state
+
+    def raced(c, key, default=None):  # another process makes the id just after this one saw there was none
+        got = real(c, key, default)
+        if c is conn and got is None:
+            with db.tx() as other:
+                cfg.set_state(other, key, "made-first")
+        return got
+
+    monkeypatch.setattr(cfg, "get_state", raced)
+    assert cfg.archive_id(conn) == "made-first"

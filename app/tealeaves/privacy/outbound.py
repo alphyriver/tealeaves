@@ -204,7 +204,7 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         if any(r[0] for r in conn.execute("SELECT excluded OR forgotten_at IS NOT NULL FROM persons WHERE id = ANY(%s) "
                                           "ORDER BY id FOR SHARE", (list(person_ids),)).fetchall()):
             raise PermissionError("job involves an excluded person; it never goes to the outside model")
-    if not _lock_sources(conn, session_ids):
+    if not lock_sources(conn, session_ids):
         raise SourceGone("a conversation this was made from was deleted meanwhile; it is made again from what is left")
 
     est_tokens = len(clean.json()) // 3 + 1500
@@ -254,7 +254,7 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     return llm.complete_json(job_type, messages, schema, route="outside", gate=GATE)
 
 
-def _lock_sources(conn, session_ids) -> bool:
+def lock_sources(conn, session_ids) -> bool:
     """Whether every conversation is still there. They stay locked until the transaction ends, so deleting them waits
     and then finds the row held from them (purge_previews locks them first, #275)."""
     ids = sorted({int(x) for x in session_ids or ()})
@@ -284,7 +284,7 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_
     if not row:
         # Lock the item while the preview is stored: a Forget deleting it right now finishes first, and then there is
         # nothing to hold. The same for its conversations.
-        if not _lock_sources(conn, session_ids):
+        if not lock_sources(conn, session_ids):
             return "gone"
         if check_item_id is not None and not conn.execute(
                 "SELECT 1 FROM check_items WHERE id = %s FOR KEY SHARE", (check_item_id,)).fetchone():

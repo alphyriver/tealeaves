@@ -318,13 +318,16 @@ def test_anonymiser_eval_on_the_archive_measures_a_name_model(conn, secrets, mon
 
 
 def test_anonymiser_eval_uses_a_trained_models_own_split_and_waits_for_the_gpu(conn, secrets, monkeypatch, capsys):
+    from tealeaves import config as cfg
     from tealeaves.privacy import names, names_train
     _archive_with_names(conn)
     conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.name_model.device', '\"cuda\"', 'ui')")
     conn.commit()
     pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Esperanza Villalobos'").fetchone()[0]
     seed = next(s for s in range(100) if names_train.held_out(pid, s, 0.5))
-    model = _NameModel(["espie"], meta={"settings": {"seed": seed, "test_share": 0.5}})
+    model = _NameModel(["espie"], meta={"settings": {"seed": seed, "test_share": 0.5},
+                                        "archive_id": cfg.archive_id(conn)})
+    conn.commit()
     model.kind, model.name = "trained", "v1"
     from tealeaves import jobs
     held = []
@@ -336,6 +339,31 @@ def test_anonymiser_eval_uses_a_trained_models_own_split_and_waits_for_the_gpu(c
     assert waited == [False] and held[0]["by"] == "name model check" and jobs.gpu_hold(conn) is None
     assert "  people a trained model never saw: 3 of 3 (100.0%) mentions caught by everything together" in \
         capsys.readouterr().out
+
+
+@pytest.mark.parametrize("trained_on,why", [
+    ({"archive_id": "another"}, "the model was trained on another archive"),
+    ({}, "it isn't known which archive the model was trained on"),
+])
+def test_anonymiser_eval_keeps_no_held_out_figure_for_weights_of_another_archive(conn, secrets, monkeypatch, capsys,
+                                                                               trained_on, why):
+    """#231: ids mean other people in another archive, so who the model held out can't be told here."""
+    from tealeaves import config as cfg
+    from tealeaves.privacy import names, names_train
+    _archive_with_names(conn)
+    cfg.archive_id(conn)
+    conn.commit()
+    pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Esperanza Villalobos'").fetchone()[0]
+    seed = next(s for s in range(100) if names_train.held_out(pid, s, 0.5))
+    model = _NameModel(["espie"], meta={"settings": {"seed": seed, "test_share": 0.5}, **trained_on})
+    model.kind, model.name = "trained", "v1"
+    monkeypatch.setattr(names, "load", lambda c, kind: model)
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "trained")
+    assert f"  people a trained model never saw: not measured, as {why}" in capsys.readouterr().out.splitlines()
+    state = cfg.get_state(conn, "anonymiser_archive_recall")
+    assert state["held_out_mentions"] is None and state["held_out_missed"] is None and state["mentions"] == 3
+    assert state["model"]["archive_id"] == trained_on.get("archive_id")
 
 
 def test_anonymiser_eval_asks_the_names_service_when_it_is_switched_on(conn, secrets, monkeypatch, capsys):
@@ -350,7 +378,8 @@ def test_anonymiser_eval_asks_the_names_service_when_it_is_switched_on(conn, sec
     pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Esperanza Villalobos'").fetchone()[0]
     seed = next(s for s in range(100) if names_train.held_out(pid, s, 0.5) and not names_train.held_out(pid, s, 0.2))
     serving = {"kind": "trained", "model": "v1", "threshold": 0.5, "trained_at": "2026-12-20T00:00:00+00:00",
-               "seed": seed, "test_share": 0.5}
+               "seed": seed, "test_share": 0.5, "archive_id": cfg.archive_id(conn)}
+    conn.commit()
     answer = {"ok": True, **serving}
 
     class Remote(_NameModel):
