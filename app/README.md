@@ -37,7 +37,8 @@ the worker and Ollama get the GPU through `runtime: nvidia` (the compose file sa
 `docker info | grep -i runtimes` doesn't list `nvidia`, run
 `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`. Then
 `docker run --rm --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi`
-should list the card.
+should list the card. Without a card, Ollama can run on the processor with `OLLAMA_RUNTIME=runc` in `.env`, which is
+[slow](../docs/install.md#without-an-nvidia-gpu); the worker here still needs one.
 
 1. Copy this `app` folder to the server, for example `/opt/tealeaves`, and `cd` into it.
 2. Make the secrets and data folders:

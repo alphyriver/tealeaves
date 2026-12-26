@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
 # End-to-end check of both ways from Postgres 16 to 19 on synthetic data, for CI and for trying it before a real
 # upgrade. Fills a Postgres 16 volume (migrations, a synthetic export, embeddings for the hnsw index), then:
-#   1. runs tools/upgrade_postgres.sh and starts Postgres 19 on the copy;
+#   1. runs tools/upgrade_postgres.sh and starts Postgres 19 on the copy, with the stock image and with the tealeaves
+#      one, which the script uses when it is on the machine;
 #   2. starts the tealeaves Postgres image (postgres/Dockerfile) with the old volume mounted, as an install still on
 #      0.6.0 or older does for one start (docs/upgrading-postgres.md), so it upgrades by itself; then restarts it
 #      (nothing to do the second time) and starts it once more with no old data, as a new install would. Each of
 #      these runs with every capability dropped but CHOWN, SETUID, SETGID and DAC_OVERRIDE, and no-new-privileges.
 # Each time it checks that the app connects with its password, finds nothing left to migrate and sees the same
 # data; at the end, Postgres 16 still opens the old volume with the same data. Needs docker and the app installed
-# (pip install ".[test]"). Run from the app folder. PG_IMAGE skips the build and uses that image for step 2.
+# (pip install ".[test]"). Run from the app folder. PG_IMAGE skips the build and uses that image instead.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -16,13 +17,14 @@ RUN=tlcheck$$
 WORK=$(mktemp -d)
 OLD_VOL=${RUN}_pgdata
 NEW_VOL=${RUN}_pgdata19
+OWN_VOL=${RUN}_pgdata19own
 AUTO_VOL=${RUN}_pgdata19auto
 FRESH_VOL=${RUN}_pgdata19fresh
 EMPTY_VOL=${RUN}_pgdataempty
 PORT=${PORT:-55432}
 cleanup() {
   docker rm -f "$RUN-old" "$RUN-new" "$RUN-auto" "$RUN-fresh" >/dev/null 2>&1 || true
-  docker volume rm -f "$OLD_VOL" "$NEW_VOL" "$AUTO_VOL" "$FRESH_VOL" "$EMPTY_VOL" >/dev/null 2>&1 || true
+  docker volume rm -f "$OLD_VOL" "$NEW_VOL" "$OWN_VOL" "$AUTO_VOL" "$FRESH_VOL" "$EMPTY_VOL" >/dev/null 2>&1 || true
   rm -rf "$WORK"
 }
 trap cleanup EXIT
@@ -86,20 +88,25 @@ EOF
 BEFORE=$(counts); echo "$BEFORE"
 docker stop "$RUN-old" >/dev/null && docker rm "$RUN-old" >/dev/null
 
-echo "== Upgrade"
-OLD_DATA="$OLD_VOL" NEW_DATA="$NEW_VOL" SECRETS="$WORK/secrets" BACKUPS="$WORK/backups" bash tools/upgrade_postgres.sh
+if [ -z "${PG_IMAGE:-}" ]; then PG_IMAGE=tealeaves-postgres:check; docker build -q -t "$PG_IMAGE" postgres >/dev/null; fi
 
-echo "== Postgres 19 on the copy"
-docker run -d --name "$RUN-new" -p "127.0.0.1:$PORT:5432" -e POSTGRES_DB=tealeaves -e POSTGRES_USER=tealeaves \
-  -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password -v "$NEW_VOL:/var/lib/postgresql" \
-  -v "$WORK/secrets:/run/secrets/tealeaves:ro" pgvector/pgvector:0.8.7-pg19 >/dev/null
-wait_ready "$RUN-new"
-checks "$RUN-new"
-docker rm -f "$RUN-new" >/dev/null
+script_upgrade() {  # $1: the Postgres 19 image, $2: its volume
+  echo "== Upgrade with the script, to $1"
+  OLD_DATA="$OLD_VOL" NEW_DATA="$2" NEW_IMAGE="$1" SECRETS="$WORK/secrets" BACKUPS="$WORK/backups" bash tools/upgrade_postgres.sh
+
+  echo "== Postgres 19 on the copy"
+  docker run -d --name "$RUN-new" -p "127.0.0.1:$PORT:5432" -e POSTGRES_DB=tealeaves -e POSTGRES_USER=tealeaves \
+    -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password -v "$2:/var/lib/postgresql" \
+    -v "$WORK/secrets:/run/secrets/tealeaves:ro" "$1" >/dev/null
+  wait_ready "$RUN-new"
+  checks "$RUN-new"
+  docker rm -f "$RUN-new" >/dev/null
+}
+script_upgrade pgvector/pgvector:0.8.7-pg19 "$NEW_VOL"
+script_upgrade "$PG_IMAGE" "$OWN_VOL"
 echo "Script upgrade passed."
 
 echo "== The tealeaves Postgres image upgrades by itself"
-if [ -z "${PG_IMAGE:-}" ]; then PG_IMAGE=tealeaves-postgres:check; docker build -q -t "$PG_IMAGE" postgres >/dev/null; fi
 # As a hardened deploy runs it (#16): every capability dropped but the four a Postgres container needs, so the upgrade
 # must work without CAP_FOWNER.
 HARDENED=(--cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE
