@@ -43,7 +43,7 @@ def test_one_pgvector_version_everywhere():
     """CI, the screenshots, the quick start and the documents use the version the released image has (#368)."""
     found = {}
     for path in ("app/postgres/Dockerfile", ".github/workflows/ci.yml", ".github/workflows/screenshots.yml",
-                 "app/quickstart/compose.yaml", "app/README.md", "CLAUDE.md"):
+                 "app/quickstart/compose.yaml", "docs/developer/development.md", "CLAUDE.md"):
         found[path] = set(re.findall(r"pgvector/pgvector:([\w.-]+)", (REPO / path).read_text()))
     assert len(set.union(*found.values())) == 1 and all(found.values()), found
     assert re.fullmatch(r"[\d.]+-pg19", *set.union(*found.values()))
@@ -72,7 +72,7 @@ def test_postgres_16_data_stops_the_image_with_what_to_do(tmp_path):
     assert done.returncode == 1 and "started" not in done.stdout
     assert "is from Postgres 16, which this version of tealeaves can't read" in done.stderr
     assert "Nothing was changed. Run tealeaves 0.11.0 first" in done.stderr
-    assert "docs/postgres.md" in done.stderr and (REPO / "docs" / "postgres.md").exists()
+    assert "/blob/v0.11.0/docs/upgrading-postgres.md" in done.stderr  # at a tag, so the steps never move
     assert not list(data.iterdir())  # no new database in its place
 
 

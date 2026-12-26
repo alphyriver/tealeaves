@@ -1,3 +1,5 @@
+> **No longer current.** Kept as a record of how tealeaves was planned, with the names and paths of that time. For today's app, see the [release notes](../../../CHANGELOG.md).
+
 # tealeaves docs: changelog
 
 Live docs (working copies):

@@ -21,7 +21,7 @@ model_list:
       model: openai/qwen2.5-14b-instruct
       api_base: http://192.168.1.20:8080/v1
       api_key: os.environ/MODEL_SERVER_API_KEY
-  - model_name: local-reader-alt          # for the model bake-off (decision 4)
+  - model_name: local-reader-alt          # only for comparing two models (model-bakeoff)
     litellm_params:
       model: openai/qwen3-14b
       api_base: http://192.168.1.20:8080/v1
@@ -33,7 +33,7 @@ model_list:
       api_key: os.environ/MODEL_SERVER_API_KEY
   - model_name: outside-reader            # off until a route is set to outside; any model LiteLLM supports
     litellm_params:
-      model: anthropic/claude-sonnet-5-5    # one example: provider/model
+      model: anthropic/claude-sonnet-5-5    # one example, as provider/model
       api_key: os.environ/OUTSIDE_MODEL_API_KEY
       max_tokens: 4096
 

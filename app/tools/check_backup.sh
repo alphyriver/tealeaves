@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# The backup and restore drill (#4, docs/backups.md) on synthetic data, for CI and for trying before relying on the
-# backups. Starts the tealeaves Postgres image with a synthetic export and embeddings, runs the backup service's
+# The backup and restore drill (#4, docs/guides/backups.md) on synthetic data, for CI and for trying before relying on
+# the backups. Starts the tealeaves Postgres image with a synthetic export and embeddings, runs the backup service's
 # `once` with a key made here, decrypts the backup, restores it into a new database on the same server and checks
 # the row counts and the vector index; restores it again on a second, empty server, as on a new machine (#276), and
 # checks the dashboards' access, signing in, the counts and an import there; checks that old copies are pruned; then
@@ -93,7 +93,7 @@ AFTER=$(counts tealeaves_restore); echo "$AFTER"
 
 echo "== Restore on a new, empty server"
 # A second server from the same image, as on a new machine: its first start makes the roles (postgres/roles.sql),
-# which a one-database dump doesn't carry. Then the steps docs/backups.md gives for a new server.
+# which a one-database dump doesn't carry. Then the steps docs/guides/backups.md gives for a new server.
 docker run -d --name "$RUN-new" -p "127.0.0.1:$PORT2:5432" \
   -e POSTGRES_DB=tealeaves -e POSTGRES_USER=tealeaves -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
   -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" "$PG_IMAGE" >/dev/null

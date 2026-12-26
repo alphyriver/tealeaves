@@ -1,6 +1,6 @@
 # Architecture overview
 
-A short map of how tealeaves fits together. The full design, with every table, metric and dashboard, is the design doc (snapshot `2026-12-18_design-doc_v2.md`); where the code differs, see `2026-12-18_poc-build-notes.md`.
+A short map of how tealeaves fits together, kept in step with the code. The first design documents are in [history](history/README.md); they describe the plan of December 2026, not today's app.
 
 ## Flow
 
@@ -16,7 +16,7 @@ A short map of how tealeaves fits together. The full design, with every table, m
                           │          local LLM jobs via LiteLLM → Ollama or your own model server
                           ├────────► VictoriaMetrics ──► Grafana dashboards
                           │
-         api (web UI) ◄───┤   settings, tracking, approvals, outbound log, preview
+         api (web UI) ◄───┤   settings, people, chats, requests, checks, findings
          mcp server  ◄────┘   pseudonymised answers for AI clients
                                (an outside model as a route only if you opt in)
 ```
@@ -25,18 +25,18 @@ A short map of how tealeaves fits together. The full design, with every table, m
 
 | Service | Role |
 |---|---|
-| postgres | The one store: messages, sessions, scores, rollups, model results, pseudonyms (encrypted), settings, the job queue and the Checks labels |
+| postgres | The one store: messages, sessions, scores, rollups, model results, pseudonyms (encrypted), settings, the job queue and the reviewing model's answers |
 | importer | Watches `data/inbox` for exports; optional nightly Telegram pull, which also fetches changed profile pictures (`photos.py`, `person_photos`). They are kept in the database, or encrypted in an S3 bucket with `storage.photos: s3` (`s3.py`); between rounds the importer runs the queued S3 deletes |
-| worker | Sessions, sentiment, stats, rollups, local LLM jobs, metric push. Needs the GPU |
+| worker | Sessions, sentiment, stats, rollups, local LLM jobs, metric push. Uses the GPU for mood scoring |
 | ollama | Local models and `bge-m3` embeddings. Optional (`--profile ollama`): any OpenAI-compatible model server, such as llama-server, can take its place |
 | litellm | One endpoint for local models and, only if you opt in, an outside model |
 | api | FastAPI and HTMX web UI, including the Ask page, where your own model answers questions about your chats from the conversation summaries (`ask.py`, the `ask` job) |
 | names | The name-detection model the anonymiser asks (offsets back, never text). Optional (`--profile names`); its one-off training job is `names-job` (`--profile train`) |
-| mcp | MCP server for AI clients: five read tools, and three check tools that read conversations with stand-ins and save the reviewing model's labels. Each token, made on the Apps page, may call only the tools in its scope |
-| backup | An encrypted copy of the database every night (`pg_dump` through age to your public key), kept 7 nightly and 4 weekly; Status shows the last one. `docs/backups.md` |
+| mcp | MCP server for AI clients: ten read tools, four of which return free text and answer only while the privacy checks pass, and three check tools that read conversations with stand-ins and save the reviewing model's labels ([the list](../reference/stability.md#mcp-tools)). Each token, made on the Apps page, may call only the tools in its scope |
+| backup | An encrypted copy of the database every night (`pg_dump` through age to your public key), kept 7 nightly and 4 weekly; Status shows the last one ([backups](../guides/backups.md)) |
 | victoriametrics, grafana | Optional (`--profile obs`) if you don't already run them |
 
-Ports bind to `127.0.0.1` by default. Setup is in `app/README.md`.
+Ports bind to `127.0.0.1` by default. In the released `compose.yaml`, a one-off `keys` service also runs first and makes the secrets. Setup is in [installing](../install/install.md).
 
 ## Design rules
 
@@ -60,4 +60,4 @@ Ports bind to `127.0.0.1` by default. Setup is in `app/README.md`.
 
 ## Run records and ground truth
 
-Built: an `analysis_runs` table that every rollup and finding points to, and `metric_rollups_history` for earlier rollups (`runs.py`, migration 003). Checks built since: the reviewing model's labels, blind pair judgements and trait ratings (`check_items`, migrations 014, 017 and 024), given through the MCP server's work tools with stand-ins in place of every name, each answer marked with the model the MCP client reported (`check_jobs.py`). The owner's own mood check-ins, closeness and TIPI ratings and hand labels were taken off the pages in #39, and their storage went in #232 (migration 037): tealeaves holds only what the models make. Still planned: read-only notebook access.
+Every rollup and finding points to a row in `analysis_runs`, and `metric_rollups_history` keeps earlier rollups (`runs.py`, migration 003). The checks are the reviewing model's labels, blind pair judgements and trait ratings (`check_items`, migrations 014, 017 and 024), given through the MCP server's check tools with stand-ins in place of every name, each answer marked with the model the MCP client reported (`check_jobs.py`). The owner's own mood check-ins, closeness and TIPI ratings and hand labels were taken off the pages in #39, and their storage went in #232 (migration 037): tealeaves holds only what the models make. Read-only access for notebooks is built too (`notebooks/`, as the `grafana_ro` role), as are run exports to Parquet (`run_export.py`): see [run exports and notebooks](../guides/run-exports-and-notebooks.md).

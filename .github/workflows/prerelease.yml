@@ -5,7 +5,7 @@
 # filled in, and pushes them as ghcr.io/<owner>/<repo>/app:<tag> (and app-gpu, app-postgres) plus sha-<commit>.
 # Then it creates the GitHub release v<tag> on that commit, marked as a pre-release and never as latest.
 # It never moves the `latest` image or the X.Y tag, and never replaces a release that exists, so
-# release-please and the published releases are unaffected. Details: docs/releasing.md.
+# release-please and the published releases are unaffected. Details: docs/developer/releasing.md.
 name: Pre-release images
 
 on:

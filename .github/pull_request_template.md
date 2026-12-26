@@ -14,7 +14,7 @@ After: what they see or what happens now.
 <!-- A short paragraph: the parts that changed (migrations, settings, jobs, pages). -->
 
 ## Tests
-<!-- Full suite with DATABASE_URL set (app/README.md, Development): N passed, coverage X%. Name the new tests. -->
+<!-- Full suite with DATABASE_URL set (docs/developer/development.md): N passed, coverage X%. Name the new tests. -->
 
 ## Screenshots
 <!--

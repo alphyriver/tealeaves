@@ -87,7 +87,7 @@ def migrate() -> list[str]:
             conn.commit()
             for name, recorded, actual in collation_mismatches(conn):
                 log.warning("database %s records collation version %s, but the server's system library has %s: "
-                            "rebuild its indexes once (docs/postgres.md, Collation versions)",
+                            "rebuild its indexes once (docs/install/postgres.md, Collation versions)",
                             name, recorded, actual)
         finally:
             conn.execute("SELECT pg_advisory_unlock(424242)")

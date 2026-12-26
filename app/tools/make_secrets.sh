@@ -18,13 +18,13 @@ mk session.key "$(fernet)"
 mk admin_password "$(rand)"   # the built-in admin's password for the web pages (#6)
 [ -e secrets/outside_model_api_key ] || : > secrets/outside_model_api_key   # leave empty until you choose to use an outside model
 [ -e secrets/model_server_api_key ] || : > secrets/model_server_api_key   # only if your own model server needs a key
-[ -e secrets/backup_age_recipient ] || : > secrets/backup_age_recipient   # the backups' age public key (docs/backups.md)
+[ -e secrets/backup_age_recipient ] || : > secrets/backup_age_recipient   # the backups' public key (docs/guides/backups.md)
 # Each service mounts its secret files one by one (#208), so every file has to exist: these stay empty until used.
 empty() { [ -e "secrets/$1" ] || { : > "secrets/$1"; echo "created secrets/$1 (empty until you use it)"; }; }
-empty telegram_api_id      # the Telegram pull: from https://my.telegram.org (app/README.md)
+empty telegram_api_id      # the Telegram pull: from https://my.telegram.org (docs/guides/importing.md)
 empty telegram_api_hash
 empty oidc_client_secret   # single sign-on, if your provider gives the client a secret
-empty s3_access_key        # profile pictures in S3 (storage.photos: s3, docs/privacy.md), only if you choose it
+empty s3_access_key        # profile pictures in S3 (docs/reference/privacy.md), only if you choose it
 empty s3_secret_key
 # Before 0.10.2 the outside model's key was secrets/anthropic_api_key: carried over once, then no longer read.
 if [ -s secrets/anthropic_api_key ] && [ ! -s secrets/outside_model_api_key ]; then

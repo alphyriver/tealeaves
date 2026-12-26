@@ -10,7 +10,7 @@
 # commit and publishes the release with the image digests added. If a run fails after the draft exists,
 # re-run its failed jobs from the Actions tab.
 #
-# Setup and how to write commit messages: docs/releasing.md.
+# Setup and how to write commit messages: docs/developer/releasing.md.
 name: Release
 
 on:
@@ -61,7 +61,7 @@ jobs:
         uses: googleapis/release-please-action@27f1e904f8f8f51ba798e71484ab92895a74d0dc # v5.0.4
         with:
           # Optional RELEASE_PLEASE_TOKEN: pull requests opened with the default token don't start CI
-          # (docs/releasing.md). Settings come from release-please-config.json and the manifest.
+          # (docs/developer/releasing.md). Settings come from release-please-config.json and the manifest.
           token: ${{ secrets.RELEASE_PLEASE_TOKEN || github.token }}
           config-file: release-please-config.json
           manifest-file: .release-please-manifest.json
@@ -291,8 +291,8 @@ jobs:
       POSTGRES_DIGEST: ${{ needs.images.outputs.postgres-digest }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      # docs/install.md downloads both from the latest release, so they always fit its images (#329). Added while the
-      # release is a draft: a published one can't change. GitHub renames files that start with a dot.
+      # docs/install/install.md downloads both from the latest release, so they always fit its images
+      # (#329). Added while the release is a draft: a published one can't change. GitHub renames files that start with a dot.
       - name: Add the compose file and its settings
         run: |
           # A job run again after it published: the files are there, and nothing can replace them.
@@ -322,7 +322,7 @@ jobs:
 
           All are linux/amd64, built from ${RELEASE_SHA} (the app images with that commit baked in), and carry
           provenance and an SBOM. Each also has a build provenance attestation signed by GitHub; check one with
-          \`gh attestation verify oci://${image}:${VERSION} -R ${GITHUB_REPOSITORY}\`. To run them, see [running a release](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/releasing.md#running-a-release-on-the-server).
+          \`gh attestation verify oci://${image}:${VERSION} -R ${GITHUB_REPOSITORY}\`. To run them, see [installing](https://github.com/${GITHUB_REPOSITORY}/blob/${TAG}/docs/install/install.md).
           NOTES
           fi
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" \

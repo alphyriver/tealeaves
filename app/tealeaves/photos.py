@@ -42,7 +42,7 @@ S3_SECRETS = ("s3_access_key", "s3_secret_key")
 DELETE_BATCH = 50  # S3 deletes tried per housekeeping round
 transport = None  # an httpx transport for S3, set by tests only
 MAX_BYTES = 64 * 1024
-BROWSER_SECONDS = 24 * 3600  # how long a browser may keep a picture, also after Forget (docs/privacy.md)
+BROWSER_SECONDS = 24 * 3600  # how long a browser may keep a picture, also after Forget (docs/reference/privacy.md)
 # The types served, by their first bytes. Never SVG, which can carry a script.
 _MAGIC = ((b"\xff\xd8\xff", "image/jpeg"), (b"\x89PNG\r\n\x1a\n", "image/png"))
 
@@ -116,8 +116,8 @@ def place(c: cfg.Config) -> tuple[str | None, str | None]:
             (" is" if len(missing) == 1 else " are") + " not set"
     if problem not in _warned:
         _warned.add(problem)
-        log.warning("%s; until it is, no profile picture is fetched or shown, and none is deleted (docs/privacy.md)",
-                    problem)
+        log.warning("%s; until it is, no profile picture is fetched or shown, and none is deleted "
+                    "(docs/reference/privacy.md)", problem)
     return None, problem
 
 
