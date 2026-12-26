@@ -82,10 +82,12 @@ def test_since_your_last_visit_tags_each_line_by_how_it_was_made(conn):
     assert since.count("Ana") == 1
     assert "All 1 tracked person" in flat
     # once the open loops are checked against a second model and agree, the line says so
-    conn.execute("INSERT INTO metric_status (metric, status, figure) VALUES ('open_loops', 'agree', '{}')")
+    conn.execute("""INSERT INTO metric_status (metric, status, figure, at) VALUES ('open_loops', 'agree',
+                    '{"rater": "r", "checks": [{"n": 12, "agree": true, "unit": "conversations"}]}', '2026-12-18 12:00+00')""")
     conn.commit()
     assert check_status.latest(conn)["open_loops"]["status"] == "agree"
-    assert re.search(r"Counted Currently open: 1 thing for you to follow up and 1 for them\. Models agree", _flat(_client().get("/").text))
+    said = "Models agreed on sampled examples over 12 conversations, last checked on 18 Dec 2026"
+    assert f"Counted Currently open: 1 thing for you to follow up and 1 for them. {said}" in _flat(_client().get("/").text)
 
 
 def test_conversations_in_a_chat_kept_out_arent_counted_until_it_is_allowed_again(conn):

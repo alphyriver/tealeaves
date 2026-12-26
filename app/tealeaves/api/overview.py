@@ -1,9 +1,9 @@
 """The Overview, the home page (#222): what waits for you, what changed for the people you track since your last
 visit, one line about your chats and one about the system.
 
-Each line about a person is tagged with how it was made: Counted (exact counts), Model, not checked (the local
-model, not yet set against a second model), or Models agree / Models disagree (check_status), so a reading by a
-model never passes for a count. Only counts and stand-in free page text are built here; no message text.
+Each line about a person is tagged with how it was made, in check_status's words: Counted (exact counts), Model, not
+checked (the local model, not yet set against a second model), or that the two models agreed or disagreed on sampled
+examples, with how many and when (#290). So a reading by a model never passes for a count. Only counts and stand-in free page text are built here; no message text.
 """
 from __future__ import annotations
 
@@ -19,10 +19,7 @@ OLD_LOOP = timedelta(days=14)    # your own open loops older than this wait for 
 USUAL_WEEKS = 12                 # a person's usual conversations a week, from the weeks before "since"
 PEOPLE_ROWS = 12
 
-TAGS = {"count": ("Counted", check_status.TAG_CLASS["descriptive"]),
-        "unchecked": ("Model, not checked", check_status.TAG_CLASS["unchecked"]),
-        "agree": ("Models agree", check_status.TAG_CLASS["agree"]),
-        "disagree": ("Models disagree", check_status.TAG_CLASS["disagree"])}
+COUNTED = (check_status.STATUSES["descriptive"], check_status.TAG_CLASS["descriptive"], "")  # as check_status.tag
 
 
 def visit(conn, account_id: int | None, now: datetime) -> datetime | None:
@@ -48,16 +45,6 @@ def last_visit(conn, account_id: int | None, now: datetime) -> datetime | None:
     if row is None or row[0] is None:
         return None
     return row[0] if now - row[0] > VISIT_GAP else row[1]
-
-
-def _status_tag(statuses: dict, keys: list[str]) -> tuple[str, str]:
-    """The tag for a line made by the local model, from the stored statuses of the metrics it rests on."""
-    got = [statuses.get(k, {}).get("status") for k in keys]
-    if got and all(s == "agree" for s in got):
-        return TAGS["agree"]
-    if any(s == "disagree" for s in got):
-        return TAGS["disagree"]
-    return TAGS["unchecked"]
 
 
 def _plural(n: int, one: str, many: str | None = None) -> str:
@@ -98,7 +85,7 @@ def _open_now(mine: int, theirs: int) -> str:
     return ""
 
 
-def _changes(conn, since: datetime) -> list[dict]:
+def _changes(conn, since: datetime, tz=None) -> list[dict]:
     """Each tracked person, by name, with what changed since then: "lines" for the page, each with its tag, and "off",
     how many conversations one to one they are away from their usual number for that long. A count line when they had
     conversations one to one, or none against a usual one a week or more; with new conversations, a line for what is
@@ -128,7 +115,7 @@ def _changes(conn, since: datetime) -> list[dict]:
     reread = {r[0] for r in conn.execute(
         """SELECT DISTINCT person_id FROM findings WHERE kind = 'label' AND superseded_by IS NULL
              AND created_at >= %s AND person_id = ANY(%s)""", (since, ids))}
-    statuses = check_status.latest(conn)
+    statuses = check_status.latest(conn, tz)
     trait_keys = [key for key, _name, _top in check_status.checks.TRAIT_FIELDS]
     weeks = max((datetime.now(since.tzinfo) - since).days / 7, 0)
     out = []
@@ -138,29 +125,29 @@ def _changes(conn, since: datetime) -> list[dict]:
         usual = usual_n / USUAL_WEEKS
         usual_text = f"a usual {usual:.0f} a week" if usual >= 1 else "fewer than 1 a week usually"
         if new:
-            lines.append({"tag": TAGS["count"],
+            lines.append({"tag": COUNTED,
                           "text": f"{_plural(new, 'new conversation')} one to one, against {usual_text}."})
         elif usual >= 1 and weeks >= 1:
-            lines.append({"tag": TAGS["count"],
+            lines.append({"tag": COUNTED,
                           "text": f"No conversations one to one in that time, against {usual_text}."})
         open_now = _open_now(*loops.get(pid, (0, 0)))
         if new and open_now:
-            lines.append({"tag": _status_tag(statuses, ["open_loops"]), "text": open_now})
+            lines.append({"tag": check_status.tag(statuses, ["open_loops"]), "text": open_now})
         if pid in reread:
-            lines.append({"tag": _status_tag(statuses, trait_keys),
+            lines.append({"tag": check_status.tag(statuses, trait_keys),
                           "text": "There is a new reading of how they come across."})
         out.append({"pid": pid, "name": name, "lines": lines, "off": abs(new - usual * weeks) if lines else 0})
     return out
 
 
-def since_visit(conn, since: datetime, limit: int = PEOPLE_ROWS) -> tuple[list[dict], int]:
+def since_visit(conn, since: datetime, tz=None, limit: int = PEOPLE_ROWS) -> tuple[list[dict], int]:
     """(lines, tracked people): what changed for each tracked person since then, a line at a time with its tag."""
-    people = _changes(conn, since)
+    people = _changes(conn, since, tz)
     lines = [{"pid": p["pid"], "name": p["name"], **line} for p in people for line in p["lines"]]
     return lines[:limit], len(people)
 
 
-def changed_most(conn, since: datetime, quieter: dict, last: dict, limit: int) -> list[dict]:
+def changed_most(conn, since: datetime, quieter: dict, last: dict, limit: int, tz=None) -> list[dict]:
     """The tracked people whose chats changed most since then, for the top of People (#227): {"pid", "text", "tag"}.
     Whoever is much quieter than their own past year comes first (quieter: {person_id: that note}); then the people
     furthest from their usual number of conversations; then whoever has something new; then whoever you talked to last
@@ -168,11 +155,11 @@ def changed_most(conn, since: datetime, quieter: dict, last: dict, limit: int) -
     def talked(pid):
         return -last[pid].timestamp() if last.get(pid) else 0
 
-    people = sorted(_changes(conn, since), key=lambda p: (
+    people = sorted(_changes(conn, since, tz), key=lambda p: (
         p["pid"] not in quieter, -p["off"], not p["lines"], talked(p["pid"])))
     out = []
     for p in people[:limit]:
-        line = ({"text": quieter[p["pid"]], "tag": TAGS["count"]} if p["pid"] in quieter
+        line = ({"text": quieter[p["pid"]], "tag": COUNTED} if p["pid"] in quieter
                 else p["lines"][0] if p["lines"] else {"text": "Nothing new.", "tag": None})
         out.append({"pid": p["pid"], **line})
     return out
@@ -261,7 +248,7 @@ def _worker_line(conn) -> dict:
 def build(conn, c, tz, since: datetime | None, now: datetime) -> dict:
     first = since is None
     since = since or now - FIRST_LOOK
-    lines, tracked = since_visit(conn, since)
+    lines, tracked = since_visit(conn, since, tz)
     return {"waiting": waiting(conn, c, now), "new_chats": new_chats(conn, c), "people": by_person(lines),
             "tracked": tracked, "since": since.astimezone(tz), "first": first,
             "chats": chats_line(conn, tz),
