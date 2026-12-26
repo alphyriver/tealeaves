@@ -3,7 +3,41 @@
 Tests that need a database take the conn fixture: DATABASE_URL must point at a pgvector Postgres that the
 tests may wipe (CI starts one). Each such test module skips itself when DATABASE_URL is unset.
 """
+import ipaddress
+import socket
+
 import pytest
+
+
+def _local(host) -> bool:
+    if host is None or host in ("", b"", "localhost", b"localhost"):
+        return True
+    try:
+        return ipaddress.ip_address(host.decode() if isinstance(host, bytes) else host).is_loopback
+    except ValueError:
+        return False
+
+
+@pytest.fixture(autouse=True)
+def _no_network():
+    """Tests reach this computer only. The settings' default addresses are short names such as victoriametrics, which
+    a home network's DNS can turn into a real server: a test would then wait on it, or send it made-up figures."""
+    look_up, connect = socket.getaddrinfo, socket.socket.connect
+
+    def getaddrinfo(host, *args, **kwargs):
+        if not _local(host):
+            raise socket.gaierror(socket.EAI_NONAME, "tests don't use the network")
+        return look_up(host, *args, **kwargs)
+
+    def local_connect(self, address):
+        if self.family in (socket.AF_INET, socket.AF_INET6) and not _local(address[0]):
+            raise ConnectionRefusedError("tests don't use the network")
+        return connect(self, address)
+
+    with pytest.MonkeyPatch.context() as own:  # its own, so a test that undoes its changes keeps this one
+        own.setattr(socket, "getaddrinfo", getaddrinfo)
+        own.setattr(socket.socket, "connect", local_connect)
+        yield
 
 
 @pytest.fixture()
