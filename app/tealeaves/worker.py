@@ -300,7 +300,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
     except outbound.OverBudget as e:
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
-        jobs.finish(conn, job_id, "waiting_budget", str(e))
+        jobs.hold(conn, job_id, "waiting_budget", str(e), budget_tokens=e.tokens)
         conn.commit()
     except Exception as e:
         if conn.broken:  # the database went away mid-job: loop() reconnects and puts the job back

@@ -26,7 +26,7 @@ from . import budget as tb
 from . import retrieval
 from . import tiny
 from . import topic_groups
-from .sessions import session_messages
+from .sessions import ends, in_part, read_counts, read_totals, session_messages
 
 log = logging.getLogger(__name__)
 
@@ -279,19 +279,19 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
     person_ids = [chat[1]] if chat[1] else []
     todo = sessions_needing_summary(ctx.conn, chat_id, version, model, tiny.skipped_sql(ctx.c))
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
-    done = trimmed = 0
+    done, reads = 0, []
     for sid, started, chash in todo:
-        rows = session_messages(ctx.conn, sid, limit)
+        whole = session_messages(ctx.conn, sid)
+        rows = ends(whole, limit)
         if not any(r[4] for r in rows):
             continue
         system = fill(template, owner=ctx.me_name)
         bud = ctx.budget("session_summary", system)
         sent, user = tb.keep_ends(rows, lambda rs: transcript(ctx, rs, started), bud)
-        user = tb.shorten(user, bud)  # one message longer than the whole window
-        ref = {"message_ids": [r[0] for r in sent], "content_hash": chash}
-        if len(sent) < len(rows):
-            ref["fit"] = {"messages": [len(sent), len(rows)]}
-            trimmed += 1
+        fitted = tb.shorten(user, bud)  # one message longer than the whole window
+        read = read_counts(len(whole), len(rows), len(sent), cut=fitted != user)
+        user = fitted
+        ref = {"message_ids": [r[0] for r in sent], "content_hash": chash, "read": read}
         res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid])
         _store(ctx, kind="summary",
                job_key=_job_key("session_summary", f"session:{sid}", chash, model, version),
@@ -306,15 +306,16 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
             jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=55 if retrieval.on(ctx.c) else 95)
         ctx.conn.commit()  # checkpoint after every session: a crash loses at most one
         done += 1
+        reads.append(read)
     # Reduce steps for this person, and the Self profile, once the map step is done.
     if chat[0] == "direct" and chat[1]:
         for t in ("open_loops", "topics", "person_labels"):
             jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=60)
     jobs.enqueue(ctx.conn, "self_profile", {}, priority=80, delay_seconds=300)
     jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)
-    out = {"chat_id": chat_id, "summarised": done, "pending_before": len(todo)}
-    if trimmed:
-        out["fit"] = f"{trimmed} of {done} conversations shortened to fit the model"
+    out = {"chat_id": chat_id, "summarised": done, "pending_before": len(todo), "read": read_totals(reads)}
+    if out["read"]["in_part"]:
+        out["fit"] = f"{out['read']['in_part']} of {done} conversations read in part"
     return out
 
 
@@ -368,6 +369,9 @@ def _allowed_person(ctx: Ctx, person_id: int) -> bool:
 
 # ---------------------------------------------------------------- open loops
 
+OPEN_LOOPS_MESSAGES = 120  # most messages of a conversation read for open loops, its start and end kept
+
+
 def job_open_loops(ctx: Ctx, scope: dict) -> dict:
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
@@ -380,7 +384,7 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
                job_key=_job_key("open_loops", f"person:{pid}", "rolling", ctx.model_for(ctx.route("open_loops")),
                                 version),
                supersede_prefix=f"open_loops|person:{pid}|", rows=[])
-        return {"loops": 0}
+        return {"person_id": pid, "loops": 0}
     sessions, chosen = _pick(ctx, "open_loops", sessions, None)
     ref_map, lines = _refs(sessions)
     other = _name(ctx, pid)
@@ -388,13 +392,15 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
     bud = ctx.budget("open_loops", system)
     # Chunk the transcripts by tokens so each call fits the model's context (#81); a session too long for one
     # call alone keeps its first and last messages.
-    blocks, shortened = [], 0
+    blocks, reads = [], {}
     for ref, started, _p in lines:
-        rows = session_messages(ctx.conn, ref_map[ref], 120)
+        whole = session_messages(ctx.conn, ref_map[ref])
+        rows = ends(whole, OPEN_LOOPS_MESSAGES)
         head = f"=== {ref} ({_fmt_time(started, ctx, start)}) ===\n"
         kept, block = tb.keep_ends(rows, lambda rs, head=head: head + transcript(ctx, rs, start), bud)
-        shortened += len(kept) < len(rows)
         blocks.append(tb.shorten(block, bud))
+        reads[ref_map[ref]] = read_counts(len(whole), len(rows), len(kept), cut=blocks[-1] != block)
+    shortened = sum(map(in_part, reads.values()))
     chunks = ["\n\n".join(blocks[i] for i in idx) for idx in tb.pack(blocks, bud)]
     loops, route, model = [], "local", ctx.llm.local_alias
     for ch in chunks:
@@ -411,14 +417,15 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
         owner = "me" if str(lp.get("owner")).lower() in ("me", "self", ctx.me_name.lower()) else "them"
         rows.append({"person_id": pid, "session_id": sid, "window_start": start, "window_end": end,
                      "route": route, "model": model, "prompt_version": version,
-                     "input_ref": {"session_ids": list(ref_map.values()), "fit": fit},
+                     "input_ref": {"session_ids": list(ref_map.values()), "fit": fit, "read": reads[sid]},
                      "payload": {"text": lp.get("text"), "owner": owner, "kind": lp.get("kind", "promise"),
                                  "status": lp.get("status", "open") if lp.get("status") in ("open", "done", "dropped") else "open"}})
     _still_there(ctx, ref_map.values())
     _store(ctx, kind="open_loop", job_key=_job_key("open_loops", f"person:{pid}", "rolling", model, version),
            supersede_prefix=f"open_loops|person:{pid}|", rows=rows)
-    return {"person_id": pid, "loops": len(rows), "fit": f"{len(chunks)} call{'s' if len(chunks) != 1 else ''}"
-            + (f", {shortened} long conversation{'s' if shortened != 1 else ''} shortened" if shortened else "")}
+    return {"person_id": pid, "loops": len(rows), "read": read_totals(list(reads.values())),
+            "fit": f"{len(chunks)} call{'s' if len(chunks) != 1 else ''}"
+            + (f", {shortened} long conversation{'s' if shortened != 1 else ''} read in part" if shortened else "")}
 
 
 # ---------------------------------------------------------------- topics

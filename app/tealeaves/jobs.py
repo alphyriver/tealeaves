@@ -30,7 +30,8 @@ def dedupe_key(job_type: str, scope: dict) -> str:
 
 def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
             delay_seconds: int = 0) -> int:
-    """Queue a job, or raise the priority of the same job already waiting. Returns the job's id either way."""
+    """Queue a job, or raise the priority of the same job already waiting. What a waiting job needs of the outside
+    model budget is forgotten, since what it would send has changed. Returns the job's id either way."""
     scope = scope or {}
     key = dedupe_key(job_type, scope)
     run_after = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
@@ -39,7 +40,7 @@ def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
            VALUES (%s, %s, %s, %s, %s, %s)
            ON CONFLICT (dedupe_key)
              WHERE status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')
-           DO UPDATE SET priority = LEAST(jobs.priority, EXCLUDED.priority)
+           DO UPDATE SET priority = LEAST(jobs.priority, EXCLUDED.priority), budget_tokens = NULL
            RETURNING id""",
         (queue_for(job_type), job_type, Jsonb(scope), key, priority, run_after),
     ).fetchone()
@@ -93,13 +94,14 @@ def again(conn, job_id: int, why: str) -> None:
     finish(conn, job_id, "done", f"{why}; a newer copy is queued")
 
 
-def hold(conn, job_id: int, status: str, error: str) -> None:
-    """Set a job aside in a waiting status until something else changes: the try doesn't count."""
+def hold(conn, job_id: int, status: str, error: str, budget_tokens: int | None = None) -> None:
+    """Set a job aside in a waiting status until something else changes: the try doesn't count. budget_tokens: what
+    its request needs of the outside model budget, when it waits for that."""
     if _copy_queued(conn, job_id, error):
         return
     conn.execute(
-        """UPDATE jobs SET status = %s, attempts = greatest(attempts - 1, 0), finished_at = now(), last_error = %s
-           WHERE id = %s""", (status, error[:4000], job_id))
+        """UPDATE jobs SET status = %s, attempts = greatest(attempts - 1, 0), finished_at = now(), last_error = %s,
+                  budget_tokens = %s WHERE id = %s""", (status, error[:4000], budget_tokens, job_id))
 
 
 def wait_for_model(conn, job_id: int, error: str, seconds: int) -> None:
