@@ -91,7 +91,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
            tracked: str = "", tracked_page: int = 1):
     """The people you track first (the 4 that changed most since your last visit), then everyone else in a table of
     50 a page that you can search, filter and sort. ?tracked=all pages through every tracked person instead, 50 a
-    page (?tracked_page=N). Rows are selected with a checkbox and acted on together (#227, people.js); ?done= and the
+    page (?tracked_page=N). Rows are selected with a checkbox and acted on together (#227, selection.js); ?done= and the
     rest say what an action did."""
     account = getattr(request.state, "account", None)
     q, who = q.strip(), who if who in PEOPLE_WHO else "all"

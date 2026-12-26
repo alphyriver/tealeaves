@@ -1,9 +1,11 @@
-/* The people selected on People (#227). The selection is kept for this tab (ids only, never names) while you page,
-   search, filter and sort, so two copies of one person can be found by different searches and then merged. The bar
-   counts everyone selected, and says how many of them aren't on this page. An action that worked clears it. */
+/* The rows selected on People (#227) and on Chats (#343), each page's under a name of its own. The selection is kept for
+   this tab (ids only, never names) while you page, search, filter and sort, so two copies of one person can be found by
+   different searches and then merged. The bar counts every row selected, and says how many of them aren't on this page.
+   An action that worked clears it. */
 (() => {
   const bar = document.getElementById("pickbar");
-  const KEY = "people-selected", SENT = "people-sent", MOST = 500;
+  const kind = document.currentScript.dataset.kind;
+  const KEY = `${kind}-selected`, SENT = `${kind}-sent`, MOST = 500;
   const boxes = () => [...document.querySelectorAll('input[type=checkbox][form="pickbar"]')];
   let picked = new Set();
 
@@ -21,7 +23,8 @@
     const count = bar.querySelector("[data-count]");
     if (count.textContent !== words) count.textContent = words;
     bar.classList.toggle("on", n > 0);
-    bar.querySelector("[data-merge]").disabled = n < 2;
+    const merge = bar.querySelector("[data-merge]");
+    if (merge) merge.disabled = n < 2;
     // Those on other pages go along as hidden fields.
     bar.querySelectorAll("input[data-away]").forEach((el) => el.remove());
     bar.append(...away.map((id) => {
@@ -32,7 +35,7 @@
     }));
   }
 
-  // What the page starts with: the selection, less whoever the action just done was sent for.
+  // What the page starts with: the selection, less the rows the action just done was sent for.
   function start() {
     const sent = document.querySelector("#done[data-acted]") ? read(SENT) : [];
     picked = new Set(read(KEY).filter((id) => !sent.includes(id)));
@@ -62,5 +65,6 @@
   });
   // Back brings a page out of the browser's memory with the selection it had then.
   window.addEventListener("pageshow", (e) => { if (e.persisted) start(); });
+  document.addEventListener("htmx:afterSettle", draw);  // a row that came back is ticked as the one it replaced was
   start();
 })();
