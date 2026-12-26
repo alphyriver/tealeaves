@@ -46,7 +46,7 @@ def test_every_package_is_pinned_with_one_hash():
         assert lines
         lines = [line for line in lines if not line.startswith(lock_gpu.NEEDS)]
         for pin, digest in zip(lines[::2], lines[1::2]):
-            assert re.fullmatch(r"[a-z0-9-]+==[^\s;]+ \\", pin) and re.fullmatch(r"    --hash=sha256:[0-9a-f]{64}", digest)
+            assert re.fullmatch(r"[a-z0-9-]+(==[^\s;]+| @ https://\S+\.whl) \\", pin) and re.fullmatch(r"    --hash=sha256:[0-9a-f]{64}", digest)
 
 
 def test_a_changed_gpu_extra_or_pytorch_asks_for_new_locks(copy):
@@ -122,12 +122,41 @@ def test_versions_are_kept_unless_they_no_longer_fit(copy, monkeypatch, capsys):
 
 
 def test_pytorchs_setuptools_is_put_back_after_the_images():
+    """The same one, and past 78.1.1, which fixed a known vulnerability (#351): PyTorch's own index stops before it."""
     torch, gpu = (lock_gpu.pins(APP / "requirements" / f) for f in ("torch.txt", "gpu.txt"))
     assert gpu["setuptools"] == torch["setuptools"]
+    assert tuple(map(int, torch["setuptools"].split("."))) > (78, 1, 0)
+    assert "\nsetuptools @ https://files.pythonhosted.org/" in (APP / "requirements/torch.txt").read_text()
 
 
-def test_the_images_dependencies_come_from_the_locks():
-    installs = re.findall(r"pip install [^\n]*", (APP / "Dockerfile").read_text())
-    assert len(installs) == 6
-    assert all("--require-hashes -r /tmp/req/" in i or i.startswith("pip install --no-deps .") or
-               re.search(r"--require-hashes --index-url \S+ -r /tmp/req/torch\.txt", i) for i in installs)
+def test_pytorchs_setuptools_comes_from_pypi_within_its_cap(copy, monkeypatch):
+    asked = []
+
+    def wheel(name, version, *wants):
+        return {"metadata": {"name": name, "version": version, "requires_dist": list(wants)},
+                "download_info": {"url": f"https://example.org/{name}-{version}-py3-none-any.whl",
+                                  "archive_info": {"hashes": {"sha256": "a" * 64}}}}
+
+    def resolve(args, keep):
+        asked.append(args)
+        if len(asked) == 1:
+            return [wheel("torch", "2.11.0+cu128", "setuptools<82", "sympy"), wheel("setuptools", "78.1.0"), wheel("sympy", "1.0")]
+        return [wheel("setuptools", "81.0.0")]
+
+    monkeypatch.setattr(lock_gpu, "resolve", resolve)
+    lock_gpu.write("torch.txt", lock_gpu.torch_in_args(), {}, {})
+    assert asked == [["--index-url", "https://download.pytorch.org/whl/cu128", "torch==2.11.0"], ["setuptools<82"]]
+    lock = copy / "requirements/torch.txt"
+    assert lock_gpu.pins(lock) == {"torch": "2.11.0+cu128", "setuptools": "81.0.0", "sympy": "1.0"}
+    assert "\nsetuptools @ https://example.org/setuptools-81.0.0-py3-none-any.whl \\\n    --hash=sha256:" in lock.read_text()
+
+
+def test_everything_the_images_install_comes_from_the_locks():
+    """Each install checks hashes, apart from the app itself, which brings nothing with it (#351)."""
+    steps = re.sub(r"\\\n\s*", "", re.sub(r"^#.*\n", "", (APP / "Dockerfile").read_text(), flags=re.M))
+    commands = [c.strip() for run in re.findall(r"^RUN (.*)", steps, re.M) for c in run.split("&&")]
+    installs = [c for c in commands if re.search(r"\b(install|download|pip|apt|apt-get|curl|wget)\b", c)]
+    torch = "pip install --require-hashes --index-url https://download.pytorch.org/whl/cu128 -r /tmp/req/torch.txt"
+    image, gpu, models = (f"pip install --require-hashes -r /tmp/req/{f}.txt" for f in ("image", "gpu", "models"))
+    assert installs == [image, models, torch, image, gpu, models, "pip install --no-deps .", "pip install --no-deps ."]
+    assert not re.search(r"^ADD ", steps, re.M)

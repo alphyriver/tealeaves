@@ -4,6 +4,7 @@
 # are kept and only what pyproject.toml added or removed changes. --upgrade moves every package to the newest
 # version pyproject.toml allows. --check exits 1 if the pinned versions no longer match pyproject.toml (CI runs it);
 # it compares versions only, since a package can add wheels, and so hashes, to a version it already published.
+# The spaCy models' lock (models.txt) is made by tools/lock_models.py, for the spaCy in image.txt (#351).
 # The GPU image's two locks (torch.txt and gpu.txt) are made by tools/lock_gpu.py, from requirements/torch.in and the
 # gpu extra; --check asks no index for those, and --upgrade leaves torch.txt alone.
 #
@@ -59,9 +60,11 @@ if [ "$mode" = "--check" ]; then
     echo "The lock files don't match pyproject.toml: run bash tools/lock.sh in app/ and commit requirements/." >&2
     exit 1
   fi
-  python3 tools/lock_gpu.py --check || { echo "Run bash tools/lock.sh in app/ and commit requirements/." >&2; exit 1; }
+  python3 tools/lock_models.py --check && python3 tools/lock_gpu.py --check \
+    || { echo "Run bash tools/lock.sh in app/ and commit requirements/." >&2; exit 1; }
   echo "Lock files match pyproject.toml."
 else
   run
+  python3 tools/lock_models.py $mode
   python3 tools/lock_gpu.py $mode
 fi

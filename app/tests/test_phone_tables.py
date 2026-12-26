@@ -23,7 +23,7 @@ def test_rows_with_an_action_stack_and_buttons_are_44px():
     assert "table:has(td.acts) tr:not(:has(> td)) { display: none; }" in css  # the header row goes
     assert "table:has(td.acts) th[scope=row] { display: block; grid-column: 1;" in css  # a row header stays, as the first line
     assert re.search(r"td\.acts \{ grid-column: 2; grid-row: 1 / span \d+;", css)
-    assert "button, a.button-link { min-height: 44px; }" in css
+    assert "button, button.link, a.button-link { min-height: 44px; white-space: normal; }" in css
 
 
 def test_every_action_column_is_marked():
