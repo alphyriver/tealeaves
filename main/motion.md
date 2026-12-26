@@ -7,11 +7,11 @@
 | desktop | nothing moves as /people loads | yes |
 | desktop | nothing moves as a person page loads | yes |
 | desktop | nothing moves as /chats loads | yes |
-| desktop | nothing moves as /log loads | yes |
+| desktop | nothing moves as /findings loads | yes |
 | desktop | nothing moves as /checks loads | yes |
 | desktop | nothing moves as /settings/account loads | yes |
 | desktop | nothing moves as /settings/sharing loads | yes |
-| desktop | nothing moves as /sharing loads | yes |
+| desktop | nothing moves as /requests loads | yes |
 | desktop | nothing moves as /apps loads | yes |
 | desktop | without scripts, a Yes still shows its settings and Save works | yes |
 | desktop | Enter opens a fold and keeps the focus on it | yes |
@@ -22,7 +22,7 @@
 | desktop | Saved stays | yes |
 | desktop | one page fades into the next | yes |
 | desktop | the fade takes 200 ms | yes |
-| desktop | the Contents stay still | yes |
+| desktop | the menu stays still | yes |
 | desktop | two presses on a link open that page | yes |
 | desktop | a second press during the fade presses nothing on the new page | yes |
 | desktop | choosing out says so on the same page, fading in | yes |
@@ -64,11 +64,11 @@
 | phone | nothing moves as /people loads | yes |
 | phone | nothing moves as a person page loads | yes |
 | phone | nothing moves as /chats loads | yes |
-| phone | nothing moves as /log loads | yes |
+| phone | nothing moves as /findings loads | yes |
 | phone | nothing moves as /checks loads | yes |
 | phone | nothing moves as /settings/account loads | yes |
 | phone | nothing moves as /settings/sharing loads | yes |
-| phone | nothing moves as /sharing loads | yes |
+| phone | nothing moves as /requests loads | yes |
 | phone | nothing moves as /apps loads | yes |
 | phone | without scripts, a Yes still shows its settings and Save works | yes |
 | phone | Enter opens a fold and keeps the focus on it | yes |
@@ -79,7 +79,7 @@
 | phone | Saved stays | yes |
 | phone | one page fades into the next | yes |
 | phone | the fade takes 200 ms | yes |
-| phone | the Contents stay still | yes |
+| phone | the menu stays still | yes |
 | phone | two presses on a link open that page | yes |
 | phone | a second press during the fade presses nothing on the new page | yes |
 | phone | choosing out says so on the same page, fading in | yes |
