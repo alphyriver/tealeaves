@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
+from .. import eligible
 from ..analysis import tiny
 from ..analysis.stats import month_start, week_start
 
@@ -333,8 +334,9 @@ def everyone_quieter(conn, today: date, tz: str, weeks: int = 52) -> str | None:
     starts = [week_start(today) - timedelta(days=7 * i) for i in range(weeks - 1, -1, -1)]
     per = defaultdict(float)
     for day, n in conn.execute(
-            """SELECT (m.sent_at AT TIME ZONE %s)::date, count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-               WHERE m.sent_at >= %s AND NOT ch.excluded AND ch.deleted_at IS NULL GROUP BY 1""",
+            f"""SELECT (m.sent_at AT TIME ZONE %s)::date, count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+               LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+               WHERE m.sent_at >= %s AND {eligible.CONVERSATION} GROUP BY 1""",
             (tz, starts[0])).fetchall():
         per[week_start(day)] += n
     q = _quiet([per.get(s, 0) for s in starts])
@@ -758,19 +760,29 @@ def owed(conn, limit: int = YOU_ROWS, offset: int = 0) -> tuple[list[dict], int]
                  AND coalesce(f.payload->>'status', 'open') = 'open' AND NOT p.excluded AND p.forgotten_at IS NULL"""
     total = conn.execute(f"SELECT count(*) {where}").fetchone()[0]
     rows = conn.execute(
-        f"""SELECT f.payload->>'text', p.id, p.display_name, s.started_at {where}
+        f"""SELECT f.payload->>'text', p.id, p.display_name, s.started_at, f.input_ref->'read' {where}
             ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
-    return [{"text": t, "pid": pid, "name": name, "at": at} for t, pid, name, at in rows], total
+    return [{"text": t, "pid": pid, "name": name, "at": at, "read": read} for t, pid, name, at, read in rows], total
+
+
+def loops_read(conn, pid: int) -> dict | None:
+    """How much of the conversations with this person the latest search for open loops read
+    (sessions.read_totals), whether or not it found any. None before the first one that counted."""
+    row = conn.execute(
+        """SELECT result->'read' FROM analysis_runs
+           WHERE kind = 'open_loops' AND status = 'done' AND result->>'person_id' = %s
+           ORDER BY started_at DESC, id DESC LIMIT 1""", (str(pid),)).fetchone()
+    return row[0] if row else None
 
 
 def self_summary(conn, me: int, today: date) -> dict:
     """The You page's opening line: what you sent one to one and in groups, to how many people, since when,
     and a sparkline of the words you sent per month over the last 12 months."""
     sent, people, first = conn.execute(
-        """SELECT count(*), count(DISTINCT ch.counterpart_person_id) FILTER (WHERE ch.kind = 'direct'), min(m.sent_at)
+        f"""SELECT count(*), count(DISTINCT ch.counterpart_person_id) FILTER (WHERE ch.kind = 'direct'), min(m.sent_at)
            FROM messages m JOIN chats ch ON ch.id = m.chat_id
            LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-           WHERE m.is_me AND NOT ch.excluded AND ch.deleted_at IS NULL AND coalesce(p.excluded, false) = false
+           WHERE m.is_me AND {eligible.CONVERSATION}
              AND coalesce(m.media_type, '') <> 'service'""").fetchone()
     months = months_back(today)
     monthly = dict(conn.execute(

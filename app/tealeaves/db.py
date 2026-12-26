@@ -81,6 +81,7 @@ def migrate() -> list[str]:
             pw = cfg.read_secret("grafana_db_password", required=False)
             if pw:
                 conn.execute(sql.SQL("ALTER ROLE grafana_ro PASSWORD {}").format(sql.Literal(pw)))
+            grafana_search_path(conn)
             cfg.sync_yaml_to_settings(conn)
             conn.commit()
             for name, recorded, actual in collation_mismatches(conn):
@@ -90,6 +91,24 @@ def migrate() -> list[str]:
         finally:
             conn.execute("SELECT pg_advisory_unlock(424242)")
     return applied
+
+
+def grafana_search_path(conn) -> bool:
+    """Point the dashboards' role at the views in schema grafana in this database, if it isn't already (#276).
+    Migration 035 sets it, but the setting belongs to the server, not the database, so a restored database (a new
+    server, or a restore renamed over the live one) comes without it, and queries typed in Grafana's Explore find no
+    tables. Written only when the role has none for this database, so one you set for it stays; says whether it was."""
+    missing = conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'grafana_ro')
+              AND EXISTS (SELECT 1 FROM pg_namespace WHERE nspname = 'grafana')
+              AND NOT EXISTS (SELECT 1 FROM pg_db_role_setting s
+                              JOIN pg_roles r ON r.oid = s.setrole JOIN pg_database d ON d.oid = s.setdatabase
+                              WHERE r.rolname = 'grafana_ro' AND d.datname = current_database()
+                                AND array_to_string(s.setconfig, ' ') ~ '(^| )search_path=')""").fetchone()[0]
+    if missing:
+        conn.execute(sql.SQL("ALTER ROLE grafana_ro IN DATABASE {} SET search_path = grafana").format(
+            sql.Identifier(conn.execute("SELECT current_database()").fetchone()[0])))
+    return missing
 
 
 def collation_mismatches(conn) -> list[tuple[str, str, str]]:

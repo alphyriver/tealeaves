@@ -324,7 +324,7 @@ def test_loop_parks_a_outside_job_that_would_go_over_the_monthly_budget(conn, fa
     jid = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
     _run_once(conn, "gpu")
     status, _, err = _job(conn, jid)
-    assert status == "waiting_budget" and "budget 10" in err
+    assert status == "waiting_budget" and "more than the whole monthly outside model budget of 10" in err
     assert conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0
     # a higher budget lets the cpu loop put it back in the queue
     _set(conn, analysis__outside__monthly_token_budget=0)

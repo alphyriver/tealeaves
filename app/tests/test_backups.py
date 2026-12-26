@@ -138,6 +138,53 @@ def test_the_drill_runs_in_ci_and_the_backups_folder_is_never_committed():
     assert "tools/check_backup.sh" in (REPO / "docs" / "backups.md").read_text()
 
 
+def _granted_roles() -> set[str]:
+    """Every role a migration grants to or revokes from, other than PUBLIC: the roles a restore needs first."""
+    roles = set()
+    for f in sorted((APP / "tealeaves" / "migrations").glob("*.sql")):
+        for statement in re.sub(r"--[^\n]*", "", f.read_text()).split(";"):
+            m = re.search(r"\b(?:GRANT\b.*\bTO|REVOKE\b.*\bFROM)\s+([\w, ]+?)\s*$", statement.strip(), re.S | re.I)
+            if m:
+                roles |= {r.strip().lower() for r in m.group(1).split(",")}
+    return roles - {"public"}
+
+
+def test_a_new_server_gets_every_role_the_database_grants_to():
+    # A one-database dump carries the grants but not the roles, so a restore on a new server stopped at the first
+    # GRANT ... TO grafana_ro (#276). roles.sql makes them, on the image's first start and by hand before a restore.
+    roles = _granted_roles()
+    assert roles == {"grafana_ro"}
+    sql = (APP / "postgres" / "roles.sql").read_text()
+    for role in roles:
+        assert f"IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = '{role}')" in sql   # safe to run again
+        assert f"CREATE ROLE {role} LOGIN;" in sql
+    assert "PASSWORD" not in re.sub(r"--[^\n]*", "", sql).upper()   # the app sets it from secrets/grafana_db_password
+    dockerfile = (APP / "postgres" / "Dockerfile").read_text()
+    assert "COPY roles.sql /docker-entrypoint-initdb.d/00-tealeaves-roles.sql" in dockerfile
+    assert "COPY roles.sql /usr/local/share/tealeaves/roles.sql" in dockerfile
+    docs = (REPO / "docs" / "backups.md").read_text()
+    assert "-f /usr/local/share/tealeaves/roles.sql" in docs
+    assert "start the postgres service once, so the database and the `grafana_ro` role exist" not in docs
+
+
+def test_the_scripted_upgrade_is_checked_with_the_image_that_makes_the_roles():
+    # The script replays the old server's roles; the image has made grafana_ro by then, so making it again failed (#276).
+    script = (APP / "tools" / "upgrade_postgres.sh").read_text()
+    assert 'grep -v -E "^CREATE ROLE ($HAVE);$"' in script
+    assert 'script_upgrade "$PG_IMAGE" "$OWN_VOL"' in (APP / "tools" / "check_postgres_upgrade.sh").read_text()
+
+
+def test_the_drill_restores_on_a_second_empty_server():
+    sh = (APP / "tools" / "check_backup.sh").read_text()
+    section = sh.split("== Restore on a new, empty server")[1].split("== Only the newest")[0]
+    assert '"$RUN-new"' in section and "PORT2" in sh
+    assert "-f /usr/local/share/tealeaves/roles.sql" in section
+    assert "pg_restore -U tealeaves -d tealeaves --single-transaction" in section
+    assert 'user="grafana_ro"' in section and "SELECT count(body) FROM public.messages" in section
+    assert '"/sign-in"' in section and "import-file" in section
+    assert 'docker rm -fv "$RUN-db" "$RUN-new"' in sh   # no volumes left behind
+
+
 def test_sizes_read_as_people_say_them():
     from tealeaves.api.app import _size
     assert [_size(n) for n in (0, 2048, 5 * 1024 ** 2, 1288490189, 12 * 1024 ** 3)] == \
@@ -216,3 +263,19 @@ def test_day_and_time():
     assert _day_and_time(now.replace(hour=2, minute=30), now) == "today at 02:30"
     assert _day_and_time(now - timedelta(days=1), now) == "yesterday at 09:00"
     assert _day_and_time(now - timedelta(days=4), now) == "18 Dec at 09:00"
+
+
+@needs_db
+def test_starting_the_app_points_the_dashboards_role_at_its_views_after_a_restore(conn):
+    # The role's search_path belongs to the server, so a restored database comes without it (#276).
+    from psycopg import sql
+    from tealeaves import db
+    name = conn.execute("SELECT current_database()").fetchone()[0]
+    conn.execute(sql.SQL("ALTER ROLE grafana_ro IN DATABASE {} RESET search_path").format(sql.Identifier(name)))
+    assert db.grafana_search_path(conn) is True
+    assert db.grafana_search_path(conn) is False   # written only when missing
+    [config] = conn.execute(
+        """SELECT s.setconfig FROM pg_db_role_setting s JOIN pg_roles r ON r.oid = s.setrole
+           JOIN pg_database d ON d.oid = s.setdatabase WHERE r.rolname = 'grafana_ro' AND d.datname = %s""",
+        (name,)).fetchone()
+    assert "search_path=grafana" in config
