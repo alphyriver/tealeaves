@@ -1,3 +1,5 @@
+> **No longer current.** Kept as a record of how tealeaves was planned, with the names and paths of that time. For today's app, see [architecture](../architecture.md).
+
 <!-- Snapshot of the Claude Doc "Chat analysis app: design doc" (https://claude.ai/artifact/HDt5CsVKganpsYFEq3nk2t), revision 19, taken 2026-12-18 14:33 SGT. The live doc is the working copy; the component diagram is not included in Markdown exports. -->
 
 # Chat analysis app: design doc

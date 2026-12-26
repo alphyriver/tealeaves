@@ -1,0 +1,71 @@
+# Outside models and AI clients
+
+Everything runs on your own hardware until you set up one of the ways out on this page. There are three:
+
+1. **An outside model does a job** in place of your own model, such as writing summaries.
+2. **An AI client asks tealeaves questions** through the MCP server.
+3. **A reviewing model checks your local model's work**, also through the MCP server.
+
+In all three, names and identifiers are replaced by stand-ins such as `Person_017` before anything leaves, and what left is
+listed on the Requests page. A stand-in hides who, not what: a detailed enough story can still point to a person. Read
+[privacy](../reference/privacy.md) before you turn one on.
+
+Free text, such as a conversation or a summary, goes out only while every privacy check passes. That needs the
+[name-detection model](name-model.md). **Test the checks** on the Requests page lists what is missing.
+
+## Send a job to an outside model
+
+1. Choose the model with `LLM_OUTSIDE` in `.env`. Any model LiteLLM supports works, written as its
+   [provider and model](https://docs.litellm.ai/docs/providers), such as `openai/<model>`, `anthropic/<model>` or
+   `mistral/<model>`. With `app/docker-compose.yml`, change the `outside-reader` lines in LiteLLM's file instead.
+2. Put that provider's API key in `secrets/outside_model_api_key`, then run `docker compose up -d` and
+   `docker compose restart litellm`.
+3. In Settings, Sharing, set Sending to an outside model to Yes, then choose which jobs it does under Where each job runs.
+   A monthly budget limits the tokens.
+4. The first request of each kind waits on the Requests page. Preview shows exactly what would be sent. Approve sends it,
+   and can let that kind go without asking for 30 days.
+
+Answers come back with the stand-ins turned into names again on your server.
+
+## Connect an AI client
+
+Any client that speaks MCP over HTTP with a bearer token can ask about people, metrics and open loops.
+
+1. On the Apps page, make a token for each app. It shows the value once and keeps only a fingerprint. Choose what the token
+   may use:
+
+   | Can use | What it gives |
+   | --- | --- |
+   | All read tools | People, profiles, open loops, metrics and import status |
+   | Summaries and search | Conversation summaries, topics and life events, and search over the summaries |
+   | Checks by the reviewing model | The conversations the reviewing model labels, and saving its answers |
+   | Metrics only | Figures over time |
+
+2. Give the client three things: the name `tealeaves`, the address the Apps page shows
+   (`http://127.0.0.1:8081/mcp` on the server itself), and the header `Authorization: Bearer <token>`. The page also has them
+   as a config to paste.
+
+From another device, put the MCP server [behind your reverse proxy](reverse-proxy.md#the-mcp-server).
+
+- Every answer uses stand-ins, for every token, and every call is listed under Apps, with what it returned under Requests.
+- Rotate gives a token a new value; the old one works for 10 more minutes. Revoke stops it at once.
+- To have the Apps page ask the server whether it is up each time it opens, set
+  `TEALEAVES__MCP__INTERNAL_URL=http://mcp:8081`.
+- tealeaves also makes one token by itself, the `mcp_token` secret, which the Apps page calls "the server token". It has the
+  read tools that existed before tokens were made on the page. You don't need to hand it out: use tokens from the page.
+
+The tools and their parameters are listed in [what 1.x keeps stable](../reference/stability.md#mcp-tools).
+
+## Checks by the reviewing model
+
+Two models that agree show that a reading is consistent, though not that it is right. An AI client that you connect can act
+as the second one: it labels conversations, rates people and compares summaries, and the Checks page sets its answers beside
+your local model's.
+
+1. In Settings, Sharing, Checks by the reviewing model, switch on the kinds you want.
+2. On the Apps page, make a token with Checks by the reviewing model.
+3. On the Checks page, open a check and copy the prompt it shows into your client. tealeaves never starts the client itself.
+4. Approve the first task of each kind on the Requests page.
+
+What exactly goes out is in [privacy](../reference/privacy.md#what-can-leave-the-server), and what an agreement means is in the
+[metrics reference](../reference/metrics-reference.md#check-status-built-in-36).

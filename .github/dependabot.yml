@@ -14,8 +14,8 @@ updates:
   # app/pyproject.toml. These change what the images install, so they go in the release notes under Dependencies.
   - package-ecosystem: pip
     directory: /app
-    # The GPU image's locks: PyTorch moves on purpose (docs/releasing.md), and only tools/lock.sh fits them together.
-    # The spaCy models go with the locked spaCy in the same way.
+    # The GPU image's locks: PyTorch moves on purpose (docs/developer/releasing.md), and only
+    # tools/lock.sh fits them together. The spaCy models go with the locked spaCy in the same way.
     exclude-paths: ["requirements/torch.in", "requirements/torch.txt", "requirements/gpu.txt", "requirements/models.txt"]
     schedule:
       interval: weekly
@@ -59,8 +59,8 @@ updates:
         patterns: ["*"]
 
   # The tealeaves Postgres image: pgvector on Postgres 19. The same image in the workflows (ci.yml, screenshots.yml),
-  # the quick start (app/quickstart/compose.yaml), app/README.md and CLAUDE.md isn't covered by Dependabot: bump it by
-  # hand in the same PR. tests/test_postgres_image.py fails until they match.
+  # the quick start (app/quickstart/compose.yaml), docs/developer/development.md and CLAUDE.md isn't covered
+  # by Dependabot: bump it by hand in the same PR. tests/test_postgres_image.py fails until they match.
   - package-ecosystem: docker
     directory: /app/postgres
     schedule:

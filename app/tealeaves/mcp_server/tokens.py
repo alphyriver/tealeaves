@@ -58,7 +58,7 @@ CHECK_TOOLS = {
 }
 # Every kind of task the reviewing model does is a check of the local model's work, named check_* in config, jobs
 # and pages, so the MCP tools say so too (#162). The old names answer as the new ones, with a warning in the log,
-# until 0.13.0 (docs/stability.md).
+# until 0.13.0 (docs/reference/stability.md).
 RETIRED_TOOLS = {"work_list": "check_list", "work_next": "check_next", "work_submit": "check_submit"}
 TOOLS = {**READ_TOOLS, **TEXT_TOOLS, **CHECK_TOOLS}
 # Ready-made scopes offered when making a token. "custom" lets you tick tools one by one.

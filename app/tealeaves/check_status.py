@@ -474,7 +474,7 @@ REFERENCE_END = "<!-- /check-status -->"
 
 
 def reference_table() -> str:
-    """The table in docs/metrics-reference.md: every metric, how it is made and what it can be checked against."""
+    """The table in docs/reference/metrics-reference.md: every metric, how it is made and what checks it."""
     rows = [REFERENCE_START, "", "| Metric | Made by | Status it starts with | Checked against |", "|---|---|---|---|"]
     for m in REGISTRY:
         against = "; ".join(_against(ref) for ref in m.compare) or ("not needed" if m.descriptive else "nothing yet")

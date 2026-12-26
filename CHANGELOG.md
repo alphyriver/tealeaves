@@ -1,6 +1,6 @@
 # Changelog
 
-Release notes for each version, newest first. The release pull request adds each entry from the conventional commit messages merged since the last release (see [docs/releasing.md](docs/releasing.md)). Dated notes on the design docs are in [docs/CHANGELOG.md](docs/CHANGELOG.md).
+Release notes for each version, newest first. The release pull request adds each entry from the conventional commit messages merged since the last release (see [docs/developer/releasing.md](docs/developer/releasing.md)). Dated notes on the design docs are in [docs/developer/history/CHANGELOG.md](docs/developer/history/CHANGELOG.md).
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 

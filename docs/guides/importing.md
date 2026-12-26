@@ -1,0 +1,71 @@
+# Importing your chats
+
+There are two ways in: upload an export from Telegram Desktop, or connect Telegram once and let tealeaves pull. Both can
+be used together. WhatsApp and Instagram exports are planned.
+
+## Upload an export
+
+1. In Telegram Desktop, open Settings, Advanced, Export Telegram data.
+2. Tick personal chats and private groups, choose **Machine-readable JSON**, and set the dates to all time. Leave photos,
+   videos and files unticked to keep it small. Tick "Account information" too, so the export says which messages are yours.
+3. On the Import page, upload `result.json`, or the export's folder as a `.zip`. The importer picks it up within a minute.
+
+Importing the same export again does nothing, and a newer one adds only new and edited messages. From a zip, only the chat
+data is read, never the media, and at most 2 GiB of it (`import.max_extract_bytes`).
+
+**HTML exports** work too, with less detail. They carry no ids for people, only names, so someone who also comes in through
+JSON or a pull can show up as two people, and edits aren't recorded. In a one-to-one chat the app works out which name is
+yours. For group chats, add your display name under Settings, Account, Your names.
+
+### Without the web app
+
+A very large export is quicker to copy straight into the inbox, which also avoids a proxy's upload limit. The file, the zip
+or the export folder all work:
+
+```bash
+docker compose cp result.json importer:/data/inbox/     # with compose.yaml
+cp result.json data/inbox/                              # with app/docker-compose.yml, from app/
+```
+
+## Pull straight from Telegram
+
+tealeaves can also read your chats through Telegram's own API, signed in as you. It is off until you connect it. Messages
+are only read, never sent or marked as read.
+
+1. Create an app at <https://my.telegram.org> (any name, platform "Other"). Save its api_id and api_hash in
+   `secrets/telegram_api_id` and `secrets/telegram_api_hash`, then run `docker compose up -d` and
+   `docker compose restart api importer`.
+2. On the Import page, enter your phone number, the code Telegram sends to your app, and your two-step verification
+   password if you have one. It goes straight to Telegram and isn't stored.
+3. Press **Get my chat list**, then choose for each chat on the Chats page: pull it, don't pull it, or keep it out. A chat
+   kept out keeps what is stored, but is left out of the analysis, and no import adds to it. You also choose there what
+   happens when a new chat appears.
+4. Press **Pull now**, or **Pull each night** for a run at 03:00 (`import.schedule`).
+
+Each pull fetches messages newer than the last one stored and looks at the last 7 days again for edits. It also fetches the
+profile pictures of the people you track, and your own. They stay on your server;
+[privacy](../reference/privacy.md#profile-pictures) says where they are kept and how to turn them off.
+
+The login is stored encrypted with `session.key`, and shows in Telegram under Settings, Devices. Disconnect Telegram on the
+Import page ends it there too. `python -m tealeaves telegram-login` in the api container does the same as the page.
+
+## What is left out
+
+Channels, bots, Saved Messages and groups of more than 50 people are skipped. Settings, Importing changes this. For a group
+close to the limit, the Chats page asks how many people are in it.
+
+## Choose who to track
+
+On the People page, select 10 to 20 people and press Track. Only they, and you, get summaries and a profile; everyone else
+is counted. The selection stays while you page, search and filter.
+
+- **Keep out** leaves people out of every analysis.
+- **Merge** joins two or more copies of the same person, after a page that says what goes and what stays.
+- On a person's page, add the nicknames people use for them. The anonymiser replaces those too.
+
+## Removing someone
+
+At the end of a person's page, **Forget** deletes your chats with them (both sides), their messages in group chats, and
+everything made from those, and keeps them out of later imports. It can't be undone. Backups made before still hold them.
+[Privacy](../reference/privacy.md#forgetting-someone) lists what goes and the little that stays. To remove one chat, use
+Delete on the chat's own page.

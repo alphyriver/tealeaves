@@ -1,5 +1,6 @@
-"""What 1.x keeps stable (#162, docs/stability.md): the config keys, the released migrations and the MCP tools. Each test
-fails when the code and the page disagree, so a change to what is promised is always made on purpose, on both."""
+"""What 1.x keeps stable (#162, docs/reference/stability.md): the config keys, the released migrations and the MCP
+tools. Each test fails when the code and the page disagree, so a change to what is promised is always made on purpose,
+on both."""
 import asyncio
 import hashlib
 import json
@@ -16,7 +17,7 @@ from test_check_jobs import keys  # noqa: F401 - a config and the pseudonym key,
 from test_cov_mcp_server import archive  # noqa: F401 - made-up people, rollups and findings, as a fixture
 
 APP = Path(__file__).resolve().parents[1]
-DOC = (APP.parent / "docs" / "stability.md").read_text(encoding="utf-8")
+DOC = (APP.parent / "docs" / "reference" / "stability.md").read_text(encoding="utf-8")
 MIGRATIONS = APP / "tealeaves" / "migrations"
 MANIFEST = Path(__file__).parent / "stability" / "migrations.txt"
 ANSWERS = Path(__file__).parent / "stability" / "mcp_answers.json"
@@ -27,7 +28,7 @@ DESTRUCTIVE = re.compile(r"\b(DROP\s+TABLE|DROP\s+COLUMN|DELETE\s+FROM|TRUNCATE)
 def _section(title: str) -> str:
     """The text of one '## title' section of the page, up to the next heading of the same level."""
     m = re.search(rf"^## {re.escape(title)}\n(.*?)(?=^## |\Z)", DOC, re.MULTILINE | re.DOTALL)
-    assert m, f"docs/stability.md has no '## {title}' section"
+    assert m, f"docs/reference/stability.md has no '## {title}' section"
     return m.group(1)
 
 
@@ -49,7 +50,8 @@ def test_the_page_lists_every_public_config_key_and_nothing_else():
     listed = set(re.findall(r"^- \w+: (.*)$", keys_part, re.MULTILINE))
     listed = {k for line in listed for k in re.findall(r"`([^`]+)`", line)}
     public = cfg.public_keys()
-    assert not public - listed, f"add to docs/stability.md (a new key is free, see the rule): {sorted(public - listed)}"
+    assert not public - listed, \
+        f"add to docs/reference/stability.md (a new key is free, see the rule): {sorted(public - listed)}"
     assert not listed - public, f"a key left the code without being retired: {sorted(listed - public)}"
 
 
@@ -308,7 +310,8 @@ def test_the_bundled_ollama_is_the_url_when_none_is_set(kind):
 
 
 def test_every_documented_key_has_a_working_environment_name():
-    # docs/stability.md: the environment name follows the key, TEALEAVES__ and the path with __ for each dot (#271)
+    # docs/reference/stability.md: the environment name follows the key, TEALEAVES__ and the path with __ for
+    # each dot (#271)
     keys_part = _section("Config keys").split("### Retired config keys")[0]
     assert "TEALEAVES__STORAGE__PHOTOS" in keys_part
     listed = {k for line in re.findall(r"^- \w+: (.*)$", keys_part, re.MULTILINE) for k in re.findall(r"`([^`]+)`", line)}

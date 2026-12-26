@@ -13,7 +13,7 @@
 # What runs: Postgres 19 with pgvector, a one-off step that makes the keys, sets up the database and loads the demo
 # data on the first start only, and the web app. The importer, the worker (which needs a GPU), the model server,
 # LiteLLM, the MCP server and Grafana don't run here, so nothing gets imported or analysed: the summaries, ratings
-# and metrics you see were loaded with the demo data. To run tealeaves on your own chats, follow app/README.md.
+# and metrics you see were loaded with the demo data. To run tealeaves on your own chats, follow docs/install/install.md.
 #
 # This is its own Compose project (tealeaves-demo) with its own volumes, so it never touches the database of a
 # real install started from app/docker-compose.yml. The web app binds to 127.0.0.1 only, and its pages need the

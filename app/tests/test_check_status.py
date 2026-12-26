@@ -35,7 +35,7 @@ def test_every_trait_outside_rates_is_a_metric_and_keys_are_unique():
 
 
 def test_the_reference_lists_every_metric_as_the_registry_does():
-    doc = (Path(__file__).resolve().parents[2] / "docs" / "metrics-reference.md").read_text()
+    doc = (Path(__file__).resolve().parents[2] / "docs" / "reference" / "metrics-reference.md").read_text()
     assert cs.reference_table() in doc, "regenerate the table with tealeaves.check_status.reference_table()"
 
 

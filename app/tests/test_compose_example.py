@@ -144,8 +144,9 @@ def test_ollama_and_the_worker_can_run_without_an_nvidia_gpu():
                         "ollama": "${OLLAMA_RUNTIME:-nvidia}"}
     own = yaml.safe_load((APP / "docker-compose.yml").read_text())["services"]
     assert own["ollama"]["runtime"] == "${OLLAMA_RUNTIME:-nvidia}"
-    guide = (ROOT / "docs" / "install.md").read_text()
-    assert "(#without-an-nvidia-gpu)" in guide and "### Without an NVIDIA GPU" in guide
+    guide = (ROOT / "docs" / "install" / "local-models.md").read_text()
+    assert "## Without an NVIDIA GPU" in guide
+    assert "(local-models.md)" in (ROOT / "docs" / "install" / "install.md").read_text()
     for name in ("WORKER_RUNTIME", "OLLAMA_RUNTIME"):
         assert f"`{name}=runc`" in guide and re.search(rf"^# {name}=nvidia ", ENV.read_text(), re.M), name
 
@@ -158,6 +159,19 @@ def test_the_example_env_sets_only_settings_tealeaves_reads_and_no_secret():
     env = cfg.from_env(lines)
     assert not env.unknown and not env.problems and not env.retired
     assert not re.search(r"^#? ?\w*(PASSWORD|SECRET|TOKEN|API_KEY|ACCESS_KEY)\w*=", ENV.read_text(), re.M)
+
+
+def test_every_setting_of_the_stack_is_in_the_install_guide_and_the_example_env():
+    """#323: each ${NAME:-default} in the compose file has a row in the guide's table, with that default, and a line in
+    .env.example."""
+    knobs = dict(re.findall(r"\$\{([A-Z][A-Z0-9_]*):-([^}]*)\}", COMPOSE.read_text()))
+    guide = (ROOT / "docs" / "install" / "install.md").read_text().split("### The stack's own settings")[1].split("\n## ")[0]
+    rows = {name: default.strip("`") for name, default in re.findall(r"^\| `([A-Z0-9_]+)` \| ([^|]+) \|", guide, re.M)}
+    assert set(rows) == set(knobs)
+    for name, default in knobs.items():
+        if name != "TEALEAVES_TAG":  # its default is each release's own
+            assert rows[name] == (default or "empty"), name
+    assert not set(knobs) - set(re.findall(r"^# ([A-Z0-9_]+)=", ENV.read_text(), re.M))
 
 
 def test_the_gateway_config_offers_the_aliases_the_app_asks_for():
@@ -174,7 +188,7 @@ def test_the_gateway_config_offers_the_aliases_the_app_asks_for():
 
 def test_the_install_guide_downloads_what_each_release_carries():
     """#329: from main, the files can be ahead of the released images and not start with them."""
-    guide = (ROOT / "docs" / "install.md").read_text()
+    guide = (ROOT / "docs" / "install" / "install.md").read_text()
     files = set(re.findall(r"curl \S+ \S+ (\S+)", guide))
     latest = "https://github.com/alphyriver/tealeaves/releases/latest/download/"
     assert files == {latest + "compose.yaml", latest + "example.env"}

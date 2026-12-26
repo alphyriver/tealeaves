@@ -144,7 +144,8 @@ def test_scope_change_on_the_page(conn, secrets):
 
 def test_tool_list_matches_the_server():
     from tealeaves.mcp_server import server, tokens
-    # every tool a token can be given, and the retired names that answer as them until they go (docs/stability.md)
+    # every tool a token can be given, and the retired names that answer as them until they go
+    # (docs/reference/stability.md)
     assert sorted([*tokens.TOOLS, *tokens.RETIRED_TOOLS]) == sorted(t.name for t in server.server._tool_manager.list_tools())
 
 

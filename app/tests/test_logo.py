@@ -74,7 +74,7 @@ def test_the_mark_changes_its_colours_for_a_dark_screen(name):
     assert line[0] != line[1]
 
 
-@pytest.mark.parametrize("page", ["README.md", "app/README.md", "docs/install.md"])
+@pytest.mark.parametrize("page", ["README.md", "docs/install/install.md"])
 def test_the_logo_at_the_top_of_a_guide_has_a_light_and_a_dark_picture(page):
     picture = re.search(r"<picture>.*?</picture>", (REPO / page).read_text(), re.S)[0]
     dark = re.search(r'<source media="\(prefers-color-scheme: dark\)" srcset="([^"]+)">', picture)[1]

@@ -1,6 +1,6 @@
 # tealeaves for production, from released images. Each release has this file as compose.yaml and .env.example as
 # example.env: put both in an empty folder, rename example.env to .env, set what you need in it, then
-# `docker compose up -d`. docs/install.md goes through it step by step.
+# `docker compose up -d`. docs/install/install.md goes through it step by step.
 #
 #   docker compose up -d                       the app with a model server of your own (LLM_* in .env)
 #   docker compose --profile ollama up -d      the app with the bundled Ollama on an NVIDIA GPU
@@ -16,7 +16,7 @@
 # key, the OIDC client secret) go in ./secrets, one file each, named as below; `keys` copies them into the volume on
 # each start, so a changed file takes effect with `docker compose up -d`. Each service then mounts only the files it
 # reads, read-only, one at a time (#208). Back up pseudonym.key from the volume: without it the pseudonymised data
-# can't be read (docs/install.md says how).
+# can't be read (docs/install/install.md says how).
 #
 # Needs Docker Engine 26 or later and Compose 2.30 or later (for volume subpaths). Every container drops all Linux
 # capabilities and can't gain privileges (#209); the web app, the MCP server and the importer run on a read-only root

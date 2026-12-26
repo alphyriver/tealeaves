@@ -1,10 +1,12 @@
-# tealeaves, Telegram proof of concept.
+# tealeaves, built from this folder (docs/install/build-from-source.md). To install it from released images, use
+# compose.yaml from the latest release instead (docs/install/install.md).
 #   docker compose --profile ollama up -d     core stack with the bundled Ollama (uses your existing VictoriaMetrics and Grafana)
 #   docker compose up -d                      core stack with a model server of your own (see litellm/config.openai-compatible.yaml)
 #   add --profile obs                         to also start a VictoriaMetrics and Grafana of its own
 # Secrets live in ./secrets (see tools/make_secrets.sh). Nothing listens outside the LAN unless you publish it.
 # Released images: TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves/app TEALEAVES_TAG=X.Y.Z docker compose pull, then
-# up -d --no-build (docs/releasing.md). Left unset, the images are built here as tealeaves(-gpu):<version>.
+# up -d --no-build (docs/install/build-from-source.md). Left unset, the images are built here as
+# tealeaves(-gpu):<version>.
 # The default tag follows each release: the release pull request updates the lines marked x-release-please-version.
 
 # Each service mounts only the secret files it reads (#208), one read-only bind each, never the whole folder:
@@ -28,7 +30,7 @@ x-app: &app
   image: ${TEALEAVES_IMAGE:-tealeaves}:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
   restart: unless-stopped
   group_add: ["10001"]
-  env_file: [{ path: .env, required: false }]   # TEALEAVES__* lines in .env set any config key (docs/install.md)
+  env_file: [{ path: .env, required: false }]   # TEALEAVES__* lines in .env set any config key (docs/install/install.md)
   environment: &appenv
     TEALEAVES_CONFIG: /config/config.yaml
     SECRETS_DIR: /run/secrets/tealeaves
@@ -42,7 +44,7 @@ x-app: &app
 services:
   postgres:
     # Postgres 19 with pgvector (postgres/Dockerfile). An install still on 0.6.0 or older has Postgres 16 data in the
-    # pgdata volume, which only 0.11.0 and earlier can upgrade: docs/postgres.md, before starting this version.
+    # pgdata volume, which only 0.11.0 and earlier can upgrade: docs/install/postgres.md, before starting this version.
     build: { context: ./postgres }
     image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
     restart: unless-stopped
@@ -70,7 +72,7 @@ services:
     # keeping 7 nightly and 4 weekly copies unless .env says otherwise. Uses the Postgres image above, so pg_dump
     # matches the server. Until secrets/backup_age_recipient holds a public key, each night is recorded as failed and
     # Status says so.
-    # docs/backups.md has the key, the schedule and the restore drill.
+    # docs/guides/backups.md has the key, the schedule and the restore drill.
     build: { context: ./postgres }
     image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
     restart: unless-stopped
@@ -239,8 +241,9 @@ services:
     # latter (the same as --gpus) a hook grants the devices after the container's systemd scope exists,
     # so systemd doesn't know about them: on a host with the systemd cgroup driver, the next
     # `systemctl daemon-reload` revokes them and the container loses the GPU ("Failed to initialize NVML:
-    # Unknown Error") while it keeps running. Needs the nvidia runtime registered with Docker (app/README.md).
-    # OLLAMA_RUNTIME=runc in .env runs the models on the processor instead, which is slow (docs/install.md).
+    # Unknown Error") while it keeps running. Needs the nvidia runtime registered with Docker.
+    # OLLAMA_RUNTIME=runc in .env runs the models on the processor instead, which is slow. Both are in
+    # docs/install/local-models.md.
     runtime: ${OLLAMA_RUNTIME:-nvidia}
 
   litellm:

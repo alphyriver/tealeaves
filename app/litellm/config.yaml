@@ -7,7 +7,7 @@ model_list:
       model: ollama_chat/qwen2.5:14b
       api_base: http://ollama:11434
       num_ctx: 16384
-  - model_name: local-reader-alt          # for the model bake-off (decision 4)
+  - model_name: local-reader-alt          # only for comparing two models (model-bakeoff)
     litellm_params:
       model: ollama_chat/qwen3:14b
       api_base: http://ollama:11434
@@ -18,7 +18,7 @@ model_list:
       api_base: http://ollama:11434
   - model_name: outside-reader            # off until a route is set to outside; any model LiteLLM supports
     litellm_params:
-      model: anthropic/claude-sonnet-5-5    # one example: provider/model
+      model: anthropic/claude-sonnet-5-5    # one example, as provider/model
       api_key: os.environ/OUTSIDE_MODEL_API_KEY
       max_tokens: 4096
 
