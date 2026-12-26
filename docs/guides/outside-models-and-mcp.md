@@ -19,7 +19,7 @@ Free text, such as a conversation or a summary, goes out only while every privac
    [provider and model](https://docs.litellm.ai/docs/providers), such as `openai/<model>`, `anthropic/<model>` or
    `mistral/<model>`. With `app/docker-compose.yml`, change the `outside-reader` lines in LiteLLM's file instead.
 2. Put that provider's API key in `secrets/outside_model_api_key`, then run `docker compose up -d` and
-   `docker compose restart litellm`.
+   `docker compose up -d --force-recreate litellm`, so the model gateway reads both.
 3. In Settings, Sharing, set Sending to an outside model to Yes, then choose which jobs it does under Where each job runs.
    A monthly budget limits the tokens.
 4. The first request of each kind waits on the Requests page. Preview shows exactly what would be sent. Approve sends it,

@@ -106,7 +106,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 Replace the secret, then do what the table says:
 
 - **With `app/docker-compose.yml`**, replace the file in `app/secrets/`, and keep group 10001 and mode 640.
-- **With `compose.yaml`**, a secret that comes from elsewhere is a file in `secrets/`: change it and run `docker compose up -d`. One that tealeaves made is kept in the `keys` volume and never replaced from `secrets/`, so write the new value there:
+- **With `compose.yaml`**, a secret that comes from elsewhere is a file in `secrets/`: change it, then run `docker compose up -d` and `docker compose restart`. One that tealeaves made is kept in the `keys` volume and never replaced from `secrets/`, so write the new value there:
 
   ```bash
   printf '%s' 'the-new-value' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/admin_password'

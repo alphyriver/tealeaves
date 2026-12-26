@@ -116,9 +116,9 @@ breaks a tie. The command also prints seconds per summary and how many answers w
 The reviewing model is an AI client that you connect ([how](../guides/outside-models-and-mcp.md#checks-by-the-reviewing-model)).
 Without one, the command still gives the speed and the failed answers.
 
-To switch, set `LLM_READER` in `.env` to the better model and run `docker compose up -d`. With `app/docker-compose.yml`,
-change the `local-reader` line in LiteLLM's file and run `docker compose restart litellm`. Summaries are then made again
-with the new model.
+To switch, set `LLM_READER` in `.env` to the better model and run `docker compose up -d --force-recreate litellm`: the
+gateway reads the `LLM_*` lines only when its container is made. With `app/docker-compose.yml`, change the `local-reader`
+line in LiteLLM's file and run `docker compose restart litellm`. Summaries are then made again with the new model.
 
 ## Faster mood scoring
 

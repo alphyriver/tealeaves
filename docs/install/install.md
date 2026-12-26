@@ -64,7 +64,8 @@ The memory and database figures come from one install (0.11.0), so take them as 
    | `s3_access_key`, `s3_secret_key` | S3 keys, if profile pictures are kept in S3 |
    | `oidc_client_secret` | The client secret from your sign-in provider, if it gives one |
 
-   You can leave the folder empty for now. Add a file later and run `docker compose up -d`, and it takes effect.
+   You can leave the folder empty for now. After adding or changing a file later, run
+   `docker compose up -d` and then `docker compose restart`: a running service keeps the file it started with.
    To remove a secret, empty its file; deleting the file leaves the copy already made in place.
 
 4. Start it:
