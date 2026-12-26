@@ -9,7 +9,7 @@ builds the images from your checkout instead of downloading them.
 ## What you need
 
 The same as [any install](../install/requirements.md), with git, and more disk for the builds. The first build
-downloads PyTorch for CUDA 12.8, about 3 GB.
+downloads PyTorch for CUDA 13.2, about 3 GB.
 
 ## From a checkout to a running app
 
