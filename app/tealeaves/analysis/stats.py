@@ -23,7 +23,7 @@ from datetime import date, timedelta
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
-from .. import logs
+from .. import eligible, logs
 from . import classifier, empath, wording
 from .text import Tokenizer, language
 
@@ -262,17 +262,17 @@ def tie_scores(features: dict[int, dict]) -> dict[int, float]:
 def tie_rollups(conn, sums: dict, tz) -> list[tuple]:
     """Tie strength and its cues per person, period 'all' (#92), for the people you talk to one to one."""
     spans = {pid: (first, last) for pid, first, last in conn.execute(
-        """SELECT ch.counterpart_person_id, min(m.sent_at), max(m.sent_at)
+        f"""SELECT ch.counterpart_person_id, min(m.sent_at), max(m.sent_at)
            FROM chats ch JOIN messages m ON m.chat_id = ch.id JOIN persons p ON p.id = ch.counterpart_person_id
-           WHERE ch.kind = 'direct' AND ch.skipped_reason IS NULL AND NOT ch.excluded
-             AND NOT p.excluded AND p.forgotten_at IS NULL AND coalesce(m.media_type, '') <> 'service'
+           WHERE ch.kind = 'direct' AND {eligible.CONVERSATION} AND coalesce(m.media_type, '') <> 'service'
            GROUP BY ch.counterpart_person_id""").fetchall()}
     disclosure = {pid: (n, personal) for pid, n, personal in conn.execute(
-        """SELECT ch.counterpart_person_id, count(*),
+        f"""SELECT ch.counterpart_person_id, count(*),
                   count(*) FILTER (WHERE coalesce((f.payload->'counts'->>'self_disclosure_me')::int, 0)
                                        + coalesce((f.payload->'counts'->>'self_disclosure_them')::int, 0) > 0)
            FROM findings f JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
-           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND ch.kind = 'direct'
+             LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND ch.kind = 'direct' AND {eligible.CONVERSATION}
              AND f.payload->'counts' IS NOT NULL
            GROUP BY ch.counterpart_person_id""").fetchall()}
     feats = tie_features(sums, spans, disclosure, tz)
@@ -746,9 +746,10 @@ def write_rollups(conn, c, out_rows: list[tuple], run_id: int | None) -> dict:
 
 
 def _disclosure_rollups(conn, me_pid: int, tz: ZoneInfo) -> list[tuple]:
-    """Self-disclosure and follow-up questions, from the per-session counts the summary job records."""
+    """Self-disclosure and follow-up questions, from the per-session counts the summary job records, in the chats
+    that count (#309)."""
     rows = conn.execute(
-        """SELECT ch.counterpart_person_id, s.started_at,
+        f"""SELECT ch.counterpart_person_id, s.started_at,
                   (f.payload->'counts'->>'self_disclosure_me')::int, (f.payload->'counts'->>'self_disclosure_them')::int,
                   (f.payload->'counts'->>'follow_up_questions_me')::int, (f.payload->'counts'->>'follow_up_questions_them')::int,
                   (SELECT count(*) FROM messages m WHERE m.chat_id = s.chat_id AND m.is_me
@@ -756,7 +757,8 @@ def _disclosure_rollups(conn, me_pid: int, tz: ZoneInfo) -> list[tuple]:
                   (SELECT count(*) FROM messages m WHERE m.chat_id = s.chat_id AND NOT m.is_me
                      AND m.sent_at BETWEEN s.started_at AND s.ended_at)
            FROM findings f JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
-           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND ch.kind = 'direct'"""
+             LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND ch.kind = 'direct' AND {eligible.CONVERSATION}"""
     ).fetchall()
     acc: dict[tuple, list[float]] = defaultdict(lambda: [0.0, 0.0, 0.0, 0.0, 0.0, 0.0])
     for pid, started, dm, dt, fm, ft, nm, nt in rows:

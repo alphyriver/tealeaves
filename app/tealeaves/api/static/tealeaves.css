@@ -112,6 +112,8 @@ button:disabled { opacity: 0.5; cursor: default; }
 input:disabled, select:disabled, textarea:disabled { opacity: 0.6; cursor: default; }  /* set elsewhere, such as the server's environment */
 a.button-link { display: inline-flex; align-items: center; min-height: 2.25rem; padding: 0.375rem 0.75rem; border: 1px solid var(--ink-soft); border-radius: 3px; color: var(--ink); text-decoration: none; box-sizing: border-box; }
 a.button-link:hover { border-color: var(--sencha); color: var(--sencha); }
+a.button-link.danger { border-color: var(--ume); color: var(--ume); }  /* leads to the page that asks before it deletes */
+a.button-link.danger:hover { background: var(--ume); border-color: var(--ume); color: var(--paper); }
 input[type=checkbox], input[type=radio] { accent-color: var(--sencha); }
 form.inline { display: inline; }
 label { cursor: pointer; }
@@ -293,11 +295,6 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
 .coverage .squares i.done { background: var(--sencha); box-shadow: none; }
 .coverage .squares i.part { background: linear-gradient(135deg, var(--sencha) 50%, var(--pale) 50%); box-shadow: none; }
 .coverage .squares i.waiting { background: var(--pale); box-shadow: none; }
-.dropzone { border: 1px dashed var(--ink-soft); border-radius: 4px; padding: 1.25rem; display: flex; flex-direction: column; gap: 0.75rem; align-items: flex-start; }
-.dropzone label { font: 1.1rem/1.4 var(--serif); }
-.dropzone input[type=file] { max-width: 100%; }  /* the file box stays inside the dashed border at 390px */
-.steps-list { margin: 0; padding-left: 1.4rem; max-width: var(--measure); font: 1.125rem/1.6 var(--serif); }
-.steps-list li { margin-bottom: 0.35rem; }
 .attention { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.75rem 1.25rem; align-items: center; padding: 0.75rem 0; border-top: 1px solid var(--vein); }
 .attention:last-child { border-bottom: 1px solid var(--vein); }
 
@@ -362,32 +359,64 @@ details[open]::details-content { opacity: 1; transform: none; transition: opacit
 .inline-form input[type=date] { padding: 0.3rem 0.5rem; border: 1px solid var(--vein); border-radius: 3px; background: transparent; }
 p.aside { margin: 0.5rem 0 0; }
 
-/* Telegram (#38): three facts about pulls, the new-chat question, and chats in groups with a switch each. */
-.trio { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 1rem 2rem; margin: 2rem 0 0.75rem; padding: 1rem 0; border-top: 1px solid var(--ink-soft); border-bottom: 1px solid var(--vein); }
-.trio dt { font: 0.8rem var(--sans); color: var(--ink-soft); }
-.trio dd { margin: 0.2rem 0 0; }
-.trio dd.big { font: 1.3rem/1.3 var(--serif); }
-.asknew, .undo { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; margin: 1.5rem 0; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); }
-.asknew p, .undo p { margin: 0; flex: 1 1 24rem; font: 1.05rem/1.5 var(--serif); }
+.undo { display: flex; flex-wrap: wrap; gap: 0.5rem 1.25rem; align-items: center; margin: 1.5rem 0; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); }
+.undo p { margin: 0; flex: 1 1 24rem; font: 1.05rem/1.5 var(--serif); }
 .choice fieldset { border: 0; padding: 0; margin: 0 0 0.75rem; }
 .choice legend { font: 1.2rem var(--serif); margin-bottom: 0.4rem; }
 .choice label { display: block; padding: 0.3rem 0; }
 .find { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin: 2rem 0 0.5rem; }
 .find input[type=search], .find select { padding: 0.35rem 0.5rem; border: 1px solid var(--vein); border-radius: 3px; background: transparent; }
 .bulk { display: flex; flex-wrap: wrap; gap: 0.5rem 0.75rem; align-items: center; margin-bottom: 1rem; }
-.tggroup h3 { font: 1.4rem var(--serif); margin: 2rem 0 0.4rem; }
-.tggroup h3 .muted { font: 0.9rem var(--sans); margin-left: 0.5rem; }
-.tgchats button[aria-pressed] { min-width: 5.5rem; }
 
 .undo { border-left-color: var(--sencha); }
-.chatlist .acts { white-space: nowrap; text-align: right; }
-.chatlist .acts form { margin-right: 0.6rem; }
-.chatlist .st { font-weight: 600; }
-.chatlist .st-partly { color: var(--hojicha); }
-.chatlist .st-left { color: var(--ink-soft); font-weight: 400; }
+/* Chats, the one list (#223): new chats asked about first, then every chat with what happens to it from now on. */
+.asknew { margin: 0 0 2.25rem; padding: 1rem 1.25rem; background: var(--paper-deep); max-width: 56rem; box-sizing: border-box; }
+.asknew h2 { margin: 0; font-size: 1.5rem; }
+.asknew .key { margin: 0.1rem 0 0.5rem; }
+.asknew .row { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem 1.5rem; padding: 0.7rem 0; border-top: 1px solid var(--vein); }
+.asknew .row p { margin: 0; }
+.asknew .row b { font-weight: 600; }
+.asknew .acts { display: flex; flex-wrap: wrap; gap: 0.5rem; margin: 0; }
+#chatlist { overflow-anchor: none; }  /* the list is swapped whole, and the browser would scroll by its height */
+#chatlist > * { max-width: 60rem; }
+#chatlist .key { max-width: var(--measure); }
+#chatlist .said { margin: 0 0 1rem; padding: 0.6rem 0.9rem; border-left: 3px solid var(--sencha); background: var(--paper-deep); max-width: var(--measure); }
+.showfind { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem 1.5rem; margin: 0 0 1rem; }
+.showfind .find { margin: 0; }
+.picker { display: flex; flex-wrap: wrap; gap: 0.25rem; font: 0.95rem var(--sans); }
+.picker a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 0.75rem; border-radius: 3px; color: var(--ink); text-decoration: none; }
+.picker a:hover { color: var(--sencha); }
+.picker a[aria-current] { background: var(--paper-deep); font-weight: 500; }
+.chatlist tr { scroll-margin-top: 30vh; }
+.chatlist .name a { color: var(--ink); text-decoration: none; }
+.chatlist .name a:hover { color: var(--sencha); text-decoration: underline; }
+.chatlist td { vertical-align: middle; }
+.chatlist .num { text-align: right; }
+.chatlist .narrow { display: none; }
+.chatlist .acts, .chatlist .kind, .chatlist .when { white-space: nowrap; }
+.pulls + .muted { margin-top: 0.75rem; }
+.chatlist .pulls select { width: 11.875rem; min-height: 40px; }
+.pulls { display: flex; gap: 0.5rem; margin: 0; }
+.chatlist .note-line { display: block; font: 0.85rem/1.45 var(--sans); color: var(--ink-soft); }
+.chatlist .note-line.st-partly { color: var(--hojicha); }
 .chatlist .size { display: block; margin-top: 0.4rem; font-size: 0.9rem; }
 .chatlist .size input { width: 5rem; }
-.kept { margin-top: 3rem; }
+/* Add chats (#223): a row a fact, with its action at the right, then the three steps of an export. */
+.addrow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem 1.5rem; max-width: 48rem; padding: 0.85rem 0; border-bottom: 1px solid var(--vein); }
+.addrow p { margin: 0; flex: 1 1 20rem; }
+.addrow + .folded, #pulls + .folded, .numbered + .key { margin-top: 1rem; }
+.folded + .muted { margin-top: 0.6rem; }
+.addrow .tag { margin-right: 0.6rem; vertical-align: 1px; }
+.numbered { list-style: none; counter-reset: step; margin: 1rem 0 0; padding: 0; max-width: 48rem; border-top: 1px solid var(--vein); }
+.numbered li { counter-increment: step; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); padding: 0.9rem 0; border-bottom: 1px solid var(--vein); }
+.numbered li::before { content: counter(step); font: 1.75rem/1.1 var(--serif); color: var(--sencha); }
+.numbered p { margin: 0.2rem 0 0; }
+.numbered form { display: flex; flex-wrap: wrap; gap: 0.6rem 0.75rem; align-items: center; margin: 0.75rem 0 0; }
+.numbered form label { flex-basis: 100%; }
+.numbered input[type=file] { max-width: 100%; }
+/* What can't be taken back, last on its page under a rule of its own. */
+.danger-zone { margin-top: 3.5rem; padding-top: 1rem; border-top: 1px solid var(--ume); max-width: 48rem; }
+.danger-zone h2 { margin: 0 0 0.25rem; font-size: 1.5rem; }
 .confirm .stack label b { font-weight: 600; }
 
 p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); font: 1.05rem/1.5 var(--serif); color: var(--ink); max-width: var(--measure); }
@@ -475,39 +504,57 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .mirror.pick span { cursor: pointer; }
 .mirror.pick span:hover { background: color-mix(in srgb, var(--vein) 45%, transparent); }
 
-/* Settings: a list of sections beside one open section; on a phone, /settings is the list alone */
+/* Settings (#224): a list of sections, each with what it is set to now, beside one open section, and a bar at the
+   bottom that counts what isn't saved. On a phone, /settings is the list alone. */
 .settings-body { display: flex; flex-wrap: wrap; gap: 2rem; align-items: flex-start; }
-.settings .sections { flex: 0 0 13rem; padding-right: 1.5rem; border-right: 1px solid var(--vein); }
+.settings .on-phone { display: none; }
+.settings .sections { flex: 0 0 13rem; padding-right: 1.25rem; border-right: 1px solid var(--vein); }
 .settings .sections ul { list-style: none; margin: 0; padding: 0; }
 .settings .sections a { display: block; padding: 0.55rem 0.75rem; margin-bottom: 2px; border-radius: 3px; text-decoration: none; }
-.settings .sections .name { font: 1.15rem/1.3 var(--serif); }
-.settings .sections .sum { display: none; }
+.settings .sections .name { display: block; font: 1.15rem/1.3 var(--serif); }
+.settings .sections .sum { display: block; font-size: 0.8rem; line-height: 1.4; color: var(--ink-soft); }
 .settings .sections a[aria-current] { background: var(--paper-deep); color: var(--ink); }
-.settings .section { flex: 999 1 32rem; min-width: 0; max-width: 58rem; }
-.settings .section h2 { margin-top: 0; }
-.settings .back { display: none; }
-.settings .set { display: grid; grid-template-columns: minmax(0, 1fr) minmax(15rem, 21rem); gap: 0.5rem 2rem; padding: 1rem 0; border-bottom: 1px solid var(--vein); align-items: start; }
+.settings .section { flex: 999 1 32rem; min-width: 0; max-width: 52rem; }
+.settings .section h2 { margin-top: 0; font-size: 2.1rem; }
+.settings .back { display: none; margin: 0 0 0.5rem; }
+.settings .back.always { display: block; }
+.yaml-note { margin: 0.75rem 0 0; padding: 0.6rem 0.9rem; border-radius: 3px; background: var(--paper-deep); font-size: 0.93rem; }
+.yaml-note p { margin: 0; }
+.yaml-note ul { margin: 0.35rem 0 0; padding-left: 1.1rem; }
+.settings .set { display: grid; grid-template-columns: minmax(0, 1fr) minmax(14rem, 19rem); gap: 0.5rem 2rem; padding: 1.1rem 0; border-bottom: 1px solid var(--vein); align-items: start; }
 .settings .set h3 { margin: 0; font: 1.2rem/1.3 var(--serif); font-style: normal; }
-.settings .set .what p { margin: 0.2rem 0 0; font-size: 0.9rem; color: var(--ink-soft); }
-.settings .set .what p.default { font-size: 0.82rem; margin-top: 0.3rem; }
-.settings .set .what p.warn { color: var(--hojicha); font-size: 0.82rem; }
+.settings .tag { margin-left: 0.3rem; vertical-align: 2px; }
+.settings .set .what p { margin: 0.2rem 0 0; font-size: 0.93rem; color: var(--ink-soft); }
 .settings .set code { font-size: 0.78rem; }
 .settings .set .how { display: grid; gap: 0.5rem; align-content: start; }
-.settings .set .how input[type=text], .settings .set .how input[type=date], .settings .set .how input[type=time], .settings .set .how select { width: 100%; box-sizing: border-box; }
-.settings .set .how .unit { display: flex; gap: 0.5rem; align-items: center; color: var(--ink-soft); font-size: 0.9rem; }
-.settings .set .how .unit input { flex: 1; color: var(--ink); }
-.settings .set .how p { margin: 0; font-size: 0.9rem; }
+.settings .set .how input[type=text], .settings .set .how input[type=date], .settings .set .how input[type=time], .settings .set .how select { width: 100%; min-height: 2.5rem; box-sizing: border-box; }
+.settings .set .how p { margin: 0; font-size: 0.93rem; }
+.settings .set .how p.note { font-size: 0.85rem; color: var(--ink-soft); }
 .settings .set .how p.default { font-size: 0.82rem; color: var(--ink-soft); }
-.settings .tick { display: flex; gap: 0.5rem; align-items: center; min-height: 2.25rem; }
+.settings .set .what p.default { font-size: 0.82rem; }
+.settings .set .what p.warn { color: var(--hojicha); }
+.settings .tick { display: flex; gap: 0.5rem; align-items: center; min-height: 2.5rem; }
 .settings .tick.off { color: var(--ink-soft); }
 .settings .radios { border: 0; padding: 0; margin: 0; min-width: 0; }
-.settings .routes { width: 100%; border-collapse: collapse; }
-.settings .routes th { text-align: left; font: 0.95rem var(--serif); padding: 0.3rem 0.75rem 0.3rem 0; border: 0; }
-.settings .routes td { padding: 0.3rem 0; border: 0; width: 1%; }
-.settings .routes td[colspan] { width: auto; }
-.settings .set .how .routes select { width: auto; }
-.settings h3.less { margin: 2rem 0 0; font-style: normal; color: var(--ink-soft); }
+.settings .kv { display: grid; grid-template-columns: minmax(0, 1fr) 9rem; gap: 0.4rem 0.75rem; align-items: center; }
+.settings .kv label { font-size: 0.93rem; }
+.settings .kv .whole { grid-column: 1 / -1; }
+.settings h3.less { margin: 2.25rem 0 0; font: 1.25rem/1.3 var(--serif); font-style: normal; color: var(--ink-soft); }
 .settings .save { margin: 1.25rem 0 0; }
+.settings .kv .tag { margin-left: 0; }
+/* What matters only while an outside model may be used is shown by the choice itself, so nothing waits for a save. */
+.settings .until-yes { margin: 0; padding: 0.9rem 0 1.1rem 1.1rem; border-bottom: 1px solid var(--vein); font-size: 0.87rem; color: var(--ink-soft); }
+.settings .when-yes { padding-left: 1.1rem; border-left: 2px solid var(--vein); border-bottom: 1px solid var(--vein); }
+.settings .when-yes .set:last-child { border-bottom: 0; }
+.settings form:has(input[name="analysis.outside.enabled"][value=True]:checked) .until-yes,
+.settings form:has(input[name="analysis.outside.enabled"][value=False]:checked) .when-yes { display: none; }
+.server-yaml { margin-top: 1.25rem; }
+.server-yaml > summary { cursor: pointer; color: var(--sencha); }
+.savebar { position: sticky; bottom: 0; z-index: 2; display: flex; flex-wrap: wrap; gap: 0.6rem 0.75rem; align-items: center; justify-content: flex-end; margin-top: 2rem; padding: 0.85rem 0 1.1rem; background: var(--paper); border-top: 1px solid var(--ink-soft); }
+.savebar button.primary { transition-property: filter; }  /* the script turns it off as the page loads: nothing moves then */
+.savebar .unsaved { margin-right: auto; font-size: 0.9rem; }
+.savebar button.primary:disabled { background: var(--track); border-color: var(--track); color: var(--ink-soft); opacity: 1; }
+html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reaches is never under the bar */
 .server-table { width: 100%; border-collapse: collapse; font-size: 0.9rem; }
 .server-table th, .server-table td { text-align: left; padding: 0.55rem 0.6rem; border-bottom: 1px solid var(--vein); vertical-align: top; overflow-wrap: anywhere; }
 .server-table thead th { font-weight: 500; font-size: 0.82rem; color: var(--ink-soft); border-bottom-color: var(--ink); }
@@ -520,14 +567,22 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   .events { height: calc(0.3rem + var(--rows-narrow, 1) * 1.9rem); }
   .events span { height: calc(1.9rem + var(--row-narrow, 0) * 1.9rem); }
   .settings .sections { flex: 1 1 100%; padding: 0; border: 0; }
-  .settings:not(.index) .sections, .settings.index .section, .settings:not(.index) .lede { display: none; }
+  .settings:not(.index) .sections, .settings.index .section, .settings:not(.index) .lede, .settings .on-wide { display: none; }
+  .settings.index .on-phone { display: block; }
+  /* A section is a screen of its own: its name is the title, so the page's own is kept for screen readers alone. */
+  main:has(.settings:not(.index)) .masthead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
   .settings .sections ul { border-top: 1px solid var(--ink); }
   .settings .sections li { border-bottom: 1px solid var(--vein); }
-  .settings .sections a { display: grid; gap: 0.15rem; padding: 0.75rem 0; min-height: 44px; border-radius: 0; }
+  .settings .sections a { display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 0.75rem; align-content: center; padding: 0.5rem 0; min-height: 64px; margin: 0; border-radius: 0; }
+  .settings .sections a::after { content: ""; grid-column: 2; grid-row: 1 / span 2; align-self: center; width: 0.55rem; height: 0.55rem; margin-right: 0.25rem; border: solid var(--ink-soft); border-width: 1.5px 1.5px 0 0; transform: rotate(45deg); }
+  .settings .sections a > span { grid-column: 1; }
   .settings .sections a, .settings .sections a[aria-current] { background: none; color: var(--ink); }
   .settings .sections .name { font-size: 1.25rem; }
-  .settings .sections .sum { display: block; font-size: 0.85rem; color: var(--ink-soft); }
-  .settings .back { display: block; margin: 0 0 0.5rem; }
+  .settings .back { display: block; }
+  .settings .back a { display: inline-flex; align-items: center; gap: 0.5rem; min-height: 44px; }
+  .settings .back a::before { content: ""; width: 0.5rem; height: 0.5rem; border: solid; border-width: 0 0 1.5px 1.5px; transform: rotate(45deg); }
+  .settings .set .how input, .settings .set .how select, .settings .tick { min-height: 44px; }
+  .settings .tick input { min-height: 0; }
   .settings .set { grid-template-columns: 1fr; }
   .server-table thead { display: none; }
   .server-table tr { display: grid; padding: 0.5rem 0; border-bottom: 1px solid var(--vein); }
@@ -536,13 +591,9 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   .eventform .span2 { grid-column: auto; }
   .lifelog li { grid-template-columns: 3.5rem minmax(0, 1fr) auto; gap: 0.3rem 0.75rem; }
   .sample { grid-template-columns: 1fr; }
-  .tgchats .wide, .chatlist .wide, .everyone-table .wide, .privacy-table .wide { display: none; }
+  .chatlist .wide, .everyone-table .wide, .privacy-table .wide { display: none; }
   .privacy-table .narrow { display: inline; }
   .everyone-table .msgs { min-width: 6rem; }
-  .chatlist .acts { white-space: normal; }
-  .chatlist .acts form { display: block; margin: 0 0 0.4rem; }
-  .tgchats button[aria-pressed] { min-width: 4.5rem; }
-  .trio { grid-template-columns: 1fr; }
   .moodstrip { grid-template-columns: repeat(14, 18px); }
   .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
   body { display: block; }
@@ -562,7 +613,7 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   table.tie-cues { display: table; }  /* three short columns fit a phone, so they wrap rather than scroll */
   table.wording { display: table; }  /* three short columns fit a phone, so they wrap rather than scroll */
 }
-/* Phone width (#57): a table whose rows end in an action (Pull, Track, Exclude, Stop, Revoke) turns each row into
+/* Phone width (#57): a table whose rows end in an action (a choice, Track, Stop, Revoke) turns each row into
    a short stack, the name, then a fact or two, with the action on the right where it stays in view. Other tables
    keep scrolling sideways. Buttons are at least 44px tall, the size a finger can hit (WCAG 2.5.5, Apple's HIG). */
 @media (max-width: 640px) {
@@ -601,6 +652,14 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
   table.metrics td.status { grid-column: 2; grid-row: 1; }
   table.metrics td:empty { display: none; }
   button, a.button-link { min-height: 44px; }
+  .pulls select, .chatlist .pulls select { min-height: 44px; }
+  .chatlist .pulls select { width: 8.25rem; }
+  .picker a { min-height: 44px; }
+  .showfind .find input[type=search] { flex: 1 1 0; min-width: 0; min-height: 44px; }
+  .showfind .find { flex-wrap: nowrap; flex-basis: 100%; }
+  .showfind .find label { flex: none; }
+  .chatlist td.num { text-align: left; }
+  .chatlist td.name:has(> .avatar) ~ td:not(.acts) { padding-left: calc(36px + 0.7rem); }  /* under the name */
   .pg a, .pg .gap { min-width: 44px; min-height: 44px; }
 }
 /* From one page to the next, a cross-fade where the browser has cross-document view transitions; the Contents stay

@@ -1,12 +1,12 @@
 """Optional nightly Telegram pull through the official API (Telethon). Off by default.
 
 It needs a logged-in session for your own account, which is the most sensitive secret in the project.
-You create it yourself, on the Telegram page of the web UI or with `python -m tealeaves telegram-login`.
+You create it yourself, on the Add chats page of the web UI or with `python -m tealeaves telegram-login`.
 The session is stored in the database as a Telethon StringSession encrypted with secrets/session.key
 (telegram_account.py); a telegram.session.enc file from older versions is still read if there is none.
 
 Which chats are fetched follows import.platforms.telegram.selection (all, only or all_except) and the
-ticks on the Telegram page; every chat seen is recorded in telegram_dialogs so the page can list it.
+choices on the Chats page; every chat seen is recorded in telegram_dialogs so the page can list it.
 
 Each run: list dialogs, skip channels, bots and groups above the size limit before fetching anything,
 then fetch messages newer than the last stored id per chat (less a 7-day recheck window, so edits are
@@ -42,7 +42,7 @@ SESSION_FILE = "telegram.session.enc"
 # Imports closed early carry an error starting "interrupted" (see common.recover_interrupted); the Status page
 # and resume_wanted() go by that prefix.
 STOPPED = "interrupted: stopped for a restart; the next pull carries on from here"
-SIGNED_OUT = "signed out: Telegram ended this session; log in again on the Telegram page"
+SIGNED_OUT = "signed out: Telegram ended this session; log in again on the Add chats page"
 # Telethon's names for a session that Telegram no longer accepts (ended from another device, or expired).
 SIGNED_OUT_ERRORS = {"AuthKeyUnregisteredError", "SessionRevokedError", "SessionExpiredError", "AuthKeyInvalidError",
                      "AuthKeyDuplicatedError", "UserDeactivatedError", "UserDeactivatedBanError", "UnauthorizedError"}

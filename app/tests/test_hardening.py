@@ -34,7 +34,7 @@ def test_page_js_carries_what_the_inline_scripts_did():
     js = (API / "static" / "page.js").read_text()
     assert "getElementById('contents')" in js and "form.dataset.confirm" in js and "#together .mirror" in js
     assert "asset('page.js')" in (API / "templates" / "base.html").read_text()
-    for name in ("ask.html", "ask_question.html", "events.html", "log.html", "person.html", "_telegram_connected.html"):
+    for name in ("ask.html", "ask_question.html", "events.html", "log.html", "person.html", "add_chats.html"):
         assert "data-confirm=" in (API / "templates" / name).read_text(), name
 
 
@@ -75,4 +75,4 @@ def test_settings_sign_in_lets_test_sign_in_reach_the_provider(conn):
     c = _client()
     assert c.get("/settings/signin").headers["content-security-policy"].endswith(
         "form-action 'self' https://auth.example.net")
-    assert c.get("/settings/you").headers["content-security-policy"].endswith("form-action 'self'")
+    assert c.get("/settings/account").headers["content-security-policy"].endswith("form-action 'self'")

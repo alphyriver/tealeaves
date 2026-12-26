@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 from .. import config as cfg
 from .. import ask as ask_store
 from .. import db, eligible, jobs
-from ..llm import LLMError, ModelServerDown
+from ..llm import LLMError, ModelServerDown, ModelTooSlow
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
 from . import budget as tb
@@ -98,6 +98,9 @@ def _number(value, default: float) -> float | None:
         return None
 
 
+SLOW_ANSWERS = 2  # how many slow answers one try of a job of many calls waits for (#334)
+
+
 class Ctx:
     def __init__(self, conn, c: cfg.Config, llm, job_id: int, run_id: int | None = None):
         self.conn, self.c, self.llm, self.job_id, self.run_id = conn, c, llm, job_id, run_id
@@ -108,6 +111,7 @@ class Ctx:
             raise NoOwner("you aren't known yet: import a chat, or set me.names or me.telegram_user_id, first")
         self.me_name = row[0]
         self._anon = None
+        self.slow: list[ModelTooSlow] = []  # the slow answers of this try, for a job that carries on after one
 
     @property
     def anon(self) -> Anonymiser:
@@ -136,6 +140,20 @@ class Ctx:
         """The token budget of one call of this job on its route (#81); kind names the call when it isn't the
         job's main one (period notes)."""
         return tb.Budget(self.llm, self.route(job_type), kind or job_type, system)
+
+    def carry_on(self, e: LLMError) -> None:
+        """For a job that keeps what its other calls gave when one fails: raises when the model server is down, which
+        holds the job, and notes a slow answer."""
+        if isinstance(e, ModelServerDown):
+            raise e
+        if isinstance(e, ModelTooSlow):
+            self.slow.append(e)
+
+    @property
+    def stop_asking(self) -> bool:
+        """Whether this try has had its share of slow answers (#334): each waits the whole Model timeout, and the jobs
+        behind this one wait with it."""
+        return len(self.slow) >= SLOW_ANSWERS
 
     def run(self, job_type: str, system: str, user: str, person_ids: list[int],
             schema: str | None = None, answer_schema: dict | None = None,
@@ -420,6 +438,7 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
                      "input_ref": {"session_ids": list(ref_map.values()), "fit": fit, "read": reads[sid]},
                      "payload": {"text": lp.get("text"), "owner": owner, "kind": lp.get("kind", "promise"),
                                  "status": lp.get("status", "open") if lp.get("status") in ("open", "done", "dropped") else "open"}})
+    _still_there(ctx, ref_map.values())
     _store(ctx, kind="open_loop", job_key=_job_key("open_loops", f"person:{pid}", "rolling", model, version),
            supersede_prefix=f"open_loops|person:{pid}|", rows=rows)
     return {"person_id": pid, "loops": len(rows), "read": read_totals(list(reads.values())),
@@ -498,14 +517,17 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
                         f"[topics: {', '.join(p.get('topics', []))}]", bud) for ref, started, p in lines]
     batches = tb.pack(texts, bud, sep="\n", max_blocks=topics_per_call(bud, lines[-1][0]))
     failed: list[str] = []
+    not_made = 0
     for n, idx in enumerate(batches, 1):
+        if ctx.stop_asking:
+            not_made = len(batches) - n + 1
+            break
         body = "\n".join(texts[i] for i in idx)
         try:
             res, route, model = ctx.run("topics", system, body, [pid], answer_schema=topics_schema(len(idx)),
                                         session_ids=ref_map.values())
         except LLMError as e:
-            if isinstance(e, ModelServerDown):
-                raise
+            ctx.carry_on(e)
             # The batches that worked are kept (#59); this one is counted and said why, in counts only.
             failed.append(f"call {n} of {len(batches)}: {e}{_answer_shape(ctx.llm)}")
             continue
@@ -517,9 +539,13 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
             for i in entry.get("topics", [])[:TOPICS_PER_SESSION]:
                 if isinstance(i, int) and not isinstance(i, bool) and 0 <= i < len(names) and names[i]:
                     merged.setdefault(names[i], set()).add(sid)
+    failed_calls = len(failed) + not_made
+    if not_made:
+        failed.append(f"{not_made} call{'s' if not_made != 1 else ''} not made after {len(ctx.slow)} slow answers")
     if failed and not merged:
-        raise LLMError("topics: no call gave topics; " + "; ".join(failed))
-    fit: dict = {"batches": len(batches), **({"failed": len(failed)} if failed else {})}
+        why = "topics: no call gave topics; " + "; ".join(failed)
+        raise ModelTooSlow(why, server_up=ctx.slow[-1].server_up) if ctx.slow else LLMError(why)
+    fit: dict = {"batches": len(batches), **({"failed": failed_calls} if failed else {})}
     grouped: dict = {}
     not_grouped = ""
     if len(merged) > topic_groups.max_topics(ctx.c):
@@ -535,6 +561,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
                      "input_ref": {"session_ids": sorted(sids), "fit": fit},
                      "payload": {"name": name, "session_ids": sorted(sids), "count": len(sids),
                                  "first_seen": times[0].isoformat(), "last_seen": times[-1].isoformat()}})
+    _still_there(ctx, ref_map.values())
     _store(ctx, kind="topic", job_key=_job_key("topics", f"person:{pid}", "all", model, version),
            supersede_prefix=f"topics|person:{pid}|", rows=rows)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
@@ -543,7 +570,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     elif grouped:
         out["grouped"] = f"{grouped['grouped_from']} topics grouped into {len(rows)}"
     if failed:
-        out |= {"failed_calls": len(failed), "errors": failed}
+        out |= {"failed_calls": failed_calls, "errors": failed}
     return out
 
 
@@ -561,8 +588,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
         for i in range(0, len(names), 32):
             vectors += ctx.llm.embed(names[i:i + 32])
     except LLMError as e:
-        if isinstance(e, ModelServerDown):
-            raise
+        ctx.carry_on(e)
         # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
         return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (
             f"the model gateway answered {e.status})" if e.status else "the embedding call failed)")
@@ -575,7 +601,9 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
     for group in groups:
         members = [names[i] for i in group]  # already largest first
         name = members[0]
-        if len(members) > 1:
+        if len(members) > 1 and ctx.stop_asking:
+            unnamed += 1
+        elif len(members) > 1:
             listed = [members[0]]  # every topic name is already within TOPIC_NAME_CHARS
             for m in members[1:]:  # as many of the group's names as fit, largest first
                 if not bud.fits("\n".join(listed + [m])):
@@ -586,8 +614,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
                                               session_ids=set().union(*(merged[m] for m in listed)))
                 given = str(res.get("name", "")).strip().lower()[:TOPIC_NAME_CHARS]
             except LLMError as e:
-                if isinstance(e, ModelServerDown):
-                    raise
+                ctx.carry_on(e)
                 given = ""
             if given:
                 name = given
@@ -826,6 +853,25 @@ def _fit_words(fit: dict) -> str:
     return ", ".join(parts)
 
 
+def _still_there(ctx: Ctx, session_ids) -> None:
+    """Stop before storing a reading when a conversation it read was deleted during the model call: nothing would
+    delete the reading after that (#307). The job then runs again, on what is left. Kept until this commits, so a
+    delete starting now waits and then finds the reading."""
+    if not outbound.lock_sources(ctx.conn, session_ids):
+        raise outbound.SourceGone("a conversation this read was deleted meanwhile; it is made again from what is left")
+
+
+def _retire_left_out(ctx: Ctx, kind: str, pid: int, job_key: str, prefix: str) -> None:
+    """Retire a reading that isn't made again now, when it read a conversation in a chat kept out since (#307). Your
+    own profile only when that is known: one of its conversations grouped again says nothing about which chat."""
+    read = eligible.session_ids("f.input_ref")
+    left_out = eligible.rests_on_left_out(read, "f.person_id") if kind == "label" else eligible.read_left_out(read)
+    if ctx.conn.execute(
+            f"""SELECT EXISTS (SELECT 1 FROM findings f WHERE f.kind = %s AND f.person_id = %s
+                                AND f.superseded_by IS NULL AND {left_out})""", (kind, pid)).fetchone()[0]:
+        _store(ctx, kind=kind, job_key=job_key, supersede_prefix=prefix, rows=[])
+
+
 def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
@@ -834,13 +880,18 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     days = int(ctx.c.get("analysis.label_window_days") or 180)
     start, end = _window(ctx, days)
     words = ctx.conn.execute(
-        """SELECT coalesce(sum(word_count), 0) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-           WHERE m.sender_person_id = %s AND ch.kind = 'direct' AND m.sent_at >= %s""", (pid, start)).fetchone()[0]
+        f"""SELECT coalesce(sum(word_count), 0) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+           WHERE m.sender_person_id = %s AND ch.kind = 'direct' AND m.sent_at >= %s AND {eligible.CHAT}""",
+        (pid, start)).fetchone()[0]
+    prefix = f"person_labels|person:{pid}|"
+    planned = _job_key("person_labels", f"person:{pid}", f"{days}d", ctx.model_for(ctx.route("person_labels")), version)
     min_words = int(ctx.c.get("analysis.label_min_words") or 2000)
     if words < min_words:
+        _retire_left_out(ctx, "label", pid, planned, prefix)
         return {"skipped": f"only {words} words in the window (minimum {min_words})"}
     sessions = _person_sessions(ctx, pid, start, end)
     if not sessions:
+        _retire_left_out(ctx, "label", pid, planned, prefix)
         return {"skipped": "no summaries yet"}
     sessions, chosen = _pick(ctx, "person_labels", sessions, 200)
     ref_map, lines = _refs(sessions)
@@ -857,8 +908,9 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     res, route, model = ctx.run("person_labels", system, body, [pid], session_ids=ref_map.values())
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
+    _still_there(ctx, ref_map.values())
     _store(ctx, kind="label", job_key=_job_key("person_labels", f"person:{pid}", f"{days}d", model, version),
-           supersede_prefix=f"person_labels|person:{pid}|",
+           supersede_prefix=prefix,
            rows=[{"person_id": pid, "window_start": start, "window_end": end, "route": route, "model": model,
                   "prompt_version": version, "input_ref": {"session_ids": list(ref_map.values()), "fit": fit},
                   "payload": labels, "confidence": conf}])
@@ -880,7 +932,9 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
                 AND ch.deleted_at IS NULL AND ch.skipped_reason IS NULL
            JOIN persons p ON p.id = ch.counterpart_person_id AND NOT p.excluded AND (p.tracked OR NOT %s)
            WHERE m.is_me AND m.sent_at >= %s""", (tracked_only, start)).fetchone()[0]
+    planned = _job_key("self_profile", "self", f"{days}d", ctx.model_for(ctx.route("self_profile")), version)
     if words < int(ctx.c.get("analysis.label_min_words") or 2000):
+        _retire_left_out(ctx, "self_profile", ctx.me, planned, "self_profile|self|")
         return {"skipped": f"only {words} of your words in the window"}
     sessions = ctx.conn.execute(
         """SELECT s.id, s.started_at, f.payload, p.display_name FROM sessions s
@@ -891,6 +945,7 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
            WHERE s.started_at >= %s ORDER BY s.started_at DESC LIMIT %s""",
         (tracked_only, start, None if retrieval.on(ctx.c) else 200)).fetchall()
     if not sessions:
+        _retire_left_out(ctx, "self_profile", ctx.me, planned, "self_profile|self|")
         return {"skipped": "no summaries yet"}
     sessions, chosen = _pick(ctx, "self_profile", sessions[::-1], None)
     ref_map = {f"S{i}": r[0] for i, r in enumerate(sessions, 1)}
@@ -915,6 +970,7 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
     res, route, model = ctx.run("self_profile", system, body, [], session_ids=ref_map.values())
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
+    _still_there(ctx, ref_map.values())
     _store(ctx, kind="self_profile", job_key=_job_key("self_profile", "self", f"{days}d", model, version),
            supersede_prefix="self_profile|self|",
            rows=[{"person_id": ctx.me, "window_start": start, "window_end": end, "route": route, "model": model,

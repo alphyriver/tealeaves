@@ -15,6 +15,7 @@ from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
+from .. import eligible
 from ..analysis import tiny
 from ..analysis.stats import month_start, week_start
 
@@ -333,8 +334,9 @@ def everyone_quieter(conn, today: date, tz: str, weeks: int = 52) -> str | None:
     starts = [week_start(today) - timedelta(days=7 * i) for i in range(weeks - 1, -1, -1)]
     per = defaultdict(float)
     for day, n in conn.execute(
-            """SELECT (m.sent_at AT TIME ZONE %s)::date, count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-               WHERE m.sent_at >= %s AND NOT ch.excluded AND ch.deleted_at IS NULL GROUP BY 1""",
+            f"""SELECT (m.sent_at AT TIME ZONE %s)::date, count(*) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+               LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+               WHERE m.sent_at >= %s AND {eligible.CONVERSATION} GROUP BY 1""",
             (tz, starts[0])).fetchall():
         per[week_start(day)] += n
     q = _quiet([per.get(s, 0) for s in starts])
@@ -750,12 +752,28 @@ def self_style(conn, limit: int = YOU_ROWS, offset: int = 0) -> tuple[list[dict]
     return ranked[offset:offset + limit], len(ranked)
 
 
+# Follow-ups that are still open, in the conversations that may be analysed: every page that counts or lists them
+# reads this, so a count and the list behind it agree (#279).
+OPEN_LOOPS = f"""FROM findings f JOIN persons p ON p.id = f.person_id LEFT JOIN sessions s ON s.id = f.session_id
+                 LEFT JOIN chats ch ON ch.id = s.chat_id
+                 WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL
+                   AND coalesce(f.payload->>'status', 'open') = 'open' AND {eligible.PERSON}
+                   AND (ch.id IS NULL OR {eligible.CHAT})"""
+
+
+def open_with(conn, pid: int, limit: int = 20) -> tuple[list[tuple], int]:
+    """What is open with a person, theirs and yours, newest conversation first, as (payload, when, how much of the
+    conversation was read); and how many there are in all."""
+    where = f"{OPEN_LOOPS} AND f.person_id = %s"
+    total = conn.execute(f"SELECT count(*) {where}", (pid,)).fetchone()[0]
+    return conn.execute(f"""SELECT f.payload, s.started_at, f.input_ref->'read' {where}
+                            ORDER BY s.started_at DESC NULLS LAST LIMIT %s""", (pid, limit)).fetchall(), total
+
+
 def owed(conn, limit: int = YOU_ROWS, offset: int = 0) -> tuple[list[dict], int]:
     """Open loops that are yours to follow up (the design doc's "what you owe"), newest conversation first, with
-    the person each is with. Excluded and forgotten people are left out."""
-    where = """FROM findings f JOIN persons p ON p.id = f.person_id LEFT JOIN sessions s ON s.id = f.session_id
-               WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.payload->>'owner' = 'me'
-                 AND coalesce(f.payload->>'status', 'open') = 'open' AND NOT p.excluded AND p.forgotten_at IS NULL"""
+    the person each is with. What is kept out or forgotten is left out."""
+    where = f"{OPEN_LOOPS} AND f.payload->>'owner' = 'me'"
     total = conn.execute(f"SELECT count(*) {where}").fetchone()[0]
     rows = conn.execute(
         f"""SELECT f.payload->>'text', p.id, p.display_name, s.started_at, f.input_ref->'read' {where}
@@ -777,10 +795,10 @@ def self_summary(conn, me: int, today: date) -> dict:
     """The You page's opening line: what you sent one to one and in groups, to how many people, since when,
     and a sparkline of the words you sent per month over the last 12 months."""
     sent, people, first = conn.execute(
-        """SELECT count(*), count(DISTINCT ch.counterpart_person_id) FILTER (WHERE ch.kind = 'direct'), min(m.sent_at)
+        f"""SELECT count(*), count(DISTINCT ch.counterpart_person_id) FILTER (WHERE ch.kind = 'direct'), min(m.sent_at)
            FROM messages m JOIN chats ch ON ch.id = m.chat_id
            LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-           WHERE m.is_me AND NOT ch.excluded AND ch.deleted_at IS NULL AND coalesce(p.excluded, false) = false
+           WHERE m.is_me AND {eligible.CONVERSATION}
              AND coalesce(m.media_type, '') <> 'service'""").fetchone()
     months = months_back(today)
     monthly = dict(conn.execute(

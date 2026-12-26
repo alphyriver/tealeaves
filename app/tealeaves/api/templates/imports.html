@@ -12,5 +12,5 @@ that arrives twice is stored once, so the New column counts only what each one a
 {{ imports_table(imports, last_pull, pull_waiting,
    empty={'pulls': 'No Telegram pulls yet.', 'uploads': 'No exports uploaded yet.'}.get(show, 'No imports yet.')) }}
 {% if total %}{{ pager('/imports', page, pages, first, last, total, {'show': show if show != 'all' else ''}) }}{% endif %}
-<p class="muted"><a href="/import">Add an export</a></p>
+<p class="muted"><a href="/add-chats#upload">Add an export</a></p>
 {% endblock %}

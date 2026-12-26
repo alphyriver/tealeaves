@@ -19,7 +19,7 @@ NOW = datetime.now(timezone.utc)
 SG = ZoneInfo("Asia/Singapore")
 
 
-from test_telegram_page import logged_in  # noqa: E402,F401  (fixture: Telegram set up and logged in)
+from test_add_chats_page import logged_in  # noqa: E402,F401  (fixture: Telegram set up and logged in)
 
 
 def _client():
@@ -136,26 +136,24 @@ def test_startup_waits_for_the_database_then_migrates(monkeypatch):
 
 
 def test_import_page_says_when_the_next_nightly_pull_starts(conn, logged_in):
-    from croniter import croniter
     from tealeaves import config as cfg
     cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", True)
     cfg.set_ui_setting(conn, "import.schedule", "15 4 * * *")
     conn.commit()
-    page = _flat(_client().get("/import").text)
-    nxt = croniter("15 4 * * *", datetime.now(timezone.utc)).get_next(datetime)
-    assert f"the next pull starts {nxt:%-d %b} at 04:15." in page  # in the default time zone, UTC
+    page = _flat(_client().get("/add-chats").text)
+    assert "Pulls run each night at 04:15." in page
 
 
 # ---------------------------------------------------------------- telegram
 
-def test_the_chat_a_running_pull_is_on_says_pulling_now(conn, logged_in):
+def test_the_chat_a_running_pull_is_on_says_so(conn, logged_in):
     conn.execute("""INSERT INTO telegram_dialogs (platform_chat_id, kind, title, member_count, last_message_at)
                     VALUES ('31', 'direct', 'Priya', 2, now()), ('32', 'direct', 'Tomas', 2, now())""")
     conn.execute("INSERT INTO imports (platform, source, status, current_chat) VALUES ('telegram', 'api', 'running', '31')")
     conn.commit()
-    rows = {r.split(" ")[0]: r for r in re.findall(r"(?:Priya|Tomas)[^<]*?(?:Pulling now|Waits for the next pull|Not pulled)",
-                                                    _flat(_client().get("/telegram").text))}
-    assert "Pulling now" in rows["Priya"] and "Pulling now" not in rows.get("Tomas", "")
+    page = _flat(_client().get("/chats").text)
+    assert "Priya The pull running now is on this chat. Direct" in page
+    assert page.count("The pull running now") == 1
 
 
 @pytest.fixture
@@ -216,38 +214,38 @@ def test_logging_in_with_a_code_clears_the_signed_out_note(conn, fake_telegram):
     tg.mark_signed_out(conn, "session ended elsewhere")
     conn.commit()
     client = _client()
-    assert _loc(client.post("/telegram/login/phone", data={"phone": "+6591234567"}, follow_redirects=False)) == ("/telegram", {})
+    assert _loc(client.post("/add-chats/login/phone", data={"phone": "+6591234567"}, follow_redirects=False)) == ("/add-chats", {})
     assert _account(conn)["pending_step"] == "code"
-    path, q = _loc(client.post("/telegram/login/code", data={"code": "12345"}, follow_redirects=False))
-    assert q == {"msg": "Logged in. Refresh the chat list to choose what to pull."}
+    path, q = _loc(client.post("/add-chats/login/code", data={"code": "12345"}, follow_redirects=False))
+    assert q == {"msg": "Connected. Get your chat list, then choose what to pull."}
     assert cfg.get_state(conn, "telegram_signed_out") is None  # pulls carry on
     assert fake_telegram == [("phone", "+6591234567"), ("code", "12345")]
 
 
 def test_a_login_error_is_shown_and_what_it_saved_is_kept(conn, fake_telegram):
     client = _client()
-    client.post("/telegram/login/phone", data={"phone": "+6591234567"})
-    _, q = _loc(client.post("/telegram/login/code", data={"code": "00000"}, follow_redirects=False))
+    client.post("/add-chats/login/phone", data={"phone": "+6591234567"})
+    _, q = _loc(client.post("/add-chats/login/code", data={"code": "00000"}, follow_redirects=False))
     assert q == {"error": "The code expired. Ask for a new one."}
     assert _account(conn)["pending_step"] is None  # the cleared login was committed despite the error
 
 
 def test_an_unexpected_telegram_failure_names_only_the_error_type(conn, fake_telegram):
-    _, q = _loc(_client().post("/telegram/login/code", data={"code": "crash"}, follow_redirects=False))
+    _, q = _loc(_client().post("/add-chats/login/code", data={"code": "crash"}, follow_redirects=False))
     assert q == {"error": "Telegram returned an error: RuntimeError"}
     assert "9123" not in q["error"]  # nothing from the request's details
 
 
 def test_two_step_password_cancel_logout_and_refresh(conn, fake_telegram):
     client = _client()
-    _, q = _loc(client.post("/telegram/login/password", data={"password": "hunter2"}, follow_redirects=False))
-    assert q["msg"].startswith("Logged in.") and _account(conn)["session_enc"] == b"session"
-    _, q = _loc(client.post("/telegram/dialogs/refresh", follow_redirects=False))
-    assert q == {"msg": "Found 7 chats."}
-    _, q = _loc(client.post("/telegram/logout", follow_redirects=False))
-    assert q["msg"].startswith("Logged out.") and _account(conn)["session_enc"] is None
-    client.post("/telegram/login/phone", data={"phone": "+6591234567"})
-    assert _loc(client.post("/telegram/login/cancel", follow_redirects=False)) == ("/telegram", {})
+    _, q = _loc(client.post("/add-chats/login/password", data={"password": "hunter2"}, follow_redirects=False))
+    assert q["msg"].startswith("Connected.") and _account(conn)["session_enc"] == b"session"
+    _, q = _loc(client.post("/add-chats/dialogs/refresh", follow_redirects=False))
+    assert q == {"msg": "Telegram lists 7 chats. Choose which to pull."}
+    _, q = _loc(client.post("/add-chats/logout", follow_redirects=False))
+    assert q["msg"].startswith("Disconnected.") and _account(conn)["session_enc"] is None
+    _, q = _loc(client.post("/add-chats/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))
+    assert _loc(client.post("/add-chats/login/cancel", follow_redirects=False)) == ("/add-chats", {})
     assert _account(conn)["pending_step"] is None
 
 
@@ -255,13 +253,13 @@ def test_pull_now_and_resume_need_a_login_then_ask_the_importer(conn):
     from tealeaves import config as cfg
     from tealeaves import telegram_account as tg
     client = _client()
-    for url in ("/telegram/pull", "/imports/resume"):
+    for url in ("/add-chats/pull", "/imports/resume"):
         _, q = _loc(client.post(url, follow_redirects=False))
         assert q == {"error": "Log in to Telegram first."}
     assert cfg.get_state(conn, "telegram_pull_requested_at") is None
     tg.DbStore(conn).save(session_enc=b"session")
     conn.commit()
-    _, q = _loc(client.post("/telegram/pull", follow_redirects=False))
+    _, q = _loc(client.post("/add-chats/pull", follow_redirects=False))
     assert q["msg"].startswith("Pull queued")
     assert cfg.get_state(conn, "telegram_pull_reason") == "pull_now"
     assert _loc(client.post("/imports/resume", follow_redirects=False)) == ("/chats", {})
@@ -369,11 +367,9 @@ def test_merge_search_and_a_merge_that_fails_on_the_way(conn, monkeypatch):
 # ---------------------------------------------------------------- chats
 
 def test_chat_kinds_in_words():
-    from tealeaves.api.app import _chat_kind
-    assert _chat_kind("supergroup", 120) == "Group, 120 people"
-    assert _chat_kind("group", None) == "Group"
-    assert _chat_kind("saved", None) == "Saved Messages"
-    assert _chat_kind("megagroup", None) == "Megagroup"
+    from tealeaves.api.chats_page import kind_name
+    assert kind_name("group", 120) == "Group of 120" and kind_name("group", None) == "Group"
+    assert kind_name("saved", None) == "Saved Messages"
 
 
 def test_every_chat_state_has_its_reason(conn):
@@ -393,12 +389,13 @@ def test_every_chat_state_has_its_reason(conn):
     conn.commit()
     page = _flat(_client().get("/chats").text)
     assert "Stays out while that person is forgotten." in page
-    assert "Being pulled The pull running now is on this chat." in page
-    assert "Left out More than 50 people, so it isn't analysed." in page
-    assert "Left out Channels aren't conversations with people" in page
+    assert "Pulled Now The pull running now is on this chat." in page
+    page = _flat(_client().get("/chats?show=left").text)
+    assert "More than 50 people, so it isn't analysed." in page
+    assert "Channels aren't conversations with people" in page
 
 
-def test_a_deleted_chat_can_be_allowed_again(conn):
+def test_a_deleted_chat_can_be_included_again(conn):
     _import(conn, [_direct("55", "Lin")])
     cid = conn.execute("SELECT id FROM chats WHERE platform_chat_id = '55'").fetchone()[0]
     conn.execute("UPDATE chats SET deleted_at = now(), excluded = true, skipped_reason = 'deleted' WHERE id = %s", (cid,))
@@ -407,7 +404,7 @@ def test_a_deleted_chat_can_be_allowed_again(conn):
     res = client.get(f"/chats/{cid}/delete", follow_redirects=False)
     assert "already+deleted" in res.headers["location"]
     res = client.post(f"/chats/{cid}/include-again", follow_redirects=False)
-    assert res.headers["location"].startswith("/chats?msg=Allowed+again")
+    assert res.headers["location"].startswith("/chats?show=out&msg=Included+again")
     assert conn.execute("SELECT deleted_at, excluded, skipped_reason FROM chats WHERE id = %s", (cid,)).fetchone() == \
         (None, False, None)
 
@@ -416,7 +413,7 @@ def test_chat_actions_on_a_chat_that_is_gone(conn, monkeypatch):
     from tealeaves import chats as chat_store
     client = _client()
     gone = "/chats?error=That+chat+no+longer+exists."
-    assert client.post("/chats/999999/exclude", follow_redirects=False).headers["location"] == gone
+    assert client.post("/chats/pulling", data={"chat": "999999", "pull": "out"}, follow_redirects=False).headers["location"] == gone
     assert client.get("/chats/999999/delete", follow_redirects=False).headers["location"] == gone
 
     def missing(conn, chat_id, keep_out=False):
@@ -586,15 +583,15 @@ def test_telegram_login_steps_have_a_limit(conn, fake_telegram):
     """#6: three phone numbers in 15 minutes (each makes Telegram send a code), eight codes or passwords."""
     client = _client()
     for _ in range(3):
-        assert _loc(client.post("/telegram/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))[1] == {}
-    _, q = _loc(client.post("/telegram/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))
+        assert _loc(client.post("/add-chats/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))[1] == {}
+    _, q = _loc(client.post("/add-chats/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))
     assert q == {"error": "Too many tries. Try again in 15 minutes."}
     assert len([c for c in fake_telegram if c[0] == "phone"]) == 3  # the fourth never reached Telegram
     for _ in range(8):
-        client.post("/telegram/login/code", data={"code": "00000"})
-    _, q = _loc(client.post("/telegram/login/password", data={"password": "hunter2"}, follow_redirects=False))
+        client.post("/add-chats/login/code", data={"code": "00000"})
+    _, q = _loc(client.post("/add-chats/login/password", data={"password": "hunter2"}, follow_redirects=False))
     assert q["error"].startswith("Too many tries.")
     conn.execute("UPDATE auth_failures SET at = at - interval '15 minutes'")
     conn.commit()
-    _, q = _loc(client.post("/telegram/login/password", data={"password": "hunter2"}, follow_redirects=False))
-    assert q["msg"].startswith("Logged in.")  # the window moved on
+    _, q = _loc(client.post("/add-chats/login/password", data={"password": "hunter2"}, follow_redirects=False))
+    assert q["msg"].startswith("Connected.")  # the window moved on

@@ -3,7 +3,8 @@
 The worker marks the model server down when a call through the model gateway can't reach it, puts the job back
 without counting the try, and leaves model jobs alone for RETRY_SECONDS before trying one again. The first call
 that gets an answer marks it up again, and the paused jobs carry on by themselves. Status says which, and its
-"Check again now" asks the worker to try at once.
+"Check again now" asks the worker to try at once. A model that is only slow doesn't count as down: its server still
+lists its models, so the try counts and the job fails after three (#334).
 """
 from __future__ import annotations
 

@@ -14,6 +14,7 @@ import json
 import logging
 import os
 import re
+import uuid
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
@@ -33,7 +34,7 @@ DEFAULTS: dict[str, Any] = {
         "platforms": {
             "telegram": {"api_pull": False,
                          # which chats the API pull fetches (telegram_account.SELECTION_MODES): each chat is
-                         # switched on or off on the Telegram page; a new chat is pulled under all_except,
+                         # switched on or off on the Chats page; a new chat is pulled under all_except,
                          # left out under only, and left out but asked about under ask (the default)
                          "selection": "ask",
                          # fetch and show the pictures of the people you track or analyse, and your own (#156)
@@ -141,7 +142,7 @@ DEFAULTS: dict[str, Any] = {
             "calls_keep_days": 180},  # the record of each call is kept this many days; 0 keeps it all (#252)
     # where `tealeaves export-run` and the Export button write a run's Parquet files (#9); ./data/runs on the server
     "exports": {"runs_dir": "/data/runs"},
-    # sign-in (#6): how long a session lasts without use; the single sign-on (OIDC) setup is in Settings, Sign-in
+    # sign-in (#6): how long a session lasts without use; the single sign-on (OIDC) setup is in Settings, Account, Sign-in
     "auth": {"session_days": 7, "session_max_days": 30},
     # where profile pictures are kept (#270): database (the default) or s3. In S3 each picture is encrypted with a
     # key of its own, which stays in the database, under a random name. s3 also needs storage.s3.endpoint and bucket
@@ -599,6 +600,17 @@ def get_state(conn, key: str, default: Any = None) -> Any:
     """Internal runtime state kept in settings under the state. prefix."""
     row = conn.execute("SELECT value FROM settings WHERE key = %s", (f"state.{key}",)).fetchone()
     return row[0] if row else default
+
+
+def archive_id(conn) -> str:
+    """This database's own random id, made the first time it is asked for (db.migrate asks at every start) and never
+    changed (#231). It tells which archive the name model was trained on: a restored backup carries it, and a wiped
+    database gets another."""
+    if (known := get_state(conn, "archive_id")) is None:
+        conn.execute("""INSERT INTO settings (key, value, source) VALUES ('state.archive_id', %s, 'state')
+                        ON CONFLICT (key) DO NOTHING""", (json.dumps(uuid.uuid4().hex),))
+        known = get_state(conn, "archive_id")  # another process's, when it was first
+    return known
 
 
 def claim_state(conn, key: str, value: dict) -> bool:

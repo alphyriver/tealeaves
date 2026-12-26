@@ -8,7 +8,7 @@ Tracked people get summaries and a profile; everyone else is counted, so you can
 {% elif counts.excluded %}
 <p class="lede">You keep out everyone you have messages with.</p>
 {% else %}
-{% call notice("No people yet.", "People appear here once a chat is imported. You choose whom to track; everyone else is listed in a table you can sort.", 'calm') %}<a href="/import">Import a chat</a>{% endcall %}
+{% call notice("No people yet.", "People appear here once a chat is imported. You choose whom to track; everyone else is listed in a table you can sort.", 'calm') %}<a href="/add-chats">Add chats</a>{% endcall %}
 {% endif %}
 
 {% set listed = with_messages or counts.excluded %}
@@ -75,7 +75,7 @@ Anyone much quieter than their own past year comes first, then whoever is furthe
 
 {% if listed and not all_tracked %}
 <h2 id="everyone">Everyone else</h2>
-<p class="key">{{ "{:,}".format(counts.all) }} {{ 'person' if counts.all == 1 else 'people' }}, from one-to-one chats and groups. Messages count theirs in every chat and yours one to one.
+<p class="key">{{ "{:,}".format(counts.all) }} {{ 'person' if counts.all == 1 else 'people' }}, from one-to-one chats and groups. Messages count theirs in every chat that is analysed and yours one to one.
 Bars are scaled to the busiest person in the list: your share in green, theirs in brown. Circle says whether they are in your closest 5, 15, 50 or 150 by the words you sent them one to one in the last 12 months. People you keep out are left out of this list unless you pick Kept out.</p>
 <form class="find" method="get" action="/people#everyone">
 <label for="people-q">Search names</label> <input type="search" id="people-q" name="q" value="{{ q }}" size="20">
