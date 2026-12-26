@@ -1,0 +1,32 @@
+# First steps
+
+You have signed in after [installing](install.md). These steps get your chats in and read, and each says what you
+should see.
+
+1. **Copy the key that can't be made again.** `pseudonym.key` is made on the first start. Without it, the stand-ins
+   saved in the database can't be turned back into names. This prints it:
+
+   ```bash
+   docker compose exec api cat /run/secrets/tealeaves/pseudonym.key
+   ```
+
+   You should see one line of 44 characters. Keep it apart from the backups, for example in your password manager.
+   [Keeping the keys](../guides/backups.md#keeping-the-keys) has the other two.
+2. **Export your chats.** In Telegram Desktop: Settings, Advanced, Export Telegram data. Tick personal chats and private
+   groups, leave photos and files out, and choose **Machine-readable JSON**. You should get a folder with a `result.json`.
+3. **Import them.** Upload `result.json` on the Import page. The importer picks it up within a minute, and Status then
+   shows the number of messages under Imported. [Importing](../guides/importing.md) has the other kinds of export and the nightly
+   pull.
+4. **Choose who to track.** On the People page, select 10 to 20 people and press Track. Everyone is counted, but only the
+   people you track, and you, get summaries and a profile. The menu then shows how many you track beside People.
+5. **Wait for the readings.** Counts and activity show within minutes of the import. Summaries, topics and open loops
+   follow one conversation at a time as the local model reads them, which can take hours on a long history. Under Reading
+   through your chats, Status shows how many are done. Ratings of a person need about 2,000 words from them.
+6. **Turn on backups.** Each night's backup is recorded as failed until it has a public key to encrypt to:
+   [backups](../guides/backups.md#setting-it-up) makes one and takes the first copy. Status then shows when the last backup was
+   made.
+
+If something looks different, see [troubleshooting](../guides/troubleshooting.md). After that, each part has its own guide:
+[signing in](../guides/signing-in.md), a [reverse proxy](../guides/reverse-proxy.md), the
+[name-detection model](../guides/name-model.md) and
+[outside models and AI clients](../guides/outside-models-and-mcp.md).

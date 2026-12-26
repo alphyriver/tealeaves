@@ -113,3 +113,15 @@ def test_the_link_check_finds_what_it_should(tmp_path, monkeypatch):
     page.write_text("[ok](b.md#one-two-three) [ok](b.md#again-1) [ok](https://example.com/x.md) `[code](gone.md)`\n"
                     "```\n[code](gone.md)\n```\n[a](gone.md) [b](b.md#not-a-heading) [c](#nowhere) <img src=\"no.png\">\n")
     assert _broken(page) == ["gone.md", "b.md#not-a-heading (no such heading)", "#nowhere (no such heading)", "no.png"]
+
+
+@pytest.mark.parametrize("name", ["install", "first-steps"])
+def test_every_step_of_a_start_says_what_to_expect(name):
+    """#369: someone new can tell after each step whether it worked, and the install itself fits on one screen."""
+    text = (DOCS / "install" / f"{name}.md").read_text(encoding="utf-8")
+    steps = re.split(r"^\d+\. (?=\*\*)", text.split("\n**Next:**")[0].split("\nIf something looks")[0], flags=re.M)[1:]
+    assert len(steps) >= 4
+    for step in steps:
+        assert re.search(r"\bshould\b|\bthen (shows?|list)\b|Status shows", " ".join(step.split())), step.splitlines()[0]
+    if name == "install":
+        assert len(steps) == 4 and len(_prose(DOCS / "install" / "install.md").split()) < 400

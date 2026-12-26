@@ -1,7 +1,7 @@
 """The secret files (#271): make the ones tealeaves can make itself, and set out the rest, so a first start needs no
 manual step.
 
-`python -m tealeaves keys --dir D [--from S]` (compose.example.yaml runs it as the `keys` service on every start):
+`python -m tealeaves keys --dir D [--from S]` (docker/docker-compose.yml runs it as the `keys` service on every start):
 
 - A secret tealeaves can make itself (GENERATED: passwords, tokens, the two Fernet keys) is made once, if D has none
   or only an empty file, and never changed after that. One you put in S yourself is copied instead, for a restore.

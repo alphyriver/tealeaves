@@ -9,20 +9,54 @@ tealeaves is a self-hosted app for studying your own chat history: who you talk 
 
 It is early, pre-1.0 software. Every result records the model, prompt and run that made it, so it can be checked. It reads Telegram today. WhatsApp and Instagram exports are planned (see [Roadmap](#roadmap)).
 
+## Install
+
+You need Docker with Compose. For the summaries and ratings you also need a place for the language models to run: an NVIDIA GPU for the bundled Ollama, or a model server you already have. Without either, everything that is counted still works.
+
+1. **Make a folder and download two files** from the [latest release](https://github.com/alphyriver/tealeaves/releases/latest):
+
+   ```bash
+   mkdir tealeaves && cd tealeaves
+   curl -fsSLO https://github.com/alphyriver/tealeaves/releases/latest/download/docker-compose.yml
+   curl -fsSLo .env https://github.com/alphyriver/tealeaves/releases/latest/download/example.env
+   ```
+
+   Release 0.12.0 calls the first file `compose.yaml`.
+
+2. **Look through `.env`.** Every line is optional and explained there. Most people set their time zone, and where the models run if that isn't the bundled Ollama. [Local models](docs/install/local-models.md) also has the two lines for a machine without an NVIDIA GPU.
+
+3. **Start it:**
+
+   ```bash
+   docker compose --profile ollama up -d      # leave out --profile ollama with your own model server, or with none
+   ```
+
+4. **Open <http://127.0.0.1:8080>** and sign in as `admin`. `docker compose exec api cat /run/secrets/tealeaves/admin_password` prints the password.
+
+[Installing](docs/install/install.md) says what you should see after each step, and [first steps](docs/install/first-steps.md) imports your chats.
+
 ## Try it with demo data
 
-The quick start runs the web app on invented demo data, so you can look around before setting anything up. It needs only Docker with Compose: no GPU, no model server and no chats of your own.
+The demo runs the web app on invented data, so you can look around before setting anything up. It needs only Docker with Compose: no GPU, no model server and no chats of your own.
 
 ```bash
 git clone https://github.com/alphyriver/tealeaves.git
-cd tealeaves/app/quickstart
-cp .env.example .env              # then set POSTGRES_PASSWORD in .env to any value
-docker compose up -d --build      # the first build takes a few minutes
+cd tealeaves/docker
+docker compose -f docker-compose.demo.yml up -d --build      # the first build takes a few minutes
 ```
 
-Then open <http://127.0.0.1:8080> and sign in as `admin`, with the password that `docker compose exec web cat /data/secrets/admin_password` prints. Three people are tracked, with summaries, topics, open loops, the models' readings of each person, life events, the reviewing model's checks and analysis runs to look at. Everyone in the demo is invented.
+Then open <http://127.0.0.1:8080> and sign in as `admin`, with the password that `docker compose -f docker-compose.demo.yml exec demo cat /data/secrets/admin_password` prints. Three people are tracked, with summaries, topics, open loops, the models' readings of each person, life events, the reviewing model's checks and analysis runs to look at. Everyone in the demo is invented.
 
-The demo shows what is already in its database: the worker, the local model and the importer don't run, so nothing new gets imported or analysed, and the Status page shows the worker's steps as unfinished. It is its own Compose project with its own database, so it can't touch a real install. `docker compose down` stops it and keeps the demo data; `docker compose down -v` deletes it. More in [`app/quickstart/compose.yaml`](app/quickstart/compose.yaml).
+The demo shows what is already in its database: the worker, the local model and the importer don't run, so nothing new gets imported or analysed, and the Status page shows the worker's steps as unfinished. It has its own containers and database, so it can't touch a real install. [`docker/docker-compose.demo.yml`](docker/docker-compose.demo.yml) says how to stop it and how to delete it.
+
+## Docs
+
+All the docs are listed in [`docs/README.md`](docs/README.md):
+
+- [Install](docs/README.md#install): requirements, the first start, settings, local models, updating
+- [Guides](docs/README.md#guides): importing, signing in, a reverse proxy, backups, AI clients, troubleshooting
+- [Reference](docs/README.md#reference): privacy, the threat model, every metric, what stays stable
+- [Developer](docs/README.md#developer): architecture, building from source, tests, releasing
 
 ## What it does
 
@@ -43,24 +77,9 @@ The demo shows what is already in its database: the worker, the local model and 
 
 How each of these works, and where it still depends on you: [privacy and anonymisation](docs/reference/privacy.md) and the [threat model](docs/reference/threat-model.md).
 
-## Running it on your own chats
-
-You need a server with Docker and Compose, and a place for the language models to run: an NVIDIA GPU for the bundled Ollama, or a model server you already have. Without a GPU, everything that is counted still works.
-
-[Installing with Docker Compose](docs/install/install.md) goes from an empty folder to your first imported chats, with one compose file and one `.env`. To build the images yourself, see [building from source](docs/install/build-from-source.md).
-
 ## Status
 
 Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGELOG.md). Summary and rating quality depend on the model you run. Every reading of a person comes from a model: your own local model, with a reviewing model as a second rater through the MCP server. The app doesn't ask you for ratings. The Checks page shows how far each metric is checked, and two models agreeing shows they are consistent, not that they are right. The [metrics reference](docs/reference/metrics-reference.md#where-reading-people-from-chats-is-weak-evidence) says where reading people from chats is weak evidence.
-
-## Docs
-
-All the docs are listed in [`docs/README.md`](docs/README.md):
-
-- [Install](docs/README.md#install): the first start, local models, updating, building from source
-- [Guides](docs/README.md#guides): importing, signing in, a reverse proxy, backups, AI clients, troubleshooting
-- [Reference](docs/README.md#reference): privacy, the threat model, every metric, what stays stable
-- [Developer](docs/README.md#developer): architecture, tests, releasing
 
 ## Roadmap
 

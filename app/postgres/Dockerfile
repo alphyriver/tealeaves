@@ -1,6 +1,6 @@
 # The tealeaves Postgres image: Postgres 19 with pgvector. It starts like the image it is built on, except that it
 # stops when it finds Postgres 16 data, which it can't read (entrypoint.sh, docs/install/postgres.md). The backup
-# service runs it with tealeaves-backup.sh (docs/guides/backups.md). CI, the screenshots and the quick start use the
+# service runs it with tealeaves-backup.sh (docs/guides/backups.md). CI, the screenshots and the demo use the
 # same pgvector version (tests/test_postgres_image.py).
 FROM pgvector/pgvector:1.0.0-pg19
 COPY entrypoint.sh /usr/local/bin/tealeaves-postgres-entrypoint.sh

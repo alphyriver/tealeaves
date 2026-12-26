@@ -6,9 +6,9 @@ the built-in admin, with single sign-on, or keep both.
 ## The built-in admin
 
 The account `admin` signs in with the password in the `admin_password` secret, which tealeaves makes on the first start.
-[Installing](../install/install.md#from-an-empty-folder-to-a-running-app) shows how to read it.
+The last step of [installing](../install/install.md) shows how to read it.
 
-- To choose your own (at least 12 characters), put it in `secrets/admin_password`. With `compose.yaml`, do this before the
+- To choose your own (at least 12 characters), put it in `secrets/admin_password`. With `docker-compose.yml`, do this before the
   first start: a password already made is kept.
 - Nobody types a password into a setup page, and none is stored in the database.
 

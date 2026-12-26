@@ -72,10 +72,17 @@ jobs:
         run: python -m pytest tests -ra --cov --cov-report=term --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
 
       - name: Compose files are valid
-        # Interpolation only; nothing is pulled or started. The production example at the root with every profile.
+        # Interpolation only; nothing is pulled or started. Each file in docker/ with every profile, first with no .env
+        # and then with every line of example.env switched on.
         run: |
-          docker compose config --quiet
-          docker compose -f ../compose.example.yaml --profile ollama --profile obs --profile names --profile train config --quiet
+          docker compose --profile '*' config --quiet
+          cd ../docker
+          for env in none full; do
+            [ "$env" = none ] || sed -E 's/^# ([A-Z][A-Za-z0-9_]*=)/\1/' example.env > .env
+            docker compose --profile '*' config --quiet
+            docker compose -f docker-compose.yml -f docker-compose.build.yml --profile '*' config --quiet
+            docker compose -f docker-compose.demo.yml config --quiet
+          done
 
       - name: Lock files match pyproject.toml
         # Last, since it installs pip-tools into the same Python as the tests (#33).

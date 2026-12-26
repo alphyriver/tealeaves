@@ -23,8 +23,8 @@ A very large export is quicker to copy straight into the inbox, which also avoid
 or the export folder all work:
 
 ```bash
-docker compose cp result.json importer:/data/inbox/     # with compose.yaml
-cp result.json data/inbox/                              # with app/docker-compose.yml, from app/
+docker compose cp result.json importer:/data/inbox/     # any install
+cp result.json data/inbox/                              # or, with app/docker-compose.yml, from app/
 ```
 
 ## Pull straight from Telegram

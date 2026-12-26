@@ -52,7 +52,7 @@ def test_the_image_has_age_and_the_backup_script():
     assert "Sunday" not in text
 
 
-@pytest.mark.parametrize("compose", [APP / "docker-compose.yml", REPO / "compose.example.yaml"], ids=lambda p: p.name)
+@pytest.mark.parametrize("compose", [APP / "docker-compose.yml", REPO / "docker" / "docker-compose.yml"], ids=["app", "docker"])
 def test_every_backup_setting_reaches_the_backup_service(compose):
     # .env only fills in the compose file: a setting it doesn't pass on does nothing (#330).
     env = yaml.safe_load(compose.read_text())["services"]["backup"]["environment"]
@@ -61,7 +61,7 @@ def test_every_backup_setting_reaches_the_backup_service(compose):
     assert set(settings) == {"BACKUP_AT", "BACKUP_KEEP_DAILY", "BACKUP_KEEP_WEEKLY"}
     for name, default in settings.items():
         assert env[name] == f"${{{name}:-{default}}}", name
-    listed = dict(re.findall(r"^# (BACKUP_\w+)=(\S+)", (REPO / ".env.example").read_text(), re.M))
+    listed = dict(re.findall(r"^# (BACKUP_\w+)=(\S+)", (REPO / "docker" / "example.env").read_text(), re.M))
     assert {n: listed.get(n) for n in settings} == settings
     docs = (REPO / "docs" / "guides" / "backups.md").read_text()
     assert all(f"`{n}`" in docs for n in settings)
