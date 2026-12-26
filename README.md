@@ -73,7 +73,7 @@ The roadmap lives in the [milestones](https://github.com/alphyriver/tealeaves/mi
 | 0.9.0 (released) | The reviewing model's labels and picks through the MCP work queue, the anonymiser fixes they needed, locked packages, fewer metrics pushes | [#14](https://github.com/alphyriver/tealeaves/issues/14) |
 | 0.10.0 (released) | The second round of metrics: emotions and word categories, a trained formality model, a check status for every metric with a reviewing model as a second rater, and the models' readings in place of your ratings. Then sign-in and hardening, MCP for outside clients, faster model jobs | [#125](https://github.com/alphyriver/tealeaves/issues/125) |
 | 0.11.0 (released) | Security: the security review and its fixes, dependency, image and secret scans in CI | [#166](https://github.com/alphyriver/tealeaves/issues/166) |
-| 0.12.0 | Quality, efficiency and the 1.0 blockers: profile pictures, optional S3 storage, settings from the environment, the stability rules, the logo | [#167](https://github.com/alphyriver/tealeaves/issues/167) |
+| 0.12.0 (released) | Quality, efficiency and the 1.0 blockers: profile pictures, optional S3 storage, settings from the environment, the stability rules, the logo | [#167](https://github.com/alphyriver/tealeaves/issues/167) |
 | 0.13.0 | Conversations first: follow-ups and recent conversations lead Overview, Person and You, with saved follow-ups. Then the feature freeze | [#297](https://github.com/alphyriver/tealeaves/issues/297) |
 | 1.0.0 | The release checks: upgrade and restore tests, a seven-day trial, the docs | [#31](https://github.com/alphyriver/tealeaves/issues/31) |
 | 1.1.0 | More sources (WhatsApp, Instagram), a weekly review, one communication habit at a time | |
