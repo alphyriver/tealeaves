@@ -26,7 +26,10 @@ With no `LLM_*` lines set, the models run in the bundled Ollama, started with `-
 an NVIDIA GPU through Docker's `nvidia` runtime, which comes with the
 [NVIDIA container toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 
-To check it, `docker info | grep -i runtimes` should list `nvidia`. If it doesn't, register it:
+The worker's PyTorch needs a card from the GTX 16 or RTX 20 series or newer, and NVIDIA driver 580 or later. `nvidia-smi`
+shows the driver's version.
+
+To check the runtime, `docker info | grep -i runtimes` should list `nvidia`. If it doesn't, register it:
 
 ```bash
 sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker

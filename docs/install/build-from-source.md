@@ -10,7 +10,7 @@ it), secrets are files in `secrets/`, and every command below runs from the `app
 ## What you need
 
 The same as [installing](install.md#what-you-need), but the worker needs an NVIDIA GPU here, with
-[Docker set up to use it](local-models.md#the-bundled-ollama). The first build downloads PyTorch for CUDA 12.8, about
+[Docker set up to use it](local-models.md#the-bundled-ollama). The first build downloads PyTorch for CUDA 13.2, about
 3 GB.
 
 ## From a checkout to a running app
