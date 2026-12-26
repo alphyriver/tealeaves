@@ -216,6 +216,78 @@ def test_self_disclosure_and_follow_ups_come_from_session_summaries(conn):
     assert r[("person", ana, "all", date(1970, 1, 1), "self_disclosure_rate.sent")] == pytest.approx(2 / 3)
 
 
+LEAVE_OUT = {"chat kept out": "UPDATE chats SET excluded = {} WHERE id = %(chat)s",
+             "group or chat skipped": "UPDATE chats SET skipped_reason = CASE WHEN {} THEN 'size' END WHERE id = %(chat)s",
+             "person kept out": "UPDATE persons SET excluded = {} WHERE id = %(person)s"}
+
+
+def _summary(conn, chat_id, pid, started, counts):
+    sid = conn.execute("SELECT id FROM sessions WHERE chat_id = %s AND started_at = %s", (chat_id, started)).fetchone()[0]
+    conn.execute("""INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version,
+                                          payload)
+                    VALUES ('summary', %s, %s, %s, %s, 'local', 'm', 'v1', %s)""",
+                 (f"k{sid}", pid, chat_id, sid, '{"counts": %s}' % counts))
+
+
+@needs_db
+@pytest.mark.parametrize("how", list(LEAVE_OUT))
+def test_self_disclosure_leaves_out_what_is_kept_out_and_comes_back(conn, how):
+    """#309: like every other figure, and nothing is deleted, so allowing it again gives the same figures."""
+    ids, _ = _seed(conn)
+    chat_id, ana = ids["ana"]
+    _summary(conn, chat_id, ana, D1, '{"self_disclosure_me": 2, "self_disclosure_them": 1, "follow_up_questions_me": 1}')
+
+    def figures():
+        _, r = _rollups(conn)
+        return {k: v for k, v in r.items() if k[1] == ana and any(w in k[4] for w in ("disclosure", "follow_up", "tie_"))}
+
+    before = figures()
+    assert {k[4] for k in before} >= {"self_disclosure_rate.sent", "follow_up_rate.sent"}
+    for out in ("true", "false"):
+        conn.execute(LEAVE_OUT[how].format(out), {"chat": chat_id, "person": ana})
+        assert figures() == ({} if out == "true" else before), out
+
+
+@needs_db
+def test_closeness_reads_self_disclosure_only_from_the_chats_that_count(conn):
+    """Two one-to-one chats with the same person (#309): the one kept out adds nothing to the share."""
+    from tealeaves.analysis import stats
+    ids, _ = _seed(conn)
+    chat_id, ana = ids["ana"]
+    other = ids["bo"][0]
+    conn.execute("UPDATE chats SET counterpart_person_id = %s WHERE id = %s", (ana, other))
+    _summary(conn, chat_id, ana, D1, '{"self_disclosure_me": 0}')
+    _summary(conn, other, ana, D1, '{"self_disclosure_me": 3}')
+    seen = []
+    keep = stats.tie_features
+    try:
+        stats.tie_features = lambda sums, spans, disclosure, tz: seen.append(disclosure.get(ana)) or {}
+        stats.tie_rollups(conn, {}, SGT)
+        conn.execute("UPDATE chats SET excluded = true WHERE id = %s", (other,))
+        stats.tie_rollups(conn, {}, SGT)
+    finally:
+        stats.tie_features = keep
+    assert seen == [(2, 1), (1, 0)]
+
+
+@needs_db
+@pytest.mark.parametrize("how", list(LEAVE_OUT))
+def test_your_totals_leave_out_what_is_kept_out_and_come_back(conn, how):
+    """The first line of your own page (#309) counts the chats every other figure counts."""
+    from tealeaves import db
+    from tealeaves.api import figures
+    ids, _ = _seed(conn)
+    chat_id, ana = ids["ana"]
+    me = db.me_person_id(conn)
+    mine = conn.execute("SELECT count(*) FROM messages WHERE chat_id = %s AND is_me", (chat_id,)).fetchone()[0]
+    before = figures.self_summary(conn, me, D2.date())
+    conn.execute(LEAVE_OUT[how].format("true"), {"chat": chat_id, "person": ana})
+    after = figures.self_summary(conn, me, D2.date())
+    assert (after["sent"], after["people"]) == (before["sent"] - mine, before["people"] - 1)
+    conn.execute(LEAVE_OUT[how].format("false"), {"chat": chat_id, "person": ana})
+    assert figures.self_summary(conn, me, D2.date()) == before
+
+
 @needs_db
 def test_each_rebuild_keeps_the_last_runs_rows_and_pinned_runs(conn):
     """#103: a rebuild writes only the figures that changed, and the history keeps only the old versions of those,
