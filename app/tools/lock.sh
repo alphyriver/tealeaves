@@ -4,6 +4,8 @@
 # are kept and only what pyproject.toml added or removed changes. --upgrade moves every package to the newest
 # version pyproject.toml allows. --check exits 1 if the pinned versions no longer match pyproject.toml (CI runs it);
 # it compares versions only, since a package can add wheels, and so hashes, to a version it already published.
+# The GPU image's two locks (torch.txt and gpu.txt) are made by tools/lock_gpu.py, from requirements/torch.in and the
+# gpu extra; --check only compares those with what the locks were made from.
 #
 #   bash tools/lock.sh             # after changing dependencies in pyproject.toml (uses Docker without Python 3.12)
 #   bash tools/lock.sh --upgrade   # refresh every pin, then run the tests
@@ -57,7 +59,9 @@ if [ "$mode" = "--check" ]; then
     echo "The lock files don't match pyproject.toml: run bash tools/lock.sh in app/ and commit requirements/." >&2
     exit 1
   fi
+  python3 tools/lock_gpu.py --check || { echo "Run bash tools/lock.sh in app/ and commit requirements/." >&2; exit 1; }
   echo "Lock files match pyproject.toml."
 else
   run
+  python3 tools/lock_gpu.py $mode
 fi

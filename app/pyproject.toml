@@ -23,7 +23,7 @@ dependencies = [
 nlp = ["presidio-analyzer>=2.2", "spacy>=3.7,<4"]
 # gliner: the name-detection baseline (#67). 0.2.23 and 0.2.24 ask only transformers>=4.57.3. Later releases cap
 # transformers (below 5.2.0 in 0.2.25, below 5.23 in 0.2.30), which would downgrade it under the worker's models in
-# this shared GPU image. torch isn't pinned either: on a fresh build with PyTorch 2.16, transformers 5.22 can't import
+# this shared GPU image. PyTorch is in requirements/torch.in: with 2.16, transformers 5.22 can't import
 # GLiNER's DeBERTa (it uses torch.jit.script, which 2.16 dropped).
 gpu = ["transformers>=5.27.1", "sentencepiece", "protobuf", "gliner>=0.2.24,<0.2.25"]
 telegram = ["telethon>=1.36,<2"]
