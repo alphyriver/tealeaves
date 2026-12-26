@@ -7,6 +7,8 @@
     if (shown) return;
     shown = true;
     document.body.classList.add("signed-out");
+    // A switch saves as it is pressed, and nothing is saved from here on (#343).
+    document.querySelectorAll("[role=switch]").forEach((el) => { el.checked = el.defaultChecked; el.disabled = true; });
     const bar = document.createElement("div");
     bar.className = "signed-out-bar";
     bar.setAttribute("role", "status");
