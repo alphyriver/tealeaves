@@ -30,8 +30,8 @@ Message text, quotes, evidence references, topic names and anything else a model
 Exporting again replaces the files. To copy them out:
 
 ```bash
-docker compose cp api:/data/runs ./runs     # with compose.yaml
-ls data/runs                                # with app/docker-compose.yml, from app/
+docker compose cp api:/data/runs ./runs     # any install
+ls data/runs                                # or, with app/docker-compose.yml, from app/
 ```
 
 ## Report notebooks

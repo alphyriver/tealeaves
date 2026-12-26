@@ -7,9 +7,13 @@ folder to your first imported chats. The guides cover the rest, one at a time.
 
 | Page | What it covers |
 |---|---|
-| [Installing with Docker Compose](install/install.md) | What you need, the first start, first steps, secrets, every setting, updating |
+| [Requirements](install/requirements.md) | What the machine needs |
+| [Installing with Docker Compose](install/install.md) | Four steps from an empty folder to the sign-in page |
+| [First steps](install/first-steps.md) | Importing your first chats, who to track, turning on backups |
+| [Settings and secrets](install/settings.md) | Every line in `.env`, and the files in `secrets/` |
+| [Updating](install/updating.md) | Moving to a new release, and checking where an image came from |
 | [Local models](install/local-models.md) | The bundled Ollama, your own model server, running without a GPU, comparing models, speed |
-| [Building from source](install/build-from-source.md) | Running the stack from a checkout, built or with released images |
+| [An older install](install/older-installs.md) | Updating or moving one that uses `app/docker-compose.yml` |
 | [Postgres](install/postgres.md) | The database image, coming from tealeaves 0.6.0 or older, rebuilding text indexes |
 
 ## Guides
@@ -41,6 +45,7 @@ folder to your first imported chats. The guides cover the rest, one at a time.
 | Page | What it covers |
 |---|---|
 | [Architecture](developer/architecture.md) | How the containers, the code and the data fit together |
+| [Building from source](developer/build-from-source.md) | Running tealeaves from a checkout, with images you build |
 | [Development](developer/development.md) | Setup, tests, screenshots, and how the docs are sorted |
 | [Releasing](developer/releasing.md) | How versions, images and releases are made |
 | [Logo](logo/README.md) | The logo files and their colours |
@@ -52,7 +57,7 @@ The pages were sorted into folders in 0.13.0. Older versions still name the old 
 
 | Old path | Now |
 |---|---|
-| `docs/install.md` | [install/install.md](install/install.md) |
+| `docs/install.md` | [install/install.md](install/install.md), and the other pages in [install](#install) |
 | `docs/postgres.md`, `docs/upgrading-postgres.md` | [install/postgres.md](install/postgres.md) |
 | `docs/backups.md` | [guides/backups.md](guides/backups.md) |
 | `docs/metrics-reference.md` | [reference/metrics-reference.md](reference/metrics-reference.md) |
@@ -60,8 +65,8 @@ The pages were sorted into folders in 0.13.0. Older versions still name the old 
 | `docs/stability.md` | [reference/stability.md](reference/stability.md) |
 | `docs/threat-model.md` | [reference/threat-model.md](reference/threat-model.md) |
 | `docs/architecture.md` | [developer/architecture.md](developer/architecture.md) |
-| `docs/releasing.md` | [developer/releasing.md](developer/releasing.md). Running a release is in [installing](install/install.md) and [building from source](install/build-from-source.md#running-a-release-from-a-checkout) |
+| `docs/releasing.md` | [developer/releasing.md](developer/releasing.md). Running a release is in [installing](install/install.md), or in [an older install](install/older-installs.md) |
 | `docs/stock-take.md`, `docs/CHANGELOG.md`, `docs/2026-12-18_*.md` | [developer/history](developer/history/README.md) |
-| `app/README.md`: setup, your own model server | [install/build-from-source.md](install/build-from-source.md), [install/local-models.md](install/local-models.md) |
+| `app/README.md`: setup, your own model server | [developer/build-from-source.md](developer/build-from-source.md), [install/local-models.md](install/local-models.md) |
 | `app/README.md`: signing in, importing, the name model, MCP, exports | the [guides](#guides) |
 | `app/README.md`: development | [developer/development.md](developer/development.md) |

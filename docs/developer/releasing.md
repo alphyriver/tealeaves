@@ -15,12 +15,12 @@ Each app image has the commit it was built from baked in as `TEALEAVES_COMMIT`, 
 Releases are made by [release-please](https://github.com/googleapis/release-please) from the commit messages on main, which follow [Conventional Commits](https://www.conventionalcommits.org/).
 
 1. You merge pull requests as usual. CI runs on each: unit tests, the version check, `docker compose config`, and a build of the base image. The **Security** workflow runs too (see [Security checks](#security-checks)).
-2. After each merge, the **Release** workflow runs the CI checks and the security checks on main and then release-please, which keeps one **release pull request** open, titled `chore(main): release X.Y.Z`. It picks the next version from the commit types since the last release, bumps the version in `app/pyproject.toml`, `app/tealeaves/__init__.py`, `app/docker-compose.yml`, `compose.example.yaml` and `.env.example`, and adds the release notes to [CHANGELOG.md](../../CHANGELOG.md). Each later merge updates it.
+2. After each merge, the **Release** workflow runs the CI checks and the security checks on main and then release-please, which keeps one **release pull request** open, titled `chore(main): release X.Y.Z`. It picks the next version from the commit types since the last release, bumps the version in `app/pyproject.toml`, `app/tealeaves/__init__.py`, `app/docker-compose.yml`, `docker/docker-compose.yml` and `docker/example.env`, and adds the release notes to [CHANGELOG.md](../../CHANGELOG.md). Each later merge updates it.
 3. When you want to release, merge the release pull request. The workflow then:
    - tags the commit `vX.Y.Z` and creates a draft GitHub release with those notes,
    - builds the three images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
    - builds them reproducibly (`SOURCE_DATE_EPOCH` fixed at 2025-01-01, timestamps rewritten), so a layer whose files didn't change keeps its digest and the server pulls only what changed: usually the app's code, a few MB, not the 7 GB PyTorch layer. The images' own creation date therefore reads 2025-01-01; the `org.opencontainers.image.created` label has the real time,
-   - adds the image digests to the notes, and `compose.yaml` and `example.env` for the [install guide](../install/install.md), and publishes the release.
+   - adds the image digests to the notes, and `docker-compose.yml` and `example.env` for the [install guide](../install/install.md) (and the first also as `compose.yaml`, its name in 0.12.0), and publishes the release.
 
 Nothing is released until you merge the release pull request, so you choose when. The release stays a draft until the images are pushed. If a run fails partway, re-run its failed jobs from the Actions tab; release-please won't make the release twice.
 
@@ -64,7 +64,7 @@ Some changes ship switched off until they've been checked on a real install, and
 gh workflow run prerelease.yml -f tag=0.7.0-rc.1
 ```
 
-The workflow (`.github/workflows/prerelease.yml`) builds the three images from the open release pull request's branch, which is main with the next version filled in, and pushes them as `0.7.0-rc.1` and `sha-<commit>`. The tag has to be that branch's version with `-rc.N` added, or the run stops. It then creates the GitHub release `v0.7.0-rc.1` on that commit, marked as a pre-release and never as latest, with the image digests; it stops rather than replace a release that exists. It never moves the `latest` or `0.7` image tags, so release-please and the published releases are left alone. Run it again with `-rc.2` after more changes merge. Set `TEALEAVES_TAG` in `.env` to the pre-release tag, with the compose file from that commit ([updating](../install/install.md#updating)).
+The workflow (`.github/workflows/prerelease.yml`) builds the three images from the open release pull request's branch, which is main with the next version filled in, and pushes them as `0.7.0-rc.1` and `sha-<commit>`. The tag has to be that branch's version with `-rc.N` added, or the run stops. It then creates the GitHub release `v0.7.0-rc.1` on that commit, marked as a pre-release and never as latest, with the image digests; it stops rather than replace a release that exists. It never moves the `latest` or `0.7` image tags, so release-please and the published releases are left alone. Run it again with `-rc.2` after more changes merge. Set `TEALEAVES_TAG` in `.env` to the pre-release tag, with the compose file from that commit ([updating](../install/updating.md)).
 
 A pre-release may run new migrations, so going back to the previous release afterwards isn't supported: move forward to the next pre-release or the release itself.
 

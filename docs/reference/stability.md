@@ -29,7 +29,7 @@ about a key tealeaves doesn't read, such as a misspelling.
 
 Every key can also be set in the server's environment, under a name that follows the key: `TEALEAVES__`, then the
 key in capitals with each dot written as a double underscore, so `storage.photos` is `TEALEAVES__STORAGE__PHOTOS`
-and `analysis.session_gap_hours` is `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS` ([installing](../install/install.md#settings)). These names are kept
+and `analysis.session_gap_hours` is `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS` ([installing](../install/settings.md#settings)). These names are kept
 with the keys: when a key is retired, its old name keeps working in the environment too, for as long as in
 `config.yaml`. The environment wins over the Settings page and `config.yaml`; the log and Status say when it uses a
 retired name, a name tealeaves doesn't read, or a value a key can't take.

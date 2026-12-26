@@ -3,7 +3,7 @@
 # On every push to main, after the CI checks pass, release-please reads the conventional commit messages
 # merged since the last release and keeps one release pull request open ("chore(main): release X.Y.Z").
 # That pull request bumps the version in app/pyproject.toml, app/tealeaves/__init__.py and
-# app/docker-compose.yml and adds the release notes to CHANGELOG.md. Nothing is released until you merge it.
+# the compose files and adds the release notes to CHANGELOG.md. Nothing is released until you merge it.
 #
 # Merging the release pull request runs this workflow again. release-please then tags the commit vX.Y.Z and
 # creates a draft GitHub release with those notes; this workflow builds and pushes both images from that
@@ -292,16 +292,18 @@ jobs:
       GH_TOKEN: ${{ github.token }}
     steps:
       # docs/install/install.md downloads both from the latest release, so they always fit its images
-      # (#329). Added while the release is a draft: a published one can't change. GitHub renames files that start with a dot.
+      # (#329). Added while the release is a draft: a published one can't change. GitHub renames files that start with
+      # a dot.
       - name: Add the compose file and its settings
         run: |
           # A job run again after it published: the files are there, and nothing can replace them.
           if [ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq .draft)" = false ]; then exit 0; fi
           file() { gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/$1?ref=${RELEASE_SHA}"; }
-          file compose.example.yaml > compose.yaml
-          file .env.example > example.env
-          grep -qF "app:\${TEALEAVES_TAG:-${VERSION}}" compose.yaml   # the version this release's images have
-          gh release upload "$TAG" compose.yaml example.env --clobber -R "$GITHUB_REPOSITORY"
+          file docker/docker-compose.yml > docker-compose.yml
+          file docker/example.env > example.env
+          grep -qF "app:\${TEALEAVES_TAG:-${VERSION}}" docker-compose.yml   # the version this release's images have
+          cp docker-compose.yml compose.yaml   # the name 0.12.0's guide downloads, kept until 1.0.0
+          gh release upload "$TAG" docker-compose.yml compose.yaml example.env --clobber -R "$GITHUB_REPOSITORY"
 
       - name: Add the image digests to the notes and publish
         run: |

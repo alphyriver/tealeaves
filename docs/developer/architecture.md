@@ -36,7 +36,7 @@ A short map of how tealeaves fits together, kept in step with the code. The firs
 | backup | An encrypted copy of the database every night (`pg_dump` through age to your public key), kept 7 nightly and 4 weekly; Status shows the last one ([backups](../guides/backups.md)) |
 | victoriametrics, grafana | Optional (`--profile obs`) if you don't already run them |
 
-Ports bind to `127.0.0.1` by default. In the released `compose.yaml`, a one-off `keys` service also runs first and makes the secrets. Setup is in [installing](../install/install.md).
+Ports bind to `127.0.0.1` by default. In `docker/docker-compose.yml`, a one-off `keys` service also runs first and makes the secrets. Setup is in [installing](../install/install.md).
 
 ## Design rules
 
