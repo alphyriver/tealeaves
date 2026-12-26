@@ -60,11 +60,11 @@
 | people-merge | every table has a name | yes |
 | people-merge | Tab reaches every control, each with a ring and in view | yes |
 | person | axe finds nothing, in light and dark, on a desktop and a phone | yes |
-| person | nothing is wider than the screen, from 320 px | **no**: `{320: [322, '<span class="" style="left:63.0%;--row-wide:0;--row-mid:0;--row-narrow:1" title=']}` |
+| person | nothing is wider than the screen, from 320 px | yes |
 | person | every table has a name | yes |
 | person | Tab reaches every control, each with a ring and in view | yes |
 | person-long-names | axe finds nothing, in light and dark, on a desktop and a phone | yes |
-| person-long-names | nothing is wider than the screen, from 320 px | **no**: `{320: [322, '<span class="" style="left:63.0%;--row-wide:0;--row-mid:0;--row-narrow:1" title=']}` |
+| person-long-names | nothing is wider than the screen, from 320 px | yes |
 | person-long-names | every table has a name | yes |
 | person-long-names | Tab reaches every control, each with a ring and in view | yes |
 | people-long-names | axe finds nothing, in light and dark, on a desktop and a phone | yes |
@@ -80,7 +80,7 @@
 | you-style | every table has a name | yes |
 | you-style | Tab reaches every control, each with a ring and in view | yes |
 | person-read-in-part | axe finds nothing, in light and dark, on a desktop and a phone | yes |
-| person-read-in-part | nothing is wider than the screen, from 320 px | **no**: `{320: [322, '<span class="" style="left:63.0%;--row-wide:0;--row-mid:0;--row-narrow:1" title=']}` |
+| person-read-in-part | nothing is wider than the screen, from 320 px | yes |
 | person-read-in-part | every table has a name | yes |
 | person-read-in-part | Tab reaches every control, each with a ring and in view | yes |
 | you-owed-read-in-part | axe finds nothing, in light and dark, on a desktop and a phone | yes |
@@ -288,7 +288,7 @@
 | settings-server-outside | every table has a name | yes |
 | settings-server-outside | Tab reaches every control, each with a ring and in view | yes |
 | settings-analysis-env | axe finds nothing, in light and dark, on a desktop and a phone | yes |
-| settings-analysis-env | nothing is wider than the screen, from 320 px | **no**: `{320: [329, "<p>Set in the server's environment (<code>TEALEAVES__ANALYSIS__SESSION_GAP_HOURS", '<div class="how"><input type="text" inputmode="numeric" id="f-analysis-session_g', '<input type="text" inputmode="numeric" id="f-analysis-session_gap_hours" name="a']}` |
+| settings-analysis-env | nothing is wider than the screen, from 320 px | yes |
 | settings-analysis-env | every table has a name | yes |
 | settings-analysis-env | Tab reaches every control, each with a ring and in view | yes |
 | settings-importing-env | axe finds nothing, in light and dark, on a desktop and a phone | yes |
