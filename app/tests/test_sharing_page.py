@@ -105,6 +105,7 @@ def test_the_tick_is_left_out_when_every_request_asks(conn, key):
     page, preview = client.get("/sharing").text, client.get(f"/sharing/waiting/{pid}").text
     assert 'name="kind"' not in page + preview
     assert "To the reviewing model, through a connected app." in _flat(page) and "About 2 tokens" in _flat(preview)
+    assert "About 2 tokens." in _flat(page) and "checks passed" not in page  # not while one still has to pass
     res = client.post(f"/sharing/waiting/{pid}", data={"action": "approve", "kind": "1"}, follow_redirects=False)
     assert res.headers["location"].startswith("/sharing?msg=Approved") and outbound.approved_types(conn) == []
 

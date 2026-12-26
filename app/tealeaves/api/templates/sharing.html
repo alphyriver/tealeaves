@@ -15,7 +15,7 @@
 {% if waiting %}
 <form method="post" action="/sharing/waiting" class="asks">
 {% for w in waiting %}<div class="ask"><div><p class="name">{{ w.title }}{% if w.what %}, {{ w.what }}{% endif %}</p>
-<p class="muted">To {{ w.to }}. About {{ "{:,}".format(w.tokens) }} token{{ 's' if w.tokens != 1 }}, checks passed.</p></div>
+<p class="muted">To {{ w.to }}. About {{ "{:,}".format(w.tokens) }} token{{ 's' if w.tokens != 1 }}{{ ', checks passed' if gate_open }}.</p></div>
 <div class="acts"><a class="button-link" href="/sharing/waiting/{{ w.id }}" aria-label="Preview {{ w.title }}">Preview</a>
 <button name="decline" value="{{ w.id }}" aria-label="Decline {{ w.title }}">Decline</button>
 <button class="primary" name="approve" value="{{ w.id }}" aria-label="Approve {{ w.title }}">Approve</button></div></div>

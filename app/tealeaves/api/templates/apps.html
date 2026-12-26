@@ -56,13 +56,13 @@
 
 <section class="wide" aria-labelledby="new-token-title">
 <h2 id="new-token-title">New token</h2>
-<div class="picking">
+<div class="newapp">
 <form class="newtoken" method="post" action="/apps/tokens">
-<label class="field">Name<input type="text" name="name" maxlength="40" placeholder="e.g. laptop" value="{{ form.name or '' }}" required></label>
-<label class="field">Can use<select name="preset" aria-describedby="presets">
+<label class="appfield">Name<input type="text" name="name" maxlength="40" placeholder="e.g. laptop" value="{{ form.name or '' }}" required></label>
+<label class="appfield">Can use<select name="preset" aria-describedby="presets">
 {% for key, (label, _) in presets.items() %}<option value="{{ key }}"{% if form.preset == key %} selected{% endif %}>{{ label }}</option>{% endfor %}
 <option value="custom"{% if form.preset == 'custom' %} selected{% endif %}>The tools ticked below</option></select></label>
-<label class="field">Stops working<select name="expires">
+<label class="appfield">Stops working<select name="expires">
 {% for key, label in expiry.items() %}<option value="{{ key }}"{% if (form.expires or '') == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
 <button class="primary">New token</button>
 <details class="scope pick"><summary>Pick tools one by one</summary>
@@ -81,7 +81,7 @@
 <section class="wide" aria-labelledby="connect">
 <h2 id="connect">Connect an app</h2>
 <p class="key">For any app on your network that speaks MCP. Web and phone apps can't connect over the internet yet; until then, an MCP proxy on your network can pass tealeaves on to them with a token made here.</p>
-<label class="field" for="mcp-address">Server address</label>
+<label class="appfield" for="mcp-address">Server address</label>
 <div class="copyrow"><input id="mcp-address" type="text" readonly value="{{ address }}"><button type="button" data-copy="mcp-address">Copy</button></div>
 {% if guessed %}<p class="muted">Worked out from this page's address and the MCP port. If apps reach the server another way, set <code>mcp.public_url</code> in config.yaml and it shows here.</p>{% endif %}
 {% if mcp_on and (not mcp_live or mcp_live.ok) %}<p class="muted" id="live-check">{% if mcp_live %}Asked at {{ mcp_live.at }}: the MCP server answered.

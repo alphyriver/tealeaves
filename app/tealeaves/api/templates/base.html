@@ -13,7 +13,7 @@
 {% set here = request.url.path %}
 {% macro entry(href, label, count=None, waiting=False, unit='') -%}
 <li><a class="entry{{' counted' if count}}" href="{{href}}"{% if here == href or (href != '/' and here.startswith(href + '/')) %} aria-current="page"{% endif %}>
-<span>{{label}}</span>{% if count %}<span class="count{{' waiting' if waiting}}">{{count}}{{ ' ' ~ unit if unit }}</span>{% endif %}</a></li>
+<span>{{label}}</span>{% if count %}<span class="count{{' waiting' if waiting}}">{{count}}{{ ' ' ~ unit if unit }}{% if waiting %}<span class="visually-hidden"> waiting</span>{% endif %}</span>{% endif %}</a></li>
 {%- endmacro %}
 <nav class="contents" aria-label="Contents">
 <a class="wordmark" href="/"><img src="{{ asset('logo.svg') }}" alt="" width="27" height="27">tealeaves</a>
@@ -35,7 +35,7 @@
 {{ entry('/add-chats', 'Add chats') }}
 {% endcall %}
 {% call group('sharing', 'Sharing') %}
-{{ entry('/sharing', 'Waiting and sent', pending_approvals, waiting=True, unit='waiting') }}
+{{ entry('/sharing', 'Waiting and sent', pending_approvals, waiting=True) }}
 {% if editor %}{{ entry('/apps', 'Connected apps') }}{% endif %}
 {% endcall %}
 {% call group('quality', 'Quality') %}

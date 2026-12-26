@@ -449,8 +449,8 @@ main > section.wide > .pg { max-width: 60rem; }
 #try-text { width: 100%; max-width: var(--measure); }
 
 /* Connected apps (#44, #226): the tokens first, then a new one with what each choice gives beside it. */
-.field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
-.field input, .field select { color: var(--ink); }
+.appfield { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
+.appfield input, .appfield select { color: var(--ink); }
 .copyrow { display: flex; gap: 0.5rem; max-width: 40rem; margin: 0.25rem 0 0.5rem; }
 .copyrow input { flex: 1; min-width: 0; font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85rem; }
 .reviewerprompt { display: block; width: 100%; max-width: 40rem; margin: 0.25rem 0 0.5rem; resize: vertical; }
@@ -463,7 +463,7 @@ details.config { margin: 0.75rem 0 0; max-width: 40rem; }
 .token-table .scope { margin-top: 0.3rem; font-size: 0.85rem; }
 .token-table .scope form, .newtoken .pick { display: grid; gap: 0.2rem; margin-top: 0.4rem; }
 .token-table .scope form button { justify-self: start; margin-top: 0.3rem; }
-.picking { display: grid; grid-template-columns: minmax(0, 20rem) minmax(0, 1fr); gap: 1.5rem 3rem; align-items: start; max-width: 60rem; margin-top: 0.75rem; }
+.newapp { display: grid; grid-template-columns: minmax(0, 20rem) minmax(0, 1fr); gap: 1.5rem 3rem; align-items: start; max-width: 60rem; margin-top: 0.75rem; }
 .newtoken { display: grid; gap: 0.9rem; }
 .newtoken > button { justify-self: start; }
 .newtoken .pick { font-size: 0.9rem; }
@@ -607,7 +607,7 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .lifelog li { grid-template-columns: 3.5rem minmax(0, 1fr) auto; gap: 0.3rem 0.75rem; }
   .sample { grid-template-columns: 1fr; }
   .chatlist .wide, .everyone-table .wide { display: none; }
-  .picking { grid-template-columns: minmax(0, 1fr); }
+  .newapp { grid-template-columns: minmax(0, 1fr); }
   .presets { padding: 0; border: 0; }
   .everyone-table .msgs { min-width: 6rem; }
   .moodstrip { grid-template-columns: repeat(14, 18px); }
@@ -671,12 +671,15 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .revoke > summary { min-height: 44px; }
   .ask { grid-template-columns: minmax(0, 1fr); }
   .revoke form { margin-left: 0; }
+  /* Asking takes the row's full width, under the token it is about. */
+  table:has(td.acts) tr:has(.revoke[open]) td.acts { grid-column: 1 / -1; grid-row: auto; align-items: flex-start; text-align: left; margin-top: 0.4rem; }
   /* What left, as a short stack: what it was with its tag beside it, then when, to whom and how much. */
   table.sent { display: block; overflow: visible; border-top: 1px solid var(--ink); }
   table.sent > thead { display: none; }
   table.sent > tbody { display: block; }
   table.sent tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0.1rem 0.75rem; align-items: center; padding: 0.7rem 0; border-bottom: 1px solid var(--vein); }
   table.sent td { display: block; grid-column: 1; border: 0; padding: 0; font-size: 0.85rem; color: var(--ink-soft); text-align: left; }
+  table.sent td.size { text-align: left; }
   table.sent td.what { grid-row: 1; font-size: 1rem; color: var(--ink); }
   table.sent td.tagged { grid-column: 2; grid-row: 1 / span 4; }
   table.sent .narrow { display: inline; }
