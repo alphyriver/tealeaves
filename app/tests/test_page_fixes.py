@@ -23,9 +23,9 @@ def test_a_deleted_chat_offers_allow_again_and_cannot_be_deleted_twice(conn):
     chat_store.delete(conn, chat_id, keep_out=True)
     conn.commit()
     client = _client()
-    page = client.get("/chats").text
-    kept = page.split("Kept out of imports")[1]
-    assert f'action="/chats/{chat_id}/include-again"' in kept and "Allow again" in kept
+    page = client.get("/chats?show=out").text
+    kept = page.split('id="chatlist"')[1].split("</table>")[0]
+    assert f'action="/chats/{chat_id}/include-again"' in kept and "Include again" in kept
     assert f"/chats/{chat_id}/delete" not in kept and "Remove" not in kept
     res = client.get(f"/chats/{chat_id}/delete", follow_redirects=False)
     assert res.status_code == 303 and "already+deleted" in res.headers["location"]
@@ -57,9 +57,10 @@ def test_telegram_page_counts_a_running_pull_and_marks_only_later_chats_new(conn
                     ('2', 'direct', 'Also first listing', now() - interval '3 hours'),
                     ('3', 'direct', 'Started later', now())""")
     conn.commit()
-    page = _client().get("/telegram").text
-    now = page.split('<dt>Now</dt>')[1].split('</div>')[0]  # the running pull counts what it has stored (#38)
+    page = _client().get("/add-chats").text
+    now = page.split('id="pulls"')[1].split('</div>')[0]  # the running pull counts what it has stored (#38)
     assert "Pulling the chat list" in now and "40 new messages" in now
     assert '<a href="/imports?show=pulls">See past pulls</a>' in page
+    page = _client().get("/chats").text
     assert re.search(r"Started later\s*<span class=\"n\">new</span>", page)
     assert not re.search(r"First listing\s*<span class=\"n\">new</span>", page)

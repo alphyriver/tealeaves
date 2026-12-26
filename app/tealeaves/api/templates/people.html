@@ -8,7 +8,7 @@ Tracked people get summaries and a profile; everyone else is counted, so you can
 {% elif counts.excluded %}
 <p class="lede">You keep out everyone you have messages with.</p>
 {% else %}
-{% call notice("No people yet.", "People appear here once a chat is imported. You choose whom to track; everyone else is listed in a table you can sort.", 'calm') %}<a href="/import">Import a chat</a>{% endcall %}
+{% call notice("No people yet.", "People appear here once a chat is imported. You choose whom to track; everyone else is listed in a table you can sort.", 'calm') %}<a href="/add-chats">Add chats</a>{% endcall %}
 {% endif %}
 
 {% set listed = with_messages or counts.excluded %}

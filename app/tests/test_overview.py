@@ -96,9 +96,9 @@ def test_conversations_in_a_chat_kept_out_arent_counted_until_it_is_allowed_agai
     assert before and int(before[0]) > 0
     c = _client()
     chat = conn.execute("SELECT id FROM chats WHERE platform_chat_id = '555'").fetchone()[0]
-    c.post(f"/chats/{chat}/exclude", follow_redirects=False)
+    c.post("/chats/pulling", data={"pull": "out", "chat": chat}, follow_redirects=False)
     assert counted() == []
-    c.post(f"/chats/{chat}/allow", follow_redirects=False)
+    c.post("/chats/pulling", data={"pull": "no", "chat": chat}, follow_redirects=False)
     assert counted() == before
 
 

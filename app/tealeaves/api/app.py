@@ -39,7 +39,7 @@ from ..mcp_server import tokens
 from ..metrics import push
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import TOKEN_RE, Anonymiser
-from . import figures, guard, overview, settings_page, signin
+from . import chats_page, figures, guard, overview, settings_page, signin
 from .. import telegram_account as tg
 
 log = logging.getLogger(__name__)
@@ -98,12 +98,12 @@ TRACKED_PEOPLE = """SELECT count(*) FROM persons
 
 def render(request: Request, name: str, **ctx):
     with db.tx() as conn:
-        pending, tracked, chats, events = conn.execute(
+        pending, tracked, events = conn.execute(
             f"""SELECT (SELECT count(*) FROM outbound_pending WHERE status = 'pending'),
                       ({TRACKED_PEOPLE}),
-                      (SELECT count(*) FROM chats WHERE NOT excluded AND deleted_at IS NULL),
                       (SELECT count(*) FROM annotations WHERE kind = 'life_event')""").fetchone()
-    nav = {"tracked": tracked, "chats": chats, "events": events}
+        new = overview.new_chats(conn, cfg.Config.load(conn))
+    nav = {"tracked": tracked, "new_chats": new, "events": events}
     return templates.TemplateResponse(request, name, {"pending_approvals": pending, "nav": nav, **ctx})
 
 
@@ -493,6 +493,12 @@ def _imports(conn, limit: int, offset: int = 0, show: str = "all") -> list[dict]
     return rows
 
 
+def _pull_waiting(conn) -> bool:
+    """Whether a pull was asked for that the importer hasn't started yet."""
+    requested = cfg.get_state(conn, "telegram_pull_requested_at")
+    return bool(requested and requested != cfg.get_state(conn, "telegram_pull_started_for"))
+
+
 @app.get("/imports", response_class=HTMLResponse)
 def imports_page(request: Request, page: int = 1, show: str = "all"):
     """Every import and Telegram pull, 50 to a page; show narrows it to pulls or uploads."""
@@ -504,8 +510,7 @@ def imports_page(request: Request, page: int = 1, show: str = "all"):
         page = min(max(page, 1), pages)
         rows = _imports(conn, IMPORTS_PAGE, (page - 1) * IMPORTS_PAGE, show)
         last_pull = conn.execute("SELECT max(id) FROM imports WHERE source = 'api'").fetchone()[0]
-        requested = cfg.get_state(conn, "telegram_pull_requested_at")
-        pull_waiting = bool(requested and requested != cfg.get_state(conn, "telegram_pull_started_for"))
+        pull_waiting = _pull_waiting(conn)
     return render(request, "imports.html", imports=rows, total=total, page=page, pages=pages, show=show,
                   first=(page - 1) * IMPORTS_PAGE + 1, last=(page - 1) * IMPORTS_PAGE + len(rows),
                   last_pull=last_pull, pull_waiting=pull_waiting)
@@ -557,38 +562,36 @@ def retry_job(job_id: int):
     return RedirectResponse("/status", status_code=303)
 
 
-@app.get("/import", response_class=HTMLResponse)
-def import_page(request: Request):
-    """The two ways chats come in: the Telegram pull and uploaded exports."""
+@app.get("/add-chats", response_class=HTMLResponse)
+def add_chats_page(request: Request, msg: str | None = None, error: str | None = None):
+    """What you do once to bring chats in (#223): connect Telegram and pull, or upload an export."""
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        step = account = None
-        if tg.api_credentials() is not None:
-            store = tg.DbStore(conn)
-            step = tg.state(store)
-            account = store.load() if step == "logged_in" else None
+        tz = cfg.tz(c)
+        now = datetime.now(tz)
+        store = tg.DbStore(conn)
+        account = store.load()
+        step = tg.state(store)
+        latest = _imports(conn, 1, show="pulls")
+        running = latest[0] if latest and latest[0]["status"] == "running" else None
+        pulled = _last_pull(conn, tz)
         picked = tg.pulled_count(conn, c.get("import.platforms.telegram.selection") or "ask",
                                  int(c.get("filters.group_size_limit") or 50))
-        running = conn.execute(
-            """SELECT i.id, (SELECT count(*) FROM messages m WHERE m.import_id = i.id) FROM imports i
-               WHERE i.source = 'api' AND i.status = 'running' ORDER BY i.id DESC LIMIT 1""").fetchone()
-        uploads = conn.execute(
-            """SELECT started_at, file_name, status, messages_new, error FROM imports
-               WHERE source <> 'api' ORDER BY id DESC LIMIT 5""").fetchall()
-        requested = cfg.get_state(conn, "telegram_pull_requested_at")
-        started = cfg.get_state(conn, "telegram_pull_started_for")
+        new_chats = overview.new_chats(conn, c)
+        listed = conn.execute("SELECT EXISTS (SELECT 1 FROM telegram_dialogs)").fetchone()[0]
+        paused = [p for p in _problems(conn, tz) if p["kind"] in ("signed_out", "flood")]
+        pull_waiting = _pull_waiting(conn)
     nightly = bool(c.get("import.platforms.telegram.api_pull"))
     next_pull = None
     if nightly:
         from croniter import croniter
-        tz = cfg.tz(c)
-        next_pull = croniter(c.get("import.schedule") or "0 3 * * *", datetime.now(tz)).get_next(datetime)
-    return render(request, "import.html", step=step, account=account, picked=picked,
-                  mode=c.get("import.platforms.telegram.selection") or "all", running=running, uploads=uploads,
-                  nightly=nightly, next_pull=next_pull, pull_waiting=bool(requested and requested != started))
+        next_pull = croniter(c.get("import.schedule") or "0 3 * * *", now).get_next(datetime)
+    return render(request, "add_chats.html", creds=tg.api_credentials() is not None, step=step, account=account,
+                  running=running, pulled=pulled, next_pull=next_pull, picked=picked, listed=listed, paused=paused,
+                  new_chats=new_chats, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)
 
 
-@app.post("/import")
+@app.post("/add-chats")
 async def upload(file: UploadFile):
     """Save an uploaded export (result.json, a .zip of a JSON or HTML export, or one messages.html) into the
     inbox, after checking that it is a Telegram export that hasn't been imported already."""
@@ -601,7 +604,7 @@ async def upload(file: UploadFile):
     name = re.sub(r"[^\w.-]", "_", file.filename or "result.json")
     suffix = Path(name).suffix.lower()
     if suffix not in (".json", ".zip", ".html"):
-        return RedirectResponse("/import?upload_error=not_export", status_code=303)
+        return RedirectResponse("/add-chats?upload_error=not_export#upload", status_code=303)
     tmp = inbox / f".upload-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}.part"  # two at once don't meet
     with open(tmp, "wb") as f:
         shutil.copyfileobj(file.file, f, 1 << 20)
@@ -616,8 +619,8 @@ async def upload(file: UploadFile):
         if verdict == "duplicate":
             tz = cfg.tz(c)
             day = when.astimezone(tz).strftime("%-d %b %Y") if when else ""
-            return RedirectResponse(f"/import?duplicate={quote_plus(day)}", status_code=303)
-        return RedirectResponse(f"/import?upload_error={verdict}", status_code=303)
+            return RedirectResponse(f"/add-chats?duplicate={quote_plus(day)}#upload", status_code=303)
+        return RedirectResponse(f"/add-chats?upload_error={verdict}#upload", status_code=303)
     stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
     if suffix == ".html":  # the importer reads an HTML export as a folder of messages*.html pages
         folder = inbox / f".{stamp}-{Path(name).stem}.part"
@@ -626,7 +629,7 @@ async def upload(file: UploadFile):
         folder.rename(inbox / f"{stamp}-{Path(name).stem}")
     else:
         tmp.rename(inbox / f"{stamp}-{name}")
-    return RedirectResponse("/import?uploaded=1", status_code=303)
+    return RedirectResponse("/add-chats?uploaded=1#upload", status_code=303)
 
 
 # ---------------------------------------------------------------- dates in the configured timezone
@@ -772,174 +775,13 @@ def conversation_page(request: Request, sid: int, page: int = 1):
 # ---------------------------------------------------------------- telegram
 
 def _telegram_redirect(msg: str | None = None, error: str | None = None) -> RedirectResponse:
+    """Back to the Telegram section of Add chats, with what happened."""
     from urllib.parse import urlencode
     q = {k: v for k, v in (("msg", msg), ("error", error)) if v}
-    return RedirectResponse("/telegram" + (f"?{urlencode(q)}" if q else ""), status_code=303)
+    return RedirectResponse("/add-chats" + (f"?{urlencode(q)}" if q else ""), status_code=303)
 
 
-TELEGRAM_GROUPS = (("direct", "One to one", ("direct",)), ("group", "Groups", ("group",)),
-                   ("other", "Channels, bots and Saved Messages", ("channel", "bot", "saved")))
-TELEGRAM_FIRST_ROWS = 8  # each group lists its most recent 8 chats; See all pages through the rest (#269)
-
-
-def _telegram_state(stored: int, last_stored, last_message, on: bool, pulling: bool) -> str:
-    """What the Pulled column says for one chat."""
-    if pulling:
-        return "Pulling now"
-    if not on:
-        return "Kept, no longer pulled" if stored else "Not pulled"
-    if not stored:
-        return "Waits for the next pull"
-    if last_message is None or (last_stored and last_stored >= last_message - timedelta(minutes=5)):
-        return "Up to date"
-    return f"Pulled up to {last_stored:%-d %b %Y}"
-
-
-@app.get("/telegram", response_class=HTMLResponse)
-def telegram_page(request: Request, msg: str | None = None, error: str | None = None, q: str = "",
-                  show: str = "all", open: str = ""):
-    """Connect Telegram, see where pulls are, answer for new chats, and switch chats on or off. Each group of chats
-    shows its most recent 8; ?open=<group>, or a search or filter, pages through it, 50 a page (?page_<group>=N)."""
-    q, show = q.strip(), show if show in ("all", "pulled", "not") else "all"
-    with db.tx() as conn:
-        c = cfg.Config.load(conn)
-        tz = cfg.tz(c)
-        now = datetime.now(tz)
-        store = tg.DbStore(conn)
-        account = store.load()
-        step = tg.state(store)
-        mode = c.get("import.platforms.telegram.selection") or "ask"
-        limit = int(c.get("filters.group_size_limit") or 50)
-        nightly = bool(c.get("import.platforms.telegram.api_pull"))
-        latest = _imports(conn, 1, show="pulls")
-        running = latest[0] if latest and latest[0]["status"] == "running" else None
-        finished = conn.execute(
-            """SELECT finished_at, messages_new FROM imports WHERE source = 'api' AND status = 'done' AND finished_at IS NOT NULL
-               ORDER BY id DESC LIMIT 1""").fetchone()
-        stored = {r[0]: (r[1], r[2]) for r in conn.execute(
-            """SELECT ch.platform_chat_id, count(*), max(m.sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-               WHERE ch.platform = 'telegram' GROUP BY 1""")}
-        rows = conn.execute(
-            """SELECT d.platform_chat_id, d.kind, d.title, d.member_count, d.last_message_at, d.include, d.exclude,
-                      d.first_seen_at > now() - interval '7 days'
-                        AND d.first_seen_at > (SELECT min(first_seen_at) FROM telegram_dialogs) + interval '1 hour'
-               FROM telegram_dialogs d
-               WHERE NOT EXISTS (SELECT 1 FROM chats c WHERE c.platform = 'telegram'
-                                 AND c.platform_chat_id = d.platform_chat_id AND c.deleted_at IS NOT NULL)
-               ORDER BY d.last_message_at DESC NULLS LAST""").fetchall()
-        waiting = tg.waiting_new_chats(conn, limit) if mode == "ask" else []
-        requested = cfg.get_state(conn, "telegram_pull_requested_at")
-        started = cfg.get_state(conn, "telegram_pull_started_for")
-        paused = [p for p in _problems(conn, tz) if p["kind"] in ("signed_out", "flood")]
-    groups = []
-    for key, label, kinds in TELEGRAM_GROUPS:
-        chats = []
-        for pid, kind, title, members, last, inc, exc, new in rows:
-            if kind not in kinds:
-                continue
-            pullable = kind == "direct" or (kind == "group" and (members is None or members <= limit))
-            on = pullable and tg.wanted(mode, pid, {pid} if inc else set(), {pid} if exc else set())
-            n, last_stored = stored.get(pid, (0, None))
-            chats.append({"pid": pid, "title": title or "(no name)", "new": new, "on": on, "pullable": pullable,
-                          "kind": {"direct": "One to one", "group": f"Group, {members} members" if members else "Group",
-                                   "channel": "Channel", "bot": "Bot", "saved": "Saved Messages"}[kind],
-                          "big": kind == "group" and not pullable, "stored": n,
-                          "last": last.astimezone(tz) if last else None,
-                          "state": _telegram_state(n, last_stored, last, on,
-                                                   bool(running and running.get("current") == pid))
-                          if pullable else ("Too big to pull" if kind == "group" else "Never pulled")})
-        total, pulled = len(chats), sum(1 for x in chats if x["on"])
-        if q:
-            chats = [x for x in chats if q.lower() in x["title"].lower()]
-        if show != "all":
-            chats = [x for x in chats if x["on"] == (show == "pulled")]
-        narrowed = bool(q) or show != "all"
-        closed = key == "other" and not narrowed and open != key
-        paged = narrowed or open == key
-        try:
-            asked = int(request.query_params.get(f"page_{key}") or 1)
-        except ValueError:
-            asked = 1
-        page = _page_of(chats, asked) if paged else None
-        shown = page["rows"] if paged else chats[:TELEGRAM_FIRST_ROWS]
-        groups.append({"key": key, "label": label, "total": total, "pulled": pulled, "matching": len(chats),
-                       "rows": [] if closed else shown, "closed": closed, "paged": page,
-                       "more": 0 if closed or paged else len(chats) - len(shown)})
-    # Each group's pager keeps the search, the filter, the open group and the other groups' pages.
-    state = {"q": q, "show": show if show != "all" else "", "open": open}
-    pages_now = {f"page_{g['key']}": g["paged"]["page"] for g in groups if g["paged"] and g["paged"]["page"] > 1}
-    for g in groups:
-        g["params"] = state | {k: v for k, v in pages_now.items() if k != f"page_{g['key']}"}
-    next_pull = None
-    if nightly:
-        from croniter import croniter
-        next_pull = croniter(c.get("import.schedule") or "0 3 * * *", now).get_next(datetime)
-    return render(request, "telegram.html", step=step, account=account, groups=groups, mode=mode,
-                  answer=tg.policy(mode), creds=tg.api_credentials() is not None, nightly=nightly,
-                  next_pull=next_pull, running=running, finished=finished, waiting=waiting, today=now.date(),
-                  group_limit=limit, pull_waiting=bool(requested and requested != started), q=q, show=show,
-                  open=open, pages_now=pages_now, first_rows=TELEGRAM_FIRST_ROWS, msg=msg, error=error, tz=tz, paused=paused)
-
-
-def _telegram_back(form, msg: str | None = None) -> RedirectResponse:
-    """Back to the Telegram page with the search, filter, open group and pages the form came from, at the group the
-    chat is in when one chat was switched."""
-    from urllib.parse import urlencode
-    names = ("q", "show", "open", *(f"page_{key}" for key, _, _ in TELEGRAM_GROUPS))
-    keep = {k: str(form.get(k)) for k in names if form.get(k) and form.get(k) not in ("all", "1")}
-    if msg:
-        keep["msg"] = msg
-    at = str(form.get("at") or "")
-    anchor = f"#g-{at}" if at in {key for key, _, _ in TELEGRAM_GROUPS} else "#chats"
-    return RedirectResponse("/telegram" + (f"?{urlencode(keep)}" if keep else "") + anchor, status_code=303)
-
-
-@app.post("/telegram/chats/pull")
-async def telegram_chat_pull(request: Request):
-    """Switch one chat, the chats a search and filter show, or the new chats waiting for an answer."""
-    form = await request.form()
-    on = form.get("on") == "1"
-    with db.tx() as conn:
-        c = cfg.Config.load(conn)
-        mode = c.get("import.platforms.telegram.selection") or "ask"
-        limit = int(c.get("filters.group_size_limit") or 50)
-        which = form.get("which")
-        if which == "waiting":
-            pids = [pid for pid, _ in tg.waiting_new_chats(conn, limit)]
-        elif which == "shown":
-            q, show = str(form.get("q") or "").strip().lower(), str(form.get("show") or "all")
-            pids = []
-            for pid, kind, title, members, inc, exc in conn.execute(
-                    "SELECT platform_chat_id, kind, title, member_count, include, exclude FROM telegram_dialogs"):
-                if not (kind == "direct" or (kind == "group" and (members is None or members <= limit))):
-                    continue
-                if q and q not in (title or "").lower():
-                    continue
-                is_on = tg.wanted(mode, pid, {pid} if inc else set(), {pid} if exc else set())
-                if show == "all" or is_on == (show == "pulled"):
-                    pids.append(pid)
-        else:
-            pids = [str(p) for p in form.getlist("pid")]
-        tg.set_pull(conn, pids, on, mode)
-    if not which:  # one chat: its row shows the change
-        return _telegram_back(form)
-    n = len(pids)
-    chats = f"{n} chat{'s' if n != 1 else ''}"
-    return _telegram_back(form, f"{chats} will be pulled from the next pull on." if on else f"{chats} won't be pulled any more.")
-
-
-@app.post("/telegram/new-chats")
-def telegram_new_chats(answer: str = Form(...)):
-    if answer not in tg.NEW_CHAT_POLICIES:
-        return _telegram_redirect(error="Pick one of the three answers for new chats.")
-    with db.tx() as conn:
-        tg.set_policy(conn, answer)
-    return _telegram_redirect(msg={"pull": "New chats will be pulled from the next pull on.",
-                                   "ask": "New chats will be listed here for you to answer.",
-                                   "skip": "New chats will be left out."}[answer])
-
-
-@app.post("/telegram/nightly")
+@app.post("/add-chats/nightly")
 def telegram_nightly(on: str = Form("0")):
     with db.tx() as conn:
         cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", on == "1")
@@ -981,49 +823,52 @@ def _telegram_wait(kind: str) -> str | None:
     return f"Too many tries. Try again in {minutes} minute{'s' if minutes != 1 else ''}."
 
 
-@app.post("/telegram/login/phone")
+@app.post("/add-chats/login/phone")
 async def telegram_phone(phone: str = Form(...)):
     if wait := _telegram_wait("phone"):
         return _telegram_redirect(error=wait)
     return await _telegram_step(tg.start_login, phone)
 
 
-@app.post("/telegram/login/code")
+@app.post("/add-chats/login/code")
 async def telegram_code(code: str = Form(...)):
     if wait := _telegram_wait("answer"):
         return _telegram_redirect(error=wait)
-    return await _telegram_step(tg.submit_code, code, done="Logged in. Refresh the chat list to choose what to pull.")
+    return await _telegram_step(tg.submit_code, code, done="Connected. Get your chat list, then choose what to pull.")
 
 
-@app.post("/telegram/login/password")
+@app.post("/add-chats/login/password")
 async def telegram_password(password: str = Form(...)):
     if wait := _telegram_wait("answer"):
         return _telegram_redirect(error=wait)
     return await _telegram_step(tg.submit_password, password,
-                                done="Logged in. Refresh the chat list to choose what to pull.")
+                                done="Connected. Get your chat list, then choose what to pull.")
 
 
-@app.post("/telegram/login/cancel")
+@app.post("/add-chats/login/cancel")
 def telegram_cancel():
     with db.tx() as conn:
         tg.cancel(tg.DbStore(conn))
     return _telegram_redirect()
 
 
-@app.post("/telegram/logout")
+@app.post("/add-chats/logout")
 async def telegram_logout():
     _, error = await _telegram_call(lambda conn: tg.logout(tg.DbStore(conn), tg.telethon_client))
-    return _telegram_redirect(msg=None if error else "Logged out. The session is gone from Telegram's device list too.",
+    return _telegram_redirect(msg=None if error else "Disconnected. The session is gone from Telegram's device list too.",
                               error=error)
 
 
-@app.post("/telegram/dialogs/refresh")
+@app.post("/add-chats/dialogs/refresh")
 async def telegram_refresh():
     n, error = await _telegram_call(lambda conn: tg.refresh_dialogs(conn, tg.telethon_client))
-    return _telegram_redirect(msg=None if error else f"Found {n:,} chat{'s' if n != 1 else ''}.", error=error)
+    if error:
+        return _telegram_redirect(error=error)
+    return RedirectResponse("/chats?msg=" + quote_plus(f"Telegram lists {n:,} chat{'s' if n != 1 else ''}. Choose which "
+                                                       "to pull."), status_code=303)
 
 
-@app.post("/telegram/pull")
+@app.post("/add-chats/pull")
 def telegram_pull():
     with db.tx() as conn:
         if not tg.DbStore(conn).load().get("session_enc"):
@@ -1580,94 +1425,22 @@ def merge_people(pid: int, other: int, name: str = Form("")):
 
 # ---------------------------------------------------------------- chats
 
-CHATS_PAGE = 50
-CHAT_SHOWS = {"all": "All", "imported": "Imported", "partly": "Partly imported", "left": "Left out"}
-KEPT_OUT_FIRST_ROWS = 8
-LEFT_OUT_WHY = {"channel": "Channels aren't conversations with people, so they aren't analysed.",
-                "bot": "Chats with bots aren't analysed.",
-                "saved_messages": "Saved Messages are notes to yourself, so they aren't analysed."}
+KEPT_PEOPLE_FIRST_ROWS = 8
 
 
-def _chat_kind(kind: str, members: int | None) -> str:
-    if kind == "direct":
-        return "One to one"
-    if kind in ("group", "supergroup"):
-        return f"Group, {members} people" if members else "Group"
-    return {"channel": "Channel", "bot": "Bot", "saved": "Saved Messages"}.get(kind, kind.capitalize())
-
-
-def _chat_from(api: bool, uploaded) -> str:
-    export = f"Export, {uploaded:%-d %b}" if uploaded else ""
-    if api and export:
-        return f"{export}, and Telegram"
-    return export or ("Telegram" if api else "Nothing stored yet")
-
-
-def _chat_list(conn, tz) -> tuple[list[dict], list[dict]]:
-    """Every chat as a dict: (the chats that are imported, the chats kept out of imports). Each imported chat
-    has a state: pulling (the running pull is on it), partly (Telegram has newer messages than are stored and
-    the pull fetches it), imported, or left (skipped for its size or kind)."""
-    c = cfg.Config.load(conn)
-    limit = int(c.get("filters.group_size_limit") or 50)
-    mode = c.get("import.platforms.telegram.selection") or "ask"
-    running = conn.execute("SELECT current_chat FROM imports WHERE status = 'running' AND source = 'api' "
-                           "ORDER BY id DESC LIMIT 1").fetchone()
-    current = running[0] if running else None
-    dialogs = {r[0]: r[1:] for r in conn.execute(
-        "SELECT platform_chat_id, last_message_at, include, exclude FROM telegram_dialogs")}
-    include = {k for k, v in dialogs.items() if v[1]}
-    exclude = {k for k, v in dialogs.items() if v[2]}
-    rows = conn.execute(
-        """SELECT ch.id, ch.platform, ch.platform_chat_id, ch.kind, ch.title, ch.member_count, ch.member_count_source,
-                  ch.size_confirm_needed, ch.excluded, ch.skipped_reason, ch.deleted_at,
-                  coalesce(s.n, 0), s.last, coalesce(s.api, false), s.uploaded, ch.counterpart_person_id
-           FROM chats ch LEFT JOIN (
-               SELECT m.chat_id, count(*) AS n, max(m.sent_at) AS last, bool_or(i.source = 'api') AS api,
-                      max(i.started_at) FILTER (WHERE i.source <> 'api') AS uploaded
-               FROM messages m LEFT JOIN imports i ON i.id = m.import_id GROUP BY m.chat_id) s ON s.chat_id = ch.id
-           ORDER BY s.last DESC NULLS LAST, ch.id""").fetchall()
-    shown, kept = [], []
-    for (cid, platform, pid, kind, title, members, source, confirm, excluded, reason, deleted_at,
-         n, last, api, uploaded, person) in rows:
-        last_local = last.astimezone(tz) if last else None
-        base = {"id": cid, "title": title, "kind": _chat_kind(kind, members), "messages": n, "last": last_local}
-        if deleted_at is not None or excluded:
-            if reason == "forgotten":
-                why = "Stays out while that person is forgotten."
-            elif deleted_at is not None:
-                why = f"Deleted on {deleted_at.astimezone(tz):%-d %b %Y}. Nothing from it is stored."
-            else:
-                why = f"Excluded. Its {n:,} messages stay stored but are left out of analysis."
-            kept.append(base | {"deleted": deleted_at is not None, "forgotten": reason == "forgotten", "why": why})
-            continue
-        dialog = dialogs.get(pid) if platform == "telegram" else None
-        note = f"Newest message {last_local:%-d %b %Y}" if last_local else None
-        if reason and reason.startswith("group_size>"):
-            state, word, note = "left", "Left out", f"More than {limit} people, so it isn't analysed. The limit is in Settings."
-        elif reason in LEFT_OUT_WHY:
-            state, word, note = "left", "Left out", LEFT_OUT_WHY[reason]
-        elif dialog and current == pid:
-            state, word, note = "partly", "Being pulled", "The pull running now is on this chat."
-        elif (dialog and dialog[0] and tg.wanted(mode, pid, include, exclude)
-              and (last is None or last < dialog[0] - timedelta(minutes=5))):
-            state, word = "partly", "Partly imported"
-            note = (f"Pulled up to {last_local:%-d %b %Y}; the rest comes with the next pull." if last_local
-                    else "Nothing pulled yet; it comes with the next pull.")
-        else:
-            state, word = "imported", "Imported"
-        shown.append(base | {"state": state, "word": word, "note": note, "from": _chat_from(api, uploaded),
-                             "confirm": confirm, "members": members, "source": source, "api": api, "person": person,
-                             "uploaded": bool(uploaded)})
-    return shown, kept
+def _last_pull(conn, tz) -> dict | None:
+    """The last pull that finished: when, in words, how many messages it brought and from how many chats."""
+    row = conn.execute("""SELECT finished_at, messages_new, chats_total FROM imports WHERE source = 'api' AND status = 'done'
+                            AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1""").fetchone()
+    return row and {"when": _day_and_time(row[0].astimezone(tz), datetime.now(tz)), "new": row[1] or 0, "chats": row[2]}
 
 
 def _recent_imports(conn) -> dict:
     """The latest imports and pulls for the section on Chats, and whether a pull is waiting to start."""
-    requested = cfg.get_state(conn, "telegram_pull_requested_at")
     return {"imports": _imports(conn, limit=CHATS_IMPORTS),
             "imports_total": conn.execute("SELECT count(*) FROM imports").fetchone()[0],
             "last_pull": conn.execute("SELECT max(id) FROM imports WHERE source = 'api'").fetchone()[0],
-            "pull_waiting": bool(requested and requested != cfg.get_state(conn, "telegram_pull_started_for"))}
+            "pull_waiting": _pull_waiting(conn)}
 
 
 @app.get("/chats/imports", response_class=HTMLResponse)
@@ -1678,34 +1451,134 @@ def chats_imports(request: Request):
     return templates.TemplateResponse(request, "_chats_imports.html", recent)
 
 
+def _kept_people(conn, tz) -> list[dict]:
+    """The people you kept out or forgot, the forgotten first."""
+    return [{"id": pid, "name": name, "forgotten": at.astimezone(tz) if at else None} for pid, name, at in conn.execute(
+        """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
+           ORDER BY forgotten_at DESC NULLS LAST, display_name""")]
+
+
 @app.get("/chats", response_class=HTMLResponse)
-def chats(request: Request, q: str = "", show: str = "all", page: int = 1, excluded: int = 0, kept: str = "",
-          kept_page: int = 1):
-    """Every stored chat, 50 to a page, with where it came from and how far it is imported; then the chats kept
-    out of imports, the first 8 or, with ?kept=all, 50 a page (?kept_page=N). ?excluded=<id> shows the Undo line
-    after an exclude."""
-    q, show = q.strip(), show if show in CHAT_SHOWS else "all"
+def chats(request: Request, q: str = "", show: str = "all", page: int = 1, done: str = "", at: str = ""):
+    """The one list of chats, 50 to a page (#223): how far each is stored and whether it is pulled, with new chats
+    asked about first and the latest imports last. ?done=<choice>&at=<row> says what a change to one chat did."""
+    q, show = q.strip(), show if show in chats_page.SHOWS else "all"
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         tz = cfg.tz(c)
-        rows, kept_out = _chat_list(conn, tz)
+        limit = int(c.get("filters.group_size_limit") or 50)
+        mode = c.get("import.platforms.telegram.selection") or "ask"
+        nightly = bool(c.get("import.platforms.telegram.api_pull"))
+        rows = chats_page.rows(conn, c, tz)
+        waiting = {pid for pid, _ in tg.waiting_new_chats(conn, limit)} if mode == "ask" else set()
         recent = _recent_imports(conn)
-        pictures = photos.shown(conn, c, [r["person"] for r in rows if r["person"]])
-    counts = {k: sum(1 for r in rows if k == "all" or r["state"] == k) for k in CHAT_SHOWS}
-    found = [r for r in rows if (show == "all" or r["state"] == show)
-             and (not q or q.lower() in (r["title"] or "").lower())]
-    pages = max(1, -(-len(found) // CHATS_PAGE))
-    page = min(max(page, 1), pages)
-    undo = next((k for k in kept_out if k["id"] == excluded and not k["deleted"]), None)
-    kept_paged = _page_of(kept_out, kept_page) if kept == "all" else None
-    return render(request, "chats.html", chats=found[(page - 1) * CHATS_PAGE:page * CHATS_PAGE], total=len(found),
-                  **recent,
-                  page=page, pages=pages, first=(page - 1) * CHATS_PAGE + 1,
-                  last=min(page * CHATS_PAGE, len(found)), q=q, show=show, shows=CHAT_SHOWS, counts=counts,
-                  pictures=pictures, messages=sum(r["messages"] for r in rows), from_api=sum(1 for r in rows if r["api"]),
-                  from_upload=sum(1 for r in rows if r["uploaded"]), undo=undo,
-                  kept=kept_paged["rows"] if kept_paged else kept_out[:KEPT_OUT_FIRST_ROWS], kept_total=len(kept_out),
-                  kept_paged=kept_paged)
+        paged = _page_of(chats_page.narrow(rows, show, q), page)
+        pictures = photos.shown(conn, c, [r["person"] for r in paged["rows"] if r["person"]])
+        people = _kept_people(conn, tz) if show == "out" else []
+        connected = tg.state(tg.DbStore(conn)) == "logged_in"
+        last_pull = _last_pull(conn, tz)
+    now = datetime.now(tz)
+    for r in paged["rows"]:
+        r["when"] = "Uploaded once" if r["once"] and r["pull"] != "night" else chats_page.latest(r["last"], now)
+    asked = [r for r in rows if r["pid"] in waiting and r["pull"] == "no"]
+    return render(request, "chats.html", rows=paged["rows"], paged=paged, q=q, show=show,
+                  shows=chats_page.shows(nightly), choices=chats_page.choices(nightly),
+                  counts={k: len(chats_page.narrow(rows, k, "")) for k in chats_page.SHOWS},
+                  can_pull=sum(1 for r in chats_page.narrow(rows, show, q) if r["pullable"] and r["pull"] in ("night", "no")),
+                  asked=asked, listed=any(r["pullable"] for r in rows), pulled=last_pull, connected=connected, nightly=nightly,
+                  creds=tg.api_credentials() is not None, answer=tg.policy(mode), limit=limit, pictures=pictures,
+                  said=chats_page.said(next((r for r in rows if r["key"] == at), None), done, nightly),
+                  people=people[:KEPT_PEOPLE_FIRST_ROWS], people_total=len(people), **recent)
+
+
+def _chats_back(q: str = "", show: str = "", page: str = "", **more) -> RedirectResponse:
+    """Back to Chats with the search, filter and page a form came from."""
+    from urllib.parse import urlencode
+    keep = {"q": q.strip(), "show": show if show in chats_page.SHOWS[1:] else "", "page": page if page != "1" else "", **more}
+    keep = {k: v for k, v in keep.items() if v}
+    return RedirectResponse("/chats" + (f"?{urlencode(keep)}" if keep else ""), status_code=303)
+
+
+def _choose(conn, c, choice: str, chat_id: int | None, pid: str | None) -> bool:
+    """Set what happens to one chat from now on: pulled, not pulled, or kept out. False if it isn't there."""
+    row = conn.execute(
+        """SELECT id, platform, platform_chat_id, excluded, skipped_reason FROM chats
+           WHERE deleted_at IS NULL AND (id = %s OR (%s::text IS NOT NULL AND platform = 'telegram' AND platform_chat_id = %s))""",
+        (chat_id, pid, pid)).fetchone()
+    if row is None and pid is None:
+        return False
+    if row:
+        pid = row[2] if row[1] == "telegram" else None
+        if choice == "out":
+            chat_store.keep_out(conn, row[0])
+        elif row[3]:
+            chat_store.let_in(conn, row[0])
+    elif choice == "out" and chat_store.keep_out_unstored(conn, pid) is None:
+        return False
+    if pid is not None:
+        found = conn.execute("SELECT 1 FROM telegram_dialogs WHERE platform_chat_id = %s", (pid,)).fetchone()
+        if found:
+            tg.set_pull(conn, [pid], choice == "night", c.get("import.platforms.telegram.selection") or "ask")
+        elif row is None:
+            return False
+    return True
+
+
+@app.post("/chats/pulling")
+def chats_pulling(pull: str = Form(""), chat: str = Form(""), pid: str = Form(""), which: str = Form(""),
+                  q: str = Form(""), show: str = Form(""), page: str = Form(""), back: str = Form("")):
+    """Choose what happens to one chat, to every chat a filter and a search show, or to the new chats asked about."""
+    if pull not in chats_page.CHOICES or (which and pull == "out"):
+        return _chats_back(q, show, page, error="Choose whether to pull the chat or keep it out.")
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        nightly = bool(c.get("import.platforms.telegram.api_pull"))
+        if which:
+            limit = int(c.get("filters.group_size_limit") or 50)
+            if which == "waiting":
+                pids = [p for p, _ in tg.waiting_new_chats(conn, limit)]
+            else:
+                shown = chats_page.narrow(chats_page.rows(conn, c, cfg.tz(c)), show or "all", q.strip())
+                pids = [r["pid"] for r in shown if r["pullable"] and r["pull"] in ("night", "no")]
+            tg.set_pull(conn, pids, pull == "night", c.get("import.platforms.telegram.selection") or "ask")
+        else:
+            found = _choose(conn, c, pull, _int_or_none(chat), pid or None)
+            row = conn.execute("SELECT id FROM chats WHERE id = %s OR (platform = 'telegram' AND platform_chat_id = %s)",
+                               (_int_or_none(chat), pid)).fetchone()
+    if which:
+        n = f"{len(pids):,} chat{'s' if len(pids) != 1 else ''}"
+        are = "are" if len(pids) != 1 else "is"
+        return _chats_back(q, show, msg=f"{n} {are} pulled {'each night, ' if nightly else ''}from the next pull on."
+                           if pull == "night" else f"{n} {are}n't pulled. What is stored stays.")
+    if not found:
+        return _chats_back(q, show, page, error="That chat no longer exists.")
+    key = f"c{row[0]}" if row else f"t{pid}"
+    if back == "chat" and row:
+        return RedirectResponse(f"/chats/{row[0]}?done={pull}", status_code=303)
+    return _chats_back(q, show, page, done=pull, at=key)
+
+
+@app.post("/chats/new-chats")
+def chats_new_chats(answer: str = Form(...)):
+    """What happens when a chat appears in Telegram that wasn't there before."""
+    if answer not in tg.NEW_CHAT_POLICIES:
+        return _chats_back(error="Pick one of the three answers for new chats.")
+    with db.tx() as conn:
+        tg.set_policy(conn, answer)
+    return _chats_back(msg={"pull": "New chats are pulled from the next pull on.",
+                            "ask": "New chats are listed first here, for you to answer.",
+                            "skip": "New chats aren't pulled unless you choose them."}[answer])
+
+
+@app.post("/chats/people/{pid}/include")
+def include_person(pid: int):
+    """Let someone you kept out back in, from the list of people kept out."""
+    with db.tx() as conn:
+        row = conn.execute("""UPDATE persons SET excluded = false WHERE id = %s AND forgotten_at IS NULL
+                              RETURNING display_name""", (pid,)).fetchone()
+        if row:
+            jobs.enqueue(conn, "rollups", {}, priority=30)
+    return _chats_back(show="out", msg="Included again. The figures count them from the next update." if row else "That person can't be included again.")
 
 
 @app.post("/chats/{chat_id}/include-again")
@@ -1716,50 +1589,26 @@ def include_deleted_chat(chat_id: int):
         conn.execute(
             """UPDATE chats SET deleted_at = NULL, excluded = false, skipped_reason = NULL
                WHERE id = %s AND skipped_reason = 'deleted'""", (chat_id,))
-    return RedirectResponse("/chats?msg=" + quote_plus("Allowed again. The next import that has this chat "
-                                                       "brings it back."), status_code=303)
+    return _chats_back(show="out", msg="Included again. The next import that has this chat brings it back.")
 
 
-def _requeue_person(conn, chat_id: int) -> None:
-    """After a direct chat is excluded or allowed again, its person's open loops, topics and labels are worked out
-    again from the chats that count now (#237): through their summaries, which queue those jobs when they end."""
-    row = conn.execute("SELECT counterpart_person_id FROM chats WHERE id = %s AND kind = 'direct'",
-                       (chat_id,)).fetchone()
-    if row and row[0]:
-        jobs.enqueue(conn, "track_changed", {"person_id": row[0]}, priority=15)
-        for job in ("open_loops", "topics", "person_labels"):
-            jobs.enqueue(conn, job, {"person_id": row[0]}, priority=60)
-
-
-@app.post("/chats/{chat_id}/exclude")
-def exclude_chat(chat_id: int):
-    """Exclude at once (no confirm page): the page then offers Undo."""
+@app.get("/chats/{chat_id}", response_class=HTMLResponse)
+def chat_page(request: Request, chat_id: int, done: str = ""):
+    """One chat's own page (#223): what is stored from it, whether it is pulled, and Delete."""
     with db.tx() as conn:
-        hit = conn.execute("""UPDATE chats SET excluded = true, skipped_reason = 'excluded'
-                              WHERE id = %s AND deleted_at IS NULL RETURNING id""", (chat_id,)).fetchone()
-        if hit:
-            jobs.enqueue(conn, "rollups", {}, priority=30)
-            _requeue_person(conn, chat_id)
-    if not hit:
-        return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
-    return RedirectResponse(f"/chats?excluded={chat_id}", status_code=303)
-
-
-@app.post("/chats/{chat_id}/allow")
-def allow_chat(chat_id: int):
-    """Undo an exclude: the chat is analysed again and later imports bring it up to date."""
-    with db.tx() as conn:
-        row = conn.execute("""UPDATE chats SET excluded = false, skipped_reason = NULL
-                              WHERE id = %s AND deleted_at IS NULL AND skipped_reason = 'excluded'
-                              RETURNING title""", (chat_id,)).fetchone()
-        if row:
-            jobs.enqueue(conn, "rollups", {}, priority=30)
-            _requeue_person(conn, chat_id)
-    if not row:
-        return RedirectResponse("/chats?error=" + quote_plus("That chat isn't excluded."), status_code=303)
-    return RedirectResponse("/chats?msg=" + quote_plus(f"Allowed {row[0] or 'the chat'} again. It is analysed "
-                                                       "again, and later imports bring it up to date."),
-                            status_code=303)
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        row = next((r for r in chats_page.rows(conn, c, tz) if r["id"] == chat_id), None)
+        if row is None or row["deleted"]:
+            return _chats_back(error="That chat no longer exists." if row is None else
+                               "That chat is deleted, so it has no page. Allow it again to let imports bring it back.")
+        first, sessions = conn.execute("""SELECT (SELECT min(sent_at) FROM messages WHERE chat_id = %(c)s),
+                                                 (SELECT count(*) FROM sessions WHERE chat_id = %(c)s)""",
+                                       {"c": chat_id}).fetchone()
+        pictures = photos.shown(conn, c, [row["person"]]) if row["person"] else {}
+        nightly = bool(c.get("import.platforms.telegram.api_pull"))
+    return render(request, "chat.html", c=row, first=first.astimezone(tz) if first else None, sessions=sessions,
+                  choices=chats_page.choices(nightly), pictures=pictures, said=chats_page.said(row, done, nightly))
 
 
 @app.get("/chats/{chat_id}/delete", response_class=HTMLResponse)
@@ -1770,8 +1619,7 @@ def delete_chat_page(request: Request, chat_id: int):
     if info is None:
         return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
     if gone and gone[0]:  # already deleted: what is left only keeps it out of imports
-        return RedirectResponse("/chats?error=" + quote_plus("That chat is already deleted. Use Allow again to let "
-                                                              "imports bring it back."), status_code=303)
+        return _chats_back(show="out", error="That chat is already deleted. Allow it again to let imports bring it back.")
     return render(request, "chat_delete.html", chat=info)
 
 
@@ -2135,12 +1983,8 @@ def privacy(request: Request, text: str = "", sample: bool = False):
         gate_wait = _held_kinds(conn, "waiting_gate")
         finds = _finds(conn, tz)
         ordinary = _ordinary_finds(conn, c)
-        kept = conn.execute(
-            """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
-               ORDER BY forgotten_at DESC NULLS LAST, display_name""").fetchall()
-    kept_rows = [{"id": k[0], "name": k[1], "forgotten": k[2].astimezone(tz) if k[2] else None} for k in kept]
     return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
-                  sample=example, asked=asked, has_messages=has_messages, text=text, kept=kept_rows[:PRIVACY_FIRST_ROWS], kept_total=len(kept_rows),
+                  sample=example, asked=asked, has_messages=has_messages, text=text,
                   mode=c.get("analysis.outside.require_preview") or "per_job_type", budget=budget,
                   reviewer_on=cfg.outside_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
                   gate_open=gate_st["open"], gate_wait=gate_wait, gate_reasons=gate.reasons(gate_st),
@@ -2286,17 +2130,6 @@ def privacy_stop(job_type: str):
     return RedirectResponse("/privacy?msg=" + quote_plus(
         f"Stopped. {outbound.purpose_label(job_type)} requests ask you again from the next one.") + "#approved",
         status_code=303)
-
-
-@app.post("/privacy/people/{pid}/include")
-def privacy_include(pid: int):
-    with db.tx() as conn:
-        row = conn.execute("""UPDATE persons SET excluded = false WHERE id = %s AND forgotten_at IS NULL
-                              RETURNING display_name""", (pid,)).fetchone()
-        if row:
-            jobs.enqueue(conn, "rollups", {}, priority=30)
-    msg = f"{row[0]} is included again." if row else "That person can't be included again."
-    return RedirectResponse("/privacy?msg=" + quote_plus(msg) + "#kept", status_code=303)
 
 
 # The pages Privacy replaced, kept as addresses so old links and bookmarks still land somewhere.
@@ -2653,7 +2486,8 @@ def integrations_calls(request: Request, page: int = 1):
 
 # ---------------------------------------------------------------- moved pages (#221)
 
-MOVED = {"/integrations": "/apps"}  # old address: new one. Kept for good, so bookmarks and links keep working.
+# Old address: new one. Kept for good, so bookmarks and links keep working.
+MOVED = {"/integrations": "/apps", "/import": "/add-chats", "/telegram": "/add-chats"}
 
 
 def _moved(new: str):

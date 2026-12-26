@@ -16,6 +16,10 @@ COPY entrypoint.sh /usr/local/bin/tealeaves-postgres-entrypoint.sh
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends age \
  && rm -rf /var/lib/apt/lists/*
 COPY backup.sh /usr/local/bin/tealeaves-backup.sh
+# The roles the database grants to, which a one-database dump doesn't carry (#276): made on the first start with an
+# empty data folder, and kept at a fixed path to run before restoring into a server made any other way.
+COPY roles.sql /usr/local/share/tealeaves/roles.sql
+COPY roles.sql /docker-entrypoint-initdb.d/00-tealeaves-roles.sql
 ENTRYPOINT ["tealeaves-postgres-entrypoint.sh"]
 # Fewer writes for one person's analysis database on an SSD (#105): full-page images were most of the WAL bytes,
 # so they're compressed, and a checkpoint every 15 minutes rather than 5 makes fewer of them (a crash takes a

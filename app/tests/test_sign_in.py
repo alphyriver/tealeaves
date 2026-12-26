@@ -677,7 +677,7 @@ def test_a_user_reads_but_changes_nothing(app, conn, provider, deploy):
         r = c.get(path)
         assert r.status_code == 303 and r.headers["location"].startswith("/?msg="), path
     assert c.get("/settings", headers={"HX-Request": "true"}).status_code == 403
-    for path in ("/settings/signin/builtin", "/settings/signin/oidc", "/import", "/privacy/waiting/1",
+    for path in ("/settings/signin/builtin", "/settings/signin/oidc", "/add-chats", "/chats/pulling", "/privacy/waiting/1",
                  "/settings/signin/accounts/1", "/settings/signin/sign-out-others", "/people/1/merge/2"):
         r = c.post(path, data={"on": "0"})
         assert r.status_code == 403 and b"Only an admin" in r.content, path

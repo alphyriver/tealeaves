@@ -93,6 +93,10 @@ run() {
   done
 }
 
+# Checked before anything runs: prune deletes what is over these, so 0 daily or a word would delete every copy.
+[[ "$KEEP_DAILY" =~ ^[1-9][0-9]{0,3}$ ]] || { say "BACKUP_KEEP_DAILY must be a whole number from 1, not $KEEP_DAILY"; exit 1; }
+[[ "$KEEP_WEEKLY" =~ ^(0|[1-9][0-9]{0,3})$ ]] || { say "BACKUP_KEEP_WEEKLY must be a whole number, not $KEEP_WEEKLY"; exit 1; }
+
 case "${1:-run}" in
   run) run ;;
   once) once ;;

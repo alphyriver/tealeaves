@@ -275,7 +275,7 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
 
   publish:
-    name: Add the images and publish the release
+    name: Add the images and install files, and publish the release
     needs: [release-please, images]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -291,6 +291,18 @@ jobs:
       POSTGRES_DIGEST: ${{ needs.images.outputs.postgres-digest }}
       GH_TOKEN: ${{ github.token }}
     steps:
+      # docs/install.md downloads both from the latest release, so they always fit its images (#329). Added while the
+      # release is a draft: a published one can't change. GitHub renames files that start with a dot.
+      - name: Add the compose file and its settings
+        run: |
+          # A job run again after it published: the files are there, and nothing can replace them.
+          if [ "$(gh api "repos/${GITHUB_REPOSITORY}/releases/${RELEASE_ID}" --jq .draft)" = false ]; then exit 0; fi
+          file() { gh api -H "Accept: application/vnd.github.raw" "repos/${GITHUB_REPOSITORY}/contents/$1?ref=${RELEASE_SHA}"; }
+          file compose.example.yaml > compose.yaml
+          file .env.example > example.env
+          grep -qF "app:\${TEALEAVES_TAG:-${VERSION}}" compose.yaml   # the version this release's images have
+          gh release upload "$TAG" compose.yaml example.env --clobber -R "$GITHUB_REPOSITORY"
+
       - name: Add the image digests to the notes and publish
         run: |
           image="ghcr.io/${GITHUB_REPOSITORY,,}/app"
