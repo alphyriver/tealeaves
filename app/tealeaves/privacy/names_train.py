@@ -239,9 +239,9 @@ def _pattern(forms) -> re.Pattern:
 
 def _inside_pattern(forms) -> re.Pattern:
     """Any of the forms wherever a model could still learn it: in a longer name ("ann" in "mei ann"), a username
-    ("ann_lee", "ann99") and, from five letters, inside a longer word ("annabel" in "annabellee"). Short names are
-    in too many ordinary words for that."""
-    letter = r"[^\W\d_]"
+    ("ann_lee", "ann99"), beside Chinese characters and, from five letters, inside a longer word ("annabel" in
+    "annabellee"). Short names are in too many ordinary words for that."""
+    letter = r"[^\W\d_\u3400-\u9fff]"
     alts = []
     for f in sorted(forms, key=len, reverse=True):
         words = re.escape(f).replace(r"\ ", r"\s+")
@@ -306,9 +306,11 @@ def collect(conn, forms: dict[str, set[int]], st: Settings, flagger: Flagger | N
 
     test_forms = {f for f, owners in forms.items() if any(held(p) for p in owners)}
     pat = _pattern(forms)
-    # pat reads a left-out name inside a longer one as the longer one, so those names are looked for on their own
-    # too: no message with one may reach the training side.
-    inside = _inside_pattern(test_forms) if left_out else None
+    # pat reads a held-out name inside a longer one as the longer one, so those names are looked for on their own
+    # too: no message with one may reach the training side (#321). So are the measured names of held-out people that
+    # aren't learned from, such as a first name that is also a town's: they count as names the model never saw.
+    unseen = test_forms | {f for f, owners in measured_names(conn).items() if any(held(p) for p in owners)}
+    inside = _inside_pattern(unseen) if unseen else None
     per: Counter = Counter()
     pos = {False: [], True: []}
     neg = {False: [], True: []}
@@ -643,6 +645,19 @@ def _part_left(name: str, cleaned: str) -> int:
     return sum(len(measured_pattern([p]).findall(cleaned)) for p in parts) if parts != [name] else 0
 
 
+def names_left(pattern: re.Pattern, before: list[str], cleaned: str) -> list[str]:
+    """The names pattern still finds in a cleaned text, and each hyphenated one of before (the names found in the text
+    as it was) with a part left: half replaced isn't caught (#321)."""
+    left = pattern.findall(cleaned)
+    whole = Counter(f.lower() for f in left)
+    was: dict[str, list[str]] = {}
+    for f in before:
+        was.setdefault(f.lower(), []).append(f)
+    for f, written in was.items():
+        left += written[:max(0, min(len(written), _part_left(f, cleaned)) - whole[f])]
+    return left
+
+
 def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
     """The groups' counts added up: mentions of their names, and those left after every pass (Presidio, the finds of
     the model that never saw them, the extra check and the capitalised-word pass), with contacts and saved finds left
@@ -663,11 +678,8 @@ def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
             cleaned, _ = anon.clean_text(body, True, caps=True)
             out["mentions"] += sum(1 for f in before if f in g.names)
             here = Counter(f for f in before if f in g.names)
-            left = Counter(f.lower() for f in pattern.findall(cleaned))
-            # A name that wasn't there before is what is left of a longer one replaced by half: missed too. So is a
-            # hyphenated name with a part left.
-            missed = sum(k for f, k in left.items() if f in here or f not in before)
-            missed += sum(max(0, min(k, _part_left(f, cleaned)) - left[f]) for f, k in here.items())
+            # A name that wasn't there before is what is left of a longer one replaced by half: missed too.
+            missed = sum(f in here or f not in before for f in map(str.lower, names_left(pattern, before, cleaned)))
             out["missed"] += min(missed, here.total())
             out["without_extra_check"] += bool(anon.sweep_down)
         conn.rollback()

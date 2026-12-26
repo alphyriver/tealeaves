@@ -342,6 +342,30 @@ def test_anonymiser_eval_uses_a_trained_models_own_split_and_waits_for_the_gpu(c
         capsys.readouterr().out
 
 
+def test_a_model_trained_with_seed_zero_is_measured_on_the_people_that_seed_held_out(conn, monkeypatch):
+    """#321: 0 was read as no seed, so the default one picked other people."""
+    from tealeaves import __main__, config as cfg
+    from tealeaves.privacy import names, names_train
+    model = _NameModel([], meta={"settings": {"seed": 0, "test_share": 0.5}, "archive_id": cfg.archive_id(conn)})
+    model.kind, model.name = "trained", "v1"
+    monkeypatch.setattr(names, "load", lambda c, kind: model)
+    _detector, split, _model = __main__._name_detector(conn, cfg.Config.load(conn), "trained")
+    assert [split(p) for p in range(50)] == [names_train.held_out(p, 0, 0.5) for p in range(50)]
+
+
+def test_a_hyphenated_name_half_replaced_counts_as_missed_on_the_archive(conn, secrets):
+    """#321: what is left of it isn't a name on its own, so it counted as caught."""
+    from tealeaves import __main__, config as cfg
+    _archive_with_names(conn)
+    pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Esperanza Villalobos'").fetchone()[0]
+    conn.execute("UPDATE persons SET display_name = 'Zor-Blax Vey', nicknames = '{}' WHERE id = %s", (pid,))
+    conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body, word_count) "
+                 "SELECT id, 'h1', true, now(), 'see zor-blax later', 3 FROM chats")
+    conn.commit()
+    r = __main__._archive_recall(conn, cfg.Config.load(conn), None, 100, detector=_NameModel(["zor"]), split=lambda p: True)
+    assert (r["mentions"], r["missed_with_model_caps"], r["held_out_missed"]) == (1, 1, 1)
+
+
 @pytest.mark.parametrize("trained_on,why", [
     ({"archive_id": "another"}, "the model was trained on another archive"),
     ({}, "it isn't known which archive the model was trained on"),
