@@ -176,11 +176,11 @@ def test_a_reading_made_again_is_said(conn):
     _seed(conn)
     conn.execute("DELETE FROM findings WHERE kind = 'label'")
     conn.commit()
-    assert "was read again" not in _flat(_client().get("/").text)
+    assert "new reading of" not in _flat(_client().get("/").text)
     conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, person_id, payload)
                     VALUES ('label', 'again', 'local', 'm', 'v1', %s, '{}')""", (_ana(conn),))
     conn.commit()
-    assert "How they come across was read again." in _flat(_client().get("/").text)
+    assert "There is a new reading of how they come across." in _flat(_client().get("/").text)
 
 
 def test_jobs_waiting_on_the_budget_are_not_called_done(conn):

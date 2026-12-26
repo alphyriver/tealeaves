@@ -102,7 +102,7 @@ def _changes(conn, since: datetime) -> list[dict]:
     """Each tracked person, by name, with what changed since then: "lines" for the page, each with its tag, and "off",
     how many conversations one to one they are away from their usual number for that long. A count line when they had
     conversations one to one, or none against a usual one a week or more; with new conversations, a line for what is
-    open now; and a line when how they come across was read again.
+    open now; and a line when there is a new reading of how they come across.
 
     Follow-ups are stored again on every run, so nothing here can tell a new one from an old one (#279)."""
     me = db.me_person_id(conn)
@@ -148,7 +148,7 @@ def _changes(conn, since: datetime) -> list[dict]:
             lines.append({"tag": _status_tag(statuses, ["open_loops"]), "text": open_now})
         if pid in reread:
             lines.append({"tag": _status_tag(statuses, trait_keys),
-                          "text": "How they come across was read again."})
+                          "text": "There is a new reading of how they come across."})
         out.append({"pid": pid, "name": name, "lines": lines, "off": abs(new - usual * weeks) if lines else 0})
     return out
 

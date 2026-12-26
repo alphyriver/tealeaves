@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import checked, made_by, run_links %}{% from "_avatar.html" import avatar %}{% from "_people_actions.html" import said %}{% block title %}{{ p.name }}{% endblock %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import checked, made_by, run_links %}{% from "_avatar.html" import avatar %}{% from "_people_actions.html" import said %}{% from "_coverage.html" import loop_read, summary_read %}{% block title %}{{ p.name }}{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/people">People</a> / {{ p.name }}</p>{{ avatar(p.id, p.name, p.picture, 'large') }}{% endblock %}
 {% block actions %}<div class="actions">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</div>{% endblock %}
 {% block body %}
@@ -74,7 +74,8 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 </div>
 {% endif %}
 
-{% if p.topics or p.loops %}
+{% set partly = p.loops_read if p.tracked and p.loops_read and p.loops_read.in_part %}
+{% if p.topics or p.loops or partly %}
 <div class="pair wide">
 {% if p.topics %}<section>
 <h2>What you talk about</h2>
@@ -87,13 +88,15 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {{ made_by(p.made.topics) }}
 {{ checked(p.checked.topics) }}
 </section>{% endif %}
-{% if p.loops %}<section>
+{% if p.loops or partly %}<section>
 <h2>What's left open</h2>
-{% if p.loops_total > p.loops|length %}<p class="key">The newest {{ p.loops|length }} of {{ p.loops_total }}.</p>
+{% if p.loops %}{% if p.loops_total > p.loops|length %}<p class="key">The newest {{ p.loops|length }} of {{ p.loops_total }}.</p>
 {% endif %}<ul class="loops">
-{% for pl, started in p.loops %}<li class="{{ 'theirs' if pl.owner != 'me' }}">{{ pl.text }} <span class="muted" style="display:block">{{ 'You owe this' if pl.owner == 'me' else p.name ~ ' owes this' }}{% if started %}, from {{ started.strftime('%-d %b %Y') }}{% set age = (p.today - started.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% endif %}</span></li>
+{% for pl, started, read in p.loops %}<li class="{{ 'theirs' if pl.owner != 'me' }}">{{ pl.text }} <span class="muted" style="display:block">{{ 'You owe this' if pl.owner == 'me' else p.name ~ ' owes this' }}{% if started %}, from {{ started.strftime('%-d %b %Y') }}{% set age = (p.today - started.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% endif %}</span>{{ loop_read(read) }}</li>
 {% endfor %}</ul>
 <p class="key">A hollow mark is yours to follow up; a filled one is {{ p.name }}'s.</p>
+{% else %}<p class="muted">Nothing left open was found.</p>{% endif %}
+{% if partly %}<p class="key" data-key="loops-read">{% if partly.conversations == 1 %}The one conversation searched was{% else %}{{ '{:,}'.format(partly.in_part) }} of the {{ '{:,}'.format(partly.conversations) }} conversations searched {{ 'was' if partly.in_part == 1 else 'were' }}{% endif %} too long to read whole. Something left open, or settled, in the middle of {{ 'it' if partly.in_part == 1 else 'one' }} may be missing.</p>{% endif %}
 {{ made_by(p.made.loops) }}
 {{ checked(p.checked.loops) }}
 </section>{% endif %}
@@ -231,10 +234,10 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <section class="wide">
 <h2>Recent conversations</h2>
 <div class="timeline">
-{% for started, n, s, sid in p.recent %}{% set sp = p.split.get(sid) %}<div class="day">
+{% for started, n, s, sid, read in p.recent %}{% set sp = p.split.get(sid) %}<div class="day">
 <div class="when">{{ started.strftime('%-d %b %Y') }}{% if sp and (sp[0] + sp[1]) %}{% set tot = sp[0] + sp[1] %}<div class="split" aria-hidden="true"><i class="me" style="width:{{ (sp[0] / tot * 64)|round(1) }}px"></i><i class="them" style="width:{{ (sp[1] / tot * 64)|round(1) }}px"></i></div>{% endif %}</div>
 <div><p class="what">{{ s.summary }}</p>
-<p class="topics">{{ n }} message{{ 's' if n != 1 }}{% if s.mood %}, {{ s.mood }}{% endif %}{% if s.topics %}. {{ s.topics|join(', ') }}{% endif %}.</p></div>
+<p class="topics">{{ n }} message{{ 's' if n != 1 }}{% if s.mood %}, {{ s.mood }}{% endif %}{% if s.topics %}. {{ s.topics|join(', ') }}{% endif %}. {{ summary_read(read) }}</p></div>
 </div>
 {% endfor %}</div>
 <p class="key">The small bar under each date splits that conversation between you and {{ p.name }}.</p>

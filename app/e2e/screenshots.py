@@ -112,6 +112,36 @@ def _gpu_hold(on: bool) -> None:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
+def _read_in_part(seeded: dict, on: bool) -> None:
+    """Mei's conversation with something left open, and the one an answer cites, as long ones the model read the ends
+    of (#282): 260 messages, 200 read for the summary and 120 for what is left open. Or as the seed made them."""
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import db
+    from tealeaves.analysis.sessions import SESSION_MESSAGES
+    mei, cited = seeded["people"]["Mei Ling Tan"], seeded["conversation"]
+    with db.tx() as conn:
+        ids = {cited} | {r[0] for r in conn.execute(
+            """SELECT session_id FROM findings WHERE kind = 'open_loop' AND person_id = %s
+                 AND payload->>'owner' = 'me'""", (mei,)).fetchall()}
+        for sid in ids:
+            if on:
+                conn.execute("UPDATE sessions SET message_count = 260 WHERE id = %s", (sid,))
+            else:
+                conn.execute(f"UPDATE sessions SET message_count = (SELECT count(*) {SESSION_MESSAGES}) WHERE id = %s",
+                             (sid, sid))
+            for kind, sent in (("summary", 200), ("open_loop", 120)):
+                conn.execute(
+                    """UPDATE findings SET input_ref = CASE WHEN %s THEN coalesce(input_ref, '{}') || %s
+                                                       ELSE nullif(input_ref - 'read', '{}') END
+                       WHERE kind = %s AND session_id = %s""",
+                    (on, Jsonb({"read": {"original": 260, "selected": sent, "sent": sent}}), kind, sid))
+        conn.execute("UPDATE analysis_runs r SET result = CASE WHEN %s THEN r.result || %s "
+                     "ELSE r.result - 'read' - 'person_id' END FROM jobs j WHERE j.id = r.job_id "
+                     "AND r.kind = 'open_loops' AND j.scope->>'person_id' = %s",
+                     (on, Jsonb({"person_id": mei, "read": {"conversations": 8, "in_part": 1}}), str(mei)))
+
+
 def _keep_out(chat_id: int, out: bool) -> None:
     """One chat kept out, as its Exclude button does it, or let in again."""
     from tealeaves import db
@@ -206,6 +236,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("person-dark", f"/people/{mei}", {"dark": True}),
         ("you", "/you", {}),
         ("you-style", "/you/style", {}),
+        ("person-read-in-part", f"/people/{mei}", {"read_in_part": True}),
+        ("you-owed-read-in-part", "/you/owed", {"read_in_part": True}),
+        ("conversation-read-in-part", f"/conversations/{seeded['conversation']}", {"read_in_part": True}),
+        ("ask-read-in-part", "/ask/1", {"read_in_part": True}),
         ("person-merge", f"/people/{mei}/merge", {}),
         ("events", "/events", {}),
         ("events-edit", edit_event, {}),
@@ -317,6 +351,7 @@ def main(argv=None) -> int:
             _backup(setup.get("backup", "ok"))
             _gpu_hold(setup.get("gpu_hold", False))
             _reader(setup.get("reader"))
+            _read_in_part(seeded, setup.get("read_in_part", False))
             _keep_out(seeded["chat"], setup.get("keep_out", False))
             _held(setup.get("held", ()))
             _oidc(setup.get("oidc", False))
