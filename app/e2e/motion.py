@@ -176,8 +176,9 @@ class Checks:
         """A chat's switch pressed in its row on Chats (#343): what it did is said, and no row moves."""
         p = self.page(width, "/chats", reduced_motion="reduce" if still else "no-preference")
         row = p.locator("#chatlist tr:has(a:text-is('Aisyah Rahman'))")
-        row.scroll_into_view_if_needed()
-        switch, at = row.get_by_role("switch"), row.bounding_box()["y"]
+        switch = row.get_by_role("switch")
+        switch.hover()  # scrolls to it as the press would
+        at = row.bounding_box()["y"]
         for on, says in ((False, "Aisyah Rahman isn't pulled."), (True, "Aisyah Rahman is pulled")):
             p.evaluate("moved.splice(0)")
             switch.click()

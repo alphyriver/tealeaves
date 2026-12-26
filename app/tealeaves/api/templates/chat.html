@@ -15,7 +15,7 @@
 
 {% if c.pick and can_edit %}
 <h2>{{ 'Kept out' if c.pull == 'out' else 'Keep out' }}</h2>
-<p class="key">{% if c.pull == 'out' %}Including it again counts its messages in every number and summary from the next figures on. It isn't pulled until you switch that on.{% else %}Keeping a chat out leaves its messages stored but out of analysis, and no pull or upload adds to it. You can include it again at any time.{% endif %}</p>
+<p class="key">{% if c.pull == 'out' %}Including it again counts its messages in every number and summary from the next figures on.{% if c.pullable %} It isn't pulled until you switch that on.{% endif %}{% else %}Keeping a chat out leaves its messages stored but out of analysis, and no pull or upload adds to it. You can include it again at any time.{% endif %}</p>
 <form method="post" action="/chats/pulling">{{ which(c) }}<input type="hidden" name="back" value="chat">
 {% if c.pull == 'out' %}<button name="pull" value="in">Include again</button>{% else %}<button name="pull" value="out">Keep out</button>{% endif %}</form>
 {% endif %}

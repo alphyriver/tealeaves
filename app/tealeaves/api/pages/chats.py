@@ -67,6 +67,8 @@ def chats(request: Request, q: str = "", show: str = "all", page: int = 1, done:
     now = datetime.now(tz)
     for r in paged["rows"]:
         r["when"] = chats_page.latest(r["last"], now)
+        if r["key"] == at and done == "night":
+            r["note"] = ""  # just said, and another line under the name would move the rows below
     asked = [r for r in rows if r["pid"] in waiting and r["pull"] == "no"]
     return render(request, "chats.html", rows=paged["rows"], paged=paged, q=q, show=show,
                   shows=chats_page.shows(nightly), pulled_when=chats_page.pulled_when(nightly),

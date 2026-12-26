@@ -306,6 +306,7 @@ def test_a_chat_switched_in_a_filter_keeps_its_row_until_the_next_visit(conn):
     res = _choose("night", pid="700", show="no")
     after = res.headers["location"]
     assert after == "/chats?show=no&done=night&at=t700"
+    assert "Nothing stored yet" in _row("Dina")[0] and "Nothing stored yet" not in _row("Dina", after)[0]
     assert _switch(_row("Dina", after)[1]) is True and "Not pulled 1</a>" in _body(after)
     assert "Dina" not in _table("/chats?show=no")
 
@@ -322,6 +323,7 @@ def test_a_chat_kept_out_is_let_back_in_from_its_row(conn):
     _choose("in", chat=ids["Ben"])  # again, from an old page: it was let in already, and stays pulled
     assert _flags(conn, "555") == (True, False)
     _choose("out", chat=ids["Ana"])
+    assert "until you switch" not in _body(f"/chats/{ids['Ana']}")  # an upload has no switch
     res = _choose("in", chat=ids["Ana"])
     assert "Ana is included again. Its 6 messages count from the next figures on.</p>" in _body(res.headers["location"])
     assert _choose("in", pid="nobody").headers["location"] == "/chats?error=That+chat+no+longer+exists."

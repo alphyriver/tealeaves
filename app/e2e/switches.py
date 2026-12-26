@@ -42,7 +42,7 @@ class Switches(Checks):
         self.check("each switch is named after its chat, and off", box.count() == 1 and not box.is_checked())
         size, least = box.locator("..").bounding_box(), 44 if width == "phone" else 24
         self.check(f"it is at least {least} px to press", min(size["width"], size["height"]) >= least, size)
-        box.scroll_into_view_if_needed()
+        box.hover()  # scrolls to it as the press would
         was = box.bounding_box()["y"]
         box.click()
         p.wait_for_selector("#chats-said >> text=Contact 20 is pulled from the next pull on.")
@@ -97,6 +97,7 @@ class Switches(Checks):
         box = self.switch(p, "Contact 03")
         for what, answer in (("a lost connection", lambda r: r.abort()),
                              ("a server error", lambda r: r.fulfill(status=500, body="no"))):
+            p.evaluate("document.getElementById('chats-said').replaceChildren()")
             p.route(PULLING, answer)
             box.click()
             p.wait_for_selector("#chats-said .failed")
