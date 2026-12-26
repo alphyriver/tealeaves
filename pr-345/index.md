@@ -4,6 +4,8 @@
 |---|---|---|---|---|
 | overview | `/` | desktop | overview-desktop.png |  |
 | overview | `/` | phone | overview-phone.png |  |
+| overview-jobs-waiting | `/` | desktop | overview-jobs-waiting-desktop.png |  |
+| overview-jobs-waiting | `/` | phone | overview-jobs-waiting-phone.png |  |
 | status | `/status` | desktop | status-desktop.png |  |
 | status | `/status` | phone | status-phone.png |  |
 | contents-open | `/people` | desktop | contents-open-desktop.png |  |
