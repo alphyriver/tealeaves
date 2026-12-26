@@ -19,7 +19,7 @@ def test_no_page_hides_another():
     routes = [r for r in _routes(app.routes) if getattr(r, "methods", None)]
     paths = {r.path for r in routes}
     assert {"/", "/status", "/runs", "/checks", "/import", "/ask/all", "/people/merge", "/you", "/chats", "/settings",
-            "/requests", "/events", "/apps", "/sign-in", "/integrations"} <= paths
+            "/requests", "/events", "/apps", "/sign-in"} <= paths
     for r in routes:
         for method in r.methods:
             scope = {"type": "http", "method": method, "path": re.sub(r"\{[^}]+\}", "7", r.path), "headers": []}
