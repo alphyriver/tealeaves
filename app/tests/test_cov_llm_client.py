@@ -117,10 +117,12 @@ def test_a_gateway_that_never_answers_is_a_down_server(make):
     assert client.sleeps == [5, 10]
 
 
-def test_a_timeout_counts_as_a_down_server(make):
-    client = make(Gateway(*[httpx.ReadTimeout("slow")] * 3))
+def test_a_timeout_while_the_model_server_does_not_answer_either_is_a_down_server(make, monkeypatch):
+    monkeypatch.setattr("tealeaves.runs.model_server_models", lambda c: None)
+    gw = Gateway(httpx.ReadTimeout("slow"))
     with pytest.raises(llm_mod.ModelServerDown, match="ReadTimeout"):
-        client.chat("local-reader", [])
+        make(gw).chat("local-reader", [])
+    assert len(gw.requests) == 1
 
 
 def test_a_server_error_is_retried_then_answered(make):

@@ -34,6 +34,15 @@ class ModelServerDown(LLMError):
     """The model gateway, or the model server behind it, isn't answering. The job waits; it hasn't failed."""
 
 
+class ModelTooSlow(LLMError):
+    """The model didn't answer in time, though its server is up as far as is known. The try counts, so a job that is
+    always too slow fails instead of being asked for ever (#334). server_up: the server answered when asked."""
+
+    def __init__(self, *args, server_up: bool = False):
+        super().__init__(*args)
+        self.server_up = server_up
+
+
 # How LiteLLM words a model server it can't reach, in the body of its 500.
 _UNREACHABLE = ("APIConnectionError", "Connection refused", "ConnectError", "connect error", "Cannot connect",
                 "Name or service not known", "timed out", "Timeout")
@@ -41,6 +50,14 @@ _UNREACHABLE = ("APIConnectionError", "Connection refused", "ConnectError", "con
 
 def _unreachable(status: int, text: str) -> bool:
     return status in (502, 503, 504) or (status == 500 and any(w.lower() in text.lower() for w in _UNREACHABLE))
+
+
+SLOW_SECONDS = 10  # a gateway that reports a timeout sooner than this didn't wait for a slow model
+
+
+def _gave_up(status: int, text: str) -> bool:
+    """Whether the gateway's answer says it stopped waiting: LiteLLM's 408, a proxy's 504, or a 500 that says so."""
+    return status in (408, 504) or (status == 500 and ("timed out" in text.lower() or "timeout" in text.lower()))
 
 
 DEFAULT_CONTEXT_TOKENS = 16_384
@@ -67,7 +84,8 @@ class LLM:
         self.conn = conn
         self.base = os.environ.get("LLM_BASE_URL") or c.get("llm.base_url")
         key = cfg.read_secret("litellm_master_key", required=False) or "sk-local"
-        self.http = httpx.Client(base_url=self.base, timeout=float(c.get("llm.timeout_seconds") or 600),
+        self.timeout = float(c.get("llm.timeout_seconds") or 600)
+        self.http = httpx.Client(base_url=self.base, timeout=self.timeout,
                                  headers={"Authorization": f"Bearer {key}"})
         self.local_alias = c.get("analysis.models.local") or "local-reader"
         self.outside_alias = c.get("analysis.models.outside") or "outside-reader"
@@ -240,6 +258,32 @@ class LLM:
              round(seconds, 3) if seconds is not None else None),
         )
 
+    # ---------------------------------------------------------------- slow, or down (#334)
+
+    def _server_up(self) -> bool | None:
+        """Whether the model server lists its models now, which it does while it works on an answer. None when no
+        server is set to ask (llm.model_server.kind none)."""
+        from .runs import model_server, model_server_models
+        try:
+            kind, url = model_server(self.c)
+        except ValueError:
+            return None
+        return model_server_models(self.c) is not None if kind != "none" and url else None
+
+    def _no_answer(self, e: httpx.ReadTimeout, local: bool = True) -> LLMError:
+        """What a request that was sent and not answered in time means: a slow model, unless its server is down."""
+        up = self._server_up() if local else None
+        if up is False:
+            return ModelServerDown(f"the model server isn't answering: {type(e).__name__}")
+        return ModelTooSlow(f"the model took longer than {self.timeout:g} seconds to answer (Model timeout in Settings)",
+                            server_up=bool(up))
+
+    def _check_gave_up(self, r: httpx.Response, seconds: float) -> None:
+        """Raise ModelTooSlow when the gateway stopped waiting for a model server that is up."""
+        if seconds >= SLOW_SECONDS and _gave_up(r.status_code, r.text) and self._server_up():
+            raise ModelTooSlow(f"the model gateway stopped waiting for the model after {seconds:.0f} seconds "
+                               "(request_timeout in its config)", server_up=True)
+
     def chat(self, alias: str, messages: list[dict], json_mode: bool = True, temperature: float | None = None,
              schema: dict | None = None, max_tokens: int | None = None) -> tuple[str, dict]:
         """One chat call. temperature defaults to llm.temperature. On the local route, schema goes into
@@ -264,13 +308,18 @@ class LLM:
         if local and self.thinking_off:
             body["chat_template_kwargs"] = {"enable_thinking": False}
         for attempt in range(3):
+            t0 = time.monotonic()
             try:
                 r = self.http.post("/chat/completions", json=body)
+            except httpx.ReadTimeout as e:  # asked once: another wait as long would hold up the jobs behind this one
+                raise self._no_answer(e, local) from e
             except httpx.HTTPError as e:
                 if attempt == 2:
                     raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}") from e
                 time.sleep(5 * (attempt + 1))
                 continue
+            if local:
+                self._check_gave_up(r, time.monotonic() - t0)
             if r.status_code >= 500 and attempt < 2:
                 time.sleep(5 * (attempt + 1))
                 continue
@@ -334,8 +383,11 @@ class LLM:
         t0 = time.monotonic()
         try:
             r = self.http.post("/embeddings", json={"model": self.embed_alias, "input": texts})
+        except httpx.ReadTimeout as e:
+            raise self._no_answer(e) from e
         except httpx.HTTPError as e:
             raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}") from e
+        self._check_gave_up(r, time.monotonic() - t0)
         if r.status_code != 200 and _unreachable(r.status_code, r.text):
             raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
         if r.status_code != 200:

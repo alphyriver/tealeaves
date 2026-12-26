@@ -226,7 +226,9 @@ SECTIONS = [
     ]),
     Section("server", "Server and models", "How the server itself runs. Most of this is set in config.yaml.", [
         Row("timeout", "Model timeout",
-            "How long to wait for one answer from the model server before giving up on it.",
+            "How long to wait for one answer from the model server before giving up on it. A job that runs out of time "
+            "three times fails, and the others go on. The model gateway has its own limit, request_timeout in its "
+            "config: 600 seconds unless you change it there.",
             "Default: 600 seconds",
             [Field("llm.timeout_seconds", "int", "Model timeout", "seconds", low=10, high=7200)],
             keys="llm.timeout_seconds"),

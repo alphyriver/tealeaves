@@ -16,7 +16,7 @@ import traceback
 from . import config as cfg
 from . import check_jobs, check_status, db, health, jobs, logs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
-from .llm import LLM, ModelServerDown, embed_alias
+from .llm import LLM, ModelServerDown, ModelTooSlow, embed_alias
 from .metrics import push
 from .privacy import gate, outbound
 
@@ -302,6 +302,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         conn.rollback()
         finish_run(conn, run_id, "failed", {"error": str(e)[:500]})
         jobs.fail(conn, job_id, attempts, f"{e}\n{traceback.format_exc()[-1500:]}")
+        if isinstance(e, ModelTooSlow) and e.server_up:  # slow, not down: Status mustn't say it isn't answering (#334)
+            health.mark_ok(conn)
         conn.commit()
         # the whole message is in jobs.last_error; the log gets its kind and where (#212)
         log.error("[%s] %s job %s failed (attempt %s): %s\n%s", queue, job_type, job_id, attempts,
