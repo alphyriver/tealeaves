@@ -367,6 +367,26 @@ def test_anonymiser_eval_keeps_no_held_out_figure_for_weights_of_another_archive
     assert state["model"]["archive_id"] == trained_on.get("archive_id")
 
 
+def test_anonymiser_eval_counts_nobody_as_held_out_of_weights_measured_in_groups(conn, secrets, monkeypatch, capsys):
+    """#316: such a model learned everyone's names, so what it catches of them says nothing about unknown names."""
+    from tealeaves import config as cfg
+    from tealeaves.privacy import names
+    _archive_with_names(conn)
+    settings = {"seed": 7, "test_share": 0.0, "groups": 3}
+    model = _NameModel(["espie"], meta={"settings": settings, "archive_id": cfg.archive_id(conn)})
+    conn.commit()
+    model.kind, model.name = "trained", "v1"
+    monkeypatch.setattr(names, "load", lambda c, kind: model)
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "trained")
+    assert "measured in 3 groups when it was trained" in capsys.readouterr().out
+    assert cfg.get_state(conn, "anonymiser_archive_recall")["held_out_mentions"] is None
+    del settings["groups"]  # a share of 0 is nobody, not the default share
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "trained")
+    assert cfg.get_state(conn, "anonymiser_archive_recall")["held_out_mentions"] == 0
+
+
 def test_anonymiser_eval_asks_the_names_service_when_it_is_switched_on(conn, secrets, monkeypatch, capsys):
     from tealeaves.privacy import names
     _archive_with_names(conn)
@@ -455,6 +475,11 @@ def test_names_train_waits_for_the_gpu_then_trains_into_the_configured_folder(co
     _run("names-train", "--no-wait", "--flag-with-gliner")
     assert waited == [True, False, False]  # checked before the data is built, and again before the hold
     assert runs[-1][0].flag_with_gliner and not runs[0][0].flag_with_gliner
+    for args, groups in (([], 0), (["--groups"], 5), (["--groups", "3"], 3)):
+        _run("names-train", "--device", "cpu", *args)
+        assert runs.pop()[0].groups == groups
+    with pytest.raises(SystemExit):
+        _run("names-train", "--device", "cpu", "--groups", "1")
     jobs.hold_gpu(conn, "other", "name model check", 1)
     conn.commit()
     with pytest.raises(SystemExit, match="name model check holds the GPU"):

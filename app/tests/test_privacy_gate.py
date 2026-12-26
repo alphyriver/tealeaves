@@ -259,6 +259,78 @@ def test_a_measurement_that_didnt_know_the_archive_doesnt_count_for_the_same_wei
     assert _by_key(gate.status(conn, c))["recall"]["state"] == "other_model"
 
 
+GROUPED = {**TRAINED, "test_share": 0.0, "groups": 5}
+
+
+def _in_groups(conn, c, **over):
+    _measured(conn, model=GROUPED, held_out_mentions=None, held_out_missed=None)  # anonymiser-eval on those weights
+    cfg.set_state(conn, gate.GROUPS_KEY, {
+        "held_out_mentions": 120, "held_out_missed": 2, "sweep": True, "model": GROUPED, "at": time.time(),
+        "passes": gate.passes(c), **over})
+
+
+def test_weights_measured_in_groups_go_by_the_figure_from_their_training(conn, monkeypatch):
+    """#316"""
+    from zoneinfo import ZoneInfo
+
+    from tealeaves.api.app import _gate_rows
+    c = _all_good(monkeypatch, GROUPED)
+    _in_groups(conn, c)
+    st = gate.status(conn, c)
+    rec = _by_key(st)["recall"]
+    assert st["open"] and rec["mentions"] == 120 and rec["recall"] == pytest.approx(1 - 2 / 120)
+    detail = _gate_rows(st, ZoneInfo("UTC"))[0]["detail"]
+    assert detail.startswith("98.3% of 120 names of people left out of training in turn, in 5 groups, measured ")
+    assert detail.endswith("This measures the way the model is trained, not these exact weights.")
+    # and a model with a held-out share goes on by anonymiser-eval, whatever a run in groups kept
+    monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": True, **TRAINED})
+    _measured(conn, held_out_missed=12)
+    assert _by_key(gate.status(conn, c))["recall"]["state"] == "low"
+
+
+@pytest.mark.parametrize("over,serving,state,says", [
+    ({"held_out_mentions": 99, "held_out_missed": 0}, {}, "too_few", "at least 100 names"),
+    ({"held_out_missed": 12}, {}, "low", "Needs 95%"),
+    ({"at": time.time() - 40 * 86400}, {}, "old", "older than 30 days"),
+    ({"sweep": False}, {}, "not_measured", "isn't in this database"),
+    ({"model": None}, {}, "not_measured", "isn't in this database"),
+    ({"passes": {"presidio": False, "regions": []}}, {}, "other_settings", "makes the extra check, has changed"),
+    ({"passes": None}, {}, "other_settings", "makes the extra check, has changed"),
+    ({}, {"trained_at": "2026-12-21T00:00:00+00:00"}, "other_model", "restart the names service"),
+    ({}, {"threshold": 0.4}, "other_model", "restart the names service"),
+    ({"model": TRAINED}, {}, "other_model", "restart the names service"),
+    ({}, {"archive_id": "archive-b"}, "other_archive", "another archive"),
+])
+def test_a_figure_in_groups_that_doesnt_count_keeps_the_gate_shut(conn, monkeypatch, over, serving, state, says):
+    from zoneinfo import ZoneInfo
+
+    from tealeaves.api.app import _gate_rows
+    c = _all_good(monkeypatch, {**GROUPED, **serving})
+    _in_groups(conn, c, **over)
+    st = gate.status(conn, c)
+    assert not st["open"] and _by_key(st)["recall"]["state"] == state and len(gate.reasons(st)) == 1
+    assert says in _gate_rows(st, ZoneInfo("UTC"))[0]["detail"]
+
+
+def test_a_changed_setting_of_the_other_passes_ends_a_figure_in_groups(conn, monkeypatch):
+    c = _all_good(monkeypatch, GROUPED)
+    _in_groups(conn, c)
+    for changed in ({"regions": ["sg"]}, {"presidio": False}):
+        other = _cfg(name_model={"enabled": True}, **changed)
+        assert _by_key(gate.status(conn, other))["recall"]["state"] == "other_settings"
+    with monkeypatch.context() as m:
+        m.setenv("LLM_BASE_URL", "http://another-gateway/v1")
+        assert gate._recall_check(conn, c, GROUPED)["state"] == "other_settings"
+    c.data["analysis"]["models"]["local"] = "another-reader"  # it now answers the extra check
+    assert gate._recall_check(conn, c, GROUPED)["state"] == "other_settings"
+
+
+def test_weights_measured_in_groups_without_a_figure_are_shut(conn, monkeypatch):
+    c = _all_good(monkeypatch, GROUPED)
+    _measured(conn, model=GROUPED, held_out_mentions=5000, held_out_missed=0)  # everyone was learned from
+    assert _by_key(gate.status(conn, c))["recall"]["state"] == "not_measured"
+
+
 def test_never_measured_is_shut(conn, monkeypatch):
     cfg.set_state(conn, "archive_id", "archive-a")
     st = gate.status(conn, _all_good(monkeypatch))

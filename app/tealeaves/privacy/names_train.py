@@ -14,6 +14,12 @@ The split is by person, not by message: some contacts are held out, every messag
 goes to the test side, and the model never sees those names while it trains. The test side then says how many
 names of people it has never seen it finds, which is what matters for someone who isn't a contact.
 
+On a small archive the people held out may have too few mentions to measure on, so a run can measure in groups
+instead (Settings.groups, #316): the named people are split into groups, one model is trained without each group and
+measured with every pass on the people it never saw, and the counts are added up. The model that is served is then
+trained on everyone. The models trained only to measure stay in memory and are never written anywhere, so none can
+be left behind, whatever ends the run.
+
 Runs as a one-off job with a memory limit of its own (`docker compose --profile train run --rm names-job`), never in
 the worker. It starts once the GPU queue is empty and holds it until it ends, so the worker starts no GPU job
 meanwhile (#78). The weights are written once, to a new folder, and loaded
@@ -34,14 +40,14 @@ import shutil
 import time
 import uuid
 from collections import Counter, defaultdict
-from dataclasses import asdict, dataclass, field
-from datetime import datetime, timezone
+from dataclasses import asdict, dataclass, field, replace as replaced
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from .. import config as cfg
 from .. import db, jobs
 from . import anonymiser as an
-from . import names
+from . import gate, names
 
 log = logging.getLogger(__name__)
 
@@ -61,7 +67,8 @@ class Settings:
     base: str = BASE_MODEL
     device: str = "auto"
     seed: int = 7
-    test_share: float = 0.2      # share of people held out
+    test_share: float = 0.2      # share of people held out; 0 when measured in groups
+    groups: int = 0              # measure in this many groups instead of holding people out (#316)
     epochs: int = 3
     batch_size: int = 16
     learning_rate: float = 3e-5
@@ -230,6 +237,18 @@ def _pattern(forms) -> re.Pattern:
     return re.compile("|".join(alts), re.IGNORECASE)
 
 
+def _inside_pattern(forms) -> re.Pattern:
+    """Any of the forms wherever a model could still learn it: in a longer name ("ann" in "mei ann"), a username
+    ("ann_lee", "ann99") and, from five letters, inside a longer word ("annabel" in "annabellee"). Short names are
+    in too many ordinary words for that."""
+    letter = r"[^\W\d_]"
+    alts = []
+    for f in sorted(forms, key=len, reverse=True):
+        words = re.escape(f).replace(r"\ ", r"\s+")
+        alts.append(words if len(f) >= 5 or _CJK.search(f) else f"(?<!{letter}){words}(?!{letter})")
+    return re.compile("|".join(alts), re.IGNORECASE)
+
+
 def _form(found: str) -> str:
     return " ".join(found.lstrip("@").split()).lower()
 
@@ -268,8 +287,8 @@ def _overlaps(s: int, e: int, spans) -> bool:
 FLAG_BATCH = 256  # messages handed to the flagger at once
 
 
-def collect(conn, forms: dict[str, set[int]], st: Settings,
-            flagger: Flagger | None = None) -> tuple[list[Example], list[Example], dict]:
+def collect(conn, forms: dict[str, set[int]], st: Settings, flagger: Flagger | None = None,
+            left_out: set[int] | None = None) -> tuple[list[Example], list[Example], dict]:
     """(train, test, counts) from the archive, read in a fixed random order. A message that names a held-out person
     goes to the test side only; a message is kept while one of its names is in fewer than st.per_form kept messages,
     so a few people don't fill the data. Messages with no contact's name teach the model what isn't a name, and on
@@ -277,11 +296,19 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
     name is set aside; the test side keeps them, as they hold the hard cases for that count. In a message with a
     contact's name, flagger's other finds are kept as spans to leave out of the loss. The flagger is asked about
     FLAG_BATCH messages at a time. A forgotten person's name (Forgotten, #255) is left out of the loss too, and a
-    message that holds one is never used as one with no names."""
+    message that holds one is never used as one with no names. left_out: the people to hold out, instead of those
+    held_out picks (#316)."""
     flagger = flagger or Flagger()
     forgotten = Forgotten.load(conn)
-    test_forms = {f for f, owners in forms.items() if any(held_out(p, st.seed, st.test_share) for p in owners)}
+
+    def held(p: int) -> bool:
+        return held_out(p, st.seed, st.test_share) if left_out is None else p in left_out
+
+    test_forms = {f for f, owners in forms.items() if any(held(p) for p in owners)}
     pat = _pattern(forms)
+    # pat reads a left-out name inside a longer one as the longer one, so those names are looked for on their own
+    # too: no message with one may reach the training side.
+    inside = _inside_pattern(test_forms) if left_out else None
     per: Counter = Counter()
     pos = {False: [], True: []}
     neg = {False: [], True: []}
@@ -319,7 +346,7 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
                 forgotten_set_aside += 1
                 continue
             if not hits:
-                side = held_out(mid, st.seed, st.test_share)
+                side = held_out(mid, st.seed, st.test_share) or bool(inside and inside.search(text))
                 if sum(map(len, neg.values())) + len(to_flag) < neg_cap:
                     (neg[True] if side else to_flag).append(Example(text))
                 if len(to_flag) >= FLAG_BATCH:
@@ -328,7 +355,7 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
             names_here = {f for _s, _e, f in hits}
             if all(per[f] >= st.per_form for f in names_here):
                 continue
-            side = bool(names_here & test_forms)
+            side = bool(names_here & test_forms) or bool(inside and inside.search(text))
             per.update(names_here)
             ex = Example(text, [(s, e, f in test_forms) for s, e, f in hits])
             ex.ignore = [(s, e) for s, e in gone if not _overlaps(s, e, ex.spans)]
@@ -345,7 +372,7 @@ def collect(conn, forms: dict[str, set[int]], st: Settings,
         neg[side] = neg[side][:int(st.negatives * len(pos[side])) + 1] if pos[side] else []
     people = set().union(*forms.values()) if forms else set()
     counts = {"people": len(people),
-              "people_held_out": sum(1 for p in people if held_out(p, st.seed, st.test_share)),
+              "people_held_out": sum(1 for p in people if held(p)),
               "names": len(forms), "names_held_out": len(test_forms),
               "train_messages": len(pos[False]), "train_without_names": len(neg[False]),
               "test_messages": len(pos[True]), "test_without_names": len(neg[True]),
@@ -533,6 +560,145 @@ def recall_line(r: dict) -> str:
             f"{share('caught_capitalised', 'mentions_capitalised')}")
 
 
+# ---------- the names a measurement on your own chats counts (#60, #316) ----------
+
+def measured_names(conn) -> dict[str, set[int]]:
+    """The names that stand in for unknown people's in a measurement on your own chats, lower-cased, with the people
+    they belong to: contacts' first names and nicknames, without ordinary words. Forgotten people have none left."""
+    me = db.me_person_id(conn)
+    owners: dict[str, set[int]] = {}
+    for pid, display, nicks in conn.execute(
+            "SELECT id, display_name, nicknames FROM persons WHERE forgotten_at IS NULL").fetchall():
+        if pid == me or _PLACEHOLDER.fullmatch((display or "").strip()):
+            continue
+        for w in (display or "").split()[:1] + list(nicks or []):
+            low = w.lower()
+            if re.fullmatch(r"[A-Za-z][A-Za-z'-]{2,}", w) and low not in an.COMMON_WORDS \
+                    and low not in an.ORDINARY_ENGLISH and low not in an.STOPWORDS:
+                owners.setdefault(low, set()).add(pid)
+    return owners
+
+
+def measured_pattern(words) -> re.Pattern:
+    # ASCII inside, as the names are: otherwise "i" also finds a dotted capital I, which isn't one of words lower-cased
+    return re.compile(r"(?<![\w@])(?ai:" + "|".join(re.escape(x) for x in sorted(words, key=len, reverse=True))
+                      + r")(?!\w)")
+
+
+def measured_messages(conn, words, n: int, seed: int) -> list[str]:
+    """n messages that mention one of words, the same ones for the same seed."""
+    return [body for (body,) in conn.execute(
+        """SELECT body FROM messages WHERE body ~* %s ORDER BY md5(id::text || %s) LIMIT %s""",
+        (r"\m(" + "|".join(re.escape(x) for x in words) + r")\M", str(seed), n))]
+
+
+# ---------- measuring in groups (#316) ----------
+
+GROUP_MESSAGES = 300  # messages read to measure, all groups together, as anonymiser-eval --archive reads
+
+
+@dataclass
+class Group:
+    """Names measured by one model, which is trained without every person any of them belongs to."""
+    names: dict[str, set[int]] = field(default_factory=dict)  # each name with its people
+    messages: list[str] = field(default_factory=list)         # those that mention one of the names
+    found: dict[str, list] = field(default_factory=dict)      # what the group's model found in each message
+
+    @property
+    def people(self) -> set[int]:
+        return set().union(*self.names.values())
+
+    def find(self, texts: list[str]) -> list[list]:
+        """The kept finds, as a detector gives them, so the anonymiser can run once the model is gone."""
+        return [self.found[t] for t in texts]
+
+
+def make_groups(conn, n: int, seed: int, messages: int) -> list[Group]:
+    """The people named in a sample of messages, split into n groups (one each when there are fewer). Each name is in
+    one group only, so each mention is counted once; a name two people share is in the group of one of them, and that
+    group's model is trained without both."""
+    owners = measured_names(conn)
+    if not owners:
+        raise SystemExit("no contact has a name to measure on")
+    bodies = measured_messages(conn, owners, messages, seed)
+    pattern = measured_pattern(owners)
+    mentioned = [{f.lower() for f in pattern.findall(body)} for body in bodies]
+    first = {w: min(owners[w]) for w in set().union(*mentioned)}
+    people = sorted(set(first.values()), key=lambda p: hashlib.sha256(f"{seed}:{p}".encode()).digest())
+    if len(people) < 2:
+        raise SystemExit("measuring in groups needs messages that mention at least two contacts")
+    groups = [Group() for _ in range(min(n, len(people)))]
+    place = {p: groups[i % len(groups)] for i, p in enumerate(people)}
+    for w in sorted(first):
+        place[first[w]].names[w] = owners[w]
+    for g in groups:
+        g.messages = [body for body, words in zip(bodies, mentioned) if words & g.names.keys()]
+    return groups
+
+
+def _part_left(name: str, cleaned: str) -> int:
+    """How often parts of a hyphenated name are still in the text: "ann-marie" replaced by half leaves "marie". A name
+    left whole counts once for each part, so this can only be too high."""
+    parts = [p for p in re.split(r"[-']", name) if len(p) >= 2]
+    return sum(len(measured_pattern([p]).findall(cleaned)) for p in parts) if parts != [name] else 0
+
+
+def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
+    """The groups' counts added up: mentions of their names, and those left after every pass (Presidio, the finds of
+    the model that never saw them, the extra check and the capitalised-word pass), with contacts and saved finds left
+    out as in anonymiser-eval --archive. A message the extra check didn't answer for is counted without it, which can
+    only lower the share caught. Counts only; nothing found is kept."""
+    out = {"mentions": 0, "missed": 0, "without_extra_check": 0}
+    pattern = measured_pattern(set().union(*(g.names for g in groups)))
+    read = 0
+    for g in groups:
+        anon = an.Anonymiser(conn, c, keyring=keys, llm=llm, name_detector=g)
+        anon._known_names = lambda: []  # the method, as a sweep find resets the cached list
+        for body in g.messages:
+            if keep and read % 50 == 0:
+                keep()
+            read += 1
+            before = [f.lower() for f in pattern.findall(body)]
+            anon.sweep_down = None
+            cleaned, _ = anon.clean_text(body, True, caps=True)
+            out["mentions"] += sum(1 for f in before if f in g.names)
+            here = Counter(f for f in before if f in g.names)
+            left = Counter(f.lower() for f in pattern.findall(cleaned))
+            # A name that wasn't there before is what is left of a longer one replaced by half: missed too. So is a
+            # hyphenated name with a part left.
+            missed = sum(k for f, k in left.items() if f in here or f not in before)
+            missed += sum(max(0, min(k, _part_left(f, cleaned)) - left[f]) for f, k in here.items())
+            out["missed"] += min(missed, here.total())
+            out["without_extra_check"] += bool(anon.sweep_down)
+        conn.rollback()
+    return out
+
+
+class _Remembering:
+    """A flagger that reads each message once, as a run in groups collects its data once for each model."""
+
+    def __init__(self, flagger):
+        self.flagger, self.seen = flagger, {}
+
+    def spans_many(self, texts: list[str]) -> list[list[tuple[int, int]]]:
+        new = [t for t in dict.fromkeys(texts) if t not in self.seen]
+        self.seen.update(zip(new, self.flagger.spans_many(new)))
+        return [self.seen[t] for t in texts]
+
+
+def _train_groups(groups: list[Group], data: list[list[Example]], st: Settings, threshold: float, keep,
+                  printer) -> None:
+    """Train one model without each group and keep only what it finds in that group's messages. The local model has
+    no part in this, so it needs the GPU once, after all the training (measure_groups)."""
+    for i, (g, examples) in enumerate(zip(groups, data), 1):
+        printer(f"group {i} of {len(groups)}: training without {len(g.people)} people, on {len(examples):,} messages")
+        model, tokenizer = train(examples, st, keep)
+        texts = list(dict.fromkeys(g.messages))
+        g.found = dict(zip(texts, names.TrainedDetector.in_memory(model, tokenizer, threshold, st.device).find(texts)))
+        del model, tokenizer
+        _free_gpu(st.device)
+
+
 def _free_gpu(device: str) -> None:
     """Give back GPU memory held by models no longer referenced (GLiNER after flagging)."""
     import gc
@@ -552,31 +718,66 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
     counts with the weights (names.META_FILE). Returns what was kept. gpu, when given, is a holding_gpu(...) context:
     it is entered once the data is built, so the GPU queue is held only while training and measuring use the GPU
     (before the data is built when GLiNER flags names, as it does so on the GPU), and its keep() pushes the hold on
-    after each epoch."""
+    after each epoch.
+
+    With st.groups (#316) nobody is held out of the weights that are written. A model is trained without each group
+    first, and what they caught together is kept for the privacy gate (gate.GROUPS_KEY). A run that fails keeps
+    neither weights nor a figure, and leaves the weights and the figure from before as they were."""
     target = Path(out)
     if target.exists() and not replace:
         raise SystemExit(f"{target} already holds a name model. Weights are written once; pass --replace to train "
                          f"again and replace them")
     with db.tx() as tc:  # kept with the weights: who was held out is known by ids, which mean this archive's people
         archive = cfg.archive_id(tc)
+    # When the names are read, not when training ends: someone forgotten in between is still in these weights, and
+    # the gate counts the people forgotten since (gate.forgotten_since).
+    trained_at = datetime.now(timezone.utc).isoformat(timespec="seconds")
     forms = name_forms(conn)
     if not forms:
         raise SystemExit("no contact has a name the model could learn from")
+    threshold = float(c.get("anonymiser.name_model.threshold") or 0.5)
+    groups: list[Group] = []
+    if st.groups:  # whatever the measurement needs is checked now, not after hours of training
+        from ..llm import LLM
+
+        extra = gate._extra_check(conn, c, gate.reader_place(c))
+        if not extra["ok"]:
+            raise SystemExit(f"measuring in groups needs the extra check: {gate.REASONS['extra_check', extra['state']]}")
+        keys, passes = an.Keyring.load(), gate.passes(c)
+        # each message has at least one name, so this many messages hold the mentions the gate needs, if any do
+        groups = make_groups(conn, st.groups, st.seed,
+                             max(GROUP_MESSAGES, int(c.get("anonymiser.gate.min_mentions") or 100)))
+        st = replaced(st, groups=len(groups), test_share=0.0)
     with contextlib.ExitStack() as held:
         keep = held.enter_context(gpu) if gpu is not None and st.flag_with_gliner else None
         # GLiNER flags on the training device, and is let go before training, so it never shares the GPU with it.
         flagger = Flagger(model=names.load(c, "gliner", st.device) if st.flag_with_gliner else None, loc=an.locale_for(c))
+        if groups:
+            flagger = _Remembering(flagger)
+        group_data = []
+        for g in groups:
+            # with the measured names that aren't learned from (a town's, say), so messages with them stay out too
+            examples, _test, n = collect(conn, {**g.names, **forms}, st, flagger, g.people)
+            if not n["train_messages"]:
+                raise SystemExit("too few messages mention contacts' names to train without each group in turn")
+            group_data.append(examples)
         train_ex, test_ex, counts = collect(conn, forms, st, flagger)
         del flagger
         _free_gpu(st.device)
-        if not counts["train_messages"] or not counts["test_messages"]:
+        if not counts["train_messages"] or not (counts["test_messages"] or groups):
             raise SystemExit(f"too few messages mention contacts' names to train and test on "
                              f"({counts['train_messages']} to train on, {counts['test_messages']} to test on)")
-        printer(f"{counts['people']} people with {counts['names']} names; {counts['people_held_out']} people "
-                f"({counts['names_held_out']} names) held out to test on")
-        printer(f"{counts['train_messages']:,} messages with names to train on and "
-                f"{counts['train_without_names']:,} without; {counts['test_messages']:,} and "
-                f"{counts['test_without_names']:,} to test on")
+        if groups:
+            printer(f"{counts['people']} people with {counts['names']} names; measured in {len(groups)} groups, so "
+                    f"{len(groups) + 1} models are trained")
+            printer(f"{counts['train_messages']:,} messages with names to train on and "
+                    f"{counts['train_without_names']:,} without")
+        else:
+            printer(f"{counts['people']} people with {counts['names']} names; {counts['people_held_out']} people "
+                    f"({counts['names_held_out']} names) held out to test on")
+            printer(f"{counts['train_messages']:,} messages with names to train on and "
+                    f"{counts['train_without_names']:,} without; {counts['test_messages']:,} and "
+                    f"{counts['test_without_names']:,} to test on")
         printer(f"{counts['other_names_ignored']:,} names the other detectors found left out of the loss; "
                 f"{counts['train_without_names_set_aside']:,} training messages without contacts' names set aside, "
                 f"as they found one")
@@ -585,26 +786,52 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
                     f"{counts['without_names_set_aside_forgotten']:,} messages naming only them set aside")
         if gpu is not None and keep is None:
             keep = held.enter_context(gpu)
+        _train_groups(groups, group_data, st, threshold, keep, printer)
         partial = target.with_name(target.name + ".partial")  # beside it, so the move at the end is a rename
         # Weights learned from the chats: a run that fails after writing them leaves none behind (#255).
         held.callback(shutil.rmtree, partial, ignore_errors=True)
         model, tokenizer = train(train_ex, st, keep)
+        if groups:
+            # The local model reads what the groups' models left, so the GPU is given back to it first. The weights
+            # are written only once there is a figure for them.
+            model.to("cpu")
+            _free_gpu(st.device)
+            with contextlib.closing(db.connect()) as fresh:  # conn was opened before hours of training
+                result = measure_groups(fresh, c, groups, LLM(c, fresh), keys, keep)
+            measured_at = time.time()
         shutil.rmtree(partial, ignore_errors=True)
         model.save_pretrained(partial)
         tokenizer.save_pretrained(partial)
-        detector = names.TrainedDetector(str(partial), float(c.get("anonymiser.name_model.threshold") or 0.5),
-                                         st.device)
-        result = evaluate(detector, test_ex)
+        if not groups:
+            result = evaluate(names.TrainedDetector(str(partial), threshold, st.device), test_ex)
+        with db.tx() as tc:  # a Forget under way when the names were read has an earlier time, yet the weights hold the name
+            begun = tc.execute("SELECT min(forgotten_at) FROM persons WHERE id = ANY(%s) AND forgotten_at <= %s",
+                               (sorted(set().union(*forms.values())), trained_at)).fetchone()[0]
+        if begun:
+            trained_at = (begun - timedelta(seconds=1)).astimezone(timezone.utc).isoformat(timespec="seconds")
         meta = {"name": target.name, "version": VERSION, "base": st.base, "labels": list(LABELS),
-                "trained_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "archive_id": archive,
+                "trained_at": trained_at, "archive_id": archive,
                 "commit": os.environ.get("TEALEAVES_COMMIT", "unknown"), "settings": asdict(st), **counts,
                 "held_out": result}
         (partial / names.META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")
         if target.exists():
             shutil.rmtree(target)
         partial.rename(target)
-    printer(recall_line(result))
-    printer(f"ordinary words it would replace in {counts['test_without_names']:,} messages without names: "
-            f"{result.get('ordinary_replaced', 0)} in {result.get('words_without_names', 0):,} words")
+    if groups:
+        with db.tx() as tc:
+            cfg.set_state(tc, gate.GROUPS_KEY, {
+                "at": measured_at, "sweep": True, "held_out_mentions": result["mentions"],
+                "held_out_missed": result["missed"], "model": names.trained_identity(meta, threshold),
+                "passes": passes})
+        caught = result["mentions"] - result["missed"]
+        printer(f"names caught by every pass, each by a model trained without the people it belongs to: {caught} of "
+                f"{result['mentions']} ({caught / max(1, result['mentions']):.1%})")
+        if result["without_extra_check"]:
+            printer(f"{result['without_extra_check']} messages were measured without the extra check, as your model "
+                    f"didn't answer; the share caught may be higher than this")
+    else:
+        printer(recall_line(result))
+        printer(f"ordinary words it would replace in {counts['test_without_names']:,} messages without names: "
+                f"{result.get('ordinary_replaced', 0)} in {result.get('words_without_names', 0):,} words")
     printer(f"weights written to {target}")
     return meta

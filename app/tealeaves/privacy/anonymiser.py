@@ -19,6 +19,7 @@ that lives in the secrets folder, never in Postgres.
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import hmac
 import json
@@ -322,7 +323,18 @@ class Keyring:
 # parallel) went past the MCP container's 1 GiB limit and got it killed mid-request. The lock makes callers that
 # arrive while it is being built wait for that one build instead of starting their own.
 _PRESIDIO_LOCK = threading.Lock()
+_PRESIDIO_TURN = threading.Lock()  # one text at a time: see presidio_finds
 _PRESIDIO: dict = {}
+
+
+def _hand_back_memory() -> None:
+    """Return the memory the models have finished with to the system. glibc keeps it otherwise, once for each thread
+    that read a text, so the MCP server stayed hundreds of MB larger after a few long ones (#161). Does nothing where
+    the C library has no malloc_trim."""
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
 
 
 def _suffix_list_from_package() -> None:
@@ -374,6 +386,7 @@ def shared_presidio():
     with _PRESIDIO_LOCK:
         if "engine" not in _PRESIDIO:
             _PRESIDIO["engine"] = _build_presidio()
+            _hand_back_memory()
         return _PRESIDIO["engine"]
 
 
@@ -384,15 +397,21 @@ PRESIDIO_MIN_SCORE = 0.5  # Presidio finds below this score are not counted
 def presidio_finds(engine, text: str, entities) -> list:
     """Presidio's results for entities in text at or above PRESIDIO_MIN_SCORE, read as Chinese when the text has
     Chinese and the engine reads it, else as English; [] when Presidio fails. Only the error's type is logged, as
-    its message could quote the text. The anonymiser and the name model's training (#77) both read Presidio here."""
+    its message could quote the text. The anonymiser and the name model's training (#77) both read Presidio here.
+
+    Threads take turns. A long conversation needs 100 MB or more while it is read, so four calls at once could take
+    the MCP server past its 1 GB limit (#161); what is found is the same either way."""
     if engine is None or not text.strip():
         return []
     lang = "zh" if _CJK.search(text) and "zh" in engine.supported_languages else "en"
-    try:
-        results = engine.analyze(text=text, language=lang, entities=list(entities))
-    except Exception as e:
-        log.warning("presidio failed: %s", type(e).__name__)
-        return []
+    with _PRESIDIO_TURN:
+        try:
+            results = engine.analyze(text=text, language=lang, entities=list(entities))
+        except Exception as e:
+            log.warning("presidio failed: %s", type(e).__name__)
+            return []
+        finally:
+            _hand_back_memory()
     return [r for r in results if r.score >= PRESIDIO_MIN_SCORE]
 
 
