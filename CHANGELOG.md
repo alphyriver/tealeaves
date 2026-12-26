@@ -4,6 +4,24 @@ Release notes for each version, newest first. The release pull request adds each
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 
+## [0.12.1](https://github.com/alphyriver/tealeaves/compare/v0.12.0...v0.12.1) (2026-12-26)
+
+
+### Fixes
+
+* a name model run that is cut off keeps the model and the figure from before ([#377](https://github.com/alphyriver/tealeaves/issues/377)) ([8411aa3](https://github.com/alphyriver/tealeaves/commit/8411aa37331f7f80e9ad3b511cbd3ead3fec504c))
+* an odd number in a form no longer shows an error page ([#366](https://github.com/alphyriver/tealeaves/issues/366)) ([b1bbb92](https://github.com/alphyriver/tealeaves/commit/b1bbb925b1c547ccf0bbbd892d04f5890a8ef749))
+
+
+### Docs
+
+* sort the docs by who reads them, and bring the old ones up to date ([#376](https://github.com/alphyriver/tealeaves/issues/376)) ([e1416f4](https://github.com/alphyriver/tealeaves/commit/e1416f4ac5b698a05bdd3483faf45d50dcd01638))
+
+
+### Dependencies
+
+* move the GPU image to PyTorch 2.14.1 for CUDA 13.2 ([#379](https://github.com/alphyriver/tealeaves/issues/379)) ([9ada964](https://github.com/alphyriver/tealeaves/commit/9ada964d5067724c387052be010de7eee884a26a))
+
 ## [0.12.0](https://github.com/alphyriver/tealeaves/compare/v0.11.0...v0.12.0) (2026-12-26)
 
 
