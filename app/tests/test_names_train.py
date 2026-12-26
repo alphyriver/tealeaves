@@ -563,6 +563,8 @@ def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeyp
     assert kept["settings"]["test_share"] == 0.5 and kept["held_out"]["mentions"] == 2
     assert kept["held_out"]["caught"] == 2 and kept["train_messages"] == 3 and kept["test_messages"] == 2
     assert trained == [3 + kept["train_without_names"]]
+    archive = cfg.get_state(conn, "archive_id")  # which archive it was trained on (#231)
+    assert archive and kept["archive_id"] == archive and names.read_meta(out)["archive_id"] == archive
     text = "\n".join(printed)
     assert "left out of the loss" in text and "held out to test on" in text
     assert "names of held-out people found: 2 of 2 (100.0%)" in text
@@ -589,7 +591,8 @@ def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeyp
     names_train.run(conn, c, st, str(out), replace=True, printer=printed.append)
     assert trained[1] is True  # GLiNER was gone by the time training started
     assert (out / names.META_FILE).exists() and gliners == [("gliner", "cpu")] and freed == ["cpu"]
-    assert json.loads((out / names.META_FILE).read_text())["version"] == "2"
+    again = json.loads((out / names.META_FILE).read_text())
+    assert again["version"] == "2" and again["archive_id"] == archive  # the same database, the same id
     # the GPU is held from training on, entered after the data is built, its keep() given to train(); with GLiNER
     # flagging (on the GPU), from before the data is built
     steps = []

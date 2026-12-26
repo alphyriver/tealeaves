@@ -1928,6 +1928,12 @@ def _gate_rows(st: dict, tz) -> list[dict]:
             if state == "not_measured":
                 detail = ("Not measured yet with the extra check and the name model on. On the server, run "
                           "anonymiser-eval --archive with both on.")
+            elif state in ("other_archive", "unknown_archive"):
+                why = ("The name model was trained on another archive, or on this one before its database was wiped"
+                       if state == "other_archive" else "It isn't known which archive the name model was trained on")
+                detail = (f"{why}, so how many names it catches on your own chats can't be measured. On the server, "
+                          "train it again with names-train --replace, or set anonymiser.name_model.kind: gliner in "
+                          "config.yaml. Then restart the names service and run anonymiser-eval --archive.")
             else:
                 when = ch["at"].astimezone(tz).strftime("%-d %b")
                 lower = (f", {ch['lower_recall']:.1%} of those written in lower case"
