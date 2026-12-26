@@ -110,7 +110,7 @@ def test_chinese_names_are_matched_without_word_boundaries(conn, keyring):
 
 
 def test_your_names_from_the_settings_become_self_in_any_case(conn, keyring):
-    """#136: Settings, You (me.names) promises your names become Self in anything that leaves the server."""
+    """#136: Settings, Account (me.names) promises your names become Self in anything that leaves the server."""
     _person(conn, "Ah Boy", me=True)
     c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"presidio": False}, "me": {"names": ["QX", " "]}}))
     a = an.Anonymiser(conn, c, keyring=keyring)

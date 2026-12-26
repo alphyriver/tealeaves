@@ -133,5 +133,5 @@ def test_settings_shows_what_the_minimum_saves(conn, tmp_path, monkeypatch):
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     _short_archive(conn)
     page = TestClient(app).get("/settings/analysis").text
-    assert "Shortest conversation summarised" in page and "analysis.summary_min_messages" in page
+    assert "Shortest summarised" in page and 'name="analysis.summary_min_messages"' in page
     assert "At 4 messages, 1 of 6 conversations would get no summary, about 0 hours" in page

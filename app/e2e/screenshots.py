@@ -327,11 +327,21 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
                                              "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
                                                      "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
         ("privacy-sent", "/privacy/sent", {}),
-        ("settings-you", "/settings/you", {}),
+        ("settings", "/settings", {}),
+        ("settings-dark", "/settings", {"dark": True}),
+        ("settings-account", "/settings/account", {}),
+        ("settings-account-dark", "/settings/account", {"dark": True}),
         ("settings-importing", "/settings/importing", {}),
+        ("settings-importing-dark", "/settings/importing", {"dark": True}),
         ("settings-analysis", "/settings/analysis", {}),
-        ("settings-privacy", "/settings/privacy", {}),
+        ("settings-analysis-dark", "/settings/analysis", {"dark": True}),
+        ("settings-sharing", "/settings/sharing", {}),
+        ("settings-sharing-dark", "/settings/sharing", {"dark": True}),
+        ("settings-sharing-yes", "/settings/sharing", {"choose": 'input[name="analysis.outside.enabled"][value=True]'}),
+        ("settings-sharing-yes-dark", "/settings/sharing",
+         {"dark": True, "choose": 'input[name="analysis.outside.enabled"][value=True]'}),
         ("settings-server", "/settings/server", {}),
+        ("settings-server-dark", "/settings/server", {"dark": True}),
         ("settings-server-outside", "/settings/server", {"reader": "outside"}),
         ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
@@ -364,6 +374,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("signed-out-banner", "/people", {"banner": True}),
         ("waiting", "/waiting", {"session": "waiting"}),
         ("settings-signin", "/settings/signin", {"oidc": True}),
+        ("settings-signin-dark", "/settings/signin", {"oidc": True, "dark": True}),
         ("settings-signin-deploy", "/settings/signin", {"deploy": True}),
         ("people-read-only", "/people", {"session": "user", "deploy": True}),
     ]
@@ -436,6 +447,8 @@ def main(argv=None) -> int:
                     box.check()
                 if setup.get("contents_open"):  # the Contents disclosure, opened as on a phone (#221)
                     page.evaluate("document.getElementById('contents').open = true")
+                if setup.get("choose"):  # a choice made on the page and not saved yet (#224)
+                    page.locator(setup["choose"]).check()
                 if status >= 400:
                     problems.append(f"{name} ({width_name}): HTTP {status}")
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
@@ -446,6 +459,8 @@ def main(argv=None) -> int:
                     page.wait_for_load_state("networkidle")
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
+                # A whole page in one picture has no scrolling, so a bar that stays in view goes where it rests.
+                page.evaluate("document.querySelectorAll('.savebar').forEach(b => b.style.position = 'static')")
                 page.screenshot(path=str(out / file), full_page=True)
                 rows.append((name, path, width_name, file, wide))
                 context.close()
