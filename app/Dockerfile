@@ -1,4 +1,4 @@
-# One image for every service. TARGET=gpu adds PyTorch (CUDA 13.2 wheels: RTX 20 to 50-series cards, driver 580 or later)
+# One image for every service. TARGET=gpu adds PyTorch (CUDA 13.2 wheels: GTX 16 or RTX 20 series or newer, driver 580 or later)
 # and transformers for the sentiment model; the default image runs everything else.
 #
 # Layers run from what changes least to what changes most (#58): the Python base, then (GPU image only) PyTorch,

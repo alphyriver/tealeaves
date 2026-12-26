@@ -87,6 +87,7 @@ def test_a_failed_download_doesnt_let_the_versions_go(monkeypatch):
 
 def test_an_upgrade_leaves_pytorchs_layer_alone(copy, monkeypatch):
     written = []
+    monkeypatch.setattr(lock_gpu.pip, "__version__", "26.3.1")
     monkeypatch.setattr(lock_gpu, "write", lambda lock, *a: written.append(lock))
     monkeypatch.setattr(lock_gpu.sys, "argv", ["lock_gpu.py", "--upgrade"])
     monkeypatch.setattr(lock_gpu.sys, "version_info", (3, 12, 0))
@@ -153,8 +154,9 @@ def test_pytorchs_setuptools_comes_from_pypi_within_its_cap(copy, monkeypatch):
     assert "\nsetuptools @ https://example.org/setuptools-81.0.0-py3-none-any.whl \\\n    --hash=sha256:" in lock.read_text()
 
 
-def test_a_package_pytorchs_index_gives_no_hash_for_comes_from_pypi(copy, monkeypatch):
-    """At the same version, by address, with the hash PyPI gives (#363)."""
+@pytest.mark.parametrize("hashed", [True, False])
+def test_a_package_pytorchs_index_gives_no_hash_for_comes_from_pypi(copy, monkeypatch, hashed):
+    """At the same version, by address, with the hash PyPI gives (#363). setuptools is chosen by its cap instead."""
     def wheel(name, version, sha=None):
         return {"metadata": {"name": name, "version": version},
                 "download_info": {"url": f"https://example.org/{name}-{version}-py3-none-any.whl",
@@ -165,11 +167,11 @@ def test_a_package_pytorchs_index_gives_no_hash_for_comes_from_pypi(copy, monkey
     def resolve(args, keep):
         asked.append(args)
         if len(asked) == 1:
-            return [wheel("torch", "2.14.1", "a" * 64), wheel("Jinja2", "3.1.6")]
+            return [wheel("torch", "2.14.1", "a" * 64), wheel("Jinja2", "3.1.6"), wheel("setuptools", "78.1.0", "d" * 64 if hashed else None)]
         return [wheel("jinja2", "3.1.6", "b" * 64), wheel("markupsafe", "3.0.3", "c" * 64)]
 
     monkeypatch.setattr(lock_gpu, "resolve", resolve)
-    lock_gpu.write("torch.txt", ["torch"], {}, {})
+    lock_gpu.write("torch.txt", ["torch"], {}, {}, without={"setuptools"})
     assert asked == [["torch"], ["jinja2==3.1.6"]]
     lock = (copy / "requirements/torch.txt").read_text()
     assert f"\njinja2 @ https://example.org/jinja2-3.1.6-py3-none-any.whl \\\n    --hash=sha256:{'b' * 64}" in lock
@@ -185,3 +187,16 @@ def test_everything_the_images_install_comes_from_the_locks():
     image, gpu, models = (f"pip install --require-hashes -r /tmp/req/{f}.txt" for f in ("image", "gpu", "models"))
     assert installs == [image, models, torch, image, gpu, models, "pip install --no-deps .", "pip install --no-deps ."]
     assert not re.search(r"^ADD ", steps, re.M)
+
+
+def test_an_older_pip_makes_no_locks(monkeypatch):
+    """It gives a hash the index doesn't, so the same requirements would make another torch.txt (#363)."""
+    monkeypatch.setattr(lock_gpu.sys, "argv", ["lock_gpu.py"])
+    monkeypatch.setattr(lock_gpu.sys, "version_info", (3, 12, 0))
+    monkeypatch.setattr(lock_gpu.platform, "machine", lambda: "x86_64")
+    monkeypatch.setattr(lock_gpu.pip, "__version__", "25.0.1")
+    monkeypatch.setattr(lock_gpu, "write", lambda *a, **kw: pytest.fail("wrote a lock"))
+    with pytest.raises(SystemExit, match="need pip 26.3.1 or later, and this is 25.0.1"):
+        lock_gpu.main()
+    pinned = (APP / "tools" / "lock.sh").read_text()
+    assert f'PIP="pip=={".".join(map(str, lock_gpu.OLDEST_PIP))}"' in pinned and "'$PIP' '$PIP_TOOLS'" in pinned
