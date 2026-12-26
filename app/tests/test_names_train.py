@@ -694,3 +694,302 @@ def test_a_forgotten_persons_mentions_are_left_out_of_the_loss_and_of_the_negati
     # with no key, nothing is matched
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path / "none"))
     assert not names_train.Forgotten.load(conn)
+
+
+# ---------- measuring in groups (#316) ----------
+
+PEOPLE = ["Zorblax Vey", "Quintessa Orrin", "Wrenfold Askey", "Tamsulin Bray", "Jorvik Penhal", "Maribelle Stroud",
+          "Osgrim Tull"]
+
+
+def _group_archive(conn, tmp_path, monkeypatch, each=20, people=PEOPLE):
+    """People with invented names, each mentioned by first name in `each` messages; {first name: person id}."""
+    from cryptography.fernet import Fernet
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    ids = {name.split()[0].lower(): _person(conn, name) for name in people}
+    chat = _chat(conn, "g")
+    _messages(conn, chat, [f"see {w} later {k}" for w in ids for k in range(each)] + ["no one here"] * 10)
+    conn.commit()
+    return ids
+
+
+def _group_run(monkeypatch, misses=(), sweep=None):
+    """Stand-ins for training and the local model. Each trained model remembers what it was trained on and finds
+    every name of PEOPLE but those in misses. Returns what happened, in order."""
+    import tealeaves.llm
+    log = types.SimpleNamespace(trained=[], measured=[], steps=[], models=[])
+
+    class Model(_Saved):
+        def __init__(self, examples):
+            super().__init__(["config.json", "model.safetensors"])
+            self.texts = [ex.text for ex in examples]
+
+        def to(self, device):
+            log.steps.append(f"to {device}")
+
+    def train(examples, st, on_epoch=None):
+        log.steps.append("train")
+        assert all(m() is None for m in log.models)  # the last one is let go first, so two never share the GPU
+        log.trained.append([ex.text for ex in examples])
+        model = Model(examples)
+        log.models.append(weakref.ref(model))
+        return model, _Saved(["tokenizer.json"])
+
+    class Det:
+        def __init__(self, *a):
+            raise AssertionError("a run in groups loads nothing from disk")
+
+        @classmethod
+        def in_memory(cls, model, tokenizer, threshold, device):
+            self = cls.__new__(cls)
+            self.model = model
+            return self
+
+        def find(self, texts):
+            log.steps.append("find")
+            log.measured.append((self.model.texts, list(texts)))
+            words = [n.split()[0].lower() for n in PEOPLE if n.split()[0].lower() not in misses]
+            return _Finder(words).find(texts)
+
+    Det.kind = "trained"
+
+    class LLM:
+        def __init__(self, c, conn=None):
+            pass
+
+        def complete_json(self, job_type, messages, schema=None, route=None):
+            log.steps.append("sweep")
+            return sweep(messages[-1]["content"]) if sweep else {"items": []}
+
+    monkeypatch.setattr(names_train, "train", train)
+    monkeypatch.setattr(names, "TrainedDetector", Det)
+    monkeypatch.setattr(tealeaves.llm, "LLM", LLM)
+    return log
+
+
+def _group_cfg(**anon):
+    return cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"anonymiser": {"presidio": False, **anon}}))
+
+
+def _serving(out, threshold=0.5):
+    """What a names service that loaded the weights in out says it serves."""
+    meta = names.read_meta(out)
+    return names.identity(types.SimpleNamespace(kind="trained", name=meta["name"], threshold=threshold, meta=meta))
+
+
+def _run_groups(conn, c, out, **kw):
+    st = names_train.Settings(groups=5, device="cpu", negatives=1.0)
+    printed = []
+    return names_train.run(conn, c, st, str(out), printer=printed.append, **kw), printed
+
+
+def test_each_person_is_measured_only_by_a_model_that_never_saw_them_and_the_counts_add_up(conn, tmp_path, monkeypatch):
+    from tealeaves.privacy import gate
+    ids = _group_archive(conn, tmp_path, monkeypatch)
+    log = _group_run(monkeypatch, misses={"jorvik"})
+    c, out = _group_cfg(), tmp_path / "models" / "v1"
+    out.parent.mkdir()
+    meta, printed = _run_groups(conn, c, out)
+    assert len(log.trained) == 6 and len(log.measured) == 5
+    seen = []
+    for learned, texts in log.measured:
+        here = {w for w in ids if any(w in t for t in texts)}
+        assert here and not any(w in t for w in here for t in learned)
+        assert all(any(w in t for t in learned) for w in ids.keys() - here)  # trained on everyone else
+        seen += here
+    assert sorted(seen) == sorted(ids)  # each person once
+    assert all(any(w in t for t in log.trained[-1]) for w in ids)  # the served model learns from everyone
+    # 7 people with 20 mentions each; every one of jorvik's is missed
+    got = cfg.get_state(conn, gate.GROUPS_KEY)
+    assert (got["held_out_mentions"], got["held_out_missed"]) == (140, 20)
+    assert got["model"] == _serving(out) and got["model"]["groups"] == 5 and meta["settings"]["groups"] == 5
+    assert meta["people_held_out"] == 0 and meta["settings"]["test_share"] == 0
+    text = "\n".join(printed)
+    assert "120 of 140 (85.7%)" in text and "6 models are trained" in text and not any(w in text for w in ids)
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0
+    # one turn each on the GPU: all the training, then the local model
+    assert log.steps[:11] == ["train", "find"] * 5 + ["train"] and log.steps[11] == "to cpu"
+    assert set(log.steps[12:]) == {"sweep"}
+    # nothing written but the served weights, and no model kept in memory
+    assert [p.name for p in out.parent.iterdir()] == ["v1"] and all(m() is None for m in log.models)
+
+
+def test_the_extra_check_counts_in_the_measurement_and_a_silent_one_is_counted_as_a_miss(conn, tmp_path, monkeypatch):
+    from tealeaves.privacy import gate
+    _group_archive(conn, tmp_path, monkeypatch)
+    asked = []
+
+    def sweep(text):
+        asked.append(text)
+        if len(asked) == 1:
+            raise RuntimeError("down")
+        return {"items": [{"text": "jorvik", "kind": "person"}] if "jorvik" in text else []}
+
+    _group_run(monkeypatch, misses={"jorvik"}, sweep=sweep)
+    names_train.an._sweep_cache_clear()
+    meta, printed = _run_groups(conn, _group_cfg(), tmp_path / "v1")
+    assert cfg.get_state(conn, gate.GROUPS_KEY)["held_out_missed"] == ("jorvik" in asked[0])
+    assert "1 messages were measured without the extra check" in "\n".join(printed)
+
+
+def test_a_shared_name_is_counted_once_and_leaves_everyone_with_it_out(conn, tmp_path, monkeypatch):
+    _group_archive(conn, tmp_path, monkeypatch, each=2, people=PEOPLE[:3])
+    other = _person(conn, "Mirelda Zorblax Quill", nicknames=["zorblax"])
+    town = _person(conn, "Peckham Drew")
+    monkeypatch.setattr(names_train, "ORDINARY", names_train.ORDINARY | {"peckham"})  # a name that isn't learned from
+    _messages(conn, _chat(conn, "h"), ["mirelda zorblax came", "mirelda left", "in peckham now", "Peckham said hi"])
+    conn.commit()
+    groups = names_train.make_groups(conn, 5, 7, 300)
+    listed = [w for g in groups for w in g.names]
+    assert sorted(listed) == ["mirelda", "peckham", "quintessa", "wrenfold", "zorblax"]
+    [shared] = [g for g in groups if "zorblax" in g.names]
+    assert other in shared.people and len(shared.people) == 2
+    forms = names_train.name_forms(conn)
+    st = names_train.Settings(test_share=0.0, negatives=1.0)
+    for g in groups:
+        train, _test, _n = names_train.collect(conn, {**g.names, **forms}, st, names_train.Flagger(presidio=False),
+                                               g.people)
+        assert train and not any(w in ex.text.lower() for w in g.names for ex in train)
+    assert any(town in g.people for g in groups)
+    # and in a whole run, where the served model reads those messages as it always did
+    log = _group_run(monkeypatch)
+    _run_groups(conn, _group_cfg(), tmp_path / "v1")
+    learned = [any("eckham" in t for t in texts) for texts in log.trained]
+    assert learned.count(False) == 1 and learned[-1]
+
+
+def test_a_left_out_name_inside_someone_elses_longer_one_stays_out_of_training(conn):
+    a = _person(conn, "Zorblax")
+    _person(conn, "Mirelda", nicknames=["big zorblax"])
+    _messages(conn, _chat(conn, "a"), ["big zorblax came", "mirelda came"])
+    conn.commit()
+    train, test, counts = names_train.collect(conn, names_train.name_forms(conn), names_train.Settings(test_share=0.0),
+                                              names_train.Flagger(presidio=False), {a})
+    assert [ex.text for ex in train] == ["mirelda came"] and [ex.text for ex in test] == ["big zorblax came"]
+    assert counts["people_held_out"] == 1
+
+
+def test_people_are_a_group_each_when_there_are_few_and_two_are_needed(conn, tmp_path, monkeypatch):
+    ids = _group_archive(conn, tmp_path, monkeypatch, each=2, people=PEOPLE[:3])
+    assert sorted(len(g.people) for g in names_train.make_groups(conn, 5, 7, 300)) == [1, 1, 1]
+    conn.execute("UPDATE persons SET display_name = 'Forgotten person', forgotten_at = now() WHERE id <> %s",
+                 (ids["zorblax"],))
+    with pytest.raises(SystemExit, match="at least two contacts"):  # forgotten people are nobody to measure
+        names_train.make_groups(conn, 5, 7, 300)
+    conn.execute("UPDATE persons SET forgotten_at = now()")
+    with pytest.raises(SystemExit, match="no contact has a name to measure on"):
+        names_train.make_groups(conn, 5, 7, 300)
+
+
+@pytest.mark.parametrize("fails_at", ["training", "measuring", "saving"])
+def test_a_failed_run_in_groups_leaves_no_weights_no_figure_and_the_model_from_before(conn, tmp_path, monkeypatch,
+                                                                                      fails_at):
+    from tealeaves.privacy import gate
+    _group_archive(conn, tmp_path, monkeypatch, each=3)
+    log = _group_run(monkeypatch)
+    out = tmp_path / "models" / "v1"
+    out.mkdir(parents=True)
+    (out / "config.json").write_text("before")
+    cfg.set_state(conn, gate.GROUPS_KEY, {"at": 1})
+    conn.commit()
+
+    def broken(*a, **k):
+        raise RuntimeError("out of memory")
+
+    if fails_at == "training":
+        real = names_train.train
+        monkeypatch.setattr(names_train, "train", lambda *a: broken() if len(log.trained) == 3 else real(*a))
+    elif fails_at == "measuring":
+        monkeypatch.setattr(names_train, "measure_groups", broken)
+    else:
+        monkeypatch.setattr(names_train.json, "dumps", broken)
+    with pytest.raises(RuntimeError):
+        _run_groups(conn, _group_cfg(), out, replace=True)
+    monkeypatch.undo()
+    assert [p.name for p in out.parent.iterdir()] == ["v1"] and (out / "config.json").read_text() == "before"
+    assert cfg.get_state(conn, gate.GROUPS_KEY) == {"at": 1}
+
+
+def test_a_run_in_groups_checks_what_it_needs_before_training(conn, tmp_path, monkeypatch):
+    from tealeaves import health
+    _group_archive(conn, tmp_path, monkeypatch, each=2)
+    log = _group_run(monkeypatch)
+    with pytest.raises(SystemExit, match="needs the extra check: the extra check is off"):
+        _run_groups(conn, _group_cfg(llm_sweep=False), tmp_path / "v1")
+    health.mark_down(conn, "gone")
+    conn.commit()
+    with pytest.raises(SystemExit, match="your model isn't answering"):
+        _run_groups(conn, _group_cfg(), tmp_path / "v1")
+    health.mark_ok(conn)
+    # nobody left to learn from without one of the groups
+    conn.execute("DELETE FROM messages WHERE body NOT LIKE '%%zorblax%%'")
+    _messages(conn, _chat(conn, "z"), ["zorblax and quintessa"] * 3)
+    conn.commit()
+    with pytest.raises(SystemExit, match="without each group in turn"):
+        _run_groups(conn, _group_cfg(), tmp_path / "v1")
+    assert log.trained == [] and not (tmp_path / "v1").exists()
+
+
+def test_a_run_in_groups_holds_the_gpu_once_and_pushes_the_hold_on(conn, tmp_path, monkeypatch):
+    _group_archive(conn, tmp_path, monkeypatch)
+    log = _group_run(monkeypatch)
+
+    @contextlib.contextmanager
+    def gpu():
+        log.steps.append("hold")
+        yield lambda: log.steps.append("keep")
+        log.steps.append("release")
+
+    _run_groups(conn, _group_cfg(), tmp_path / "v1", gpu=gpu())
+    assert log.steps[0] == "hold" and log.steps[-1] == "release" and log.steps.count("hold") == 1
+    assert log.steps.count("keep") == 3  # 140 messages, every 50
+
+
+def test_messages_are_flagged_once_for_all_the_groups():
+    asked = []
+
+    class Flags:
+        def spans_many(self, texts):
+            asked.append(list(texts))
+            return [[(0, len(t))] for t in texts]
+
+    f = names_train._Remembering(Flags())
+    assert f.spans_many(["a", "bb", "a"]) == [[(0, 1)], [(0, 2)], [(0, 1)]]
+    assert f.spans_many(["bb", "ccc"]) == [[(0, 2)], [(0, 3)]] and asked == [["a", "bb"], ["ccc"]]
+
+
+def test_the_gate_reads_the_figure_a_run_in_groups_kept(conn, tmp_path, monkeypatch):
+    """End to end: 140 mentions all caught open the recall check for these weights only; 14 are too few."""
+    from tealeaves.privacy import gate
+    _group_archive(conn, tmp_path, monkeypatch)
+    _group_run(monkeypatch)
+    c, out = _group_cfg(), tmp_path / "v1"
+    _run_groups(conn, c, out)
+    first = _serving(out)
+    check = gate._recall_check(conn, c, first)
+    assert check["ok"] and check["mentions"] == 140 and check["groups"] == 5
+    conn.execute("DELETE FROM messages WHERE id IN (SELECT id FROM messages WHERE body !~ ' [01]$')")
+    conn.commit()
+    monkeypatch.setattr(names_train, "datetime", types.SimpleNamespace(
+        now=lambda tz: datetime(2099, 1, 1, tzinfo=timezone.utc)))
+    _run_groups(conn, c, out, replace=True)
+    assert gate._recall_check(conn, c, _serving(out))["state"] == "too_few"
+    assert gate._recall_check(conn, c, first)["state"] == "other_model"  # the service hasn't loaded the new ones yet
+
+
+def test_someone_forgotten_while_a_run_trains_counts_as_forgotten_since(conn, tmp_path, monkeypatch):
+    from tealeaves.privacy import gate
+    ids = _group_archive(conn, tmp_path, monkeypatch, each=2)
+    _group_run(monkeypatch)
+    real = names_train.train
+
+    def train(*a):
+        with db.tx() as other:
+            other.execute("UPDATE persons SET forgotten_at = now() + interval '1 second' WHERE id = %s",
+                          (ids["zorblax"],))
+        return real(*a)
+
+    monkeypatch.setattr(names_train, "train", train)
+    _run_groups(conn, _group_cfg(), tmp_path / "v1")
+    assert gate.forgotten_since(conn, _serving(tmp_path / "v1")) == 1

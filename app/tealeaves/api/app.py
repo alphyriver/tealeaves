@@ -1939,7 +1939,10 @@ def _gate_rows(st: dict, tz) -> list[dict]:
         key, state = ch["key"], ch["state"]
         if key == "recall":
             what = "Names caught on your own chats"
-            if state == "not_measured":
+            again = " On the server, train it again with names-train --replace --groups, then restart the names service."
+            if state == "not_measured" and ch.get("groups"):
+                detail = ("The name model was trained in groups, but what it caught then isn't in this database." + again)
+            elif state == "not_measured":
                 detail = ("Not measured yet with the extra check and the name model on. On the server, run "
                           "anonymiser-eval --archive with both on.")
             elif state in ("other_archive", "unknown_archive"):
@@ -1952,14 +1955,28 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                 when = ch["at"].astimezone(tz).strftime("%-d %b")
                 lower = (f", {ch['lower_recall']:.1%} of those written in lower case"
                          if ch.get("lower_recall") is not None else "")
-                whose = " of people the name model never saw in training" if ch.get("held_out") else ""
+                whose = (f" of people left out of training in turn, in {ch['groups']} groups" if ch.get("groups") else
+                         " of people the name model never saw in training" if ch.get("held_out") else "")
                 detail = (f"{ch['recall']:.1%} of {ch['mentions']:,} names{whose}{lower}, measured {when} with "
                           f"{ch['measured']}. Needs {ch['need']:.0%}.")
-                if state == "other_model":
+                if ch.get("groups"):
+                    detail += " This measures the way the model is trained, not these exact weights."
+                    detail += {"other_model": " The names service runs another model, threshold or training now. If you "
+                                              "have just trained it again, restart the names service; if not, train "
+                                              "it again on the server with names-train --replace --groups.",
+                               "other_settings": " The anonymiser's Presidio or regions setting has changed since." + again,
+                               "too_few": f" The measurement needs at least {ch.get('least', 0):,} names, and your "
+                                          "chats mention fewer. Train it again once there are more, or set "
+                                          "anonymiser.name_model.kind: gliner in config.yaml.",
+                               "old": f" It is older than {ch.get('days')} days." + again}.get(state, "")
+                elif state == "other_model":
                     detail += (" The names service runs another model, threshold or training now; run "
                                "anonymiser-eval --archive again.")
                 elif state == "too_few":
                     detail += f" The measurement needs at least {ch['least']:,} names; run it with a larger -n."
+                    if ch.get("held_out"):
+                        detail += (" If your chats name too few of those people, train the model again with "
+                                   "names-train --replace --groups.")
                 elif state == "old":
                     detail += f" It is older than {ch['days']} days; run it again."
         elif key == "name_model":

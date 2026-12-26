@@ -254,6 +254,20 @@ are printed.
    they find one (the held-out messages keep them, so the count of ordinary words replaced stays honest).
    `--flag-with-gliner` adds GLiNER's finds to those; it runs on the training device and is let go before
    training starts.
+
+   On a small archive, the people held out may be mentioned fewer than the 100 times the privacy gate needs. Train
+   in groups there:
+   ```bash
+   docker compose --profile train run --rm names-job names-train --groups
+   ```
+   It splits the people your messages name into 5 groups (`--groups N` for another number), trains one model without
+   each group, and then trains the model that is served on everyone. That is 6 training runs instead of 1, so it
+   takes about 6 times as long, with the GPU queue held throughout. The messages of each group then go through every
+   pass, the extra check by your own model included, and the counts are added up. The run stops before training if
+   the extra check is off or your model isn't answering. The models trained only to measure are never written to
+   disk. Restart the names service afterwards. The figure can't be measured again on its own: after 30 days, or a
+   change to the threshold, Presidio or the regions, train again with `--replace --groups`. `docs/privacy.md` has
+   the details.
 3. Compare it with the baseline:
    ```bash
    docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model trained
@@ -275,8 +289,9 @@ are printed.
 5. Measure again with everything on (`anonymiser-eval --archive`, with the extra check and the service). The reviewing
    model's label tasks go out only once that measurement catches `anonymiser.gate.min_recall` of the names (95% by
    default; set it from the baseline in step 1), the name model and the extra check answer, and your own model is
-   on this network. For a trained model only the people it held out of training count. Measure again after you
-   retrain, switch models or change the threshold: a measurement of another model doesn't count. After
+   on this network. For a trained model only the people it held out of training count; one trained with `--groups`
+   was measured while it was trained and needs no measurement here. Measure again after you retrain, switch models
+   or change the threshold: a measurement of another model doesn't count. After
    wiping the database, train again with `--replace` or switch to GLiNER, and restart the names service: weights
    trained on another archive, or before the archive was recorded with them, keep the label tasks waiting. The
    Privacy page lists each check.

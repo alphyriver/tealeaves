@@ -108,20 +108,10 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
     messages. Only counts come back; no text or name leaves this function."""
     import re
 
-    from .db import me_person_id
     from .privacy import anonymiser as an
     from .privacy import names_train
 
-    me = me_person_id(conn)
-    owners: dict[str, set[int]] = {}
-    for pid, display, nicks in conn.execute("SELECT id, display_name, nicknames FROM persons").fetchall():
-        if pid == me or re.fullmatch(r"unknown(?:\s+\S+)?", (display or "").strip(), re.IGNORECASE):
-            continue
-        for w in (display or "").split()[:1] + list(nicks or []):
-            low = w.lower()
-            if re.fullmatch(r"[A-Za-z][A-Za-z'-]{2,}", w) and low not in an.COMMON_WORDS \
-                    and low not in an.ORDINARY_ENGLISH and low not in an.STOPWORDS:
-                owners.setdefault(low, set()).add(pid)
+    owners = names_train.measured_names(conn)
     names = set(owners)
     out = {"names": len(names), "messages": 0, "mentions": 0, "capitalised": 0, "missed": 0,
            "missed_capitalised": 0, "missed_with_caps": 0}
@@ -134,11 +124,8 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
             out.update(held_out_mentions=None, held_out_missed=None)
     if not names:
         return out
-    pattern = re.compile(r"(?<![\w@])(?:" + "|".join(re.escape(x) for x in sorted(names, key=len, reverse=True))
-                         + r")(?!\w)", re.IGNORECASE)
-    rows = conn.execute(
-        """SELECT body FROM messages WHERE body ~* %s ORDER BY md5(id::text || %s) LIMIT %s""",
-        (r"\m(" + "|".join(re.escape(x) for x in names) + r")\M", str(seed), n)).fetchall()
+    pattern = names_train.measured_pattern(names)
+    rows = names_train.measured_messages(conn, names, n, seed)
     anon = an.Anonymiser(conn, c, llm=llm, name_detector=None)
     # Neither contacts nor saved finds, as if nobody here were known. The sweep resets the cached list after each
     # find it saves, so the method itself is replaced on this instance rather than the cache emptied once.
@@ -152,7 +139,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         return any(split(p) for p in owners[f.lower()])
 
     sweep = bool(c.get("anonymiser.llm_sweep")) and llm is not None
-    for (body,) in rows:
+    for body in rows:
         found = [(m.start(), m.end(), m.group(0)) for m in pattern.finditer(body)]
         if not found:
             continue
@@ -203,8 +190,8 @@ def _name_model_kind(c, kind: str | None) -> str:
 def _name_detector(conn, c, kind: str):
     """(detector, split, model) for anonymiser-eval --archive: the names service, or a model loaded here, which
     people count as held out (a trained model's own split, also behind the service, else the default; None for
-    weights of another archive or of one they don't name, #231), and what the model is (names.identity; for the
-    service, what it says it serves)."""
+    weights of another archive or of one they don't name, #231, and for weights measured in groups, which held
+    nobody out, #316), and what the model is (names.identity; for the service, what it says it serves)."""
     from .privacy import gate, names, names_train
 
     if kind == "none":
@@ -226,11 +213,12 @@ def _name_detector(conn, c, kind: str):
         except FileNotFoundError as e:
             sys.exit(f"anonymiser-eval: {e}")
         model = names.identity(detector)
-    if gate.archive_problem(conn, model):
+    if gate.archive_problem(conn, model) or model.get("groups"):
         return detector, None, model
     if model.get("kind") == "trained":
+        share = model.get("test_share")
         st = names_train.Settings(seed=int(model.get("seed") or st.seed),
-                                  test_share=float(model.get("test_share") or st.test_share))
+                                  test_share=st.test_share if share is None else float(share))
     return detector, (lambda pid: names_train.held_out(pid, st.seed, st.test_share)), model
 
 
@@ -298,6 +286,9 @@ def cmd_anonymiser_eval(a):
             why = ("the model was trained on another archive" if problem == "other_archive"
                    else "it isn't known which archive the model was trained on")
             print(f"  people a trained model never saw: not measured, as {why}")
+        elif model.get("groups"):
+            print(f"  people a trained model never saw: measured in {model['groups']} groups when it was trained; the "
+                  f"Privacy page shows the figure")
         else:
             print(f"  people a trained model never saw: "
                   f"{share(r['held_out_mentions'] - r['held_out_missed'], r['held_out_mentions'])} mentions caught by "
@@ -329,6 +320,13 @@ def cmd_anonymiser_eval(a):
     sys.exit(0 if recall >= a.min else 1)
 
 
+def _groups(value: str) -> int:
+    n = int(value)
+    if n < 2:
+        raise argparse.ArgumentTypeError("at least 2 groups are needed")
+    return n
+
+
 def cmd_names_train(a):
     """#67: fine-tune the name-detection model on your archive and write its weights once (names_train.py)."""
     from . import config as cfg
@@ -337,7 +335,7 @@ def cmd_names_train(a):
 
     st = names_train.Settings(base=a.base, device=a.device, seed=a.seed, test_share=a.test_share, epochs=a.epochs,
                               batch_size=a.batch_size, learning_rate=a.learning_rate, max_messages=a.max_messages,
-                              flag_with_gliner=a.flag_with_gliner)
+                              flag_with_gliner=a.flag_with_gliner, groups=a.groups)
     with db.connect() as conn:
         c = cfg.Config.load(conn)
         # the GPU queue is held once the data is built (run() enters it); --no-wait stops before building it
@@ -815,6 +813,9 @@ def main(argv=None):
     s.add_argument("--batch-size", type=int, default=16)
     s.add_argument("--learning-rate", type=float, default=3e-5)
     s.add_argument("--test-share", type=float, default=0.2, help="share of people held out to test on (default 0.2)")
+    s.add_argument("--groups", type=_groups, nargs="?", const=5, default=0, metavar="N",
+                   help="for a small archive: measure in N groups of people (5 when N is left out), each with a model "
+                        "trained without them, then train on everyone; trains N + 1 models and replaces --test-share")
     s.add_argument("--seed", type=int, default=7)
     s.add_argument("--max-messages", type=int, default=60_000, help="messages with names to read (default 60000)")
     s.add_argument("--flag-with-gliner", action="store_true",

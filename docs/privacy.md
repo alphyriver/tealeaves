@@ -29,10 +29,21 @@ Presidio and sweep finds that are among the most common English words (about 3,9
 
 **The gate before free text goes out.** Conversations and summaries are where a missed name would leak, so the reviewing model's label tasks go out only while every check passes; the Privacy page lists them (`privacy/gate.py`). Each is automatic:
 
-- names caught on your own chats: the latest `anonymiser-eval --archive`, run with the extra check and the name model on, read at least 100 names, caught at least 95% of them with every pass on (`anonymiser.gate.min_recall`, set from the baseline you measure first), is at most 30 days old, and measured the model the names service runs now (same model, threshold and training). For a trained model only the names of the people it held out of training count, as it learned the others; GLiNER learned none, so all count. A trained model must also have been trained on this archive (below);
+- names caught on your own chats: the latest `anonymiser-eval --archive`, run with the extra check and the name model on, read at least 100 names, caught at least 95% of them with every pass on (`anonymiser.gate.min_recall`, set from the baseline you measure first), is at most 30 days old, and measured the model the names service runs now (same model, threshold and training). For a trained model only the names of the people it held out of training count, as it learned the others; GLiNER learned none, so all count. A model trained in groups goes by the measurement made while it was trained (below). A trained model must also have been trained on this archive (below);
 - the name model is on and answering;
 - the extra check is on and your model is answering;
 - your own model is on this network. Reading where the gateway sends it takes the gateway's admin key, which only the worker holds, so the worker checks once a minute and records the answer, and the web app and the MCP server read that record. A record over 30 minutes old counts as not checked, and the gate stays shut.
+
+**Measuring in groups, for a small archive.** Training normally holds out 20% of the people and measures on their names. On a small archive those people may be mentioned fewer than the 100 times the gate needs, and training again doesn't change that. `names-train --groups` measures in another way:
+
+1. The people your messages name are split into 5 groups (`--groups N` for another number), or one each when there are fewer people.
+2. For each group, a model is trained without anyone in it, and reads up to 300 messages for that group's names (shared between the groups; more only if `anonymiser.gate.min_mentions` is above 300). People who share a name are left out together when that name is measured, and each mention is counted once.
+3. The model that is served is trained on everyone.
+4. The messages go through every pass, the extra check included, with the finds of the model that never saw those names. The counts are added up.
+
+The gate reads the summed figure with the same bar: 95% of at least 100 mentions. It measures the way the model is trained, not the exact weights that are served, and the Privacy page says so. The models trained only to measure stay in memory and are never written to disk, so none is left behind, also when a run fails. A failed run keeps the weights and the figure from before.
+
+The figure counts only for the weights made in the same run, on the same archive, with the same threshold and the same Presidio and regions settings, and for 30 days. `anonymiser-eval --archive` can't renew it, as the served model learned everyone's names: train again with `names-train --replace --groups`. If your chats name people fewer than 100 times in all, the gate stays shut.
 
 **After a wiped database.** The people a trained name model holds out are picked by their ids in the database. Wiping the database and importing again gives everyone new ids, so a model trained before the wipe would be measured against the wrong people. Each database therefore has a random id of its own, made once and never changed, and training writes it next to the weights. While the names service runs weights trained on another archive, the gate stays shut however many names were read, the Privacy page says so instead of showing a figure, and `anonymiser-eval --archive` keeps no held-out figure. Weights trained before the id was recorded are treated the same way, as it isn't known which archive they were trained on. The model goes on replacing the names it finds meanwhile. To measure it again:
 
@@ -40,7 +51,7 @@ Presidio and sweep finds that are among the most common English words (about 3,9
 2. Restart the names service, so it loads the new model.
 3. Run `anonymiser-eval --archive` with the extra check and the names service on.
 
-The gate then opens only if that measurement passes. On a small archive it can stay shut, as too few names may belong to held-out people, or GLiNER may catch too few.
+The gate then opens only if that measurement passes. On a small archive it can stay shut, as too few names may belong to held-out people, or GLiNER may catch too few. In that case train with `names-train --replace --groups` (above), which makes step 3 unnecessary.
 
 A restored backup carries the id with it, so weights trained on that archive still count after a restore, also on a new server. The weights are in the models volume, not in the backup: copy them too, or train again. A backup made before the id existed gets a new one when it is restored, so train again after restoring it.
 
@@ -126,7 +137,7 @@ What remains is a tombstone ("Forgotten person", hidden from the People page) an
 
 Their name forms (the name, its parts, nicknames and usernames) are also kept as keyed hashes, with a key derived from `pseudonym.key`, in a table that holds nothing else: no link to the tombstone or to anyone, and no date. Other people's messages that mention them stay, and without these hashes a later training run of the name model would read those mentions as ordinary words and learn to miss exactly the names that should never leave. Training hashes the words of each message and leaves any match out of what it learns. Nothing else reads the table, and the dashboards' role can't. Without `pseudonym.key` nothing is kept, and Forget still completes.
 
-A trained name model learned from your contacts' names, so it still holds what it learned from a forgotten person's names until it is trained again. It answers with positions in a text only, so nothing about them leaves through it, but the Privacy page's Name model check says when the model was trained before someone was forgotten. Train it again with `names-train --replace`. A training run that fails leaves no weights behind.
+A trained name model learned from your contacts' names, so it still holds what it learned from a forgotten person's names until it is trained again. It answers with positions in a text only, so nothing about them leaves through it, but the Privacy page's Name model check says when the model was trained before someone was forgotten, also when that happened during the training run. Train it again with `names-train --replace`. A training run that fails leaves no weights behind.
 
 ## Asking about your chats
 
