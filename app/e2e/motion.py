@@ -306,7 +306,7 @@ class Checks:
             got = chats.evaluate("marked")
             self.check("the new import, and only it, is marked as new", {r[0] for r in got if "arrived" in r[1]}
                        == {made["import"]}, got)
-            self.check("the count that grew is tinted", {r[0] for r in got if r[2] == "fresh"} == {first}, got)
+            self.check("the count that grew is tinted", {r[0] for r in got if "fresh" in r[2].split()} == {first}, got)
             moved = sorted({m["what"] for m in chats.evaluate("moved")})
             self.check("on Chats " + ("nothing moves" if still else "it fades in with a tint"),
                        moved == ([] if still else ["appear", "fresh"]), moved)

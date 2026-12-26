@@ -69,7 +69,7 @@ Nothing has been read yet. The first import is listed below as it runs.
 <section class="wide" data-key="coverage">
 <h2>What has been read</h2>
 <p class="key">One square per month for the chats with people you track. Solid: summarised. Half: partly summarised. Pale: waiting for the worker. Outlined: no messages that month.</p>
-<div class="coverage">
+<div class="coverage" tabindex="0" role="region" aria-label="What has been read, month by month">
 {% for r in cover.rows %}<div class="row"><span>{{ r.name }}</span>
 <div class="squares" role="img" aria-label="{{ r.name }}: {{ r.squares|selectattr('state', 'equalto', 'done')|list|length }} of the last 48 months fully summarised">{% for q in r.squares %}<i class="{{ q.state }}" title="{{ q.title }}"></i>{% endfor %}</div></div>
 {% endfor %}
@@ -81,7 +81,7 @@ Nothing has been read yet. The first import is listed below as it runs.
 
 
 <details class="wide" style="margin-top:2rem" data-key="queue"><summary class="muted">Job queue detail</summary>
-<table><tr><th>Queue</th><th>Status</th><th>Jobs</th></tr>
+<table aria-label="Job queue"><tr><th>Queue</th><th>Status</th><th>Jobs</th></tr>
 {% for q in queues %}<tr><td>{{q[0]}}</td><td>{{q[1]}}</td><td>{{q[2]}}</td></tr>{% endfor %}</table>
 <p class="muted">Counts include jobs that finished in the last day.</p>
 </details>

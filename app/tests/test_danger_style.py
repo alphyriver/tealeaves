@@ -77,7 +77,7 @@ def test_the_metric_table_shows_each_status_as_a_tag_with_its_word(seeded):  # n
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
     page = TestClient(app).get("/checks").text
-    table = page.split('<table class="checks metrics">')[1].split("</table>")[0]
+    table = page.split('<table class="checks metrics"')[1].split("</table>")[0]
     rows = re.findall(r'<tr data-status="(\w+)">(.*?)</tr>', table, re.S)
     assert {s for s, _ in rows} >= {"unchecked", "agree", "disagree", "stable"}
     for status, row in rows:

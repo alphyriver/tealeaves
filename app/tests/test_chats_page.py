@@ -31,7 +31,7 @@ def _body(url="/chats"):
 
 def _table(url="/chats"):
     page = _body(url)
-    return page.split('<table class="register chatlist">')[1].split("</table>")[0] if "chatlist" in page else ""
+    return page.split('<table class="register chatlist"')[1].split(">", 1)[1].split("</table>")[0] if "chatlist" in page else ""
 
 
 def _row(title, url="/chats"):

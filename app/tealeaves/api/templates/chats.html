@@ -38,7 +38,7 @@
 {% elif show == 'left' %}<p class="key">Channels, bots, Saved Messages and groups of more than {{ limit }} people are never pulled or analysed. <a href="/settings/importing">Change the size limit</a></p>{% endif %}
 
 {% if rows %}
-<table class="register chatlist">
+<table class="register chatlist" aria-label="Chats">
 <tr><th>Chat</th><th>Kind</th><th class="num">Messages</th><th class="wide">Latest</th><th>{% if show == 'left' %}<span class="visually-hidden">No choice</span>{% else %}Pulling{% endif %}</th></tr>
 {% for c in rows %}<tr id="{{ c.key }}">
 <td class="name">{% if c.forgotten %}A forgotten person's chat{% elif c.deleted %}Deleted chat{% else %}{{ avatar(c.person or c.id or loop.index, c.title, pictures.get(c.person)) }}{% if c.id %}<a href="/chats/{{ c.id }}">{{ c.title or '(no name)' }}</a>{% else %}{{ c.title or '(no name)' }}{% endif %}{% endif %}{% if c.new %} <span class="n">new</span>{% endif %}
@@ -70,7 +70,7 @@
 <h2 id="people">People kept out</h2>
 {% if people %}
 <p class="key">People you kept out are never analysed or sent anywhere. Forgetting someone also deleted their messages and keeps them from coming back.</p>
-<table class="register">
+<table class="register" aria-label="People kept out">
 <tr><th>Who</th><th>State</th><th><span class="visually-hidden">Include again</span></th></tr>
 {% for k in people %}<tr><td class="name">{% if k.forgotten %}A forgotten person{% else %}<a href="/people/{{ k.id }}">{{ k.name }}</a>{% endif %}</td>
 <td>{% if k.forgotten %}Forgotten on {{ k.forgotten.strftime('%-d %b %Y') }}{% else %}Kept out of profiles{% endif %}</td>

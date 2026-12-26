@@ -1,9 +1,11 @@
 // What used to be inline scripts and onsubmit attributes, so the pages can say script-src 'self' (#6).
 // base.html loads this right after the menu, before <main>.
 (function () {
-  // The menu starts closed on a phone. The element is already there, so this runs before the first paint.
-  var menu = document.getElementById('menu');
-  if (menu && matchMedia('(max-width: 760px)').matches) menu.open = false;
+  // The menu starts closed on a phone. The element is already there, so this runs before the first paint. Wider than
+  // that it has no button to open it with, so a phone turned on its side or a page zoomed out opens it again.
+  var menu = document.getElementById('menu'), narrow = matchMedia('(max-width: 760px)');
+  if (menu && narrow.matches) menu.open = false;
+  if (menu) narrow.addEventListener('change', function () { menu.open = !narrow.matches; });
 
   // A form with data-confirm asks first. Capture phase, so a "Cancel" stops the submit before anything else sees it.
   document.addEventListener('submit', function (e) {

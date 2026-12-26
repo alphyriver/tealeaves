@@ -39,7 +39,7 @@ from ..mcp_server import tokens
 from ..metrics import push
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import TOKEN_RE, Anonymiser
-from . import chats_page, figures, guard, overview, settings_page, signin
+from . import chats_page, errors, figures, guard, overview, settings_page, signin
 from .. import telegram_account as tg
 
 log = logging.getLogger(__name__)
@@ -76,6 +76,7 @@ def asset(path: str) -> str:
 app.mount("/static", Assets(directory=HERE / "static"), name="static")
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals["asset"] = asset
+errors.install(app, templates, {k.decode(): v.decode() for k, v in guard.HEADERS})
 
 
 def highlight(text: str) -> Markup:
@@ -2081,7 +2082,7 @@ def requests_names(request: Request):
 
 
 # Who saves finds that are then replaced in every later text, as the pages name them (#132).
-FIND_SOURCES = {"presidio": "Presidio", "name_model": "Name model", "llm_sweep": "Extra check"}
+FIND_SOURCES = {"presidio": "Name finder", "name_model": "Name model", "llm_sweep": "Extra check"}
 
 
 def _finds(conn, tz) -> list[dict]:

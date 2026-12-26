@@ -52,7 +52,7 @@
 
 <section class="wide" data-key="how">
 <h2>How it was made</h2>
-<table class="facts">
+<table class="facts" aria-label="How this run was made">
 <tr><th>Models</th><td>{{ r.made_with or 'None recorded' }}</td></tr>
 <tr><th>Code</th><td><code>{{ r.code_version }}</code></td></tr>
 <tr><th>Settings</th><td><code>{{ r.config_hash }}</code> <span class="muted">A fingerprint of the timezone, filter, analysis and anonymiser settings. Two runs with the same one used the same settings.</span></td></tr>

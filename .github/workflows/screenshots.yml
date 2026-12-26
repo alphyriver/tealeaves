@@ -1,8 +1,9 @@
 # Screenshots of every page on the demo seed (app/e2e), at desktop width and at 390px, for checking page changes.
 # Runs on every pull request and on main. A push to a branch named screens/... runs it too, which is how a pull
 # request opened before this workflow existed gets screenshots: merge it with main into screens/<name> and push.
-# It then checks what a still can't show in the same browser: the motion on the pages (e2e/motion.py, #229) and
-# selecting people and acting on them (e2e/selection.py, #227).
+# It then checks what a still can't show in the same browser: the motion on the pages (e2e/motion.py, #229), selecting
+# people and acting on them (e2e/selection.py, #227), and what a screen reader, a keyboard and a narrow phone need
+# (e2e/accessibility.py, #163).
 # Each run also commits its PNGs to the screenshots branch (never merged), in the folder pr-<N> or the branch's name,
 # so a pull request can show them inline with links by commit, as earlier PRs do.
 name: Screenshots
@@ -22,7 +23,7 @@ jobs:
   screenshots:
     name: Page screenshots
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 30
     permissions:
       contents: write   # to push the screenshots/<name> branch
     defaults:
@@ -62,10 +63,24 @@ jobs:
         run: python -m e2e.screenshots --out screenshots
 
       - name: Check what moves on the pages, and that reduced motion stops it
+        if: ${{ !cancelled() }}  # so one run shows everything there is to fix
         run: python -m e2e.motion --out screenshots
 
       - name: Check selecting people and acting on them
+        if: ${{ !cancelled() }}
         run: python -m e2e.selection --out screenshots
+
+      - name: Get axe-core, the accessibility rules the next check runs in each page
+        if: ${{ !cancelled() }}
+        working-directory: ${{ runner.temp }}
+        run: |
+          npm pack --silent axe-core@4.14.1
+          echo "e6b0ce02b84d892e2e33e403485e7f3d6c29e2be6df65daf44d89ba564139745  axe-core-4.14.1.tgz" | sha256sum -c
+          tar -xzf axe-core-4.14.1.tgz package/axe.min.js
+
+      - name: Check every page for screen readers, the keyboard and narrow phones
+        if: ${{ !cancelled() }}
+        run: python -m e2e.accessibility --axe "$RUNNER_TEMP/package/axe.min.js" --out screenshots
 
       - name: List them in the job summary
         if: always()

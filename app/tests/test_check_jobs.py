@@ -705,7 +705,7 @@ def test_checks_page_shows_reviewers_progress_and_whose_labels_they_are(conn, ke
     assert "The reviewing model checks the local model&#39;s work through the MCP server" in page or \
         "The reviewing model checks the local model's work through the MCP server" in page
     assert 'href="/requests/sent"' in page and "Waiting for the reviewing model:" in page
-    assert 'href="/apps#reviewer-checks"' in page and "<form" not in page.split("<main>")[1].split('data-key="all"')[0]
+    assert 'href="/apps#reviewer-checks"' in page and "<form" not in page.split("<main ")[1].split('data-key="all"')[0]
     assert "6 tasks wait in the checks titled “The reviewing model's labels”" in page
     assert check_jobs.PASTE_PROMPT in page.replace("&#39;", "'") and 'data-copy="reviewer-prompt"' in page
     assert "See progress" in page and "Where you and Claude both label a conversation" not in page
