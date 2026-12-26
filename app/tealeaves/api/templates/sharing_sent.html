@@ -1,0 +1,10 @@
+{% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_sent.html" import sent_table %}{% block title %}All sent requests{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/sharing#sent">Waiting and sent</a></p>{% endblock %}
+{% block body %}
+<p class="lede">Every request that left this server, newest first: to the outside model, and to apps you connected. Only a description, the size and a fingerprint of each are kept, never the text.</p>
+{% if sent %}
+<p class="key">Size in tokens. Passed means the checks before sending found no name tealeaves didn't already know; a name caught was replaced before anything left. Sends from before 0.12.0 say Checked: they went through the same checks, but what those found wasn't counted.</p>
+<section class="wide">{{ sent_table(sent) }}</section>
+{{ pager('/sharing/sent', page, pages, first, last, total) }}
+{% else %}<p class="muted">Nothing has left this server yet.</p>{% endif %}
+{% endblock %}

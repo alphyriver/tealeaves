@@ -36,7 +36,7 @@ The demo shows what is already in its database: the worker, the local model and 
 ## Privacy
 
 - **Your messages stay on your server.** Only the code there and the local model you run read them as written, real names included. There is no telemetry.
-- **Outside models only ever see pseudonymised text.** Names, phone and ID numbers, addresses, places and organisations are replaced with tokens before anything leaves. Sending analysis work to an outside model is off for every job until you turn it on; by default the first payload of each kind waits for your approval, and every payload that leaves is listed on the Privacy page.
+- **Outside models only ever see pseudonymised text.** Names, phone and ID numbers, addresses, places and organisations are replaced with tokens before anything leaves. Sending analysis work to an outside model is off for every job until you turn it on; by default the first payload of each kind waits for your approval, and every payload that leaves is listed on Waiting and sent.
 - **Grafana can't read text from your chats.** Its database role reads only views of numbers, counts, labels and people's names: no messages, summaries, topics, open loops or quotes.
 - **You can forget someone completely**, and their messages are kept out of later imports.
 - **No guesses about sensitive matters.** The model's prompts tell it never to guess at anyone's health, sexuality, religion or politics, and nothing it writes is diagnostic.

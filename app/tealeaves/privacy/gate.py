@@ -243,8 +243,8 @@ def forgotten_since(conn, serving: dict | None) -> int:
 
 def _name_model_check(conn, c) -> tuple[dict, dict | None]:
     """(the check, what the names service says it serves, or None when it is off or not answering). A model trained
-    before someone was forgotten still passes, as it answers with offsets only, but the check counts them so the
-    Privacy page can ask for it to be trained again."""
+    before someone was forgotten still passes, as it answers with offsets only, but the check counts them so
+    Waiting and sent can ask for it to be trained again."""
     from . import names
 
     detector = names.for_anonymiser(c)
@@ -270,7 +270,7 @@ def _extra_check(conn, c, place: str) -> dict:
 
 
 def status(conn, c) -> dict:
-    """{"open": every check passes, "checks": [{"key", "ok", "state", ...}]} in the order the Privacy page shows."""
+    """{"open": every check passes, "checks": [{"key", "ok", "state", ...}]} in the order Waiting and sent shows."""
     place = reader_place(c)
     model_check, serving = _name_model_check(conn, c)
     checks = [_recall_check(conn, c, serving), model_check, _extra_check(conn, c, place),

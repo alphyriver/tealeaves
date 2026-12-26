@@ -1,4 +1,4 @@
-"""Forget and the approval previews (#275): a payload held for approval on the Privacy page is pseudonymised text made
+"""Forget and the approval previews (#275): a payload held for approval on Waiting and sent is pseudonymised text made
 from someone's conversations, so forgetting them deletes it, waiting or decided, in Forget's own transaction.
 
 A preview is linked to what it was made from: the check item (its row goes with the item), the people and the

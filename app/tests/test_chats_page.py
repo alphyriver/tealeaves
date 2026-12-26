@@ -385,7 +385,7 @@ def test_people_kept_out_are_listed_with_the_chats_kept_out(conn):
     people = _body("/chats?show=out").split('id="people"')[1]
     assert f'href="/people/{ben}">Ben</a>' in people and "A forgotten person" in people and "Forgotten on" in people
     assert "Kept out of profiles" in people
-    assert people.count("/include") == 1 and "Kept out entirely" not in _client().get("/privacy").text
+    assert people.count("/include") == 1 and "Kept out entirely" not in _client().get("/sharing").text
     res = _client().post(f"/chats/people/{ben}/include", follow_redirects=False)
     assert res.headers["location"].startswith("/chats?show=out&msg=Included+again")
     assert conn.execute("SELECT excluded FROM persons WHERE id = %s", (ben,)).fetchone()[0] is False

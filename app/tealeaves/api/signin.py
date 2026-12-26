@@ -220,7 +220,7 @@ MESSAGES = {
     "refused": "The sign-in provider didn't sign you in. Start again, or ask its admin to check the tealeaves "
                "client.",
     "invalid": "The sign-in provider answered, but its answer couldn't be checked, so nobody was signed in. Ask the admin "
-               "to run Test sign-in in Settings, Sign-in.",
+               "to run Test sign-in in Settings, Account, Sign-in.",
     "needs_key": "The sign-in provider signs its answers with the client secret, and this server has none, so "
                  "nobody was signed in. Ask its admin to choose a signing key for the tealeaves client.",
     "not_allowed": "The sign-in provider signed you in as {who}, but that account may not use this server. Ask "
@@ -363,7 +363,7 @@ def waiting_status(request: Request):
     return JSONResponse({"access": request.state.account["access"]}, headers={"cache-control": "no-store"})
 
 
-# ---------------------------------------------------------------- Settings, Sign-in
+# ---------------------------------------------------------------- Settings, Account, Sign-in
 
 def settings_context(request: Request, conn, tz) -> dict:
     c = auth.oidc_config(conn)
@@ -383,11 +383,11 @@ def settings_context(request: Request, conn, tz) -> dict:
 
 
 def summary(conn) -> str:
-    c = auth.oidc_config(conn)
-    waiting = conn.execute("SELECT count(*) FROM accounts WHERE access = 'waiting'").fetchone()[0]
-    return ("single sign-on on" if c["enabled"] else "single sign-on off") + \
-        ("; built-in admin on" if c["builtin_enabled"] else "; built-in admin off") + \
-        (f"; {waiting} waiting" if waiting else "")
+    """Sign-in in a few words, for its row under Account."""
+    n, waiting = conn.execute("""SELECT count(*) FILTER (WHERE access IN ('admin', 'user')),
+                                        count(*) FILTER (WHERE access = 'waiting') FROM accounts""").fetchone()
+    return (f"{n} account{'s' if n != 1 else ''}, single sign-on {'on' if auth.oidc_config(conn)['enabled'] else 'off'}"
+            + (f", {waiting} waiting" if waiting else ""))
 
 
 def _back(msg: str = "", error: str = "", anchor: str = "") -> RedirectResponse:

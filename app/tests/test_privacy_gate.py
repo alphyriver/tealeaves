@@ -442,7 +442,7 @@ def test_label_tasks_wait_while_the_gate_is_shut_and_nothing_goes_out(conn):
     out = check_jobs.next_tasks(ctx)
     assert out["tasks"] == []
     assert out["notes"][0].startswith("Label tasks wait until the privacy checks in tealeaves pass: ")
-    assert "the name model is off" in out["notes"][0] and out["notes"][0].endswith("The Privacy page lists them.")
+    assert "the name model is off" in out["notes"][0] and out["notes"][0].endswith("Waiting and sent in tealeaves lists them.")
     assert conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0
 
 
@@ -504,8 +504,8 @@ def secrets(tmp_path, monkeypatch):
 def test_privacy_lists_each_check_in_words(conn, secrets, monkeypatch):
     _routes(monkeypatch, None)
     conn.commit()
-    page = _flat(_client().get("/privacy").text)
-    assert "Checks before free text goes out" in page and "they wait and nothing of them is sent" in page
+    page = _flat(_client().get("/sharing/checks").text)
+    assert "Before free text goes out" in page and "they wait and nothing of them is sent" in page
     assert "Names caught on your own chats Not yet. Not measured yet" in page
     assert "Name model Not yet. Off. Train it" in page
     assert "Your own model Not yet. Where it runs couldn't be checked" in page
@@ -517,7 +517,7 @@ def test_privacy_lists_each_check_in_words(conn, secrets, monkeypatch):
          "measured": "gliner, urchade/gliner_multi-v2.1"},
         {"key": "name_model", "ok": True, "state": "ok", "model": "trained, v1"},
         {"key": "extra_check", "ok": True, "state": "ok"}, {"key": "reader", "ok": True, "state": "lan"}]})
-    page = _flat(_client().get("/privacy").text)
+    page = _flat(_client().get("/sharing/checks").text)
     assert "They all pass." in page
     assert ("Names caught on your own chats Passes. 98.1% of 412 names, 97.5% of those written in lower case, "
             "measured 20 Dec with gliner, urchade/gliner_multi-v2.1. Needs 95%.") in page

@@ -1,0 +1,55 @@
+{% extends "base.html" %}{% from "_notice.html" import notice %}{% from "_sent.html" import sent_table %}{% block title %}Waiting and sent{% endblock %}{% block body %}
+{% set msg = request.query_params.get('msg') %}
+{% if msg %}<p class="ok">{{ msg }}</p>{% endif %}
+<p class="lede">What is waiting for your OK, and what has left this server. Anything that leaves uses stand-ins such as Person_001 in place of names.</p>
+
+{% macro raise_budget() %}<a class="button-link" href="/settings/sharing#budget">Raise the budget</a>{% endmacro %}
+{% if budget and budget.never %}{% set many = budget.never.total > 1 %}{% call notice(('Some requests are' if many else 'A request is') ~ " larger than the whole outside model budget.", budget.never.kinds ~ (' need up to about ' if many else ' needs about ') ~ '{:,}'.format(budget.never.tokens) ~ " tokens, and the budget is " ~ '{:,}'.format(budget.budget) ~ " a month, so a new month doesn't help. Nothing is sent until you raise the budget to at least that, or set the job to your own model.", '', 'budget-never') %}{{ raise_budget() }}{% endcall %}{% endif %}
+{% if budget and budget.later %}{% call notice("This month's outside model budget " ~ ('has too little left.' if budget.left else 'is used up.'), budget.later.kinds ~ (' wait' if budget.later.total > 1 else ' waits') ~ " until the budget resets on " ~ budget.resets ~ ". Nothing is sent before then unless you raise it.", '', 'budget') %}{{ raise_budget() }}{% endcall %}{% endif %}
+{% if gate_wait and not gate_open %}{% call notice("Requests to the outside model wait for the checks before sending.", gate_wait.kinds ~ (' wait' if gate_wait.total > 1 else ' waits') ~ ", and nothing of " ~ ('them' if gate_wait.total > 1 else 'it') ~ " is sent, because " ~ (gate_reasons|join('; ')) ~ ". This carries on by itself once every check passes.", '', 'gate-wait') %}<a class="button-link" href="/sharing/checks">See the checks</a>{% endcall %}{% endif %}
+
+<section class="wide" aria-labelledby="waiting">
+<h2 id="waiting">Waiting for your OK</h2>
+<p class="key">{% if mode == 'never' %}config.yaml lets requests go without asking, so nothing waits here.
+{%- else %}Nothing goes until you approve it{% if waiting and not gate_open %}, and then as soon as every check before sending passes{% endif %}. Preview shows exactly what would be sent.{% if not outside_on and not waiting %} Sending to an outside model is off, so only checks by the reviewing model can ask.{% endif %}{% endif %}</p>
+{% if waiting %}
+<form method="post" action="/sharing/waiting" class="asks">
+{% for w in waiting %}<div class="ask"><div><p class="name">{{ w.title }}{% if w.what %}, {{ w.what }}{% endif %}</p>
+<p class="muted">To {{ w.to }}. About {{ "{:,}".format(w.tokens) }} token{{ 's' if w.tokens != 1 }}{{ ', checks passed' if gate_open }}.</p></div>
+<div class="acts"><a class="button-link" href="/sharing/waiting/{{ w.id }}" aria-label="Preview {{ w.title }}">Preview</a>
+<button name="decline" value="{{ w.id }}" aria-label="Decline {{ w.title }}">Decline</button>
+<button class="primary" name="approve" value="{{ w.id }}" aria-label="Approve {{ w.title }}">Approve</button></div></div>
+{% endfor %}
+{% if mode == 'per_job_type' %}<label class="tick"><input type="checkbox" name="kind" value="1"> When I approve, let that kind go without asking for 30 days</label>{% endif %}
+</form>
+{% elif mode != 'never' %}<p>Nothing is waiting for your OK.</p>{% endif %}
+</section>
+
+{% if approved or mode == 'per_job_type' %}
+<section class="wide" aria-labelledby="approved">
+<h2 id="approved">Approved for 30 days</h2>
+{% for a in approved %}<div class="ask"><p>{{ a.title }}, to the {{ 'reviewing' if a.reviewer else 'outside' }} model, until {{ a.until.strftime('%-d %B') }}.</p>
+<form class="acts" method="post" action="/sharing/approved/{{ a.kind }}/stop"><button aria-label="Stop {{ a.title }}">Stop</button></form></div>
+{% else %}<p class="key">None, so every kind of request asks first.</p>{% endfor %}
+</section>
+{% endif %}
+
+<section class="wide" aria-labelledby="sent">
+<h2 id="sent">Sent</h2>
+{% if sent %}
+<p class="key">Every request that left, whether you approved it here or a connected app asked for it. Only a description, the size and a fingerprint are kept, never the text.</p>
+{{ sent_table(sent) }}
+<div class="pg"><span class="muted">Showing {{ sent|length }} of {{ "{:,}".format(sent_total) }}. Size in tokens.</span>{% if sent_total > sent|length %}<a href="/sharing/sent">All sent requests</a>{% endif %}</div>
+{% else %}
+{{ notice("Nothing has left this server.", "When something is sent to the outside model or to an app you connected, each send is listed here.", 'calm') }}
+{% endif %}
+</section>
+
+<section class="wide" aria-labelledby="checks">
+<h2 id="checks">Checks before sending</h2>
+<div class="ask"><p>{{ checks_now }}{% if not gate_open %} Not every check passes yet, so requests to the outside model wait, and conversations and summaries don't go to the reviewing model or a connected app.{% endif %}</p>
+<div class="acts"><a href="/sharing/checks">Test the checks</a></div></div>
+<div class="ask"><p>{{ "{:,}".format(replaced) }} name{{ 's' if replaced != 1 }} found in your chats {{ 'are' if replaced != 1 else 'is' }} being replaced; {{ "{:,}".format(retired) }} {{ 'are' if retired != 1 else 'is' }} retired.{% if unreadable %} <span class="bad" data-key="unreadable-finds">{{ "{:,}".format(unreadable) }} can't be read with this pseudonym.key, so nothing goes to the reviewing model or a connected app.</span>{% endif %}</p>
+<div class="acts"><a href="/sharing/names">{{ 'Fix the names found' if unreadable else 'Review the names found' }}</a></div></div>
+</section>
+{% endblock %}

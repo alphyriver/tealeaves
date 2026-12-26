@@ -1,6 +1,6 @@
 """A request held for the outside model budget is released once what it needs fits, not over and over (#283): one
-larger than the whole budget stays until the budget is raised, one that fits only next month goes then, and the
-Privacy page says which is which. The chats are made up and the model is a stand-in. Needs DATABASE_URL (see
+larger than the whole budget stays until the budget is raised, one that fits only next month goes then, and
+Waiting and sent says which is which. The chats are made up and the model is a stand-in. Needs DATABASE_URL (see
 conftest.py)."""
 import os
 
@@ -50,7 +50,7 @@ def _statuses(conn, *ids):
 def _privacy():
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
-    return _flat(TestClient(app).get("/privacy").text)
+    return _flat(TestClient(app).get("/sharing").text)
 
 
 def test_a_request_larger_than_the_whole_budget_stays_until_it_is_raised(conn, fake_llm, outside):

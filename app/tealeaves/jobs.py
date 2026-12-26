@@ -113,7 +113,10 @@ def wait_for_model(conn, job_id: int, error: str, seconds: int) -> None:
                   run_after = now() + make_interval(secs => %s) WHERE id = %s""", (error[:4000], seconds, job_id))
 
 
-def fail(conn, job_id: int, attempts: int, error: str, max_attempts: int = 3) -> None:
+MAX_TRIES = 3  # a job that fails this many times is over
+
+
+def fail(conn, job_id: int, attempts: int, error: str, max_attempts: int = MAX_TRIES) -> None:
     if attempts >= max_attempts:
         finish(conn, job_id, "failed", error[:4000])
     elif not _copy_queued(conn, job_id, error):
@@ -151,7 +154,7 @@ def take_worker_lock():
     return None
 
 
-def recover_stale(conn, minutes: int | None = 120, max_attempts: int = 3) -> int:
+def recover_stale(conn, minutes: int | None = 120, max_attempts: int = MAX_TRIES) -> int:
     """Jobs left running by a worker that stopped go back to pending; minutes=None takes every running job (the
     caller holds the worker lock, so none is really running). A job that has had its tries fails instead, so a job
     that keeps stopping the worker (running out of memory, say) can't loop. One whose work is already queued again

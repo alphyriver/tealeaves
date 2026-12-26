@@ -155,7 +155,7 @@ def csp(form_targets: tuple[str, ...] = ()) -> str:
     """The Content-Security-Policy for every page: scripts only from /static, no frames, forms post only here.
 
     style-src keeps 'unsafe-inline' for the style="" attributes on charts and htmx's indicator style. form_targets
-    adds origins a form may lead to: Settings, Sign-in posts Test sign-in and is sent on to the provider."""
+    adds origins a form may lead to: Settings, Account, Sign-in posts Test sign-in and is sent on to the provider."""
     action = " ".join(("'self'", *form_targets))
     return ("default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self'; "
             "font-src 'self'; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; "

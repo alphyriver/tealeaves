@@ -288,7 +288,7 @@ def cmd_anonymiser_eval(a):
             print(f"  people a trained model never saw: not measured, as {why}")
         elif model.get("groups"):
             print(f"  people a trained model never saw: measured in {model['groups']} groups when it was trained; the "
-                  f"Privacy page shows the figure")
+                  f"checks before sending show the figure")
         elif split is None:
             print("  people a trained model never saw: not measured, as it isn't known here which names those are. If "
                   "you have just trained it again, restart the names service; if not, train it again with "
@@ -482,7 +482,7 @@ def cmd_model_bakeoff(a):
         print(f"The reviewing model is still labelling conversations ({b['done']} of {b['total']} done), so scoring used only "
               "those; run this again once they are done.")
     if not labels:
-        print("No labelled conversations yet: switch on labelling by the reviewing model under Settings, Privacy, "
+        print("No labelled conversations yet: switch on labelling by the reviewing model under Settings, Sharing, "
               "let it label them, then run this again to score both models against them.")
     elif winner:
         print(f"{sides[winner]['label']} agrees better with {who} for {len(labels)} conversations.")
