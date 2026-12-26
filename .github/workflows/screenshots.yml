@@ -63,12 +63,15 @@ jobs:
         run: python -m e2e.screenshots --out screenshots
 
       - name: Check what moves on the pages, and that reduced motion stops it
+        if: ${{ !cancelled() }}  # so one run shows everything there is to fix
         run: python -m e2e.motion --out screenshots
 
       - name: Check selecting people and acting on them
+        if: ${{ !cancelled() }}
         run: python -m e2e.selection --out screenshots
 
       - name: Get axe-core, the accessibility rules the next check runs in each page
+        if: ${{ !cancelled() }}
         working-directory: ${{ runner.temp }}
         run: |
           npm pack --silent axe-core@4.14.1
@@ -76,6 +79,7 @@ jobs:
           tar -xzf axe-core-4.14.1.tgz package/axe.min.js
 
       - name: Check every page for screen readers, the keyboard and narrow phones
+        if: ${{ !cancelled() }}
         run: python -m e2e.accessibility --axe "$RUNNER_TEMP/package/axe.min.js" --out screenshots
 
       - name: List them in the job summary
