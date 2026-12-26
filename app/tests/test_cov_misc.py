@@ -208,9 +208,9 @@ def test_switching_the_chats_a_search_shows_skips_ones_that_cannot_be_pulled(con
                         VALUES (%s, %s, %s, %s, now())""", (pid, kind, title, members))
     cfg.set_ui_setting(conn, "import.platforms.telegram.selection", "ask")
     conn.commit()
-    res = _client().post("/telegram/chats/pull", data={"which": "shown", "q": "hana", "show": "all", "on": "1"},
+    res = _client().post("/chats/pulling", data={"which": "shown", "q": "hana", "show": "all", "pull": "night"},
                          follow_redirects=False)
-    assert "2+chats+will+be+pulled" in res.headers["location"] and "q=hana" in res.headers["location"]
+    assert "2+chats+are+pulled" in res.headers["location"] and "q=hana" in res.headers["location"]
     assert tg.selection(conn)[0] == {"81", "84"}  # the big group and the channel are left alone
 
 

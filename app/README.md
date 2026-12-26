@@ -211,7 +211,7 @@ not covered by the recorded git commit.
    two or more copies of the same person into one, after a page that says what goes and what stays.
    Open a name to read their profile once the worker has summarised your conversations, and add the
    nicknames people use for each other there; the anonymiser uses them.
-4. On the Chats page, confirm or exclude groups close to the size limit (default 50 members;
+4. On the Chats page, confirm or keep out groups close to the size limit (default 50 members;
    bigger groups, channels and bots are skipped).
 5. The worker builds sessions, sentiment and stats, then queues local summaries, open loops,
    topics, labels and your Self profile. Progress shows on the home page and the Pipeline dashboard.
@@ -399,15 +399,15 @@ you. Off until you log in:
 1. Create an app at my.telegram.org (any name, platform "Other") and save its api_id and api_hash in
    `secrets/telegram_api_id` and `secrets/telegram_api_hash` (the setup script made them empty), then restart
    the api and importer.
-2. Open the **Telegram** page, enter your phone number, then the code Telegram sends to your app, then
+2. Open **Add chats**, enter your phone number, then the code Telegram sends to your app, then
    your two-step verification password if you have one (it goes straight to Telegram, never stored).
    The login is stored in the database, encrypted with `secrets/session.key`, and shows in Telegram
-   under Settings › Devices. "Log out" ends it there too. (`python -m tealeaves telegram-login` does
+   under Settings › Devices. "Disconnect" ends it there too. (`python -m tealeaves telegram-login` does
    the same from a terminal.)
-3. "Refresh the chat list", then choose what to pull: **all chats**; **only** the chats ticked under
-   Pull (new chats are ignored until you tick them); or **all except** the chats ticked under Skip (new
-   chats are pulled). Channels, bots, Saved Messages and groups over the size limit are always
-   skipped. Both tick lists are kept when you switch modes.
+3. "Get my chat list", then choose for each chat on **Chats**: pull it, don't pull it, or keep it out (its messages
+   stay stored but out of analysis, and no import adds to it). A chat that is new on Telegram is pulled, asked about
+   first or left alone, as you choose there. Channels, bots, Saved Messages and groups over the size limit are always
+   skipped.
 4. "Pull now" starts a pull within a minute; tick "Pull every night" for the 03:00 run. Each pull
    fetches messages newer than the last one stored and rechecks the last 7 days for edits. Messages
    are only read, never sent or marked as read.
