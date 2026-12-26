@@ -209,21 +209,29 @@ def budget_resets(now: datetime) -> str:
     return f"{(now.replace(day=1) + timedelta(days=32)).replace(day=1):%-d %b}"
 
 
-def system_line(conn, now: datetime) -> dict:
+def system_line(conn, now: datetime, budget: int) -> dict:
     """One line about the worker and its jobs, for the link to Status. Jobs for the outside model that wait for your
-    OK, its budget or the privacy checks are said too, with what they wait for and what to do (#279)."""
+    OK, its budget or the privacy checks are said too, with what they wait for and what to do (#279). budget: the
+    outside model's tokens a month, 0 for no limit; a job that needs more than all of it waits until it is raised."""
     line = {**_worker_line(conn), "links": []}
-    held = dict(conn.execute("""SELECT status, count(*) FROM jobs WHERE status IN ('awaiting_approval', 'waiting_budget', 'waiting_gate')
-                                GROUP BY 1""").fetchall())
+    held = dict(conn.execute("""SELECT CASE WHEN budget_tokens > %s AND status = 'waiting_budget' THEN 'too_large'
+                                            ELSE status END, count(*) FROM jobs
+                                WHERE status IN ('awaiting_approval', 'waiting_budget', 'waiting_gate')
+                                GROUP BY 1""", (budget,)).fetchall())
+    if not budget:  # no limit any more: the worker lets them go within a minute
+        held = {k: n for k, n in held.items() if k not in ("waiting_budget", "too_large")}
     approval = held.pop("awaiting_approval", 0)
     if (held or approval) and not line["busy"]:
         line["text"] = "The worker is idle."
     if approval:
         line["text"] += f" {_plural(approval, 'job')} {'waits' if approval == 1 else 'wait'} for your OK."
     if n := held.get("waiting_budget"):
-        line["text"] += (f" {_plural(n, 'job')} {'is' if n == 1 else 'are'} waiting because this month's outside model "
-                         f"budget is used up. {'It' if n == 1 else 'They'} can go when the budget resets on "
-                         f"{budget_resets(now)}, or once you raise it.")
+        line["text"] += (f" {_plural(n, 'job')} {'is' if n == 1 else 'are'} waiting for the outside model budget and "
+                         f"can go when it resets on {budget_resets(now)}, or once you raise it.")
+    if n := held.get("too_large"):
+        line["text"] += (f" {_plural(n, 'job')} {'needs' if n == 1 else 'need'} more than the whole outside model "
+                         f"budget, so {'it waits' if n == 1 else 'they wait'} until you raise it.")
+    if held.get("waiting_budget") or held.get("too_large"):
         line["links"].append(("/settings/privacy#budget", "Raise the budget"))
     if n := held.get("waiting_gate"):
         line["text"] += (f" {_plural(n, 'job')} for the outside model {'is' if n == 1 else 'are'} waiting until every "
@@ -256,6 +264,7 @@ def build(conn, c, tz, since: datetime | None, now: datetime) -> dict:
     lines, tracked = since_visit(conn, since)
     return {"waiting": waiting(conn, c, now), "new_chats": new_chats(conn, c), "people": by_person(lines),
             "tracked": tracked, "since": since.astimezone(tz), "first": first,
-            "chats": chats_line(conn, tz), "system": system_line(conn, now.astimezone(tz)),
+            "chats": chats_line(conn, tz),
+            "system": system_line(conn, now.astimezone(tz), int(c.get("analysis.outside.monthly_token_budget") or 0)),
             "messages": conn.execute("SELECT count(*) FROM messages").fetchone()[0],
             "creds": tg.api_credentials() is not None}

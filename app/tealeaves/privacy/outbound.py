@@ -39,7 +39,16 @@ class GateShut(Exception):
 
 
 class OverBudget(Exception):
-    """The monthly outside model token budget would be exceeded."""
+    """The monthly outside model token budget would be exceeded. tokens is about how many the request needs, kept with
+    the waiting job so it is released only once they fit (#283)."""
+
+    def __init__(self, tokens: int, used: int, budget: int):
+        self.tokens = tokens
+        super().__init__(
+            f"needs about {tokens:,} tokens, more than the whole monthly outside model budget of {budget:,}"
+            if tokens > budget else
+            f"needs about {tokens:,} tokens, and {max(budget - used, 0):,} of this month's outside model budget of "
+            f"{budget:,} are left")
 
 
 APPROVAL_DAYS = 30  # approving a whole kind of request lasts this long, then it asks again
@@ -127,16 +136,27 @@ def month_tokens(conn) -> int:
 
 
 def release_budget_waits(conn, c: cfg.Config) -> int:
-    """Requests that waited for the budget go back in the queue once it has room: a new month, or a higher
-    budget set in Settings. Returns how many."""
-    if not conn.execute("SELECT 1 FROM jobs WHERE status = 'waiting_budget' LIMIT 1").fetchone():
+    """Requests that waited for the budget go back in the queue once what they need fits in what is left of it: a new
+    month, or a higher budget set in Settings. They go in the order they would run, each counted against what is
+    left, so a request larger than the whole budget stays until the budget is raised (#283) and doesn't stop a
+    smaller one. One whose need isn't known (held by an earlier version, or its work asked for again since) goes when
+    anything is left, and one that no longer goes to the outside model goes at once. Returns how many."""
+    waiting = conn.execute("""SELECT id, type, budget_tokens FROM jobs WHERE status = 'waiting_budget'
+                              ORDER BY priority, id""").fetchall()
+    if not waiting:
         return 0
     budget = int(c.get("analysis.outside.monthly_token_budget") or 0)
-    if budget and month_tokens(conn) >= budget:
-        return 0
+    left = budget - month_tokens(conn)
+    go = []
+    for job_id, job_type, tokens in waiting:
+        if budget and cfg.route(c, job_type) == "outside":
+            if left <= 0 or (tokens or 0) > left:
+                continue
+            left -= tokens or 0
+        go.append(job_id)
     return conn.execute(
-        "UPDATE jobs SET status = 'pending', run_after = now(), finished_at = NULL WHERE status = 'waiting_budget'"
-    ).rowcount
+        """UPDATE jobs SET status = 'pending', run_after = now(), finished_at = NULL, budget_tokens = NULL
+           WHERE id = ANY(%s) AND status = 'waiting_budget'""", (go,)).rowcount
 
 
 def check_gate(conn, c: cfg.Config) -> None:
@@ -189,8 +209,8 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
 
     est_tokens = len(clean.json()) // 3 + 1500
     budget = int(c.get("analysis.outside.monthly_token_budget") or 0)
-    if budget and month_tokens(conn) + est_tokens > budget:
-        raise OverBudget(f"monthly outside model budget {budget} would be exceeded")
+    if budget and (used := month_tokens(conn)) + est_tokens > budget:
+        raise OverBudget(est_tokens, used, budget)
 
     mode = c.get("analysis.outside.require_preview") or "per_job_type"
     preview_shown = False
