@@ -4,6 +4,92 @@ Release notes for each version, newest first. The release pull request adds each
 
 The repository was rebuilt on 2026-12-21. "archived PR N" names a pull request in the earlier repository, which is private; the commit link beside it opens the same change here.
 
+## [0.12.0](https://github.com/alphyriver/tealeaves/compare/v0.11.0...v0.12.0) (2026-12-26)
+
+
+### ⚠ BREAKING CHANGES
+
+* Postgres 16 data is upgraded by 0.11.0 and older only ([#371](https://github.com/alphyriver/tealeaves/issues/371))
+
+### New features
+
+* a danger style for destructive buttons, and status tags on Checks ([#267](https://github.com/alphyriver/tealeaves/issues/267)) ([20f43fe](https://github.com/alphyriver/tealeaves/commit/20f43feb3a2e4a4c32b5ecf98948bb0a0edf0b09))
+* contents in five labelled groups, with permanent redirects ([#259](https://github.com/alphyriver/tealeaves/issues/259)) ([aafd6f7](https://github.com/alphyriver/tealeaves/commit/aafd6f757f9087106de33f3286ff71ace020fbac))
+* Forget keeps salted hashes of name forms so training leaves their mentions out ([#268](https://github.com/alphyriver/tealeaves/issues/268)) ([bdb191d](https://github.com/alphyriver/tealeaves/commit/bdb191d236d41c64ae08bc53c31743e01b340c48))
+* make every page work by keyboard, by screen reader and on a narrow phone ([#367](https://github.com/alphyriver/tealeaves/issues/367)) ([51bf883](https://github.com/alphyriver/tealeaves/commit/51bf88382ef27e7e8f130c4a27b84858dff9dac3))
+* measure a trained name model in groups on a small archive ([#344](https://github.com/alphyriver/tealeaves/issues/344)) ([2fb6684](https://github.com/alphyriver/tealeaves/commit/2fb66847ab39e25b92149373af4a2931988c250c))
+* motion that explains a change, with three speeds and one curve ([#274](https://github.com/alphyriver/tealeaves/issues/274)) ([a81be08](https://github.com/alphyriver/tealeaves/commit/a81be0867c19ff4059d7000cef1f83a741e5b7b0))
+* name the MCP check tools check_* again, with the work_* names retired until 0.13.0 ([#266](https://github.com/alphyriver/tealeaves/issues/266)) ([15d5c24](https://github.com/alphyriver/tealeaves/commit/15d5c24be685b36ea9ddffa21ca63c0cdd0e5dc2))
+* one list of chats, and Add chats for Telegram and uploads ([#308](https://github.com/alphyriver/tealeaves/issues/308)) ([ffa2fd7](https://github.com/alphyriver/tealeaves/commit/ffa2fd73ae744f7ebd3667f5bfa2c95a53e68890))
+* one look for buttons, tables, tags and folds, and a one-line top bar on phones ([#353](https://github.com/alphyriver/tealeaves/issues/353)) ([bfe3806](https://github.com/alphyriver/tealeaves/commit/bfe380607d4cdec878c52517924fa6227086df2c))
+* optional S3 storage for profile pictures, encrypted with a key per picture ([#273](https://github.com/alphyriver/tealeaves/issues/273)) ([2bc8bf9](https://github.com/alphyriver/tealeaves/commit/2bc8bf9f16e4858c7aee03925fa1732b474c1411))
+* page every long list instead of Show all opening it whole ([#272](https://github.com/alphyriver/tealeaves/issues/272)) ([f79617c](https://github.com/alphyriver/tealeaves/commit/f79617c1b1981ce9e174514f9e053de429ad779a))
+* People acts on selected rows ([#299](https://github.com/alphyriver/tealeaves/issues/299)) ([c5a6495](https://github.com/alphyriver/tealeaves/commit/c5a6495909e2ba7bd345ac693f2950a5c4df0122))
+* Postgres 16 data is upgraded by 0.11.0 and older only ([#371](https://github.com/alphyriver/tealeaves/issues/371)) ([2b7b961](https://github.com/alphyriver/tealeaves/commit/2b7b96177e5ec2e6c1aa0a8e00911e95b94f7083))
+* profile pictures from Telegram, with initials where there are none ([#263](https://github.com/alphyriver/tealeaves/issues/263)) ([5376d46](https://github.com/alphyriver/tealeaves/commit/5376d46ec9160a1de1e9f6d350931fd77f1dcdb3))
+* requests to the outside model wait until every privacy check passes ([#310](https://github.com/alphyriver/tealeaves/issues/310)) ([1f32027](https://github.com/alphyriver/tealeaves/commit/1f3202758be8c102c83a16bb69b92b54b3642361))
+* say when a model read only part of a conversation ([#313](https://github.com/alphyriver/tealeaves/issues/313)) ([cc77da3](https://github.com/alphyriver/tealeaves/commit/cc77da3a45f7abf0f73dd8fc6db708a8eef0b536))
+* set any setting from the environment, with a production compose example and an install guide ([#298](https://github.com/alphyriver/tealeaves/issues/298)) ([dc34753](https://github.com/alphyriver/tealeaves/commit/dc34753210455cacc5b49845a0ca26ea617ef9de))
+* Settings in five sections, with a bar that counts unsaved changes ([#342](https://github.com/alphyriver/tealeaves/issues/342)) ([59bdebd](https://github.com/alphyriver/tealeaves/commit/59bdebdec4220262d85abefc092ad7c544f2bae0))
+* shorter, clearer page names in the menu, with no old names left behind ([#362](https://github.com/alphyriver/tealeaves/issues/362)) ([4454c2b](https://github.com/alphyriver/tealeaves/commit/4454c2b873c6275cecfb74c052233c6b37722e4b))
+* the Overview as the home page, with Status under System ([#264](https://github.com/alphyriver/tealeaves/issues/264)) ([8910a23](https://github.com/alphyriver/tealeaves/commit/8910a2325d4e355e910c32df49334f60bf482671))
+* the tealeaves logo in the app, the browser tab and the README ([#304](https://github.com/alphyriver/tealeaves/issues/304)) ([d829f25](https://github.com/alphyriver/tealeaves/commit/d829f25b01d45f9324ab1fa7fcc06e9c47f61d8a))
+* Waiting and sent, and Connected apps, in place of Privacy and Integrations ([#345](https://github.com/alphyriver/tealeaves/issues/345)) ([765ff60](https://github.com/alphyriver/tealeaves/commit/765ff605d4e60d4612e0ea387284e642019ed6df))
+* what 1.x keeps stable, with a deprecation rule and tests ([#261](https://github.com/alphyriver/tealeaves/issues/261)) ([d592fbb](https://github.com/alphyriver/tealeaves/commit/d592fbb01b59416c8f1dd01bbad9d6bfd6a9e6f6))
+
+
+### Fixes
+
+* a backup restores on a new, empty server ([#306](https://github.com/alphyriver/tealeaves/issues/306)) ([ae5f149](https://github.com/alphyriver/tealeaves/commit/ae5f1493483f0cb06bdb866d3c6bf8e2838df74b))
+* a chat you keep out or delete also takes what was made from it ([#317](https://github.com/alphyriver/tealeaves/issues/317)) ([ee52d12](https://github.com/alphyriver/tealeaves/commit/ee52d1224ec0de54c9e51df2013f24e9a6ec5130))
+* a job that is always too slow for the model fails after three tries ([#340](https://github.com/alphyriver/tealeaves/issues/340)) ([ad2c492](https://github.com/alphyriver/tealeaves/commit/ad2c4925551396641db3be2339933a94ec4c2f14))
+* a name held out of training no longer reaches it inside a longer name ([#359](https://github.com/alphyriver/tealeaves/issues/359)) ([208dc7d](https://github.com/alphyriver/tealeaves/commit/208dc7db8802aa5c86a02c13fa1c982b06e53b82))
+* a request over the monthly budget waits until it fits ([#325](https://github.com/alphyriver/tealeaves/issues/325)) ([3672b80](https://github.com/alphyriver/tealeaves/commit/3672b8051a173aab204dca8c3d03c983c53d7aa7))
+* Ask cites the summary text it actually read ([#278](https://github.com/alphyriver/tealeaves/issues/278)) ([#301](https://github.com/alphyriver/tealeaves/issues/301)) ([a8ab7f0](https://github.com/alphyriver/tealeaves/commit/a8ab7f008ffae6bf3f2819e88d380b95cf306f64))
+* Ask keeps the question out of addresses and counts what it can search ([#311](https://github.com/alphyriver/tealeaves/issues/311)) ([dd03910](https://github.com/alphyriver/tealeaves/commit/dd03910af6afcf06d4a3bec8e4b49743fef11ee1))
+* close five ways a name could get past the anonymiser ([#253](https://github.com/alphyriver/tealeaves/issues/253)) ([b427f50](https://github.com/alphyriver/tealeaves/commit/b427f50a70cd1f35d0363ff950d975a94fe316b9))
+* count days and months in your timezone; give refused exports a reason code ([#247](https://github.com/alphyriver/tealeaves/issues/247)) ([a9353bf](https://github.com/alphyriver/tealeaves/commit/a9353bf9bbe405a99a103d979d4cc629cee43339))
+* end sessions that outlive single sign-on or a group change ([#254](https://github.com/alphyriver/tealeaves/issues/254)) ([c8d8c6e](https://github.com/alphyriver/tealeaves/commit/c8d8c6e62d7f54cd1d08bbe1353c30e5d6aa4e6e))
+* fetch a profile picture again when S3 has lost it ([#303](https://github.com/alphyriver/tealeaves/issues/303)) ([75e7fa4](https://github.com/alphyriver/tealeaves/commit/75e7fa4cba73cad9e34f7692a25eafae22fe4133))
+* Forget and chat delete remove held approval previews ([#275](https://github.com/alphyriver/tealeaves/issues/275)) ([#302](https://github.com/alphyriver/tealeaves/issues/302)) ([1dab23f](https://github.com/alphyriver/tealeaves/commit/1dab23f06e7c49e5bc65a625a9cddf9827c76e8e))
+* Grafana and People leave out chats that aren't analysed ([#319](https://github.com/alphyriver/tealeaves/issues/319)) ([b661df6](https://github.com/alphyriver/tealeaves/commit/b661df61b7573a503f35fe8a3207c2cbe6cf953e))
+* keep a confirmed group size through later imports ([#244](https://github.com/alphyriver/tealeaves/issues/244)) ([c0e0d32](https://github.com/alphyriver/tealeaves/commit/c0e0d32deb28a6f02c421c4c14bb7d6070668ee7))
+* keep the privacy gate shut for a name model trained on another archive ([#314](https://github.com/alphyriver/tealeaves/issues/314)) ([8751aff](https://github.com/alphyriver/tealeaves/commit/8751aff0c1760bba2bb94eca4e481289a9ff5f2f))
+* leave excluded chats out of open loops, topics and labels ([#243](https://github.com/alphyriver/tealeaves/issues/243)) ([e6e7c2b](https://github.com/alphyriver/tealeaves/commit/e6e7c2b5a7b6a6ee15d59ba8db9cfbc8593eb1e0)), refs [#237](https://github.com/alphyriver/tealeaves/issues/237)
+* **mcp:** leave free text out of the profiles and open loops while the privacy gate is shut ([#242](https://github.com/alphyriver/tealeaves/issues/242)) ([ec07297](https://github.com/alphyriver/tealeaves/commit/ec0729718b13e867edb5e760816f552f97228081))
+* name every value in a Settings row that holds several ([#230](https://github.com/alphyriver/tealeaves/issues/230)) ([e43afed](https://github.com/alphyriver/tealeaves/commit/e43afed64a2453c17cdeec25561c03a560566998))
+* one check for the addresses a form can send you back to ([#364](https://github.com/alphyriver/tealeaves/issues/364)) ([f19cbd4](https://github.com/alphyriver/tealeaves/commit/f19cbd4659f814815b0c3b54af07fa3bc3f69d07))
+* one conversation the model can't summarise doesn't hold up its chat ([#346](https://github.com/alphyriver/tealeaves/issues/346)) ([e11d034](https://github.com/alphyriver/tealeaves/commit/e11d034a332de04463194a5da9c255314877868b))
+* recovery after an interrupted import also rebuilds chats whose messages were only edited ([#300](https://github.com/alphyriver/tealeaves/issues/300)) ([04ff5c3](https://github.com/alphyriver/tealeaves/commit/04ff5c3fe399889b762389249cd648b8d9086888))
+* retire older findings when a rerun finds nothing ([#248](https://github.com/alphyriver/tealeaves/issues/248)) ([1073761](https://github.com/alphyriver/tealeaves/commit/1073761ba8aa6c483be7f405b2b42ed432ab1669))
+* say when the name model predates a Forget, and leave no weights after a failed run ([#257](https://github.com/alphyriver/tealeaves/issues/257)) ([8cce5e9](https://github.com/alphyriver/tealeaves/commit/8cce5e943693495734d050e10d4015a73766eeb7))
+* self-disclosure and your totals leave out chats you keep out ([#318](https://github.com/alphyriver/tealeaves/issues/318)) ([34adc11](https://github.com/alphyriver/tealeaves/commit/34adc11fe5caa45f1ef810fdfda8b037e48912ae))
+* small fixes from the code review (worker, jobs, analysis, pages, import) ([#246](https://github.com/alphyriver/tealeaves/issues/246)) ([02da1d0](https://github.com/alphyriver/tealeaves/commit/02da1d0c3c9e2971ef2d0886b8831deac97eb16e))
+* small sign-in and MCP fixes from the review ([#256](https://github.com/alphyriver/tealeaves/issues/256)) ([b41f14b](https://github.com/alphyriver/tealeaves/commit/b41f14b586b1c0ef8fd312fd03275c29a07ad991))
+* the backup service keeps as many copies as .env says ([#332](https://github.com/alphyriver/tealeaves/issues/332)) ([5c3e50c](https://github.com/alphyriver/tealeaves/commit/5c3e50cf94f98cb5bc70931ad3e46ce675582f87))
+* the bundled Ollama can start without an NVIDIA GPU ([#333](https://github.com/alphyriver/tealeaves/issues/333)) ([42a4f8b](https://github.com/alphyriver/tealeaves/commit/42a4f8b08b5657ef43904b258b9504f9c2c17773))
+* the install guide downloads its files from the release, not from main ([#335](https://github.com/alphyriver/tealeaves/issues/335)) ([c9ad171](https://github.com/alphyriver/tealeaves/commit/c9ad171568ce569f807f4ae3138c290fc2fcaf11))
+* the Overview counts only what is open, and says what jobs wait for ([#336](https://github.com/alphyriver/tealeaves/issues/336)) ([3eeab39](https://github.com/alphyriver/tealeaves/commit/3eeab391d9774343eca801f1223f3a61146d8cf6))
+* the privacy gate counts only names the model never saw, as it is set up now ([#361](https://github.com/alphyriver/tealeaves/issues/361)) ([99a4756](https://github.com/alphyriver/tealeaves/commit/99a4756400d522857ebf98b51c1d54bfc72626f8))
+* **worker:** reconnect after a lost database instead of stopping the queue ([#245](https://github.com/alphyriver/tealeaves/issues/245)) ([64d9a4a](https://github.com/alphyriver/tealeaves/commit/64d9a4ae5a118c7f579d7e9a0a7a4869ff3e7767))
+
+
+### Performance
+
+* several long conversations at once no longer take the MCP server past 1 GB ([#349](https://github.com/alphyriver/tealeaves/issues/349)) ([0579bf3](https://github.com/alphyriver/tealeaves/commit/0579bf360ebe0590317ff59110dec92e5ab7fb0a))
+* start Postgres with 256 MB of shared buffers ([#262](https://github.com/alphyriver/tealeaves/issues/262)) ([eb9c4ad](https://github.com/alphyriver/tealeaves/commit/eb9c4ad9c9f83a4e1ac3b45b64af8e9cc5b51864))
+* write import rows only when they change, and run the Privacy example only when asked ([#260](https://github.com/alphyriver/tealeaves/issues/260)) ([97f169c](https://github.com/alphyriver/tealeaves/commit/97f169cab420083e345af946ed77a377a298626b))
+
+
+### Docs
+
+* from 1.0.0 a retired name works until the next major release ([#305](https://github.com/alphyriver/tealeaves/issues/305)) ([9f81870](https://github.com/alphyriver/tealeaves/commit/9f81870fe5659c6ceffcf12568bbbd9b13881e8b))
+
+
+### Dependencies
+
+* bump LiteLLM to 1.115.1 and Grafana to 13.4.1 ([#360](https://github.com/alphyriver/tealeaves/issues/360)) ([bc0671f](https://github.com/alphyriver/tealeaves/commit/bc0671fa3051860fc1b3e7cbb03d2cfcf623d166))
+
 ## [0.11.0](https://github.com/alphyriver/tealeaves/compare/v0.10.2...v0.11.0) (2026-12-25)
 
 
