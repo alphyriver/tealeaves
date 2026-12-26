@@ -72,7 +72,7 @@ def test_took_in_seconds_minutes_and_hours():
 
 
 def test_back_paths_stay_on_this_site():
-    from tealeaves.api.app import _run_back
+    from tealeaves.api.pages.runs import _run_back
 
     def back(value):
         return _run_back(value, 7, "Pinned.").headers["location"]

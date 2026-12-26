@@ -83,7 +83,7 @@ def test_status_says_when_a_one_off_job_holds_the_gpu(conn, singapore):
 
 
 def test_a_time_after_midnight_carries_its_date():
-    from tealeaves.api.app import _since_day
+    from tealeaves.api.pages.status import _since_day
     now = datetime(2026, 12, 22, 22, 15, tzinfo=SG)
     assert _since_day(now + timedelta(hours=1), now) == "23:15"
     assert _since_day(now + timedelta(hours=3), now) == "23 Dec, 01:15"   # tomorrow, not 01:15 today
@@ -269,7 +269,7 @@ def test_pull_now_and_resume_need_a_login_then_ask_the_importer(conn):
 # ---------------------------------------------------------------- people
 
 def test_how_often_and_when_you_last_talked_in_words():
-    from tealeaves.api.app import _rhythm, _when
+    from tealeaves.api.pages.people import _rhythm, _when
     assert [_rhythm(n) for n in (45, 25, 10, 2)] == ["Most weeks", "Many weeks", "Every few weeks", "Now and then"]
     now = datetime(2026, 12, 20, 15, 0)
     assert _when(None, now) == ""
@@ -525,7 +525,7 @@ def test_editing_an_event_with_bad_input_says_what_to_fix(conn):
 # ---------------------------------------------------------------- apps
 
 def test_how_long_ago_in_words():
-    from tealeaves.api.app import _since_words
+    from tealeaves.api.pages.apps import _since_words
     now = datetime(2026, 12, 20, 12, 0)
     assert _since_words(None, now) == "Never"
     assert _since_words(now - timedelta(seconds=20), now) == "Just now"

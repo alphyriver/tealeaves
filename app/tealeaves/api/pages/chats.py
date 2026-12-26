@@ -1,0 +1,250 @@
+"""The Chats list and each chat's page."""
+from __future__ import annotations
+
+import logging
+from datetime import datetime
+from urllib.parse import quote_plus, urlencode
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from ... import chats as chat_store, config as cfg, db, jobs, photos, telegram_account as tg
+from ...metrics import push
+from .. import chats_page
+from .imports import CHATS_IMPORTS, _imports, _last_pull, _pull_waiting
+from .shared import _go, _int_or_none, _page_of, render, templates
+
+log = logging.getLogger(__name__)
+router = APIRouter()
+
+KEPT_PEOPLE_FIRST_ROWS = 8
+
+
+def _recent_imports(conn) -> dict:
+    """The latest imports and pulls for the section on Chats, and whether a pull is waiting to start."""
+    return {"imports": _imports(conn, limit=CHATS_IMPORTS),
+            "imports_total": conn.execute("SELECT count(*) FROM imports").fetchone()[0],
+            "last_pull": conn.execute("SELECT max(id) FROM imports WHERE source = 'api'").fetchone()[0],
+            "pull_waiting": _pull_waiting(conn)}
+
+
+@router.get("/chats/imports", response_class=HTMLResponse)
+def chats_imports(request: Request):
+    """The imports section of Chats on its own, which it asks for while a pull runs."""
+    with db.tx() as conn:
+        recent = _recent_imports(conn)
+    return templates.TemplateResponse(request, "_chats_imports.html", recent)
+
+
+def _kept_people(conn, tz) -> list[dict]:
+    """The people you kept out or forgot, the forgotten first."""
+    return [{"id": pid, "name": name, "forgotten": at.astimezone(tz) if at else None} for pid, name, at in conn.execute(
+        """SELECT id, display_name, forgotten_at FROM persons WHERE excluded OR forgotten_at IS NOT NULL
+           ORDER BY forgotten_at DESC NULLS LAST, display_name""")]
+
+
+@router.get("/chats", response_class=HTMLResponse)
+def chats(request: Request, q: str = "", show: str = "all", page: int = 1, done: str = "", at: str = ""):
+    """The one list of chats, 50 to a page (#223): how far each is stored and whether it is pulled, with new chats
+    asked about first and the latest imports last. ?done=<choice>&at=<row> says what a change to one chat did."""
+    q, show = q.strip(), show if show in chats_page.SHOWS else "all"
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        limit = int(c.get("filters.group_size_limit") or 50)
+        mode = c.get("import.platforms.telegram.selection") or "ask"
+        nightly = bool(c.get("import.platforms.telegram.api_pull"))
+        rows = chats_page.rows(conn, c, tz)
+        waiting = {pid for pid, _ in tg.waiting_new_chats(conn, limit)} if mode == "ask" else set()
+        recent = _recent_imports(conn)
+        paged = _page_of(chats_page.narrow(rows, show, q), page)
+        pictures = photos.shown(conn, c, [r["person"] for r in paged["rows"] if r["person"]])
+        people = _kept_people(conn, tz) if show == "out" else []
+        connected = tg.state(tg.DbStore(conn)) == "logged_in"
+        last_pull = _last_pull(conn, tz)
+    now = datetime.now(tz)
+    for r in paged["rows"]:
+        r["when"] = "Uploaded once" if r["once"] and r["pull"] != "night" else chats_page.latest(r["last"], now)
+    asked = [r for r in rows if r["pid"] in waiting and r["pull"] == "no"]
+    return render(request, "chats.html", rows=paged["rows"], paged=paged, q=q, show=show,
+                  shows=chats_page.shows(nightly), choices=chats_page.choices(nightly),
+                  counts={k: len(chats_page.narrow(rows, k, "")) for k in chats_page.SHOWS},
+                  can_pull=sum(1 for r in chats_page.narrow(rows, show, q) if r["pullable"] and r["pull"] in ("night", "no")),
+                  asked=asked, listed=any(r["pullable"] for r in rows), pulled=last_pull, connected=connected, nightly=nightly,
+                  creds=tg.api_credentials() is not None, answer=tg.policy(mode), limit=limit, pictures=pictures,
+                  said=chats_page.said(next((r for r in rows if r["key"] == at), None), done, nightly),
+                  people=people[:KEPT_PEOPLE_FIRST_ROWS], people_total=len(people), **recent)
+
+
+def _chats_back(q: str = "", show: str = "", page: str = "", **more) -> RedirectResponse:
+    """Back to Chats with the search, filter and page a form came from."""
+    keep = {"q": q.strip(), "show": show if show in chats_page.SHOWS[1:] else "", "page": page if page != "1" else "", **more}
+    keep = {k: v for k, v in keep.items() if v}
+    return RedirectResponse("/chats" + (f"?{urlencode(keep)}" if keep else ""), status_code=303)
+
+
+def _choose(conn, c, choice: str, chat_id: int | None, pid: str | None) -> bool:
+    """Set what happens to one chat from now on: pulled, not pulled, or kept out. False if it isn't there."""
+    row = conn.execute(
+        """SELECT id, platform, platform_chat_id, excluded, skipped_reason FROM chats
+           WHERE deleted_at IS NULL AND (id = %s OR (%s::text IS NOT NULL AND platform = 'telegram' AND platform_chat_id = %s))""",
+        (chat_id, pid, pid)).fetchone()
+    if row is None and pid is None:
+        return False
+    if row:
+        pid = row[2] if row[1] == "telegram" else None
+        if choice == "out":
+            chat_store.keep_out(conn, row[0])
+        elif row[3]:
+            chat_store.let_in(conn, row[0])
+    elif choice == "out" and chat_store.keep_out_unstored(conn, pid) is None:
+        return False
+    if pid is not None:
+        found = conn.execute("SELECT 1 FROM telegram_dialogs WHERE platform_chat_id = %s", (pid,)).fetchone()
+        if found:
+            tg.set_pull(conn, [pid], choice == "night", c.get("import.platforms.telegram.selection") or "ask")
+        elif row is None:
+            return False
+    return True
+
+
+@router.post("/chats/pulling")
+def chats_pulling(pull: str = Form(""), chat: str = Form(""), pid: str = Form(""), which: str = Form(""),
+                  q: str = Form(""), show: str = Form(""), page: str = Form(""), back: str = Form("")):
+    """Choose what happens to one chat, to every chat a filter and a search show, or to the new chats asked about."""
+    if pull not in chats_page.CHOICES or (which and pull == "out"):
+        return _chats_back(q, show, page, error="Choose whether to pull the chat or keep it out.")
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        nightly = bool(c.get("import.platforms.telegram.api_pull"))
+        if which:
+            limit = int(c.get("filters.group_size_limit") or 50)
+            if which == "waiting":
+                pids = [p for p, _ in tg.waiting_new_chats(conn, limit)]
+            else:
+                shown = chats_page.narrow(chats_page.rows(conn, c, cfg.tz(c)), show or "all", q.strip())
+                pids = [r["pid"] for r in shown if r["pullable"] and r["pull"] in ("night", "no")]
+            tg.set_pull(conn, pids, pull == "night", c.get("import.platforms.telegram.selection") or "ask")
+        else:
+            found = _choose(conn, c, pull, _int_or_none(chat), pid or None)
+            row = conn.execute("SELECT id FROM chats WHERE id = %s OR (platform = 'telegram' AND platform_chat_id = %s)",
+                               (_int_or_none(chat), pid)).fetchone()
+    if which:
+        n = f"{len(pids):,} chat{'s' if len(pids) != 1 else ''}"
+        are = "are" if len(pids) != 1 else "is"
+        return _chats_back(q, show, msg=f"{n} {are} pulled {'each night, ' if nightly else ''}from the next pull on."
+                           if pull == "night" else f"{n} {are}n't pulled. What is stored stays.")
+    if not found:
+        return _chats_back(q, show, page, error="That chat no longer exists.")
+    key = f"c{row[0]}" if row else f"t{pid}"
+    if back == "chat" and row:
+        return _go(f"/chats/{row[0]}?done={pull}", "/chats")
+    return _chats_back(q, show, page, done=pull, at=key)
+
+
+@router.post("/chats/new-chats")
+def chats_new_chats(answer: str = Form(...)):
+    """What happens when a chat appears in Telegram that wasn't there before."""
+    if answer not in tg.NEW_CHAT_POLICIES:
+        return _chats_back(error="Pick one of the three answers for new chats.")
+    with db.tx() as conn:
+        tg.set_policy(conn, answer)
+    return _chats_back(msg={"pull": "New chats are pulled from the next pull on.",
+                            "ask": "New chats are listed first here, for you to answer.",
+                            "skip": "New chats aren't pulled unless you choose them."}[answer])
+
+
+@router.post("/chats/people/{pid}/include")
+def include_person(pid: int):
+    """Let someone you kept out back in, from the list of people kept out."""
+    with db.tx() as conn:
+        row = conn.execute("""UPDATE persons SET excluded = false WHERE id = %s AND forgotten_at IS NULL
+                              RETURNING display_name""", (pid,)).fetchone()
+        if row:
+            jobs.enqueue(conn, "rollups", {}, priority=30)
+    return _chats_back(show="out", msg="Included again. The figures count them from the next update." if row else "That person can't be included again.")
+
+
+@router.post("/chats/{chat_id}/include-again")
+def include_deleted_chat(chat_id: int):
+    """Let a deleted chat back in: the next import that includes it fills it again. A forgotten person's
+    chats stay out (their messages are left out of every import anyway)."""
+    with db.tx() as conn:
+        conn.execute(
+            """UPDATE chats SET deleted_at = NULL, excluded = false, skipped_reason = NULL
+               WHERE id = %s AND skipped_reason = 'deleted'""", (chat_id,))
+    return _chats_back(show="out", msg="Included again. The next import that has this chat brings it back.")
+
+
+@router.get("/chats/{chat_id}", response_class=HTMLResponse)
+def chat_page(request: Request, chat_id: int, done: str = ""):
+    """One chat's own page (#223): what is stored from it, whether it is pulled, and Delete."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        row = next((r for r in chats_page.rows(conn, c, tz) if r["id"] == chat_id), None)
+        if row is None or row["deleted"]:
+            return _chats_back(error="That chat no longer exists." if row is None else
+                               "That chat is deleted, so it has no page. Allow it again to let imports bring it back.")
+        first, sessions = conn.execute("""SELECT (SELECT min(sent_at) FROM messages WHERE chat_id = %(c)s),
+                                                 (SELECT count(*) FROM sessions WHERE chat_id = %(c)s)""",
+                                       {"c": chat_id}).fetchone()
+        pictures = photos.shown(conn, c, [row["person"]]) if row["person"] else {}
+        nightly = bool(c.get("import.platforms.telegram.api_pull"))
+    return render(request, "chat.html", c=row, first=first.astimezone(tz) if first else None, sessions=sessions,
+                  choices=chats_page.choices(nightly), pictures=pictures, said=chats_page.said(row, done, nightly))
+
+
+@router.get("/chats/{chat_id}/delete", response_class=HTMLResponse)
+def delete_chat_page(request: Request, chat_id: int):
+    with db.tx() as conn:
+        info = chat_store.preview(conn, chat_id)
+        gone = conn.execute("SELECT deleted_at IS NOT NULL FROM chats WHERE id = %s", (chat_id,)).fetchone()
+    if info is None:
+        return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
+    if gone and gone[0]:  # already deleted: what is left only keeps it out of imports
+        return _chats_back(show="out", error="That chat is already deleted. Allow it again to let imports bring it back.")
+    return render(request, "chat_delete.html", chat=info)
+
+
+@router.post("/chats/{chat_id}/delete")
+def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form("")):
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        row = conn.execute("SELECT title FROM chats WHERE id = %s", (chat_id,)).fetchone()
+        if row and confirm.strip().casefold() != (row[0] or "delete").strip().casefold():
+            return _go(f"/chats/{chat_id}/delete?error=" + quote_plus(
+                "Type the chat's name exactly to confirm." if row[0] else "Type delete to confirm."), "/chats")
+        try:
+            res = chat_store.delete(conn, chat_id, keep_out=bool(keep_out))
+        except LookupError:
+            return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
+    for pid in res["people"]:
+        try:
+            push.forget_person(c, pid)
+        except Exception as e:
+            log.warning("could not delete VictoriaMetrics series: %s", e)
+    people = len(res["people"])
+    msg = f"Deleted {res['messages']:,} message{'s' if res['messages'] != 1 else ''}"
+    if people:
+        msg += f" and {people} {'person' if people == 1 else 'people'} found only in that chat"
+    msg += ". Later imports skip it." if res["kept_out"] else ". A later import can bring it back."
+    return RedirectResponse("/chats?msg=" + quote_plus(msg), status_code=303)
+
+
+@router.post("/chats/{chat_id}/confirm-size")
+def confirm_size(chat_id: int, members: int = Form(...)):
+    """The group's real size: over the limit it is left out; under it, an earlier size skip is lifted (#239)."""
+    if members < 1:
+        return RedirectResponse("/chats?error=" + quote_plus("A group has at least one member."), status_code=303)
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        limit = int(c.get("filters.group_size_limit") or 50)
+        conn.execute(
+            """UPDATE chats SET member_count = %s, member_count_source = 'confirmed', size_confirm_needed = false,
+                      skipped_reason = CASE WHEN %s > %s THEN 'group_size>' || %s
+                                            WHEN skipped_reason LIKE 'group\\_size>%%' THEN NULL
+                                            ELSE skipped_reason END
+               WHERE id = %s""", (members, members, limit, limit, chat_id))
+        jobs.enqueue(conn, "rollups", {}, priority=30)
+    return RedirectResponse("/chats", status_code=303)

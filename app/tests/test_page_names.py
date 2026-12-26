@@ -144,10 +144,11 @@ def test_a_released_address_leads_to_its_page_in_one_step(conn, key):
 
 @needs_db
 def test_an_old_form_stays_a_post_and_reaches_a_form(conn):
+    from starlette.routing import Match
     from tealeaves.api.app import app
-    forms = [r for r in app.routes if "POST" in (getattr(r, "methods", None) or ())]
     client = _client()
     for old, new in FORMS.items():
         r = client.post(old, follow_redirects=False)
         assert (r.status_code, r.headers["location"]) == (308, new), old
-        assert any(r.path_regex.fullmatch(new) for r in forms), new
+        form = {"type": "http", "method": "POST", "path": new, "headers": []}
+        assert any(r.matches(form)[0] == Match.FULL for r in app.routes), new

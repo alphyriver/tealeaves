@@ -148,8 +148,8 @@ def test_nightly_pulls_change_the_words(conn):
 
 
 def test_a_long_list_pages_and_keeps_the_filter_and_search(conn, monkeypatch):
-    from tealeaves.api import app as web
-    monkeypatch.setattr(web, "LIST_PAGE", 5)
+    from tealeaves.api.pages import shared
+    monkeypatch.setattr(shared, "LIST_PAGE", 5)
     for i in range(12):
         _dialog(conn, f"d{i}", title=f"Person {i:02}", last=NOW - timedelta(days=i))
     _mode(conn, "only")

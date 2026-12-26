@@ -128,7 +128,7 @@ def test_a_send_counts_the_names_only_the_checks_found(conn, key):
 
 def test_the_last_test_and_where_the_extra_check_is_on_in_a_line():
     from tealeaves import config as cfg
-    from tealeaves.api.app import _checks_now
+    from tealeaves.api.pages.requests import _checks_now
     at = datetime(2026, 12, 20, 2, 0, tzinfo=timezone.utc)
     st = {"checks": [{"key": "recall", "ok": True, "recall": 0.97, "mentions": 100, "at": at}]}
     on = lambda a, b: cfg.Config({"anonymiser": {"llm_sweep": a, "llm_sweep_mcp": b}})  # noqa: E731
@@ -265,9 +265,9 @@ def test_saved_finds_another_key_saved_are_counted_with_the_way_out(conn, key):
 
 
 def test_a_visit_runs_no_anonymiser_until_an_example_is_asked_for(conn, key, monkeypatch):
-    from tealeaves.api import app as app_mod
+    from tealeaves.api.pages import requests
     calls = []
-    monkeypatch.setattr(app_mod, "_sample", lambda conn, c, text: calls.append(text) or None)
+    monkeypatch.setattr(requests, "_sample", lambda conn, c, text: calls.append(text) or None)
     client = _client()
     page = _flat(client.get("/requests/checks").text)  # no messages yet: nothing to offer
     assert calls == [] and "Once you have messages here" in page and "Show a message" not in page

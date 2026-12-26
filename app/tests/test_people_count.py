@@ -14,7 +14,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="need
 
 def test_counts_only_the_people_you_track(conn):
     from tealeaves import config as cfg
-    from tealeaves.api.app import TRACKED_PEOPLE
+    from tealeaves.api.pages.shared import TRACKED_PEOPLE
 
     def person(name, **flags):
         cols = ", ".join(["display_name", *flags])
@@ -34,6 +34,6 @@ def test_counts_only_the_people_you_track(conn):
 
 
 def test_counts_without_a_self_row_yet(conn):
-    from tealeaves.api.app import TRACKED_PEOPLE
+    from tealeaves.api.pages.shared import TRACKED_PEOPLE
     conn.execute("INSERT INTO persons (display_name, tracked) VALUES ('Ana', true)")
     assert conn.execute(TRACKED_PEOPLE).fetchone()[0] == 1

@@ -107,8 +107,8 @@ def test_tracked_shows_four_then_links_to_all(conn):
 
 def test_all_tracked_people_page_fifty_at_a_time(conn, monkeypatch):
     """#269: See all pages through the tracked people instead of listing them all at once."""
-    from tealeaves.api import app as web
-    monkeypatch.setattr(web, "LIST_PAGE", 3)
+    from tealeaves.api.pages import shared
+    monkeypatch.setattr(shared, "LIST_PAGE", 3)
     _import(conn, [_direct(str(10 + i), f"Person {i}", 20, end=NOW - timedelta(days=i)) for i in range(8)])
     conn.execute("UPDATE persons SET tracked = true WHERE display_name LIKE 'Person %'")
     conn.commit()

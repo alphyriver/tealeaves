@@ -1,0 +1,188 @@
+"""The Settings pages."""
+from __future__ import annotations
+
+from datetime import date, datetime
+from urllib.parse import quote_plus
+
+from fastapi import APIRouter, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from ... import config as cfg, db, jobs, photos, rebuild, telegram_account as tg
+from ...analysis import tiny
+from ...privacy import outbound
+from .. import guard, settings_page, signin
+from .shared import _go, render
+
+router = APIRouter()
+
+
+def _settings(request: Request, section: str, index: bool):
+    sec = settings_page.SIGN_IN if section == "signin" else settings_page.BY_ID[section]
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        sources = dict(conn.execute("SELECT key, source FROM settings").fetchall())
+        telegram = tg.state(tg.DbStore(conn)) == "logged_in"
+        signin_ctx = signin.settings_context(request, conn, cfg.tz(c)) if section == "signin" else None
+        ctx = {"approved": len(outbound.approved_types(conn)), "used": outbound.month_tokens(conn),
+               "short_effect": tiny.effect_words(conn, c) if section == "analysis" else "",
+               "signin_now": signin.summary(conn) if section == "account" else ""}
+    fields = {f.key: f for r in sec.rows for f in r.fields}
+    changed = {key: {"label": fields[key].label, "here": settings_page.words(fields[key], settings_page.current(c, fields[key])),
+                     "yaml": settings_page.words(fields[key], theirs)}
+               for key, theirs in settings_page.changed_here(c, cfg.load_yaml(), sources, sec).items()}
+    r = render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index, sp=settings_page,
+               values={key: settings_page.current(c, f) for key, f in fields.items()}, changed=changed, telegram=telegram,
+               summaries={s.id: settings_page.summary(s, c, telegram) for s in settings_page.SECTIONS},
+               signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
+               server=settings_page.server_rows(c) if section == "server" else [], tz=cfg.tz_name(c), env=c.env, **ctx)
+    if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
+        # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
+        r.headers["content-security-policy"] = guard.csp((to,))
+    return r
+
+
+@router.get("/settings", response_class=HTMLResponse)
+def settings_index(request: Request):
+    """The list of sections; on a computer the first section opens beside it."""
+    return _settings(request, settings_page.SECTIONS[0].id, index=True)
+
+
+@router.get("/settings/{section}", response_class=HTMLResponse)
+def settings_section(request: Request, section: str):
+    if section in settings_page.MOVED:
+        return RedirectResponse(f"/settings/{settings_page.MOVED[section]}", status_code=308)
+    if section not in settings_page.BY_ID and section != "signin":
+        return RedirectResponse("/settings", status_code=303)
+    return _settings(request, section, index=False)
+
+
+REBUILDS_FIGURES = {"importing", "analysis", "server"}
+LEAVES_FIGURES = {photos.SETTING, "import.schedule", "analysis.llm_hours"}  # of those sections, what no figure reads
+
+
+def _after_settings(conn, section: str, changed) -> str:
+    """Start the work a section's changed settings call for; says what was started."""
+    after, notes = cfg.Config.load(conn), ""
+    if section in REBUILDS_FIGURES and set(changed) - LEAVES_FIGURES:
+        jobs.enqueue(conn, "rollups", {}, priority=30)
+        notes += " The figures are being rebuilt."
+    if photos.SETTING in changed and not photos.on(after):
+        photos.keep_only(conn, [])
+    if "analysis.session_gap_hours" in changed:
+        notes += f" {rebuild.regroup_all(conn):,} chats are being grouped into conversations again."
+    if "analysis.own_model_reads" in changed:
+        notes += f" Summaries in {rebuild.resummarise_all(conn, after):,} chats are being written again."
+    return notes
+
+
+@router.post("/settings/{section}")
+async def save_settings(request: Request, section: str):
+    """Save one section. Nothing is stored unless every value in it is valid."""
+    if section in settings_page.MOVED:  # a form left open over the upgrade, whose fields are in other sections now
+        return RedirectResponse(f"/settings/{settings_page.MOVED[section]}?error=" + quote_plus(
+            "Settings moved while that page was open, so nothing was saved. Make the change here."), status_code=303)
+    sec = settings_page.BY_ID.get(section)
+    if sec is None:
+        return RedirectResponse("/settings", status_code=303)
+    form = await request.form()
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        changes = {}
+        try:
+            for row in sec.rows:
+                for f in row.fields:
+                    now = settings_page.current(c, f)
+                    if f.key in c.env:  # set in the server's environment, which wins: its control is disabled
+                        continue
+                    if f.kind not in ("bool", "tick") and f.key not in form:  # a control the page left out or disabled
+                        continue
+                    val = settings_page.parse(f, form.get(f.key), now)
+                    if val != now:
+                        changes[f.key] = val
+        except settings_page.Invalid as e:
+            return _go(f"/settings/{section}?error={quote_plus(str(e))}", "/settings")
+        rewrites = [k for k in settings_page.CONFIRM if k in changes]
+        if rewrites and form.get("confirmed") != "1":
+            return _settings_confirm(request, conn, c, sec, form, changes, rewrites)
+        for key, val in changes.items():
+            cfg.set_ui_setting(conn, key, val)
+        msg = "Saved." + _after_settings(conn, section, changes) if changes else "Nothing changed."
+    return _go(f"/settings/{section}?msg={quote_plus(msg)}", "/settings")
+
+
+def _settings_confirm(request, conn, c, sec, form, changes, rewrites, action=""):
+    """Before a change that rewrites summaries: what it does and how long it takes, with the form kept. action is
+    where the answer goes when it isn't the section's own save."""
+    secs = rebuild.seconds_per_summary(conn)
+    hours = rebuild.parse_hours(c.get("analysis.llm_hours"))
+    items = []
+    for key in rewrites:
+        f = settings_page.FIELDS[key]
+        if key == "analysis.session_gap_hours":
+            now = conn.execute("SELECT count(*) FROM sessions").fetchone()[0]
+            total, summarised = rebuild.conversations_with_gap(conn, c, float(changes[key]))
+            items.append({"title": f"Conversation gap: {settings_page.words(f, settings_page.current(c, f))} "
+                                   f"to {settings_page.words(f, changes[key])}",
+                          "lines": [f"Conversations now: {now:,}. With the new gap: {total:,}, of which "
+                                    f"{summarised:,} are in chats that get summaries.",
+                                    f"Every conversation that changes gets a new summary: up to {summarised:,}, "
+                                    f"{rebuild.how_long(summarised * secs)} on your own model."],
+                          "seconds": summarised * secs})
+        else:
+            n = rebuild.summaries_now(conn, c)
+            items.append({"title": f"What your own model reads: {settings_page.words(f, changes[key]).lower()}",
+                          "lines": [f"Every summary is written again: {n:,} conversations, "
+                                    f"{rebuild.how_long(n * secs)} on your own model.",
+                                    "Until each one is rewritten, its old summary stays."],
+                          "seconds": n * secs})
+    total = sum(i["seconds"] for i in items)
+    window = None
+    if hours:
+        span = (datetime.combine(date.today(), hours[1]) - datetime.combine(date.today(), hours[0])).seconds
+        nights = max(1, -(-int(total) // max(span, 1)))
+        window = (f"Summaries run only {hours[0]:%H:%M} to {hours[1]:%H:%M}, so this takes about {nights} "
+                  f"night{'s' if nights != 1 else ''}.")
+    fields = [(k, v) for k, v in form.multi_items() if k != "confirmed"]
+    return render(request, "settings_confirm.html", sec=sec, action=action or f"/settings/{sec.id}", items=items, fields=fields, window=window,
+                  each=round(secs), measured=secs != rebuild.FALLBACK_SECONDS)
+
+
+@router.post("/settings/{section}/reset")
+@router.post("/settings/{section}/reset/{key}")
+async def reset_settings(request: Request, section: str, key: str = ""):
+    """Go back to config.yaml, for one setting or for every one changed in the section: drop what the page stored.
+    It asks first where that writes summaries again, as saving the same value would. Going back for every setting never
+    switches sending to an outside model on: that takes its own button, or Yes on the page."""
+    sec = settings_page.BY_ID.get(section)
+    if sec is None or (key and all(key != f.key for r in sec.rows for f in r.fields)):
+        return RedirectResponse("/settings", status_code=303)
+    form = await request.form()
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        sources = dict(conn.execute("SELECT key, source FROM settings").fetchall())
+        changes = settings_page.changed_here(c, cfg.load_yaml(), sources, sec)
+        if key:
+            changes = {k: v for k, v in changes.items() if k == key}
+        stays_off = not key and changes.get("analysis.outside.enabled") is True
+        if stays_off:
+            del changes["analysis.outside.enabled"]
+        rewrites = [k for k in settings_page.CONFIRM if k in changes]
+        if rewrites and form.get("confirmed") != "1":
+            return _settings_confirm(request, conn, c, sec, form, changes, rewrites, action=request.url.path)
+        conn.execute("DELETE FROM settings WHERE key = ANY(%s) AND source = 'ui'", (list(changes),))
+        cfg.sync_yaml_to_settings(conn)
+        notes = _after_settings(conn, section, changes) if changes else ""
+    n = len(changes)
+    msg = (f"{settings_page.FIELDS[key].label} uses the config.yaml value again." if key else
+           f"{n} setting{'s use' if n != 1 else ' uses'} the config.yaml value again." if n else "Nothing changed.")
+    if stays_off:
+        notes += (" Sending to an outside model stays No here, though config.yaml says Yes. To switch it on, choose Yes, "
+                  "or use its own button under See what differs.")
+    return RedirectResponse(f"/settings/{sec.id}?msg={quote_plus(msg + notes)}", status_code=303)
+
+
+@router.post("/settings/revoke/{job_type}")
+def revoke(job_type: str):
+    with db.tx() as conn:
+        outbound.revoke_type(conn, job_type)
+    return RedirectResponse("/requests#approved", status_code=303)
