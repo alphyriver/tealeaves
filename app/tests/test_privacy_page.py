@@ -57,7 +57,7 @@ def test_every_part_explains_itself_when_empty(conn, key):
         assert part in page, part
 
 
-def test_a_waiting_request_can_be_approved_for_its_kind(conn, key):
+def test_a_waiting_request_can_be_approved_for_its_kind(conn, key, gate_open):
     from tealeaves.privacy import outbound
     jid = conn.execute("INSERT INTO jobs (queue, type, scope, dedupe_key, status) VALUES ('gpu', 'topics', '{}', 'k1', "
                        "'awaiting_approval') RETURNING id").fetchone()[0]
@@ -125,7 +125,7 @@ def test_kept_out_lists_excluded_and_forgotten_people(conn, key):
     conn.commit()
     client = _client()
     kept = _flat(client.get("/privacy").text.split('id="kept"')[1])
-    assert "Ana Excluded from profiles Include again" in kept and re.search(r"A forgotten person Forgotten on \d+", kept)
+    assert "Ana Kept out of profiles Include again" in kept and re.search(r"A forgotten person Forgotten on \d+", kept)
     ana = conn.execute("SELECT id FROM persons WHERE display_name = 'Ana'").fetchone()[0]
     res = client.post(f"/privacy/people/{ana}/include", follow_redirects=False)
     assert "Ana+is+included+again" in res.headers["location"]

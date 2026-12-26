@@ -154,7 +154,7 @@ def test_nothing_runs_before_the_owner_is_known(conn, monkeypatch, capsys):
 # ---------- a declined payload ----------
 
 @needs_db
-def test_a_declined_payload_stays_declined_after_its_kind_is_approved_or_previews_go_off(conn):
+def test_a_declined_payload_stays_declined_after_its_kind_is_approved_or_previews_go_off(conn, gate_open):
     from tealeaves.privacy import outbound
     from tealeaves.privacy.outbound import CleanPayload
     clean = CleanPayload({"messages": ["Person_001: hi"]}, [], "session_summary", _minted=True)
