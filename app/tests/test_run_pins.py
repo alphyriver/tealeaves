@@ -72,11 +72,13 @@ def test_took_in_seconds_minutes_and_hours():
 
 
 def test_back_paths_stay_on_this_site():
-    from tealeaves.api.app import _local_back
-    assert _local_back("/#runs", "/x") == "/#runs"
-    assert _local_back("//evil.example/", "/x") == "/x"
-    assert _local_back("https://evil.example/", "/x") == "/x"
-    assert _local_back(None, "/x") == "/x"
+    from tealeaves.api.app import _run_back
+
+    def back(value):
+        return _run_back(value, 7, "Pinned.").headers["location"]
+    assert back("/findings?page=2#runs") == "/findings?page=2&msg=Pinned.#runs"
+    for bad in ("//evil.example/", "https://evil.example/", "/\\evil.example", "/\t/evil.example", None):
+        assert back(bad) == "/runs/7?msg=Pinned."
 
 
 # ---------------------------------------------------------------- pins

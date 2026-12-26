@@ -104,6 +104,20 @@ def test_parse_each_kind_and_say_what_to_fix():
     assert parse(Field("x.y", "colour", "Colour"), "  teal ", None) == "teal"
 
 
+def test_a_number_is_read_with_its_unit_and_a_very_long_value_is_refused():
+    from tealeaves.api.settings_page import NUMBER_MAX, Field, Invalid, parse
+    size = Field("x.y", "int", "Size", low=1, high=5000)
+    for raw, n in (("3 hours", 3), ("2,000 words", 2000), (" 12 ", 12), ("1 000", 1000), ("7%", 7)):
+        assert parse(size, raw, None) == n, raw
+    assert parse(size, "3" + "x" * (NUMBER_MAX - 1), None) == 3
+    for bad in ("", "many", "0", "5001", "3 to 4", "about 3", "\u00b2", "3" + "x" * NUMBER_MAX, "9" * 5000):
+        with pytest.raises(Invalid, match="Size: enter a whole number from 1 to 5,000."):
+            parse(size, bad, None)
+    for bad in ("\u00b2", "9" * 5000):
+        with pytest.raises(Invalid, match="enter the number only"):
+            parse(_f("me.telegram_user_id"), bad, None)
+
+
 # ---------------------------------------------------------------- summary
 
 def test_each_section_sums_itself_up_in_a_few_words():

@@ -126,3 +126,15 @@ def test_client_address_through_the_proxy_is_the_right_most_untrusted_hop():
     # nothing usable in the header: the proxy's own address
     for bad in (None, "", " , ", "not-an-address", "192.168.1.9, unknown"):
         assert guard.client_address(_scope("10.20.0.1", bad), proxy) == "10.20.0.1"
+
+
+# ---------------------------------------------------------------- addresses to go back to
+
+def test_only_addresses_on_this_site_are_opened():
+    from tealeaves.api.guard import local_path
+    for ok in ("/", "/people?page=2&q=a%20b#done", "/findings#runs", "/ask?q=caf\u00e9", "/a//b", "/people?to=https://example.org"):
+        assert local_path(ok, "/x") == ok
+    for bad in (None, "", "people", "https://evil.example/", "javascript:alert(1)", "//evil.example", "///evil.example",
+                "/\\evil.example", "\\\\evil.example", "/people\\1", "/\t/evil.example", "/\n/evil.example", "/\r/evil.example",
+                "/\x0b/evil.example", "/\x00/evil.example", "/\x85/evil.example", " /people", "/people\n", "//[evil"):
+        assert local_path(bad, "/x") == "/x", bad

@@ -127,6 +127,8 @@ def test_a_pinned_run_exports_and_reads_back_with_the_same_numbers(conn, tmp_pat
     assert folder.parent == tmp_path and folder.name.endswith(f"-run-{count}")
     assert sorted(p.name for p in folder.iterdir()) == ["finding_values.parquet", "findings.parquet",
                                                          "manifest.json", "rollups.parquet"]
+    # the folder is named for the run as stored, not for the number as asked for
+    assert run_export.export_run(conn, f"00{count}", tmp_path, TZ)["folder"] == out["folder"]
     rollups = pq.read_table(folder / "rollups.parquet").to_pylist()
     back = {(r["scope"], r["person_id"], r["chat_id"], r["period"], r["period_start"], r["metric"]): r["value"]
             for r in rollups}

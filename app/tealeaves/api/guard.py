@@ -18,6 +18,8 @@ from __future__ import annotations
 import ipaddress
 import logging
 import os
+import re
+from urllib.parse import urlparse
 
 log = logging.getLogger(__name__)
 
@@ -111,6 +113,20 @@ class ProxyGuard:
                     "headers": [(b"content-type", b"text/plain; charset=utf-8"),
                                 (b"content-length", str(len(body)).encode())]})
         await send({"type": "http.response.body", "body": body})
+
+
+_LOCAL_PATH = re.compile(r"/(?!/)[^\x00-\x1f\x7f-\x9f]*")
+
+
+def local_path(value: str | None, default: str) -> str:
+    """value when it is an address on this site, else default (#320). Used wherever part of the address a page sends
+    someone to came with the request. A browser reads a backslash as a slash and drops tabs and line breaks, so an
+    address with any of them is refused."""
+    path = (value or "").replace("\\", "")
+    # the last two conditions are the form CodeQL knows as a guard
+    if path == value and _LOCAL_PATH.fullmatch(path) and not urlparse(path).netloc and not urlparse(path).scheme:
+        return path
+    return default
 
 
 UNSAFE_METHODS = {"POST", "PUT", "PATCH", "DELETE"}
