@@ -1,9 +1,12 @@
-# tealeaves for production, from released images. Each release has this file as compose.yaml and .env.example as
-# example.env: put both in an empty folder, rename example.env to .env, set what you need in it, then
-# `docker compose up -d`. docs/install/install.md goes through it step by step.
+# tealeaves, for anyone who wants to run it. It uses the released images and needs nothing else from the repository.
 #
-#   docker compose up -d                       the app with a model server of your own (LLM_* in .env)
-#   docker compose --profile ollama up -d      the app with the bundled Ollama on an NVIDIA GPU
+# Take this file and example.env from the latest release, not from main: main can be ahead of the released images.
+#   https://github.com/alphyriver/tealeaves/releases/latest
+# Put both in an empty folder, rename example.env to .env, look through it, then start with one of these.
+# docs/install/install.md goes through it step by step.
+#
+#   docker compose --profile ollama up -d      with the bundled Ollama, on an NVIDIA GPU
+#   docker compose up -d                       with a model server of your own (LLM_* in .env)
 #   add --profile obs                          to also start a VictoriaMetrics of its own for the metrics
 #
 # Settings: every config key can be set in .env as TEALEAVES__<KEY>, with a double underscore for each dot
@@ -16,7 +19,7 @@
 # key, the OIDC client secret) go in ./secrets, one file each, named as below; `keys` copies them into the volume on
 # each start, and a running service sees a changed one once restarted. Each service then mounts only the files it
 # reads, read-only, one at a time (#208). Back up pseudonym.key from the volume: without it the pseudonymised data
-# can't be read (docs/install/install.md says how).
+# can't be read (docs/install/first-steps.md says how).
 #
 # Needs Docker Engine 26 or later and Compose 2.30 or later (for volume subpaths). Every container drops all Linux
 # capabilities and can't gain privileges (#209); the web app, the MCP server and the importer run on a read-only root

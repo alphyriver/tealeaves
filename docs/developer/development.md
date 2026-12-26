@@ -67,5 +67,5 @@ The docs are sorted by who reads them, and [`docs/README.md`](../README.md) list
 - `developer/` is for changing the code, and `developer/history/` for what is no longer current.
 
 `tests/test_docs.py` fails when a link or a path to a docs page in the code leads nowhere, when a page isn't listed, and when a
-setting in `compose.example.yaml` is missing from the install guide or `.env.example`. Descriptions are generic: name a
+setting in `docker/docker-compose.yml` is missing from the install guide or `docker/example.env`. Descriptions are generic: name a
 product only where the reader needs its name, and use example values such as `example.com`.

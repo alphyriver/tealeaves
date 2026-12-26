@@ -21,15 +21,21 @@ import tempfile
 import tomllib
 from pathlib import Path
 
+import pip
 from pip._vendor.packaging.requirements import Requirement
+from pip._vendor.packaging.version import Version
 
 APP = Path(__file__).resolve().parent.parent
 REQ = APP / "requirements"
-# Packages that PyTorch caps and image.txt has newer: gpu.txt, installed last, puts PyTorch's version back. torch.txt
-# takes them from PyPI by address, as PyTorch's own index stops at an old version with a known vulnerability (#351).
+# Packages that torch.txt takes from PyPI by address, the newest that PyTorch allows, as PyTorch's own index stops at an
+# old version with a known vulnerability (#351). Where that is older than the one in image.txt, gpu.txt, installed last,
+# puts it back.
+# It takes from PyPI, too, what that index lists without a hash (unhashed, below).
 TORCH_CAPS = {"setuptools"}
 MADE_FROM = "# Made by tools/lock.sh from: "
 NEEDS = "# needs of image.txt: "
+# An older pip fills in a hash that the index doesn't give, from the wheel it downloads, so unhashed() would miss it.
+OLDEST_PIP = (26, 3, 1)
 
 
 def name_of(package: str) -> str:
@@ -118,6 +124,14 @@ def capped(packages: list[dict]) -> list[dict]:
     return resolve(asked, {}) if asked else []
 
 
+def unhashed(found: list[dict]) -> list[dict]:
+    """pip's report, from PyPI, of the packages PyTorch's index lists without a hash, at the same versions (#363)."""
+    missing = {name_of(i["metadata"]["name"]): i["metadata"]["version"] for i in found
+               if not i["download_info"]["archive_info"].get("hashes")}
+    asked = [f"{n}=={v}" for n, v in sorted(missing.items()) if n not in TORCH_CAPS]
+    return [i for i in resolve(asked, {}) if name_of(i["metadata"]["name"]) in missing] if asked else []
+
+
 def write(lock: str, args: list[str], fixed: dict[str, str], old: dict[str, str], without=frozenset(), image=None) -> None:
     """Resolve args with fixed's versions, and old's where they still fit, and write lock without those packages, with
     what they all need of image's."""
@@ -134,7 +148,7 @@ def write(lock: str, args: list[str], fixed: dict[str, str], old: dict[str, str]
     pinned = {name_of(i["metadata"]["name"]): (f"=={i['metadata']['version']}", i) for i in found}
     if lock == "torch.txt":  # installed from PyTorch's index alone, so what comes from PyPI goes in by its address
         pinned |= {name_of(i["metadata"]["name"]): (f" @ {i['download_info']['url']}", i)
-                   for i in capped([i["metadata"] for i in found])}
+                   for i in unhashed(found) + capped([i["metadata"] for i in found])}
     lines += [f"{n}{at} \\\n    --hash=sha256:{i['download_info']['archive_info']['hashes']['sha256']}"
               for n, (at, i) in sorted(pinned.items()) if n not in without]
     (REQ / lock).write_text("\n".join(lines) + "\n")
@@ -147,6 +161,8 @@ def main() -> None:
         return
     if (sys.version_info[:2], sys.platform, platform.machine()) != ((3, 12), "linux", "x86_64"):
         sys.exit("lock_gpu.py: the GPU locks can only be made with Python 3.12 on Linux x86-64")
+    if Version(pip.__version__).release < OLDEST_PIP:
+        sys.exit(f"lock_gpu.py: the GPU locks need pip {'.'.join(map(str, OLDEST_PIP))} or later, and this is {pip.__version__}")
     lock = REQ / "torch.txt"
     if not lock.exists() or lock.read_text().split("\n", 1)[0] != MADE_FROM + made_from()["torch.txt"]:
         write("torch.txt", torch_in_args(), {}, {})

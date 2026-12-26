@@ -410,7 +410,7 @@ def load_yaml() -> dict:
 # deployment: TEALEAVES__ and the key's dotted path in capitals, each dot written as a double underscore
 # (storage.photos is TEALEAVES__STORAGE__PHOTOS; single underscores stay part of a name). Values are read as YAML
 # (true, 42, [a, b]); a key whose default is text keeps exactly what was written. The environment wins over
-# config.yaml and the Settings page. docs/install/install.md has examples, and docs/reference/stability.md keeps these
+# config.yaml and the Settings page. docs/install/settings.md has examples, and docs/reference/stability.md keeps these
 # names with the keys.
 ENV_PREFIX = "TEALEAVES__"
 _warned_env: set[str] = set()
@@ -505,7 +505,7 @@ def _warn_env(env: EnvSettings) -> None:
             ("retired", env.retired, "The environment uses retired names, read as the new ones: %s. Rename them; a "
                                      "retired name stops working in a later release (docs/reference/stability.md)."),
             ("unknown", env.unknown, "The environment sets names tealeaves doesn't read: %s. Check their spelling "
-                                     "against docs/install/install.md."),
+                                     "against docs/install/settings.md."),
             ("problems", env.problems, "The environment sets values tealeaves can't use, so those keys keep their "
                                        "config.yaml or Settings value: %s.")):
         text = ", ".join(items)

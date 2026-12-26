@@ -9,11 +9,12 @@ People appear by name, so decide who can open Grafana.
 
 ## With everything in the stack
 
-`app/docker-compose.yml` ([building from source](../install/build-from-source.md)) starts a VictoriaMetrics and a Grafana
-of its own with `--profile obs`. Open <http://127.0.0.1:3000> and sign in as `admin` with the password in
-`secrets/grafana_admin_password`.
+An install built from source, with `docker-compose.build.yml`, starts a VictoriaMetrics and a Grafana of its own with
+`--profile obs`. Open <http://127.0.0.1:3000> and sign in as `admin` with the password that
+`docker compose exec grafana cat /run/secrets/tealeaves/grafana_admin_password` prints.
 
-The released `compose.yaml` starts only VictoriaMetrics with `--profile obs`. Use a Grafana of your own with it, as below.
+With the released images, `--profile obs` starts only VictoriaMetrics, because the dashboards are files in the repository.
+Use a Grafana of your own with it, as below.
 
 ## Your own VictoriaMetrics
 
@@ -45,5 +46,5 @@ The files are in [`app/grafana`](../../app/grafana) in the repository.
      the address in the postgres service's `ports` instead.
 4. Give it the password of the role it signs in with, `grafana_ro`. Mount the file at
    `/run/secrets/tealeaves/grafana_db_password`, or replace the `$__file{...}` line with the password itself.
-   - With `compose.yaml`: `docker compose exec api cat /run/secrets/tealeaves/grafana_db_password` prints it.
+   - With `docker-compose.yml`: `docker compose exec api cat /run/secrets/tealeaves/grafana_db_password` prints it.
    - With `app/docker-compose.yml`: it is `secrets/grafana_db_password`.

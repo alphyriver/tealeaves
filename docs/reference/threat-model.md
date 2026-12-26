@@ -1,6 +1,6 @@
 # Threat model
 
-What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md](privacy.md) lists what can leave the server; this page is about everyone who might try to get at the data. It holds for the released `compose.yaml` ([installing](../install/install.md)) and for `app/docker-compose.yml`, and was written for the 0.11.0 security review (#22).
+What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md](privacy.md) lists what can leave the server; this page is about everyone who might try to get at the data. It holds for the released `docker-compose.yml` ([installing](../install/install.md)) and for `app/docker-compose.yml`, and was written for the 0.11.0 security review (#22).
 
 ## What there is to protect
 
@@ -12,7 +12,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 | The Telegram login (a session gives full access to the account) | Postgres, encrypted with `session.key` | importer, api |
 | The single sign-on client secret | Postgres, encrypted with `session.key`, or `secrets/oidc_client_secret` | api |
 | Sign-in sessions and MCP tokens | Postgres, as SHA-256 hashes only | api, mcp |
-| Secret files: database passwords, keys, the admin password, model API keys | With `compose.yaml`, the `keys` volume; with `app/docker-compose.yml`, `app/secrets/`. One file each, group 10001, mode 640 | only the services that read each one |
+| Secret files: database passwords, keys, the admin password, model API keys | With `docker-compose.yml`, the `keys` volume; with `app/docker-compose.yml`, `app/secrets/`. One file each, group 10001, mode 640 | only the services that read each one |
 | Backups | `backups/`, or `BACKUP_DIR`, encrypted with age to a public key | you, with the private key, off the server |
 
 ## Who might try
@@ -106,7 +106,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 Replace the secret, then do what the table says:
 
 - **With `app/docker-compose.yml`**, replace the file in `app/secrets/`, and keep group 10001 and mode 640.
-- **With `compose.yaml`**, a secret that comes from elsewhere is a file in `secrets/`: change it, then run `docker compose up -d` and `docker compose restart`. One that tealeaves made is kept in the `keys` volume and never replaced from `secrets/`, so write the new value there:
+- **With `docker-compose.yml`**, a secret that comes from elsewhere is a file in `secrets/`: change it, then run `docker compose up -d` and `docker compose restart`. One that tealeaves made is kept in the `keys` volume and never replaced from `secrets/`, so write the new value there:
 
   ```bash
   printf '%s' 'the-new-value' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/admin_password'

@@ -37,7 +37,7 @@ header ([why](reverse-proxy.md#if-the-proxy-signs-people-in)).
 ## Summaries and other model jobs
 
 **Model jobs fail at once, and the `litellm` or `ollama` log says a model wasn't found.** The bundled Ollama starts empty. Run the three `ollama pull` commands from
-[installing](../install/install.md#from-an-empty-folder-to-a-running-app), then press Try again on Status.
+[local models](../install/local-models.md#the-bundled-ollama), then press Try again on Status.
 `docker compose exec ollama ollama list` shows which models it has. With your own model server, check that the `LLM_*` lines
 use the ids it lists at `/v1/models`.
 
@@ -93,8 +93,8 @@ folder may not be writable for user 999.
 
 ## Signing in
 
-**The admin password is lost.** With `compose.yaml`, step 5 of
-[installing](../install/install.md#from-an-empty-folder-to-a-running-app) prints it. With `app/docker-compose.yml`, it is in
+**The admin password is lost.** With `docker-compose.yml`, the last step of
+[installing](../install/install.md) prints it. With `app/docker-compose.yml`, it is in
 `secrets/admin_password`.
 
 **No admin can sign in**, for example because single sign-on is broken and the built-in admin is off. From the server, bring the

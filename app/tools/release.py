@@ -5,8 +5,8 @@ The version lives in five places, plus release-please's manifest:
   app/pyproject.toml              [project] version
   app/tealeaves/__init__.py    __version__
   app/docker-compose.yml          the default image tag, ${TEALEAVES_TAG:-X.Y.Z}
-  compose.example.yaml            the same, for the released images
-  .env.example                    TEALEAVES_TAG=X.Y.Z, commented out
+  docker/docker-compose.yml       the same, for the released images
+  docker/example.env              TEALEAVES_TAG=X.Y.Z, commented out
   .release-please-manifest.json   the last released version
 
 Usage (from anywhere in the repo, standard library only):
@@ -28,8 +28,8 @@ ROOT = Path(__file__).resolve().parents[2]
 PYPROJECT = ROOT / "app" / "pyproject.toml"
 INIT = ROOT / "app" / "tealeaves" / "__init__.py"
 COMPOSE = ROOT / "app" / "docker-compose.yml"
-EXAMPLE = ROOT / "compose.example.yaml"
-ENV_EXAMPLE = ROOT / ".env.example"
+EXAMPLE = ROOT / "docker" / "docker-compose.yml"
+ENV_EXAMPLE = ROOT / "docker" / "example.env"
 MANIFEST = ROOT / ".release-please-manifest.json"   # release-please's record of the last release
 
 SEMVER = re.compile(r"^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$")
@@ -53,8 +53,8 @@ def versions() -> dict[str, list[str]]:
         "app/pyproject.toml": [m.group(2) for m in PYPROJECT_RE.finditer(py[a:b])],
         "app/tealeaves/__init__.py": [m.group(2) for m in INIT_RE.finditer(INIT.read_text())],
         "app/docker-compose.yml": [m.group(2) for m in COMPOSE_RE.finditer(COMPOSE.read_text())],
-        "compose.example.yaml": [m.group(2) for m in COMPOSE_RE.finditer(EXAMPLE.read_text())],
-        ".env.example": [m.group(2) for m in ENV_RE.finditer(ENV_EXAMPLE.read_text())],
+        "docker/docker-compose.yml": [m.group(2) for m in COMPOSE_RE.finditer(EXAMPLE.read_text())],
+        "docker/example.env": [m.group(2) for m in ENV_RE.finditer(ENV_EXAMPLE.read_text())],
         ".release-please-manifest.json": [json.loads(MANIFEST.read_text()).get(".", "")] if MANIFEST.exists() else [],
     }
 

@@ -16,6 +16,7 @@ cd "$(dirname "$0")/.."
 mode="${1:-}"
 case "$mode" in "" | --upgrade | --check) ;; *) echo "usage: bash tools/lock.sh [--upgrade | --check]" >&2; exit 2 ;; esac
 PIP_TOOLS="pip-tools==7.7.0"
+PIP="pip==26.3.1"   # the base image's is older, and lock_gpu.py needs this one or later (OLDEST_PIP)
 LOCKS=(requirements/image.txt requirements/test.txt requirements/audit.txt)
 
 compile() {   # compile <output> <extras...>, from pyproject.toml; or compile <output> --from <file.in>
@@ -42,7 +43,7 @@ if [ "${TEALEAVES_LOCK_INSIDE:-}" != 1 ] && ! python3 -c 'import sys; sys.exit(s
   # Not Python 3.12 here: resolve inside the Dockerfile's base image instead.
   exec docker run --rm --platform linux/amd64 -v "$PWD:/src" -w /src -e TEALEAVES_LOCK_INSIDE=1 -e HOME=/tmp \
     --user "$(id -u):$(id -g)" python:3.12-slim \
-    bash -c "pip install --quiet --user '$PIP_TOOLS' && PATH=/tmp/.local/bin:\$PATH bash tools/lock.sh $mode"
+    bash -c "pip install --quiet --user '$PIP' '$PIP_TOOLS' && PATH=/tmp/.local/bin:\$PATH bash tools/lock.sh $mode"
 fi
 python3 -c 'import piptools' 2>/dev/null \
   || python3 -m pip install --quiet "$PIP_TOOLS" 2>/dev/null || python3 -m pip install --quiet --user "$PIP_TOOLS"

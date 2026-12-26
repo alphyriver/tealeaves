@@ -33,6 +33,6 @@ def test_each_pushed_image_is_attested_by_its_digest(name):
 def test_the_notes_say_how_to_check_an_image():
     for name in ("release.yml", "prerelease.yml"):
         assert "gh attestation verify oci://" in (WORKFLOWS / name).read_text()
-    docs = (WORKFLOWS.parents[1] / "docs" / "install" / "install.md").read_text()
+    docs = (WORKFLOWS.parents[1] / "docs" / "install" / "updating.md").read_text()
     assert "gh attestation verify oci://ghcr.io/alphyriver/tealeaves/app:X.Y.Z -R alphyriver/tealeaves" in docs
     assert "Enterprise Cloud" not in docs
