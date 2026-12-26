@@ -32,9 +32,7 @@ The memory and database figures come from one install (0.11.0), so take them as 
 
 ## From an empty folder to a running app
 
-1. Get the two files of the latest release. They need 0.12.0 or later: until that is on the
-   [releases page](https://github.com/alphyriver/tealeaves/releases/latest), the downloads below answer 404, and
-   you can try the [demo](../../README.md#try-it-with-demo-data) instead.
+1. Get the two files of the [latest release](https://github.com/alphyriver/tealeaves/releases/latest):
 
    ```bash
    mkdir tealeaves && cd tealeaves
