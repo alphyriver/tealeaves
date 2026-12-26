@@ -25,7 +25,7 @@ def test_buttons_and_fields_share_one_height():
 
 def test_on_a_phone_they_are_44px():
     phone = _phone_css()
-    for selector in ("button, a.button-link", "input:not([type=checkbox]):not([type=radio]), select", ".revoke > summary"):
+    for selector in ("button, button.link, a.button-link", "input:not([type=checkbox]):not([type=radio]), select", ".revoke > summary"):
         assert "min-height: 44px;" in _rule(selector, phone), selector
 
 

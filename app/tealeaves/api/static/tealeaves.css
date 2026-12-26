@@ -680,7 +680,8 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   table.metrics td:first-child { grid-column: 1; font-size: inherit; color: var(--ink); }
   table.metrics td.status { grid-column: 2; grid-row: 1; }
   table.metrics td:empty { display: none; }
-  button, a.button-link { min-height: 44px; white-space: normal; }
+  th, td { padding-inline: 0.45rem; }  /* room for one more word in a table that doesn't stack */
+  button, button.link, a.button-link { min-height: 44px; white-space: normal; }
   input:not([type=checkbox]):not([type=radio]), select { min-height: 44px; }
   label:has(> input:is([type=checkbox], [type=radio])):not(.box, .panas *) { padding-block: 0.7rem; }
   .revoke > summary { min-height: 44px; }
