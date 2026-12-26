@@ -166,5 +166,5 @@ def test_a_skipped_group_is_not_counted_but_its_people_stay_on_the_list(conn):
     assert " 70 " in row(before, "Ana") and " 40 " in row(after, "Ana")
     assert " 30 " in row(before, "Joanne") and "not analysed" not in row(before, "Joanne")
     assert "Climbing (not analysed) 0" in row(after, "Joanne")
-    assert "One to one, Climbing (not analysed) 40" in row(after, "Ana") and row(after, "Ana").endswith("1 Track")
+    assert "One to one, Climbing (not analysed) 40" in row(after, "Ana") and row(after, "Ana").endswith(" 1")
     assert row(after, "Ken") == row(before, "Ken")
