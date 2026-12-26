@@ -139,7 +139,7 @@ SECTIONS = [
             "limit.",
             [Field("analysis.outside.monthly_token_budget", "int", "Monthly budget", "tokens", low=0, high=10 ** 10)],
             outside=True),
-        Row("checks", "Checks before sending",
+        Row("checks", "Privacy checks",
             "Anything that leaves goes through these, answers to connected apps included. The extra check has your own "
             "model reread each payload: slower, catches more.",
             [Field("anonymiser.presidio", "bool", "Name finder (Presidio)"),
@@ -339,7 +339,7 @@ def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
         ("Server for connected apps",
          (f"On, {c.get('mcp.rate_limit_per_minute')} calls a minute for each token" if c.get("mcp.enabled", True)
           else "Off") + (f", at {c.get('mcp.public_url')}" if c.get("mcp.public_url") else "")
-         + (f"; Connected apps checks it at {c.get('mcp.internal_url')}" if c.get("mcp.internal_url") else ""),
+         + (f"; the Apps page checks it at {c.get('mcp.internal_url')}" if c.get("mcp.internal_url") else ""),
          ("mcp.enabled", "mcp.rate_limit_per_minute", "mcp.public_url", "mcp.internal_url")),
     ]
 

@@ -7,7 +7,7 @@
   api                       run the settings and approvals web page
   mcp                       run the MCP server
   push-metrics              push rollups and pipeline metrics to VictoriaMetrics now, even if unchanged
-  telegram-login            log in for the Telegram API pull from a terminal (the web UI's Add chats page does the same)
+  telegram-login            log in for the Telegram API pull from a terminal (the web UI's Import page does the same)
   anonymiser-eval [FILE]    measure how much the anonymiser catches on a labelled test set
   anonymiser-eval --archive measure it on your own chats, with your contacts' names standing in for unknown names
   names                     run the name-detection model service the anonymiser asks
@@ -16,7 +16,7 @@
   sentiment-check           compare the mood model at full and half precision before turning half on
   rescore                   score every message's mood again, then count again
   slots-check               compare summaries made one at a time and several at once, before adding model slots
-  pin RUN [--note N] [--off]  pin an analysis run as a baseline (Status and /runs do the same), or unpin it
+  pin RUN [--note N] [--off]  pin an analysis run as a baseline (Findings and Runs do the same), or unpin it
   regression --baseline RUN --candidate RUN
                             compare analysis runs with a pinned baseline; exits 1 when a tolerance is broken
   synth --out PATH          write a synthetic Telegram export for testing
@@ -288,7 +288,7 @@ def cmd_anonymiser_eval(a):
             print(f"  people a trained model never saw: not measured, as {why}")
         elif model.get("groups"):
             print(f"  people a trained model never saw: measured in {model['groups']} groups when it was trained; the "
-                  f"checks before sending show the figure")
+                  f"privacy checks show the figure")
         elif split is None:
             print("  people a trained model never saw: not measured, as it isn't known here which names those are. If "
                   "you have just trained it again, restart the names service; if not, train it again with "

@@ -25,7 +25,7 @@ def _flat(html):
 
 
 def _body(url="/chats"):
-    """The page without the contents list, whitespace collapsed."""
+    """The page without the menu, whitespace collapsed."""
     return " ".join(_client().get(url).text.split("</nav>", 1)[1].split())
 
 
@@ -274,7 +274,7 @@ def test_new_chats_are_asked_about_first(conn):
     assert "2 new chats since the last pull" in asked and "Hana Sato" in asked and "Book club" in asked and "Old friend" not in asked
     assert 'aria-label="Don\'t pull Hana Sato"' in asked and "Pull all" not in asked
     assert "Hana Sato</b>, a direct chat" in asked and "Book club</b>, a group of 14 people" in asked
-    assert '<span>Chats</span><span class="count">2 new</span>' in _client().get("/chats").text  # the Contents say it too
+    assert '<span>Chats</span><span class="count">2 new</span>' in _client().get("/chats").text  # the menu says it too
     assert "Hana Sato new Direct" in _row("Hana Sato")[0]
     assert 'href="/chats#new">Decide about 2 chats</a>' in _client().get("/").text
     _choose("no", pid="2")
@@ -385,7 +385,7 @@ def test_people_kept_out_are_listed_with_the_chats_kept_out(conn):
     people = _body("/chats?show=out").split('id="people"')[1]
     assert f'href="/people/{ben}">Ben</a>' in people and "A forgotten person" in people and "Forgotten on" in people
     assert "Kept out of profiles" in people
-    assert people.count("/include") == 1 and "Kept out entirely" not in _client().get("/sharing").text
+    assert people.count("/include") == 1 and "Kept out entirely" not in _client().get("/requests").text
     res = _client().post(f"/chats/people/{ben}/include", follow_redirects=False)
     assert res.headers["location"].startswith("/chats?show=out&msg=Included+again")
     assert conn.execute("SELECT excluded FROM persons WHERE id = %s", (ben,)).fetchone()[0] is False

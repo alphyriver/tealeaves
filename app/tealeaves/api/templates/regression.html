@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block title %}Regression check {{ rep.id }}{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/log">Analysis log</a> / Regression check {{ rep.id }}</p>{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/findings">Findings</a> / Regression check {{ rep.id }}</p>{% endblock %}
 {% macro runs(side) -%}
 {%- if side.runs|length == 1 %}run {{ side.runs[0] }}{% else %}runs {{ side.given }} ({{ side.runs|length }} runs){% endif -%}
 {%- endmacro %}

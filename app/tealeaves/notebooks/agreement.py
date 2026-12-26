@@ -4,7 +4,7 @@
 # For each metric a model makes, how far the local model and the reviewing model agree, from the newest check status (#36):
 # rank agreement (Spearman's rho) over people or conversations, or Cohen's kappa for a label. Read through the
 # dashboards' role only. Run it with `python -m tealeaves.notebooks.agreement` in the app container, or open it
-# as a notebook. Write the question and what you expect in the analysis log first.
+# as a notebook. Write the question and what you expect on the Findings page first.
 
 # %%
 from __future__ import annotations

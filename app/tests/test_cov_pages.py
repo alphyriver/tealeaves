@@ -1,7 +1,7 @@
 """The web pages' less travelled paths: Status when its notes are garbled or old, failed jobs naming who they
 were about, the Telegram login steps with Telegram itself faked, People and person actions that go wrong
 (bad field, wrong confirm word, nobody there), chats in every state, Privacy decisions, events with bad input,
-and Connected apps' wording for times, failed calls and a configured address.
+and the Apps page's wording for times, failed calls and a configured address.
 
 Needs DATABASE_URL (see conftest.py); skipped without it.
 """
@@ -19,7 +19,7 @@ NOW = datetime.now(timezone.utc)
 SG = ZoneInfo("Asia/Singapore")
 
 
-from test_add_chats_page import logged_in  # noqa: E402,F401  (fixture: Telegram set up and logged in)
+from test_import_page import logged_in  # noqa: E402,F401  (fixture: Telegram set up and logged in)
 
 
 def _client():
@@ -140,7 +140,7 @@ def test_import_page_says_when_the_next_nightly_pull_starts(conn, logged_in):
     cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", True)
     cfg.set_ui_setting(conn, "import.schedule", "15 4 * * *")
     conn.commit()
-    page = _flat(_client().get("/add-chats").text)
+    page = _flat(_client().get("/import").text)
     assert "Pulls run each night at 04:15." in page
 
 
@@ -214,9 +214,9 @@ def test_logging_in_with_a_code_clears_the_signed_out_note(conn, fake_telegram):
     tg.mark_signed_out(conn, "session ended elsewhere")
     conn.commit()
     client = _client()
-    assert _loc(client.post("/add-chats/login/phone", data={"phone": "+6591234567"}, follow_redirects=False)) == ("/add-chats", {})
+    assert _loc(client.post("/import/login/phone", data={"phone": "+6591234567"}, follow_redirects=False)) == ("/import", {})
     assert _account(conn)["pending_step"] == "code"
-    path, q = _loc(client.post("/add-chats/login/code", data={"code": "12345"}, follow_redirects=False))
+    path, q = _loc(client.post("/import/login/code", data={"code": "12345"}, follow_redirects=False))
     assert q == {"msg": "Connected. Get your chat list, then choose what to pull."}
     assert cfg.get_state(conn, "telegram_signed_out") is None  # pulls carry on
     assert fake_telegram == [("phone", "+6591234567"), ("code", "12345")]
@@ -224,28 +224,28 @@ def test_logging_in_with_a_code_clears_the_signed_out_note(conn, fake_telegram):
 
 def test_a_login_error_is_shown_and_what_it_saved_is_kept(conn, fake_telegram):
     client = _client()
-    client.post("/add-chats/login/phone", data={"phone": "+6591234567"})
-    _, q = _loc(client.post("/add-chats/login/code", data={"code": "00000"}, follow_redirects=False))
+    client.post("/import/login/phone", data={"phone": "+6591234567"})
+    _, q = _loc(client.post("/import/login/code", data={"code": "00000"}, follow_redirects=False))
     assert q == {"error": "The code expired. Ask for a new one."}
     assert _account(conn)["pending_step"] is None  # the cleared login was committed despite the error
 
 
 def test_an_unexpected_telegram_failure_names_only_the_error_type(conn, fake_telegram):
-    _, q = _loc(_client().post("/add-chats/login/code", data={"code": "crash"}, follow_redirects=False))
+    _, q = _loc(_client().post("/import/login/code", data={"code": "crash"}, follow_redirects=False))
     assert q == {"error": "Telegram returned an error: RuntimeError"}
     assert "9123" not in q["error"]  # nothing from the request's details
 
 
 def test_two_step_password_cancel_logout_and_refresh(conn, fake_telegram):
     client = _client()
-    _, q = _loc(client.post("/add-chats/login/password", data={"password": "hunter2"}, follow_redirects=False))
+    _, q = _loc(client.post("/import/login/password", data={"password": "hunter2"}, follow_redirects=False))
     assert q["msg"].startswith("Connected.") and _account(conn)["session_enc"] == b"session"
-    _, q = _loc(client.post("/add-chats/dialogs/refresh", follow_redirects=False))
+    _, q = _loc(client.post("/import/dialogs/refresh", follow_redirects=False))
     assert q == {"msg": "Telegram lists 7 chats. Choose which to pull."}
-    _, q = _loc(client.post("/add-chats/logout", follow_redirects=False))
+    _, q = _loc(client.post("/import/logout", follow_redirects=False))
     assert q["msg"].startswith("Disconnected.") and _account(conn)["session_enc"] is None
-    _, q = _loc(client.post("/add-chats/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))
-    assert _loc(client.post("/add-chats/login/cancel", follow_redirects=False)) == ("/add-chats", {})
+    _, q = _loc(client.post("/import/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))
+    assert _loc(client.post("/import/login/cancel", follow_redirects=False)) == ("/import", {})
     assert _account(conn)["pending_step"] is None
 
 
@@ -253,16 +253,16 @@ def test_pull_now_and_resume_need_a_login_then_ask_the_importer(conn):
     from tealeaves import config as cfg
     from tealeaves import telegram_account as tg
     client = _client()
-    for url in ("/add-chats/pull", "/imports/resume"):
+    for url in ("/import/pull", "/import/resume"):
         _, q = _loc(client.post(url, follow_redirects=False))
         assert q == {"error": "Log in to Telegram first."}
     assert cfg.get_state(conn, "telegram_pull_requested_at") is None
     tg.DbStore(conn).save(session_enc=b"session")
     conn.commit()
-    _, q = _loc(client.post("/add-chats/pull", follow_redirects=False))
+    _, q = _loc(client.post("/import/pull", follow_redirects=False))
     assert q["msg"].startswith("Pull queued")
     assert cfg.get_state(conn, "telegram_pull_reason") == "pull_now"
-    assert _loc(client.post("/imports/resume", follow_redirects=False)) == ("/chats", {})
+    assert _loc(client.post("/import/resume", follow_redirects=False)) == ("/chats", {})
     assert cfg.get_state(conn, "telegram_pull_reason") == "resume"
 
 
@@ -480,15 +480,15 @@ def test_declining_a_request_fails_its_job_and_nothing_is_sent(conn):
     jid, pid = _pending(conn, "topics", "t1")
     conn.commit()
     client = _client()
-    res = client.post(f"/sharing/waiting/{pid}", data={"action": "send it anyway"}, follow_redirects=False)
-    assert res.headers["location"] == "/sharing#waiting"
+    res = client.post(f"/requests/waiting/{pid}", data={"action": "send it anyway"}, follow_redirects=False)
+    assert res.headers["location"] == "/requests#waiting"
     assert conn.execute("SELECT status FROM outbound_pending WHERE id = %s", (pid,)).fetchone()[0] == "pending"
     res = client.post(f"/approvals/{pid}", data={"action": "reject"}, follow_redirects=False)  # the old address
     assert "Declined.+Nothing+was+sent." in res.headers["location"]
     assert conn.execute("SELECT status FROM outbound_pending WHERE id = %s", (pid,)).fetchone()[0] == "rejected"
     assert conn.execute("SELECT status, last_error FROM jobs WHERE id = %s", (jid,)).fetchone() == \
         ("failed", "payload rejected by you")
-    res = client.post(f"/sharing/waiting/{pid}", data={"action": "approve"}, follow_redirects=False)
+    res = client.post(f"/requests/waiting/{pid}", data={"action": "approve"}, follow_redirects=False)
     assert "no+longer+waiting" in res.headers["location"]
     assert conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0] == 0
 
@@ -499,14 +499,14 @@ def test_approving_a_kind_releases_the_other_requests_of_that_kind_only(conn):
     j2, p2 = _pending(conn, "topics", "t2")
     j3, p3 = _pending(conn, "open_loops", "o1")
     conn.commit()
-    _client().post(f"/sharing/waiting/{p1}", data={"action": "approve_type"})
+    _client().post(f"/requests/waiting/{p1}", data={"action": "approve_type"})
     status = dict(conn.execute("SELECT id, status FROM outbound_pending").fetchall())
     assert status == {p1: "approved", p2: "approved_by_type", p3: "pending"}
     jobs = dict(conn.execute("SELECT id, status FROM jobs").fetchall())
     assert jobs == {j1: "pending", j2: "pending", j3: "awaiting_approval"}
     assert outbound.approved_types(conn) == ["topics"]
     res = _client().post("/settings/revoke/topics", follow_redirects=False)  # the old Settings address
-    assert res.headers["location"] == "/sharing#approved" and outbound.approved_types(conn) == []
+    assert res.headers["location"] == "/requests#approved" and outbound.approved_types(conn) == []
 
 
 # ---------------------------------------------------------------- events
@@ -522,7 +522,7 @@ def test_editing_an_event_with_bad_input_says_what_to_fix(conn):
     assert conn.execute("SELECT text FROM annotations WHERE id = %s", (aid,)).fetchone()[0] == "Moved to Tampines"
 
 
-# ---------------------------------------------------------------- connected apps
+# ---------------------------------------------------------------- apps
 
 def test_how_long_ago_in_words():
     from tealeaves.api.app import _since_words
@@ -548,7 +548,7 @@ def secrets(tmp_path, monkeypatch):
     return tmp_path
 
 
-def test_connected_apps_shows_the_configured_address_and_a_failed_call(conn, secrets, tmp_path, monkeypatch):
+def test_apps_shows_the_configured_address_and_a_failed_call(conn, secrets, tmp_path, monkeypatch):
     from tealeaves import config as cfg
     yml = tmp_path / "config.yaml"
     yml.write_text("mcp:\n  public_url: https://tealeaves.example.lan/mcp\n")
@@ -584,15 +584,15 @@ def test_telegram_login_steps_have_a_limit(conn, fake_telegram):
     """#6: three phone numbers in 15 minutes (each makes Telegram send a code), eight codes or passwords."""
     client = _client()
     for _ in range(3):
-        assert _loc(client.post("/add-chats/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))[1] == {}
-    _, q = _loc(client.post("/add-chats/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))
+        assert _loc(client.post("/import/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))[1] == {}
+    _, q = _loc(client.post("/import/login/phone", data={"phone": "+6591234567"}, follow_redirects=False))
     assert q == {"error": "Too many tries. Try again in 15 minutes."}
     assert len([c for c in fake_telegram if c[0] == "phone"]) == 3  # the fourth never reached Telegram
     for _ in range(8):
-        client.post("/add-chats/login/code", data={"code": "00000"})
-    _, q = _loc(client.post("/add-chats/login/password", data={"password": "hunter2"}, follow_redirects=False))
+        client.post("/import/login/code", data={"code": "00000"})
+    _, q = _loc(client.post("/import/login/password", data={"password": "hunter2"}, follow_redirects=False))
     assert q["error"].startswith("Too many tries.")
     conn.execute("UPDATE auth_failures SET at = at - interval '15 minutes'")
     conn.commit()
-    _, q = _loc(client.post("/add-chats/login/password", data={"password": "hunter2"}, follow_redirects=False))
+    _, q = _loc(client.post("/import/login/password", data={"password": "hunter2"}, follow_redirects=False))
     assert q["msg"].startswith("Connected.")  # the window moved on

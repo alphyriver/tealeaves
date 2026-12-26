@@ -1,16 +1,16 @@
 {% extends "base.html" %}{% from "_pager.html" import pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_chat_pull.html" import pull_form with context %}{% block title %}Chats{% endblock %}
-{% block actions %}<a class="button-link" href="/add-chats">Add chats</a>{% endblock %}
+{% block actions %}<a class="button-link" href="/import">Import chats</a>{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% set can_edit = not (request.state.account and request.state.account.access == 'user') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 {% if not counts.all and not counts.left %}
-{% call notice("No chats yet.", "Every chat you pull from Telegram or upload as an export is listed here, with how far it is stored.", 'calm') %}<a class="button-link" href="/add-chats">Add chats</a>{% endcall %}
+{% call notice("No chats yet.", "Every chat you pull from Telegram or upload as an export is listed here, with how far it is stored.", 'calm') %}<a class="button-link" href="/import">Import chats</a>{% endcall %}
 {% include "_chats_imports.html" %}
 {% else %}
 <p class="lede">Every chat tealeaves knows about{% if listed %}, and whether it is pulled {{ 'each night' if nightly else 'from Telegram' }}. {{ "{:,}".format(counts.night) }} of {{ "{:,}".format(counts.all) }} {{ 'is' if counts.night == 1 else 'are' }}{{ ', when you ask' if not nightly }}{% if pulled %}; the last pull, {{ pulled.when }}, brought {{ "{:,}".format(pulled.new) }} message{{ 's' if pulled.new != 1 }}{% endif %}{% endif %}.</p>
 {% if listed and not connected %}
-{% call notice("Telegram isn't connected, so nothing is pulled.", "What you choose here is kept for when it is connected again.", '', 'not-connected') %}<a class="button-link" href="/add-chats#telegram">Connect Telegram</a>{% endcall %}
+{% call notice("Telegram isn't connected, so nothing is pulled.", "What you choose here is kept for when it is connected again.", '', 'not-connected') %}<a class="button-link" href="/import#telegram">Connect Telegram</a>{% endcall %}
 {% endif %}
 
 {% if asked %}
@@ -55,7 +55,7 @@
 </table>
 {{ pager_of('/chats', paged, {'q': q, 'show': show if show != 'all' else ''}, anchor='#chatlist') }}
 {% if show != 'left' %}<p class="key">Listed by messages. Keep out leaves a chat out of every number and summary, and keeps what is stored; deleting a chat is on its own page.</p>{% endif %}
-{% if creds and connected and can_edit %}<form method="post" action="/add-chats/dialogs/refresh"><button class="link">Refresh the list from Telegram</button></form>{% endif %}
+{% if creds and connected and can_edit %}<form method="post" action="/import/dialogs/refresh"><button class="link">Refresh the list from Telegram</button></form>{% endif %}
 {% if can_pull > 1 and can_edit %}
 <details class="folded"><summary>Change all {{ "{:,}".format(can_pull) }} at once</summary>
 <form class="bulk" method="post" action="/chats/pulling"><input type="hidden" name="which" value="shown"><input type="hidden" name="q" value="{{ q }}"><input type="hidden" name="show" value="{{ show }}">

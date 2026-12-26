@@ -1,6 +1,6 @@
-"""Connected apps and MCP tokens (#44): a token's value is shown once and only its hash is kept; rotating
+"""Apps and MCP tokens (#44): a token's value is shown once and only its hash is kept; rotating
 keeps the old value for 10 minutes; revoking and expiry stop a token at once; each token lists and calls only
-the tools in its scope; every call is recorded with its token, and what it returned is on Waiting and sent.
+the tools in its scope; every call is recorded with its token, and what it returned is on the Requests page.
 Needs DATABASE_URL (see conftest.py)."""
 import os
 import re
@@ -187,7 +187,7 @@ def test_tokens_scope_and_call_record_through_the_server(conn, secrets):
     # the server token keeps its first five tools, so its row names them rather than "All read tools" (#1)
     assert ("List people (as stand-ins), A person&#39;s profile, Your own profile, Metrics over time, Open loops "
             "Retire it on the server") in page
-    assert 'Connected app laptop' in _flat(c.get("/sharing").text)
+    assert 'Connected app laptop' in _flat(c.get("/requests").text)
     every = _flat(c.get("/apps/calls").text)
     assert "open_loops, person all" in every and "Refused: this token may not use that tool" in every
     assert "the server token" in every
@@ -248,7 +248,7 @@ def test_page_when_nothing_is_set_up(conn, secrets):
     page = _flat(_client().get("/apps").text)
     assert "No tokens yet" in page and "No calls yet" in page
     assert "can't connect over the internet yet" in page and ":8081/mcp" in page
-    assert "Sharing Waiting and sent Connected apps" in page.split("Settings")[0]  # in the contents
+    assert "Sharing Requests Apps" in page.split("Settings")[0]  # in the menu
 
 
 # ---- the live check of the MCP server (#17) ----

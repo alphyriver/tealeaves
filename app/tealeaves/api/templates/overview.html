@@ -4,7 +4,7 @@
 <div class="firstrun" data-key="lede"><p class="title">Nothing has been read yet.</p>
 <p>tealeaves reads your chats on this server and draws how your conversations change over time. Start by connecting
 Telegram, or by uploading an export of one chat.</p>
-<div class="acts">{% if o.creds %}<a class="button-link primary-link" href="/add-chats#telegram">Connect Telegram</a>{% endif %}<a class="button-link" href="/add-chats#upload">Upload an export</a></div>
+<div class="acts">{% if o.creds %}<a class="button-link primary-link" href="/import#telegram">Connect Telegram</a>{% endif %}<a class="button-link" href="/import#upload">Upload an export</a></div>
 {% if not o.creds %}<p class="muted">Connecting Telegram needs API access set up on the server first (see the README), so uploading an export is the way in for now.</p>{% endif %}
 </div>
 {% else %}

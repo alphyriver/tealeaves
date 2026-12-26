@@ -1,0 +1,14 @@
+{% extends "base.html" %}{% from "_imports.html" import imports_table %}{% from "_pager.html" import pager %}
+{% block title %}Import history{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/import">Import</a></p>{% endblock %}
+{% block body %}
+<p class="lede">Every way messages came in, newest first: Telegram pulls and the exports you uploaded. A message
+that arrives twice is stored once, so the New column counts only what each one added.</p>
+
+<nav class="picker wide" aria-label="Show">{% for key, label in [('all', 'All'), ('pulls', 'Telegram pulls'), ('uploads', 'Uploaded exports')] %}<a href="/import/history{{ '?show=' ~ key if key != 'all' }}"{% if show == key %} aria-current="page"{% endif %}>{{ label }}</a>{% endfor %}</nav>
+
+{{ imports_table(imports, last_pull, pull_waiting,
+   empty={'pulls': 'No Telegram pulls yet.', 'uploads': 'No exports uploaded yet.'}.get(show, 'No imports yet.')) }}
+{% if total %}{{ pager('/import/history', page, pages, first, last, total, {'show': show if show != 'all' else ''}) }}{% endif %}
+<p class="muted"><a href="/import#upload">Add an export</a></p>
+{% endblock %}

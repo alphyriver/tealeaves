@@ -1,13 +1,13 @@
-{% extends "base.html" %}{% from "_runs.html" import runs_table %}{% block title %}Analysis log{% endblock %}
+{% extends "base.html" %}{% from "_runs.html" import runs_table %}{% block title %}Findings{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok" role="status">{{ msg }}</p>{% endif %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
 <p class="lede">Before you look at a run's numbers, write down the question and what you expect to find. Once you have
-looked, add what you found. The question and the expectation can't be changed after they are saved, so the log
-shows what you expected before you opened the data.</p>
+looked, add what you found. The question and the expectation can't be changed after they are saved, so this
+page shows what you expected before you opened the data.</p>
 
 <h2 id="new">A new question</h2>
-<form class="eventform logform" method="post" action="/log">
+<form class="eventform logform" method="post" action="/findings">
 <label class="field span-all">Question<textarea name="question" rows="2" maxlength="{{ limits.question }}" required
  placeholder="Does the new model agree with the reviewing model on warmth more often than the old one did?"></textarea></label>
 <label class="field span-all">What you expect, before looking<textarea name="expectation" rows="3" maxlength="{{ limits.expectation }}" required
@@ -30,7 +30,7 @@ shows what you expected before you opened the data.</p>
 {% if e.finding %}<p class="said">Found <span class="muted">{{ e.found.strftime('%-d %b %Y, %H:%M') }}</span></p>
 <p class="prose">{{ e.finding }}</p>{% endif %}
 <details{% if not e.finding %} open{% endif %}><summary>{{ 'Change the finding' if e.finding else 'Write what you found' }}</summary>
-<form class="stack" method="post" action="/log/{{ e.id }}/finding">
+<form class="stack" method="post" action="/findings/{{ e.id }}/finding">
 <label class="field">What you found<textarea name="finding" rows="3" maxlength="{{ limits.finding }}">{{ e.finding or '' }}</textarea></label>
 {% if not e.run_id %}<label class="field">The run it came from<select name="run">
 <option value="">None</option>
@@ -38,8 +38,8 @@ shows what you expected before you opened the data.</p>
 </select></label>{% endif %}
 <div><button class="primary">Save the finding</button></div>
 </form>
-<form class="removal" method="post" action="/log/{{ e.id }}/delete" data-confirm="Delete this entry? This can&#39;t be undone.">
-<p class="key">Deleting removes the question, what you expected and what you found. The analysis runs stay.</p>
+<form class="removal" method="post" action="/findings/{{ e.id }}/delete" data-confirm="Delete this entry? This can&#39;t be undone.">
+<p class="key">Deleting removes the question, what you expected and what you found. The runs stay.</p>
 <button class="danger">Delete this entry</button></form>
 </details>
 </article>{% endfor %}
@@ -49,9 +49,9 @@ connected app can.</p>
 
 {% if runs or runs_total %}
 <section class="wide" id="runs" data-key="runs">
-<h2>Analysis runs</h2>
+<h2>Runs</h2>
 <p class="key">Each time the worker counts messages or asks the model something, it records a run with the models and prompts it used. These are the latest run of each kind and the runs you pinned. Pin a run to keep it as a baseline: its counts and the model's output stay after later runs replace them.</p>
-{{ runs_table(runs, '/log#runs') }}
+{{ runs_table(runs, '/findings#runs') }}
 {% if runs_total > runs|length %}<p class="muted"><a href="/runs">See all {{ "{:,}".format(runs_total) }} runs</a>, 50 to a page.</p>{% endif %}
 </section>
 {% endif %}

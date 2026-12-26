@@ -1,4 +1,5 @@
-"""The analysis log (#9): a question, what you expect to find, the run it is about and, later, what you found.
+"""The analysis log (#9), on the page called Findings: a question, what you expect to find, the run it is about
+and, later, what you found.
 
 Writing the expectation before looking is the cheap version of preregistration: the log keeps the question and
 the expectation as they were saved, with the time, and takes the finding afterwards. Only the finding can be

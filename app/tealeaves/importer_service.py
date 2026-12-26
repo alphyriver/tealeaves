@@ -144,7 +144,7 @@ def run_api_pull(c: cfg.Config, started_by: str | None = None) -> dict:
 
     with db.tx() as conn:
         if signed_out_at(conn) and logged_in_session(conn) is None:
-            # Telegram signed tealeaves out: pulls pause until you log in again on the Add chats page.
+            # Telegram signed tealeaves out: pulls pause until you log in again on the Import page.
             return {"status": "paused", "reason": "signed out of Telegram"}
         return asyncio.run(telegram_api.pull(conn, c, started_by=started_by))
 

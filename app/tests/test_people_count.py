@@ -1,4 +1,4 @@
-"""The People count in the contents and on the Status page.
+"""The People count in the menu and on the Status page.
 
 Your own person row is tracked (it carries your side of every chat), so a plain count of tracked rows
 showed one more person than you track. Excluded and forgotten people are not counted either.

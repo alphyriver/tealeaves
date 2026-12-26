@@ -15,32 +15,32 @@
 <li><a class="entry{{' counted' if count}}" href="{{href}}"{% if here == href or (href != '/' and here.startswith(href + '/')) %} aria-current="page"{% endif %}>
 <span>{{label}}</span>{% if count %}<span class="count{{' waiting' if waiting}}">{{count}}{{ ' ' ~ unit if unit }}{% if waiting %}<span class="visually-hidden"> waiting</span>{% endif %}</span>{% endif %}</a></li>
 {%- endmacro %}
-<nav class="contents" aria-label="Contents">
+<nav class="menu" aria-label="Menu">
 <a class="wordmark" href="/"><img src="{{ asset('logo.svg') }}" alt="" width="27" height="27">tealeaves</a>
-<details open id="contents"><summary>Contents</summary>
+<details open id="menu"><summary>Menu</summary>
 {% set editor = not (request.state.account and request.state.account.access == 'user') %}
 {% macro group(key, label) -%}
-<div class="group" role="group" aria-labelledby="contents-{{key}}"><p class="group-label" id="contents-{{key}}">{{label}}</p>
+<div class="group" role="group" aria-labelledby="menu-{{key}}"><p class="group-label" id="menu-{{key}}">{{label}}</p>
 <ol>{{ caller() }}</ol></div>
 {%- endmacro %}
-{% call group('reading', 'Reading') %}
+{% call group('explore', 'Explore') %}
 {{ entry('/', 'Overview') }}
 {{ entry('/people', 'People', nav.tracked, unit='tracked') }}
 {{ entry('/you', 'You') }}
 {{ entry('/ask', 'Ask') }}
 {{ entry('/events', 'Life events', nav.events) }}
 {% endcall %}
-{% call group('chats', 'Your chats') %}
+{% call group('data', 'Data') %}
 {{ entry('/chats', 'Chats', nav.new_chats, unit='new') }}
-{{ entry('/add-chats', 'Add chats') }}
+{{ entry('/import', 'Import') }}
 {% endcall %}
 {% call group('sharing', 'Sharing') %}
-{{ entry('/sharing', 'Waiting and sent', pending_approvals, waiting=True) }}
-{% if editor %}{{ entry('/apps', 'Connected apps') }}{% endif %}
+{{ entry('/requests', 'Requests', pending_approvals, waiting=True) }}
+{% if editor %}{{ entry('/apps', 'Apps') }}{% endif %}
 {% endcall %}
 {% call group('quality', 'Quality') %}
 {{ entry('/checks', 'Checks') }}
-{{ entry('/log', 'Analysis log') }}
+{{ entry('/findings', 'Findings') }}
 {% endcall %}
 {% call group('system', 'System') %}
 {{ entry('/status', 'Status') }}

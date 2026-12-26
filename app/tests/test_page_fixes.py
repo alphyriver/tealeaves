@@ -1,4 +1,4 @@
-"""Small page fixes: the kept-out chats list, the Life events count, a running pull's count on the Telegram
+"""Small page fixes: the kept-out chats list, the Life events count, a running pull's count on the Import
 page and its "new" marks. Needs DATABASE_URL (see conftest.py)."""
 import os
 import re
@@ -57,10 +57,10 @@ def test_telegram_page_counts_a_running_pull_and_marks_only_later_chats_new(conn
                     ('2', 'direct', 'Also first listing', now() - interval '3 hours'),
                     ('3', 'direct', 'Started later', now())""")
     conn.commit()
-    page = _client().get("/add-chats").text
+    page = _client().get("/import").text
     now = page.split('id="pulls"')[1].split('</div>')[0]  # the running pull counts what it has stored (#38)
     assert "Pulling the chat list" in now and "40 new messages" in now
-    assert '<a href="/imports?show=pulls">See past pulls</a>' in page
+    assert '<a href="/import/history?show=pulls">See past pulls</a>' in page
     page = _client().get("/chats").text
     assert re.search(r"Started later\s*<span class=\"n\">new</span>", page)
     assert not re.search(r"First listing\s*<span class=\"n\">new</span>", page)

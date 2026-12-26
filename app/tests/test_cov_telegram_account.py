@@ -1,6 +1,6 @@
 """Telegram login and chat picking (telegram_account.py), beyond the happy path in test_telegram_account.py:
 Telegram's refusals at each login step, a session key that no longer fits, logging out a session already
-revoked, the stored login in the database, and the chat list behind the Telegram page (switches, the "new
+revoked, the stored login in the database, and the chat list behind the Chats page (switches, the "new
 chat" answer, which chats count as new or pulled, refreshing the list from Telegram).
 
 Login steps run against an in-memory store and a fake client; the chat list needs DATABASE_URL.

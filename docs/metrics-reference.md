@@ -150,7 +150,7 @@ Session summaries, topics, open loops and interests are utilities, not psycholog
 |---|---|---|---|
 | Hours to friendship | Hall 2019: about 40 to 60 hours for a casual friend, 80 to 100 to become a friend, over 200 for a close friend; relaxed time counts, work time much less | Moderate (two studies, self-reported hours) | Needs calls and in-person time, so phase 2 |
 | Closeness by the models (built in #37 and #39) | The Inclusion of Other in the Self circles (Aron et al. 1992), read by the local model from the summaries (`person_labels` v4) and by the reviewing model through the MCP work queue, shown at the top of a person's page with the rater named. As a self-report the scale is strong: Gächter et al. 2015 found it correlates 0.41 to 0.82 with longer closeness measures and about 0.85 with a composite. A model reading it from text is untested | Strong for the scale; none for a model reading it | The reviewing model's reading of the same summaries (a status from #36), and tie strength: the person page and People set the model's closeness against tie strength and each person's share of your words by rank agreement. That shows how far the model's closeness follows the counts, not whether either is right |
-| Your own closeness rating (archived issue 54, no longer asked for since #39) | The same scale, which you answered on a person's page | Strong for a one-item measure | Ratings you gave stay saved, unshown and unused, until you delete them on the Privacy page |
+| Your own closeness rating (archived issue 54, no longer asked for since #39) | The same scale, which you answered on a person's page | Strong for a one-item measure | The ratings you gave were deleted with their table in #249 |
 
 ## Language dimensions (LIWC-style, built in #19)
 

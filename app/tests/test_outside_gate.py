@@ -108,13 +108,13 @@ def test_a_job_moved_back_to_your_own_model_stops_waiting(conn, fake_llm, outsid
     assert outbound.release_gate_waits(conn, cfg.Config.load(conn)) == 0  # nothing waits
 
 
-def test_waiting_and_sent_and_mcp_say_what_waits_and_why(conn, fake_llm, outside, lever):
+def test_requests_and_mcp_say_what_waits_and_why(conn, fake_llm, outside, lever):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
     from tealeaves.mcp_server.server import import_status
     _run_once(conn, "gpu")
 
-    def page(path="/sharing"):
+    def page(path="/requests"):
         return " ".join(TestClient(app).get(path).text.split())
 
     said = ("Conversation summary waits, and nothing of it is sent, because the extra check is off. This carries on by "
@@ -126,17 +126,17 @@ def test_waiting_and_sent_and_mcp_say_what_waits_and_why(conn, fake_llm, outside
     conn.commit()
     assert "Topics (2 requests) and Conversation summary wait, and nothing of them is sent" in page()
     lever["open"] = True
-    assert 'data-key="gate-wait"' not in page() and "They all pass." in page("/sharing/checks")
+    assert 'data-key="gate-wait"' not in page() and "They all pass." in page("/requests/checks")
 
 
-def test_waiting_and_sent_says_an_approval_waits_for_the_checks_too(conn, lever):
+def test_requests_says_an_approval_waits_for_the_checks_too(conn, lever):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
     conn.execute("""INSERT INTO outbound_pending (job_type, destination, payload, replacements)
                     VALUES ('topics', 'outside', '{"hash": "h", "body": {"summaries": ["x"]}}', '[]')""")
     conn.commit()
-    page = " ".join(TestClient(app).get("/sharing").text.split())
-    assert "Nothing goes until you approve it, and then as soon as every check before sending passes." in page
+    page = " ".join(TestClient(app).get("/requests").text.split())
+    assert "Nothing goes until you approve it, and then as soon as every privacy check passes." in page
 
 
 def test_forgetting_the_person_drops_the_waiting_job(conn, fake_llm, outside, lever):

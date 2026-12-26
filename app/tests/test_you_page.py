@@ -41,7 +41,7 @@ def test_an_empty_page_says_what_fills_it(conn):
     html = _client().get("/you").text
     assert "Nothing you&#39;ve sent has been read yet" in html or "Nothing you've sent has been read yet" in html
     assert "hasn&#39;t written your profile yet" in html or "hasn't written your profile yet" in html
-    assert "Your style with each person" not in html and "What you owe" not in html
+    assert "Your style" not in html and "What you owe" not in html
     assert 'href="/you"' in html  # the nav entry
 
 
@@ -87,7 +87,7 @@ def test_long_lists_link_to_their_full_tables(conn):
     assert '<a href="/you/style">See all 10 people</a>' in html
     assert '<a href="/you/owed">See all 10 things you owe</a>' in html and "Their promise" not in html
     style = c.get("/you/style").text
-    assert "Your style with each person" in style and ">Person 9</a>" in style and "1–10 of 10" in style
+    assert "Your style" in style and ">Person 9</a>" in style and "1–10 of 10" in style
     owed = c.get("/you/owed?page=7").text  # past the end: the last page
     assert "What you owe" in owed and "Send thing 9" in owed
 

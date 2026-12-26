@@ -61,7 +61,7 @@ def test_waiting_rows_have_one_action_each(conn):
     flat = _flat(page)
     assert "1 request to the outside model is waiting for your OK. Review requests" in flat
     assert "1 thing you said you would do is older than two weeks. See what's left open" in flat
-    assert 'href="/sharing#waiting">Review requests' in page and 'href="/you/owed">See what' in page
+    assert 'href="/requests#waiting">Review requests' in page and 'href="/you/owed">See what' in page
     assert "send the file" not in page  # counts only on the Overview
 
 
@@ -245,7 +245,7 @@ def test_jobs_waiting_for_the_privacy_checks_are_not_called_done(conn):
     page = _client().get("/").text
     assert ("The worker is idle. 2 jobs for the outside model are waiting until every privacy check passes. "
             "See the checks See Status") in _flat(page)
-    assert 'href="/sharing/checks">See the checks' in page
+    assert 'href="/requests/checks">See the checks' in page
 
 
 def test_quiet_people_and_nobody_tracked(conn):

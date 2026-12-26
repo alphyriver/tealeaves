@@ -516,6 +516,14 @@ def test_a_presidio_find_that_is_a_stopword_or_app_wording_is_never_saved(conn, 
     assert conn.execute("SELECT token FROM pseudonyms").fetchall() == [("Person_001",)]
 
 
+def test_the_apps_page_is_app_wording(conn, keyring, monkeypatch):
+    """Presidio takes "Apps" for a person in this message of the MCP server's (#356)."""
+    _with_engine(monkeypatch, FakeEngine([("Apps", "PERSON", 0.85)]))
+    said = "This token may not use search. Its scope is set on the Apps page."
+    assert _anon(conn, keyring, presidio=True).clean_text(said, False)[0] == said
+    assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0
+
+
 def test_a_model_or_product_name_is_not_app_wording(conn, keyring, monkeypatch):
     """The app's text names no model (#203), so a person called by one is replaced like any other name."""
     _with_engine(monkeypatch, FakeEngine([("Claude", "PERSON", 0.9)]))
@@ -851,7 +859,7 @@ def test_a_transcript_whose_layout_changed_is_not(damaged):
 
 
 def test_a_retired_find_is_not_matched_everywhere_but_a_check_still_replaces_it(conn, keyring, monkeypatch):
-    """#132: retired on Waiting and sent, a find is out of pass 1 and the last check; Presidio finding it again in a
+    """#132: retired on the Requests page, a find is out of pass 1 and the last check; Presidio finding it again in a
     text still replaces it there, with the same stand-in."""
     a = _anon(conn, keyring)
     tok = a.token_for("person", "Quillon", "presidio")

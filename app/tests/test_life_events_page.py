@@ -132,7 +132,7 @@ def test_whose_lists_tracked_people_and_the_one_asked_for(conn):
 def test_the_old_address_still_works(conn):
     client = _client()
     res = client.get("/annotations", follow_redirects=False)
-    assert res.status_code == 301 and res.headers["location"] == "/events"
+    assert res.status_code == 308 and res.headers["location"] == "/events"
     client.post("/annotations", data={"at": "2026-01-05", "text": "Old form", "person_id": ""})
     aid = conn.execute("SELECT id FROM annotations WHERE text = 'Old form'").fetchone()[0]
     client.post(f"/annotations/{aid}/delete")

@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_notice.html" import problems %}{% block title %}Add chats{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import problems %}{% block title %}Import{% endblock %}{% block body %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 <p class="lede">Two ways to bring chats in: connect Telegram once for nightly pulls, or upload an export. Then <a href="/chats">choose which chats are pulled</a>.</p>
 
@@ -18,32 +18,32 @@ next to <code>session.key</code>, and restart the app. Until then, chats come in
 {%- if pulled %} The last one, {{ pulled.when }}, brought {{ "{:,}".format(pulled.new) }} message{{ 's' if pulled.new != 1 }}{% if pulled.chats %} from {{ "{:,}".format(pulled.chats) }} chat{{ 's' if pulled.chats != 1 }}{% endif %}.{% else %} None has finished yet.{% endif %}
 {%- endif %}</p>
 {% if running or pull_waiting %}<a class="button-link" href="/chats#imports">Follow the pull</a>
-{% elif listed %}<form action="/add-chats/pull" method="post"><button>Pull now</button></form>
-{% else %}<form action="/add-chats/dialogs/refresh" method="post"><button class="primary">Get my chat list</button></form>{% endif %}</div>
+{% elif listed %}<form action="/import/pull" method="post"><button>Pull now</button></form>
+{% else %}<form action="/import/dialogs/refresh" method="post"><button class="primary">Get my chat list</button></form>{% endif %}</div>
 {% if new_chats %}<div class="addrow"><p>{{ "{:,}".format(new_chats) }} new chat{{ 's are' if new_chats != 1 else ' is' }} waiting for a decision.</p>
 <a class="button-link" href="/chats#new">Decide on {{ 'them' if new_chats != 1 else 'it' }}</a></div>
 {% elif not listed %}<div class="addrow"><p>A pull brings in only the chats you choose, so start with the list. Nothing is read from a chat until then.</p></div>
 {% elif not picked %}<div class="addrow"><p>No chat is chosen yet, so a pull brings nothing in.</p><a class="button-link" href="/chats">Choose chats</a></div>{% endif %}
 <div class="addrow"><p>{% if next_pull %}Nightly pulls are on, for {{ "{:,}".format(picked) }} chat{{ 's' if picked != 1 }}.{% else %}A pull brings in only what you chose: {{ "{:,}".format(picked) }} chat{{ 's' if picked != 1 }}.{% endif %}</p>
-<form action="/add-chats/nightly" method="post"><input type="hidden" name="on" value="{{ '0' if next_pull else '1' }}"><button>{{ 'Stop nightly pulls' if next_pull else 'Pull each night' }}</button></form></div>
+<form action="/import/nightly" method="post"><input type="hidden" name="on" value="{{ '0' if next_pull else '1' }}"><button>{{ 'Stop nightly pulls' if next_pull else 'Pull each night' }}</button></form></div>
 </div>
 <details class="folded"><summary>How connecting works</summary>
 <p>tealeaves signs in to Telegram as you, with a code Telegram sends to your app, and keeps that session on this server, encrypted, to read your chats each night. Messages are only read, never sent or marked as read.</p>
 <p>It is connected as {{ account.phone_hint or account.display_name or 'your account' }} since {{ account.logged_in_at.astimezone(tz).strftime('%-d %B %Y') }}. The session also shows in Telegram under Settings, then Devices, where you can end it from your phone.</p></details>
-<p class="muted"><a href="/imports?show=pulls">See past pulls</a></p>
+<p class="muted"><a href="/import/history?show=pulls">See past pulls</a></p>
 {% else %}
 <div class="card">
 {% if step == 'code' %}
-  <form action="/add-chats/login/code" method="post"><b>Enter the code.</b> Telegram just sent it to your Telegram app, or by SMS.<br>
+  <form action="/import/login/code" method="post"><b>Enter the code.</b> Telegram just sent it to your Telegram app, or by SMS.<br>
   <input name="code" aria-label="Login code" inputmode="numeric" autocomplete="one-time-code" required autofocus> <button class="primary">Continue</button></form>
-  <form class="inline" action="/add-chats/login/cancel" method="post"><button class="link">Start again</button></form>
+  <form class="inline" action="/import/login/cancel" method="post"><button class="link">Start again</button></form>
 {% elif step == 'password' %}
-  <form action="/add-chats/login/password" method="post"><b>Two-step verification.</b> Enter your Telegram password.
+  <form action="/import/login/password" method="post"><b>Two-step verification.</b> Enter your Telegram password.
   It goes straight to Telegram and isn't stored.<br>
   <input type="password" name="password" aria-label="Telegram password" autocomplete="current-password" required autofocus> <button class="primary">Log in</button></form>
-  <form class="inline" action="/add-chats/login/cancel" method="post"><button class="link">Start again</button></form>
+  <form class="inline" action="/import/login/cancel" method="post"><button class="link">Start again</button></form>
 {% else %}
-  <form action="/add-chats/login/phone" method="post"><b>Log in to Telegram.</b> Pull chats straight from your account
+  <form action="/import/login/phone" method="post"><b>Log in to Telegram.</b> Pull chats straight from your account
   instead of exporting them by hand.<br>
   <input name="phone" type="tel" aria-label="Phone number, with its country code" placeholder="+65 9123 4567" autocomplete="tel" required> <button class="primary">Send code</button></form>
   <p class="muted">Telegram sends a login code to your Telegram app, and you may get a "new login" alert. Messages are
@@ -65,7 +65,7 @@ next to <code>session.key</code>, and restart the app. Until then, chats come in
 <li><p>In Telegram Desktop, open <b>Settings</b>, then <b>Advanced</b>, then <b>Export Telegram data</b>.</p></li>
 <li><p>Tick personal chats and private groups, choose <b>Machine-readable JSON</b>, and leave photos and files out.</p></li>
 <li><div><p>Upload the result.json file it makes.</p>
-<form action="/add-chats" method="post" enctype="multipart/form-data">
+<form action="/import" method="post" enctype="multipart/form-data">
 <label for="export-file">Export file</label>
 <input id="export-file" type="file" name="file" accept=".json,.zip,.html" required> <button class="primary">Upload</button></form></div></li>
 </ol>
@@ -75,13 +75,13 @@ next to <code>session.key</code>, and restart the app. Until then, chats come in
 <p><b>A folder, zipped.</b> Upload the whole export folder as a .zip. Only chat data is read from it; photos and files are skipped.</p>
 <p><b>HTML.</b> A messages.html works too, but it carries no ids for people, so someone who also comes in through a pull or a JSON export can show up as two people. In group chats, your own messages are recognised only if your display name is one of your names. <a href="/settings/account">Set your names</a></p>
 <p><b>A very large export.</b> Copying it straight into the inbox folder on the server is quicker than uploading it.</p></details>
-<p class="muted"><a href="/imports?show=uploads">See past uploads</a></p>
+<p class="muted"><a href="/import/history?show=uploads">See past uploads</a></p>
 
 {% if creds and step == 'logged_in' %}
 <section class="danger-zone" aria-labelledby="disconnect">
 <h2 id="disconnect">Disconnect Telegram</h2>
 <p>Nightly pulls stop and the stored session is deleted. Chats already imported stay, with every summary.</p>
-<form action="/add-chats/logout" method="post" data-confirm="Disconnect Telegram? Nightly pulls stop until you connect it again.">
+<form action="/import/logout" method="post" data-confirm="Disconnect Telegram? Nightly pulls stop until you connect it again.">
 <button class="danger">Disconnect Telegram</button></form>
 </section>
 {% endif %}

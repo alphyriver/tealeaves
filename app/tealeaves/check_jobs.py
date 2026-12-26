@@ -22,7 +22,7 @@ What is served, and how:
   display name.
 - The task goes through Anonymiser.pseudonymise (with the local model's sweep where anonymiser.llm_sweep is on), then
   a last check that no display name of the people in it, or yours, is left; an item that fails it is left out.
-- The first task of each kind waits for your approval on Waiting and sent (outbound.hold_for_mcp), and the tool's
+- The first task of each kind waits for your approval on the Requests page (outbound.hold_for_mcp), and the tool's
   whole answer passes through the MCP server's _respond: pseudonymised again and written to the outbound log.
 - Answers come back as numbers, yes or no, or a pick, checked against the kind's schema and stored in check_items with
   the model as the client reported it, the prompt version and the MCP token.
@@ -310,7 +310,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
     st = gate.status(ctx.conn, ctx.c)
     if not st["open"]:
         return {"tasks": [], "notes": ["Label tasks wait until the privacy checks in tealeaves pass: "
-                                       + "; ".join(gate.reasons(st)) + ". Waiting and sent in tealeaves lists them."]}
+                                       + "; ".join(gate.reasons(st)) + ". The Requests page in tealeaves lists them."]}
     tasks: list[dict] = []
     notes: list[str] = []
     caps = 0  # capitalised words replaced with [NAME] in the tasks sent (#60)

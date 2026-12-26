@@ -20,7 +20,7 @@ class _Tags(HTMLParser):
 
 
 def test_no_inline_scripts_or_event_handlers_in_the_templates():
-    """script-src 'self' blocks both, so behaviour lives in /static (page.js for confirms and the contents)."""
+    """script-src 'self' blocks both, so behaviour lives in /static (page.js for confirms and the menu)."""
     for t in sorted((API / "templates").glob("*.html")):
         parser = _Tags()
         parser.feed(t.read_text())
@@ -32,9 +32,9 @@ def test_no_inline_scripts_or_event_handlers_in_the_templates():
 
 def test_page_js_carries_what_the_inline_scripts_did():
     js = (API / "static" / "page.js").read_text()
-    assert "getElementById('contents')" in js and "form.dataset.confirm" in js and "#together .mirror" in js
+    assert "getElementById('menu')" in js and "form.dataset.confirm" in js and "#together .mirror" in js
     assert "asset('page.js')" in (API / "templates" / "base.html").read_text()
-    for name in ("ask.html", "ask_question.html", "events.html", "log.html", "person.html", "add_chats.html"):
+    for name in ("ask.html", "ask_question.html", "events.html", "findings.html", "person.html", "import.html"):
         assert "data-confirm=" in (API / "templates" / name).read_text(), name
 
 

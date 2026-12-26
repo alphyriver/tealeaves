@@ -1,4 +1,4 @@
-"""Waiting and sent says what really happens with the settings in force (#101): what your own model
+"""The Requests page says what really happens with the settings in force (#101): what your own model
 reads, and whether requests to an outside model wait for your OK. Needs DATABASE_URL (see conftest.py) except the
 template check."""
 import os
@@ -30,8 +30,8 @@ def test_with_sending_off_only_the_reviewing_models_checks_can_ask(conn, key):
     from tealeaves import config as cfg
     cfg.set_ui_setting(conn, "analysis.outside.enabled", False)
     conn.commit()
-    assert "Sending to an outside model is off, so only checks by the reviewing model can ask." in _page("/sharing")
-    assert "Your own model reads your chats here, with real names." in _page("/sharing/checks")
+    assert "Sending to an outside model is off, so only checks by the reviewing model can ask." in _page("/requests")
+    assert "Your own model reads your chats here, with real names." in _page("/requests/checks")
 
 
 @needs_db
@@ -40,7 +40,7 @@ def test_with_sending_on_requests_wait_for_approval(conn, key):
     cfg.set_ui_setting(conn, "analysis.outside.enabled", True)
     cfg.set_ui_setting(conn, "analysis.outside.require_preview", "always")
     conn.commit()
-    page = _page("/sharing")
+    page = _page("/requests")
     assert "Nothing goes until you approve it. Preview shows exactly what would be sent. Nothing is waiting for your OK." in page
     assert "Approved for 30 days" not in page  # every request asks, so no kind can be let through
 
@@ -52,10 +52,10 @@ def test_send_without_asking_and_stand_ins_are_said_plainly(conn, key):
     cfg.set_ui_setting(conn, "analysis.outside.require_preview", "never")
     cfg.set_ui_setting(conn, "analysis.own_model_reads", "stand_ins")
     conn.commit()
-    page = _page("/sharing")
+    page = _page("/requests")
     assert "config.yaml lets requests go without asking, so nothing waits here." in page
     assert "until you approve it" not in page
-    assert "with stand-ins in place of real names." in _page("/sharing/checks")
+    assert "with stand-ins in place of real names." in _page("/requests/checks")
 
 
 def test_the_mcp_link_says_it_reloads():

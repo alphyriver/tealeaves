@@ -43,13 +43,13 @@ def test_refreshing_the_chat_list_counts_one_chat(conn, monkeypatch):
         return 1
 
     monkeypatch.setattr(tg, "refresh_dialogs", one)
-    res = _client().post("/add-chats/dialogs/refresh", follow_redirects=False)
+    res = _client().post("/import/dialogs/refresh", follow_redirects=False)
     assert unquote_plus(res.headers["location"]) == "/chats?msg=Telegram lists 1 chat. Choose which to pull."
 
 
 @needs_db
-def test_add_chats_links_to_past_uploads(conn):
-    assert '<a href="/imports?show=uploads">See past uploads</a>' in _client().get("/add-chats").text
+def test_import_links_to_past_uploads(conn):
+    assert '<a href="/import/history?show=uploads">See past uploads</a>' in _client().get("/import").text
 
 
 def test_the_forget_box_is_required_and_the_wording_matches_other_pages():

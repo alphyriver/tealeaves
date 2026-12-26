@@ -173,7 +173,7 @@ def test_same_origin_posts():
     assert same_origin({**h, b"origin": b"https://tealeaves.example.com"})
     assert not same_origin({**h, b"origin": b"https://evil.example.net"})
     assert not same_origin({**h, b"origin": b"null"})
-    assert same_origin({**h, b"referer": b"https://tealeaves.example.com/telegram"})
+    assert same_origin({**h, b"referer": b"https://tealeaves.example.com/import"})
     assert not same_origin({**h, b"referer": b"https://evil.example.net/page"})
     assert same_origin({b"host": b"10.0.0.5:8080", b"x-forwarded-host": b"tealeaves.example.com",
                         b"origin": b"https://tealeaves.example.com"})

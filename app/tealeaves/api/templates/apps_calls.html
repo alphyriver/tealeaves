@@ -1,8 +1,8 @@
-{% extends "base.html" %}{% from "_pager.html" import pager %}{% block title %}Every call{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/apps#calls">Connected apps</a></p>{% endblock %}
+{% extends "base.html" %}{% from "_pager.html" import pager %}{% block title %}App calls{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/apps#calls">Apps</a></p>{% endblock %}
 {% block body %}
 <p class="lede">Every call from an app connected over MCP, newest first, with the token that made it. What each call
-asked for is shown as the app sent it: stand-ins and numbers, never names. <a href="/sharing/sent">See what was sent back</a></p>
+asked for is shown as the app sent it: stand-ins and numbers, never names. <a href="/requests/sent">See what was sent back</a></p>
 {% if calls %}
 <table class="register token-table calls">
 <tr><th>When</th><th>Token</th><th>Asked for</th><th>Result</th></tr>

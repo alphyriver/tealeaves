@@ -429,7 +429,7 @@ def seed(today: date | None = None) -> dict:
         from tealeaves import regression  # the second count checked against the pinned first, as a speed-up would be
         regression.save(conn, regression.check(conn, "1", "2"))
 
-        # The analysis log (#9): a question answered after the second count, and one still waiting for its finding.
+        # Findings (#9): a question answered after the second count, and one still waiting for its finding.
         from tealeaves import analysis_log
         first = analysis_log.add(conn, "Does counting with the faster code give the same figures?",
                                  "The same figures to the last digit: only the order of the work changed.", 1)

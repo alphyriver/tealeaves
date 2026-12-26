@@ -1,4 +1,4 @@
-"""The analysis log (#9): a question and its expectation saved before looking, the run it is about, a finding added
+"""Findings (#9): a question and its expectation saved before looking, the run it is about, a finding added
 later, the page and its links from the runs pages.
 
 The database tests need DATABASE_URL (see conftest.py) and are skipped without it.
@@ -97,38 +97,38 @@ def test_the_dashboards_role_cant_read_the_log(conn):
 
 
 @needs_db
-def test_log_page_saves_entries_and_findings(conn):
+def test_findings_page_saves_entries_and_findings(conn):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
     run = _run(conn, pinned=True)
     conn.commit()
     c = TestClient(app)
-    page = c.get(f"/log?run={run}").text
+    page = c.get(f"/findings?run={run}").text
     assert "No entries yet." in page and f'<option value="{run}" selected>' in page
-    assert '<a class="entry" href="/log" aria-current="page">' in page
+    assert '<a class="entry" href="/findings" aria-current="page">' in page
 
-    r = c.post("/log", data={"question": "Q?", "expectation": ""}, follow_redirects=False)
-    assert r.headers["location"].startswith("/log?error=Write+the+question")
-    r = c.post("/log", data={"question": "Q?", "expectation": "E.", "run": str(run)}, follow_redirects=False)
+    r = c.post("/findings", data={"question": "Q?", "expectation": ""}, follow_redirects=False)
+    assert r.headers["location"].startswith("/findings?error=Write+the+question")
+    r = c.post("/findings", data={"question": "Q?", "expectation": "E.", "run": str(run)}, follow_redirects=False)
     eid = conn.execute("SELECT max(id) FROM analysis_log").fetchone()[0]
-    assert r.headers["location"] == f"/log?msg=Saved.+Write+what+you+found+once+you+have+looked.#entry-{eid}"
-    page = c.get("/log").text
+    assert r.headers["location"] == f"/findings?msg=Saved.+Write+what+you+found+once+you+have+looked.#entry-{eid}"
+    page = c.get("/findings").text
     assert f'id="entry-{eid}"' in page and "data-open" in page and "Write what you found" in page
     assert f'about <a href="/runs/{run}">run {run}</a>' in page and "1 entry, 1 without a finding yet." in page
 
-    r = c.post(f"/log/{eid}/finding", data={"finding": "F."}, follow_redirects=False)
-    assert r.headers["location"] == f"/log?msg=Finding+saved.#entry-{eid}"
-    page = c.get("/log").text
+    r = c.post(f"/findings/{eid}/finding", data={"finding": "F."}, follow_redirects=False)
+    assert r.headers["location"] == f"/findings?msg=Finding+saved.#entry-{eid}"
+    page = c.get("/findings").text
     assert "data-open" not in page and "Change the finding" in page and "<p class=\"prose\">F.</p>" in page
-    assert c.post("/log/999999/finding", data={"finding": "F"}, follow_redirects=False).headers["location"] == \
-        "/log?error=No+such+entry."
-    r = c.post(f"/log/{eid}/finding", data={"finding": "f" * 4001}, follow_redirects=False)
-    assert r.headers["location"].startswith("/log?error=Keep+the+finding")
+    assert c.post("/findings/999999/finding", data={"finding": "F"}, follow_redirects=False).headers["location"] == \
+        "/findings?error=No+such+entry."
+    r = c.post(f"/findings/{eid}/finding", data={"finding": "f" * 4001}, follow_redirects=False)
+    assert r.headers["location"].startswith("/findings?error=Keep+the+finding")
 
     run_page = c.get(f"/runs/{run}").text
-    assert f'<a href="/log#entry-{eid}">Q?</a>' in run_page and f'href="/log?run={run}#new"' in run_page
-    assert 'href="/log"' in c.get("/runs").text and 'href="/log"' in c.get("/").text
+    assert f'<a href="/findings#entry-{eid}">Q?</a>' in run_page and f'href="/findings?run={run}#new"' in run_page
+    assert 'href="/findings"' in c.get("/runs").text and 'href="/findings"' in c.get("/").text
 
-    assert c.post(f"/log/{eid}/delete", follow_redirects=False).headers["location"] == "/log?msg=Entry+deleted."
-    assert c.post(f"/log/{eid}/delete", follow_redirects=False).headers["location"] == "/log?error=No+such+entry."
-    assert "No entries yet." in c.get("/log").text
+    assert c.post(f"/findings/{eid}/delete", follow_redirects=False).headers["location"] == "/findings?msg=Entry+deleted."
+    assert c.post(f"/findings/{eid}/delete", follow_redirects=False).headers["location"] == "/findings?error=No+such+entry."
+    assert "No entries yet." in c.get("/findings").text

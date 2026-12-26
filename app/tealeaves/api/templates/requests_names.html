@@ -1,5 +1,5 @@
 {% extends "base.html" %}{% block title %}Names found{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/sharing#checks">Waiting and sent</a></p>{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/requests#checks">Requests</a></p>{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{ msg }}</p>{% endif %}{% if error %}<p class="bad">{{ error }}</p>{% endif %}
@@ -11,7 +11,7 @@
 {% if ordinary.unreadable %}<p class="bad" role="alert" data-key="unreadable-finds">{{ "{:,}".format(ordinary.unreadable) }} saved find{{ ' is' if ordinary.unreadable == 1 else 's are' }} encrypted with a different pseudonym.key and can't be read, so {{ 'it' if ordinary.unreadable == 1 else 'they' }} can't be replaced. Put the key they were saved with back in the secrets folder, or, if it is gone, retire them below from the day they were saved. Until then nothing goes to the reviewing model or a connected app.</p>{% endif %}
 <h2 id="batch">Retire a batch of finds</h2>
 <p class="key">For when a check started replacing ordinary words. The finds from that check saved on or after a day are no longer replaced everywhere, and a check that finds one again still replaces it there. Restore them the same way.</p>
-<form method="post" action="/sharing/names" class="stack finds">
+<form method="post" action="/requests/names" class="stack finds">
 <label for="finds-source">Found by</label>
 <select id="finds-source" name="source">{% for f in finds %}<option value="{{ f.source }}">{{ f.what }}</option>{% endfor %}</select>
 <label for="finds-since">Saved on or after</label>
@@ -27,7 +27,7 @@
 {% else %}
 <p class="key">None of the saved finds is an ordinary English word.</p>
 {% endif %}
-{% if ordinary.active or ordinary.retired %}<form method="post" action="/sharing/names/ordinary" class="stack">
+{% if ordinary.active or ordinary.retired %}<form method="post" action="/requests/names/ordinary" class="stack">
 <div>{% if ordinary.active %}<button name="action" value="retire">Retire the ordinary words</button>{% endif %}{% if ordinary.retired %} <button name="action" value="restore">Restore the ordinary words</button>{% endif %}</div>
 </form>{% endif %}
 {% endblock %}

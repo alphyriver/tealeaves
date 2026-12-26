@@ -5,7 +5,7 @@
 {% set name = chat.title or 'delete' %}
 <article class="confirm">
 <p class="lede">This removes its {{ "{:,}".format(chat.messages) }} messages{% if chat.sources %}, from {{ chat.sources }}{% endif %}{% if chat.sessions %},
-the {{ "{:,}".format(chat.sessions) }} conversations they form{% endif %}{% if chat.findings %} and the {{ "{:,}".format(chat.findings) }} summaries and findings made from them{% endif %}.
+the {{ "{:,}".format(chat.sessions) }} conversations they form{% endif %}{% if chat.findings %} and the {{ "{:,}".format(chat.findings) }} summaries and results made from them{% endif %}.
 Profiles and figures are rebuilt without it. This can't be undone.</p>
 {% if chat.people %}
 <p>{{ chat.people|length }} {{ 'person appears' if chat.people|length == 1 else 'people appear' }} in no other chat, so they go too, with notes and nicknames:</p>

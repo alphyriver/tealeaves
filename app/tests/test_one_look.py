@@ -33,7 +33,7 @@ def test_a_box_and_its_words_are_big_enough_to_press():
     """24 px at least (WCAG 2.2, 2.5.8): a 22.5 px line and 0.15rem above and below; on a phone 0.7rem, so 44 px."""
     label = _rule(":where(label:has(> input:is([type=checkbox], [type=radio])))")
     assert 15 * 1.5 + 2 * 16 * float(re.search(r"padding-block: ([\d.]+)rem", label)[1]) >= 24
-    phone = _rule("label:has(> input:is([type=checkbox], [type=radio])):not(.box, .panas *)", _phone_css())
+    phone = _rule("label:has(> input:is([type=checkbox], [type=radio])):not(.box)", _phone_css())
     assert 15 * 1.5 + 2 * 16 * float(re.search(r"padding-block: ([\d.]+)rem", phone)[1]) >= 44
 
 
@@ -60,14 +60,14 @@ def test_a_name_in_a_table_is_plain_until_pointed_at_or_reached_by_keyboard():
 
 
 def test_choosing_a_file_uses_the_browsers_own_input():
-    upload = re.search(r'<input[^>]*type="file"[^>]*>', (TEMPLATES / "add_chats.html").read_text())[0]
+    upload = re.search(r'<input[^>]*type="file"[^>]*>', (TEMPLATES / "import.html").read_text())[0]
     assert "hidden" not in upload and "accept" in upload
     assert "border: 1px solid var(--ink-soft);" in _rule("input[type=file]::file-selector-button")
 
 
 def test_a_short_filter_is_the_same_flat_row_and_a_long_one_a_list():
-    """Analysis runs has 15 choices: as a row they took 12 lines on a phone, above the first run."""
-    for name in ("chats.html", "imports.html"):
+    """Runs has 15 choices: as a row they took 12 lines on a phone, above the first run."""
+    for name in ("chats.html", "import_history.html"):
         assert re.search(r'<nav class="picker[^"]*" aria-label="Show">', (TEMPLATES / name).read_text()), name
     assert '<select id="runs-show" name="show">' in (TEMPLATES / "runs.html").read_text()
     assert "filters" not in CSS

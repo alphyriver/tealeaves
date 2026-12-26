@@ -1,7 +1,7 @@
 """Optional nightly Telegram pull through the official API (Telethon). Off by default.
 
 It needs a logged-in session for your own account, which is the most sensitive secret in the project.
-You create it yourself, on the Add chats page of the web UI or with `python -m tealeaves telegram-login`.
+You create it yourself, on the Import page of the web UI or with `python -m tealeaves telegram-login`.
 The session is stored in the database as a Telethon StringSession encrypted with secrets/session.key
 (telegram_account.py); a telegram.session.enc file from older versions is still read if there is none.
 
@@ -42,7 +42,7 @@ SESSION_FILE = "telegram.session.enc"
 # Imports closed early carry an error starting "interrupted" (see common.recover_interrupted); the Status page
 # and resume_wanted() go by that prefix.
 STOPPED = "interrupted: stopped for a restart; the next pull carries on from here"
-SIGNED_OUT = "signed out: Telegram ended this session; log in again on the Add chats page"
+SIGNED_OUT = "signed out: Telegram ended this session; log in again on the Import page"
 # Telethon's names for a session that Telegram no longer accepts (ended from another device, or expired).
 SIGNED_OUT_ERRORS = {"AuthKeyUnregisteredError", "SessionRevokedError", "SessionExpiredError", "AuthKeyInvalidError",
                      "AuthKeyDuplicatedError", "UserDeactivatedError", "UserDeactivatedBanError", "UnauthorizedError"}
@@ -95,7 +95,7 @@ def save_session(string_session: str, target_dir: Path) -> Path:
 
 
 async def interactive_login(out_dir: Path | None = None) -> None:
-    """Run by you, in a terminal on the server. Never run by any automated job. The web UI's Telegram
+    """Run by you, in a terminal on the server. Never run by any automated job. The web UI's Import
     page does the same without a terminal."""
     from telethon import TelegramClient
     from telethon.sessions import StringSession

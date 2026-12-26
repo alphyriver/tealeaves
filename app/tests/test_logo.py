@@ -1,4 +1,4 @@
-"""The logo (#157): the mark beside the name in the contents, the icons a browser tab and a phone's home screen use,
+"""The logo (#157): the mark beside the name in the menu, the icons a browser tab and a phone's home screen use,
 and the pictures at the top of the README and the guides. No database needed."""
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ from tealeaves.api import app as web
 
 STATIC = web.HERE / "static"
 REPO = Path(__file__).resolve().parents[2]
-# base.html carries every page with a contents list; bare.html the sign-in and waiting pages
+# base.html carries every page with a menu; bare.html the sign-in and waiting pages
 TEMPLATES = {n: (web.HERE / "templates" / n).read_text() for n in ("base.html", "bare.html")}
 SVGS = [STATIC / "logo.svg", STATIC / "favicon.svg", *sorted((REPO / "docs" / "logo").glob("*.svg"))]
 ICONS = {"favicon.ico": ("image/vnd.microsoft.icon", "image/x-icon"), "favicon.svg": ("image/svg+xml",),
