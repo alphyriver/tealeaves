@@ -32,7 +32,7 @@ To run the released images without this folder, from one compose file and `.env`
 `TEALEAVES__` and the key in capitals with a double underscore for each dot; such a line wins over `config.yaml`
 and the Settings page.
 
-Needs Docker with the NVIDIA container toolkit, and its `nvidia` runtime registered with Docker:
+Needs an NVIDIA driver of version 580 or later, and Docker with the NVIDIA container toolkit, and its `nvidia` runtime registered with Docker:
 the worker and Ollama get the GPU through `runtime: nvidia` (the compose file says why). If
 `docker info | grep -i runtimes` doesn't list `nvidia`, run
 `sudo nvidia-ctk runtime configure --runtime=docker && sudo systemctl restart docker`. Then
@@ -69,7 +69,7 @@ should list the card. Without a card, Ollama can run on the processor with `OLLA
 4. Build and start:
    ```bash
    TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build   # records the commit on every analysis run;
-                                                                 # first build downloads PyTorch for CUDA 12.8, about 3 GB
+                                                                 # first build downloads PyTorch for CUDA 13.2, about 3 GB
    docker compose --profile ollama up -d   # add --profile obs for a VictoriaMetrics and Grafana of its own
    docker compose exec ollama ollama pull qwen2.5:14b
    docker compose exec ollama ollama pull qwen3:14b
@@ -457,7 +457,7 @@ Tested in a sandbox without a GPU, on a synthetic export (`python -m tealeaves s
 - `docker compose config`, and the base image build and run (importer, api, Presidio, spaCy).
 
 Not tested here, only on your server:
-- The GPU image (PyTorch cu128), the XLM-T sentiment model, and Ollama with real models,
+- The GPU image (PyTorch cu132), the XLM-T sentiment model, and Ollama with real models,
   so summary quality, labels and the LLM sweep's recall are unknown until you run them.
 - The full `docker compose up` stack, the LiteLLM container image and the NVIDIA runtime.
 - The radar and calendar panels (the plugin could not be installed here; their queries ran).

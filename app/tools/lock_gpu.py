@@ -27,6 +27,7 @@ APP = Path(__file__).resolve().parent.parent
 REQ = APP / "requirements"
 # Packages that PyTorch caps and image.txt has newer: gpu.txt, installed last, puts PyTorch's version back. torch.txt
 # takes them from PyPI by address, as PyTorch's own index stops at an old version with a known vulnerability (#351).
+# It takes from PyPI, too, what that index lists without a hash (unhashed, below).
 TORCH_CAPS = {"setuptools"}
 MADE_FROM = "# Made by tools/lock.sh from: "
 NEEDS = "# needs of image.txt: "
@@ -118,6 +119,14 @@ def capped(packages: list[dict]) -> list[dict]:
     return resolve(asked, {}) if asked else []
 
 
+def unhashed(found: list[dict]) -> list[dict]:
+    """pip's report, from PyPI, of the packages PyTorch's index lists without a hash, at the same versions (#363)."""
+    missing = {name_of(i["metadata"]["name"]): i["metadata"]["version"] for i in found
+               if not i["download_info"]["archive_info"].get("hashes")}
+    asked = [f"{n}=={v}" for n, v in sorted(missing.items()) if n not in TORCH_CAPS]
+    return [i for i in resolve(asked, {}) if name_of(i["metadata"]["name"]) in missing] if asked else []
+
+
 def write(lock: str, args: list[str], fixed: dict[str, str], old: dict[str, str], without=frozenset(), image=None) -> None:
     """Resolve args with fixed's versions, and old's where they still fit, and write lock without those packages, with
     what they all need of image's."""
@@ -134,7 +143,7 @@ def write(lock: str, args: list[str], fixed: dict[str, str], old: dict[str, str]
     pinned = {name_of(i["metadata"]["name"]): (f"=={i['metadata']['version']}", i) for i in found}
     if lock == "torch.txt":  # installed from PyTorch's index alone, so what comes from PyPI goes in by its address
         pinned |= {name_of(i["metadata"]["name"]): (f" @ {i['download_info']['url']}", i)
-                   for i in capped([i["metadata"] for i in found])}
+                   for i in unhashed(found) + capped([i["metadata"] for i in found])}
     lines += [f"{n}{at} \\\n    --hash=sha256:{i['download_info']['archive_info']['hashes']['sha256']}"
               for n, (at, i) in sorted(pinned.items()) if n not in without]
     (REQ / lock).write_text("\n".join(lines) + "\n")

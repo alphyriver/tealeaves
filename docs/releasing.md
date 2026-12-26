@@ -5,7 +5,7 @@ A release is a version number, a git tag `vX.Y.Z` on main, a GitHub release, and
 | Image | What it is |
 |---|---|
 | `ghcr.io/alphyriver/tealeaves/app` | The `base` target: importer, API, MCP server |
-| `ghcr.io/alphyriver/tealeaves/app-gpu` | The `gpu` target: the worker, with PyTorch for CUDA 12.8 |
+| `ghcr.io/alphyriver/tealeaves/app-gpu` | The `gpu` target: the worker, with PyTorch for CUDA 13.2 |
 | `ghcr.io/alphyriver/tealeaves/app-postgres` | Postgres 19 with pgvector (`app/postgres`, [Postgres](postgres.md)) |
 
 Each app image has the commit it was built from baked in as `TEALEAVES_COMMIT`, so every analysis run records exactly which code produced it.

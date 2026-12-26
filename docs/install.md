@@ -17,7 +17,7 @@ yourself and change the code, use [`app/README.md`](../app/README.md).
 
 - Docker Engine 26 or later, with Compose 2.30 or later (`docker compose version`). The compose file mounts single
   files out of a volume, and older versions can't do that.
-- For the worker, an NVIDIA GPU with the NVIDIA container toolkit, registered with Docker as the `nvidia` runtime. The
+- For the worker, an NVIDIA GPU (GTX 16 or RTX 20 series, or newer) with driver 580 or later and the NVIDIA container toolkit, registered with Docker as the `nvidia` runtime. The
   worker uses it for the mood model, and the bundled Ollama uses it for the local language models.
   [`app/README.md`](../app/README.md#setup-on-the-home-server) shows how to check this. If you have no GPU, set
   `WORKER_RUNTIME=runc` and `TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon`; mood scores are then rougher. The

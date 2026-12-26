@@ -48,8 +48,8 @@ How each of these works, and where it still depends on you: [privacy and anonymi
 You need:
 
 - A server with Docker and Compose.
-- An NVIDIA GPU with the NVIDIA container toolkit, registered with Docker as the `nvidia` runtime. The worker uses it for the mood model, and the bundled Ollama for the local language models. With a model server of your own, Ollama can stay off, but the worker still needs the GPU.
-- Disk for the images (the worker's first build downloads PyTorch for CUDA 12.8, about 3 GB) and for the models (two readers of about 14B parameters and an embedding model).
+- An NVIDIA GPU with the NVIDIA container toolkit, registered with Docker as the `nvidia` runtime, driver 580 or later. PyTorch's builds run on cards from the GTX 16 and RTX 20 series on. The worker uses it for the mood model, and the bundled Ollama for the local language models. With a model server of your own, Ollama can stay off, but the worker still needs the GPU.
+- Disk for the images (the worker's first build downloads PyTorch for CUDA 13.2, about 3 GB) and for the models (two readers of about 14B parameters and an embedding model).
 
 The short version, from the `app` folder:
 

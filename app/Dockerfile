@@ -1,4 +1,4 @@
-# One image for every service. TARGET=gpu adds PyTorch (CUDA 12.8 wheels, needed for RTX 50-series cards)
+# One image for every service. TARGET=gpu adds PyTorch (CUDA 13.2 wheels: RTX 20 to 50-series cards, driver 580 or later)
 # and transformers for the sentiment model; the default image runs everything else.
 #
 # Layers run from what changes least to what changes most (#58): the Python base, then (GPU image only) PyTorch,
@@ -27,7 +27,7 @@ RUN pip install --require-hashes -r /tmp/req/image.txt \
 FROM python AS gpu-deps
 ARG SOURCE_DATE_EPOCH
 COPY requirements/torch.txt /tmp/req/
-RUN pip install --require-hashes --index-url https://download.pytorch.org/whl/cu128 -r /tmp/req/torch.txt
+RUN pip install --require-hashes --index-url https://download.pytorch.org/whl/cu132 -r /tmp/req/torch.txt
 COPY requirements/image.txt requirements/gpu.txt requirements/models.txt /tmp/req/
 RUN pip install --require-hashes -r /tmp/req/image.txt \
  && pip install --require-hashes -r /tmp/req/gpu.txt \
