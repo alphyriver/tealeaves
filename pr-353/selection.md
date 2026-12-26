@@ -46,7 +46,7 @@
 | phone | Enter on a checkbox sends nothing | yes |
 | phone | with two, Merge can be pressed | yes |
 | phone | the list and the bar never move | yes |
-| phone | the buttons are tall enough to press | **no**: `['Clear']` |
+| phone | the buttons are tall enough to press | yes |
 | phone | Clear empties the selection and keeps the focus at the bar | yes |
 | phone | the bar stays in view while the list scrolls | yes |
 | phone | moving back up by keyboard never ends under the bar | yes |
