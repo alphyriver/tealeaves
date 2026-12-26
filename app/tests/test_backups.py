@@ -1,6 +1,6 @@
 """Nightly encrypted backups (#4): the backup service in the compose file and the Postgres image, and what the
 Status page says about the newest backup. The backup and restore themselves run end to end in tools/check_backup.sh
-(CI job "Postgres 16 to 19 upgrade"); these tests read the files and the page.
+(CI job "Backup and restore"); these tests read the files and the page.
 """
 import os
 import re
@@ -165,13 +165,6 @@ def test_a_new_server_gets_every_role_the_database_grants_to():
     docs = (REPO / "docs" / "backups.md").read_text()
     assert "-f /usr/local/share/tealeaves/roles.sql" in docs
     assert "start the postgres service once, so the database and the `grafana_ro` role exist" not in docs
-
-
-def test_the_scripted_upgrade_is_checked_with_the_image_that_makes_the_roles():
-    # The script replays the old server's roles; the image has made grafana_ro by then, so making it again failed (#276).
-    script = (APP / "tools" / "upgrade_postgres.sh").read_text()
-    assert 'grep -v -E "^CREATE ROLE ($HAVE);$"' in script
-    assert 'script_upgrade "$PG_IMAGE" "$OWN_VOL"' in (APP / "tools" / "check_postgres_upgrade.sh").read_text()
 
 
 def test_the_drill_restores_on_a_second_empty_server():

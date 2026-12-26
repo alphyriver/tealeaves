@@ -30,10 +30,10 @@ jobs:
       run:
         working-directory: app
     # Tests that need a database (test_chat_delete.py) use this one; they skip without DATABASE_URL.
-    # Postgres 19 with pgvector, as in app/docker-compose.yml.
+    # Postgres 19 with pgvector, at the version in app/postgres/Dockerfile.
     services:
       postgres:
-        image: pgvector/pgvector:0.8.7-pg19
+        image: pgvector/pgvector:1.0.0-pg19
         env:
           POSTGRES_USER: tealeaves
           POSTGRES_PASSWORD: tealeaves
@@ -81,10 +81,10 @@ jobs:
         # Last, since it installs pip-tools into the same Python as the tests (#33).
         run: bash tools/lock.sh --check
 
-  postgres-upgrade:
-    name: Postgres 16 to 19 upgrade
+  backup:
+    name: Backup and restore
     runs-on: ubuntu-24.04
-    timeout-minutes: 20   # the upgrade check, then the backup and restore drill (#4)
+    timeout-minutes: 10
     permissions:
       contents: read
     defaults:
@@ -104,8 +104,8 @@ jobs:
           python -m pip install --require-hashes -r requirements/test.txt
           python -m pip install --no-deps .
 
-      - name: Upgrade synthetic data from Postgres 16 to 19, with the script and with the image, and check it
-        run: bash tools/check_postgres_upgrade.sh
+      - name: Start the Postgres image on nothing, on its own data and on Postgres 16 data
+        run: bash tools/check_postgres_image.sh
 
       - name: Back up synthetic data, restore it into a new database, and check it
         run: bash tools/check_backup.sh

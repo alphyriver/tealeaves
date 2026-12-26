@@ -88,7 +88,7 @@ Pre-1.0 and Telegram only. Each release is listed in the [release notes](CHANGEL
 | [Stock-take](docs/stock-take.md) | What's built, what's missing, what's untested |
 | [What 1.x keeps stable](docs/stability.md) | The config keys, migrations and MCP tools 1.x keeps, and how one is retired |
 | [Releasing](docs/releasing.md) | How versions, images and GitHub releases are made, and how to run a released image |
-| [Upgrading Postgres](docs/upgrading-postgres.md) | The automatic move from Postgres 16 to 19, and rolling back |
+| [Postgres](docs/postgres.md) | The database image, coming from tealeaves 0.6.0 or older, and rebuilding text indexes |
 | [Release notes](CHANGELOG.md) | What each release changed |
 | [Design changelog](docs/CHANGELOG.md) | Dated history of the design docs |
 

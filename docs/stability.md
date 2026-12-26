@@ -63,7 +63,8 @@ The route value `claude` (now `outside`) was retired with `analysis.claude`.
 ## Database migrations
 
 - Migrations are forward-only. They are applied in name order, each once, and recorded in `schema_migrations`.
-  A database from any earlier release holds a leading part of them, so an upgrade applies the rest in order.
+  A database from any earlier release holds a leading part of them, so an upgrade applies the rest in order. Data from
+  0.6.0 or older is still on Postgres 16 and goes through 0.11.0 first ([Postgres](postgres.md)).
 - **A released migration never changes.** `app/tests/stability/migrations.txt` holds each file's SHA-256. A new
   migration is added to it, and its name must sort after every released one.
 - **A migration that deletes data** (`DROP TABLE`, `DROP COLUMN`, `DELETE FROM`, `TRUNCATE`) is listed below with

@@ -57,4 +57,4 @@ def test_status_shows_a_notice_only_while_a_version_differs(conn, monkeypatch):
     page = client.get("/status").text
     assert TITLE in page
     assert "example: set up with 2.36, the server has 2.41" in page
-    assert "Collation versions in docs/upgrading-postgres.md" in page
+    assert "Collation versions in docs/postgres.md" in page
