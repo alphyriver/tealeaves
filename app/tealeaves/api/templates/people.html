@@ -107,5 +107,5 @@ Bars are scaled to the busiest person in the list: your share in green, theirs i
 {% elif q %}<p class="muted">Nobody matches "{{ q }}". <a href="/people#everyone">Show everyone</a></p>
 {% else %}<p class="muted">Nobody in this list.</p>{% endif %}
 {% endif %}
-{% if can_edit %}<script src="{{ asset('people.js') }}"></script>{% endif %}
+{% if can_edit %}<script src="{{ asset('selection.js') }}" data-kind="people"></script>{% endif %}
 {% endblock %}

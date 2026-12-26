@@ -471,8 +471,9 @@ PERSON_SECTIONS = {  # the metrics each section of a person's page shows
 
 
 def person_lines(conn, tz=None) -> dict[str, dict]:
-    """{section: line} for a person's page, each with the "tag" its heading wears (#286), as tag() gives one. The statuses are the same for everyone: they say how far a metric is
-    checked across the people compared, not for one person."""
+    """{section: line} for a person's page, each with the "tag" its heading wears (#286), as tag() gives one. The
+    statuses are the same for everyone: they say how far a metric is checked across the people compared, not for one
+    person."""
     statuses = latest(conn, tz)
     out = {}
     for section, keys in PERSON_SECTIONS.items():
