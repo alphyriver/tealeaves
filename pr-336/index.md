@@ -100,6 +100,8 @@
 | privacy | `/privacy` | phone | privacy-phone.png |  |
 | privacy-gate-wait | `/privacy` | desktop | privacy-gate-wait-desktop.png |  |
 | privacy-gate-wait | `/privacy` | phone | privacy-gate-wait-phone.png |  |
+| privacy-over-budget | `/privacy` | desktop | privacy-over-budget-desktop.png |  |
+| privacy-over-budget | `/privacy` | phone | privacy-over-budget-phone.png |  |
 | privacy-sent | `/privacy/sent` | desktop | privacy-sent-desktop.png |  |
 | privacy-sent | `/privacy/sent` | phone | privacy-sent-phone.png |  |
 | settings-you | `/settings/you` | desktop | settings-you-desktop.png |  |
