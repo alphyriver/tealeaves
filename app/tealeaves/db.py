@@ -83,6 +83,7 @@ def migrate() -> list[str]:
                 conn.execute(sql.SQL("ALTER ROLE grafana_ro PASSWORD {}").format(sql.Literal(pw)))
             grafana_search_path(conn)
             cfg.sync_yaml_to_settings(conn)
+            cfg.archive_id(conn)  # made at the first start, so every backup from then on carries it (#231)
             conn.commit()
             for name, recorded, actual in collation_mismatches(conn):
                 log.warning("database %s records collation version %s, but the server's system library has %s: "

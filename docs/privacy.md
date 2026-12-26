@@ -29,12 +29,20 @@ Presidio and sweep finds that are among the most common English words (about 3,9
 
 **The gate before free text goes out.** Conversations and summaries are where a missed name would leak, so the reviewing model's label tasks, and every job routed to an outside model, go out only while every check passes; the Privacy page lists them (`privacy/gate.py`). Each is automatic:
 
-- names caught on your own chats: the latest `anonymiser-eval --archive`, run with the extra check and the name model on, read at least 100 names, caught at least 95% of them with every pass on (`anonymiser.gate.min_recall`, set from the baseline you measure first), is at most 30 days old, and measured the model the names service runs now (same model, threshold and training). For a trained model only the names of the people it held out of training count, as it learned the others; GLiNER learned none, so all count;
+- names caught on your own chats: the latest `anonymiser-eval --archive`, run with the extra check and the name model on, read at least 100 names, caught at least 95% of them with every pass on (`anonymiser.gate.min_recall`, set from the baseline you measure first), is at most 30 days old, and measured the model the names service runs now (same model, threshold and training). For a trained model only the names of the people it held out of training count, as it learned the others; GLiNER learned none, so all count. A trained model must also have been trained on this archive (below);
 - the name model is on and answering;
 - the extra check is on and your model is answering;
 - your own model is on this network. Reading where the gateway sends it takes the gateway's admin key, which only the worker holds, so the worker checks once a minute and records the answer, and the web app and the MCP server read that record. A record over 30 minutes old counts as not checked, and the gate stays shut.
 
-**After a fresh database.** The people a trained name model holds out are picked by their ids in the database. Wiping the database and importing again gives everyone new ids, so a model trained before the wipe is measured against the wrong people. On a small archive the gate then usually stays shut, with "the measurement on your own chats read too few names". Until #231 records which archive a model was trained on, don't take a held-out figure measured after a wipe as a measure of the old weights.
+**After a wiped database.** The people a trained name model holds out are picked by their ids in the database. Wiping the database and importing again gives everyone new ids, so a model trained before the wipe would be measured against the wrong people. Each database therefore has a random id of its own, made once and never changed, and training writes it next to the weights. While the names service runs weights trained on another archive, the gate stays shut however many names were read, the Privacy page says so instead of showing a figure, and `anonymiser-eval --archive` keeps no held-out figure. Weights trained before the id was recorded are treated the same way, as it isn't known which archive they were trained on. The model goes on replacing the names it finds meanwhile. To measure it again:
+
+1. Train the model again on the new archive with `names-train --replace`, or switch to GLiNER, which wasn't trained on any archive, with `anonymiser.name_model.kind: gliner` in `config.yaml`.
+2. Restart the names service, so it loads the new model.
+3. Run `anonymiser-eval --archive` with the extra check and the names service on.
+
+The gate then opens only if that measurement passes. On a small archive it can stay shut, as too few names may belong to held-out people, or GLiNER may catch too few.
+
+A restored backup carries the id with it, so weights trained on that archive still count after a restore, also on a new server. The weights are in the models volume, not in the backup: copy them too, or train again. A backup made before the id existed gets a new one when it is restored, so train again after restoring it.
 
 A job routed to an outside model waits while the gate is shut, even one whose request you already approved: no name is replaced, nothing is put up for approval and nothing is sent. The Privacy page says which requests wait and why, and they carry on by themselves within a minute of every check passing (#235).
 
@@ -128,9 +136,17 @@ The Ask page answers a question with your own model, from the conversation summa
 
 Ask leaves out every conversation in a chat you keep out, and every one-to-one conversation with someone you keep out or have forgotten. The page says how many summarised conversations that is. Keeping a chat out deletes nothing, so once you allow it again the summaries it still has can be searched straight away.
 
+## Keeping a chat out
+
+Keeping a chat out deletes none of its messages, conversations or summaries, but connected apps stop getting anything a model made from it at once. `summaries` and `search` leave it out. A topic, open loop, label or profile that read any of its conversations is left out whole, also when it read other chats too, and a check task built on it is dropped. The jobs then make them again from the chats that are left, or retire them when too little is left to read. Counted figures, such as messages sent, follow when the metrics are recalculated, usually within minutes.
+
+Letting the chat back in brings its summaries back at once, and the jobs make the rest again. A label or profile needs enough recent words for that (`analysis.label_min_words`).
+
+While a one-to-one chat is kept out, your own profile is also left out when it read a conversation that has been grouped again since, as nothing says any more which chat that was. It comes back when it is next made.
+
 ## Deleting a chat
 
-Delete, on a chat's own page, removes its messages and everything made from them: scores, conversations, summaries, embeddings, the chat's rollups, the answers to your questions that read its conversations, and the requests on the Privacy page made from its conversations, waiting or decided. Metrics are recalculated without it. People who appear in no other chat are deleted with it, including their notes, nicknames and profile picture. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes before you type *delete*. It can't be undone.
+Delete, on a chat's own page, removes its messages and everything made from them: scores, conversations, summaries, embeddings, the chat's rollups, the answers to your questions that read its conversations, and the requests on the Privacy page made from its conversations, waiting or decided. For a one-to-one chat, the person's labels, topics and open loops and your own profile go too when they read it, baselines kept by a pinned run included, and are made again from what is left. Metrics are recalculated without it. People who appear in no other chat are deleted with it, including their notes, nicknames and profile picture. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes before you type *delete*. It can't be undone.
 
 By default a stub of the chat stays so that later pulls and uploads skip it. The stub holds only the chat's platform id and kind: no title, members or messages. The Chats page lists it without its title too, under Kept out, where "Include again" lets it back in. Untick "Keep it out of future imports" to drop the chat completely, so that the next import that includes it brings it back. Once every chat from an upload is deleted, uploading the same file again imports it instead of reporting a duplicate.
 

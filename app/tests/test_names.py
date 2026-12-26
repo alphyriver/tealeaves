@@ -281,7 +281,8 @@ class StubDetector:
 
     def __init__(self):
         self.calls = []
-        self.meta = {"trained_at": "2026-12-20T00:00:00+00:00", "settings": {"seed": 7, "test_share": 0.2}}
+        self.meta = {"trained_at": "2026-12-20T00:00:00+00:00", "settings": {"seed": 7, "test_share": 0.2},
+                     "archive_id": "archive-a"}
 
     def find(self, texts):
         self.calls.append(list(texts))
@@ -292,7 +293,8 @@ def test_the_service_answers_with_offsets_only():
     det = StubDetector()
     client = TestClient(names.build_app(det))
     assert client.get("/health").json() == {"ok": True, "kind": "trained", "model": "v1", "threshold": 0.5,
-                                            "trained_at": "2026-12-20T00:00:00+00:00", "seed": 7, "test_share": 0.2}
+                                            "trained_at": "2026-12-20T00:00:00+00:00", "seed": 7, "test_share": 0.2,
+                                            "archive_id": "archive-a"}
     r = client.post("/find", json={"texts": ["ask zorblax lah", "nothing"]})
     assert r.status_code == 200 and r.json() == {"spans": [[[4, 11, 0.9123]], []]}
     assert client.post("/find", json={"texts": ["x"] * (names.MAX_TEXTS + 1)}).status_code == 413
