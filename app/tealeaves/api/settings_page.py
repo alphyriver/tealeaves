@@ -176,6 +176,9 @@ CONFIRM = ("analysis.session_gap_hours", "analysis.own_model_reads")  # changes 
 FIELDS = {f.key: f for s in SECTIONS for r in s.rows for f in r.fields}
 
 
+NUMBER_MAX = 100  # the most characters read as a number; more is refused without being read (#320)
+
+
 class Invalid(ValueError):
     pass
 
@@ -244,11 +247,11 @@ def parse(f: Field, raw: str | None, now: Any) -> Any:
                 return v
         raise Invalid(f"{f.label}: pick one of the choices.")
     if f.kind == "int":
-        digits = re.sub(r"[,\s]", "", raw)
-        digits = re.sub(r"[^\d]+$", "", digits)  # "3 hours", "2,000 words"
-        if not digits.isdigit() or not f.low <= int(digits) <= f.high:
+        # "3 hours", "2,000 words": the number, then anything that isn't one
+        m = re.fullmatch(r"(\d+)\D*", re.sub(r"[,\s]", "", raw)) if len(raw) <= NUMBER_MAX else None
+        if not m or not f.low <= int(m[1]) <= f.high:
             raise Invalid(f"{f.label}: enter a whole number from {f.low:,} to {f.high:,}.")
-        return int(digits)
+        return int(m[1])
     if f.kind == "date":
         if not raw:
             return None
@@ -268,7 +271,7 @@ def parse(f: Field, raw: str | None, now: Any) -> Any:
     if f.kind == "telegram_id":
         if not raw:
             return None
-        if not raw.isdigit():
+        if len(raw) > NUMBER_MAX or not re.fullmatch(r"\d+", raw):
             raise Invalid(f"{f.label}: enter the number only, or leave it empty.")
         return int(raw)
     return raw

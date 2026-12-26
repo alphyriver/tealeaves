@@ -265,9 +265,15 @@ def status_page(request: Request):
                   pictures=pictures, env=cfg.from_env())
 
 
-def _local_back(back: str | None, default: str) -> str:
-    """A path on this site to go back to after a form; anything else goes to default."""
-    return back if back and back.startswith("/") and not back.startswith("//") else default
+def _go(to: str, default: str) -> RedirectResponse:
+    """Open a page after a form, where part of its address came with the request: default if that isn't on this site."""
+    return RedirectResponse(guard.local_path(to, default), status_code=303)
+
+
+def _run_back(back: str | None, run_id: int, said: str) -> RedirectResponse:
+    """Back to the page a run's form was on, else the run's own page, with what happened."""
+    to, _, frag = guard.local_path(back, f"/runs/{run_id}").partition("#")
+    return _go(f"{to}{'&' if '?' in to else '?'}msg={quote_plus(said)}" + (f"#{frag}" if frag else ""), "/runs")
 
 
 @app.get("/runs", response_class=HTMLResponse)
@@ -316,9 +322,7 @@ def run_pin(run_id: int, pinned: str = Form("yes"), note: str | None = Form(None
     if not found:
         return RedirectResponse("/runs?error=No+such+run.", status_code=303)
     said = f"Pinned run {run_id}." if pinned == "yes" else f"Unpinned run {run_id}."
-    to, _, frag = _local_back(back, f"/runs/{run_id}").partition("#")
-    to = f"{to}{'&' if '?' in to else '?'}msg={quote_plus(said)}" + (f"#{frag}" if frag else "")
-    return RedirectResponse(to, status_code=303)
+    return _run_back(back, run_id, said)
 
 
 @app.post("/runs/{run_id}/export")
@@ -332,12 +336,10 @@ def run_export_route(run_id: int, back: str | None = Form(None)):
             out = run_export.export_run(conn, run_id, c.get("exports.runs_dir") or "/data/runs",
                                         cfg.tz(c))
         except run_export.ExportError as e:
-            return RedirectResponse(f"/runs/{run_id}?error={quote_plus(str(e))}", status_code=303)
+            return _go(f"/runs/{run_id}?error={quote_plus(str(e))}", "/runs")
     rows = sum(f["rows"] for f in out["files"].values())
     said = f"Exported run {run_id}: {rows} rows in {Path(out['folder']).name}."
-    to, _, frag = _local_back(back, f"/runs/{run_id}").partition("#")
-    to = f"{to}{'&' if '?' in to else '?'}msg={quote_plus(said)}" + (f"#{frag}" if frag else "")
-    return RedirectResponse(to, status_code=303)
+    return _run_back(back, run_id, said)
 
 
 def _int_or_none(value: str | None) -> int | None:
@@ -1342,19 +1344,19 @@ def set_nicknames(pid: int, nicknames: str = Form("")):
     names = [n.strip() for n in nicknames.split(",") if n.strip()]
     with db.tx() as conn:
         conn.execute("UPDATE persons SET nicknames = %s WHERE id = %s", (names, pid))
-    return RedirectResponse(f"/people/{pid}?msg=Nicknames+saved.", status_code=303)
+    return _go(f"/people/{pid}?msg=Nicknames+saved.", "/people")
 
 
 @app.post("/people/{pid}/forget")
 def forget(pid: int, confirm: str = Form("")):
     if confirm.strip().lower() != "forget":
-        return RedirectResponse(f"/people/{pid}?error=Type+forget+in+the+box+to+confirm.", status_code=303)
+        return _go(f"/people/{pid}?error=Type+forget+in+the+box+to+confirm.", "/people")
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         try:
             res = forget_store.forget(conn, pid)
         except ValueError:
-            return RedirectResponse(f"/people/{pid}?error=You+can%27t+forget+yourself.", status_code=303)
+            return _go(f"/people/{pid}?error=You+can%27t+forget+yourself.", "/people")
         except LookupError:
             return RedirectResponse("/people?error=No+such+person.", status_code=303)
     try:
@@ -1395,8 +1397,7 @@ def merge_confirm(request: Request, pid: int, other: int):
     with db.tx() as conn:
         info = people_merge.preview(conn, pid, other)
     if info is None:
-        return RedirectResponse(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."),
-                                status_code=303)
+        return _go(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."), "/people")
     return render(request, "person_merge_confirm.html", m=info, action=f"/people/{pid}/merge/{other}",
                   pick=f"/people/{pid}/merge", cancel=f"/people/{pid}")
 
@@ -1406,14 +1407,12 @@ def merge_people(pid: int, other: int, name: str = Form("")):
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         if people_merge.preview(conn, pid, other) is None:
-            return RedirectResponse(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."),
-                                    status_code=303)
+            return _go(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."), "/people")
         keep, gone = people_merge.which_stays(conn, pid, other)
         try:
             res = people_merge.merge(conn, keep, gone, name or None)
         except (LookupError, ValueError):
-            return RedirectResponse(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."),
-                                    status_code=303)
+            return _go(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."), "/people")
     _forget_series(c, [gone])
     msg = f"Merged into {res['name']}. Figures are counted again{', and the profile is rebuilt' if res.get('rebuild') else ''}."
     return RedirectResponse(f"/people/{keep}?msg=" + quote_plus(msg), status_code=303)
@@ -1550,7 +1549,7 @@ def chats_pulling(pull: str = Form(""), chat: str = Form(""), pid: str = Form(""
         return _chats_back(q, show, page, error="That chat no longer exists.")
     key = f"c{row[0]}" if row else f"t{pid}"
     if back == "chat" and row:
-        return RedirectResponse(f"/chats/{row[0]}?done={pull}", status_code=303)
+        return _go(f"/chats/{row[0]}?done={pull}", "/chats")
     return _chats_back(q, show, page, done=pull, at=key)
 
 
@@ -1625,8 +1624,8 @@ def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form(""))
         c = cfg.Config.load(conn)
         row = conn.execute("SELECT title FROM chats WHERE id = %s", (chat_id,)).fetchone()
         if row and confirm.strip().casefold() != (row[0] or "delete").strip().casefold():
-            return RedirectResponse(f"/chats/{chat_id}/delete?error=" + quote_plus(
-                "Type the chat's name exactly to confirm." if row[0] else "Type delete to confirm."), status_code=303)
+            return _go(f"/chats/{chat_id}/delete?error=" + quote_plus(
+                "Type the chat's name exactly to confirm." if row[0] else "Type delete to confirm."), "/chats")
         try:
             res = chat_store.delete(conn, chat_id, keep_out=bool(keep_out))
         except LookupError:
@@ -1748,14 +1747,14 @@ async def save_settings(request: Request, section: str):
                     if val != now:
                         changes[f.key] = val
         except settings_page.Invalid as e:
-            return RedirectResponse(f"/settings/{section}?error={quote_plus(str(e))}", status_code=303)
+            return _go(f"/settings/{section}?error={quote_plus(str(e))}", "/settings")
         rewrites = [k for k in settings_page.CONFIRM if k in changes]
         if rewrites and form.get("confirmed") != "1":
             return _settings_confirm(request, conn, c, sec, form, changes, rewrites)
         for key, val in changes.items():
             cfg.set_ui_setting(conn, key, val)
         msg = "Saved." + _after_settings(conn, section, changes) if changes else "Nothing changed."
-    return RedirectResponse(f"/settings/{section}?msg={quote_plus(msg)}", status_code=303)
+    return _go(f"/settings/{section}?msg={quote_plus(msg)}", "/settings")
 
 
 def _settings_confirm(request, conn, c, sec, form, changes, rewrites, action=""):
@@ -2299,7 +2298,7 @@ def add_event(at: str = Form(""), text: str = Form(""), person_id: str = Form(""
     where, anchor = _event_back(back)
     if isinstance(form, str):
         key = "event_error" if anchor == "#together" else "error"
-        return RedirectResponse(f"{where}?{key}={quote_plus(form)}{anchor}", status_code=303)
+        return _go(f"{where}?{key}={quote_plus(form)}{anchor}", "/events")
     day, text, pid = form
     with db.tx() as conn:
         conn.execute(
@@ -2307,7 +2306,7 @@ def add_event(at: str = Form(""), text: str = Form(""), person_id: str = Form(""
                VALUES ((%s::date + time '12:00') AT TIME ZONE %s, %s, 'life_event', %s)""",
             (day, _tz_name(conn), pid, text))
     key = "added" if anchor == "#together" else "msg"
-    return RedirectResponse(f"{where}?{key}={quote_plus('Added “' + text + '”.')}{anchor}", status_code=303)
+    return _go(f"{where}?{key}={quote_plus('Added “' + text + '”.')}{anchor}", "/events")
 
 
 @app.post("/events/{aid}")

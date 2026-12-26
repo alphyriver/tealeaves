@@ -213,7 +213,7 @@ def export_run(conn, run_id: int, runs_dir: str | os.PathLike, tz: ZoneInfo) -> 
 
     row = _run(conn, run_id)
     tables, dropped = _tables(conn, run_id)
-    folder = Path(runs_dir) / folder_name(run_id, row[5], tz)
+    folder = Path(runs_dir) / folder_name(row[0], row[5], tz)
     folder.mkdir(parents=True, exist_ok=True)
     files = {}
     for name in TABLES:
