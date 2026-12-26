@@ -18,6 +18,16 @@
 | people-tracked-all | `/people?tracked=all#tracked` | phone | people-tracked-all-phone.png |  |
 | people-dark | `/people` | desktop | people-dark-desktop.png |  |
 | people-dark | `/people` | phone | people-dark-phone.png |  |
+| people-selected | `/people` | desktop | people-selected-desktop.png |  |
+| people-selected | `/people` | phone | people-selected-phone.png |  |
+| people-selected-dark | `/people` | desktop | people-selected-dark-desktop.png |  |
+| people-selected-dark | `/people` | phone | people-selected-dark-phone.png |  |
+| people-tracked-selected | `/people?tracked=all#tracked` | desktop | people-tracked-selected-desktop.png |  |
+| people-tracked-selected | `/people?tracked=all#tracked` | phone | people-tracked-selected-phone.png |  |
+| people-done | `/people?done=track&ids=2.3#done` | desktop | people-done-desktop.png |  |
+| people-done | `/people?done=track&ids=2.3#done` | phone | people-done-phone.png |  |
+| people-merge | `/people/merge?id=2&id=3&id=4` | desktop | people-merge-desktop.png |  |
+| people-merge | `/people/merge?id=2&id=3&id=4` | phone | people-merge-phone.png |  |
 | person | `/people/2` | desktop | person-desktop.png |  |
 | person | `/people/2` | phone | person-phone.png | yes |
 | person-dark | `/people/2` | desktop | person-dark-desktop.png |  |
@@ -26,6 +36,14 @@
 | you | `/you` | phone | you-phone.png |  |
 | you-style | `/you/style` | desktop | you-style-desktop.png |  |
 | you-style | `/you/style` | phone | you-style-phone.png |  |
+| person-read-in-part | `/people/2` | desktop | person-read-in-part-desktop.png |  |
+| person-read-in-part | `/people/2` | phone | person-read-in-part-phone.png | yes |
+| you-owed-read-in-part | `/you/owed` | desktop | you-owed-read-in-part-desktop.png |  |
+| you-owed-read-in-part | `/you/owed` | phone | you-owed-read-in-part-phone.png |  |
+| conversation-read-in-part | `/conversations/127` | desktop | conversation-read-in-part-desktop.png |  |
+| conversation-read-in-part | `/conversations/127` | phone | conversation-read-in-part-phone.png |  |
+| ask-read-in-part | `/ask/1` | desktop | ask-read-in-part-desktop.png |  |
+| ask-read-in-part | `/ask/1` | phone | ask-read-in-part-phone.png |  |
 | person-merge | `/people/2/merge` | desktop | person-merge-desktop.png |  |
 | person-merge | `/people/2/merge` | phone | person-merge-phone.png |  |
 | events | `/events` | desktop | events-desktop.png |  |
@@ -42,6 +60,12 @@
 | ask-answered | `/ask/1` | phone | ask-answered-phone.png |  |
 | ask-answered-dark | `/ask/1` | desktop | ask-answered-dark-desktop.png |  |
 | ask-answered-dark | `/ask/1` | phone | ask-answered-dark-phone.png |  |
+| ask-answered-outdated | `/ask/3` | desktop | ask-answered-outdated-desktop.png |  |
+| ask-answered-outdated | `/ask/3` | phone | ask-answered-outdated-phone.png |  |
+| ask-kept-out | `/ask` | desktop | ask-kept-out-desktop.png |  |
+| ask-kept-out | `/ask` | phone | ask-kept-out-phone.png |  |
+| ask-refused | `/ask` | desktop | ask-refused-desktop.png |  |
+| ask-refused | `/ask` | phone | ask-refused-phone.png |  |
 | ask-waiting | `/ask/2` | desktop | ask-waiting-desktop.png |  |
 | ask-waiting | `/ask/2` | phone | ask-waiting-phone.png |  |
 | ask-gpu-held | `/ask` | desktop | ask-gpu-held-desktop.png |  |
@@ -72,6 +96,10 @@
 | telegram-login | `/telegram` | phone | telegram-login-phone.png |  |
 | privacy | `/privacy` | desktop | privacy-desktop.png |  |
 | privacy | `/privacy` | phone | privacy-phone.png |  |
+| privacy-gate-wait | `/privacy` | desktop | privacy-gate-wait-desktop.png |  |
+| privacy-gate-wait | `/privacy` | phone | privacy-gate-wait-phone.png |  |
+| privacy-over-budget | `/privacy` | desktop | privacy-over-budget-desktop.png |  |
+| privacy-over-budget | `/privacy` | phone | privacy-over-budget-phone.png |  |
 | privacy-sent | `/privacy/sent` | desktop | privacy-sent-desktop.png |  |
 | privacy-sent | `/privacy/sent` | phone | privacy-sent-phone.png |  |
 | settings-you | `/settings/you` | desktop | settings-you-desktop.png |  |
