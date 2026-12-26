@@ -318,16 +318,18 @@ def test_anonymiser_eval_on_the_archive_measures_a_name_model(conn, secrets, mon
     assert e.value.code == 1
 
 
-def test_anonymiser_eval_uses_a_trained_models_own_split_and_waits_for_the_gpu(conn, secrets, monkeypatch, capsys):
+TRAINED_AT = "2026-12-20T00:00:00+00:00"
+
+
+def test_anonymiser_eval_uses_the_names_a_trained_model_never_saw_and_waits_for_the_gpu(conn, secrets, monkeypatch, capsys):
     from tealeaves import config as cfg
     from tealeaves.privacy import names, names_train
     _archive_with_names(conn)
     conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.name_model.device', '\"cuda\"', 'ui')")
     conn.commit()
-    pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Esperanza Villalobos'").fetchone()[0]
-    seed = next(s for s in range(100) if names_train.held_out(pid, s, 0.5))
-    model = _NameModel(["espie"], meta={"settings": {"seed": seed, "test_share": 0.5},
+    model = _NameModel(["espie"], meta={"settings": {"seed": 7, "test_share": 0.5}, "trained_at": TRAINED_AT,
                                         "archive_id": cfg.archive_id(conn)})
+    names_train.keep_unseen(conn, names_train.forgotten_key(), TRAINED_AT, {"esperanza", "espie"})
     conn.commit()
     model.kind, model.name = "trained", "v1"
     from tealeaves import jobs
@@ -342,15 +344,71 @@ def test_anonymiser_eval_uses_a_trained_models_own_split_and_waits_for_the_gpu(c
         capsys.readouterr().out
 
 
-def test_a_model_trained_with_seed_zero_is_measured_on_the_people_that_seed_held_out(conn, monkeypatch):
-    """#321: 0 was read as no seed, so the default one picked other people."""
-    from tealeaves import __main__, config as cfg
+def test_only_names_nobody_in_training_had_count_as_unseen(conn, secrets, monkeypatch, capsys):
+    """#337: a held-out contact who comes later with a name the model learned doesn't make it an unseen one, and
+    another training run's names say nothing about this model."""
+    from tealeaves import config as cfg
     from tealeaves.privacy import names, names_train
-    model = _NameModel([], meta={"settings": {"seed": 0, "test_share": 0.5}, "archive_id": cfg.archive_id(conn)})
+    _archive_with_names(conn)
+    model = _NameModel(["espie"], meta={"settings": {"seed": 0, "test_share": 0.5}, "trained_at": TRAINED_AT,
+                                        "archive_id": cfg.archive_id(conn)})
     model.kind, model.name = "trained", "v1"
     monkeypatch.setattr(names, "load", lambda c, kind: model)
-    _detector, split, _model = __main__._name_detector(conn, cfg.Config.load(conn), "trained")
-    assert [split(p) for p in range(50)] == [names_train.held_out(p, 0, 0.5) for p in range(50)]
+    names_train.keep_unseen(conn, names_train.forgotten_key(), TRAINED_AT, {"espie"})
+    held = next(i for i in range(9000, 9100) if names_train.held_out(i, 0, 0.5))
+    conn.execute("INSERT INTO persons (id, display_name) OVERRIDING SYSTEM VALUE VALUES (%s, 'Esperanza Quill')",
+                 (held,))
+    conn.commit()
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "trained")
+    state = cfg.get_state(conn, "anonymiser_archive_recall")
+    assert (state["mentions"], state["held_out_mentions"], state["held_out_missed"]) == (3, 2, 0)
+    assert "espie" not in str(cfg.get_state(conn, names_train.UNSEEN_KEY))  # kept as keyed hashes only
+    capsys.readouterr()
+    cfg.clear_state(conn, names_train.UNSEEN_KEY)
+    names_train.keep_unseen(conn, names_train.forgotten_key(), "2026-12-21T00:00:00+00:00", {"espie"})  # another run's
+    conn.commit()
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "trained")
+    assert "not measured, as it isn't known here which names those are" in capsys.readouterr().out
+    assert cfg.get_state(conn, "anonymiser_archive_recall")["held_out_mentions"] is None
+    # the record of a model still served stays when another one is trained, for the last few runs
+    names_train.keep_unseen(conn, names_train.forgotten_key(), TRAINED_AT, {"espie"})
+    assert names_train.load_unseen(conn, "2026-12-21T00:00:00+00:00")("espie")
+    assert names_train.load_unseen(conn, TRAINED_AT)("espie") and not names_train.load_unseen(conn, TRAINED_AT)("joy")
+    for day in range(22, 27):
+        names_train.keep_unseen(conn, names_train.forgotten_key(), f"2026-12-{day}T00:00:00+00:00", set())
+    assert names_train.load_unseen(conn, TRAINED_AT) is None
+    latest = "2026-12-26T00:00:00+00:00"
+    assert names_train.load_unseen(conn, latest)
+    for key in (None, b"another key"):  # it can't be read, or was changed since
+        monkeypatch.setattr(names_train, "forgotten_key", lambda key=key: key)
+        assert names_train.load_unseen(conn, latest) is None
+
+
+def test_the_measurement_reads_what_training_reads_and_keeps_the_other_passes(conn, secrets, monkeypatch):
+    """#337: service lines hold full names that are easy to catch, and kept-out and skipped chats aren't analysed."""
+    from tealeaves import config as cfg
+    from tealeaves.privacy import gate, names, names_train
+    _archive_with_names(conn)
+    before = set(names_train.random_messages(conn, 100, 1))
+    chats = [conn.execute("INSERT INTO chats (platform, platform_chat_id, kind, excluded, skipped_reason) "
+                          "VALUES ('telegram', %s, 'group', %s, %s) RETURNING id", row).fetchone()[0]
+             for row in (("out", True, None), ("big", False, "too_large"))]
+    direct = conn.execute("SELECT id FROM chats WHERE platform_chat_id = 'e'").fetchone()[0]
+    for chat, media in ((direct, "service"), (chats[0], None), (chats[1], None)):
+        conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body, word_count, media_type) "
+                     "VALUES (%s, 's1', true, now(), 'Esperanza joined with Espie', 4, %s)", (chat, media))
+    conn.commit()
+    assert len(names_train.measured_messages(conn, ["esperanza", "espie"], 100, 7)) == 3  # and "ping @espie"
+    assert set(names_train.random_messages(conn, 100, 1)) == before
+    model = _NameModel(["espie"])
+    model.kind, model.name = "gliner", "test/gliner"
+    monkeypatch.setattr(names, "load", lambda c, kind: model)
+    with pytest.raises(SystemExit):
+        _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "gliner")
+    state = cfg.get_state(conn, "anonymiser_archive_recall")
+    assert state["mentions"] == 3 and state["passes"] == gate.passes(cfg.Config.load(conn))
 
 
 def test_a_hyphenated_name_half_replaced_counts_as_missed_on_the_archive(conn, secrets):
@@ -362,7 +420,7 @@ def test_a_hyphenated_name_half_replaced_counts_as_missed_on_the_archive(conn, s
     conn.execute("INSERT INTO messages (chat_id, platform_message_id, is_me, sent_at, body, word_count) "
                  "SELECT id, 'h1', true, now(), 'see zor-blax later', 3 FROM chats")
     conn.commit()
-    r = __main__._archive_recall(conn, cfg.Config.load(conn), None, 100, detector=_NameModel(["zor"]), split=lambda p: True)
+    r = __main__._archive_recall(conn, cfg.Config.load(conn), None, 100, detector=_NameModel(["zor"]), split=lambda *_: True)
     assert (r["mentions"], r["missed_with_model_caps"], r["held_out_missed"]) == (1, 1, 1)
 
 
@@ -394,10 +452,11 @@ def test_anonymiser_eval_keeps_no_held_out_figure_for_weights_of_another_archive
 def test_anonymiser_eval_counts_nobody_as_held_out_of_weights_measured_in_groups(conn, secrets, monkeypatch, capsys):
     """#316: such a model learned everyone's names, so what it catches of them says nothing about unknown names."""
     from tealeaves import config as cfg
-    from tealeaves.privacy import names
+    from tealeaves.privacy import names, names_train
     _archive_with_names(conn)
     settings = {"seed": 7, "test_share": 0.0, "groups": 3}
-    model = _NameModel(["espie"], meta={"settings": settings, "archive_id": cfg.archive_id(conn)})
+    names_train.keep_unseen(conn, names_train.forgotten_key(), TRAINED_AT, set())
+    model = _NameModel(["espie"], meta={"settings": settings, "trained_at": TRAINED_AT, "archive_id": cfg.archive_id(conn)})
     conn.commit()
     model.kind, model.name = "trained", "v1"
     monkeypatch.setattr(names, "load", lambda c, kind: model)
@@ -405,7 +464,7 @@ def test_anonymiser_eval_counts_nobody_as_held_out_of_weights_measured_in_groups
         _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "trained")
     assert "measured in 3 groups when it was trained" in capsys.readouterr().out
     assert cfg.get_state(conn, "anonymiser_archive_recall")["held_out_mentions"] is None
-    del settings["groups"]  # a share of 0 is nobody, not the default share
+    del settings["groups"]  # nobody was held out, so no name is unseen
     with pytest.raises(SystemExit):
         _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "trained")
     assert cfg.get_state(conn, "anonymiser_archive_recall")["held_out_mentions"] == 0
@@ -420,10 +479,9 @@ def test_anonymiser_eval_asks_the_names_service_when_it_is_switched_on(conn, sec
 
     from tealeaves import config as cfg
     from tealeaves.privacy import names_train
-    pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Esperanza Villalobos'").fetchone()[0]
-    seed = next(s for s in range(100) if names_train.held_out(pid, s, 0.5) and not names_train.held_out(pid, s, 0.2))
-    serving = {"kind": "trained", "model": "v1", "threshold": 0.5, "trained_at": "2026-12-20T00:00:00+00:00",
-               "seed": seed, "test_share": 0.5, "archive_id": cfg.archive_id(conn)}
+    names_train.keep_unseen(conn, names_train.forgotten_key(), TRAINED_AT, {"esperanza", "espie"})
+    serving = {"kind": "trained", "model": "v1", "threshold": 0.5, "trained_at": TRAINED_AT,
+               "seed": 7, "test_share": 0.5, "archive_id": cfg.archive_id(conn)}
     conn.commit()
     answer = {"ok": True, **serving}
 
@@ -444,7 +502,7 @@ def test_anonymiser_eval_asks_the_names_service_when_it_is_switched_on(conn, sec
     assert ("http://names:8082", 60.0) in urls
     out = capsys.readouterr().out
     assert "the name model alone (service, http://names:8082)" in out
-    # the people the served model held out of training count as held out, not the default split
+    # the names the served model never saw count as held out, not the default split
     assert "  people a trained model never saw: 3 of 3 (100.0%) mentions caught by everything together" in out
     assert cfg.get_state(conn, "anonymiser_archive_recall")["model"] == serving  # what the service said it serves
     answer = {"ok": False}

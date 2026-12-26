@@ -103,8 +103,8 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
     stand in for the names of people who aren't: messages that mention one are cleaned with the contacts' pass and
     the saved finds left out, so only Presidio, the local-model sweep and the capitalised-word pass can catch them.
     With a name-detection model (#67, detector), it is measured on its own and with the other passes, by mentions
-    written in lower case, on held-out people (split: person id -> bool, the people a trained model never saw;
-    without it their counts are None, not measured), and by the ordinary English words it replaces in n random
+    written in lower case, on held-out people (split: (name, its people) -> bool, the names a trained model never
+    saw; without it their counts are None, not measured), and by the ordinary English words it replaces in n random
     messages. Only counts come back; no text or name leaves this function."""
     import re
 
@@ -136,7 +136,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         with_model._known_names = lambda: []
 
     def held(f: str) -> bool:
-        return any(split(p) for p in owners[f.lower()])
+        return split(f.lower(), owners[f.lower()])
 
     sweep = bool(c.get("anonymiser.llm_sweep")) and llm is not None
     for body in rows:
@@ -172,9 +172,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
                 out["model_caught"] += 1
                 out["model_caught_lower"] += not f[:1].isupper()
     if detector is not None:
-        texts = [b for (b,) in conn.execute(
-            """SELECT body FROM messages WHERE body IS NOT NULL AND coalesce(media_type, '') <> 'service'
-               ORDER BY md5(id::text || %s) LIMIT %s""", (str(seed + 1), n)).fetchall()]
+        texts = names_train.random_messages(conn, n, seed + 1)
         for text, spans in zip(texts, detector.find(texts) if texts else []):
             out["random_messages"] += 1
             out["random_words"] += len(text.split())
@@ -190,14 +188,14 @@ def _name_model_kind(c, kind: str | None) -> str:
 
 def _name_detector(conn, c, kind: str):
     """(detector, split, model) for anonymiser-eval --archive: the names service, or a model loaded here, which
-    people count as held out (a trained model's own split, also behind the service, else the default; None for
-    weights of another archive or of one they don't name, #231, and for weights measured in groups, which held
-    nobody out, #316), and what the model is (names.identity; for the service, what it says it serves)."""
+    names count as held out (for a trained model, also behind the service, the ones its training left out, #337;
+    else those of the default share of people; None for weights of another archive or of one they don't name, #231,
+    for weights whose left-out names aren't known here, and for weights measured in groups, which held nobody out,
+    #316), and what the model is (names.identity; for the service, what it says it serves)."""
     from .privacy import gate, names, names_train
 
     if kind == "none":
         return None, None, None
-    st = names_train.Settings()
     if kind == "service":
         detector = names.for_anonymiser(c) or names.RemoteDetector(
             c.get("anonymiser.name_model.url") or "http://names:8082",
@@ -217,11 +215,10 @@ def _name_detector(conn, c, kind: str):
     if gate.archive_problem(conn, model) or model.get("groups"):
         return detector, None, model
     if model.get("kind") == "trained":
-        share = model.get("test_share")
-        seed = model.get("seed")
-        st = names_train.Settings(seed=st.seed if seed is None else int(seed),
-                                  test_share=st.test_share if share is None else float(share))
-    return detector, (lambda pid: names_train.held_out(pid, st.seed, st.test_share)), model
+        unseen = names_train.load_unseen(conn, model.get("trained_at"))
+        return detector, unseen and (lambda name, _people: unseen(name)), model
+    st = names_train.Settings()
+    return detector, (lambda _name, people: any(names_train.held_out(p, st.seed, st.test_share) for p in people)), model
 
 
 # The regions tests/anonymiser_testset.jsonl is written for (#204), switched on when anonymiser-eval runs it.
@@ -246,6 +243,7 @@ def cmd_anonymiser_eval(a):
             # a model loaded here on the GPU waits for an empty GPU queue and holds it while it reads (#78)
             hold = (names_train.holding_gpu(conn, "name model check", wait=not a.no_wait) if on_gpu
                     else contextlib.nullcontext())
+            passes = gate.passes(c)
             with hold:
                 detector, split, model = _name_detector(conn, c, kind)
                 r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector,
@@ -254,7 +252,7 @@ def cmd_anonymiser_eval(a):
             conn.rollback()  # nothing found here is kept
             with db.tx() as c2:
                 cfg.set_state(c2, "anonymiser_archive_recall",
-                              {**r, "at": time.time(), "sweep": not a.no_sweep, "model": model})
+                              {**r, "at": time.time(), "sweep": not a.no_sweep, "model": model, "passes": passes})
         if not r["mentions"]:
             print(f"no message mentions any of {r['names']} contacts' first names or nicknames")
             sys.exit(0)
@@ -291,6 +289,10 @@ def cmd_anonymiser_eval(a):
         elif model.get("groups"):
             print(f"  people a trained model never saw: measured in {model['groups']} groups when it was trained; the "
                   f"checks before sending show the figure")
+        elif split is None:
+            print("  people a trained model never saw: not measured, as it isn't known here which names those are. If "
+                  "you have just trained it again, restart the names service; if not, train it again with "
+                  "names-train --replace")
         else:
             print(f"  people a trained model never saw: "
                   f"{share(r['held_out_mentions'] - r['held_out_missed'], r['held_out_mentions'])} mentions caught by "

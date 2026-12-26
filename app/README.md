@@ -297,9 +297,10 @@ are printed.
 5. Measure again with everything on (`anonymiser-eval --archive`, with the extra check and the service). The reviewing
    model's label tasks go out only once that measurement catches `anonymiser.gate.min_recall` of the names (95% by
    default; set it from the baseline in step 1), the name model and the extra check answer, and your own model is
-   on this network. For a trained model only the people it held out of training count; one trained with `--groups`
+   on this network. For a trained model only the names its training left out count; one trained with `--groups`
    was measured while it was trained and needs no measurement here. Measure again after you retrain, switch models
-   or change the threshold: a measurement of another model doesn't count. After
+   or change the threshold, Presidio, the regions or your own model: a measurement of another model or of other
+   settings doesn't count. After
    wiping the database, train again with `--replace` or switch to GLiNER, and restart the names service: weights
    trained on another archive, or before the archive was recorded with them, keep the label tasks waiting. The
    checks before sending, on Waiting and sent, list each one.

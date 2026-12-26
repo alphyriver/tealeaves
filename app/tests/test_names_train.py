@@ -526,6 +526,14 @@ class _Saved:
             (path / f).write_text("{}")
 
 
+@pytest.fixture(autouse=True)
+def _key(request, monkeypatch):
+    """The names a run left out are kept hashed with a key; tests that forget people make their own."""
+    if "test_a_forgotten" not in request.node.name and "in_groups" not in request.node.name:
+        real = names_train.forgotten_key
+        monkeypatch.setattr(names_train, "forgotten_key", lambda: real() or b"a synthetic key")
+
+
 def _archive(conn):
     people = _two_sides(conn)
     held, kept = people[True][0][1], people[False][0][1]
@@ -565,6 +573,10 @@ def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeyp
     assert trained == [3 + kept["train_without_names"]]
     archive = cfg.get_state(conn, "archive_id")  # which archive it was trained on (#231)
     assert archive and kept["archive_id"] == archive and names.read_meta(out)["archive_id"] == archive
+    unseen = names_train.load_unseen(conn, kept["trained_at"])  # the names it can be measured on later (#337)
+    assert {f for f in names_train.measured_names(conn) if unseen(f)} == {
+        f for f, who in names_train.measured_names(conn).items() if any(names_train.held_out(p, 7, 0.5) for p in who)}
+    assert unseen(held) and not unseen("nobody")
     text = "\n".join(printed)
     assert "left out of the loss" in text and "held out to test on" in text
     assert "names of held-out people found: 2 of 2 (100.0%)" in text
@@ -604,8 +616,8 @@ def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeyp
         steps.append("release")
 
     monkeypatch.setattr(names_train, "Flagger", real_flagger)
-    monkeypatch.setattr(names_train, "collect", lambda *a, real=names_train.collect: steps.append("collect")
-                        or real(*a))
+    monkeypatch.setattr(names_train, "collect", lambda *a, real=names_train.collect, **kw: steps.append("collect")
+                        or real(*a, **kw))
     monkeypatch.setattr(names_train, "train", lambda ex, st, on_epoch=None: steps.append(on_epoch) or
                         (_Saved(["config.json", "model.safetensors"]), _Saved(["tokenizer.json"])))
     monkeypatch.setattr(names, "TrainedDetector", lambda *a: steps.append("measure") or _Finder([held]))
@@ -616,6 +628,42 @@ def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeyp
     st.flag_with_gliner = True
     names_train.run(conn, c, st, str(out), replace=True, printer=printed.append, gpu=gpu())
     assert steps == ["hold", "collect", "keep", "measure", "release"]
+
+
+def test_a_contact_added_during_training_isnt_one_of_the_names_it_left_out(conn, tmp_path, monkeypatch):
+    """#337: the names are those of when the archive was read, and the record goes by the time kept with the weights,
+    which a Forget under way moves back."""
+    held = _archive(conn)
+    me = _person(conn, "Vex Orrin", forgotten=False)
+    conn.commit()
+
+    def train(ex, st, on_epoch=None):
+        conn.execute("UPDATE persons SET forgotten_at = now() - interval '1 hour', display_name = 'x' WHERE id = %s", (me,))
+        for _ in range(12):  # some of them are held out by their ids
+            _person(conn, "Quorra Pell")
+        conn.commit()
+        return _Saved(["config.json"]), _Saved(["tokenizer.json"])
+
+    monkeypatch.setattr(names_train, "train", train)
+    monkeypatch.setattr(names, "TrainedDetector", lambda *a: _Finder([held]))
+    given = []
+    monkeypatch.setattr(names_train, "collect", lambda *a, real=names_train.collect, **kw: given.append(kw["measured"])
+                        or real(*a, **kw))
+    out = tmp_path / "v1"
+    before = names_train.measured_names(conn)
+    meta = names_train.run(conn, cfg.Config(cfg.DEFAULTS), names_train.Settings(test_share=0.5, device="cpu"),
+                           str(out), printer=lambda _m: None)
+    unseen = names_train.load_unseen(conn, meta["trained_at"])
+    now = names_train.measured_names(conn)
+    assert any(names_train.held_out(p, 7, 0.5) for p in now["quorra"]) and not unseen("quorra")
+    assert unseen(held) and given == [before]
+
+
+def test_run_stops_before_training_when_the_key_cant_be_read(conn, tmp_path, monkeypatch):
+    _archive(conn)
+    monkeypatch.setattr(names_train, "forgotten_key", lambda: None)
+    with pytest.raises(SystemExit, match="pseudonym.key can't be read"):
+        names_train.run(conn, cfg.Config(cfg.DEFAULTS), names_train.Settings(test_share=0.5), str(tmp_path / "v1"))
 
 
 def test_run_needs_names_and_messages_on_both_sides(conn, tmp_path):
