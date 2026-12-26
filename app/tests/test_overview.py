@@ -77,7 +77,7 @@ def test_since_your_last_visit_tags_each_line_by_how_it_was_made(conn):
     assert "What changed in the last 7 days, and what is waiting for you." in flat  # no earlier visit to go by
     assert re.search(r"In the last 7 days .* Ana \d+ new conversations? one to one, against a usual \d a week\. "
                      r"Counted", flat)
-    assert re.search(r"Counted \d+ new things? left open\. Model, not checked", flat)  # under the same name
+    assert re.search(r"Counted Currently open: 1 thing for you to follow up and 1 for them\. Model, not checked", flat)  # under the same name
     since = flat.split("In the last 7 days")[1].split("Your chats")[0]
     assert since.count("Ana") == 1
     assert "All 1 tracked person" in flat
@@ -85,7 +85,7 @@ def test_since_your_last_visit_tags_each_line_by_how_it_was_made(conn):
     conn.execute("INSERT INTO metric_status (metric, status, figure) VALUES ('open_loops', 'agree', '{}')")
     conn.commit()
     assert check_status.latest(conn)["open_loops"]["status"] == "agree"
-    assert re.search(r"Counted \d+ new things? left open\. Models agree", _flat(_client().get("/").text))
+    assert re.search(r"Counted Currently open: 1 thing for you to follow up and 1 for them\. Models agree", _flat(_client().get("/").text))
 
 
 def test_conversations_in_a_chat_kept_out_arent_counted_until_it_is_allowed_again(conn):
@@ -102,10 +102,157 @@ def test_conversations_in_a_chat_kept_out_arent_counted_until_it_is_allowed_agai
     assert counted() == before
 
 
+def _loop(conn, pid, sid=None, owner="me", status=None, days_ago=0):
+    import json
+    conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, person_id, session_id, payload,
+                                          created_at)
+                    VALUES ('open_loop', 'test', 'local', 'm', 'v1', %s, %s, %s, now() - make_interval(days => %s))""",
+                 (pid, sid, json.dumps({"owner": owner, "text": "x", **({"status": status} if status else {})}), days_ago))
+    conn.commit()
+
+
+def _ana(conn):
+    return conn.execute("SELECT id FROM persons WHERE display_name = 'Ana'").fetchone()[0]
+
+
+def test_only_open_follow_ups_are_counted_each_for_whoever_owes_it(conn):
+    """#279: done and dropped items are left out, however recently they were stored."""
+    from test_reading_pages import _seed
+    _seed(conn)
+    conn.execute("DELETE FROM findings WHERE kind IN ('open_loop', 'label')")
+    ana = _ana(conn)
+    _loop(conn, ana, status="done")
+    _loop(conn, ana, owner="them", status="dropped")
+    flat = _flat(_client().get("/").text)
+    assert "Ana" in flat and "Currently open" not in flat
+    _loop(conn, ana, status="open")
+    assert "Currently open: 1 thing for you to follow up." in _flat(_client().get("/").text)
+    _loop(conn, ana, owner="them")
+    _loop(conn, ana, owner="them", days_ago=90)  # stored long before this visit, still open
+    assert "Currently open: 1 thing for you to follow up and 2 for them." in _flat(_client().get("/").text)
+
+
+def test_reading_the_same_follow_up_again_changes_nothing(conn):
+    """#279: a rerun stores the item again. Without a new conversation there is nothing to say since your visit."""
+    from tealeaves.api import overview
+    from test_reading_pages import _seed
+    _seed(conn)
+    conn.execute("DELETE FROM findings WHERE kind IN ('open_loop', 'label')")
+    ana = _ana(conn)
+    since = datetime.now(timezone.utc) - timedelta(minutes=1)  # the item below is stored after it
+    _loop(conn, ana)
+    assert overview.since_visit(conn, since)[0] == []
+
+
+def test_every_count_of_follow_ups_leaves_out_a_chat_kept_out(conn):
+    """#279: the Overview, your own list and the person's page count the same items; allowing the chat brings them back."""
+    from tealeaves.api import figures, overview
+    from test_reading_pages import _seed
+    _seed(conn)
+    conn.execute("DELETE FROM findings WHERE kind IN ('open_loop', 'label')")
+    ana, c, now = _ana(conn), _client(), datetime.now(timezone.utc)
+    chat, old = conn.execute("""SELECT ch.id, min(s.id) FROM chats ch JOIN sessions s ON s.chat_id = ch.id
+                                WHERE ch.platform_chat_id = '555' GROUP BY 1""").fetchone()
+    conn.execute("UPDATE sessions SET started_at = now() - interval '60 days' WHERE id = %s", (old,))
+    _loop(conn, ana, old)
+
+    def counts():
+        rows = [w["text"] for w in overview.waiting(conn, None, now) if w["key"] == "loops"]
+        return len(rows), figures.owed(conn)[1], figures.open_with(conn, ana)[1]
+
+    assert counts() == (1, 1, 1)
+    for column, out, back in (("excluded", "true", "false"), ("skipped_reason", "'size'", "NULL")):
+        conn.execute(f"UPDATE chats SET {column} = {out} WHERE id = %s", (chat,))
+        assert counts() == (0, 0, 0), column
+        conn.execute(f"UPDATE chats SET {column} = {back} WHERE id = %s", (chat,))
+        assert counts() == (1, 1, 1), column
+    conn.commit()
+    assert c.get(f"/people/{ana}").status_code == 200
+
+
+def test_a_reading_made_again_is_said(conn):
+    """#279: the line looked for a kind of finding that is never stored, so it never showed."""
+    from test_reading_pages import _seed
+    _seed(conn)
+    conn.execute("DELETE FROM findings WHERE kind = 'label'")
+    conn.commit()
+    assert "new reading of" not in _flat(_client().get("/").text)
+    conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, person_id, payload)
+                    VALUES ('label', 'again', 'local', 'm', 'v1', %s, '{}')""", (_ana(conn),))
+    conn.commit()
+    assert "There is a new reading of how they come across." in _flat(_client().get("/").text)
+
+
+def test_jobs_waiting_on_the_budget_are_not_called_done(conn):
+    """#279: they say what they wait for, until when and what to do."""
+    from test_reading_pages import _seed
+    _seed(conn)
+    conn.execute("DELETE FROM jobs")
+    conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status)
+                    VALUES ('gpu', 'person_labels', 'b1', 'waiting_budget')""")
+    conn.commit()
+    page = _client().get("/").text
+    flat = _flat(page)
+    assert "Every job is done" not in flat
+    assert re.search(r"The worker is idle\. 1 job is waiting for the outside model budget and can go when it resets on "
+                     r"1 \w{3}, or once you raise it\. Raise the budget See Status", flat)
+    assert 'href="/settings/sharing#budget">Raise the budget' in page
+    assert 'id="budget"' in _client().get("/settings/sharing").text  # the link lands on the setting
+    conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('cpu', 'classify', 'b2', 'running'), "
+                 "('gpu', 'person_labels', 'b3', 'waiting_budget')")
+    conn.commit()
+    assert "The worker is running 1 job. 2 jobs are waiting for the outside model budget and can go" in \
+        _flat(_client().get("/").text)
+
+
+def test_a_job_larger_than_the_whole_budget_is_not_said_to_go_next_month(conn):
+    """#283: a new month doesn't help it, only a higher budget."""
+    from tealeaves.api import overview
+    conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status, budget_tokens) VALUES "
+                 "('gpu', 'topics', 'l1', 'waiting_budget', 5000), ('gpu', 'topics', 'l2', 'waiting_budget', 50)")
+    now = datetime.now(timezone.utc)
+    line = overview.system_line(conn, now, 1000)
+    assert "1 job is waiting for the outside model budget" in line["text"]
+    assert "1 job needs more than the whole outside model budget, so it waits until you raise it." in line["text"]
+    assert line["links"] == [("/settings/sharing#budget", "Raise the budget")]
+    assert "budget" not in overview.system_line(conn, now, 0)["text"]  # no limit any more: they go within a minute
+
+
+def test_a_job_waiting_for_your_ok_is_not_called_done(conn):
+    conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status)
+                    VALUES ('gpu', 'topics', 'a1', 'awaiting_approval')""")
+    conn.commit()
+    assert "The worker is idle. 1 job waits for your OK. See Status" in _flat(_client().get("/").text)
+
+
+def test_a_persons_page_says_how_many_are_open_when_it_lists_only_some(conn):
+    from test_reading_pages import _seed
+    _seed(conn)
+    ana = _ana(conn)
+    page = lambda: _flat(_client().get(f"/people/{ana}").text)  # noqa: E731
+    assert "The newest 20 of" not in page()
+    conn.execute("DELETE FROM findings WHERE kind = 'open_loop'")
+    for _ in range(23):
+        _loop(conn, ana)
+    assert "The newest 20 of 23." in page()
+
+
+def test_jobs_waiting_for_the_privacy_checks_are_not_called_done(conn):
+    """Those set aside while a privacy check fails (#235)."""
+    conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status) VALUES
+                    ('gpu', 'topics', 'g1', 'waiting_gate'), ('gpu', 'person_labels', 'g2', 'waiting_gate')""")
+    conn.commit()
+    page = _client().get("/").text
+    assert ("The worker is idle. 2 jobs for the outside model are waiting until every privacy check passes. "
+            "See the checks See Status") in _flat(page)
+    assert 'href="/privacy#checks">See the checks' in page
+
+
 def test_quiet_people_and_nobody_tracked(conn):
     from tealeaves.api import overview
     from test_reading_pages import _seed
     _seed(conn)
+    conn.execute("DELETE FROM findings WHERE kind = 'label'")
     since = datetime.now(timezone.utc)  # nothing after this: Ana is quieter than usual
     lines, tracked = overview.since_visit(conn, since - timedelta(days=0))
     assert tracked == 1 and lines == []  # less than a week: too soon to call anyone quiet

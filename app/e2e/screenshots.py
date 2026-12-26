@@ -261,6 +261,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     edit_event = f"/events?edit={seeded['event']}"
     return [
         ("overview", "/", {}),
+        ("overview-jobs-waiting", "/", {"held": (("person_labels", "waiting_budget", 9000), ("topics", "waiting_budget", 9000),
+                                                 ("open_loops", "waiting_gate", None))}),
         ("status", "/status", {}),
         ("contents-open", "/people", {"contents_open": True}),
         ("status-backup-failed", "/status", {"backup": "failed"}),
