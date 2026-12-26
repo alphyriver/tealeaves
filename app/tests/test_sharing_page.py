@@ -185,7 +185,7 @@ def test_the_old_pages_lead_here(conn):
     assert ">Waiting and sent<" in nav and "Approvals" not in nav and "Anonymiser preview" not in nav
 
 
-def test_finds_can_be_retired_and_restored_by_check_and_day(conn, key, singapore):
+def test_finds_can_be_retired_and_restored_by_check_and_day(conn, key, no_presidio, singapore):
     """#132: a bad batch of saved finds stops being replaced everywhere, without deleting a stand-in."""
     from tealeaves import config as cfg
     from tealeaves.privacy.anonymiser import Anonymiser
@@ -223,7 +223,7 @@ def test_finds_can_be_retired_and_restored_by_check_and_day(conn, key, singapore
     assert conn.execute("SELECT count(*) FROM pseudonyms WHERE retired_at IS NOT NULL").fetchone()[0] == 0
 
 
-def test_saved_finds_that_are_ordinary_words_can_be_retired_and_restored(conn, key):
+def test_saved_finds_that_are_ordinary_words_can_be_retired_and_restored(conn, key, no_presidio):
     """#138: only the finds that are ordinary words are listed and retired; a name found the same day stays."""
     from tealeaves import config as cfg
     from tealeaves.privacy.anonymiser import Anonymiser

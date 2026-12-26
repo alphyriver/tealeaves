@@ -67,6 +67,11 @@ def test_a_tiny_model_trains_saves_loads_and_finds_names(tiny_base, tmp_path):
     assert det.outside == 0 and det.name == "v1"
     held = [names_train.Example(e.text, [(s, t, True) for s, t, _h in e.spans]) for e in _examples(NAMES, 12, 2)]
     result = names_train.evaluate(det, held)
+    # the same model read from memory, as a run in groups does (#316), finds what it finds from its folder
+    texts = [e.text for e in held]
+    from_disk = names.TrainedDetector(str(out)).find(texts)
+    in_memory = names.TrainedDetector.in_memory(model, tokenizer).find(texts)
+    assert [[(s, e) for s, e, _p in row] for row in in_memory] == [[(s, e) for s, e, _p in row] for row in from_disk]
     assert result["mentions"] == 12 and result["mentions_lower"] == 12
     assert result["caught"] >= 10  # a tiny model learns little; this checks the labels, saving and reading back
     assert result["words_without_names"] > 0
