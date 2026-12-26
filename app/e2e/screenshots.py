@@ -92,6 +92,31 @@ def _reader(place: str | None) -> None:
     gate.reader_place = _REAL_READER_PLACE[0] if place is None else (lambda c: place)
 
 
+_REAL_RECALL = []
+
+
+def _measured_in_groups(on: bool) -> None:
+    """A name model trained and measured in groups (#316): what the gate reads about it, or the seed's own state."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    from tealeaves.privacy import gate
+    key = "anonymiser_archive_recall"
+    with db.tx() as conn:
+        if not _REAL_RECALL:
+            _REAL_RECALL.append(cfg.get_state(conn, key))
+        conn.execute("DELETE FROM settings WHERE key = ANY(%s) AND source = 'state'",
+                     ([f"state.{gate.GROUPS_KEY}", f"state.{key}"],))
+        if _REAL_RECALL[0] is not None:
+            cfg.set_state(conn, key, _REAL_RECALL[0])
+        if on:
+            model = {"kind": "trained", "model": "names-v1", "threshold": 0.5, "groups": 5,
+                     "trained_at": "2026-01-01T00:00:00+00:00", "archive_id": cfg.archive_id(conn)}
+            both = {"sweep": True, "model": model, "at": time.time()}
+            cfg.set_state(conn, key, both)
+            cfg.set_state(conn, gate.GROUPS_KEY, {**both, "held_out_mentions": 214, "held_out_missed": 5,
+                                                  "passes": gate.passes(cfg.Config.load(conn))})
+
+
 def _backup(state: str) -> None:
     """The newest backup try: "ok" (last night's, from the seed) or "failed" (a try after it that failed, #4)."""
     from tealeaves import db
@@ -313,6 +338,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("privacy-gate-wait", "/privacy", {"held": (("person_labels", "waiting_gate", None),
                                                     ("topics", "waiting_gate", None)),
                                            "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true"}}),
+        ("privacy-names-in-groups", "/privacy", {"in_groups": True}),
         ("privacy-over-budget", "/privacy", {"held": (("self_profile", "waiting_budget", 48_000),),
                                              "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
                                                      "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
@@ -400,6 +426,7 @@ def main(argv=None) -> int:
             _read_in_part(seeded, setup.get("read_in_part", False))
             _keep_out(seeded["chat"], setup.get("keep_out", False))
             _held(setup.get("held", ()))
+            _measured_in_groups(setup.get("in_groups", False))
             _oidc(setup.get("oidc", False))
             _deploy(setup.get("deploy", False))
             _env(setup.get("env"))

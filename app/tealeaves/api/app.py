@@ -1938,7 +1938,8 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                     detail += {"other_model": " The names service runs another model, threshold or training now. If you "
                                               "have just trained it again, restart the names service; if not, train "
                                               "it again on the server with names-train --replace --groups.",
-                               "other_settings": " The anonymiser's Presidio or regions setting has changed since." + again,
+                               "other_settings": " The Presidio or regions setting, or the model that makes the "
+                                                 "extra check, has changed since." + again,
                                "too_few": f" The measurement needs at least {ch.get('least', 0):,} names, and your "
                                           "chats mention fewer. Train it again once there are more, or set "
                                           "anonymiser.name_model.kind: gliner in config.yaml.",
