@@ -156,7 +156,9 @@ label { cursor: pointer; }
 .loops li { font: 1.05rem/1.5 var(--serif); padding: 0.35rem 0 0.35rem 1.4rem; position: relative; }
 .loops li::before { content: ""; position: absolute; left: 0.2rem; top: 0.85em; width: 0.55rem; height: 0.55rem; border: 1.5px solid var(--hojicha); border-radius: 50%; }
 .loops li.theirs::before { background: var(--hojicha); }
-.read-it, .loops li > .muted:last-child { font: 0.85rem/1.5 var(--sans); }
+.loops li > .muted:last-child { font: 0.85rem/1.5 var(--sans); }
+/* 24 px high and clear of the links above and below it, so that it can be pressed without hitting them (WCAG 2.5.8). */
+.read-it { display: inline-block; margin: 0.25rem 0; font: 0.85rem/1.5rem var(--sans); }
 /* Recent conversations: the date sits in the margin, as in a journal. */
 .trait dt { margin: 0; } .trait dd { margin: 0; }
 .pips { display: inline-flex; gap: 3px; vertical-align: middle; }
