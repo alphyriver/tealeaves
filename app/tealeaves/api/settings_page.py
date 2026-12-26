@@ -1,9 +1,10 @@
-"""The settings page: seven sections of settings in plain words, each saying what it does and what it starts as.
+"""The settings page: five sections of settings in plain words, each with what it is set to now (#224).
 
-Every control writes one key in UI_KEYS (config.py). A value changed here wins over config.yaml from then on;
-the page says so beside it and offers to go back to the config.yaml value. A key set in the server's environment
-(TEALEAVES__*, #271) wins over both: its control is shown but can't be changed. Settings the server reads only when
-it starts are listed read-only, with their config.yaml key.
+Every control writes one key in UI_KEYS (config.py). A value changed here wins over config.yaml from then on: the
+row says "Changed here", and one line per section counts them and offers to go back to config.yaml. A key set in the
+server's environment (TEALEAVES__*, #271) wins over both: its control is shown but can't be changed. Settings the
+server reads only when it starts are listed read-only, with their config.yaml key. Sign-in has a page of its own,
+reached from Account.
 """
 from __future__ import annotations
 
@@ -19,10 +20,10 @@ from ..privacy import outbound
 @dataclass
 class Field:
     key: str
-    kind: str              # text_list, int, date, bool, choice, radio, time, telegram_id
+    kind: str              # text_list, int, date, bool, tick, choice, radio, time, telegram_id
     label: str             # names the control for screen readers, and in "Changed here" notes
     unit: str = ""
-    choices: tuple = ()    # (value, words) pairs for choice and radio
+    choices: tuple = ()    # (value, words) pairs for choice and radio, and for tick: ticked, then not
     low: int = 0
     high: int = 10 ** 9
 
@@ -32,11 +33,9 @@ class Row:
     id: str
     title: str
     explain: str
-    default: str
     fields: list[Field] = field(default_factory=list)
     less: bool = False     # under "Changed less often"
-    keys: str = ""         # config.yaml keys, shown on rows changed less often
-    note: str = ""         # a warning shown under the default
+    outside: bool = False  # matters only while sending to an outside model is Yes, and shows only then
 
 
 @dataclass
@@ -57,189 +56,122 @@ CHECK_ROWS = [("check_labels", "Conversation labels"), ("check_short", "Short co
 CHECK_CHOICES = (("none", "Off"), ("mcp", "On"))
 
 SECTIONS = [
-    Section("you", "You", "How tealeaves recognises you in your chats.", [
+    Section("account", "Account", "Who you are in your chats, and who can open tealeaves.", [
         Row("names", "Your names",
-            "The names and nicknames people use for you, separated by commas. tealeaves uses them to find your "
-            "messages in exports that carry no account ids, and to replace your name with Self in anything that "
-            "leaves this server.",
-            "Default: none; exports with account ids find you without them",
+            "Names and nicknames people use for you, separated by commas. Used to find your messages and to replace "
+            "your name with Self in anything that leaves.",
             [Field("me.names", "text_list", "Your names, separated by commas")]),
         Row("telegram_id", "Your Telegram account",
-            "The number Telegram gives your account, so its messages count as yours. Full exports and the "
-            "Telegram pull carry it; a single-chat export needs it set here.",
-            "Default: taken from your exports",
-            [Field("me.telegram_user_id", "telegram_id", "Your Telegram user id")]),
+            "Messages from this account count as yours. An export of a single chat doesn't say which account is "
+            "yours, so it needs your Telegram user id here.",
+            [Field("me.telegram_user_id", "telegram_id", "Telegram user id")]),
+        Row("signin", "Sign-in", "Accounts that may open tealeaves, and the sign-in methods."),
     ]),
-    Section("signin", "Sign-in", "Who can open tealeaves and how they prove it.", []),
-    Section("importing", "Importing", "What tealeaves reads, from which chats and how far back.", [
-        Row("tg_chats", "Telegram chats",
-            "Which chats get pulled, and what happens when a new chat appears, are chosen chat by chat in the "
-            "Telegram chat list.",
-            "Default for new chats: ask me first"),
-        Row("group_limit", "Largest group to analyse",
-            "Groups with more members than this are left out: big groups are mostly other people talking to "
-            "each other.",
-            "Default: 50 members",
+    Section("importing", "Importing", "What tealeaves reads, from which chats, how far back and when.", [
+        Row("tg_chats", "Which chats", "Chosen chat by chat, with what happens when a new chat appears."),
+        Row("pull_time", "Daily pull", "When the Telegram pull runs each day, in this server's time zone.",
+            [Field("import.schedule", "time", "Daily pull time")]),
+        Row("group_limit", "Largest group to analyse", "Groups with more members than this are left out.",
             [Field("filters.group_size_limit", "int", "Largest group to analyse", "members", low=2, high=100000)]),
-        Row("also", "Also import",
-            "Channels are other people broadcasting, bots are automated accounts and Saved Messages are notes to "
-            "yourself. All three are left out unless you tick them.",
-            "Default: none of them",
+        Row("also", "Also import", "Left out unless ticked.",
             [Field("filters.include_channels", "bool", "Channels"),
              Field("filters.include_bots", "bool", "Bots"),
              Field("filters.include_saved_messages", "bool", "Saved Messages")]),
-        Row("history_from", "Start from",
-            "Messages before this date are not imported or analysed. Leave it empty to read the whole history.",
-            "Default: the whole history",
+        Row("history_from", "Start from", "Messages before this date are not read. Empty reads the whole history.",
             [Field("filters.history_from", "date", "Start date")]),
-        Row("edits", "Look for edits",
-            "Each Telegram pull fetches again the messages from this many days back, so edits made in Telegram "
-            "replace the stored copy.",
-            "Default: 7 days",
+        Row("edits", "Look for edits", "Messages from this many days back are fetched again, so edits replace the "
+            "stored copy.",
             [Field("import.edit_recheck_days", "choice", "Look for edits",
                    choices=((7, "7 days"), (30, "30 days"), (0, "Never")))]),
         Row("pictures", "Profile pictures",
-            "The Telegram pull fetches the current profile picture of each person you track or analyse, and your own. "
-            "The pictures stay on this server and show only on these pages. Someone you keep out or stop "
-            "tracking has theirs deleted. Turning this off deletes them all, and everyone gets their initials.",
-            "Default: on",
+            "The current picture of each person you track or analyse, and your own, kept on this server. Keeping someone "
+            "out, or no longer tracking them, deletes theirs. Off deletes them all and shows initials.",
             [Field("import.platforms.telegram.profile_pictures", "choice", "Profile pictures",
                    choices=((True, "On"), (False, "Off")))]),
     ]),
-    Section("schedule", "Schedule", "When the pull and the worker run.", [
-        Row("pull_time", "Daily pull",
-            "When the Telegram pull runs each day, in this server's time zone. It runs only while nightly pulls are "
-            "on for your Telegram account.",
-            "Default: 03:00",
-            [Field("import.schedule", "time", "Daily pull time")]),
-        Row("llm_hours", "Summaries",
-            "The worker writes summaries, ratings, open loops and topics whenever there's work, or only "
-            "overnight so the GPU stays free in the day. Imports and mood scoring run at any time.",
-            "Default: whenever there's work",
-            [Field("analysis.llm_hours", "choice", "When summaries run",
-                   choices=((None, "Whenever there's work"), ("01:00-07:00", "Only 01:00 to 07:00")))]),
-    ]),
-    Section("analysis", "Analysis", "What the worker writes and how far back it looks.", [
-        Row("who", "Who gets summaries",
-            "Summaries and profiles are written for tracked people only, or for everyone. Everyone takes much "
-            "longer.",
-            "Default: tracked people",
+    Section("analysis", "Analysis", "What the worker writes, for whom and when.", [
+        Row("who", "Who gets summaries", "Everyone takes much longer.",
             [Field("analysis.tracked_only_llm", "choice", "Who gets summaries",
                    choices=((True, "Tracked people"), (False, "Everyone")))]),
+        Row("llm_hours", "When summaries run",
+            "Only overnight keeps the GPU free in the day. Imports and mood scoring run at any time.",
+            [Field("analysis.llm_hours", "choice", "When summaries run",
+                   choices=((None, "Whenever there's work"), ("01:00-07:00", "Only 01:00 to 07:00")))]),
         Row("events", "Life events in summaries",
-            "Summaries and profiles near an event take it into account. It stays off until testing shows "
-            "that summaries written with events are more accurate than those without.",
-            "Default: off"),
+            "Stays off until testing shows summaries with events are more accurate."),
         Row("gap", "Conversation gap",
-            "A pause longer than this starts a new conversation.",
-            "Default: 3 hours",
+            "A longer pause starts a new conversation. Changing it regroups every chat; you see how long that takes "
+            "before anything changes.",
             [Field("analysis.session_gap_hours", "int", "Conversation gap", "hours", low=1, high=72)],
-            less=True, keys="analysis.session_gap_hours",
-            note="Changing it groups every chat into conversations again, and the ones that change get new "
-                 "summaries. Before anything changes, the next step says how long that takes."),
-        Row("windows", "How far back the model looks",
-            "Ratings read this many days of conversations and need at least this many words; open loops look "
-            "back their own window.",
-            "Default: ratings 180 days and 2,000 words; open loops 90 days",
-            [Field("analysis.label_window_days", "int", "Ratings window", "days", low=7, high=3650),
-             Field("analysis.label_min_words", "int", "Fewest words for a rating", "words", low=0, high=10 ** 6),
-             Field("analysis.open_loops_window_days", "int", "Open loops window", "days", low=1, high=3650)],
-            less=True, keys="analysis.label_window_days, analysis.label_min_words, "
-                            "analysis.open_loops_window_days"),
-        Row("longest", "Longest conversation sent to the model",
-            "Longer conversations are summarised from their first and last messages.",
-            "Default: 200 messages",
-            [Field("analysis.max_session_messages", "int", "Longest conversation", "messages", low=20, high=5000)],
-            less=True, keys="analysis.max_session_messages"),
-        Row("short", "Shortest conversation summarised",
-            "Conversations with fewer messages than this get no summary, unless a message asks a question or names a "
-            "day or a time. They still count in every number and mood score. Check what they hold on the Checks page "
-            "before raising it.",
-            "Default: 1 message, so every conversation gets one",
-            [Field("analysis.summary_min_messages", "int", "Shortest conversation summarised", "messages",
-                   low=1, high=50)],
-            less=True, keys="analysis.summary_min_messages"),
-        Row("runs", "Runs kept",
-            "How many past analysis runs keep their numbers, so you can compare. 0 keeps none.",
-            "Default: 20 runs",
+            less=True),
+        Row("windows", "How far back the model looks", "For ratings and for open loops.",
+            [Field("analysis.label_window_days", "int", "Ratings", "days", low=7, high=3650),
+             Field("analysis.label_min_words", "int", "Fewest words for a rating", low=0, high=10 ** 6),
+             Field("analysis.open_loops_window_days", "int", "Open loops", "days", low=1, high=3650)],
+            less=True),
+        Row("length", "Conversation length",
+            "In messages. Longer ones are summarised from their first and last messages; shorter ones get no summary, "
+            "unless one asks a question or names a day or a time.",
+            [Field("analysis.max_session_messages", "int", "Longest sent", low=20, high=5000),
+             Field("analysis.summary_min_messages", "int", "Shortest summarised", low=1, high=50)],
+            less=True),
+        Row("runs", "Runs kept", "Past runs that keep their numbers for comparing. 0 keeps none.",
             [Field("analysis.rollup_history_runs", "int", "Runs kept", "runs", low=0, high=1000)],
-            less=True, keys="analysis.rollup_history_runs"),
+            less=True),
     ]),
-    Section("privacy", "Privacy and sharing", "What may leave this server.", [
+    Section("sharing", "Sharing", "What may leave this server. Anything that leaves uses stand-ins such as Person_001 "
+            "in place of names.", [
         Row("outside", "Sending to an outside model",
-            "Whether any job may use the outside model at all. With No, every job runs on your own model and "
-            "nothing is sent. With Yes, only the jobs you set to the outside model below are sent, always with stand-ins "
-            "in place of names, and only while every privacy check passes.",
-            "Default: no, everything stays on this server",
+            "With No, every job runs on your own model and nothing is sent to an outside one. With Yes, only the jobs you "
+            "choose are sent, and only while every privacy check passes.",
             [Field("analysis.outside.enabled", "radio", "Sending to an outside model",
-                   choices=((False, "No, everything stays on this server"), (True, "Yes, for the jobs I choose")))]),
-        Row("asking", "Asking before a send",
-            "Every request to the outside model waits for your OK. You can be asked about each one, or approve a kind of "
-            "request, such as summaries, so it goes without asking for 30 days and then asks again.",
-            "Default: let me approve a kind for 30 days",
+                   choices=((False, "No, everything stays here"), (True, "Yes, for the jobs I choose")))]),
+        Row("asking", "Asking before a send", "Approve a kind of request for 30 days, or be asked about each one.",
             [Field("analysis.outside.require_preview", "choice", "Asking before a send",
-                   choices=(("per_job_type", "Let me approve a kind for 30 days"),
-                            ("always", "Ask about every request")))]),
-        Row("own_reads", "What your own model reads",
-            "Anything that leaves this server, connected apps included, always uses stand-ins such as "
-            "Person_001. Your own model reads real names unless you switch it to stand-ins too.",
-            "Default: real names",
-            [Field("analysis.own_model_reads", "choice", "What your own model reads",
-                   choices=(("names", "Real names"), ("stand_ins", "Stand-ins")))],
-            note="Switching writes every summary again. Before anything changes, the next step says how long "
-                 "that takes."),
-        Row("routes", "Where each job runs",
-            "Your own model or the outside model, job by job. The outside model is used only while Sending to an "
-            "outside model is Yes.",
-            "Default: your own model for every job",
+                   choices=(("per_job_type", "Approve a kind for 30 days"), ("always", "Ask about every request")))],
+            outside=True),
+        Row("routes", "Where each job runs", "Your own model or the outside model, job by job.",
             [Field(f"analysis.routes.{j}", "choice", words, choices=(("local", "Own model"), ("outside", "Outside model")))
              for j, words in ROUTE_ROWS],
-            less=True, keys="analysis.routes"),
-        Row("reviewer-checks", "Checks by the reviewing model",
-            "The reviewing model, an AI client connected to the tealeaves MCP server with a token given Checks by the "
-            "reviewing model, labels the checks titled “The reviewing model's labels” on the Checks page. It reads each conversation with stand-ins in place of every "
-            "name, and the first one of each kind waits for your approval on the Privacy page. Nothing goes until "
-            "you switch a kind on here and ask the reviewing model to do the checks.",
-            "Default: off for every kind",
-            [Field(f"analysis.routes.{j}", "choice", words, choices=CHECK_CHOICES) for j, words in CHECK_ROWS]),
-        Row("budget", "Monthly outside model budget",
-            "Requests that would go over it wait until the next month. One that needs more than the whole budget waits "
-            "until you raise it. 0 means no limit.",
-            "Default: 2,000,000 tokens",
-            [Field("analysis.outside.monthly_token_budget", "int", "Monthly outside model budget", "tokens",
-                   low=0, high=10 ** 10)],
-            less=True, keys="analysis.outside.monthly_token_budget"),
+            outside=True),
+        Row("budget", "Monthly budget",
+            "Requests over it wait for next month; one larger than the whole budget waits until you raise it. 0 means no "
+            "limit.",
+            [Field("analysis.outside.monthly_token_budget", "int", "Monthly budget", "tokens", low=0, high=10 ** 10)],
+            outside=True),
         Row("checks", "Checks before sending",
-            "Before anything leaves, names, numbers and places are replaced. The name finder (Presidio) catches "
-            "names no list holds; the extra check has your own model read each payload after the replacements "
-            "and list anything still identifying, which is slower but catches more. Dates can go out as "
-            "\"3 days ago\" instead of the date.",
-            "Default: name finder on; extra check on for outside model jobs, off for connected apps; dates as "
-            "\"3 days ago\"",
+            "Anything that leaves goes through these, answers to connected apps included. The extra check has your own "
+            "model reread each payload: slower, catches more.",
             [Field("anonymiser.presidio", "bool", "Name finder (Presidio)"),
-             Field("anonymiser.llm_sweep", "bool", "Extra check for outside model jobs"),
-             Field("anonymiser.llm_sweep_mcp", "bool", "Extra check for connected apps"),
-             Field("anonymiser.dates", "choice", "Dates",
-                   choices=(("relative", "As \"3 days ago\""), ("exact", "As the date")))],
-            less=True, keys="anonymiser.presidio, anonymiser.llm_sweep, anonymiser.llm_sweep_mcp, "
-                            "anonymiser.dates"),
+             Field("anonymiser.llm_sweep", "bool", "Extra check, outside model"),
+             Field("anonymiser.llm_sweep_mcp", "bool", "Extra check, connected apps"),
+             Field("anonymiser.dates", "tick", "Dates as \"3 days ago\"",
+                   choices=(("relative", "as \"3 days ago\""), ("exact", "as the date")))]),
+        Row("own_reads", "What your own model reads",
+            "Switching writes every summary again; you see how long that takes before anything changes.",
+            [Field("analysis.own_model_reads", "choice", "What your own model reads",
+                   choices=(("names", "Real names"), ("stand_ins", "Stand-ins")))]),
+        Row("reviewer-checks", "Checks by the reviewing model",
+            "An AI client connected with a token given Checks by the reviewing model labels these. The first of each "
+            "kind waits for your OK.",
+            [Field(f"analysis.routes.{j}", "choice", words, choices=CHECK_CHOICES) for j, words in CHECK_ROWS]),
     ]),
-    Section("server", "Server and models", "How the server itself runs. Most of this is set in config.yaml.", [
+    Section("server", "Server", "How the server runs. Most of it is set in config.yaml and read at start-up.", [
         Row("timeout", "Model timeout",
-            "How long to wait for one answer from the model server before giving up on it.",
-            "Default: 600 seconds",
-            [Field("llm.timeout_seconds", "int", "Model timeout", "seconds", low=10, high=7200)],
-            keys="llm.timeout_seconds"),
-        Row("series", "Smallest chat on the dashboards",
-            "Chats with fewer messages than this get no series of their own in Grafana.",
-            "Default: 20 messages",
+            "How long to wait for one answer. A job that runs out of time three times fails, and the others go on. The "
+            "model gateway's own limit (request_timeout in its config, 600 seconds) applies too.",
+            [Field("llm.timeout_seconds", "int", "Model timeout", "seconds", low=10, high=7200)]),
+        Row("series", "Smallest chat on the dashboards", "Smaller chats get no series of their own in Grafana.",
             [Field("metrics.min_messages_for_series", "int", "Smallest chat on the dashboards", "messages",
-                   low=0, high=10 ** 6)],
-            keys="metrics.min_messages_for_series"),
+                   low=0, high=10 ** 6)]),
     ]),
 ]
 
 BY_ID = {s.id: s for s in SECTIONS}
+# Sign-in, a page of its own under Account: its forms are in signin.py.
+SIGN_IN = Section("signin", "Sign-in", "Who can open tealeaves and how they prove it.", [])
+# Until 0.12.0 there were seven sections; their addresses lead to where the settings went.
+MOVED = {"you": "account", "schedule": "importing", "privacy": "sharing"}
 CONFIRM = ("analysis.session_gap_hours", "analysis.own_model_reads")  # changes that rewrite summaries
 FIELDS = {f.key: f for s in SECTIONS for r in s.rows for f in r.fields}
 
@@ -262,6 +194,8 @@ def words(f: Field, value: Any) -> str:
         return "on" if value else "off"
     if f.kind in ("choice", "radio"):
         return next((w for v, w in f.choices if v == value), str(value))
+    if f.kind == "tick":
+        return next(w for v, w in f.choices if v == value)
     if f.kind == "int":
         return f"{int(value):,} {f.unit}".strip() if value is not None else "not set"
     if f.kind == "date":
@@ -302,6 +236,8 @@ def parse(f: Field, raw: str | None, now: Any) -> Any:
     raw = (raw or "").strip()
     if f.kind == "bool":
         return raw == "on"
+    if f.kind == "tick":
+        return f.choices[0 if raw == "on" else 1][0]
     if f.kind in ("choice", "radio"):
         for v, _ in choices(f, now):
             if str(v) == raw:
@@ -338,39 +274,24 @@ def parse(f: Field, raw: str | None, now: Any) -> Any:
     return raw
 
 
-def summary(section: Section, c: cfg.Config, approved: int) -> str:
-    """One line on what a section is set to now, for the list of sections on a phone."""
-    if section.id == "you":
-        names = c.get("me.names") or []
-        return (("Your names: " + ", ".join(names)) if names else "No names set") + \
-            ("; Telegram id set" if c.get("me.telegram_user_id") else "")
+def summary(section: Section, c: cfg.Config, telegram: bool) -> str:
+    """What a section is set to now, in a few words, for the list of sections. telegram: whether it is connected."""
+    if section.id == "account":
+        n = len(c.get("me.names") or [])
+        return f"{n or 'No'} name{'s' if n != 1 else ''}, Telegram {'' if telegram else 'not '}connected"
     if section.id == "importing":
-        also = [w for k, w in (("filters.include_channels", "channels"), ("filters.include_bots", "bots"),
-                               ("filters.include_saved_messages", "Saved Messages")) if c.get(k)]
-        days = c.get("import.edit_recheck_days")
-        return (f"Groups up to {int(c.get('filters.group_size_limit') or 50):,}; "
-                + (("also " + ", ".join(also)) if also else "no channels, bots or Saved Messages") + "; "
-                + ("edits not rechecked" if days == 0 else f"edits rechecked for {days if days is not None else 7} days"))
-    if section.id == "schedule":
+        if not c.get("import.platforms.telegram.api_pull"):
+            return "Pulled when you ask"
         t = daily_time(c.get("import.schedule"))
-        hours = c.get("analysis.llm_hours")
-        return (f"Pulls at {t}" if t else f"Pulls on the schedule {c.get('import.schedule')}") + \
-            ("; summaries only " + hours.replace("-", " to ") if hours else "; summaries whenever there's work")
+        return f"Daily at {t}" if t else f"On the schedule {c.get('import.schedule')}"
     if section.id == "analysis":
-        who = "tracked people" if c.get("analysis.tracked_only_llm", True) else "everyone"
-        return f"Summaries for {who}; life events in summaries not available yet"
-    if section.id == "privacy":
-        reads = "; your own model reads " + ("stand-ins" if c.get("analysis.own_model_reads") == "stand_ins"
-                                             else "real names")
+        return words(FIELDS["analysis.tracked_only_llm"], bool(c.get("analysis.tracked_only_llm", True)))
+    if section.id == "sharing":
         if not cfg.outside_enabled(c):
-            return "Nothing sent to an outside model" + reads
-        jobs = [w for j, w in ROUTE_ROWS if cfg.route(c, j) == "outside"]
-        return ("Outside model for " + ", ".join(w.lower() for w in jobs) if jobs
-                else "Outside model on, but no job set to it") + \
-            f"; {approved} kind{'s' if approved != 1 else ''} approved" + reads
-    if section.id == "server":
-        return f"{c.get('timezone')} time; {c.get('analysis.models.local')} through {c.get('llm.base_url')}"
-    return ""
+            return "Outside model off"
+        return "Outside model, " + ("for chosen jobs" if any(cfg.route(c, j) == "outside" for j, _ in ROUTE_ROWS)
+                                    else "no job chosen")
+    return "Mostly in config.yaml" if section.id == "server" else ""
 
 
 def _sampling(c: cfg.Config) -> str:
@@ -429,19 +350,12 @@ def in_env(env: dict[str, str], keys) -> bool:
     return any(e == k or e.startswith(k + ".") for k in keys for e in env)
 
 
-def changed_here(c: cfg.Config, yaml: dict, sources: dict, section: Section) -> dict[str, str]:
-    """{key: config.yaml value in words} for each setting in the section changed on this page and differing
-    from config.yaml. A key the server's environment sets isn't listed: the environment wins over both."""
-    out = {}
-    for row in section.rows:
-        for f in row.fields:
-            if sources.get(f.key) != "ui" or f.key in c.env:
-                continue
-            base = cfg.Config(yaml)
-            theirs, ours = current(base, f), current(c, f)
-            if theirs != ours:
-                out[f.key] = words(f, theirs)
-    return out
+def changed_here(c: cfg.Config, yaml: dict, sources: dict, section: Section) -> dict[str, Any]:
+    """{key: config.yaml's value} for each setting in the section changed on this page and differing from
+    config.yaml. A key the server's environment sets isn't listed: the environment wins over both."""
+    base = cfg.Config(yaml)
+    return {f.key: current(base, f) for row in section.rows for f in row.fields
+            if sources.get(f.key) == "ui" and f.key not in c.env and current(base, f) != current(c, f)}
 
 
 def labels() -> dict[str, str]:

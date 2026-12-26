@@ -137,6 +137,15 @@ def _gpu_hold(on: bool) -> None:
             jobs.hold_gpu(conn, "screenshots", "name model training", 3)
 
 
+def _skip_group(title: str | None) -> None:
+    """The group with this title skipped for its size, as when it grew after messages of it were stored (#312)."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("""UPDATE chats SET skipped_reason = CASE WHEN title = %s THEN 'group_size>30' END
+                        WHERE title = %s OR (kind = 'group' AND skipped_reason = 'group_size>30' AND EXISTS (
+                            SELECT 1 FROM messages m WHERE m.chat_id = chats.id))""", (title, title))
+
+
 def _new_chats(on: bool) -> None:
     """Two chats new on Telegram since a first pull, with new ones asked about and nightly pulls on (#223), or not."""
     from tealeaves import config as cfg
@@ -155,6 +164,47 @@ def _new_chats(on: bool) -> None:
                                                  started_at, finished_at)
                             VALUES ('telegram', 'api', 'demo-first-pull', 'done', 'schedule', 12, 12, 214,
                                     now() - interval '1 day', now() - interval '1 day')""")
+
+
+def _requests(on: bool) -> None:
+    """Three requests waiting for your OK, a kind approved for 30 days and what already left (#226), or none."""
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import db
+    from tealeaves.privacy import outbound
+    talk = [{"at": "19:02", "from": "Person_001", "text": "Are you free on Saturday? Place_003 has a table at seven."},
+            {"at": "19:05", "from": "Me", "text": "Yes, see you there."}] * 14
+    waiting = [("topics", "outside", {"summaries": ["They made plans for the weekend."] * 30, "topics_so_far": ["Travel"]}),
+               ("session_summary", "outside", {"messages": talk}),
+               ("check_labels", "mcp", {"conversations": [{"messages": talk[:6]}] * 4})]
+    with db.tx() as conn:
+        conn.execute("DELETE FROM outbound_pending")
+        conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'demo-request-%'")
+        conn.execute("DELETE FROM outbound_log WHERE payload_hash = 'demo-sent'")
+        outbound.revoke_type(conn, "person_labels")
+        if not on:
+            return
+        for i, (kind, to, body) in enumerate(waiting):
+            job = conn.execute("""INSERT INTO jobs (queue, type, scope, dedupe_key, status) VALUES
+                                  ('gpu', %s, '{}', %s, 'awaiting_approval') RETURNING id""",
+                               (kind, f"demo-request-{i}")).fetchone()[0]
+            conn.execute("""INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, created_at)
+                            VALUES (%s, %s, %s, %s, %s, now() - interval '40 minutes')""",
+                         (job, kind, to, Jsonb({"hash": f"demo-{i}", "body": body}), Jsonb([{"token": "Person_001"}])))
+        outbound.approve_type(conn, "person_labels")
+        for i in range(60):
+            conn.execute("""INSERT INTO outbound_log (at, destination, purpose, payload_hash, token_count, approved_by,
+                                                      what, size_bytes, caught)
+                            VALUES (now() - %s * interval '5 hours', 'outside', 'person_labels', 'demo-sent', %s, %s,
+                                    %s, %s, %s)""",
+                         (i + 1, 1400 + 130 * (i % 7), "preview" if i % 3 == 0 else "job_type_approval",
+                          f"How someone comes across: {20 + i % 9} messages", 5600, 2 if i % 4 == 1 else 0))
+
+
+def _first_waiting() -> int:
+    from tealeaves import db
+    with db.tx() as conn:
+        return (conn.execute("SELECT min(id) FROM outbound_pending").fetchone()[0] or 0)
 
 
 def _kept_out(on: bool) -> None:
@@ -277,6 +327,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     edit_event = f"/events?edit={seeded['event']}"
     return [
         ("overview", "/", {}),
+        ("overview-jobs-waiting", "/", {"held": (("person_labels", "waiting_budget", 9000), ("topics", "waiting_budget", 9000),
+                                                 ("open_loops", "waiting_gate", None))}),
         ("status", "/status", {}),
         ("contents-open", "/people", {"contents_open": True}),
         ("status-backup-failed", "/status", {"backup": "failed"}),
@@ -284,6 +336,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
+        ("people-skipped-group", "/people?q=Member+3-1&sort=name", {"skip_group": "Condo residents"}),
         ("people-selected", "/people", {"select": 2}),  # the bar for several people at once (#227)
         ("people-selected-dark", "/people", {"select": 2, "dark": True}),
         ("people-tracked-selected", "/people?tracked=all#tracked", {"select": 1}),
@@ -334,32 +387,56 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("add-chats-nightly", "/add-chats", {"telegram": "logged_in", "new_chats": True}),
         ("add-chats-not-connected", "/add-chats", {"telegram": "logged_out"}),
         ("add-chats-wrong-file", "/add-chats?upload_error=not_export", {"telegram": "logged_in"}),
-        ("privacy", "/privacy", {}),
-        ("privacy-gate-wait", "/privacy", {"held": (("person_labels", "waiting_gate", None),
+        ("sharing", "/sharing", {}),
+        ("sharing-dark", "/sharing", {"dark": True}),
+        ("sharing-waiting", "/sharing", {"requests": True}),
+        ("sharing-waiting-dark", "/sharing", {"requests": True, "dark": True}),
+        ("sharing-gate-wait", "/sharing", {"held": (("person_labels", "waiting_gate", None),
                                                     ("topics", "waiting_gate", None)),
                                            "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true"}}),
-        ("privacy-names-in-groups", "/privacy", {"in_groups": True}),
-        ("privacy-over-budget", "/privacy", {"held": (("self_profile", "waiting_budget", 48_000),),
+        ("sharing-checks-in-groups", "/sharing/checks", {"in_groups": True}),
+        ("sharing-over-budget", "/sharing", {"held": (("self_profile", "waiting_budget", 48_000),),
                                              "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
                                                      "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
-        ("privacy-sent", "/privacy/sent", {}),
-        ("settings-you", "/settings/you", {}),
+        ("sharing-preview", "/sharing/waiting/first", {"requests": True}),
+        ("sharing-preview-dark", "/sharing/waiting/first", {"requests": True, "dark": True}),
+        ("sharing-sent", "/sharing/sent", {"requests": True}),
+        ("sharing-sent-dark", "/sharing/sent", {"requests": True, "dark": True}),
+        ("sharing-checks", "/sharing/checks", {}),
+        ("sharing-checks-dark", "/sharing/checks", {"dark": True}),
+        ("sharing-checks-text", "/sharing/checks?text=Lunch+with+Mei+Ling+Tan+at+noon%3F", {}),
+        ("sharing-names", "/sharing/names", {}),
+        ("sharing-names-dark", "/sharing/names", {"dark": True}),
+        ("settings", "/settings", {}),
+        ("settings-dark", "/settings", {"dark": True}),
+        ("settings-account", "/settings/account", {}),
+        ("settings-account-dark", "/settings/account", {"dark": True}),
         ("settings-importing", "/settings/importing", {}),
+        ("settings-importing-dark", "/settings/importing", {"dark": True}),
         ("settings-analysis", "/settings/analysis", {}),
-        ("settings-privacy", "/settings/privacy", {}),
+        ("settings-analysis-dark", "/settings/analysis", {"dark": True}),
+        ("settings-sharing", "/settings/sharing", {}),
+        ("settings-sharing-dark", "/settings/sharing", {"dark": True}),
+        ("settings-sharing-yes", "/settings/sharing", {"choose": 'input[name="analysis.outside.enabled"][value=True]'}),
+        ("settings-sharing-yes-dark", "/settings/sharing",
+         {"dark": True, "choose": 'input[name="analysis.outside.enabled"][value=True]'}),
         ("settings-server", "/settings/server", {}),
+        ("settings-server-dark", "/settings/server", {"dark": True}),
         ("settings-server-outside", "/settings/server", {"reader": "outside"}),
         ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
         ("status-env-wrong", "/status", {"env": ENV_WRONG}),
-        ("integrations", "/apps", {"heartbeat": 0.2}),
-        ("integrations-not-answering", "/apps", {"heartbeat": 10}),
+        ("apps", "/apps", {"heartbeat": 0.2}),
+        ("apps-dark", "/apps", {"dark": True}),
+        ("apps-revoke", "/apps", {"open": ".revoke > summary"}),
+        ("apps-not-answering", "/apps", {"heartbeat": 10}),
         # the live check (#17): pointed at this web app's own /healthz, which answers like the MCP server's; and at a
         # port nothing listens on
-        ("integrations-live", "/apps", {"mcp_url": "self"}),
-        ("integrations-live-down", "/apps", {"mcp_url": "http://127.0.0.1:9"}),
-        ("integrations-calls", "/apps/calls", {}),
+        ("apps-live", "/apps", {"mcp_url": "self"}),
+        ("apps-live-down", "/apps", {"mcp_url": "http://127.0.0.1:9"}),
+        ("apps-calls", "/apps/calls", {}),
+        ("apps-calls-dark", "/apps/calls", {"dark": True}),
         ("runs", "/runs", {}),
         ("run", f"/runs/{seeded['pinned_run']}", {}),
         ("run-checked", "/runs/2", {}),
@@ -380,6 +457,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("signed-out-banner", "/people", {"banner": True}),
         ("waiting", "/waiting", {"session": "waiting"}),
         ("settings-signin", "/settings/signin", {"oidc": True}),
+        ("settings-signin-dark", "/settings/signin", {"oidc": True, "dark": True}),
         ("settings-signin-deploy", "/settings/signin", {"deploy": True}),
         ("people-read-only", "/people", {"session": "user", "deploy": True}),
     ]
@@ -425,6 +503,7 @@ def main(argv=None) -> int:
             _reader(setup.get("reader"))
             _read_in_part(seeded, setup.get("read_in_part", False))
             _keep_out(seeded["chat"], setup.get("keep_out", False))
+            _skip_group(setup.get("skip_group"))
             _held(setup.get("held", ()))
             _measured_in_groups(setup.get("in_groups", False))
             _oidc(setup.get("oidc", False))
@@ -432,6 +511,8 @@ def main(argv=None) -> int:
             _env(setup.get("env"))
             _new_chats(setup.get("new_chats", False))
             _kept_out(setup.get("kept_out", False))
+            _requests(setup.get("requests", False))
+            path = path.replace("/waiting/first", f"/waiting/{_first_waiting()}")
             for width_name, (w, h) in WIDTHS.items():
                 context = browser.new_context(viewport={"width": w, "height": h},
                                               reduced_motion="reduce",  # a still of the page, not of it moving (#229)
@@ -452,6 +533,10 @@ def main(argv=None) -> int:
                     box.check()
                 if setup.get("contents_open"):  # the Contents disclosure, opened as on a phone (#221)
                     page.evaluate("document.getElementById('contents').open = true")
+                if setup.get("choose"):  # a choice made on the page and not saved yet (#224)
+                    page.locator(setup["choose"]).check()
+                if setup.get("open"):  # a fold on the page, opened (#226)
+                    page.locator(setup["open"]).first.click()
                 if status >= 400:
                     problems.append(f"{name} ({width_name}): HTTP {status}")
                 problems += [f"{name} ({width_name}): {e}" for e in errors]
@@ -462,6 +547,8 @@ def main(argv=None) -> int:
                     page.wait_for_load_state("networkidle")
                 wide = page.evaluate("document.scrollingElement.scrollWidth") > w + 1
                 file = f"{name}-{width_name}.png"
+                # A whole page in one picture has no scrolling, so a bar that stays in view goes where it rests.
+                page.evaluate("document.querySelectorAll('.savebar').forEach(b => b.style.position = 'static')")
                 page.screenshot(path=str(out / file), full_page=True)
                 rows.append((name, path, width_name, file, wide))
                 context.close()

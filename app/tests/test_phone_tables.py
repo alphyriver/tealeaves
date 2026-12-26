@@ -27,9 +27,8 @@ def test_rows_with_an_action_stack_and_buttons_are_44px():
 
 
 def test_every_action_column_is_marked():
-    """What happens to a chat, Stop, Include again and the sign-in account actions: each sits in a td.acts, so it stays in view on a phone."""
+    """What happens to a chat, Include again and the sign-in account actions: each sits in a td.acts, so it stays in view on a phone."""
     for name, action in [("chats.html", "pull_form(c"), ("chats.html", "/include\""),
-                         ("privacy.html", "/stop"),
                          ("_settings_signin.html", "/settings/signin/accounts/")]:
         src = (API / "templates" / name).read_text()
         i = src.index(action)
@@ -42,15 +41,13 @@ def test_pages_render_their_actions_in_marked_cells(conn, tmp_path, monkeypatch)
     from cryptography.fernet import Fernet
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
-    from tealeaves.privacy import outbound
     from test_chats_page import _seed
 
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     _seed(conn)
-    outbound.approve_type(conn, "person_labels")
     conn.commit()
     c = TestClient(app)
-    for path, button in [("/chats", '<select id="pull-'), ("/privacy", "<button>Stop")]:
+    for path, button in [("/chats", '<select id="pull-')]:
         page = c.get(path).text
         assert re.search(r'<td class="acts">(?:(?!</td>).)*' + button, page, re.S), path

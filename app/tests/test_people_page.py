@@ -160,3 +160,25 @@ def test_quieter_with_everyone_note_replaces_the_per_person_flags(conn):
     assert figures.strips(conn, [_person(conn, "Ana")], today)[_person(conn, "Ana")]["drift"]  # on its own it would flag
     page = " ".join(_client().get("/people").text.split())
     assert "You have been quieter with everyone" in page and "Quieter than usual:" not in page
+
+
+def test_a_skipped_group_is_not_counted_but_its_people_stay_on_the_list(conn):
+    """#312: a group that grew past the size limit after some of its messages were stored."""
+    _import(conn, [_direct("10", "Ana", 40), _group("20", "Climbing", [("u30", "Joanne"), ("u10", "Ana"), ("u32", "Lena")], 120),
+                   _group("21", "Book club", [("u31", "Ken")], 26)])
+    before = _rows(_client().get("/people").text)
+    conn.execute("UPDATE chats SET skipped_reason = 'group_size>30' WHERE title = 'Climbing'")
+    conn.commit()
+    conn.execute("UPDATE persons SET tracked = true WHERE display_name = 'Lena'")
+    conn.commit()
+    after = _rows(_client().get("/people").text)
+    assert "Only in chats that aren&#39;t analysed." in _client().get("/people?tracked=all").text  # Lena, tracked
+
+    def row(rows, name):
+        [r] = [r for r in rows if name in r]
+        return r
+    assert " 70 " in row(before, "Ana") and " 40 " in row(after, "Ana")
+    assert " 30 " in row(before, "Joanne") and "not analysed" not in row(before, "Joanne")
+    assert "Climbing (not analysed) 0" in row(after, "Joanne")
+    assert "One to one, Climbing (not analysed) 40" in row(after, "Ana") and row(after, "Ana").endswith(" 1")
+    assert row(after, "Ken") == row(before, "Ken")

@@ -1,100 +1,117 @@
 {% extends "base.html" %}{% block title %}Settings{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
+{% set signin_page = sec.id == 'signin' %}
 <div class="settings wide{{ ' index' if index }}">
-<p class="lede">How tealeaves imports, analyses and shares, in seven sections. Each setting says what it does and
-what it starts as. Changes apply from the next run.</p>
+<p class="lede on-wide">How tealeaves imports, analyses and shares, in five sections. Changes apply from the next run.</p>
+<p class="lede on-phone">Five sections. Each shows what is set now.</p>
 <div class="settings-body">
 <nav class="sections" aria-label="Settings sections"><ul>
-{% for s in sections %}<li><a href="/settings/{{ s.id }}"{% if s.id == sec.id %} aria-current="page"{% endif %}>
+{% for s in sections %}<li><a href="/settings/{{ s.id }}"{% if s.id == sec.id or (signin_page and s.id == 'account') %} aria-current="{{ 'true' if signin_page else 'page' }}"{% endif %}>
 <span class="name">{{ s.title }}</span><span class="sum">{{ summaries[s.id] }}</span></a></li>{% endfor %}
 </ul></nav>
 
 <section class="section" aria-labelledby="h-{{ sec.id }}">
-<p class="back"><a href="/settings">All settings</a></p>
+<p class="back{{ ' always' if signin_page }}"><a href="{{ '/settings/account' if signin_page else '/settings' }}">{{ 'Account' if signin_page else 'Settings' }}</a></p>
 <h2 id="h-{{ sec.id }}">{{ sec.title }}</h2>
 <p class="key">{{ sec.intro }}</p>
 {% if msg %}<p class="ok">{{ msg }}</p>{% endif %}{% if error %}<p class="bad">{{ error }}</p>{% endif %}
+{% if changed %}{# A form of its own: Enter in a setting saves the section, never this. #}
+<form class="yaml-note" method="post" action="/settings/{{ sec.id }}/reset">
+<p>{{ changed|length }} setting{{ 's' if changed|length != 1 }} in this section differ{{ 's' if changed|length == 1 }} from config.yaml. The value{{ 's' if changed|length != 1 }} here win{{ 's' if changed|length == 1 }}.
+<button class="link">Use config.yaml for all</button></p>
+<details><summary>See what differs</summary><ul>
+{% for key, d in changed.items() %}<li>{{ d.label }}: {{ d.here }} here, {{ d.yaml }} in config.yaml. <button class="link" formaction="/settings/{{ sec.id }}/reset/{{ key }}" aria-label="Use config.yaml for {{ d.label }}">Use config.yaml</button></li>
+{% endfor %}</ul></details>
+</form>{% endif %}
 
+{% macro fid(f) %}f-{{ f.key|replace('.', '-') }}{% endmacro %}
+{% macro chip(f) %}{% if f.key in changed %} <span class="tag model">Changed here</span>{% endif %}{% endmacro %}
 {% macro control(f) -%}
 {% set v = values[f.key] %}{% set off = ' disabled' if f.key in env else '' %}
-{%- if f.kind == 'bool' -%}
-<label class="tick"><input type="checkbox" name="{{ f.key }}"{{ ' checked' if v }}{{ off }}> {{ f.label }}</label>
+{%- if f.kind in ('bool', 'tick') -%}
+<label class="tick"><input type="checkbox" name="{{ f.key }}"{{ ' checked' if (v == f.choices[0][0] if f.kind == 'tick' else v) }}{{ off }}> {{ f.label }}{{ chip(f) }}</label>
 {%- elif f.kind == 'radio' -%}
 <fieldset class="radios"><legend class="visually-hidden">{{ f.label }}</legend>
 {% for val, w in f.choices %}<label class="tick"><input type="radio" name="{{ f.key }}" value="{{ val }}"{{ ' checked' if val == v }}{{ off }}> {{ w }}</label>{% endfor %}
 </fieldset>
 {%- elif f.kind == 'choice' -%}
-<select id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" aria-label="{{ f.label }}"{{ ' disabled' if (f.key.startswith('analysis.routes.') and not reviewer_on) or f.key in env }}>
+<select id="{{ fid(f) }}" name="{{ f.key }}" aria-label="{{ f.label }}"{{ off }}>
 {% for val, w in sp.choices(f, v) %}<option value="{{ val }}"{{ ' selected' if val == v }}>{{ w }}</option>{% endfor %}
 </select>
 {%- elif f.kind == 'int' -%}
-<span class="unit"><input type="text" inputmode="numeric" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ '{:,}'.format(v) if v is not none }}" aria-label="{{ f.label }}"{{ off }}> {{ f.unit }}</span>
+<input type="text" inputmode="numeric" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ ('{:,}'.format(v) ~ ' ' ~ f.unit)|trim if v is not none }}" aria-label="{{ f.label }}"{{ off }}>
 {%- elif f.kind == 'date' -%}
-<input type="date" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ v or '' }}" aria-label="{{ f.label }}"{{ off }}>
+<input type="date" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ v or '' }}" aria-label="{{ f.label }}"{{ off }}>
 {%- elif f.kind == 'time' -%}
-<input type="time" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ sp.daily_time(v) or '' }}" aria-label="{{ f.label }}"{{ off }}>
+<input type="time" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ sp.daily_time(v) or '' }}" aria-label="{{ f.label }}"{{ off }}>
 {%- elif f.kind == 'text_list' -%}
-<input type="text" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ (v or [])|join(', ') }}" aria-label="{{ f.label }}"{{ off }}>
+<input type="text" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ (v or [])|join(', ') }}" aria-label="{{ f.label }}"{{ off }}>
 {%- else -%}
-<input type="text" inputmode="numeric" id="f-{{ f.key|replace('.', '-') }}" name="{{ f.key }}" value="{{ v if v is not none }}" aria-label="{{ f.label }}"{{ off }}>
+<input type="text" inputmode="numeric" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ v if v is not none }}" aria-label="{{ f.label }}"{{ off }}>
 {%- endif -%}
 {%- endmacro %}
 
 {% macro row(r) -%}
+{% set one = r.fields|length == 1 %}
 <div class="set" id="{{ r.id }}">
 <div class="what">
-<h3>{{ r.title }}</h3>
-<p>{{ r.explain }}{% if r.keys %} <code>{{ r.keys }}</code>{% endif %}</p>
-<p class="default">{{ r.default }}
-{%- if r.id == 'asking' %}. {{ approved }} kind{{ 's' if approved != 1 }} approved now. <a href="/privacy#approved">See or stop approvals</a>{% endif %}
-{%- if r.id == 'budget' %}. Used this month: {{ '{:,}'.format(used) }} tokens{% endif %}
-{%- if r.id == 'short' and short_effect %}. {{ short_effect }}{% endif %}</p>
-{% if r.id == 'pull_time' and sp.daily_time(values[r.fields[0].key]) is none %}<p class="default">config.yaml runs it on the schedule <code>{{ values[r.fields[0].key] }}</code>. Pick a time to run it once a day instead.</p>{% endif %}
-{% if r.note %}<p class="warn">{{ r.note }}</p>{% endif %}
-{% for f in r.fields %}{% if f.key in env %}<p class="default">{% if r.fields|length > 1 %}{{ f.label }}: set{% else %}Set{% endif %} in the server's environment (<code>{{ env[f.key] }}</code>), so it can't be changed here.</p>
-{% elif f.key in changed %}<p class="warn">{% if r.fields|length > 1 %}{{ f.label }}: changed{% else %}Changed{% endif %} here. config.yaml says {{ changed[f.key] }}.
-<button class="link" formaction="/settings/{{ sec.id }}/reset/{{ f.key }}">Use the config.yaml value</button></p>{% endif %}{% endfor %}
+<h3>{{ r.title }}{% if one %}{{ chip(r.fields[0]) }}{% endif %}</h3>
+<p>{{ r.explain }}
+{%- if r.id == 'asking' %} <a href="/sharing#approved">See or stop {{ approved ~ ' approval' ~ ('s' if approved != 1) if approved else 'approvals' }}</a>
+{%- elif r.id == 'budget' %} Used this month: {{ '{:,}'.format(used) }} tokens.
+{%- elif r.id == 'length' and short_effect %} {{ short_effect }}{% endif %}</p>
+{% if r.id == 'pull_time' and sp.daily_time(values[r.fields[0].key]) is none %}<p>config.yaml runs it on the schedule <code>{{ values[r.fields[0].key] }}</code>. Pick a time to run it once a day instead.</p>{% endif %}
+{% for f in r.fields if f.key in env %}<p>{% if not one %}{{ f.label }}: set{% else %}Set{% endif %} in the server's environment (<code>{{ env[f.key] }}</code>), so it can't be changed here.</p>{% endfor %}
 </div>
 <div class="how">
-{%- if r.id == 'tg_chats' -%}
-<p>New chats: {{ new_chats }}.</p><a href="/chats#new-chats">Choose what happens to new chats</a>
+{%- if r.id == 'telegram_id' -%}
+<p>{{ 'Connected.' if telegram else 'Not connected.' }} <a href="/add-chats#telegram">{{ 'Change the connection' if telegram else 'Connect Telegram' }}</a></p>
+<div class="kv"><label for="{{ fid(r.fields[0]) }}">Telegram user id</label>{{ control(r.fields[0]) }}</div>
+{%- elif r.id == 'signin' -%}
+<p>{{ signin_now }}. <a href="/settings/signin">Manage sign-in</a></p>
+{%- elif r.id == 'tg_chats' -%}
+<p><a href="/chats">Choose chats</a></p>
 {%- elif r.id == 'events' -%}
-<label class="tick off"><input type="checkbox" disabled> Not available yet</label>
-{%- elif r.fields|length > 1 -%}
-{# Several values in one row: each gets its own visible label, so no control is a bare "On" or a bare number. #}
-<table class="routes"><tbody>{% for f in r.fields %}{% if f.kind in ('bool', 'radio') %}<tr><td colspan="2">{{ control(f) }}</td></tr>{% else %}<tr><th scope="row"><label for="f-{{ f.key|replace('.', '-') }}">{{ f.label }}</label></th><td>{{ control(f) }}</td></tr>{% endif %}{% endfor %}</tbody></table>
-{% if r.id == 'routes' and not reviewer_on %}<p class="default">Sending to an outside model is No, so every job runs on your own model.</p>{% endif %}
+<label class="tick off"><input type="checkbox" disabled> Available after the test</label>
+{%- elif not one -%}
+{# Several values in one row: each has its own visible label (#220). #}
+<div class="kv">{% for f in r.fields %}{% if f.kind in ('bool', 'tick') %}<div class="whole">{{ control(f) }}</div>{% else %}<label for="{{ fid(f) }}">{{ f.label }}{{ chip(f) }}</label>{{ control(f) }}{% endif %}{% endfor %}</div>
 {%- else -%}
-{% for f in r.fields %}{{ control(f) }}{% endfor %}
-{%- if r.id == 'pull_time' %}<p class="default">{{ tz }} time. Nightly pulls are {{ 'on' if nightly else 'off' }}. <a href="/add-chats#telegram">Turn nightly pulls on or off</a></p>{% endif %}
+{{ control(r.fields[0]) }}
+{%- if r.id == 'pull_time' %}<p class="note">{{ tz }} time.{% if not nightly %} Nightly pulls are off. <a href="/add-chats#telegram">Turn nightly pulls on</a>{% endif %}</p>{% endif %}
 {%- endif -%}
 </div>
 </div>
 {%- endmacro %}
 
-<form method="post" action="/settings/{{ sec.id }}">
-{% for r in sec.rows if not r.less %}{{ row(r) }}{% endfor %}
+{% if signin_page %}{% include "_settings_signin.html" %}
+{% else %}<form method="post" action="/settings/{{ sec.id }}" data-savebar>
+{% for r in sec.rows if not r.less and not r.outside %}{{ row(r) }}
+{% if r.id == 'outside' %}{# CSS shows one or the other by the choice above, so it works without scripts and before a save. #}
+{% set hidden = sec.rows|selectattr('outside')|list %}
+<p class="until-yes">{{ hidden|length }} more settings appear when this is Yes: asking before a send, where each job runs and the monthly budget.</p>
+<div class="when-yes">{% for d in hidden %}{{ row(d) }}{% endfor %}</div>
+{% endif %}{% endfor %}
 {% if sec.rows|selectattr('less')|list %}
 <h3 class="less">Changed less often</h3>
 {% for r in sec.rows if r.less %}{{ row(r) }}{% endfor %}
 {% endif %}
-{% if sec.rows|selectattr('fields')|list %}<p class="save"><button class="primary">Save changes</button></p>{% endif %}
-</form>
-
-{% if sec.id == 'signin' %}{% include "_settings_signin.html" %}{% endif %}
-
 {% if sec.id == 'server' %}
-<h3 class="less">Set on the server</h3>
-<p class="key">These change how the server itself runs, so they are read from config.yaml, or the server's
-environment, when tealeaves starts. Change them there and restart. In the environment, each key is
-<code>TEALEAVES__</code> and its path in capitals, each dot written as a double underscore. Passwords and keys are
-files in the secrets folder and never show here.</p>
+<details class="server-yaml" id="config-yaml"><summary>Settings read from config.yaml</summary>
+<p class="key">These are read from config.yaml, or the server's environment, when tealeaves starts. Change them there and
+restart. In the environment, each key is <code>TEALEAVES__</code> and its path in capitals, each dot written as a double
+underscore. Passwords and keys are files in the secrets folder and never show here.</p>
 <table class="server-table"><thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">Config key</th></tr></thead>
 <tbody>{% for what, now, keys in server %}<tr><th scope="row">{{ what }}</th><td>{{ now }}</td>
 <td>{% for k in keys %}<span class="cfgkey"><code>{{ k }}</code>{% if not loop.last %},{% endif %}</span>{% if not loop.last %} {% endif %}{% endfor %}
 {%- if sp.in_env(env, keys) %}<br><span class="muted">Set in the server's environment</span>{% endif %}</td></tr>{% endfor %}</tbody></table>
+</details>
 {% endif %}
+<div class="savebar"><span class="unsaved" role="status" tabindex="-1"></span>
+<button type="button" class="discard" hidden>Discard</button> <button class="primary">Save<span class="on-wide"> changes</span></button></div>
+</form>{% endif %}
 </section>
 </div>
 </div>
+{% if not signin_page %}<script src="{{ asset('settings.js') }}" defer></script>{% endif %}
 {% endblock %}

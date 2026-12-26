@@ -8,14 +8,6 @@
 # set SOURCE_DATE_EPOCH and rewrite-timestamp, so a layer with the same files gets the same digest even though they
 # build without a cache. The lock keeps the dependency layer's files the same until the lock itself changes.
 
-# The GPU extra alone, without the version that changes with every release. It isn't locked yet: PyTorch and
-# transformers move together with the CUDA wheels (docs/releasing.md).
-FROM python:3.12-slim AS reqs
-WORKDIR /src
-COPY pyproject.toml ./
-RUN python -c "import tomllib, pathlib; x = tomllib.load(open('pyproject.toml', 'rb'))['project']['optional-dependencies']; \
-out = pathlib.Path('/req'); out.mkdir(); (out / 'gpu.txt').write_text('\n'.join(x['gpu']) + '\n')"
-
 FROM python:3.12-slim AS python
 # With SOURCE_DATE_EPOCH set (each stage declares it, as build args don't cross stages), pip writes hash-based .pyc
 # files, so an install of the same packages gives the same bytes. Unset in a plain local build: nothing changes.
@@ -31,17 +23,15 @@ RUN pip install --require-hashes -r /tmp/req/image.txt \
  && python -m spacy download en_core_web_sm \
  && python -m spacy download zh_core_web_sm
 
-# PyTorch first, on the Python base alone, so its 7 GB layer depends only on the PyTorch version (#58). The version
-# is pinned (#161): with "torch>=2.7" a release built after a new PyTorch came out got a new 7 GB layer, which the
-# server then pulled whole. Move it on purpose, with the CUDA wheels (docs/releasing.md).
+# PyTorch first, on the Python base alone, so its 7 GB layer depends only on its own lock (#58, #161). Move it on
+# purpose, in requirements/torch.in (docs/releasing.md): the server pulls the whole layer when it changes.
 FROM python AS gpu-deps
 ARG SOURCE_DATE_EPOCH
-ARG TORCH_VERSION=2.11.0
-RUN pip install --index-url https://download.pytorch.org/whl/cu128 "torch==${TORCH_VERSION}"
-COPY requirements/image.txt /tmp/req/
-COPY --from=reqs /req/gpu.txt /tmp/req/
+COPY requirements/torch.txt /tmp/req/
+RUN pip install --require-hashes --index-url https://download.pytorch.org/whl/cu128 -r /tmp/req/torch.txt
+COPY requirements/image.txt requirements/gpu.txt /tmp/req/
 RUN pip install --require-hashes -r /tmp/req/image.txt \
- && pip install -r /tmp/req/gpu.txt \
+ && pip install --require-hashes -r /tmp/req/gpu.txt \
  && python -m spacy download en_core_web_sm \
  && python -m spacy download zh_core_web_sm
 

@@ -155,7 +155,7 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
            WHERE (scope = 'message' AND ref_id IN (SELECT id FROM messages WHERE chat_id = %(c)s))
               OR (scope = 'session' AND ref_id IN (SELECT id FROM sessions WHERE chat_id = %(c)s))""",
         {"c": chat_id})
-    # Requests on the Privacy page made from this chat's conversations or showing a stand-in of someone deleted with
+    # Requests on Waiting and sent made from this chat's conversations or showing a stand-in of someone deleted with
     # it, waiting or decided (#275); before the pseudonyms cascade away.
     outbound.purge_previews(conn, people, sessions)
     # Waiting jobs for this chat (summaries and the like); outbound_pending rows go with them.

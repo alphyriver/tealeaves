@@ -930,9 +930,10 @@ def _when(then: datetime | None, now: datetime) -> str:
 
 def _people_rows(conn, me: int | None, tz) -> list[dict]:
     """Everyone you have messages with (not you, not forgotten): their messages in any chat plus yours in your
-    one-to-one chat with them, when you last talked, and the chats they are in."""
+    one-to-one chat with them, when you last talked, and the chats they are in. A chat that was skipped isn't
+    counted (#312), but someone who is only in one stays on the list with no messages: this is where you forget them."""
     rows = conn.execute(
-        """WITH live AS (SELECT id, kind, title, counterpart_person_id FROM chats
+        """WITH live AS (SELECT id, kind, title, counterpart_person_id, skipped_reason IS NULL AS counted FROM chats
                          WHERE NOT excluded AND deleted_at IS NULL),
                 theirs AS (SELECT m.sender_person_id AS pid, m.chat_id, count(*) AS n, max(m.sent_at) AS last
                            FROM messages m JOIN live ON live.id = m.chat_id
@@ -943,11 +944,12 @@ def _people_rows(conn, me: int | None, tz) -> list[dict]:
                 both_ AS (SELECT pid, chat_id, n, 0 AS mine_n, last FROM theirs
                           UNION ALL SELECT pid, chat_id, 0, n, last FROM mine)
            SELECT p.id, p.display_name, p.tracked, p.excluded, p.nicknames,
-                  sum(b.n)::int, sum(b.mine_n)::int, max(b.last),
+                  coalesce(sum(b.n) FILTER (WHERE live.counted), 0)::int,
+                  coalesce(sum(b.mine_n) FILTER (WHERE live.counted), 0)::int, max(b.last) FILTER (WHERE live.counted),
                   bool_or(live.kind = 'direct'),
-                  array_agg(DISTINCT coalesce(live.title, '') ORDER BY coalesce(live.title, ''))
-                      FILTER (WHERE live.kind <> 'direct'),
-                  count(DISTINCT b.chat_id)::int
+                  array_agg(DISTINCT live.title || CASE WHEN live.counted THEN '' ELSE ' (not analysed)' END)
+                      FILTER (WHERE live.kind <> 'direct' AND live.title <> ''),
+                  (count(DISTINCT b.chat_id) FILTER (WHERE live.counted))::int
            FROM both_ b JOIN persons p ON p.id = b.pid JOIN live ON live.id = b.chat_id
            WHERE p.id IS DISTINCT FROM %s AND p.forgotten_at IS NULL
            GROUP BY p.id""", (me,)).fetchall()
@@ -1007,7 +1009,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
         st = strips.get(r["id"]) or {}
         r["strip"], r["drift"] = st.get("weeks"), st.get("drift")
         r["about"] = (_rhythm(st.get("active", 0)) + (f", mostly about {topics[r['id']]}" if topics.get(r["id"]) else "")
-                      if r["messages"] else "No messages yet")
+                      if r["messages"] else "Only in chats that aren't analysed" if r["groups"] else "No messages yet")
     followed.sort(key=lambda r: (r["drift"] is None, -(r["last"].timestamp() if r["last"] else 0)))
     others = [r for r in rows if not r["tracked"] and not r["excluded"]]
     counts = {"all": len(others), "direct": sum(1 for r in others if r["direct"]),
@@ -1207,12 +1209,7 @@ def person(request: Request, pid: int):
         topics = [p for (p,) in conn.execute(
             """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
                ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
-        loops = conn.execute(
-            """SELECT f.payload, s.started_at, f.input_ref->'read' FROM findings f
-               LEFT JOIN sessions s ON s.id = f.session_id
-               WHERE f.kind = 'open_loop' AND f.person_id = %s AND f.superseded_by IS NULL
-                 AND coalesce(f.payload->>'status', 'open') = 'open'
-               ORDER BY s.started_at DESC NULLS LAST LIMIT 20""", (pid,)).fetchall()
+        loops, loops_total = figures.open_with(conn, pid)
         label = conn.execute(
             """SELECT payload, confidence, created_at FROM findings
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
@@ -1248,7 +1245,8 @@ def person(request: Request, pid: int):
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
         "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
         "sessions": sess[0], "i_started": sess[1],
-        "topics": topics, "loops": loops, "loops_read": loops_read, "recent": recent,
+        "topics": topics, "loops": loops, "loops_total": loops_total, "loops_read": loops_read,
+        "recent": recent,
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
         "label_made": label[2] if label else None,
         "traits": _traits(label[0]) if label else [],
@@ -1667,28 +1665,24 @@ def confirm_size(chat_id: int, members: int = Form(...)):
 # ---------------------------------------------------------------- settings
 
 def _settings(request: Request, section: str, index: bool):
-    sec = settings_page.BY_ID[section]
+    sec = settings_page.SIGN_IN if section == "signin" else settings_page.BY_ID[section]
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         sources = dict(conn.execute("SELECT key, source FROM settings").fetchall())
-        approved = len(outbound.approved_types(conn))
-        used = outbound.month_tokens(conn)
-        short_effect = tiny.effect_words(conn, c) if section == "analysis" else ""
-        signin_summary = signin.summary(conn)
-        signin_ctx = signin.settings_context(request, conn, cfg.tz(c)) \
-            if section == "signin" else None
-    values = {f.key: settings_page.current(c, f) for r in sec.rows for f in r.fields}
-    r = render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index,
-                  values=values, sp=settings_page, approved=approved, used=used,
-                  summaries={**{s.id: settings_page.summary(s, c, approved) for s in settings_page.SECTIONS},
-                             "signin": signin_summary},
-                  signin=signin_ctx,
-                  changed=settings_page.changed_here(c, cfg.load_yaml(), sources, sec),
-                  reviewer_on=cfg.outside_enabled(c), nightly=bool(c.get("import.platforms.telegram.api_pull")),
-                  new_chats={"all": "pull it", "all_except": "pull it", "only": "leave it out"}.get(
-                      c.get("import.platforms.telegram.selection") or "ask", "ask me first"),
-                  server=settings_page.server_rows(c) if section == "server" else [],
-                  short_effect=short_effect, tz=cfg.tz_name(c), env=c.env)
+        telegram = tg.state(tg.DbStore(conn)) == "logged_in"
+        signin_ctx = signin.settings_context(request, conn, cfg.tz(c)) if section == "signin" else None
+        ctx = {"approved": len(outbound.approved_types(conn)), "used": outbound.month_tokens(conn),
+               "short_effect": tiny.effect_words(conn, c) if section == "analysis" else "",
+               "signin_now": signin.summary(conn) if section == "account" else ""}
+    fields = {f.key: f for r in sec.rows for f in r.fields}
+    changed = {key: {"label": fields[key].label, "here": settings_page.words(fields[key], settings_page.current(c, fields[key])),
+                     "yaml": settings_page.words(fields[key], theirs)}
+               for key, theirs in settings_page.changed_here(c, cfg.load_yaml(), sources, sec).items()}
+    r = render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index, sp=settings_page,
+               values={key: settings_page.current(c, f) for key, f in fields.items()}, changed=changed, telegram=telegram,
+               summaries={s.id: settings_page.summary(s, c, telegram) for s in settings_page.SECTIONS},
+               signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
+               server=settings_page.server_rows(c) if section == "server" else [], tz=cfg.tz_name(c), env=c.env, **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
         r.headers["content-security-policy"] = guard.csp((to,))
@@ -1703,17 +1697,38 @@ def settings_index(request: Request):
 
 @app.get("/settings/{section}", response_class=HTMLResponse)
 def settings_section(request: Request, section: str):
-    if section not in settings_page.BY_ID:
+    if section in settings_page.MOVED:
+        return RedirectResponse(f"/settings/{settings_page.MOVED[section]}", status_code=308)
+    if section not in settings_page.BY_ID and section != "signin":
         return RedirectResponse("/settings", status_code=303)
     return _settings(request, section, index=False)
 
 
 REBUILDS_FIGURES = {"importing", "analysis", "server"}
+LEAVES_FIGURES = {photos.SETTING, "import.schedule", "analysis.llm_hours"}  # of those sections, what no figure reads
+
+
+def _after_settings(conn, section: str, changed) -> str:
+    """Start the work a section's changed settings call for; says what was started."""
+    after, notes = cfg.Config.load(conn), ""
+    if section in REBUILDS_FIGURES and set(changed) - LEAVES_FIGURES:
+        jobs.enqueue(conn, "rollups", {}, priority=30)
+        notes += " The figures are being rebuilt."
+    if photos.SETTING in changed and not photos.on(after):
+        photos.keep_only(conn, [])
+    if "analysis.session_gap_hours" in changed:
+        notes += f" {rebuild.regroup_all(conn):,} chats are being grouped into conversations again."
+    if "analysis.own_model_reads" in changed:
+        notes += f" Summaries in {rebuild.resummarise_all(conn, after):,} chats are being written again."
+    return notes
 
 
 @app.post("/settings/{section}")
 async def save_settings(request: Request, section: str):
     """Save one section. Nothing is stored unless every value in it is valid."""
+    if section in settings_page.MOVED:  # a form left open over the upgrade, whose fields are in other sections now
+        return RedirectResponse(f"/settings/{settings_page.MOVED[section]}?error=" + quote_plus(
+            "Settings moved while that page was open, so nothing was saved. Make the change here."), status_code=303)
     sec = settings_page.BY_ID.get(section)
     if sec is None:
         return RedirectResponse("/settings", status_code=303)
@@ -1727,7 +1742,7 @@ async def save_settings(request: Request, section: str):
                     now = settings_page.current(c, f)
                     if f.key in c.env:  # set in the server's environment, which wins: its control is disabled
                         continue
-                    if f.kind != "bool" and f.key not in form:  # a control the page left out or disabled
+                    if f.kind not in ("bool", "tick") and f.key not in form:  # a control the page left out or disabled
                         continue
                     val = settings_page.parse(f, form.get(f.key), now)
                     if val != now:
@@ -1739,26 +1754,13 @@ async def save_settings(request: Request, section: str):
             return _settings_confirm(request, conn, c, sec, form, changes, rewrites)
         for key, val in changes.items():
             cfg.set_ui_setting(conn, key, val)
-        rebuild_figures = bool(changes.keys() - {photos.SETTING}) and section in REBUILDS_FIGURES
-        if rebuild_figures:
-            jobs.enqueue(conn, "rollups", {}, priority=30)
-        after = cfg.Config.load(conn)
-        notes = []
-        if photos.SETTING in changes and not photos.on(after):
-            photos.keep_only(conn, [])
-        if "analysis.session_gap_hours" in changes:
-            n = rebuild.regroup_all(conn)
-            notes.append(f"{n:,} chats are being grouped into conversations again.")
-        if "analysis.own_model_reads" in changes:
-            n = rebuild.resummarise_all(conn, after)
-            notes.append(f"Summaries in {n:,} chats are being written again.")
-    msg = ("Saved." + (" The figures are being rebuilt." if rebuild_figures else "")
-           + "".join(" " + x for x in notes)) if changes else "Nothing changed."
+        msg = "Saved." + _after_settings(conn, section, changes) if changes else "Nothing changed."
     return RedirectResponse(f"/settings/{section}?msg={quote_plus(msg)}", status_code=303)
 
 
-def _settings_confirm(request, conn, c, sec, form, changes, rewrites):
-    """Before a change that rewrites summaries: what it does and how long it takes, with the form kept."""
+def _settings_confirm(request, conn, c, sec, form, changes, rewrites, action=""):
+    """Before a change that rewrites summaries: what it does and how long it takes, with the form kept. action is
+    where the answer goes when it isn't the section's own save."""
     secs = rebuild.seconds_per_summary(conn)
     hours = rebuild.parse_hours(c.get("analysis.llm_hours"))
     items = []
@@ -1789,76 +1791,89 @@ def _settings_confirm(request, conn, c, sec, form, changes, rewrites):
         window = (f"Summaries run only {hours[0]:%H:%M} to {hours[1]:%H:%M}, so this takes about {nights} "
                   f"night{'s' if nights != 1 else ''}.")
     fields = [(k, v) for k, v in form.multi_items() if k != "confirmed"]
-    return render(request, "settings_confirm.html", sec=sec, items=items, fields=fields, window=window,
+    return render(request, "settings_confirm.html", sec=sec, action=action or f"/settings/{sec.id}", items=items, fields=fields, window=window,
                   each=round(secs), measured=secs != rebuild.FALLBACK_SECONDS)
 
 
+@app.post("/settings/{section}/reset")
 @app.post("/settings/{section}/reset/{key}")
-def reset_setting(section: str, key: str):
-    """Go back to the config.yaml value: drop the value the page stored."""
+async def reset_settings(request: Request, section: str, key: str = ""):
+    """Go back to config.yaml, for one setting or for every one changed in the section: drop what the page stored.
+    It asks first where that writes summaries again, as saving the same value would. Going back for every setting never
+    switches sending to an outside model on: that takes its own button, or Yes on the page."""
     sec = settings_page.BY_ID.get(section)
-    f = settings_page.FIELDS.get(key)
-    if sec is None or f is None or all(f is not g for r in sec.rows for g in r.fields):
+    if sec is None or (key and all(key != f.key for r in sec.rows for f in r.fields)):
         return RedirectResponse("/settings", status_code=303)
+    form = await request.form()
     with db.tx() as conn:
-        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'ui'", (key,))
+        c = cfg.Config.load(conn)
+        sources = dict(conn.execute("SELECT key, source FROM settings").fetchall())
+        changes = settings_page.changed_here(c, cfg.load_yaml(), sources, sec)
+        if key:
+            changes = {k: v for k, v in changes.items() if k == key}
+        stays_off = not key and changes.get("analysis.outside.enabled") is True
+        if stays_off:
+            del changes["analysis.outside.enabled"]
+        rewrites = [k for k in settings_page.CONFIRM if k in changes]
+        if rewrites and form.get("confirmed") != "1":
+            return _settings_confirm(request, conn, c, sec, form, changes, rewrites, action=request.url.path)
+        conn.execute("DELETE FROM settings WHERE key = ANY(%s) AND source = 'ui'", (list(changes),))
         cfg.sync_yaml_to_settings(conn)
-        if key == photos.SETTING:
-            if not photos.on(cfg.Config.load(conn)):
-                photos.keep_only(conn, [])
-        elif section in REBUILDS_FIGURES:
-            jobs.enqueue(conn, "rollups", {}, priority=30)
-    return RedirectResponse(f"/settings/{section}?msg={quote_plus(f.label + ' uses the config.yaml value again.')}",
-                            status_code=303)
+        notes = _after_settings(conn, section, changes) if changes else ""
+    n = len(changes)
+    msg = (f"{settings_page.FIELDS[key].label} uses the config.yaml value again." if key else
+           f"{n} setting{'s use' if n != 1 else ' uses'} the config.yaml value again." if n else "Nothing changed.")
+    if stays_off:
+        notes += (" Sending to an outside model stays No here, though config.yaml says Yes. To switch it on, choose Yes, "
+                  "or use its own button under See what differs.")
+    return RedirectResponse(f"/settings/{sec.id}?msg={quote_plus(msg + notes)}", status_code=303)
 
 
 @app.post("/settings/revoke/{job_type}")
 def revoke(job_type: str):
     with db.tx() as conn:
         outbound.revoke_type(conn, job_type)
-    return RedirectResponse("/privacy#approved", status_code=303)
+    return RedirectResponse("/sharing#approved", status_code=303)
 
 
-# ---------------------------------------------------------------- privacy
+# ---------------------------------------------------------------- waiting and sent
 
-PRIVACY_FIRST_ROWS = 8
+SENT_FIRST_ROWS = 8
 SENT_PAGE = 50
 
 
 def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
+    """What left this server, the newest first: requests to the outside model and answers to connected apps alike."""
     rows = conn.execute(
-        """SELECT o.at, o.destination, o.purpose, o.what, o.size_bytes, o.token_count, o.approved_by, t.name
+        """SELECT o.at, o.destination, o.purpose, o.what, o.size_bytes, o.token_count, o.approved_by, o.caught, t.name
            FROM outbound_log o LEFT JOIN mcp_tokens t ON t.id = o.token_id
            ORDER BY o.at DESC, o.id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
     now = datetime.now(tz)
     out = []
-    for at, dest, purpose, what, size, n_tokens, approved_by, token_name in rows:
+    for at, dest, purpose, what, size, n_tokens, approved_by, caught, token_name in rows:
         local = at.astimezone(tz)
         day = ("Today" if local.date() == now.date() else "Yesterday" if (now.date() - local.date()).days == 1
                else f"{local:%-d %b}" if local.year == now.year else f"{local:%-d %b %Y}")
-        size = size if size is not None else (n_tokens or 0) * 4
-        out.append({"when": f"{day}, {local:%H:%M}",
-                    "to": "The outside model" if dest == "outside" else (f"An app connected over MCP, with the token {token_name}"
-                                                                  if token_name else "An app connected over MCP"),
-                    "what": (what or outbound.purpose_label(purpose))
-                            + {"preview": ", approved by you", "job_type_approval": ", approved for 30 days"}.get(approved_by or "", ""),
-                    "size": f"{max(1, round(size / 1024)):,} KB" if size >= 512 else f"{size:,} bytes"})
+        out.append({"when": f"{day} {local:%H:%M}",
+                    "to": "Outside model" if dest == "outside" else "Connected app", "token": token_name,
+                    "what": what or outbound.purpose_label(purpose),
+                    "ok": {"preview": "Approved by you", "job_type_approval": "Approved for 30 days"}.get(approved_by or "", ""),
+                    "size": n_tokens if n_tokens is not None else (size or 0) // 4, "caught": caught})
     return out
 
 
-def _waiting(conn, tz) -> list[dict]:
+def _waiting(conn, tz, pid: int | None = None) -> list[dict]:
+    """The requests waiting for your OK, the oldest first, or just one of them."""
     rows = conn.execute(
-        """SELECT id, job_type, payload, replacements, created_at FROM outbound_pending
-           WHERE status = 'pending' ORDER BY id""").fetchall()
-    approved = outbound.approvals(conn)
+        """SELECT id, job_type, destination, payload, replacements, created_at FROM outbound_pending
+           WHERE status = 'pending' AND (%s::bigint IS NULL OR id = %s) ORDER BY id""", (pid, pid)).fetchall()
     out = []
-    for pid, job_type, payload, reps, created in rows:
+    for pid, job_type, dest, payload, reps, created in rows:
         body = payload.get("body", payload) if isinstance(payload, dict) else payload
-        text = json.dumps(body, ensure_ascii=False, default=str)
-        out.append({"id": pid, "kind": job_type, "title": outbound.purpose_label(job_type),
-                    "what": outbound.counts(body) or "one request", "words": len(re.findall(r"\w+", text)),
-                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body,
-                    "kind_approved": job_type in approved})
+        out.append({"id": pid, "title": outbound.purpose_label(job_type), "what": outbound.counts(body),
+                    "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
+                    "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
+                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body})
     return out
 
 
@@ -1900,9 +1915,7 @@ def _budget_wait(conn, c, tz) -> dict | None:
     never = _held_kinds(conn, "waiting_budget", "AND budget_tokens > %s", (budget,))
     if not (later or never):
         return None
-    now = datetime.now(tz)
-    first = (now.replace(day=1) + timedelta(days=32)).replace(day=1)
-    return {"later": later, "never": never, "resets": f"{first:%-d %b}", "budget": budget,
+    return {"later": later, "never": never, "resets": overview.budget_resets(datetime.now(tz)), "budget": budget,
             "left": max(budget - outbound.month_tokens(conn), 0)}
 
 
@@ -1982,39 +1995,84 @@ def _gate_rows(st: dict, tz) -> list[dict]:
     return rows
 
 
-@app.get("/privacy", response_class=HTMLResponse)
-def privacy(request: Request, text: str = "", sample: bool = False):
-    """What's waiting for your OK, what has left this server, and what an outside model sees. The example runs the
+def _checks_now(c, st: dict, tz) -> str:
+    """The checks before sending in a line: how the last test went, and where the extra check is on."""
+    recall = next((ch for ch in st["checks"] if ch["key"] == "recall"), {})
+    if recall.get("mentions"):
+        n = recall["mentions"]
+        when = recall["at"].astimezone(tz).strftime("%-d %b")
+        test = f"The last test, on {when}, caught {round(recall['recall'] * n):,} of {n:,} names."
+    else:
+        test = "They haven't been tested on your own chats yet."
+    on = {k: bool(c.get(f"anonymiser.{k}")) for k in ("llm_sweep", "llm_sweep_mcp")}
+    where = ("on" if all(on.values()) else "off" if not any(on.values())
+             else f"{'on' if on['llm_sweep'] else 'off'} for the outside model and "
+                  f"{'on' if on['llm_sweep_mcp'] else 'off'} for connected apps")
+    return f"{test} The extra check is {where}."
+
+
+@app.get("/sharing", response_class=HTMLResponse)
+def sharing(request: Request):
+    """Waiting and sent (#226): the requests waiting for your OK, the kinds approved for 30 days, and one list of
+    everything that left this server. Testing the checks and the names found have pages of their own."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        gate_st = gate.status(conn, c)
+        finds = _finds(conn, tz)
+        ctx = {"waiting": _waiting(conn, tz),
+               "approved": [{"kind": k, "title": outbound.purpose_label(k), "reviewer": k in cfg.CHECK_JOB_TYPES,
+                             "until": (v + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz)}
+                            for k, v in sorted(outbound.approvals(conn).items(), key=lambda kv: kv[1])],
+               "sent_total": conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0],
+               "sent": _sent_rows(conn, tz, SENT_FIRST_ROWS), "budget": _budget_wait(conn, c, tz),
+               "gate_wait": _held_kinds(conn, "waiting_gate"), "unreadable": _ordinary_finds(conn, c)["unreadable"]}
+    return render(request, "sharing.html", mode=c.get("analysis.outside.require_preview") or "per_job_type",
+                  outside_on=cfg.outside_enabled(c), gate_open=gate_st["open"],
+                  gate_reasons=gate.reasons(gate_st), checks_now=_checks_now(c, gate_st, tz),
+                  replaced=sum(f["active"] for f in finds), retired=sum(f["retired"] for f in finds), **ctx)
+
+
+@app.get("/sharing/waiting/{pid}", response_class=HTMLResponse)
+def sharing_preview(request: Request, pid: int):
+    """One waiting request, exactly as it would be sent, with the same answers as on the list."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        found = _waiting(conn, cfg.tz(c), pid)
+    if not found:
+        return RedirectResponse("/sharing?msg=" + quote_plus("That request is no longer waiting.") + "#waiting", status_code=303)
+    return render(request, "sharing_preview.html", w=found[0],
+                  mode=c.get("analysis.outside.require_preview") or "per_job_type")
+
+
+@app.get("/sharing/checks", response_class=HTMLResponse)
+def sharing_checks(request: Request, text: str = "", sample: bool = False):
+    """The checks before sending: what each says now, and a text before and after them. The example runs the
     anonymiser only when asked for (sample=1 or your own text): on every visit it loaded the name checks into this
     process and asked the names service for nothing (#161)."""
     text = text.strip()[:2000]
     asked = bool(text or sample)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        tz = cfg.tz(c)
-        waiting = _waiting(conn, tz)
-        approved = [{"kind": k, "title": outbound.purpose_label(k), "since": v.astimezone(tz),
-                     "until": (v + timedelta(days=outbound.APPROVAL_DAYS)).astimezone(tz)}
-                    for k, v in sorted(outbound.approvals(conn).items(), key=lambda kv: kv[1])]
-        sent_total = conn.execute("SELECT count(*) FROM outbound_log").fetchone()[0]
-        sent = _sent_rows(conn, tz, PRIVACY_FIRST_ROWS)
+        gate_st = gate.status(conn, c)
         example = _sample(conn, c, text) if asked else None
         has_messages = asked or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
-        budget = _budget_wait(conn, c, tz)
-        gate_st = gate.status(conn, c)
-        gate_wait = _held_kinds(conn, "waiting_gate")
-        finds = _finds(conn, tz)
-        ordinary = _ordinary_finds(conn, c)
-    return render(request, "privacy.html", waiting=waiting, approved=approved, sent=sent, sent_total=sent_total,
+    return render(request, "sharing_checks.html", gate_open=gate_st["open"], gate_rows=_gate_rows(gate_st, cfg.tz(c)),
                   sample=example, asked=asked, has_messages=has_messages, text=text,
-                  mode=c.get("analysis.outside.require_preview") or "per_job_type", budget=budget,
-                  reviewer_on=cfg.outside_enabled(c), own_reads=c.get("analysis.own_model_reads") or "names",
-                  gate_open=gate_st["open"], gate_wait=gate_wait, gate_reasons=gate.reasons(gate_st),
-                  gate_rows=_gate_rows(gate_st, tz), finds=finds, ordinary=ordinary,
-                  today=datetime.now(tz).date())
+                  own_reads=c.get("analysis.own_model_reads") or "names")
 
 
-# Who saves finds that are then replaced in every later text, as the Privacy page names them (#132).
+@app.get("/sharing/names", response_class=HTMLResponse)
+def sharing_names(request: Request):
+    """The names the checks found: how many are replaced in every text, and retiring a bad batch."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        finds, ordinary = _finds(conn, tz), _ordinary_finds(conn, c)
+    return render(request, "sharing_names.html", finds=finds, ordinary=ordinary, today=datetime.now(tz).date())
+
+
+# Who saves finds that are then replaced in every later text, as the pages name them (#132).
 FIND_SOURCES = {"presidio": "Presidio", "name_model": "Name model", "llm_sweep": "Extra check"}
 
 
@@ -2040,11 +2098,11 @@ def _ordinary_finds(conn, c) -> dict:
             "unreadable": anon.unreadable_finds}
 
 
-@app.post("/privacy/finds/ordinary")
-def privacy_ordinary_finds(action: str = Form(...)):
+@app.post("/sharing/names/ordinary")
+def sharing_ordinary_names(action: str = Form(...)):
     """Retire, or restore, just the saved finds that are only ordinary English words (#138)."""
     if action not in ("retire", "restore"):
-        return RedirectResponse("/privacy#finds", status_code=303)
+        return RedirectResponse("/sharing/names", status_code=303)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         ids = [i for i, _s, _v in Anonymiser(conn, c).ordinary_finds(retired=action == "restore")]
@@ -2060,19 +2118,19 @@ def privacy_ordinary_finds(action: str = Form(...)):
     else:
         msg = (f"Restored {n:,} saved find{'s' if n != 1 else ''} that {'are' if n != 1 else 'is an'} ordinary "
                f"word{'s' if n != 1 else ''}. They are replaced in every text again.")
-    return RedirectResponse("/privacy?msg=" + quote_plus(msg) + "#finds", status_code=303)
+    return RedirectResponse("/sharing/names?msg=" + quote_plus(msg), status_code=303)
 
 
-@app.post("/privacy/finds")
-def privacy_finds(source: str = Form(...), since: str = Form(""), action: str = Form(...)):
+@app.post("/sharing/names")
+def sharing_retire_names(source: str = Form(...), since: str = Form(""), action: str = Form(...)):
     """Retire, or restore, one detector's finds saved on or after a day: a bad batch stops being replaced everywhere."""
     if source not in FIND_SOURCES or action not in ("retire", "restore"):
-        return RedirectResponse("/privacy#finds", status_code=303)
+        return RedirectResponse("/sharing/names", status_code=303)
     try:
         day = date.fromisoformat(since)
     except ValueError:
-        return RedirectResponse("/privacy?error=" + quote_plus("Choose the first day of the finds to "
-                                                               f"{action}.") + "#finds", status_code=303)
+        return RedirectResponse("/sharing/names?error=" + quote_plus("Choose the first day of the finds to "
+                                                                     f"{action}."), status_code=303)
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
         start = datetime(day.year, day.month, day.day, tzinfo=tz)
@@ -2092,11 +2150,11 @@ def privacy_finds(source: str = Form(...), since: str = Form(""), action: str = 
                "still replaces it there.")
     else:
         msg = f"Restored {n:,} {which}. They are replaced in every text again."
-    return RedirectResponse("/privacy?msg=" + quote_plus(msg) + "#finds", status_code=303)
+    return RedirectResponse("/sharing/names?msg=" + quote_plus(msg), status_code=303)
 
 
-@app.get("/privacy/sent", response_class=HTMLResponse)
-def privacy_sent(request: Request, page: int = 1):
+@app.get("/sharing/sent", response_class=HTMLResponse)
+def sharing_sent(request: Request, page: int = 1):
     """Every send, newest first, 50 to a page."""
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
@@ -2104,7 +2162,7 @@ def privacy_sent(request: Request, page: int = 1):
         pages = max(1, -(-total // SENT_PAGE))
         page = min(max(page, 1), pages)
         rows = _sent_rows(conn, tz, SENT_PAGE, (page - 1) * SENT_PAGE)
-    return render(request, "privacy_sent.html", sent=rows, total=total, page=page, pages=pages,
+    return render(request, "sharing_sent.html", sent=rows, total=total, page=page, pages=pages,
                   first=(page - 1) * SENT_PAGE + 1, last=(page - 1) * SENT_PAGE + len(rows))
 
 
@@ -2138,18 +2196,31 @@ def _decide(pid: int, action: str) -> str:
         return "Declined. Nothing was sent."
 
 
-@app.post("/privacy/waiting/{pid}")
-def privacy_decide(pid: int, action: str = Form(...)):
+@app.post("/sharing/waiting/{pid}")
+def sharing_decide(pid: int, action: str = Form(...), kind: str = Form("")):
+    """Your answer to one waiting request. kind, ticked, lets that kind go without asking for 30 days."""
     if action not in ("approve", "approve_type", "reject"):
-        return RedirectResponse("/privacy#waiting", status_code=303)
-    return RedirectResponse("/privacy?msg=" + quote_plus(_decide(pid, action)) + "#waiting", status_code=303)
+        return RedirectResponse("/sharing#waiting", status_code=303)
+    if action == "approve" and kind:
+        with db.tx() as conn:  # ticked on a page opened before Settings asked about every request
+            action = "approve" if cfg.Config.load(conn).get("analysis.outside.require_preview") == "always" else "approve_type"
+    return RedirectResponse("/sharing?msg=" + quote_plus(_decide(pid, action)) + "#waiting", status_code=303)
 
 
-@app.post("/privacy/approved/{job_type}/stop")
-def privacy_stop(job_type: str):
+@app.post("/sharing/waiting")
+def sharing_answer(approve: str = Form(""), decline: str = Form(""), kind: str = Form("")):
+    """The same, from the list, where one form holds every request's buttons and the one tick under them."""
+    pid = _int_or_none(approve or decline)
+    if pid is None:
+        return RedirectResponse("/sharing#waiting", status_code=303)
+    return sharing_decide(pid, "approve" if approve else "reject", kind)
+
+
+@app.post("/sharing/approved/{job_type}/stop")
+def sharing_stop(job_type: str):
     with db.tx() as conn:
         outbound.revoke_type(conn, job_type)
-    return RedirectResponse("/privacy?msg=" + quote_plus(
+    return RedirectResponse("/sharing?msg=" + quote_plus(
         f"Stopped. {outbound.purpose_label(job_type)} requests ask you again from the next one.") + "#approved",
         status_code=303)
 
@@ -2157,22 +2228,22 @@ def privacy_stop(job_type: str):
 # The pages Privacy replaced, kept as addresses so old links and bookmarks still land somewhere.
 @app.get("/approvals")
 def approvals_moved():
-    return RedirectResponse("/privacy#waiting", status_code=303)
+    return RedirectResponse("/sharing#waiting", status_code=303)
 
 
 @app.post("/approvals/{pid}")
 def decide(pid: int, action: str = Form(...)):
-    return privacy_decide(pid, action)
+    return sharing_decide(pid, action, "")
 
 
 @app.get("/outbound")
 def outbound_moved():
-    return RedirectResponse("/privacy/sent", status_code=303)
+    return RedirectResponse("/sharing/sent", status_code=303)
 
 
 @app.get("/preview")
 def preview_moved(text: str = ""):
-    return RedirectResponse("/privacy" + ("?text=" + quote_plus(text) if text else "") + "#sees", status_code=303)
+    return RedirectResponse("/sharing/checks" + ("?text=" + quote_plus(text) if text else "") + "#sees", status_code=303)
 
 
 # ---------------------------------------------------------------- life events
@@ -2287,9 +2358,8 @@ def add_annotation_moved(at: str = Form(""), text: str = Form(""), person_id: st
 def delete_annotation_moved(aid: int):
     return delete_event(aid)
 
-# ---------------------------------------------------------------- integrations
+# ---------------------------------------------------------------- connected apps
 
-INTEGRATION_CALLS_SHOWN = 5
 CALLS_PAGE = 50
 MCP_PORT = 8081
 MCP_SILENT = timedelta(minutes=11)  # two missed beats (one every 5 minutes, #104) and a minute to spare
@@ -2390,13 +2460,12 @@ def _token_rows(conn, tz) -> list[dict]:
     return out
 
 
-def _integrations(request: Request, created: dict | None = None, error: str | None = None, form: dict | None = None):
+def _apps(request: Request, created: dict | None = None, error: str | None = None, form: dict | None = None):
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         tz = cfg.tz(c)
         rows = _token_rows(conn, tz)
-        calls = _call_rows(conn, tz, INTEGRATION_CALLS_SHOWN)
-        total = conn.execute("SELECT count(*) FROM mcp_calls").fetchone()[0]
+        total, bad = conn.execute("SELECT count(*), count(*) FILTER (WHERE status <> 'ok') FROM mcp_calls").fetchone()
         last = conn.execute("SELECT max(at) FROM mcp_calls WHERE status = 'ok'").fetchone()[0]
         server_used = conn.execute("SELECT max(at) FROM mcp_calls WHERE token_id IS NULL").fetchone()[0]
         beat = cfg.get_state(conn, "mcp_heartbeat")
@@ -2411,7 +2480,7 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
     down = bool(c.get("mcp.enabled", True)) and (
         not live["ok"] if live else (beat is None or now - beat > MCP_SILENT))
     address, guessed = _mcp_address(request, c)
-    response = render(request, "integrations.html", tokens=rows, calls=calls, calls_total=total,
+    response = render(request, "apps.html", tokens=rows, calls_total=total, calls_bad=bad,
                       last_call=_since_words(last.astimezone(tz), now).lower() if last else None,
                       address=address, guessed=guessed, mcp_on=c.get("mcp.enabled", True),
                       server_token=bool(cfg.read_secret("mcp_token", required=False)),
@@ -2426,9 +2495,9 @@ def _integrations(request: Request, created: dict | None = None, error: str | No
 
 
 @app.get("/apps", response_class=HTMLResponse)
-def integrations(request: Request):
+def connected_apps(request: Request):
     """Apps that ask tealeaves questions: The reviewing model Code over MCP with its tokens, the reviewing model and ChatGPT, recent calls."""
-    return _integrations(request)
+    return _apps(request)
 
 
 def _scope_from(form) -> list[str]:
@@ -2439,7 +2508,7 @@ def _scope_from(form) -> list[str]:
 
 
 @app.post("/apps/tokens", response_class=HTMLResponse)
-async def integrations_new_token(request: Request):
+async def apps_new_token(request: Request):
     """Make a token. The page that comes back shows its value once; it is not stored and can't be shown again."""
     form = await request.form()
     name = tokens.clean_name(form.get("name") or "")
@@ -2447,33 +2516,33 @@ async def integrations_new_token(request: Request):
     days = form.get("expires") or ""
     keep = {"name": name, "preset": form.get("preset") or "all", "expires": days}
     if not name:
-        return _integrations(request, error="Give the token a name, such as the app or computer that will use it.",
+        return _apps(request, error="Give the token a name, such as the app or computer that will use it.",
                              form=keep)
     if not scope:
-        return _integrations(request, error="Tick at least one tool the token may use.", form=keep)
+        return _apps(request, error="Tick at least one tool the token may use.", form=keep)
     with db.tx() as conn:
         taken = conn.execute("SELECT 1 FROM mcp_tokens WHERE lower(name) = lower(%s) AND revoked_at IS NULL",
                              (name,)).fetchone()
         if taken:
-            return _integrations(request, error=f'A token called "{name}" already exists. Pick another name, or '
+            return _apps(request, error=f'A token called "{name}" already exists. Pick another name, or '
                                                 f'rotate that one.', form=keep)
         tid, value = tokens.create(conn, name, scope, int(days) if days.isdigit() else None)
-    return _integrations(request, created={"id": tid, "name": name, "value": value, "rotated": False})
+    return _apps(request, created={"id": tid, "name": name, "value": value, "rotated": False})
 
 
 @app.post("/apps/tokens/{tid}/rotate", response_class=HTMLResponse)
-def integrations_rotate(request: Request, tid: int):
+def apps_rotate(request: Request, tid: int):
     with db.tx() as conn:
         value = tokens.rotate(conn, tid)
         name = conn.execute("SELECT name FROM mcp_tokens WHERE id = %s", (tid,)).fetchone()
     if not value:
         return RedirectResponse("/apps?error=" + quote_plus("That token was revoked, so it can't be rotated."),
                                 status_code=303)
-    return _integrations(request, created={"id": tid, "name": name[0], "value": value, "rotated": True})
+    return _apps(request, created={"id": tid, "name": name[0], "value": value, "rotated": True})
 
 
 @app.post("/apps/tokens/{tid}/revoke")
-def integrations_revoke(tid: int):
+def apps_revoke(tid: int):
     with db.tx() as conn:
         name = tokens.revoke(conn, tid)
     msg = (f'Token "{name}" revoked. Apps using it are refused from now on.' if name
@@ -2482,7 +2551,7 @@ def integrations_revoke(tid: int):
 
 
 @app.post("/apps/tokens/{tid}/scope")
-async def integrations_scope(request: Request, tid: int):
+async def apps_scope(request: Request, tid: int):
     scope = _scope_from(await request.form())
     if not scope:
         return RedirectResponse("/apps?error=" + quote_plus("Tick at least one tool, or revoke the token.")
@@ -2494,7 +2563,7 @@ async def integrations_scope(request: Request, tid: int):
 
 
 @app.get("/apps/calls", response_class=HTMLResponse)
-def integrations_calls(request: Request, page: int = 1):
+def apps_calls(request: Request, page: int = 1):
     """Every call from a connected app, newest first, 50 to a page."""
     with db.tx() as conn:
         tz = cfg.tz(cfg.Config.load(conn))
@@ -2502,14 +2571,15 @@ def integrations_calls(request: Request, page: int = 1):
         pages = max(1, -(-total // CALLS_PAGE))
         page = min(max(page, 1), pages)
         rows = _call_rows(conn, tz, CALLS_PAGE, (page - 1) * CALLS_PAGE)
-    return render(request, "integrations_calls.html", calls=rows, total=total, page=page, pages=pages,
+    return render(request, "apps_calls.html", calls=rows, total=total, page=page, pages=pages,
                   first=(page - 1) * CALLS_PAGE + 1, last=(page - 1) * CALLS_PAGE + len(rows))
 
 
 # ---------------------------------------------------------------- moved pages (#221)
 
 # Old address: new one. Kept for good, so bookmarks and links keep working.
-MOVED = {"/integrations": "/apps", "/import": "/add-chats", "/telegram": "/add-chats"}
+MOVED = {"/integrations": "/apps", "/import": "/add-chats", "/telegram": "/add-chats", "/privacy/finds": "/sharing/names",
+         "/privacy": "/sharing"}  # the longer address first
 
 
 def _moved(new: str):

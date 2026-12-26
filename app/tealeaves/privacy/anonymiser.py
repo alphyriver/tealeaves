@@ -2,7 +2,7 @@
 
 Passes, in order:
 1. Known names: every person's display name (and its parts), Telegram usernames, saved nicknames
-   and your names from Settings, You (me.names), which become Self.
+   and your names from Settings, Account (me.names), which become Self.
 2. Pattern and NER pass: emails, URLs, international phone numbers, street addresses, codes and dates; the
    patterns of each country set in anonymiser.regions (#204), such as Singapore's (sg: towns, phone numbers, NRIC
    and FIN, postal codes, block and unit numbers); then Presidio with spaCy for names, places and organisations when installed.
@@ -19,6 +19,7 @@ that lives in the secrets folder, never in Postgres.
 """
 from __future__ import annotations
 
+import ctypes
 import hashlib
 import hmac
 import json
@@ -124,7 +125,7 @@ def mid_word(text: str, s: int, e: int) -> bool:
 
 def ordinary_phrase(surface: str) -> bool:
     """Whether a saved find is made only of ordinary English words (#138): the likeliest mistakes among the finds
-    replaced everywhere, flagged on the Privacy page for you to retire. A word that is also a name (Grace, Mark, Will)
+    replaced everywhere, flagged on Waiting and sent for you to retire. A word that is also a name (Grace, Mark, Will)
     is never flagged."""
     s = " ".join(surface.split()).lower()
     if not s or _CJK.search(s) or any(ch.isdigit() for ch in s):
@@ -322,7 +323,18 @@ class Keyring:
 # parallel) went past the MCP container's 1 GiB limit and got it killed mid-request. The lock makes callers that
 # arrive while it is being built wait for that one build instead of starting their own.
 _PRESIDIO_LOCK = threading.Lock()
+_PRESIDIO_TURN = threading.Lock()  # one text at a time: see presidio_finds
 _PRESIDIO: dict = {}
+
+
+def _hand_back_memory() -> None:
+    """Return the memory the models have finished with to the system. glibc keeps it otherwise, once for each thread
+    that read a text, so the MCP server stayed hundreds of MB larger after a few long ones (#161). Does nothing where
+    the C library has no malloc_trim."""
+    try:
+        ctypes.CDLL(None).malloc_trim(0)
+    except (OSError, AttributeError):
+        pass
 
 
 def _suffix_list_from_package() -> None:
@@ -374,6 +386,7 @@ def shared_presidio():
     with _PRESIDIO_LOCK:
         if "engine" not in _PRESIDIO:
             _PRESIDIO["engine"] = _build_presidio()
+            _hand_back_memory()
         return _PRESIDIO["engine"]
 
 
@@ -384,15 +397,21 @@ PRESIDIO_MIN_SCORE = 0.5  # Presidio finds below this score are not counted
 def presidio_finds(engine, text: str, entities) -> list:
     """Presidio's results for entities in text at or above PRESIDIO_MIN_SCORE, read as Chinese when the text has
     Chinese and the engine reads it, else as English; [] when Presidio fails. Only the error's type is logged, as
-    its message could quote the text. The anonymiser and the name model's training (#77) both read Presidio here."""
+    its message could quote the text. The anonymiser and the name model's training (#77) both read Presidio here.
+
+    Threads take turns. A long conversation needs 100 MB or more while it is read, so four calls at once could take
+    the MCP server past its 1 GB limit (#161); what is found is the same either way."""
     if engine is None or not text.strip():
         return []
     lang = "zh" if _CJK.search(text) and "zh" in engine.supported_languages else "en"
-    try:
-        results = engine.analyze(text=text, language=lang, entities=list(entities))
-    except Exception as e:
-        log.warning("presidio failed: %s", type(e).__name__)
-        return []
+    with _PRESIDIO_TURN:
+        try:
+            results = engine.analyze(text=text, language=lang, entities=list(entities))
+        except Exception as e:
+            log.warning("presidio failed: %s", type(e).__name__)
+            return []
+        finally:
+            _hand_back_memory()
     return [r for r in results if r.score >= PRESIDIO_MIN_SCORE]
 
 
@@ -535,7 +554,7 @@ class Anonymiser:
             for f in forms:
                 if f and not f.lower().startswith("unknown "):
                     entries.append((f, tok))
-        # Your names from Settings, You (me.names): what people call you, initials too, become Self (#136).
+        # Your names from Settings, Account (me.names): what people call you, initials too, become Self (#136).
         entries += [(n.strip(), SELF_TOKEN) for n in (self.c.get("me.names") or []) if n and n.strip()]
         for pid, username in handles:
             tok = SELF_TOKEN if pid == me else self.person_token(pid)
@@ -544,7 +563,7 @@ class Anonymiser:
         # Saved finds from earlier Presidio and LLM sweeps.
         # A find refused now (a stopword, the app's own wording) stays in pseudonyms but is never matched again, so
         # rows saved before #51 stop replacing ordinary words without a migration that would need the key. A find
-        # retired on the Privacy page (#132) isn't matched either.
+        # retired on Waiting and sent (#132) isn't matched either.
         saved: list[tuple[str, str]] = []
         unreadable = 0
         for kind, enc, tok in self.conn.execute(
@@ -799,7 +818,7 @@ class Anonymiser:
     # ---------- local display ----------
     def ordinary_finds(self, retired: bool = False) -> list[tuple[int, str, str]]:
         """(id, source, value) of the saved finds, replaced everywhere or retired, that are only ordinary English
-        words (#138). Values are decrypted here for the Privacy page only and never leave the server."""
+        words (#138). Values are decrypted here for Waiting and sent only and never leave the server."""
         rows = self.conn.execute(
             "SELECT id, source, real_value_enc FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
             "'name_model') AND (retired_at IS NOT NULL) = %s ORDER BY id", (retired,)).fetchall()
