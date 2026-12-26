@@ -14,7 +14,7 @@
 | desktop | the buttons are tall enough to press | yes |
 | desktop | Clear empties the selection and keeps the focus at the bar | yes |
 | desktop | the bar stays in view while the list scrolls | yes |
-| desktop | moving back up by keyboard never ends under the bar | **no**: `['<a href="/people/5">Wei Jie Lim</a>', '<input type="checkbox" name="id" value="5" form="pickbar" autocomplete="off" sty']` |
+| desktop | moving back up by keyboard never ends under the bar | yes |
 | desktop | on a very low screen the bar scrolls away with the page | yes |
 | desktop | a search keeps the selection and says who isn't on the page | yes |
 | desktop | someone found by another search joins it | yes |
