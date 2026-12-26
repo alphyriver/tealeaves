@@ -80,12 +80,15 @@ class Accessibility(Checks):
         """What is wrong with moving through the page by Tab alone: a control never reached, or one that doesn't show it."""
         total, reached, wrong = p.evaluate(STOPS), set(), []
         p.evaluate("() => { document.activeElement.blur(); scrollTo(0, 0); getSelection().removeAllRanges(); }")
-        for _ in range(total + 20):
+        at, left = None, 0
+        for _ in range(total * 5 + 20):  # a date takes a Tab for each of its parts
             p.keyboard.press("Tab")
-            at, problems = p.evaluate(FOCUSED)
-            if at in reached or at is None and reached:
+            before, (at, problems) = at, p.evaluate(FOCUSED)
+            left += at is None  # past the last control and round to the top: Tab starts where a click was
+            if left > 1 or at in reached and at != before:
                 break
-            wrong += problems
+            if at != before:
+                wrong += problems
             if at is not None and at >= 0:
                 reached.add(at)
         missed = p.evaluate("(got) => window.stops.filter((e, i) => !got.includes(i)).map((e) => e.outerHTML.slice(0, 80))",

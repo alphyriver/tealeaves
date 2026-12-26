@@ -570,7 +570,7 @@ def main(argv=None) -> int:
                 page = context.new_page()
                 errors = []
                 page.on("pageerror", lambda e, errors=errors: errors.append(str(e)))
-                if "answers" not in setup:  # the browser logs an answer that isn't 200 as an error of its own
+                if not {"answers", "press"} & setup.keys():  # the browser logs a refusal, here asked for, as an error of its own
                     page.on("console", lambda m, errors=errors: errors.append(m.text) if m.type == "error" else None)
                 res = page.goto(f"http://127.0.0.1:{port}{path}", wait_until="networkidle")
                 status = res.status if res else 0
