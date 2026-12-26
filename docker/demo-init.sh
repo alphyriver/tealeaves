@@ -1,5 +1,5 @@
 #!/bin/sh
-# The quick start's one-off step (compose.yaml): make the keys the app needs, set up the database, and load the demo
+# The demo's one-off step (docker-compose.demo.yml): make the keys the app needs, set up the database, and load the demo
 # data the first time. The demo seed empties the database before it loads, so it only runs while the database holds
 # no people; a database that already has some is left exactly as it is.
 set -eu

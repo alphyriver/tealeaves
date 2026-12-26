@@ -1,0 +1,56 @@
+# For changing tealeaves: builds its images from this checkout instead of downloading them. It only adds to
+# docker-compose.yml, so everything else, .env and secrets/ included, is as in a normal install:
+#
+#   TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose -f docker-compose.yml -f docker-compose.build.yml build
+#   docker compose -f docker-compose.yml -f docker-compose.build.yml --profile ollama up -d
+#
+# COMPOSE_FILE=docker-compose.yml:docker-compose.build.yml in .env saves typing both names. It also adds a Grafana
+# with the dashboards to --profile obs, since they are in the checkout. docs/developer/build-from-source.md has the rest.
+
+x-app: &app
+  build: { context: ../app, target: base, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
+  image: tealeaves:build
+x-gpu: &gpu   # the first build downloads PyTorch for CUDA 12.8, about 3 GB
+  build: { context: ../app, target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
+  image: tealeaves-gpu:build
+x-postgres: &postgres
+  build: { context: ../app/postgres }
+  image: tealeaves-postgres:build
+
+services:
+  keys: *app
+  importer: *app
+  api: *app
+  mcp: *app
+  worker: *gpu
+  names: *gpu
+  names-job: *gpu
+  postgres: *postgres
+  backup: *postgres
+
+  grafana:
+    profiles: [obs]
+    image: grafana/grafana:13.4.1
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    restart: unless-stopped
+    group_add: ["10001"]
+    environment:
+      GF_INSTALL_PLUGINS: volkovlabs-echarts-panel
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/tealeaves/grafana_admin_password
+      TEALEAVES_PG_HOST: postgres:5432
+      TEALEAVES_VM_URL: http://victoriametrics:8428
+    volumes:
+      - ../app/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ../app/grafana/dashboards:/var/lib/grafana/dashboards/tealeaves:ro
+      - { type: volume, source: keys, read_only: true, target: /run/secrets/tealeaves/grafana_admin_password,
+          volume: { subpath: grafana_admin_password } }
+      - { type: volume, source: keys, read_only: true, target: /run/secrets/tealeaves/grafana_db_password,
+          volume: { subpath: grafana_db_password } }
+      - grafana:/var/lib/grafana
+    ports: ["127.0.0.1:3000:3000"]
+    depends_on:
+      keys: { condition: service_completed_successfully }
+
+volumes:
+  grafana:

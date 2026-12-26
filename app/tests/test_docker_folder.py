@@ -1,6 +1,7 @@
-"""The production compose file at the repository root (#271): released images, hardened like app/docker-compose.yml
-(#209), each service mounting only its own secret files (#208), here one at a time from the keys volume that the
-one-off keys service fills, and an .env whose lines reach the app without clashing with what the app reads."""
+"""The docker folder (#369). docker-compose.yml is what an install runs (#271): released images, hardened like
+app/docker-compose.yml (#209), each service mounting only its own secret files (#208), here one at a time from the
+keys volume that the one-off keys service fills, and an .env whose lines reach the app without clashing with what the
+app reads. docker-compose.build.yml builds the same services from the checkout, and docker-compose.demo.yml is the demo."""
 import json
 import re
 from pathlib import Path
@@ -13,8 +14,9 @@ from tealeaves import keys
 
 APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
-COMPOSE = ROOT / "compose.example.yaml"
-ENV = ROOT / ".env.example"
+DOCKER = ROOT / "docker"
+COMPOSE = DOCKER / "docker-compose.yml"
+ENV = DOCKER / "example.env"
 TARGET = "/run/secrets/tealeaves/"
 POSTGRES_CAPS = {"CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE"}
 READ_ONLY = {"api", "mcp", "importer"}
@@ -106,7 +108,7 @@ def test_the_images_are_the_released_ones_at_the_current_release():
         assert "build" not in s, name
     files = {f["path"] for f in json.loads((ROOT / "release-please-config.json").read_text())
              ["packages"]["."]["extra-files"]}
-    assert {"compose.example.yaml", ".env.example"} <= files
+    assert {"docker/docker-compose.yml", "docker/example.env"} <= files
 
 
 def _app_reads() -> set[str]:
@@ -133,7 +135,7 @@ def test_the_stacks_own_env_lines_never_reach_the_app_as_something_else():
     env_names = set(re.findall(r"^#? ?([A-Z][A-Z0-9_]+)=", ENV.read_text(), re.M))
     stray = {n for n in env_names - knobs - PASSED_ON
              if not n.startswith(("TEALEAVES__", "TEALEAVES_OIDC_"))}
-    assert not stray, f".env.example names that nothing reads: {sorted(stray)}"
+    assert not stray, f"example.env names that nothing reads: {sorted(stray)}"
     assert not (env_names & reads) - PASSED_ON - {"TEALEAVES_OIDC_ISSUER"}
 
 
@@ -146,7 +148,7 @@ def test_ollama_and_the_worker_can_run_without_an_nvidia_gpu():
     assert own["ollama"]["runtime"] == "${OLLAMA_RUNTIME:-nvidia}"
     guide = (ROOT / "docs" / "install" / "local-models.md").read_text()
     assert "## Without an NVIDIA GPU" in guide
-    assert "(local-models.md)" in (ROOT / "docs" / "install" / "install.md").read_text()
+    assert "(local-models.md#without-an-nvidia-gpu)" in (ROOT / "docs" / "install" / "install.md").read_text()
     for name in ("WORKER_RUNTIME", "OLLAMA_RUNTIME"):
         assert f"`{name}=runc`" in guide and re.search(rf"^# {name}=nvidia ", ENV.read_text(), re.M), name
 
@@ -163,9 +165,9 @@ def test_the_example_env_sets_only_settings_tealeaves_reads_and_no_secret():
 
 def test_every_setting_of_the_stack_is_in_the_install_guide_and_the_example_env():
     """#323: each ${NAME:-default} in the compose file has a row in the guide's table, with that default, and a line in
-    .env.example."""
+    example.env."""
     knobs = dict(re.findall(r"\$\{([A-Z][A-Z0-9_]*):-([^}]*)\}", COMPOSE.read_text()))
-    guide = (ROOT / "docs" / "install" / "install.md").read_text().split("### The stack's own settings")[1].split("\n## ")[0]
+    guide = (ROOT / "docs" / "install" / "settings.md").read_text().split("### The stack's own settings")[1].split("\n## ")[0]
     rows = {name: default.strip("`") for name, default in re.findall(r"^\| `([A-Z0-9_]+)` \| ([^|]+) \|", guide, re.M)}
     assert set(rows) == set(knobs)
     for name, default in knobs.items():
@@ -188,23 +190,75 @@ def test_the_gateway_config_offers_the_aliases_the_app_asks_for():
 
 def test_the_install_guide_downloads_what_each_release_carries():
     """#329: from main, the files can be ahead of the released images and not start with them."""
-    guide = (ROOT / "docs" / "install" / "install.md").read_text()
-    files = set(re.findall(r"curl \S+ \S+ (\S+)", guide))
     latest = "https://github.com/alphyriver/tealeaves/releases/latest/download/"
-    assert files == {latest + "compose.yaml", latest + "example.env"}
+    for page in ("README.md", "docs/install/install.md"):
+        files = set(re.findall(r"curl .*?(https://\S+)", (ROOT / page).read_text()))
+        assert files == {latest + "docker-compose.yml", latest + "example.env"}, page
     steps = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]["publish"]["steps"]
     upload, publish = (next(i for i, s in enumerate(steps) if what in s["run"])
                        for what in ("gh release upload", "draft=false"))
     assert upload < publish  # a published release can't change
     run = steps[upload]["run"]
-    assert "file compose.example.yaml > compose.yaml" in run and "file .env.example > example.env" in run
-    assert 'gh release upload "$TAG" compose.yaml example.env' in run
+    assert "file docker/docker-compose.yml > docker-compose.yml" in run and "file docker/example.env > example.env" in run
+    assert 'gh release upload "$TAG" docker-compose.yml compose.yaml example.env' in run
 
 
-def test_images_from_elsewhere_are_the_same_in_both_compose_files():
+def test_every_file_in_the_folder_says_who_it_is_for_and_where_to_get_it():
+    """What someone new sees first (#369)."""
+    names = {p.name for p in DOCKER.iterdir() if p.name not in {".env", "secrets", "backups"}}
+    assert names == {"docker-compose.yml", "docker-compose.build.yml", "docker-compose.demo.yml", "example.env", "demo-init.sh"}
+    for name, words in {"docker-compose.yml": ["for anyone who wants to run it", "from the latest release, not from main"],
+                        "docker-compose.build.yml": ["For changing tealeaves", "builds its images from this checkout"],
+                        "docker-compose.demo.yml": ["demo", "to look around", "No real chats"],
+                        "example.env": ["Settings for docker-compose.yml", "from the latest release, not from main"]}.items():
+        head = " ".join(line.lstrip("# ") for line in (DOCKER / name).read_text().splitlines()[:8])
+        assert all(w in head for w in words), name
+
+
+def test_the_name_of_the_file_in_older_releases_still_downloads():
+    """0.12.0's guide fetches compose.yaml from the newest release, which must lead to the same file."""
+    run = "\n".join(s.get("run", "") for s in yaml.safe_load(
+        (ROOT / ".github/workflows/release.yml").read_text())["jobs"]["publish"]["steps"])
+    assert "cp docker-compose.yml compose.yaml" in run
+
+
+def test_building_from_source_changes_only_where_the_images_come_from():
+    """docker-compose.build.yml goes on top of docker-compose.yml, so it holds a build and an image name for each service
+    that runs a tealeaves image, and nothing else, plus the Grafana whose dashboards are in the checkout."""
+    base = yaml.safe_load(COMPOSE.read_text())["services"]
+    build = yaml.safe_load((DOCKER / "docker-compose.build.yml").read_text())["services"]
+    grafana = build.pop("grafana")
+    ours = {name: s["image"].rsplit("/", 1)[1].split(":")[0] for name, s in base.items() if "/tealeaves/" in s["image"]}
+    assert set(build) == set(ours)
+    target = {"app": ("../app", "base"), "app-gpu": ("../app", "gpu"), "app-postgres": ("../app/postgres", None)}
+    for name, service in build.items():
+        assert set(service) == {"build", "image"}, name
+        assert (service["build"]["context"], service["build"].get("target")) == target[ours[name]], name
+        assert (DOCKER / service["build"]["context"] / "Dockerfile").is_file()
+    assert grafana["profiles"] == ["obs"] and "grafana" not in base
+    for source in (v.split(":")[0] for v in grafana["volumes"] if isinstance(v, str) and v.startswith(".")):
+        assert (DOCKER / source).is_dir(), source
+
+
+def test_the_demo_shares_no_service_or_volume_with_an_install():
+    """COMPOSE_PROJECT_NAME in .env also names the demo's project when both are in one folder. With a shared name, the
+    demo's `down -v` would then delete the install's database."""
+    base = yaml.safe_load(COMPOSE.read_text())
+    demo = yaml.safe_load((DOCKER / "docker-compose.demo.yml").read_text())
+    assert demo["name"] == "tealeaves-demo"
+    assert not set(demo["services"]) & set(base["services"])
+    assert not set(demo["volumes"]) & set(base["volumes"])
+    assert all(v["name"].startswith("tealeaves-demo-") for v in demo["volumes"].values())
+    text = (ROOT / "README.md").read_text()
+    assert "docker-compose.demo.yml exec demo cat /data/secrets/admin_password" in text
+
+
+def test_images_from_elsewhere_are_the_same_in_every_compose_file():
     """An update of one file only would leave every installed copy on the older image."""
     def images(path: Path) -> dict[str, str]:
         found = {s["image"] for s in yaml.safe_load(path.read_text())["services"].values() if "image" in s}
-        return dict(i.rsplit(":", 1) for i in found if "TEALEAVES" not in i)
+        return dict(i.rsplit(":", 1) for i in found if "/" in i and "TEALEAVES" not in i)
     released, developed = images(COMPOSE), images(APP / "docker-compose.yml")
     assert released and released == {name: developed[name] for name in released}
+    built = images(DOCKER / "docker-compose.build.yml")
+    assert built and built == {name: developed[name] for name in built}

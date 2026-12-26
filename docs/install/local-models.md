@@ -3,9 +3,9 @@
 tealeaves reads your chats with models that run on your own hardware. This page says where they can run, what works
 without a GPU, and how to make them faster.
 
-Paths and commands are for the released `compose.yaml` ([installing](install.md)). A checkout that runs
-`app/docker-compose.yml` ([building from source](build-from-source.md)) sets the same keys in `config/config.yaml` and
-the model server in LiteLLM's file, as [below](#with-appdocker-composeyml).
+Paths and commands are for an [install](install.md) with `docker-compose.yml` and `.env`. An older install that uses
+[`app/docker-compose.yml`](older-installs.md) sets the same keys in
+`config/config.yaml` and the model server in LiteLLM's file, as [below](#with-appdocker-composeyml).
 
 ## What each model does
 
@@ -37,6 +37,16 @@ Then this should list the card:
 ```bash
 docker run --rm --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi
 ```
+
+Once the stack runs, download the models, about 20 GB together:
+
+```bash
+docker compose exec ollama ollama pull qwen2.5:14b
+docker compose exec ollama ollama pull qwen3:14b
+docker compose exec ollama ollama pull bge-m3
+```
+
+`docker compose exec ollama ollama list` should then show all three.
 
 ## Your own model server
 

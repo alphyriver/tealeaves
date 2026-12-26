@@ -26,8 +26,8 @@
         {"type": "toml", "path": "app/pyproject.toml", "jsonpath": "$.project.version"},
         {"type": "generic", "path": "app/tealeaves/__init__.py"},
         {"type": "generic", "path": "app/docker-compose.yml"},
-        {"type": "generic", "path": "compose.example.yaml"},
-        {"type": "generic", "path": ".env.example"}
+        {"type": "generic", "path": "docker/docker-compose.yml"},
+        {"type": "generic", "path": "docker/example.env"}
       ]
     }
   }

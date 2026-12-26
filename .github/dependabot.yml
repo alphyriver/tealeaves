@@ -47,9 +47,9 @@ updates:
 
   # The images app/docker-compose.yml runs beside tealeaves (ollama, litellm, VictoriaMetrics, Grafana), pinned to
   # versions so an update is a reviewed pull request, not whatever "latest" was on the day of a pull. Those in
-  # compose.example.yaml, which each release carries, move in the same one (tests/test_compose_example.py).
+  # docker/, which each release carries, move in the same one (tests/test_compose_example.py).
   - package-ecosystem: docker-compose
-    directories: [/, /app]
+    directories: [/docker, /app]
     schedule:
       interval: weekly
     commit-message:
@@ -59,8 +59,8 @@ updates:
         patterns: ["*"]
 
   # The tealeaves Postgres image: pgvector on Postgres 19. The same image in the workflows (ci.yml, screenshots.yml),
-  # the quick start (app/quickstart/compose.yaml), docs/developer/development.md and CLAUDE.md isn't covered
-  # by Dependabot: bump it by hand in the same PR. tests/test_postgres_image.py fails until they match.
+  # the demo (docker/docker-compose.demo.yml), docs/developer/development.md and CLAUDE.md isn't covered by
+  # this entry: bump it by hand in the same PR. tests/test_postgres_image.py fails until they match.
   - package-ecosystem: docker
     directory: /app/postgres
     schedule:
