@@ -5,9 +5,10 @@
 | desktop | each switch is named after its chat, and off | yes |
 | desktop | it is at least 24 px to press | yes |
 | desktop | one press saves it | yes |
-| desktop | the row stays where it was, with the focus on its switch | **no**: `(462.4375, 463.984375)` |
+| desktop | the row stays where it was, with the focus on its switch | yes |
 | desktop | what it did is said in view, on the same page | yes |
 | desktop | the filter counts it, though its row stays | yes |
+| desktop | nor does a press at the foot of the window move anything | yes |
 | desktop | Space turns it off again | yes |
 | desktop | Enter sends nothing | yes |
 | desktop | six pressed at once are all saved, and all on | yes |
@@ -15,7 +16,7 @@
 | desktop | three presses on one leave it on | yes |
 | desktop | and two more leave it on still | yes |
 | desktop | after a lost connection the switch goes back and the page says so | yes |
-| desktop | after a server error the switch goes back and the page says so | **no**: `That wasn't saved, so nothing changed. Reload the page and try again.` |
+| desktop | after a server error the switch goes back and the page says so | yes |
 | desktop | the next press works | yes |
 | desktop | signed out, the switches go back and can't be pressed | yes |
 | desktop | with nothing selected the bar says what selecting does | yes |
@@ -37,9 +38,10 @@
 | phone | each switch is named after its chat, and off | yes |
 | phone | it is at least 44 px to press | yes |
 | phone | one press saves it | yes |
-| phone | the row stays where it was, with the focus on its switch | **no**: `(433.671875, 453.375)` |
+| phone | the row stays where it was, with the focus on its switch | yes |
 | phone | what it did is said in view, on the same page | yes |
 | phone | the filter counts it, though its row stays | yes |
+| phone | nor does a press at the foot of the window move anything | yes |
 | phone | Space turns it off again | yes |
 | phone | Enter sends nothing | yes |
 | phone | six pressed at once are all saved, and all on | yes |
@@ -47,7 +49,7 @@
 | phone | three presses on one leave it on | yes |
 | phone | and two more leave it on still | yes |
 | phone | after a lost connection the switch goes back and the page says so | yes |
-| phone | after a server error the switch goes back and the page says so | **no**: `That wasn't saved, so nothing changed. Reload the page and try again.` |
+| phone | after a server error the switch goes back and the page says so | yes |
 | phone | the next press works | yes |
 | phone | signed out, the switches go back and can't be pressed | yes |
 | phone | with nothing selected the bar says what selecting does | yes |

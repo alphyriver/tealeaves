@@ -27,10 +27,10 @@
 | desktop | a second press during the fade presses nothing on the new page | yes |
 | desktop | a switch turned off says so on the same page, fading in | yes |
 | desktop | it stays so, with the focus on it | yes |
-| desktop | the row stays where it was | **no**: `-52.0` |
+| desktop | the row stays where it was | yes |
 | desktop | a switch turned on says so on the same page, fading in | yes |
 | desktop | it stays so, with the focus on it | yes |
-| desktop | the row stays where it was | **no**: `-52.0` |
+| desktop | the row stays where it was | yes |
 | desktop | with nothing changed, there is nothing to save | yes |
 | desktop | the settings a Yes brings and the save bar slide in | yes |
 | desktop | the bar counts the change | yes |
@@ -49,10 +49,10 @@
 | desktop, reduced motion | two presses on a link open that page | yes |
 | desktop, reduced motion | a switch turned off says so on the same page | yes |
 | desktop, reduced motion | it stays so, with the focus on it | yes |
-| desktop, reduced motion | the row stays where it was | **no**: `-52.0` |
+| desktop, reduced motion | the row stays where it was | yes |
 | desktop, reduced motion | a switch turned on says so on the same page | yes |
 | desktop, reduced motion | it stays so, with the focus on it | yes |
-| desktop, reduced motion | the row stays where it was | **no**: `-52.0` |
+| desktop, reduced motion | the row stays where it was | yes |
 | desktop, reduced motion | with nothing changed, there is nothing to save | yes |
 | desktop, reduced motion | the settings a Yes brings and the save bar show at once | yes |
 | desktop, reduced motion | the bar counts the change | yes |
