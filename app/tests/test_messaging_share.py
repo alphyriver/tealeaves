@@ -254,7 +254,7 @@ def test_tracked_people_say_their_circle(conn):
     conn.execute("UPDATE persons SET tracked = true WHERE display_name = 'Ana'")
     _rebuild(conn)
     conn.commit()
-    assert "In your closest 5 over the last 12 months." in _client().get("/people").text
+    assert "In your closest 5 over the last 12 months." in _client().get("/people?tracked=all").text
 
 
 @needs_db

@@ -125,7 +125,7 @@ def test_kept_out_lists_excluded_and_forgotten_people(conn, key):
     conn.commit()
     client = _client()
     kept = _flat(client.get("/privacy").text.split('id="kept"')[1])
-    assert "Ana Excluded from profiles Include again" in kept and re.search(r"A forgotten person Forgotten on \d+", kept)
+    assert "Ana Kept out of profiles Include again" in kept and re.search(r"A forgotten person Forgotten on \d+", kept)
     ana = conn.execute("SELECT id FROM persons WHERE display_name = 'Ana'").fetchone()[0]
     res = client.post(f"/privacy/people/{ana}/include", follow_redirects=False)
     assert "Ana+is+included+again" in res.headers["location"]
