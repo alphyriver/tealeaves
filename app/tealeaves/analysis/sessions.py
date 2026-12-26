@@ -41,7 +41,7 @@ def build_sessions(conn, chat_id: int, gap_hours: float) -> dict:
             if old_h != h:
                 conn.execute(
                     """UPDATE sessions SET ended_at = %s, last_message_id = %s, message_count = %s,
-                              content_hash = %s WHERE id = %s""",
+                              content_hash = %s, summary_failed_at = NULL WHERE id = %s""",
                     (last[1], last[0], len(g), h, sid),
                 )
                 # The summary reruns for the new content; its embedding is made again from that.
