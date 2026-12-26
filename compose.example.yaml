@@ -1,5 +1,6 @@
-# tealeaves for production, from released images: copy this file to compose.yaml and .env.example to .env in an
-# empty folder, set what you need in .env, then `docker compose up -d`. docs/install.md goes through it step by step.
+# tealeaves for production, from released images. Each release has this file as compose.yaml and .env.example as
+# example.env: put both in an empty folder, rename example.env to .env, set what you need in it, then
+# `docker compose up -d`. docs/install.md goes through it step by step.
 #
 #   docker compose up -d                       the app with a model server of your own (LLM_* in .env)
 #   docker compose --profile ollama up -d      the app with the bundled Ollama on an NVIDIA GPU
@@ -109,6 +110,8 @@ services:
     environment:
       TZ: ${TZ:-UTC}
       BACKUP_AT: ${BACKUP_AT:-02:30}
+      BACKUP_KEEP_DAILY: ${BACKUP_KEEP_DAILY:-7}
+      BACKUP_KEEP_WEEKLY: ${BACKUP_KEEP_WEEKLY:-4}
       PGHOST: postgres
       POSTGRES_PASSWORD_FILE: /run/secrets/tealeaves/postgres_password
     volumes:

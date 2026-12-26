@@ -1,6 +1,6 @@
 # Backups
 
-The backup service in `app/docker-compose.yml` makes an encrypted copy of the database every night. The home server may also back up the whole disk, but a nightly copy of the database adds two things: it is at most a day old, and it can be restored on its own, without restoring the whole host. Postgres writes it while the app runs, and the copy is consistent, unlike a snapshot of a running database's files.
+The backup service makes an encrypted copy of the database every night. It is in both compose files: the `compose.yaml` that [installing](install.md) makes from `compose.example.yaml`, and `app/docker-compose.yml` in the repository. The home server may also back up the whole disk, but a nightly copy of the database adds two things: it is at most a day old, and it can be restored on its own, without restoring the whole host. Postgres writes it while the app runs, and the copy is consistent, unlike a snapshot of a running database's files.
 
 ## What it does
 
@@ -9,7 +9,7 @@ At `BACKUP_AT` (02:30 by default, in `TZ`, which is UTC unless `.env` sets it, f
 1. runs `pg_dump -Fc` with zstd compression, from the same Postgres image as the server, so the versions match;
 2. encrypts the dump with [age](https://age-encryption.org) to the public key in `secrets/backup_age_recipient`, and writes it to `backups/daily/tealeaves-YYYY-MM-DD-HHMMSS.dump.age`;
 3. keeps one copy every seven days in `backups/weekly`, as a hard link to that night's file, so it costs no extra disk writes;
-4. deletes all but the newest 7 daily and 4 weekly copies (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY`);
+4. deletes all but the newest 7 daily and 4 weekly copies. `BACKUP_KEEP_DAILY` (at least 1) and `BACKUP_KEEP_WEEKLY` (0 for none) in `.env` change how many; run `docker compose up -d backup` after changing them;
 5. records the backup's start, end and size, or why it failed, in the `backups` table.
 
 The Status page shows when the last backup finished and how large it was. It warns when the last try failed, or when the newest good backup is 2 days old or more. A backup still marked as running after 6 hours counts as failed.
@@ -17,6 +17,8 @@ The Status page shows when the last backup finished and how large it was. It war
 Only the public key is on the server. A backup can be written there but not read there, so someone with the server's disk can't open the backups either.
 
 The service runs as the image's `postgres` user (uid 999), not root, and reads only two secrets: `postgres_password` and `backup_age_recipient`. It can't read `pseudonym.key` or `session.key`. Two backups never run at once, and a backup stopped halfway leaves a `.part` file that the next one deletes.
+
+Paths on this page, such as `secrets/backup_age_recipient` and `backups/`, are in the folder with your compose file: the install folder for `compose.yaml`, or `app/` for `app/docker-compose.yml`. Run every command on this page from that folder.
 
 ## Setting it up
 
@@ -29,21 +31,35 @@ age-keygen -y tealeaves-backup-key.txt             # prints the public key, age1
 
 The backup service encrypts with the age that Debian 12 packages (1.1.1), which can't use the post-quantum keys that age 1.4 and later make by default (their public keys start `age1pq1`). `-pq=false` makes the kind it can use. age 1.3 also takes the flag; age 1.2 and older don't know it and make only that kind, so leave it out there. With a post-quantum key every backup fails, and the Status page and the service's log say why.
 
-On the server, put the public key where the service reads it, and start the service. `tools/make_secrets.sh` makes the empty key file and a `backups` folder that uid 999 can write; run it again on an install made before 0.8.0 (it keeps the files that are there):
+On the server, put the public key where the service reads it, then restart the service so it reads the new file, and take a first backup now rather than tonight.
+
+With `compose.yaml`, from the install folder. The `keys` service copies the key into the `keys` volume and makes the `backups` folder writable for the backup service:
+
+```bash
+printf '%s\n' 'age1...' > secrets/backup_age_recipient
+docker compose up -d
+docker compose restart backup
+docker compose exec backup tealeaves-backup.sh once
+```
+
+With `app/docker-compose.yml`, from `app/`. `tools/make_secrets.sh` makes the empty key file and a `backups` folder that uid 999 can write. Run it again on an install made before 0.8.0; it keeps the files that are there:
 
 ```bash
 sudo bash tools/make_secrets.sh
-printf '%s\n' 'age1...' | sudo tee app/secrets/backup_age_recipient >/dev/null
-sudo chgrp 10001 app/secrets/backup_age_recipient && sudo chmod 640 app/secrets/backup_age_recipient
+printf '%s\n' 'age1...' | sudo tee secrets/backup_age_recipient >/dev/null
+sudo chgrp 10001 secrets/backup_age_recipient && sudo chmod 640 secrets/backup_age_recipient
 docker compose up -d backup
-docker compose exec backup tealeaves-backup.sh once   # a first backup now, rather than tonight
+docker compose restart backup
+docker compose exec backup tealeaves-backup.sh once
 ```
 
-`BACKUP_DIR` puts the backups somewhere other than `app/backups`, such as a disk that the host's own backups cover. Make that folder writable by uid 999: `sudo chown 999:999 /path/to/backups`.
+`BACKUP_DIR` in `.env` puts the backups somewhere other than `backups/`, such as a disk that the host's own backups cover. With `compose.yaml`, the `keys` service makes that folder writable for the backup service if it can; with `app/docker-compose.yml`, run `sudo chown 999:999 /path/to/backups`.
 
-The backups hold the database only. Back up `secrets/pseudonym.key` and `secrets/session.key` once, separately: without them the pseudonym table and the Telegram login can't be read. Keep them apart from the backup key.
+The backups hold the database only. Three keys are kept separately, each in its own place: see [Keeping the keys](#keeping-the-keys).
 
 ## Restoring
+
+First decrypt the backup on the computer that has the private key. Then copy `tealeaves.dump` to the server's install folder.
 
 To restore into a new database next to the live one, for a drill or to look something up:
 
@@ -55,7 +71,7 @@ docker compose exec -T postgres pg_restore -U tealeaves -d tealeaves_restore --e
 
 Delete `tealeaves.dump` when you're done: it isn't encrypted.
 
-To replace the live database, stop the app first (`docker compose stop api worker importer mcp backup`), restore into a database called `tealeaves_restore` as above, then swap the names and start the app:
+To replace the live database, stop the app first (`docker compose stop api worker importer mcp backup`), and Grafana if it runs, because a database can't be renamed while something is connected to it. Then restore into a database called `tealeaves_restore` as above, then swap the names and start the app:
 
 ```bash
 docker compose exec -T postgres psql -U tealeaves -d postgres \
@@ -63,9 +79,46 @@ docker compose exec -T postgres psql -U tealeaves -d postgres \
 docker compose up -d
 ```
 
-Keep `tealeaves_old` until the app has run well on the restored data, then drop it.
+If a rename says the database is being accessed by other users, stop what is connected and run both renames again before starting the app.
 
-On a new server, start the postgres service once, so the database and the `grafana_ro` role exist, and then restore as above.
+When the app starts, it points the dashboards' role at its views in the restored database again, for queries typed in Grafana's Explore. That setting belongs to the server, not the database, so a backup doesn't carry it. Keep `tealeaves_old` until the app has run well on the restored data, then drop it.
+
+### On a new server
+
+A backup holds one database: its tables, and what each role may read in them. It doesn't hold the roles, which belong to the whole Postgres server, so a restore stops at the first grant to the dashboards' role, `grafana_ro`, unless that role exists first. The tealeaves Postgres image makes it on its first start with an empty data folder. The step below makes it on any other server, and does nothing where it exists.
+
+1. If the old server still runs, stop tealeaves there: Telegram can sign out a login that is used from two places.
+2. Set up the install as [installing](install.md) describes, or with `app/docker-compose.yml` as [its setup](../app/README.md#setup-on-the-home-server) describes, up to but not including the first start. Bring over your `.env`, and `config/config.yaml` if you have one: a backup holds neither. If this computer also runs your real install, set another `COMPOSE_PROJECT_NAME` in `.env` now: with `compose.yaml`, every folder otherwise shares the same containers and volumes.
+3. Before the first start, put your copies of `pseudonym.key` and `session.key` in `secrets/` (see [Keeping the keys](#keeping-the-keys)). Also copy `grafana_db_password` if your Grafana should keep the password it has. The other secrets can be new: the backup doesn't hold the database passwords. With `compose.yaml`, let the `keys` service read the copies through its group: `sudo chgrp 10001 secrets/* && sudo chmod 640 secrets/*`. With `app/docker-compose.yml`, run `sudo bash tools/make_secrets.sh` after copying them in; it keeps them.
+4. Start only the database, make the roles, and restore into the empty `tealeaves` database:
+
+   ```bash
+   docker compose up -d --wait postgres
+   docker compose exec -T postgres psql -U tealeaves -d postgres -v ON_ERROR_STOP=1 -f /usr/local/share/tealeaves/roles.sql
+   docker compose exec -T postgres pg_restore -U tealeaves -d tealeaves --single-transaction < tealeaves.dump
+   ```
+
+   If the restore stops, it leaves the database empty, so it can be run again. Images before 0.12.0 don't have `roles.sql`. With one of those, run `-c "CREATE ROLE grafana_ro LOGIN"` in place of `-f ...` once.
+
+5. Start the rest the way the setup guide's first start does, with the profiles you use and the model downloads: for example `docker compose --profile ollama up -d` and the `ollama pull` lines with the bundled Ollama, or `docker compose up -d` with your own model server. If the backup is from an older release, the app applies the migrations since then. It sets the dashboards' password from `secrets/grafana_db_password` and points the role at its views.
+6. Sign in. The Chats page should show the chats and messages you had. Then delete `tealeaves.dump`, which isn't encrypted, here and on the computer that decrypted it.
+
+If you started the new install before copying the keys in, it has made new ones. Nothing is lost yet, because its database is empty. Stop it with `docker compose down`, remove its database volume (`pgdata` for `compose.yaml`, `pgdata19` for `app/docker-compose.yml`) and, with `compose.yaml`, its `keys` volume. Then go back to step 3. `docker volume ls` shows the names. With `compose.yaml` they start with `tealeaves_` in every folder (or with `COMPOSE_PROJECT_NAME`), so on a computer that also runs your real install, check that yours start with the other name from step 2 before removing any.
+
+## Keeping the keys
+
+Three keys are kept away from the backups. Each one is kept on its own and recovered on its own. Someone who has a backup and the backup key can read the names and messages in it, so guard the backup key most.
+
+**The backup key** is the age private key from [Setting it up](#setting-it-up). It is never on the server, and nothing on the server can make it again. Without it, no backup can be opened. Keep two copies, for example in your password manager and on paper or a USB stick in a drawer. If you lose it, the backups made so far can't be read. Make a new key pair, put the new public key in `secrets/backup_age_recipient` as above, and take a backup now. If someone else may have a copy of it, do the same and delete the old backup files.
+
+**`pseudonym.key`** encrypts the table that links each pseudonym to the name it stands for. People's names and messages in a restored database read as before without it, but the stand-ins made so far can't be turned back into names, and nothing goes to the reviewing model or a connected app while saved name finds can't be read. tealeaves makes it on the first start and never changes it, so one copy is enough. To make that copy:
+
+- with `compose.yaml`: `docker compose exec api cat /run/secrets/tealeaves/pseudonym.key`
+- with `app/docker-compose.yml`: it is the file `secrets/pseudonym.key`
+
+To recover it, put the copy in `secrets/pseudonym.key` on the new server before the first start, as in [On a new server](#on-a-new-server).
+
+**`session.key`** encrypts the Telegram login and the single sign-on client secret saved on the Settings page. Copy it once, the same way as `pseudonym.key`. If you lose it, nothing in the chats is lost: sign in to Telegram again on the Telegram page, and enter the client secret again in Settings.
 
 ## The drill
 
@@ -74,8 +127,9 @@ On a new server, start the postgres service once, so the database and the `grafa
 1. starts the Postgres image, applies the migrations, and imports a synthetic export with embeddings;
 2. runs the backup service's `once` as uid 999 with only its two secrets and a key it has just made, and checks the daily and weekly files, that only uid 999 can read them, and the `done` row;
 3. decrypts the file, restores it into a new database, and checks the row counts and the vector index against the original;
-4. adds old copies and backs up again, and checks that only the newest 7 daily and 4 weekly are left;
-5. leaves a half-written `.part` file and backs up again, and checks that it is gone;
-6. runs `once` without a key, and checks that the try is recorded as failed and no file is written.
+4. starts a second, empty Postgres from the image, as on a new server. It checks that the dashboards' role is there, runs `roles.sql` again, restores the backup in one transaction, and compares the row counts. Then it starts the app on it and checks four things. The dashboards' role reads the counts through its views. It is refused message text. Signing in as the admin shows the chats and their messages. An import adds new messages;
+5. adds old copies and backs up again, and checks that only the newest 7 daily and 4 weekly are left;
+6. leaves a half-written `.part` file and backs up again, and checks that it is gone;
+7. runs `once` without a key, and with a post-quantum key, and checks that each try is recorded as failed and no file is written.
 
 Run it from `app/` with docker and the app installed: `bash tools/check_backup.sh`.

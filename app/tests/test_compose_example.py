@@ -170,3 +170,18 @@ def test_the_gateway_config_offers_the_aliases_the_app_asks_for():
         {m["litellm_params"]["model"] for m in bundled["model_list"]}
     assert inline["general_settings"] == bundled["general_settings"]
     assert inline["litellm_settings"] == bundled["litellm_settings"]
+
+
+def test_the_install_guide_downloads_what_each_release_carries():
+    """#329: from main, the files can be ahead of the released images and not start with them."""
+    guide = (ROOT / "docs" / "install.md").read_text()
+    files = set(re.findall(r"curl \S+ \S+ (\S+)", guide))
+    latest = "https://github.com/alphyriver/tealeaves/releases/latest/download/"
+    assert files == {latest + "compose.yaml", latest + "example.env"}
+    steps = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]["publish"]["steps"]
+    upload, publish = (next(i for i, s in enumerate(steps) if what in s["run"])
+                       for what in ("gh release upload", "draft=false"))
+    assert upload < publish  # a published release can't change
+    run = steps[upload]["run"]
+    assert "file compose.example.yaml > compose.yaml" in run and "file .env.example > example.env" in run
+    assert 'gh release upload "$TAG" compose.yaml example.env' in run

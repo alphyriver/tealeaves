@@ -130,6 +130,20 @@ def test_quieter_with_everyone_is_said_once():
     assert figures._quiet(usual + [30, 28]) is None
 
 
+@pytest.mark.parametrize("how", ["excluded = true", "skipped_reason = 'size'"], ids=["kept out", "skipped"])
+def test_quieter_with_everyone_leaves_out_chats_that_dont_count(conn, how):
+    """#309: a chat still busy, but kept out or skipped after some of it was stored, doesn't hide that you went quiet."""
+    from tealeaves.api import figures
+    _import(conn, [_direct("10", "Ana", 680, end=NOW - timedelta(days=21), every=timedelta(hours=12)),
+                   _direct("11", "Ben", 680, end=NOW, every=timedelta(hours=12))])
+    today = NOW.date()
+    assert figures.everyone_quieter(conn, today, "UTC") is None
+    conn.execute(f"UPDATE chats SET {how} WHERE platform_chat_id = '11'")
+    assert figures.everyone_quieter(conn, today, "UTC").startswith("You have been quieter with everyone: 0 messages")
+    conn.execute("UPDATE chats SET excluded = false, skipped_reason = NULL")
+    assert figures.everyone_quieter(conn, today, "UTC") is None
+
+
 def test_quieter_with_everyone_note_replaces_the_per_person_flags(conn):
     from tealeaves import config as cfg
     from tealeaves import db
