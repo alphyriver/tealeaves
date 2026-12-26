@@ -15,7 +15,8 @@ updates:
   - package-ecosystem: pip
     directory: /app
     # The GPU image's locks: PyTorch moves on purpose (docs/releasing.md), and only tools/lock.sh fits them together.
-    exclude-paths: ["requirements/torch.in", "requirements/torch.txt", "requirements/gpu.txt"]
+    # The spaCy models go with the locked spaCy in the same way.
+    exclude-paths: ["requirements/torch.in", "requirements/torch.txt", "requirements/gpu.txt", "requirements/models.txt"]
     schedule:
       interval: weekly
     commit-message:
