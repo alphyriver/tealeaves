@@ -7,7 +7,7 @@ measurement on your own chats (`anonymiser-eval --archive`).
 
 - recall: the latest measurement on your own chats ran with the extra check and the name model, read at least
   anonymiser.gate.min_mentions mentions, caught at least anonymiser.gate.min_recall of them with every pass on, and
-  is at most anonymiser.gate.max_age_days old. A trained model must have been trained on this archive (#231). For
+  is at most anonymiser.gate.max_age_days old, with the other passes' settings unchanged since. A trained model must have been trained on this archive (#231). For
   one trained with names-train --groups, the measurement is the one made while it was trained (#316).
 - name_model: the name-detection model is switched on and answering.
 - extra_check: the extra check (the local model's sweep) is on and the model server is answering.
@@ -162,8 +162,8 @@ def archive_problem(conn, model: dict) -> str | None:
 
 
 def passes(c) -> dict:
-    """The settings of the passes beside the name model that change what they catch. A measurement in groups is kept
-    with them, as it can't be made again without training again (#316)."""
+    """The settings of the passes beside the name model that change what they catch. Every measurement is kept with
+    them, and counts only while they are the same (#316, #337)."""
     from .anonymiser import locale_for
 
     return {"presidio": bool(c.get("anonymiser.presidio", True)), "regions": list(locale_for(c).regions),
@@ -177,7 +177,7 @@ def _recall_check(conn, c, serving: dict | None = None) -> dict:
     what the names service says it runs now: a measurement of another model, threshold or training doesn't count.
     For weights trained on another archive, or on one they don't name, there is no figure at all, whatever was
     measured (archive_problem). Weights trained with names-train --groups learned everyone's names, so only the
-    figure from that training counts, and only while the other passes' settings are the same (#316)."""
+    figure from that training counts (#316). Any figure counts only while the other passes' settings are the same."""
     from .. import config as cfg
     from . import names
 
@@ -213,8 +213,10 @@ def _recall_check(conn, c, serving: dict | None = None) -> dict:
                  measured=f"{model.get('kind')}, {model.get('model')}")
     if serving is not None and any(model.get(k) != serving.get(k) for k in names.IDENTITY_KEYS):
         return {**check, "state": "other_model"}
-    if groups and r.get("passes") != passes(c):
+    if r.get("passes") != passes(c):
         return {**check, "state": "other_settings"}
+    if held_out and r.get("held_out_mentions") is None:
+        return {**check, "state": "unknown_names"}
     if mentions < least:
         return {**check, "state": "too_few", "least": least}
     if age > days:
@@ -284,6 +286,8 @@ REASONS = {
                                    "catches on your own chats can't be measured",
     ("recall", "other_settings"): "names caught on your own chats were measured with other settings than the ones "
                                   "in use now",
+    ("recall", "unknown_names"): "it isn't known which names the name model never saw, so how many it catches on your "
+                                 "own chats can't be measured",
     ("recall", "too_few"): "the measurement on your own chats read too few names",
     ("recall", "old"): "the measurement on your own chats is out of date",
     ("recall", "low"): "too few names were caught on your own chats",

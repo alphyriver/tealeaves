@@ -1925,6 +1925,11 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                 detail = (f"{why}, so how many names it catches on your own chats can't be measured. On the server, "
                           "train it again with names-train --replace, or set anonymiser.name_model.kind: gliner in "
                           "config.yaml. Then restart the names service and run anonymiser-eval --archive.")
+            elif state == "unknown_names":
+                detail = ("It isn't known which names the name model never saw, so how many it catches on your own chats "
+                          "can't be measured. If you have just trained it again, restart the names service; if not, "
+                          "train it again on the server with names-train --replace and then restart it. Then run "
+                          "anonymiser-eval --archive.")
             else:
                 when = ch["at"].astimezone(tz).strftime("%-d %b")
                 lower = (f", {ch['lower_recall']:.1%} of those written in lower case"
@@ -1946,6 +1951,10 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                                "old": f" It is older than {ch.get('days')} days." + again}.get(state, "")
                 elif state == "other_model":
                     detail += (" The names service runs another model, threshold or training now; run "
+                               "anonymiser-eval --archive again.")
+                elif state == "other_settings":
+                    detail += (" It was measured before this version of tealeaves, or the Presidio or regions setting, or "
+                               "the model that makes the extra check, has changed since. On the server, run "
                                "anonymiser-eval --archive again.")
                 elif state == "too_few":
                     detail += f" The measurement needs at least {ch['least']:,} names; run it with a larger -n."

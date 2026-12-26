@@ -132,7 +132,8 @@ GLINER = {"kind": "gliner", "model": "urchade/gliner_multi-v2.1", "threshold": 0
 
 def _measured(conn, **over):
     r = {"mentions": 400, "capitalised": 100, "missed_with_model_caps": 8, "missed_with_model_caps_lower": 6,
-         "held_out_mentions": 120, "held_out_missed": 2, "sweep": True, "model": TRAINED, "at": time.time(), **over}
+         "held_out_mentions": 120, "held_out_missed": 2, "sweep": True, "model": TRAINED, "at": time.time(),
+         "passes": gate.passes(_cfg(name_model={"enabled": True})), **over}
     cfg.set_state(conn, "anonymiser_archive_recall", r)
     cfg.set_state(conn, "archive_id", "archive-a")  # the archive TRAINED was trained on
 
@@ -323,6 +324,36 @@ def test_a_changed_setting_of_the_other_passes_ends_a_figure_in_groups(conn, mon
         assert gate._recall_check(conn, c, GROUPED)["state"] == "other_settings"
     c.data["analysis"]["models"]["local"] = "another-reader"  # it now answers the extra check
     assert gate._recall_check(conn, c, GROUPED)["state"] == "other_settings"
+
+
+@pytest.mark.parametrize("model", [TRAINED, GLINER])
+def test_a_changed_setting_of_the_other_passes_ends_any_measurement(conn, monkeypatch, model):
+    """#337: a figure measured with Presidio on said nothing about the anonymiser once it was off."""
+    from zoneinfo import ZoneInfo
+
+    from tealeaves.api.app import _gate_rows
+    c = _all_good(monkeypatch, model)
+    _measured(conn, model=model)
+    assert gate.status(conn, c)["open"]
+    other = _cfg(name_model={"enabled": True}, presidio=False)
+    st = gate.status(conn, other)
+    assert _by_key(st)["recall"]["state"] == "other_settings" and not st["open"]
+    assert "run anonymiser-eval --archive again" in _gate_rows(st, ZoneInfo("UTC"))[0]["detail"]
+    _measured(conn, model=model, passes=None)  # measured before the passes were kept
+    assert _by_key(gate.status(conn, c))["recall"]["state"] == "other_settings"
+
+
+def test_a_trained_model_measured_without_knowing_its_unseen_names_keeps_the_gate_shut(conn, monkeypatch):
+    """#337"""
+    from zoneinfo import ZoneInfo
+
+    from tealeaves.api.app import _gate_rows
+    c = _all_good(monkeypatch)
+    _measured(conn, held_out_mentions=None, held_out_missed=None)
+    st = gate.status(conn, c)
+    assert _by_key(st)["recall"]["state"] == "unknown_names" and not st["open"] and len(gate.reasons(st)) == 1
+    detail = _gate_rows(st, ZoneInfo("UTC"))[0]["detail"]
+    assert detail.startswith("It isn't known which names the name model never saw") and "--replace" in detail
 
 
 def test_weights_measured_in_groups_without_a_figure_are_shut(conn, monkeypatch):

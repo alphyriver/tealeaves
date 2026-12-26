@@ -40,6 +40,7 @@ import shutil
 import time
 import uuid
 from collections import Counter, defaultdict
+from collections.abc import Callable
 from dataclasses import asdict, dataclass, field, replace as replaced
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -288,7 +289,8 @@ FLAG_BATCH = 256  # messages handed to the flagger at once
 
 
 def collect(conn, forms: dict[str, set[int]], st: Settings, flagger: Flagger | None = None,
-            left_out: set[int] | None = None) -> tuple[list[Example], list[Example], dict]:
+            left_out: set[int] | None = None,
+            measured: dict[str, set[int]] | None = None) -> tuple[list[Example], list[Example], dict]:
     """(train, test, counts) from the archive, read in a fixed random order. A message that names a held-out person
     goes to the test side only; a message is kept while one of its names is in fewer than st.per_form kept messages,
     so a few people don't fill the data. Messages with no contact's name teach the model what isn't a name, and on
@@ -297,7 +299,7 @@ def collect(conn, forms: dict[str, set[int]], st: Settings, flagger: Flagger | N
     contact's name, flagger's other finds are kept as spans to leave out of the loss. The flagger is asked about
     FLAG_BATCH messages at a time. A forgotten person's name (Forgotten, #255) is left out of the loss too, and a
     message that holds one is never used as one with no names. left_out: the people to hold out, instead of those
-    held_out picks (#316)."""
+    held_out picks (#316). measured: measured_names, when they were read already."""
     flagger = flagger or Flagger()
     forgotten = Forgotten.load(conn)
 
@@ -309,7 +311,8 @@ def collect(conn, forms: dict[str, set[int]], st: Settings, flagger: Flagger | N
     # pat reads a held-out name inside a longer one as the longer one, so those names are looked for on their own
     # too: no message with one may reach the training side (#321). So are the measured names of held-out people that
     # aren't learned from, such as a first name that is also a town's: they count as names the model never saw.
-    unseen = test_forms | {f for f, owners in measured_names(conn).items() if any(held(p) for p in owners)}
+    unseen = test_forms | {f for f, owners in (measured_names(conn) if measured is None else measured).items()
+                           if any(held(p) for p in owners)}
     inside = _inside_pattern(unseen) if unseen else None
     per: Counter = Counter()
     pos = {False: [], True: []}
@@ -587,11 +590,52 @@ def measured_pattern(words) -> re.Pattern:
                       + r")(?!\w)")
 
 
+# The messages training reads (collect), and so the ones a measurement reads (#337): no service lines, whose full,
+# capitalised names are easy to catch, and nothing from chats that are kept out or skipped.
+_READ = """FROM messages m JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_reason IS NULL AND NOT ch.excluded
+           WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'"""
+
+
+def random_messages(conn, n: int, seed: int) -> list[str]:
+    """n messages, the same ones for the same seed."""
+    return [body for (body,) in conn.execute(
+        f"SELECT m.body {_READ} ORDER BY md5(m.id::text || %s) LIMIT %s", (str(seed), n))]
+
+
 def measured_messages(conn, words, n: int, seed: int) -> list[str]:
     """n messages that mention one of words, the same ones for the same seed."""
     return [body for (body,) in conn.execute(
-        """SELECT body FROM messages WHERE body ~* %s ORDER BY md5(id::text || %s) LIMIT %s""",
+        f"SELECT m.body {_READ} AND m.body ~* %s ORDER BY md5(m.id::text || %s) LIMIT %s",
         (r"\m(" + "|".join(re.escape(x) for x in words) + r")\M", str(seed), n))]
+
+
+# ---------- the names a trained model never saw (#337) ----------
+
+UNSEEN_KEY = "name_model_unseen"  # in app state, for the last model trained with people held out
+
+
+def keep_unseen(conn, trained_at: str, unseen: set[str]) -> None:
+    """Keep which measured names a training run left out, as keyed hashes. Who has a name changes afterwards (a new
+    contact, two people merged), so it can't be worked out again later. Without pseudonym.key nothing is kept."""
+    key = forgotten_key()
+    if key is None:
+        cfg.clear_state(conn, UNSEEN_KEY)
+        log.warning("pseudonym.key can't be read, so the names this model never saw weren't kept and it can't be "
+                    "measured on them")
+        return
+    cfg.set_state(conn, UNSEEN_KEY, {"trained_at": trained_at,
+                                     "names": sorted(form_hash(key, f).hex() for f in unseen)})
+
+
+def load_unseen(conn, trained_at) -> Callable[[str], bool] | None:
+    """Whether the model trained at that time never saw a name, or None when that isn't known here: it was kept for
+    another training run, or not at all."""
+    kept = cfg.get_state(conn, UNSEEN_KEY) or {}
+    key = forgotten_key()
+    if key is None or not trained_at or kept.get("trained_at") != trained_at:
+        return None
+    hashes = set(kept["names"])
+    return lambda name: form_hash(key, name).hex() in hashes
 
 
 # ---------- measuring in groups (#316) ----------
@@ -747,6 +791,7 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
     forms = name_forms(conn)
     if not forms:
         raise SystemExit("no contact has a name the model could learn from")
+    measured = measured_names(conn)
     threshold = float(c.get("anonymiser.name_model.threshold") or 0.5)
     groups: list[Group] = []
     if st.groups:  # whatever the measurement needs is checked now, not after hours of training
@@ -773,7 +818,7 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
             if not n["train_messages"]:
                 raise SystemExit("too few messages mention contacts' names to train without each group in turn")
             group_data.append(examples)
-        train_ex, test_ex, counts = collect(conn, forms, st, flagger)
+        train_ex, test_ex, counts = collect(conn, forms, st, flagger, measured=measured)
         del flagger
         _free_gpu(st.device)
         if not counts["train_messages"] or not (counts["test_messages"] or groups):
@@ -842,6 +887,9 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
             printer(f"{result['without_extra_check']} messages were measured without the extra check, as your model "
                     f"didn't answer; the share caught may be higher than this")
     else:
+        with db.tx() as tc:
+            keep_unseen(tc, trained_at, {f for f, owners in measured.items()
+                                         if any(held_out(p, st.seed, st.test_share) for p in owners)})
         printer(recall_line(result))
         printer(f"ordinary words it would replace in {counts['test_without_names']:,} messages without names: "
                 f"{result.get('ordinary_replaced', 0)} in {result.get('words_without_names', 0):,} words")

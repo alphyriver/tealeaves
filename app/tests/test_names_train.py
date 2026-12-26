@@ -535,6 +535,9 @@ def _archive(conn):
 
 
 def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeypatch):
+    from cryptography.fernet import Fernet
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     held = _archive(conn)
     trained = []
     monkeypatch.setattr(names_train, "train", lambda ex, st, on_epoch=None: trained.append(len(ex)) or
@@ -565,6 +568,10 @@ def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeyp
     assert trained == [3 + kept["train_without_names"]]
     archive = cfg.get_state(conn, "archive_id")  # which archive it was trained on (#231)
     assert archive and kept["archive_id"] == archive and names.read_meta(out)["archive_id"] == archive
+    unseen = names_train.load_unseen(conn, kept["trained_at"])  # the names it can be measured on later (#337)
+    assert {f for f in names_train.measured_names(conn) if unseen(f)} == {
+        f for f, who in names_train.measured_names(conn).items() if any(names_train.held_out(p, 7, 0.5) for p in who)}
+    assert unseen(held) and not unseen("nobody")
     text = "\n".join(printed)
     assert "left out of the loss" in text and "held out to test on" in text
     assert "names of held-out people found: 2 of 2 (100.0%)" in text
@@ -604,8 +611,8 @@ def test_run_trains_measures_and_writes_the_weights_once(conn, tmp_path, monkeyp
         steps.append("release")
 
     monkeypatch.setattr(names_train, "Flagger", real_flagger)
-    monkeypatch.setattr(names_train, "collect", lambda *a, real=names_train.collect: steps.append("collect")
-                        or real(*a))
+    monkeypatch.setattr(names_train, "collect", lambda *a, real=names_train.collect, **kw: steps.append("collect")
+                        or real(*a, **kw))
     monkeypatch.setattr(names_train, "train", lambda ex, st, on_epoch=None: steps.append(on_epoch) or
                         (_Saved(["config.json", "model.safetensors"]), _Saved(["tokenizer.json"])))
     monkeypatch.setattr(names, "TrainedDetector", lambda *a: steps.append("measure") or _Finder([held]))
