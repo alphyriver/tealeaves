@@ -12,11 +12,11 @@ invented data before that, run the [demo](https://github.com/alphyriver/tealeave
 
     ```bash
     mkdir tealeaves && cd tealeaves
-    curl -fsSLO https://github.com/alphyriver/tealeaves/releases/latest/download/docker-compose.yml
+    curl -fsSLo docker-compose.yml https://github.com/alphyriver/tealeaves/releases/latest/download/compose.yaml
     curl -fsSLo .env https://github.com/alphyriver/tealeaves/releases/latest/download/example.env
     ```
 
-    You should see both with `ls -A`: `.env` and `docker-compose.yml`. Release 0.12.0 calls the second one `compose.yaml`.
+    You should see both with `ls -A`: `.env` and `docker-compose.yml`.
 
 2. **Set your time zone in `.env`.** Remove the `#` in front of `TZ` and `TEALEAVES__TIMEZONE`, and write a name such as
     `America/New_York` or `Europe/Berlin`. Every other line can stay as it is. `docker compose config --quiet` should print
