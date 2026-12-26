@@ -38,6 +38,7 @@ def _f(key):
 def test_every_kind_of_value_in_words():
     from tealeaves.api.settings_page import Field, words
     assert words(_f("filters.include_bots"), True) == "on" and words(_f("filters.include_bots"), False) == "off"
+    assert words(_f("anonymiser.dates"), "relative") == 'as "3 days ago"' and words(_f("anonymiser.dates"), "exact") == "as the date"
     assert words(_f("import.edit_recheck_days"), 0) == "Never"
     assert words(_f("import.edit_recheck_days"), 14) == "14"  # a config.yaml value the page doesn't offer
     assert words(_f("analysis.outside.enabled"), True) == "Yes, for the jobs I choose"
@@ -66,9 +67,9 @@ def test_choices_keep_a_config_yaml_value_the_page_does_not_offer():
     assert choices(edits, 14)[-1] == (14, "14 days")
     preview = _f("analysis.outside.require_preview")
     assert choices(preview, "never")[-1] == ("never", "Send without asking (set in config.yaml)")
-    dates = _f("anonymiser.dates")
-    assert choices(dates, "iso")[-1] == ("iso", "iso")
-    assert choices(dates, None) == dates.choices
+    reads = _f("analysis.own_model_reads")
+    assert choices(reads, "codes")[-1] == ("codes", "codes")
+    assert choices(reads, None) == reads.choices
     assert choices(_f("analysis.outside.enabled"), "maybe") == _f("analysis.outside.enabled").choices  # radios stay
 
 
@@ -78,6 +79,7 @@ def test_parse_each_kind_and_say_what_to_fix():
     from tealeaves.api.settings_page import Field, Invalid, parse
     assert parse(_f("filters.include_bots"), "on", False) is True
     assert parse(_f("filters.include_bots"), None, True) is False  # an unticked box sends nothing
+    assert parse(_f("anonymiser.dates"), "on", "exact") == "relative" and parse(_f("anonymiser.dates"), None, "relative") == "exact"
     assert parse(_f("import.edit_recheck_days"), "30", 7) == 30
     assert parse(_f("import.edit_recheck_days"), "14", 14) == 14  # the kept config.yaml value
     assert parse(_f("analysis.outside.enabled"), "True", False) is True
@@ -104,31 +106,22 @@ def test_parse_each_kind_and_say_what_to_fix():
 
 # ---------------------------------------------------------------- summary
 
-def test_each_section_sums_itself_up_in_one_line():
-    from tealeaves.api.settings_page import BY_ID, Row, Section, labels, summary
-    s = lambda sid, data, approved=0: summary(BY_ID[sid], _cfg(data), approved)  # noqa: E731
-    assert s("you", {}) == "No names set"
-    assert s("you", {"me": {"names": ["Alex", "Lex"], "telegram_user_id": 5}}) == "Your names: Alex, Lex; Telegram id set"
-    assert s("importing", {"filters": {"group_size_limit": 1200, "include_bots": True, "include_channels": True},
-                           "import": {"edit_recheck_days": 0}}) == "Groups up to 1,200; also channels, bots; edits not rechecked"
-    assert s("importing", {"import": {"edit_recheck_days": None}}).endswith(
-        "no channels, bots or Saved Messages; edits rechecked for 7 days")
-    assert s("schedule", {"import": {"schedule": "0 */6 * * *"}, "analysis": {"llm_hours": "01:00-07:00"}}) == \
-        "Pulls on the schedule 0 */6 * * *; summaries only 01:00 to 07:00"
-    assert s("schedule", {"import": {"schedule": "0 3 * * *"}, "analysis": {"llm_hours": None}}) == \
-        "Pulls at 03:00; summaries whenever there's work"
-    assert s("analysis", {"analysis": {"tracked_only_llm": False}}) == "Summaries for everyone; life events in summaries not available yet"
-    assert s("privacy", {"analysis": {"outside": {"enabled": False}, "own_model_reads": "stand_ins"}}) == \
-        "Nothing sent to an outside model; your own model reads stand-ins"
-    assert s("privacy", {"analysis": {"outside": {"enabled": True}, "routes": {"topics": "outside", "open_loops": "outside"}}},
-             1) == "Outside model for open loops, topics; 1 kind approved; your own model reads real names"
-    assert s("privacy", {"analysis": {"outside": {"enabled": True}}}, 2) == \
-        "Outside model on, but no job set to it; 2 kinds approved; your own model reads real names"
-    assert s("server", {"timezone": "Europe/Oslo", "analysis": {"models": {"local": "qwen"}},
-                        "llm": {"base_url": "http://gw:4000"}}) == "Europe/Oslo time; qwen through http://gw:4000"
-    assert summary(Section("later", "Later", "", [Row("r", "R", "", "")]), _cfg(), 0) == ""
-    assert labels()["session_summary"] and set(labels()) == {j for j, _ in __import__(
-        "tealeaves.api.settings_page", fromlist=["ROUTE_ROWS"]).ROUTE_ROWS}
+def test_each_section_sums_itself_up_in_a_few_words():
+    from tealeaves.api.settings_page import BY_ID, ROUTE_ROWS, SIGN_IN, labels, summary
+    s = lambda sid, data, telegram=False: summary(BY_ID[sid], _cfg(data), telegram)  # noqa: E731
+    assert s("account", {}) == "No names, Telegram not connected"
+    assert s("account", {"me": {"names": ["Alex"]}}, True) == "1 name, Telegram connected"
+    pulls = {"platforms": {"telegram": {"api_pull": True}}}
+    assert s("importing", {}) == "Pulled when you ask"
+    assert s("importing", {"import": {**pulls, "schedule": "0 3 * * *"}}) == "Daily at 03:00"
+    assert s("importing", {"import": {**pulls, "schedule": "0 */6 * * *"}}) == "On the schedule 0 */6 * * *"
+    assert s("analysis", {}) == "Tracked people" and s("analysis", {"analysis": {"tracked_only_llm": False}}) == "Everyone"
+    assert s("sharing", {"analysis": {"outside": {"enabled": False}}}) == "Outside model off"
+    assert s("sharing", {"analysis": {"outside": {"enabled": True}}}) == "Outside model, no job chosen"
+    assert s("sharing", {"analysis": {"outside": {"enabled": True}, "routes": {"topics": "outside"}}}) == \
+        "Outside model, for chosen jobs"
+    assert s("server", {}) == "Mostly in config.yaml" and summary(SIGN_IN, _cfg(), False) == ""
+    assert labels()["session_summary"] and set(labels()) == {j for j, _ in ROUTE_ROWS}
 
 
 # ---------------------------------------------------------------- routes
@@ -140,30 +133,32 @@ def _ui(conn):
 @needs_db
 def test_saving_an_unknown_section_or_resetting_an_unknown_key_changes_nothing(conn):
     client = _client()
-    for url in ("/settings/nowhere", "/settings/nowhere/reset/me.names", "/settings/you/reset/no.such.key",
-                "/settings/you/reset/filters.group_size_limit"):  # a real key, but not on that section
+    for url in ("/settings/nowhere", "/settings/nowhere/reset/me.names", "/settings/account/reset/no.such.key",
+                "/settings/account/reset/filters.group_size_limit"):  # a real key, but not on that section
         res = client.post(url, data={"me.names": "Alex"}, follow_redirects=False)
         assert (res.status_code, res.headers["location"]) == (303, "/settings"), url
+    res = client.post("/settings/schedule", data={"import.schedule": "05:00"}, follow_redirects=False)  # opened before 0.12.0
+    assert res.headers["location"].startswith("/settings/importing?error=") and "nothing+was+saved" in res.headers["location"]
     assert _ui(conn) == {}
 
 
 @needs_db
 def test_your_names_and_telegram_id_are_saved_and_checked(conn):
     client = _client()
-    res = client.post("/settings/you", data={"me.names": "Alex, Lex", "me.telegram_user_id": "@alex"},
+    res = client.post("/settings/account", data={"me.names": "Alex, Lex", "me.telegram_user_id": "@alex"},
                       follow_redirects=False)
     assert "enter+the+number+only" in res.headers["location"]
     assert _ui(conn) == {}  # nothing is stored unless every value is valid
-    res = client.post("/settings/you", data={"me.names": "Alex, Lex", "me.telegram_user_id": "123456"},
+    res = client.post("/settings/account", data={"me.names": "Alex, Lex", "me.telegram_user_id": "123456"},
                       follow_redirects=False)
-    assert res.headers["location"] == "/settings/you?msg=Saved."  # no figures to rebuild for this section
+    assert res.headers["location"] == "/settings/account?msg=Saved."  # no figures to rebuild for this section
     assert _ui(conn) == {"me.names": ["Alex", "Lex"], "me.telegram_user_id": 123456}
     assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
-    res = client.post("/settings/you", data={"me.names": "Alex,Lex", "me.telegram_user_id": "123456"},
+    res = client.post("/settings/account", data={"me.names": "Alex,Lex", "me.telegram_user_id": "123456"},
                       follow_redirects=False)
-    assert res.headers["location"] == "/settings/you?msg=Nothing+changed."
-    res = client.post("/settings/you/reset/me.telegram_user_id", follow_redirects=False)
-    assert "Your+Telegram+user+id+uses+the+config.yaml+value+again." in res.headers["location"]
+    assert res.headers["location"] == "/settings/account?msg=Nothing+changed."
+    res = client.post("/settings/account/reset/me.telegram_user_id", follow_redirects=False)
+    assert "Telegram+user+id+uses+the+config.yaml+value+again." in res.headers["location"]
     assert _ui(conn) == {"me.names": ["Alex", "Lex"]}
 
 

@@ -109,7 +109,7 @@ auth:
   session_days: 7               # a sign-in lasts this many days without use; using tealeaves renews it (#6)
   session_max_days: 30          # and never longer than this after signing in, however much it is used (#250)
   # The built-in admin signs in with secrets/admin_password (at least 12 characters). Single sign-on (any OpenID
-  # Connect provider) is set up in Settings, Sign-in; secrets/oidc_client_secret, if present, is used in place of a
+  # Connect provider) is set up in Settings, Account, Sign-in; secrets/oidc_client_secret, if present, is used in place of a
   # client secret entered there.
   # Or set it up here (or with TEALEAVES_OIDC_* environment variables, which win) and Settings shows it read-only
   # (#190). With admin_groups or user_groups, each sign-in's groups decide the account's access: admin, user (reads

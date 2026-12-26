@@ -310,7 +310,6 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("add-chats-not-connected", "/add-chats", {"telegram": "logged_out"}),
         ("add-chats-wrong-file", "/add-chats?upload_error=not_export", {"telegram": "logged_in"}),
         ("privacy", "/privacy", {}),
-        ("privacy-dark", "/privacy", {"dark": True}),
         ("privacy-gate-wait", "/privacy", {"held": (("person_labels", "waiting_gate", None),
                                                     ("topics", "waiting_gate", None)),
                                            "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true"}}),
@@ -318,15 +317,19 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
                                              "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
                                                      "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
         ("privacy-sent", "/privacy/sent", {}),
-        ("privacy-sent-dark", "/privacy/sent", {"dark": True}),
-        ("settings-you", "/settings/you", {}),
-        ("settings-you-dark", "/settings/you", {"dark": True}),
+        ("settings", "/settings", {}),
+        ("settings-dark", "/settings", {"dark": True}),
+        ("settings-account", "/settings/account", {}),
+        ("settings-account-dark", "/settings/account", {"dark": True}),
         ("settings-importing", "/settings/importing", {}),
         ("settings-importing-dark", "/settings/importing", {"dark": True}),
         ("settings-analysis", "/settings/analysis", {}),
         ("settings-analysis-dark", "/settings/analysis", {"dark": True}),
-        ("settings-privacy", "/settings/privacy", {}),
-        ("settings-privacy-dark", "/settings/privacy", {"dark": True}),
+        ("settings-sharing", "/settings/sharing", {}),
+        ("settings-sharing-dark", "/settings/sharing", {"dark": True}),
+        ("settings-sharing-yes", "/settings/sharing", {"choose": 'input[name="analysis.outside.enabled"][value=True]'}),
+        ("settings-sharing-yes-dark", "/settings/sharing",
+         {"dark": True, "choose": 'input[name="analysis.outside.enabled"][value=True]'}),
         ("settings-server", "/settings/server", {}),
         ("settings-server-dark", "/settings/server", {"dark": True}),
         ("settings-server-outside", "/settings/server", {"reader": "outside"}),
@@ -335,14 +338,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
         ("status-env-wrong", "/status", {"env": ENV_WRONG}),
         ("integrations", "/apps", {"heartbeat": 0.2}),
-        ("integrations-dark", "/apps", {"heartbeat": 0.2, "dark": True}),
         ("integrations-not-answering", "/apps", {"heartbeat": 10}),
         # the live check (#17): pointed at this web app's own /healthz, which answers like the MCP server's; and at a
         # port nothing listens on
         ("integrations-live", "/apps", {"mcp_url": "self"}),
         ("integrations-live-down", "/apps", {"mcp_url": "http://127.0.0.1:9"}),
         ("integrations-calls", "/apps/calls", {}),
-        ("integrations-calls-dark", "/apps/calls", {"dark": True}),
         ("runs", "/runs", {}),
         ("run", f"/runs/{seeded['pinned_run']}", {}),
         ("run-checked", "/runs/2", {}),
@@ -435,6 +436,8 @@ def main(argv=None) -> int:
                     box.check()
                 if setup.get("contents_open"):  # the Contents disclosure, opened as on a phone (#221)
                     page.evaluate("document.getElementById('contents').open = true")
+                if setup.get("choose"):  # a choice made on the page and not saved yet (#224)
+                    page.locator(setup["choose"]).check()
                 if status >= 400:
                     problems.append(f"{name} ({width_name}): HTTP {status}")
                 problems += [f"{name} ({width_name}): {e}" for e in errors]

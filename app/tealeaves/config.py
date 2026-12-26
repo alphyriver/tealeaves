@@ -141,7 +141,7 @@ DEFAULTS: dict[str, Any] = {
             "calls_keep_days": 180},  # the record of each call is kept this many days; 0 keeps it all (#252)
     # where `tealeaves export-run` and the Export button write a run's Parquet files (#9); ./data/runs on the server
     "exports": {"runs_dir": "/data/runs"},
-    # sign-in (#6): how long a session lasts without use; the single sign-on (OIDC) setup is in Settings, Sign-in
+    # sign-in (#6): how long a session lasts without use; the single sign-on (OIDC) setup is in Settings, Account, Sign-in
     "auth": {"session_days": 7, "session_max_days": 30},
     # where profile pictures are kept (#270): database (the default) or s3. In S3 each picture is encrypted with a
     # key of its own, which stays in the database, under a random name. s3 also needs storage.s3.endpoint and bucket

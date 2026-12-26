@@ -91,11 +91,11 @@ def test_outside_the_hours_model_jobs_wait_and_the_rest_run(conn):
 @needs_db
 def test_the_rows_show_on_their_sections(conn):
     client = _client()
-    page = client.get("/settings/schedule").text
+    page = client.get("/settings/analysis").text
     assert re.search(r'<option value="None" selected>Whenever there&#39;s work</option>', page)
-    client.post("/settings/schedule", data={"import.schedule": "03:00", "analysis.llm_hours": "01:00-07:00"})
-    assert "summaries only 01:00 to 07:00" in client.get("/settings").text
-    assert "What your own model reads" in _text(client.get("/settings/privacy").text)
+    client.post("/settings/analysis", data={"analysis.llm_hours": "01:00-07:00"})
+    assert 'value="01:00-07:00" selected>Only 01:00 to 07:00' in client.get("/settings/analysis").text
+    assert "What your own model reads" in _text(client.get("/settings/sharing").text)
 
 
 @needs_db
@@ -127,11 +127,11 @@ def test_switching_to_stand_ins_is_confirmed_then_resummarises(conn):
     form = {"analysis.outside.enabled": "False", "analysis.outside.require_preview": "per_job_type",
             "analysis.own_model_reads": "stand_ins", "anonymiser.presidio": "on", "anonymiser.llm_sweep": "on",
             "anonymiser.dates": "relative"}
-    page = _text(client.post("/settings/privacy", data=form).text)
+    page = _text(client.post("/settings/sharing", data=form).text)
     assert "What your own model reads: stand-ins" in page and "Every summary is written again" in page
     conn.execute("DELETE FROM jobs")
     conn.commit()
-    res = client.post("/settings/privacy", data={**form, "confirmed": "1"}, follow_redirects=False)
+    res = client.post("/settings/sharing", data={**form, "confirmed": "1"}, follow_redirects=False)
     assert "being+written+again" in res.headers["location"]
     queued = conn.execute("SELECT scope->>'chat_id' FROM jobs WHERE type = 'session_summary'").fetchall()
     assert queued == [(str(s["api_chat"]),)]  # the tracked direct chat only

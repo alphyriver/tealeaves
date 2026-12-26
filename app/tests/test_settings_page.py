@@ -1,9 +1,10 @@
-"""The settings page: seven sections in plain words, saved one section at a time, against a real Postgres.
+"""The settings page: five sections in plain words, saved one section at a time, against a real Postgres.
 
 Needs DATABASE_URL (see conftest.py); skipped without it, except the helpers at the top.
 """
 import os
 import re
+from html import unescape
 from pathlib import Path
 
 import pytest
@@ -54,19 +55,40 @@ def test_numbers_take_their_unit_and_commas():
 
 
 @needs_db
-def test_seven_sections_and_the_first_opens_on_a_computer(conn):
+def test_five_sections_and_the_first_opens_on_a_computer(conn):
     client = _client()
     page = client.get("/settings").text
     nav = page.split('aria-label="Settings sections"')[1].split("</nav>")[0]
     assert re.findall(r'<span class="name">([^<]+)</span>', nav) == [
-        "You", "Sign-in", "Importing", "Schedule", "Analysis", "Privacy and sharing", "Server and models"]
-    assert "Nothing sent to an outside model" in nav and "Pulls at 03:00" in nav and "single sign-on off; built-in admin on" in nav  # the lines shown on a phone
-    assert 'class="settings wide index"' in page and "Your names" in page
-    page = _text(client.get("/settings/privacy").text)
-    for words in ["Sending to an outside model", "Default: no, everything stays on this server", "Asking before a send",
-                  "Changed less often", "Where each job runs", "Checks before sending", "All settings"]:
+        "Account", "Importing", "Analysis", "Sharing", "Server"]
+    assert re.findall(r'<span class="sum">([^<]+)</span>', nav) == [  # what each is set to now
+        "No names, Telegram not connected", "Pulled when you ask", "Tracked people", "Outside model off", "Mostly in config.yaml"]
+    assert 'class="settings wide index"' in page and "Your names" in page and "in five sections" in page
+    page = _text(client.get("/settings/sharing").text)
+    for words in ["Sending to an outside model", "No, everything stays here", "Asking before a send",
+                  "Where each job runs", "Checks before sending", "4 more settings appear when this is Yes"]:
         assert words in page
     assert client.get("/settings/nope", follow_redirects=False).headers["location"] == "/settings"
+    for old, new in (("you", "account"), ("schedule", "importing"), ("privacy", "sharing")):
+        res = client.get(f"/settings/{old}", follow_redirects=False)
+        assert (res.status_code, res.headers["location"]) == (308, f"/settings/{new}")
+
+
+@needs_db
+def test_account_says_who_is_connected_and_leads_to_sign_in(conn, monkeypatch):
+    from tealeaves import telegram_account as tg
+    client = _client()
+    page = client.get("/settings/account").text
+    assert "Not connected." in page and ">Connect Telegram</a>" in page
+    assert "account, single sign-on off." in _text(page) or "accounts, single sign-on off." in _text(page)
+    assert '<a href="/settings/signin">Manage sign-in</a>' in page
+    monkeypatch.setattr(tg, "state", lambda store: "logged_in")
+    client.post("/settings/account", data={"me.names": "Alex, Al", "me.telegram_user_id": ""})
+    page = client.get("/settings/account").text
+    assert "2 names, Telegram connected" in page and ">Change the connection</a>" in page
+    sign_in = client.get("/settings/signin").text  # a page of its own, under Account
+    assert re.search(r'href="/settings/account" aria-current="true"', sign_in) and 'href="/settings/account">Account</a>' in sign_in
+    assert "data-savebar" not in sign_in and "data-savebar" in page
 
 
 @needs_db
@@ -84,7 +106,7 @@ def test_saving_a_section_touches_only_its_settings(conn):
     assert ui["filters.history_from"] == "2021-01-01" and ui["import.edit_recheck_days"] == 0
     assert "filters.include_bots" not in ui  # unticked and already off: nothing to store
     assert ui["anonymiser.presidio"] is True  # another section's checkbox is left alone
-    assert "edits not rechecked" in client.get("/settings").text
+    assert re.search(r'<option value="0" selected>Never', client.get("/settings/importing").text)
 
     res = client.post("/settings/importing", data={"filters.group_size_limit": "lots",
                                                    "filters.include_bots": "on"}, follow_redirects=False)
@@ -96,17 +118,19 @@ def test_saving_a_section_touches_only_its_settings(conn):
 def test_sending_to_outside_no_keeps_routes_but_sends_nothing(conn):
     from tealeaves import config as cfg
     client = _client()
-    page = client.get("/settings/privacy").text
-    assert re.search(r'<select [^>]*name="analysis.routes.topics"[^>]*disabled', page)
-    client.post("/settings/privacy", data={"analysis.outside.enabled": "True",
+    page = client.get("/settings/sharing").text  # shown only with Yes, by the style sheet, and settable in one save
+    when_yes = page.split('class="when-yes"')[1].split('id="own_reads"')[0]
+    for name in ("analysis.outside.require_preview", "analysis.routes.topics", "analysis.outside.monthly_token_budget",
+                 "anonymiser.presidio"):
+        assert re.search(rf'name="{name}"(?![^>]*disabled)', when_yes), name
+    client.post("/settings/sharing", data={"analysis.outside.enabled": "True",
                                            "analysis.outside.require_preview": "per_job_type"})
-    page = client.get("/settings/privacy").text
-    assert not re.search(r'<select [^>]*name="analysis.routes.topics"[^>]*disabled', page)
-    client.post("/settings/privacy", data={"analysis.outside.enabled": "True", "analysis.routes.topics": "outside",
+    assert "Outside model, no job chosen" in client.get("/settings").text
+    client.post("/settings/sharing", data={"analysis.outside.enabled": "True", "analysis.routes.topics": "outside",
                                            "analysis.outside.require_preview": "per_job_type"})
     assert cfg.route(cfg.Config.load(conn), "topics") == "outside"
-    assert "Outside model for topics" in client.get("/settings").text
-    client.post("/settings/privacy", data={"analysis.outside.enabled": "False",
+    assert "Outside model, for chosen jobs" in client.get("/settings").text
+    client.post("/settings/sharing", data={"analysis.outside.enabled": "False",
                                            "analysis.outside.require_preview": "per_job_type"})
     c = cfg.Config.load(conn)
     assert c.get("analysis.routes.topics") == "outside" and cfg.route(c, "topics") == "local"
@@ -116,14 +140,14 @@ def test_sending_to_outside_no_keeps_routes_but_sends_nothing(conn):
 def test_never_is_only_kept_from_config_yaml(conn):
     from tealeaves import config as cfg
     client = _client()
-    page = client.get("/settings/privacy").text
+    page = client.get("/settings/sharing").text
     assert 'value="never"' not in page
-    res = client.post("/settings/privacy", data={"analysis.outside.enabled": "False",
+    res = client.post("/settings/sharing", data={"analysis.outside.enabled": "False",
                                                  "analysis.outside.require_preview": "never"}, follow_redirects=False)
     assert "pick+one+of+the+choices" in res.headers["location"]
     cfg.set_ui_setting(conn, "analysis.outside.require_preview", "never")
     conn.commit()
-    page = client.get("/settings/privacy").text
+    page = client.get("/settings/sharing").text
     assert re.search(r'<option value="never" selected>Send without asking \(set in config.yaml\)</option>', page)
 
 
@@ -132,7 +156,9 @@ def test_changed_here_says_what_config_yaml_says_and_can_go_back(conn):
     client = _client()
     client.post("/settings/importing", data={"filters.group_size_limit": "120"})
     page = _text(client.get("/settings/importing").text)
-    assert "Changed here. config.yaml says 50 members. Use the config.yaml value" in page
+    assert "1 setting in this section differs from config.yaml. The value here wins. Use config.yaml for all" in page
+    assert "Largest group to analyse: 120 members here, 50 members in config.yaml." in page
+    assert "Largest group to analyse Changed here" in page and page.count("Changed here") == 1
     res = client.post("/settings/importing/reset/filters.group_size_limit", follow_redirects=False)
     assert "uses+the+config.yaml+value+again" in res.headers["location"]
     assert "filters.group_size_limit" not in _ui(conn)
@@ -142,26 +168,64 @@ def test_changed_here_says_what_config_yaml_says_and_can_go_back(conn):
 
 
 @needs_db
+def test_a_whole_section_can_go_back_to_config_yaml(conn):
+    client = _client()
+    client.post("/settings/importing", data={"filters.group_size_limit": "120", "filters.include_bots": "on",
+                                             "import.schedule": "04:30"})
+    client.post("/settings/account", data={"me.names": "Alex"})
+    conn.execute("DELETE FROM jobs")
+    conn.commit()
+    assert "3 settings in this section differ from config.yaml. The values here win." in _text(client.get("/settings/importing").text)
+    res = client.post("/settings/importing/reset", follow_redirects=False)
+    assert "3+settings+use+the+config.yaml+value+again.+The+figures+are+being+rebuilt." in res.headers["location"]
+    assert _ui(conn).keys() & {"filters.group_size_limit", "filters.include_bots", "import.schedule", "me.names"} == {"me.names"}
+    assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'rollups'").fetchone()[0] == 1
+    assert "Nothing+changed." in client.post("/settings/importing/reset", follow_redirects=False).headers["location"]
+
+
+@needs_db
+def test_going_back_asks_first_where_saving_the_same_value_would(conn):
+    client = _client()
+    client.post("/settings/analysis", data={"analysis.session_gap_hours": "6", "confirmed": "1"})
+    conn.execute("DELETE FROM jobs")
+    conn.commit()
+    for url in ("/settings/analysis/reset", "/settings/analysis/reset/analysis.session_gap_hours"):
+        page = client.post(url).text
+        assert "Conversation gap: 6 hours to 3 hours" in _text(page) and f'action="{url}"' in page
+        assert _ui(conn)["analysis.session_gap_hours"] == 6
+    res = client.post(url, data={"confirmed": "1"}, follow_redirects=False)
+    assert "grouped+into+conversations+again" in res.headers["location"] and "analysis.session_gap_hours" not in _ui(conn)
+
+
+@needs_db
+def test_when_the_pull_and_the_summaries_run_changes_no_figure(conn):
+    client = _client()
+    client.post("/settings/importing", data={"import.schedule": "04:30"})
+    client.post("/settings/analysis", data={"analysis.llm_hours": "01:00-07:00"})
+    assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
+
+
+@needs_db
 def test_the_daily_pull_is_a_time(conn):
     from tealeaves import config as cfg
     client = _client()
-    client.post("/settings/schedule", data={"import.schedule": "04:30"})
+    client.post("/settings/importing", data={"import.schedule": "04:30"})
     assert _ui(conn)["import.schedule"] == "30 4 * * *"
-    assert 'value="04:30"' in client.get("/settings/schedule").text
-    res = client.post("/settings/schedule", data={"import.schedule": "25:00"}, follow_redirects=False)
+    assert 'value="04:30"' in client.get("/settings/importing").text
+    res = client.post("/settings/importing", data={"import.schedule": "25:00"}, follow_redirects=False)
     assert "enter+a+time" in res.headers["location"]
     cfg.set_ui_setting(conn, "import.schedule", "0 3 * * 1")
     conn.commit()
-    assert "on the schedule 0 3 * * 1" in _text(client.get("/settings/schedule").text)
-    client.post("/settings/schedule", data={"import.schedule": ""})
+    assert "on the schedule 0 3 * * 1" in _text(client.get("/settings/importing").text)
+    client.post("/settings/importing", data={"import.schedule": ""})
     assert _ui(conn)["import.schedule"] == "0 3 * * 1"  # left alone when no time is picked
 
 
 @needs_db
 def test_server_settings_are_listed_with_their_keys(conn):
     page = _text(_client().get("/settings/server").text)
-    assert "Set on the server" in page and "Time zone for every figure UTC timezone" in page
-    assert "Model timeout" in page and "llm.timeout_seconds" in page
+    assert "Settings read from config.yaml" in page and "Time zone for every figure UTC timezone" in page
+    assert "Model timeout" in page
     assert ("How the model answers temperature 0.2, ratings 0; JSON schema off, prompt cache off, thinking as the "
             "model does llm.temperature") in page
 
@@ -201,13 +265,13 @@ def test_every_value_in_a_row_of_several_has_a_visible_label(conn):
         for r in multi:
             for f in r.fields:
                 fid = "f-" + f.key.replace(".", "-")
-                if f.kind in ("bool", "radio"):
-                    assert f.label in html, (sec.id, f.key)
+                if f.kind in ("bool", "tick", "radio"):
+                    assert f.label in unescape(html), (sec.id, f.key)
                     continue
                 assert re.search(rf'<label for="{fid}">{re.escape(f.label)}</label>', html), (sec.id, f.key)
                 assert re.search(rf'<(select|input)[^>]*id="{fid}"', html), (sec.id, f.key)
     # The reviewing model's kinds were five bare selects before: each now has its own name beside it.
-    html = client.get("/settings/privacy").text
+    html = client.get("/settings/sharing").text
     for name in ("Conversation labels", "Short conversations", "Model comparison pairs", "Trait ratings",
                  "Politeness ratings"):
         assert re.search(rf'<label for="f-analysis-routes-check_[a-z]+">{name}</label>', html), name

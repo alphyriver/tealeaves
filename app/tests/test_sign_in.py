@@ -59,7 +59,7 @@ def test_pages_need_a_session(app):
     r = c.get("/people?page=2")
     assert r.status_code == 303 and r.headers["location"] == "/sign-in?next=%2Fpeople%3Fpage%3D2"
     assert c.get("/").headers["location"] == "/sign-in"
-    assert c.post("/settings/you").status_code == 303            # a form post too
+    assert c.post("/settings/account").status_code == 303            # a form post too
     assert c.get("/people", headers={"HX-Request": "true"}).status_code == 401   # htmx gets 401, not a page
     assert c.get("/", headers={"X-Tealeaves-Live": "1"}).status_code == 401      # live.js too
     assert c.get("/healthz").status_code == 200
