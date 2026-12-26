@@ -1,14 +1,18 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager, pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager, pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_people_actions.html" import bar, box, said %}
 {% block title %}People{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 {% if with_messages %}
 <p class="lede">You track {{ tracked_total }} {{ 'person' if tracked_total == 1 else 'people' }}, out of {{ "{:,}".format(with_messages) }} you have messages with.
 Tracked people get summaries and a profile; everyone else is counted, so you can see who to track next.</p>
+{% elif counts.excluded %}
+<p class="lede">You keep out everyone you have messages with.</p>
 {% else %}
 {% call notice("No people yet.", "People appear here once a chat is imported. You choose whom to track; everyone else is listed in a table you can sort.", 'calm') %}<a href="/add-chats">Add chats</a>{% endcall %}
 {% endif %}
 
+{% set listed = with_messages or counts.excluded %}
+{% if not listed and not all_tracked %}{{ said(note, back, can_edit) }}{% endif %}
 {% if everyone %}<p class="drift everyone">{{ everyone }}</p>{% endif %}
 
 {% if spread %}{% set sp = spread %}
@@ -28,31 +32,51 @@ Tracked people get summaries and a profile; everyone else is counted, so you can
 </section>
 {% endif %}
 
-{% if tracked_rows %}
+{% if all_tracked and tracked_rows %}
 <h2 id="tracked">Tracked</h2>
-<p class="key">{% if not all_tracked and tracked_total > tracked_rows|length %}The {{ tracked_rows|length }} that most need a look come first: quieter than usual, then most recent. {% endif %}Quieter than usual compares someone's last two weeks with their own pace over the past year.
+<p class="key">Quieter than usual comes first, then most recent. Quieter than usual compares someone's last two weeks with their own pace over the past year.
 Each strip is the last 52 weeks, scaled to that person on a square-root scale so quiet weeks still show: your messages above the line, theirs below.</p>
-<ol class="register wide">
+{{ said(note, back, can_edit) }}
+<div class="picking wide">
+{% if can_edit %}{{ bar(view, back) }}{% endif %}
+<ol class="register{{ ' picks' if can_edit }}">
 {% for p in tracked_rows %}<li>
-{{ avatar(p.id, p.name, pictures.get(p.id), 'medium') }}
+{% if can_edit %}{{ box(p) }}{% endif %}{{ avatar(p.id, p.name, pictures.get(p.id), 'medium') }}
 <a class="who" href="/people/{{p.id}}">{{p.name}}</a>
 <span class="about">{{ p.about }}.{% if p.messages %} {{ "{:,}".format(p.messages) }} message{{ 's' if p.messages != 1 }}{% endif %}{% if p.last %}, the last on {{ p.last.strftime('%-d %B %Y') }}{% endif %}{% if p.nicknames %}. Also called {{ p.nicknames|join(', ') }}{% endif %}{{ '.' if p.messages or p.nicknames }}{% if p.circle %} In your closest {{ p.circle }} over the last 12 months.{% endif %}</span>
 {% if p.drift %}<p class="drift">{{ p.drift }}</p>{% endif %}
-<span class="strip">{% if p.strip %}{{ fig.mirrored(p.strip, 'Messages per week with ' ~ p.name ~ ' over the last year', 'small') }}{% endif %}
-<span class="controls">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</span></span>
+<span class="strip">{% if p.strip %}{{ fig.mirrored(p.strip, 'Messages per week with ' ~ p.name ~ ' over the last year', 'small') }}{% endif %}</span>
 </li>{% endfor %}
 </ol>
-{% if all_tracked %}{{ pager_of('/people', tracked_paged, {'tracked': 'all'}, 'tracked_page', '#tracked') }}
-<p><a href="/people#tracked">Show the first 6 again</a></p>
-{% elif tracked_total > tracked_rows|length %}<p><a href="/people?tracked=all#tracked">See all {{ tracked_total }} tracked people</a></p>{% endif %}
+</div>
+{{ pager_of('/people', tracked_paged, {'tracked': 'all'}, 'tracked_page', '#tracked') }}
+<p><a href="/people">Show everyone again</a></p>
+{% elif all_tracked %}
+<h2 id="tracked">Tracked</h2>
+{{ said(note, back, can_edit) }}
+<p class="muted">You don't track anyone. <a href="/people#everyone">Choose people to track</a></p>
+{% elif tracked_rows %}
+<h2 id="tracked">Tracked</h2>
+<p class="key">{% if tracked_total > tracked_rows|length %}The {{ tracked_rows|length }} that changed most {% else %}What changed {% endif %}{% if since %}since your last visit, on {{ since.strftime('%A %-d %B') }}{% else %}in the last 7 days{% endif %}.
+Anyone much quieter than their own past year comes first, then whoever is furthest from their usual number of conversations.</p>
+<table class="register stacks tracked-table">
+<tr><th>Person</th><th>Lately</th><th style="text-align:right">Conversations</th><th>Last talked</th></tr>
+{% for p in tracked_rows %}<tr>
+<td class="name">{{ avatar(p.id, p.name, pictures.get(p.id)) }}<a href="/people/{{ p.id }}">{{ p.name }}</a></td>
+<td class="lately">{{ p.lately.text }}{% if p.lately.tag and p.lately.tag[0] != 'Counted' %} <span class="tag {{ p.lately.tag[1] }}">{{ p.lately.tag[0] }}</span>{% endif %}</td>
+<td class="talks">{{ "{:,}".format(p.talks) }}<span class="narrow"> conversation{{ 's' if p.talks != 1 }}.{% if p.when %} Last talked: {{ p.when }}.{% endif %}</span></td>
+<td class="when">{{ p.when or 'Not yet' }}</td>
+</tr>{% endfor %}
+</table>
+<p><a href="/people?tracked=all#tracked">See all {{ tracked_total }} tracked {{ 'person' if tracked_total == 1 else 'people' }}</a></p>
 {% elif with_messages %}
 <p class="key">Track someone to read their profile: what you talk about, what's left open, and how they come across.</p>
 {% endif %}
 
-{% if with_messages and not all_tracked %}
+{% if listed and not all_tracked %}
 <h2 id="everyone">Everyone else</h2>
 <p class="key">{{ "{:,}".format(counts.all) }} {{ 'person' if counts.all == 1 else 'people' }}, from one-to-one chats and groups. Messages count theirs in every chat and yours one to one.
-Bars are scaled to the busiest person in the list: your share in green, theirs in brown. Circle says whether they are in your closest 5, 15, 50 or 150 by the words you sent them one to one in the last 12 months. Excluded people are left out unless you pick Excluded.</p>
+Bars are scaled to the busiest person in the list: your share in green, theirs in brown. Circle says whether they are in your closest 5, 15, 50 or 150 by the words you sent them one to one in the last 12 months. People you keep out are left out of this list unless you pick Kept out.</p>
 <form class="find" method="get" action="/people#everyone">
 <label for="people-q">Search names</label> <input type="search" id="people-q" name="q" value="{{ q }}" size="20">
 <label for="people-who">Who</label> <select id="people-who" name="who">
@@ -62,21 +86,26 @@ Bars are scaled to the busiest person in the list: your share in green, theirs i
 {% for key, label in sorts.items() %}<option value="{{ key }}"{{ ' selected' if sort == key }}>{{ label }}</option>{% endfor %}
 </select> <button>Show</button>
 </form>
+{{ said(note, back, can_edit) }}
 {% if people %}
-<table class="register everyone-table">
-<tr><th>Person</th><th>Messages</th><th class="circle">Circle</th><th class="wide">Last talked</th><th class="wide" style="text-align:right">Chats</th><th><span class="visually-hidden">Track</span></th></tr>
+<div class="picking wide">
+{% if can_edit %}{{ bar(view, back) }}{% endif %}
+<table class="register everyone-table stacks{{ ' picks' if can_edit }}">
+<tr>{% if can_edit %}<th><span class="visually-hidden">Select</span></th>{% endif %}<th>Person</th><th>Messages</th><th class="circle">Circle</th><th class="wide">Last talked</th><th class="wide" style="text-align:right">Chats</th></tr>
 {% for p in people %}<tr>
-<td class="name">{{ avatar(p.id, p.name, pictures.get(p.id)) }}<a href="/people/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{% if p.direct %}One to one{% if p.groups %}, {% endif %}{% endif %}{{ p.groups[:2]|join(', ') }}{% if p.groups|length > 2 %} and {{ p.groups|length - 2 }} more{% endif %}</span></td>
+{% if can_edit %}<td class="pick">{{ box(p) }}</td>
+{% endif %}<td class="name">{{ avatar(p.id, p.name, pictures.get(p.id)) }}<a href="/people/{{ p.id }}">{{ p.name }}</a><br><span class="muted">{% if p.direct %}One to one{% if p.groups %}, {% endif %}{% endif %}{{ p.groups[:2]|join(', ') }}{% if p.groups|length > 2 %} and {{ p.groups|length - 2 }} more{% endif %}</span></td>
 <td class="msgs"><span class="bar" aria-hidden="true"><span class="mine" style="width:{{ '%.1f'|format(p.bar_mine) }}%"></span><span class="theirs" style="width:{{ '%.1f'|format(p.bar_theirs) }}%"></span></span>
 <span class="num">{{ "{:,}".format(p.messages) }}</span></td>
 <td class="circle">{% if p.circle %}closest {{ p.circle }}{% endif %}</td>
 <td class="wide">{{ p.when }}</td>
 <td class="wide" style="text-align:right">{{ p.chats }}</td>
-<td class="acts">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded, compact=True %}{% include "_person_flags.html" %}{% endwith %}</td>
 </tr>{% endfor %}
 </table>
+</div>
 {{ pager('/people', page, pages, first, last, total, {'q': q, 'who': who if who != 'all' else '', 'sort': sort if sort != 'messages' else ''}) }}
 {% elif q %}<p class="muted">Nobody matches "{{ q }}". <a href="/people#everyone">Show everyone</a></p>
 {% else %}<p class="muted">Nobody in this list.</p>{% endif %}
 {% endif %}
+{% if can_edit %}<script src="{{ asset('people.js') }}"></script>{% endif %}
 {% endblock %}

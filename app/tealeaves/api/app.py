@@ -16,7 +16,7 @@ import secrets
 import shutil
 from datetime import date, datetime, timedelta
 from pathlib import Path
-from urllib.parse import quote_plus
+from urllib.parse import parse_qs, quote_plus, urlencode
 from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI, Form, Request, UploadFile
@@ -27,7 +27,7 @@ from markupsafe import Markup, escape
 
 from .. import config as cfg
 from .. import chats as chat_store
-from .. import logs, people_merge
+from .. import logs, people_actions, people_merge
 from ..privacy import forget as forget_store
 from .. import checks as check_store
 from .. import ask as ask_store
@@ -892,8 +892,8 @@ def resume_pull():
 # ---------------------------------------------------------------- people
 
 PEOPLE_PAGE = 50
-TRACKED_FIRST_ROWS = 6
-PEOPLE_WHO = {"all": "Everyone", "direct": "One to one", "groups": "Only in groups", "excluded": "Excluded"}
+TRACKED_FIRST_ROWS = 4
+PEOPLE_WHO = {"all": "Everyone", "direct": "One to one", "groups": "Only in groups", "excluded": "Kept out"}
 PEOPLE_SORTS = {"messages": "Most messages", "circle": "Closest circle first", "recent": "Talked most recently",
                 "name": "Name"}
 
@@ -958,9 +958,11 @@ def _people_rows(conn, me: int | None, tz) -> list[dict]:
 @app.get("/people", response_class=HTMLResponse)
 def people(request: Request, q: str = "", who: str = "all", sort: str = "messages", page: int = 1,
            tracked: str = "", tracked_page: int = 1):
-    """The people you track first (6 rows, the ones that most need a look), then everyone else in a table of
+    """The people you track first (the 4 that changed most since your last visit), then everyone else in a table of
     50 a page that you can search, filter and sort. ?tracked=all pages through every tracked person instead, 50 a
-    page (?tracked_page=N)."""
+    page (?tracked_page=N). Rows are selected with a checkbox and acted on together (#227, people.js); ?done= and the
+    rest say what an action did."""
+    account = getattr(request.state, "account", None)
     q, who = q.strip(), who if who in PEOPLE_WHO else "all"
     sort = sort if sort in PEOPLE_SORTS else "messages"
     with db.tx() as conn:
@@ -991,6 +993,15 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
                WHERE kind = 'topic' AND superseded_by IS NULL AND person_id = ANY(%s)
                ORDER BY person_id, (payload->>'count')::int DESC NULLS LAST""",
             ([r["id"] for r in followed],)).fetchall())
+        since = overview.last_visit(conn, account and account.get("id"), now)
+        changed = {} if tracked == "all" or not followed else {m["pid"]: m for m in overview.changed_most(
+            conn, since or now - overview.FIRST_LOOK, {i: st["drift"] for i, st in strips.items() if st["drift"]},
+            {r["id"]: r["last"] for r in followed}, TRACKED_FIRST_ROWS)}
+        talks = dict(conn.execute(
+            f"""SELECT ch.counterpart_person_id, count(*) FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+               WHERE ch.kind = 'direct' AND {eligible.CHAT}
+                 AND ch.counterpart_person_id = ANY(%s) GROUP BY 1""", (list(changed),)).fetchall())
+        note = _people_note(conn, c, request)
     for r in followed:
         st = strips.get(r["id"]) or {}
         r["strip"], r["drift"] = st.get("weeks"), st.get("drift")
@@ -1022,12 +1033,117 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
         r["when"] = _when(r["last"], now)
         r["bar_mine"], r["bar_theirs"] = 100 * r["mine"] / peak, 100 * r["theirs"] / peak
     tracked_paged = _page_of(followed, tracked_page) if tracked == "all" else None
-    return render(request, "people.html",
-                  tracked_rows=tracked_paged["rows"] if tracked_paged else followed[:TRACKED_FIRST_ROWS],
+    by_id = {r["id"]: r for r in followed}
+    most = [{**by_id[pid], "lately": m, "talks": talks.get(pid, 0), "when": _when(by_id[pid]["last"], now)}
+            for pid, m in changed.items()]
+    back = {"tracked": "all", "tracked_page": tracked_paged["page"]} if tracked_paged else {
+        "q": q, "who": who if who != "all" else "", "sort": sort if sort != "messages" else "", "page": page}
+    return render(request, "people.html", note=note, back=urlencode({k: v for k, v in back.items() if v and v != 1}),
+                  view="tracked" if tracked_paged else "excluded" if who == "excluded" else "everyone",
+                  since=since and since.astimezone(tz), can_edit=not (account and account.get("access") == "user"),
+                  tracked_rows=tracked_paged["rows"] if tracked_paged else most,
                   tracked_total=len(followed), all_tracked=tracked == "all", tracked_paged=tracked_paged, everyone=everyone, spread=spread,
                   with_messages=len(rows) - counts["excluded"], people=shown, total=len(pool), page=page,
                   pages=pages, first=(page - 1) * PEOPLE_PAGE + 1, last=(page - 1) * PEOPLE_PAGE + len(shown),
                   pictures=pictures, q=q, who=who, sort=sort, whos=PEOPLE_WHO, sorts=PEOPLE_SORTS, counts=counts)
+
+
+def _ids(values) -> list[int]:
+    """People's ids from a form or an address, each once; anything that isn't one is dropped."""
+    return list(dict.fromkeys(int(v) for v in values if v.isascii() and v.isdigit() and len(v) <= 18))
+
+
+def _people_note(conn, c: cfg.Config, request: Request) -> dict | None:
+    """What an action on people did (#227), from the address it led to. Counts and ids only: names never go in an
+    address."""
+    q = request.query_params
+    count = lambda key: next(iter(_ids([q.get(key, "")])), 0)  # noqa: E731
+    return people_actions.note(conn, c, q.get("done", ""), _ids(q.get("ids", "").split(".")),
+                               _ids(q.get("tracked_before", "").split(".")), count("same"), count("out"),
+                               count("missing"))
+
+
+def _people_back(back: str, **said) -> str:
+    """Where an action on people returns to: a person's page, or People as it was (search, filter, sort and page).
+    back is read, never followed, so it can't lead to another site."""
+    if pid := _ids([back]):
+        path, params = f"/people/{pid[0]}", {}
+    else:
+        given = parse_qs(back)
+        path = "/people"
+        params = {k: given[k][0] for k in ("q", "who", "sort", "page", "tracked", "tracked_page") if k in given}
+    params |= {k: ".".join(map(str, v)) if isinstance(v, list) else v for k, v in said.items() if v}
+    return path + ("?" + urlencode(params) if params else "") + ("#done" if said else "")
+
+
+@app.post("/people/act")
+def act_on_people(action: str = Form(""), id: list[str] = Form([]), back: str = Form("")):
+    """Track, stop tracking, keep out or include again everyone selected on People, or one person from their page."""
+    ids = _ids(id)
+    if action not in people_actions.SETS:
+        return HTMLResponse("No such action.", status_code=400)
+    if not ids or len(ids) > people_actions.MOST:
+        return RedirectResponse(_people_back(back, done="many" if ids else "nobody"), status_code=303)
+    with db.tx() as conn:
+        res = people_actions.act(conn, action, ids)
+    return RedirectResponse(_people_back(back, done=action, ids=res["changed"], same=res["same"], out=res["out"],
+                                         missing=res["missing"],
+                                         tracked_before=res["tracked"] if action == "exclude" else []),
+                            status_code=303)
+
+
+@app.post("/people/undo")
+def undo_on_people(action: str = Form(""), ids: str = Form(""), tracked: str = Form(""), back: str = Form("")):
+    """Undo, from the line that says what an action did."""
+    if action not in people_actions.UNDO:
+        return HTMLResponse("No such action.", status_code=400)
+    with db.tx() as conn:
+        res = people_actions.undo(conn, action, _ids(ids.split(".")), _ids(tracked.split(".")))
+    return RedirectResponse(_people_back(back, done=people_actions.UNDO[action], ids=res["changed"], same=res["same"],
+                                         out=res["out"], missing=res["missing"]), status_code=303)
+
+
+@app.get("/people/merge", response_class=HTMLResponse)
+def merge_selected(request: Request, back: str = "", changed: int = 0):
+    """The people selected on People, about to become one: who stays, who goes, and what goes with them. Anyone no
+    longer here is left out and said so."""
+    ids = _ids(request.query_params.getlist("id"))
+    if len(ids) > people_actions.MOST:
+        return RedirectResponse(_people_back(back, done="many"), status_code=303)
+    with db.tx() as conn:
+        here = [r[0] for r in conn.execute(
+            "SELECT id FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL AND id IS DISTINCT FROM %s",
+            (ids, db.me_person_id(conn))).fetchall()]
+        info = people_merge.preview(conn, *here)
+    if info is None:
+        return RedirectResponse(_people_back(back, done="few"), status_code=303)
+    return render(request, "person_merge_confirm.html", m=info, action="/people/merge", back=back, changed=changed,
+                  cancel=_people_back(back), missing=len(ids) - len(here))
+
+
+@app.post("/people/merge")
+def merge_selected_now(id: list[str] = Form([]), keep: int = Form(0), name: str = Form(""), back: str = Form("")):
+    ids = _ids(id)
+    try:
+        with db.tx() as conn:
+            c = cfg.Config.load(conn)
+            if len(ids) > people_actions.MOST or db.me_person_id(conn) in ids:
+                raise ValueError("not these people")
+            res = people_merge.merge_all(conn, ids, keep, name or None)
+    except (LookupError, ValueError):  # someone changed since the page was drawn: nothing is merged, look again
+        return RedirectResponse("/people/merge?" + urlencode({"id": ids, "back": back, "changed": 1}, doseq=True),
+                                status_code=303)
+    _forget_series(c, res["gone"])
+    return RedirectResponse(_people_back(back, done="merge", ids=[res["kept"]]), status_code=303)
+
+
+def _forget_series(c: cfg.Config, gone: list[int]) -> None:
+    """Delete the VictoriaMetrics series of people merged into someone else, once that is saved."""
+    for pid in gone:
+        try:
+            push.forget_person(c, pid)
+        except Exception as e:
+            log.warning("could not delete VictoriaMetrics series: %s", e)
 
 
 TRAIT_NAMES = {
@@ -1122,6 +1238,7 @@ def person(request: Request, pid: int):
         words = figures.wording(conn, pid)
         emotions = figures.emotions(conn, pid)
         checked = check_status.person_lines(conn)
+        note = _people_note(conn, c, request)
     now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
     total, theirs, first, last = stats
     profile = {
@@ -1136,7 +1253,7 @@ def person(request: Request, pid: int):
         "split": split, "today": today, "made": made, "readings": readings, "tie": tie, "wording": words,
         "emotions": emotions, "checked": checked,
     }
-    return render(request, "person.html", p=profile)
+    return render(request, "person.html", p=profile, note=note)
 
 
 @app.get("/people/{pid}/photo")
@@ -1219,29 +1336,6 @@ def you_owed(request: Request, page: int = 1):
     return _you_list(request, "owed", page)
 
 
-@app.post("/people/{pid}/toggle", response_class=HTMLResponse)
-def toggle_person(request: Request, pid: int, field: str = Form(...), compact: str = Form("")):
-    if field not in ("tracked", "excluded"):
-        return HTMLResponse("bad field", status_code=400)
-    with db.tx() as conn:
-        if pid == db.me_person_id(conn):  # you are always tracked and never excluded
-            return HTMLResponse("You are always tracked.", status_code=400)
-        hit = conn.execute(f"UPDATE persons SET {field} = NOT {field} WHERE id = %s RETURNING {field}",
-                           (pid,)).fetchone()
-        if hit is None:
-            return HTMLResponse("No such person.", status_code=404)
-        new = hit[0]
-        if field == "tracked" and new:
-            jobs.enqueue(conn, "track_changed", {"person_id": pid}, priority=15)
-        if field == "excluded" and new:
-            conn.execute("UPDATE persons SET tracked = false WHERE id = %s", (pid,))
-            photos.delete(conn, pid)
-        jobs.enqueue(conn, "rollups", {}, priority=30)
-        row = conn.execute("SELECT tracked, excluded FROM persons WHERE id = %s", (pid,)).fetchone()
-    return templates.TemplateResponse(request, "_person_flags.html",
-                                      {"pid": pid, "tracked": row[0], "excluded": row[1], "compact": compact})
-
-
 @app.post("/people/{pid}/nicknames")
 def set_nicknames(pid: int, nicknames: str = Form("")):
     names = [n.strip() for n in nicknames.split(",") if n.strip()]
@@ -1302,7 +1396,8 @@ def merge_confirm(request: Request, pid: int, other: int):
     if info is None:
         return RedirectResponse(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."),
                                 status_code=303)
-    return render(request, "person_merge_confirm.html", m=info, back=pid)
+    return render(request, "person_merge_confirm.html", m=info, action=f"/people/{pid}/merge/{other}",
+                  pick=f"/people/{pid}/merge", cancel=f"/people/{pid}")
 
 
 @app.post("/people/{pid}/merge/{other}")
@@ -1318,10 +1413,7 @@ def merge_people(pid: int, other: int, name: str = Form("")):
         except (LookupError, ValueError):
             return RedirectResponse(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."),
                                     status_code=303)
-    try:
-        push.forget_person(c, gone)
-    except Exception as e:
-        log.warning("could not delete VictoriaMetrics series: %s", e)
+    _forget_series(c, [gone])
     msg = f"Merged into {res['name']}. Figures are counted again{', and the profile is rebuilt' if res.get('rebuild') else ''}."
     return RedirectResponse(f"/people/{keep}?msg=" + quote_plus(msg), status_code=303)
 

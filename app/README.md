@@ -205,7 +205,9 @@ not covered by the recorded git commit.
    with a JSON export or the API pull of the same chat, and edits aren't recorded. In a one-to-one
    chat the app works out which name is yours; for group chats, put your display name in
    `me.names` on the settings page.
-3. On the People page, press Track for the 10 to 20 people you want tracked (you are always tracked as Self).
+3. On the People page, select the 10 to 20 people you want tracked and press Track (you are always tracked as Self).
+   A selection stays while you page, search and filter. Keep out leaves people out of every analysis, and Merge joins
+   two or more copies of the same person into one, after a page that says what goes and what stays.
    Open a name to read their profile once the worker has summarised your conversations, and add the
    nicknames people use for each other there; the anonymiser uses them.
 4. On the Chats page, confirm or keep out groups close to the size limit (default 50 members;

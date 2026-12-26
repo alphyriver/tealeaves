@@ -73,11 +73,11 @@
 <table class="register">
 <tr><th>Who</th><th>State</th><th><span class="visually-hidden">Include again</span></th></tr>
 {% for k in people %}<tr><td class="name">{% if k.forgotten %}A forgotten person{% else %}<a href="/people/{{ k.id }}">{{ k.name }}</a>{% endif %}</td>
-<td>{% if k.forgotten %}Forgotten on {{ k.forgotten.strftime('%-d %b %Y') }}{% else %}Kept out{% endif %}</td>
+<td>{% if k.forgotten %}Forgotten on {{ k.forgotten.strftime('%-d %b %Y') }}{% else %}Kept out of profiles{% endif %}</td>
 <td class="acts">{% if not k.forgotten %}<form class="inline" method="post" action="/chats/people/{{ k.id }}/include"><button>Include again</button></form>{% endif %}</td></tr>{% endfor %}
 </table>
-{% if people_total > people|length %}<p><a href="/people?who=excluded#everyone">See everyone kept out</a></p>{% endif %}
-{% else %}<p class="key">Nobody. Keeping someone out, from their own page, leaves them out of profiles and of anything sent out.</p>{% endif %}
+{% if people_total > people|length %}<p><a href="/people?who=excluded#everyone">See all {{ people_total }} people kept out</a></p>{% endif %}
+{% else %}<p class="key">Nobody. Press Keep out on someone's page, or on People, to leave them out of profiles and anything sent out.</p>{% endif %}
 {% endif %}
 </div>
 

@@ -27,8 +27,8 @@ def test_rows_with_an_action_stack_and_buttons_are_44px():
 
 
 def test_every_action_column_is_marked():
-    """What happens to a chat, Track, Stop, Include again and the sign-in account actions: each sits in a td.acts, so it stays in view on a phone."""
-    for name, action in [("people.html", "compact=True %}{% include"), ("chats.html", "pull_form(c"), ("chats.html", "/include\""),
+    """What happens to a chat, Stop, Include again and the sign-in account actions: each sits in a td.acts, so it stays in view on a phone."""
+    for name, action in [("chats.html", "pull_form(c"), ("chats.html", "/include\""),
                          ("privacy.html", "/stop"),
                          ("_settings_signin.html", "/settings/signin/accounts/")]:
         src = (API / "templates" / name).read_text()

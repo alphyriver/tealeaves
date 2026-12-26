@@ -306,27 +306,6 @@ def test_a_missing_person_or_yourself_goes_back_to_people(conn):
         assert res.headers["location"] == "/people?error=No+such+person."
 
 
-def test_toggle_refuses_other_fields_and_excluding_stops_tracking(conn):
-    _import(conn, [_direct("44", "Sana")])
-    pid = _person(conn, "Sana")
-    conn.execute("UPDATE persons SET tracked = true WHERE id = %s", (pid,))
-    conn.commit()
-    client = _client()
-    res = client.post(f"/people/{pid}/toggle", data={"field": "display_name"})
-    assert res.status_code == 400 and res.text == "bad field"
-    res = client.post(f"/people/{pid}/toggle", data={"field": "excluded"})
-    assert res.status_code == 200
-    assert conn.execute("SELECT tracked, excluded FROM persons WHERE id = %s", (pid,)).fetchone() == (False, True)
-    assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'rollups'").fetchone()[0] == 1
-    assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'track_changed'").fetchone()[0] == 0
-    assert client.post("/people/999999/toggle", data={"field": "tracked"}).status_code == 404
-    from tealeaves import config as cfg
-    cfg.set_state(conn, "me_person_id", pid)  # you: always tracked, never excluded
-    conn.commit()
-    res = client.post(f"/people/{pid}/toggle", data={"field": "tracked"})
-    assert res.status_code == 400 and conn.execute("SELECT tracked FROM persons WHERE id = %s", (pid,)).fetchone()[0] is False
-
-
 def test_nicknames_are_split_on_commas_and_trimmed(conn):
     _import(conn, [_direct("45", "Wen Hui")])
     pid = _person(conn, "Wen Hui")

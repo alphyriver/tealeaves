@@ -384,6 +384,7 @@ def test_people_kept_out_are_listed_with_the_chats_kept_out(conn):
     conn.commit()
     people = _body("/chats?show=out").split('id="people"')[1]
     assert f'href="/people/{ben}">Ben</a>' in people and "A forgotten person" in people and "Forgotten on" in people
+    assert "Kept out of profiles" in people
     assert people.count("/include") == 1 and "Kept out entirely" not in _client().get("/privacy").text
     res = _client().post(f"/chats/people/{ben}/include", follow_redirects=False)
     assert res.headers["location"].startswith("/chats?show=out&msg=Included+again")
@@ -397,7 +398,7 @@ def test_the_list_of_people_kept_out_shows_eight_then_links_to_all(conn):
         conn.execute("INSERT INTO persons (display_name, excluded) VALUES (%s, true)", (f"Person {i:02}",))
     conn.commit()
     people = _body("/chats?show=out").split('id="people"')[1]
-    assert people.count("/include") == 8 and 'href="/people?who=excluded#everyone">See everyone kept out</a>' in people
+    assert people.count("/include") == 8 and 'href="/people?who=excluded#everyone">See all 10 people kept out</a>' in people
 
 
 def test_an_account_that_only_reads_sees_the_choice_as_words(conn, monkeypatch):
