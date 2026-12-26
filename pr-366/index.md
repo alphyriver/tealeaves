@@ -33,15 +33,19 @@
 | people-merge | `/people/merge?id=2&id=3&id=4` | desktop | people-merge-desktop.png |  |
 | people-merge | `/people/merge?id=2&id=3&id=4` | phone | people-merge-phone.png |  |
 | person | `/people/2` | desktop | person-desktop.png |  |
-| person | `/people/2` | phone | person-phone.png | yes |
+| person | `/people/2` | phone | person-phone.png |  |
 | person-dark | `/people/2` | desktop | person-dark-desktop.png |  |
-| person-dark | `/people/2` | phone | person-dark-phone.png | yes |
+| person-dark | `/people/2` | phone | person-dark-phone.png |  |
+| person-long-names | `/people/2` | desktop | person-long-names-desktop.png |  |
+| person-long-names | `/people/2` | phone | person-long-names-phone.png |  |
+| people-long-names | `/people` | desktop | people-long-names-desktop.png |  |
+| people-long-names | `/people` | phone | people-long-names-phone.png |  |
 | you | `/you` | desktop | you-desktop.png |  |
 | you | `/you` | phone | you-phone.png |  |
 | you-style | `/you/style` | desktop | you-style-desktop.png |  |
 | you-style | `/you/style` | phone | you-style-phone.png |  |
 | person-read-in-part | `/people/2` | desktop | person-read-in-part-desktop.png |  |
-| person-read-in-part | `/people/2` | phone | person-read-in-part-phone.png | yes |
+| person-read-in-part | `/people/2` | phone | person-read-in-part-phone.png |  |
 | you-owed-read-in-part | `/you/owed` | desktop | you-owed-read-in-part-desktop.png |  |
 | you-owed-read-in-part | `/you/owed` | phone | you-owed-read-in-part-phone.png |  |
 | conversation-read-in-part | `/conversations/127` | desktop | conversation-read-in-part-desktop.png |  |
@@ -84,6 +88,8 @@
 | chats | `/chats` | phone | chats-phone.png |  |
 | chats-dark | `/chats` | desktop | chats-dark-desktop.png |  |
 | chats-dark | `/chats` | phone | chats-dark-phone.png |  |
+| chats-long-names | `/chats` | desktop | chats-long-names-desktop.png |  |
+| chats-long-names | `/chats` | phone | chats-long-names-phone.png |  |
 | chats-new | `/chats` | desktop | chats-new-desktop.png |  |
 | chats-new | `/chats` | phone | chats-new-phone.png |  |
 | chats-not-connected | `/chats` | desktop | chats-not-connected-desktop.png |  |
@@ -187,7 +193,7 @@
 | settings-server-env | `/settings/server` | desktop | settings-server-env-desktop.png |  |
 | settings-server-env | `/settings/server` | phone | settings-server-env-phone.png |  |
 | status-env-wrong | `/status` | desktop | status-env-wrong-desktop.png |  |
-| status-env-wrong | `/status` | phone | status-env-wrong-phone.png | yes |
+| status-env-wrong | `/status` | phone | status-env-wrong-phone.png |  |
 | apps | `/apps` | desktop | apps-desktop.png |  |
 | apps | `/apps` | phone | apps-phone.png |  |
 | apps-dark | `/apps` | desktop | apps-dark-desktop.png |  |
@@ -250,3 +256,5 @@
 | settings-signin-deploy | `/settings/signin` | phone | settings-signin-deploy-phone.png |  |
 | people-read-only | `/people` | desktop | people-read-only-desktop.png |  |
 | people-read-only | `/people` | phone | people-read-only-phone.png |  |
+| not-found | `/no-such-page` | desktop | not-found-desktop.png |  |
+| not-found | `/no-such-page` | phone | not-found-phone.png |  |
