@@ -133,9 +133,9 @@ def conversation_page(request: Request, sid: int, page: int = 1):
         tz = ZoneInfo(_tz_name(conn))
         conv = ask_store.conversation(conn, sid, page)
     if conv is None:
-        return RedirectResponse("/ask?error=" + quote_plus(
-            "That conversation is gone: its chat was deleted, or it was regrouped after a later import."),
-            status_code=303)
+        gone = render(request, "conversation_gone.html")  # from a page still open, or an old address (#285)
+        gone.status_code = 404
+        return gone
     conv["started"] = conv["started"].astimezone(tz)
     for line in conv["lines"]:
         line["at"] = line["at"].astimezone(tz)

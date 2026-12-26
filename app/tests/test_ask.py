@@ -534,7 +534,8 @@ def test_a_conversation_page_shows_its_summary_and_messages_fifty_to_a_page(conn
 
 def test_a_conversation_that_is_gone_says_why(conn):
     r = _client().get("/conversations/999", follow_redirects=False)
-    assert r.status_code == 303 and "That+conversation+is+gone" in r.headers["location"]
+    assert r.status_code == 404 and "This conversation is no longer available</h1>" in r.text
+    assert "Its chat was deleted, someone in it was forgotten, or" in r.text
 
 
 def test_the_menu_and_the_privacy_checks_name_the_ask_page(conn):
