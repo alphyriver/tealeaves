@@ -10,7 +10,7 @@ exports planned). The app is in `app/`, the design and research docs in `docs/`.
 
 ## Tests
 - Setup is in `app/README.md` under Development: a virtualenv with `pip install -e ".[test]"` and a throwaway
-  Postgres 19 with pgvector (`pgvector/pgvector:0.8.7-pg19`, database `tealeaves`) behind `DATABASE_URL`. The
+  Postgres 19 with pgvector (`pgvector/pgvector:1.0.0-pg19`, database `tealeaves`) behind `DATABASE_URL`. The
   tests empty every table, so never point them at a database with real chats. Without `DATABASE_URL` the
   database tests skip and the run tests less than CI.
 - Run the full suite before every push. CI fails below 90% coverage (it is close to 100%), so new code needs tests.

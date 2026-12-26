@@ -47,7 +47,7 @@ def test_a_send_is_described_in_counts_only():
     what = outbound.describe("session_summary", payload)
     assert what == "Conversation summary: 42 messages, 2 summaries"
     assert "Mei" not in what and "Person_001" not in what
-    assert outbound.describe("mcp:person_profile", {"traits": {"a": 1}}) == "MCP person profile: 1 traits"
+    assert outbound.describe("mcp:person_profile", {"traits": {"a": 1}}) == "MCP person profile: 1 trait"
 
 
 def test_every_part_explains_itself_when_empty(conn, key):
@@ -193,7 +193,7 @@ def test_finds_can_be_retired_and_restored_by_check_and_day(conn, key, no_presid
     conn.commit()
     client = _client()
     finds = _flat(client.get("/requests/names").text)
-    assert "Presidio 1 0" in finds and "Name model 0 0 None yet" in finds and "Extra check 2 0" in finds
+    assert "Name finder 1 0" in finds and "Name model 0 0 None yet" in finds and "Extra check 2 0" in finds
     today = datetime.now().date().isoformat()
     res = client.post("/requests/names", data={"source": "llm_sweep", "since": today, "action": "retire"},
                       follow_redirects=False)

@@ -256,7 +256,7 @@ def test_mcp_responses_are_logged_with_the_token_that_asked(conn):
     assert [r[0] for r in rows] == ["mcp", "mcp"] and a < b
     dest, purpose, job_id, by, shown, reps, what, size, tokens, h, token_id = rows[1]
     assert (purpose, job_id, by, shown, reps) == ("mcp:person_profile", None, "mcp_token", False, 1)
-    assert what == "MCP person profile: 1 traits" and tokens == len(clean.json()) // 4
+    assert what == "MCP person profile: 1 trait" and tokens == len(clean.json()) // 4
     assert rows[0][-1] is None and token_id == tok
 
 

@@ -1,0 +1,144 @@
+"""What every page owes a screen reader, a keyboard and a narrow phone (#163), as far as the markup and the stylesheet
+show it; e2e/accessibility.py checks the same in a browser, on every page. And what a browser is shown when there is
+no page to show. The pages need DATABASE_URL (see conftest.py)."""
+import os
+import re
+from pathlib import Path
+
+import psycopg
+import pytest
+
+from tealeaves.privacy import outbound
+
+API = Path(__file__).resolve().parents[1] / "tealeaves" / "api"
+TEMPLATES = sorted((API / "templates").glob("*.html"))
+needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+BROWSER = {"accept": "text/html,application/xhtml+xml"}
+
+
+def _css() -> str:
+    return (API / "static" / "tealeaves.css").read_text()
+
+
+def _phone_css() -> str:
+    return re.search(r"@media \(max-width: 640px\) \{(.*?)\n\}", _css(), re.S).group(1)
+
+
+def _client(**kw):
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    return TestClient(app, **kw)
+
+
+# ---- the markup ----
+
+@pytest.mark.parametrize("path", TEMPLATES, ids=lambda p: p.name)
+def test_every_table_has_a_name_and_every_column_a_heading(path):
+    src = path.read_text()
+    for at in re.finditer(r"<table\b[^>]*>", src):
+        named = "aria-label" in at.group(0) or src[at.end():].lstrip().startswith("<caption")
+        assert named, f"{path.name}: {at.group(0)} has no name"
+    assert not re.search(r"<th\b[^>]*>\s*</th>", src), f"{path.name}: a column with no heading"
+
+
+def test_the_way_past_the_menu_comes_first_and_leads_to_the_page():
+    base = (API / "templates" / "base.html").read_text()
+    body = base[base.index("<body"):]
+    assert body.index('<a class="skip" href="#main">') < body.index("<nav")
+    assert '<main id="main" tabindex="-1">' in base
+    assert ".skip:focus" in _css()
+
+
+def test_a_phone_stacks_the_wide_tables_and_says_what_each_figure_is():
+    css = _phone_css()
+    assert "table.phone-rows" in css and "content: attr(data-label)" in css
+    for path in TEMPLATES:
+        for table in re.findall(r'<table class="[^"]*\bphone-rows\b.*?</table>', path.read_text(), re.S):
+            for cell in re.findall(r'<td class="[^"]*\bnum\b[^>]*>', table):  # words speak for themselves, a figure doesn't
+                assert "data-label" in cell, (path.name, cell)
+
+
+def test_dates_and_long_names_break_where_they_should():
+    css = _css()
+    assert re.search(r"td\.when \{[^}]*white-space: nowrap", css)
+    assert re.search(r"\nh1 \{ min-width: 0; overflow-wrap: anywhere;", css)
+    assert ".chatlist td.name, .stacks td.name { min-width: 11rem; overflow-wrap: anywhere; }" in css
+
+
+def test_the_menu_opens_again_when_there_is_room_for_it():
+    """Turned on its side or zoomed out, a page has no button to open the menu with."""
+    assert "narrow.addEventListener('change', function () { menu.open = !narrow.matches; });" in (API / "static" / "page.js").read_text()
+
+
+def test_a_signed_out_page_stays_readable():
+    css = _css()
+    assert "body.signed-out main, body.signed-out .menu ol { filter: grayscale(0.75); }" in css
+    assert not re.search(r"signed-out main[^}]*opacity", css)
+
+
+# ---- wording ----
+
+@pytest.mark.parametrize("payload, words", [
+    ({"topics_so_far": ["work"]}, "1 topic so far"), ({"topics_so_far": ["work", "food"]}, "2 topics so far"),
+    ({"summaries": [1], "messages": [1, 2]}, "1 summary, 2 messages"), ({"address": {"a": 1}}, "1 address"),
+    ({"open_loops": [1], "people": [1]}, "1 open loop, 1 person"), ({"open_loops": [1, 2]}, "2 open loops"),
+    ({"text": "hi", "quotes": []}, ""), ([1], "1 item"), ([1, 2], "2 items")])
+def test_what_a_request_holds_is_counted_in_words_that_agree(payload, words):
+    assert outbound.counts(payload) == words
+
+
+def test_the_name_finder_has_one_name():
+    from tealeaves.api.app import FIND_SOURCES
+    assert FIND_SOURCES["presidio"] == "Name finder"
+    assert not [p.name for p in TEMPLATES if "Presidio" in p.read_text()]
+
+
+# ---- when there is no page to show ----
+
+@needs_db
+@pytest.mark.parametrize("path", ["/no-such-page", "/people/abc", "/runs/none"])
+def test_an_address_nothing_is_at_gets_a_page_that_leads_back(conn, path):
+    r = _client().get(path, headers=BROWSER)
+    assert r.status_code == 404 and "<h1>Page not found</h1>" in r.text
+    assert 'href="/">Open the Overview</a>' in r.text and "Try again" not in r.text
+    assert r.headers["cache-control"] == "no-store" and "script-src 'self'" in r.headers["content-security-policy"]
+
+
+@needs_db
+@pytest.mark.parametrize("headers", [{}, {**BROWSER, "hx-request": "true"}, {**BROWSER, "x-tealeaves-live": "1"}])
+def test_what_is_not_a_browser_opening_a_page_gets_the_plain_answer(conn, headers):
+    c = _client()
+    assert c.get("/no-such-page", headers=headers).json() == {"detail": "Not Found"}
+    r = c.get("/people/abc", headers=headers)
+    assert r.status_code == 422 and r.json()["detail"]
+
+
+def _breaks(monkeypatch, error):
+    from tealeaves import db
+
+    def connect(*a, **k):
+        raise error
+    monkeypatch.setattr(db, "connect", connect)
+
+
+@needs_db
+def test_an_incomplete_form_says_nothing_was_changed(conn):
+    r = _client().post("/chats/new-chats", data={}, headers={**BROWSER, "origin": "http://testserver"})
+    assert r.status_code == 422 and "nothing was changed" in " ".join(r.text.split())
+
+
+def test_with_the_database_away_a_page_says_so_and_offers_another_try(monkeypatch):
+    _breaks(monkeypatch, psycopg.OperationalError("connection to 10.0.0.9 refused"))
+    r = _client(raise_server_exceptions=False).get("/people", headers=BROWSER)
+    assert r.status_code == 503 and "<h1>The database isn&#39;t answering</h1>" in r.text
+    assert ">Try again</a>" in r.text and "10.0.0.9" not in r.text
+
+
+def test_a_fault_never_quotes_itself_and_keeps_the_security_headers(monkeypatch):
+    _breaks(monkeypatch, RuntimeError("dinner on Friday"))
+    c = _client(raise_server_exceptions=False)
+    r = c.get("/people", headers=BROWSER)
+    assert r.status_code == 500 and "<h1>Something went wrong</h1>" in r.text and "dinner" not in r.text
+    assert "script-src 'self'" in r.headers["content-security-policy"]
+    plain = c.get("/people")
+    assert (plain.status_code, plain.text) == (500, "Internal Server Error")

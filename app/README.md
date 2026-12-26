@@ -486,7 +486,7 @@ every table in it, so give them a throwaway container, never the one with your c
 ```bash
 docker run -d --name tealeaves-test -p 5432:5432 \
   -e POSTGRES_USER=tealeaves -e POSTGRES_PASSWORD=tealeaves -e POSTGRES_DB=tealeaves \
-  pgvector/pgvector:0.8.7-pg19
+  pgvector/pgvector:1.0.0-pg19
 export DATABASE_URL=postgresql://tealeaves:tealeaves@localhost:5432/tealeaves
 python -m pytest tests -ra --cov --cov-report=term   # what CI runs; fails below 90% coverage
 ```
@@ -500,6 +500,15 @@ workflow takes them for each pull request. They also empty the database:
 ```bash
 pip install -e ".[e2e]" && python -m playwright install --with-deps chromium
 python -m e2e.screenshots --out screenshots
+```
+
+The same workflow then checks every page for contrast, names for tables and controls, use by keyboard alone, and
+nothing wider than the screen from 320px up. It runs the rules of [axe-core](https://github.com/dequelabs/axe-core)
+in the browser, so it needs that package's script:
+
+```bash
+npm pack axe-core@4.14.1 && tar -xzf axe-core-4.14.1.tgz package/axe.min.js
+python -m e2e.accessibility --axe package/axe.min.js --only people chats   # leave out --only for every page
 ```
 
 `tests/fake_ollama.py` is a stand-in for Ollama used by the end-to-end test (start the stack

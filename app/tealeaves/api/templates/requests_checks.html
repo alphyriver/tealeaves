@@ -5,7 +5,7 @@
 
 <h2 id="gate">Before free text goes out</h2>
 <p class="key">Conversations and summaries are where a missed name would leak, so requests to the outside model and the reviewing model's label tasks go out only while every check below passes.{% if gate_open %} They all pass.{% else %} Until then, they wait and nothing of them is sent.{% endif %}</p>
-<table class="register privacy-table">
+<table class="register privacy-table" aria-label="Privacy checks">
 <tr><th>Check</th><th>State</th></tr>
 {% for g in gate_rows %}<tr><td class="name">{{ g.what }}</td><td><span class="{{ 'ok' if g.ok else 'bad' }}">{{ 'Passes' if g.ok else 'Not yet' }}.</span> {{ g.detail }}</td></tr>{% endfor %}
 </table>

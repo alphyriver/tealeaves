@@ -25,7 +25,7 @@ x-read-only: &read-only
 x-app: &app
   <<: *hardened
   build: { context: ., target: base, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-  image: ${TEALEAVES_IMAGE:-tealeaves}:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+  image: ${TEALEAVES_IMAGE:-tealeaves}:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
   restart: unless-stopped
   group_add: ["10001"]
   env_file: [{ path: .env, required: false }]   # TEALEAVES__* lines in .env set any config key (docs/install.md)
@@ -41,13 +41,12 @@ x-app: &app
 
 services:
   postgres:
-    # Postgres 19 with pgvector (postgres/Dockerfile). The Postgres 16 data from before 0.6.1 is no longer mounted
-    # (#16): an install still on 0.6.0 or older adds docker-compose.pg16.yml for the one start that upgrades it, and
-    # once the server runs well on Postgres 19 the old pgdata volume can be deleted (docs/upgrading-postgres.md).
+    # Postgres 19 with pgvector (postgres/Dockerfile). An install still on 0.6.0 or older has Postgres 16 data in the
+    # pgdata volume, which only 0.11.0 and earlier can upgrade: docs/postgres.md, before starting this version.
     build: { context: ./postgres }
-    image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+    image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
     restart: unless-stopped
-    stop_grace_period: 1m   # a clean stop, so the data never needs recovery before an upgrade
+    stop_grace_period: 1m   # a clean stop, so the next start needs no recovery
     group_add: ["10001"]
     <<: *hardened
     cap_add: [CHOWN, SETUID, SETGID, DAC_OVERRIDE]   # the entrypoint chowns its data folder and drops to postgres
@@ -64,7 +63,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U tealeaves -d tealeaves"]
       interval: 5s
       retries: 30
-      start_period: 1h   # an upgrade of a large database takes a while; the app waits for it
+      start_period: 1h   # recovery after a crash can take a while; the app waits for it
 
   backup:
     # An encrypted copy of the database every night (#4): pg_dump through age to your public key, into ./backups,
@@ -73,7 +72,7 @@ services:
     # Status says so.
     # docs/backups.md has the key, the schedule and the restore drill.
     build: { context: ./postgres }
-    image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+    image: ${TEALEAVES_IMAGE:-tealeaves}-postgres:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
     restart: unless-stopped
     user: "999:999"         # the image's postgres user, not root; ${BACKUP_DIR} must be writable by it
     <<: *hardened
@@ -114,7 +113,7 @@ services:
   worker:
     <<: *app
     build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
     command: ["python", "-m", "tealeaves", "worker"]
     # GPU through the NVIDIA runtime, not deploy.resources.reservations.devices (see ollama below for why).
     runtime: nvidia
@@ -138,7 +137,7 @@ services:
     <<: *app
     profiles: [names]
     build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
     command: ["python", "-m", "tealeaves", "names"]
     environment:
       <<: *appenv
@@ -161,7 +160,7 @@ services:
     <<: *app
     profiles: [train]
     build: { context: ., target: gpu, args: { TEALEAVES_COMMIT: "${TEALEAVES_COMMIT:-unknown}" } }
-    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.11.0}  # x-release-please-version
+    image: ${TEALEAVES_IMAGE:-tealeaves}-gpu:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
     restart: "no"
     entrypoint: ["python", "-m", "tealeaves"]
     command: ["names-train"]

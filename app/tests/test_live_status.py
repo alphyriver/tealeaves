@@ -59,7 +59,7 @@ def test_a_running_import_shows_what_it_has_stored(conn):
     assert 'data-status="running"' in chats and "Running" in row and ">25</td>" in row
     assert 'hx-get="/chats/imports" hx-trigger="every 10s"' in chats
     part = TestClient(app).get("/chats/imports").text
-    assert f'data-import="{iid}"' in part and "<main>" not in part  # the section alone
+    assert f'data-import="{iid}"' in part and "<main" not in part  # the section alone
     conn.execute("UPDATE imports SET status = 'done', finished_at = now() WHERE id = %s", (iid,))
     conn.commit()
     assert "hx-trigger" not in TestClient(app).get("/chats/imports").text  # nothing runs: it stops asking

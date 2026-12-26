@@ -59,7 +59,7 @@ Each strip is the last 52 weeks, scaled to that person on a square-root scale so
 <h2 id="tracked">Tracked</h2>
 <p class="key">{% if tracked_total > tracked_rows|length %}The {{ tracked_rows|length }} that changed most {% else %}What changed {% endif %}{% if since %}since your last visit, on {{ since.strftime('%A %-d %B') }}{% else %}in the last 7 days{% endif %}.
 Anyone much quieter than their own past year comes first, then whoever is furthest from their usual number of conversations.</p>
-<table class="register stacks tracked-table">
+<table class="register stacks tracked-table" aria-label="Tracked people">
 <tr><th>Person</th><th>Lately</th><th style="text-align:right">Conversations</th><th>Last talked</th></tr>
 {% for p in tracked_rows %}<tr>
 <td class="name">{{ avatar(p.id, p.name, pictures.get(p.id)) }}<a href="/people/{{ p.id }}">{{ p.name }}</a></td>
@@ -90,7 +90,7 @@ Bars are scaled to the busiest person in the list: your share in green, theirs i
 {% if people %}
 <div class="picking wide">
 {% if can_edit %}{{ bar(view, back) }}{% endif %}
-<table class="register everyone-table stacks{{ ' picks' if can_edit }}">
+<table class="register everyone-table stacks{{ ' picks' if can_edit }}" aria-label="Everyone else">
 <tr>{% if can_edit %}<th><span class="visually-hidden">Select</span></th>{% endif %}<th>Person</th><th>Messages</th><th class="circle">Circle</th><th class="wide">Last talked</th><th class="wide" style="text-align:right">Chats</th></tr>
 {% for p in people %}<tr>
 {% if can_edit %}<td class="pick">{{ box(p) }}</td>

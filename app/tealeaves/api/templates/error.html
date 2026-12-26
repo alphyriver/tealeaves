@@ -1,0 +1,5 @@
+{% extends "bare.html" %}{% block title %}{{ title }}{% endblock %}
+{% block body %}
+<p class="lede">{{ words }}</p>
+<p>{% if again %}<a class="button-link" href="">Try again</a> {% endif %}<a class="button-link" href="/">Open the Overview</a></p>
+{% endblock %}

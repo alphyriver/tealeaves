@@ -160,7 +160,7 @@ jobs:
             type=raw,value=latest
           labels: |
             org.opencontainers.image.title=tealeaves-postgres
-            org.opencontainers.image.description=Postgres 19 with pgvector for tealeaves, which upgrades Postgres 16 data by itself on first start
+            org.opencontainers.image.description=Postgres 19 with pgvector for tealeaves
             org.opencontainers.image.version=${{ env.VERSION }}
 
       # No build cache: a release is built from scratch, with fresh base images and packages. The build is

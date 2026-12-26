@@ -101,7 +101,7 @@
 <p class="key">These are read from config.yaml, or the server's environment, when tealeaves starts. Change them there and
 restart. In the environment, each key is <code>TEALEAVES__</code> and its path in capitals, each dot written as a double
 underscore. Passwords and keys are files in the secrets folder and never show here.</p>
-<table class="server-table"><thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">Config key</th></tr></thead>
+<table class="server-table" aria-label="Settings read from config.yaml"><thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">Config key</th></tr></thead>
 <tbody>{% for what, now, keys in server %}<tr><th scope="row">{{ what }}</th><td>{{ now }}</td>
 <td>{% for k in keys %}<span class="cfgkey"><code>{{ k }}</code>{% if not loop.last %},{% endif %}</span>{% if not loop.last %} {% endif %}{% endfor %}
 {%- if sp.in_env(env, keys) %}<br><span class="muted">Set in the server's environment</span>{% endif %}</td></tr>{% endfor %}</tbody></table>

@@ -4,7 +4,7 @@
 {% block body %}
 {% if which == 'style' %}
 <p class="key">How you write to each person you've sent at least five messages to one to one, set against your own average across everyone. More messages first. Figures in brackets, and the emoji and style matching columns, are the difference from your own average.</p>
-<table class="you-style">
+<table class="you-style" aria-label="How you write to each person">
 <thead><tr><th scope="col">Person</th><th scope="col">Messages you sent</th><th scope="col">Words a message</th><th scope="col">Emoji per 100 words</th><th scope="col">Style matching</th><th scope="col">Your typical reply</th></tr></thead>
 <tbody>{% for r in rows %}<tr>
 <td class="name"><a href="/people/{{ r.id }}">{{ r.name }}</a></td>
@@ -17,9 +17,9 @@
 </table>
 {% else %}
 <p class="key">Open loops that are yours to follow up, newest conversation first, as the local model found them in the conversation summaries.</p>
-<table>
+<table class="phone-rows" aria-label="What you owe">
 <thead><tr><th scope="col">What</th><th scope="col">To</th><th scope="col">From</th></tr></thead>
-<tbody>{% for o in rows %}<tr><td>{{ o.text }}{{ loop_read(o.read) }}</td><td class="name"><a href="/people/{{ o.pid }}">{{ o.name }}</a></td><td>{{ o.at.strftime('%-d %b %Y') if o.at else '' }}</td></tr>
+<tbody>{% for o in rows %}<tr><td class="lead">{{ o.text }}{{ loop_read(o.read) }}</td><td class="name" data-label="To"><a href="/people/{{ o.pid }}">{{ o.name }}</a></td><td class="when" data-label="From">{{ o.at.strftime('%-d %b %Y') if o.at else '' }}</td></tr>
 {% else %}<tr><td colspan=3 class="muted">Nothing is waiting on you.</td></tr>{% endfor %}</tbody>
 </table>
 {% endif %}

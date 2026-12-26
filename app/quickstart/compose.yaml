@@ -35,8 +35,8 @@ x-app: &app
 
 services:
   postgres:
-    # The image CI tests against. Dependabot doesn't cover this file: bump it with the workflows' Postgres images.
-    image: pgvector/pgvector:0.8.7-pg19
+    # The image CI tests against. Dependabot doesn't cover this file: bump it with app/postgres/Dockerfile.
+    image: pgvector/pgvector:1.0.0-pg19
     restart: unless-stopped
     environment:
       POSTGRES_DB: tealeaves
