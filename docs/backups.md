@@ -9,7 +9,7 @@ At `BACKUP_AT` (02:30 by default, in `TZ`, which is UTC unless `.env` sets it, f
 1. runs `pg_dump -Fc` with zstd compression, from the same Postgres image as the server, so the versions match;
 2. encrypts the dump with [age](https://age-encryption.org) to the public key in `secrets/backup_age_recipient`, and writes it to `backups/daily/tealeaves-YYYY-MM-DD-HHMMSS.dump.age`;
 3. keeps one copy every seven days in `backups/weekly`, as a hard link to that night's file, so it costs no extra disk writes;
-4. deletes all but the newest 7 daily and 4 weekly copies (`BACKUP_KEEP_DAILY`, `BACKUP_KEEP_WEEKLY`);
+4. deletes all but the newest 7 daily and 4 weekly copies. `BACKUP_KEEP_DAILY` (at least 1) and `BACKUP_KEEP_WEEKLY` (0 for none) in `.env` change how many; run `docker compose up -d backup` after changing them;
 5. records the backup's start, end and size, or why it failed, in the `backups` table.
 
 The Status page shows when the last backup finished and how large it was. It warns when the last try failed, or when the newest good backup is 2 days old or more. A backup still marked as running after 6 hours counts as failed.

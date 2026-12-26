@@ -127,8 +127,8 @@ Single sign-on keeps the names it already had: `TEALEAVES_OIDC_ISSUER`, `TEALEAV
 others in [Signing in](../app/README.md#signing-in). Its client secret goes in `secrets/oidc_client_secret`.
 
 `.env` also holds the stack's own settings: the release (`TEALEAVES_TAG`), addresses and ports (`API_BIND`,
-`API_PUBLISH_PORT`), the backup folder and time (`BACKUP_DIR`, `BACKUP_AT`) and the model server (`LLM_*`). Their
-names never clash with what the app reads.
+`API_PUBLISH_PORT`), the backup folder, time and number of copies (`BACKUP_DIR`, `BACKUP_AT`, `BACKUP_KEEP_DAILY`,
+`BACKUP_KEEP_WEEKLY`) and the model server (`LLM_*`). Their names never clash with what the app reads.
 
 ## Where the models run
 
