@@ -5,9 +5,9 @@ What a machine needs to run tealeaves. When yours has it, go on to [installing](
 - **Docker** Engine 26 or later, with Compose 2.30 or later (`docker compose version`). The compose file mounts single
   files out of a volume, and older versions can't do that.
 - **An amd64 (x86-64) machine.** The images aren't built for arm64.
-- **A place for the language models to run.** The bundled Ollama wants an NVIDIA GPU. A model server you already have,
-  on this machine or another, works too. [Local models](local-models.md) has both, how to check that Docker can use the
-  GPU, and what works without one.
+- **A place for the language models to run.** The bundled Ollama wants an NVIDIA GPU, with driver 580 or later. A model
+  server you already have, on this machine or another, works too. [Local models](local-models.md) has both, how to check
+  that Docker can use the GPU, and what works without one.
 - **Memory:** 8 GB free for tealeaves itself. On an archive of about 800,000 messages the services used about 5 GB
   together, and the worker's own peak was just under 6 GB. Models that don't fit on the GPU need more.
 - **GPU memory:** a 14B reader at the default context length used about 10 GB, so a 16 GB card has room for it, the mood
