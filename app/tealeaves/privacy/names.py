@@ -144,17 +144,19 @@ def _threads(torch, device: str) -> None:
         torch.set_num_threads(cpu_limit())
 
 
-IDENTITY_KEYS = ("kind", "model", "threshold", "trained_at")  # what tells one serving model from another
+IDENTITY_KEYS = ("kind", "model", "threshold", "trained_at", "archive_id")  # what tells one serving model from another
 
 
 def identity(detector) -> dict:
     """What a detector is, so a measurement can be tied to the model it measured: its kind, model and threshold, and
-    for a trained model when it was trained and which people it held out (seed and test share)."""
+    for a trained model when it was trained, on which archive (cfg.archive_id, None when its weights don't say) and
+    which people it held out (seed and test share)."""
     out = {"kind": detector.kind, "model": detector.name, "threshold": getattr(detector, "threshold", None)}
     meta = getattr(detector, "meta", None)
     if meta:
         saved = meta.get("settings") or {}
-        out.update(trained_at=meta.get("trained_at"), seed=saved.get("seed"), test_share=saved.get("test_share"))
+        out.update(trained_at=meta.get("trained_at"), seed=saved.get("seed"), test_share=saved.get("test_share"),
+                   archive_id=meta.get("archive_id"))
     return out
 
 
