@@ -883,6 +883,25 @@ def test_a_held_out_name_inside_someone_elses_name_or_username_stays_out_of_ordi
     assert sorted(ex.text for ex in test) == sorted([f"big {held_name} came", f"ask @{held_name}_2"])
 
 
+def test_a_measured_name_that_isnt_learned_from_stays_out_of_training_too(conn):
+    """#321: "jan" is a month to the trainer and a first name to the measurement, so a kept Jan taught it."""
+    pids = [_person(conn, f"Jan {last}") for last in ("Vexholm", "Toviq", "Brannoch", "Quintessa", "Zorblax", "Ysolde")]
+    kept = next(p for p in pids if not names_train.held_out(p, 7, 0.5))
+    assert any(names_train.held_out(p, 7, 0.5) for p in pids) and "jan" in names_train.measured_names(conn)
+    assert "jan" not in names_train.name_forms(conn)
+    last = conn.execute("SELECT lower(split_part(display_name, ' ', 2)) FROM persons WHERE id = %s", (kept,)).fetchone()[0]
+    _messages(conn, _chat(conn, "a"), [f"jan {last} came", f"{last} came", "jan came"])
+    conn.commit()
+    train, _test, _counts = names_train.collect(conn, names_train.name_forms(conn), names_train.Settings(
+        test_share=0.5, negatives=5.0), names_train.Flagger(presidio=False))
+    assert [ex.text for ex in train] == [f"{last} came"]
+
+
+def test_a_short_held_out_name_beside_chinese_characters_is_found():
+    inside = names_train._inside_pattern({"vex"})
+    assert inside.search("小vex 来了") and inside.search("vex说好") and not inside.search("vexed")
+
+
 def test_with_nobody_held_out_every_message_can_be_trained_on(conn):
     _person(conn, "Zorblax")
     _messages(conn, _chat(conn, "a"), ["zorblax came"])

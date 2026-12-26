@@ -239,9 +239,9 @@ def _pattern(forms) -> re.Pattern:
 
 def _inside_pattern(forms) -> re.Pattern:
     """Any of the forms wherever a model could still learn it: in a longer name ("ann" in "mei ann"), a username
-    ("ann_lee", "ann99") and, from five letters, inside a longer word ("annabel" in "annabellee"). Short names are
-    in too many ordinary words for that."""
-    letter = r"[^\W\d_]"
+    ("ann_lee", "ann99"), beside Chinese characters and, from five letters, inside a longer word ("annabel" in
+    "annabellee"). Short names are in too many ordinary words for that."""
+    letter = r"[^\W\d_\u3400-\u9fff]"
     alts = []
     for f in sorted(forms, key=len, reverse=True):
         words = re.escape(f).replace(r"\ ", r"\s+")
@@ -307,8 +307,10 @@ def collect(conn, forms: dict[str, set[int]], st: Settings, flagger: Flagger | N
     test_forms = {f for f, owners in forms.items() if any(held(p) for p in owners)}
     pat = _pattern(forms)
     # pat reads a held-out name inside a longer one as the longer one, so those names are looked for on their own
-    # too: no message with one may reach the training side (#321).
-    inside = _inside_pattern(test_forms) if test_forms else None
+    # too: no message with one may reach the training side (#321). So are the measured names of held-out people that
+    # aren't learned from, such as a first name that is also a town's: they count as names the model never saw.
+    unseen = test_forms | {f for f, owners in measured_names(conn).items() if any(held(p) for p in owners)}
+    inside = _inside_pattern(unseen) if unseen else None
     per: Counter = Counter()
     pos = {False: [], True: []}
     neg = {False: [], True: []}
