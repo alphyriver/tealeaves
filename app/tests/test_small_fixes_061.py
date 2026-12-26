@@ -22,9 +22,7 @@ def _client():
 def test_one_chat_reads_as_one(conn):
     _import(conn, "api", [_chat("555", "Ben", "user555", "user555")])
     page = " ".join(_client().get("/chats").text.split())
-    assert "1 chat, 4 messages." in page
-    assert "1 has messages from Telegram pulls and 0 from exports you uploaded." in page
-    assert ">All 1 chat</option>" in page and "All 1 chats" not in page
+    assert "All 1</a>" in page and "4<span class=\"narrow\"> messages." in page
 
 
 @needs_db
@@ -45,14 +43,13 @@ def test_refreshing_the_chat_list_counts_one_chat(conn, monkeypatch):
         return 1
 
     monkeypatch.setattr(tg, "refresh_dialogs", one)
-    res = _client().post("/telegram/dialogs/refresh", follow_redirects=False)
-    assert unquote_plus(res.headers["location"]) == "/telegram?msg=Found 1 chat."
+    res = _client().post("/add-chats/dialogs/refresh", follow_redirects=False)
+    assert unquote_plus(res.headers["location"]) == "/chats?msg=Telegram lists 1 chat. Choose which to pull."
 
 
 @needs_db
-def test_the_import_page_links_to_every_import(conn):
-    page = _client().get("/import").text
-    assert '<a href="/imports">See every import, Telegram pulls included</a>' in page
+def test_add_chats_links_to_past_uploads(conn):
+    assert '<a href="/imports?show=uploads">See past uploads</a>' in _client().get("/add-chats").text
 
 
 def test_the_forget_box_is_required_and_the_wording_matches_other_pages():

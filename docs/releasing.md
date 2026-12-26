@@ -20,7 +20,7 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
    - tags the commit `vX.Y.Z` and creates a draft GitHub release with those notes,
    - builds the three images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
    - builds them reproducibly (`SOURCE_DATE_EPOCH` fixed at 2025-01-01, timestamps rewritten), so a layer whose files didn't change keeps its digest and the server pulls only what changed: usually the app's code, a few MB, not the 7 GB PyTorch layer. The images' own creation date therefore reads 2025-01-01; the `org.opencontainers.image.created` label has the real time,
-   - adds the image digests to the notes and publishes the release.
+   - adds the image digests to the notes, and `compose.yaml` and `example.env` for the [install guide](install.md), and publishes the release.
 
 Nothing is released until you merge the release pull request, so you choose when. The release stays a draft until the images are pushed. If a run fails partway, re-run its failed jobs from the Actions tab; release-please won't make the release twice.
 

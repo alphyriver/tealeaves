@@ -172,6 +172,26 @@ class Checks:
                        fading and p.url.endswith("/people"), (fading, p.url))
         p.context.close()
 
+    def choosing(self, width: str, still: bool) -> None:
+        """What happens to a chat, chosen in its row on Chats (#223): the list comes back where the reader is."""
+        p = self.page(width, "/chats", reduced_motion="reduce" if still else "no-preference")
+        row = p.locator("#chatlist tr:has(a:text-is('Aisyah Rahman'))")
+        row.scroll_into_view_if_needed()
+        choice, at = row.locator("select"), p.evaluate("window.scrollY")
+        for value, says in (("out", "Kept out Aisyah Rahman."), ("night", "Aisyah Rahman is pulled")):
+            p.evaluate("moved.splice(0)")
+            choice.focus()
+            choice.select_option(value)
+            p.wait_for_selector(f"#chatlist .said:has-text('{says}')")
+            p.wait_for_timeout(300)
+            moved = [m["what"] for m in p.evaluate("moved") if m["what"] in ("appear", "fresh")]
+            self.check(f"choosing {value} says so on the same page" + ("" if still else ", fading in"),
+                       p.url.endswith("/chats") and moved == ([] if still else ["appear"]), (p.url, moved))
+            self.check("the choice stays, with the focus on it", choice.input_value() == value
+                       and choice.evaluate("(el) => el === document.activeElement"), choice.input_value())
+        self.check("the list stays where it was", abs(p.evaluate("window.scrollY") - at) < 200, p.evaluate("window.scrollY") - at)
+        p.context.close()
+
     def ready_for_settings(self, width: str, still: bool) -> None:
         """The two uses whose pages come with #224, on a stand-in."""
         p = self.page(width, "/settings/you", reduced_motion="reduce" if still else "no-preference")
@@ -322,7 +342,7 @@ def main(argv=None) -> int:
             c.loading(width)
             for still in (False, True):
                 c.where = f"{width}{', reduced motion' if still else ''}"
-                for step in (c.fold, c.saved, c.between_pages, c.ready_for_settings, c.progress_bar):
+                for step in (c.fold, c.saved, c.between_pages, c.choosing, c.ready_for_settings, c.progress_bar):
                     step(width, still)
         c.where = "pictures"
         c.pictures()

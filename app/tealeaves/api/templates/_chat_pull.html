@@ -1,0 +1,12 @@
+{# What happens to one chat from now on (#223): pulled, not pulled, or kept out. Choosing is enough: htmx posts it and
+   brings back the list, or the browser posts the form where scripts are off. Everyone else reads the choice as text. #}
+{% macro pull_form(c, choices, q='', show='all', page=1, back='') %}
+{% if request.state.account and request.state.account.access == 'user' %}<span class="muted">{{ {'night': choices.night, 'no': "Not pulled", 'out': "Kept out"}[c.pull] }}</span>
+{% else %}<form class="pulls" method="post" action="/chats/pulling"{% if not back %} hx-post="/chats/pulling" hx-trigger="change" hx-target="#chatlist" hx-select="#chatlist" hx-swap="outerHTML"{% endif %}>
+{% if c.id %}<input type="hidden" name="chat" value="{{ c.id }}">{% else %}<input type="hidden" name="pid" value="{{ c.pid }}">{% endif %}
+{% for k, v in {'q': q, 'show': show if show != 'all' else '', 'page': page if page != 1 else '', 'back': back}.items() if v %}<input type="hidden" name="{{ k }}" value="{{ v }}">{% endfor %}
+<label class="visually-hidden" for="pull-{{ c.key }}">Pulling for {{ c.title or 'this chat' }}</label>
+<select id="pull-{{ c.key }}" name="pull" autocomplete="off">{% for k in c.choices %}<option value="{{ k }}"{% if c.pull == k %} selected{% endif %}>{{ choices[k] }}</option>{% endfor %}</select>
+{% if back %}<button>Save</button>{% else %}<noscript><button>Save</button></noscript>{% endif %}
+</form>{% endif %}
+{% endmacro %}
