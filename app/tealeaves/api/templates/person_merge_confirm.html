@@ -1,24 +1,28 @@
-{% extends "base.html" %}{% block title %}Merge {{ m.gone.name }} into {{ m.keep.name }}?{% endblock %}
-{% block crumb %}<p class="crumb"><a href="/people/{{ back }}/merge">Pick someone else</a></p>{% endblock %}
+{% extends "base.html" %}{% block title %}Merge {% if m.gone|length == 1 %}{{ m.gone[0].name }} into {{ m.keep.name }}{% else %}{{ m.gone|length + 1 }} people into {{ m.keep.name }}{% endif %}?{% endblock %}
+{% block crumb %}<p class="crumb">{% if pick %}<a href="{{ pick }}">Pick someone else</a>{% else %}<a href="{{ cancel }}">People</a>{% endif %}</p>{% endblock %}
 {% block body %}
 {% macro who(p) %}<b>{{ p.name }}</b>: {{ "{:,}".format(p.messages) }} message{{ 's' if p.messages != 1 }} in {{ p.chats }} chat{{ 's' if p.chats != 1 }},
-{{ 'known to Telegram by id' if p.by_id else 'known only by the name shown in an HTML export' }}{% if p.tracked %}, tracked{% endif %}{% if p.excluded %}, excluded{% endif %}{% endmacro %}
-<p class="lede">The two become one person. Later imports from either source land on that person. This can't be undone.</p>
+{{ 'known to Telegram by id' if p.by_id else 'known only by the name shown in an HTML export' }}{% if p.tracked %}, tracked{% endif %}{% if p.excluded %}, kept out{% endif %}{% endmacro %}
+{% set n = m.gone|length + 1 %}{% set two = n == 2 %}
+{% if changed %}<p class="bad" role="alert">Nothing was merged: something about these people changed after you opened this page. Check them again first.</p>{% endif %}
+{% if missing %}<p class="bad">{{ missing }} of the people you selected {{ 'is' if missing == 1 else 'are' }} no longer here, so {{ 'that one is' if missing == 1 else 'they are' }} left out.</p>{% endif %}
+<p class="lede">The {{ 'two' if two else n }} become one person. Later imports from {{ 'either source' if two else 'any of their sources' }} land on that person. This can't be undone.</p>
 <ul class="prose">
 <li>Kept: {{ who(m.keep) }}.</li>
-<li>Merged in and then deleted: {{ who(m.gone) }}.</li>
-</ul>
+{% for p in m.gone %}<li>Merged in and then deleted: {{ who(p) }}.</li>
+{% endfor %}</ul>
 <p>Their messages, chats, group memberships, conversation summaries and life events move to the kept person, and
-nicknames are combined. Both names stay known to the anonymiser.
+nicknames are combined. {{ 'Both' if two else 'All' }} names stay known to the anonymiser.
 {% if m.rebuild %}Topics, open loops and how they come across are worked out again from the combined summaries;
-open loops you marked done on {{ m.gone.name }} start open again.{% endif %}
-Message counts and figures are counted again.{% if m.keep.excluded or m.gone.excluded %} The merged person stays excluded,
-because one of the two is.{% elif m.rebuild %} The merged person is tracked.{% endif %}</p>
-<form method="post" action="/people/{{ back }}/merge/{{ m.gone.id if back == m.keep.id else m.keep.id }}" class="stack">
-{% if m.keep.name != m.gone.name %}<div class="choice"><fieldset><legend>Name to keep</legend>
-<label><input type="radio" name="name" value="{{ m.keep.name }}" checked> {{ m.keep.name }}</label>
-<label><input type="radio" name="name" value="{{ m.gone.name }}"> {{ m.gone.name }}</label>
-<p class="muted">The other name is kept as a nickname.</p></fieldset></div>{% endif %}
-<div><button class="danger">Merge into one person</button> <a href="/people/{{ back }}">Cancel</a></div>
+{% set gone = m.gone|map(attribute='name')|unique|list %}open loops you marked done on {{ gone[:-1]|join(', ') }}{{ ' and ' if gone|length > 1 }}{{ gone[-1] }} start open again.{% endif %}
+Message counts and figures are counted again.{% if m.excluded %} The merged person stays kept out,
+because {{ 'one of the two is' if two else 'at least one of them is' }}.{% elif m.rebuild %} The merged person is tracked.{% endif %}</p>
+<form method="post" action="{{ action }}" class="stack" data-once>
+{% if not pick %}{% for p in [m.keep] + m.gone %}<input type="hidden" name="id" value="{{ p.id }}">{% endfor %}
+<input type="hidden" name="keep" value="{{ m.keep.id }}"><input type="hidden" name="back" value="{{ back }}">{% endif %}
+{% if m.names|length > 1 %}<div class="choice"><fieldset><legend>Name to keep</legend>
+{% for name in m.names %}<label><input type="radio" name="name" value="{{ name }}"{{ ' checked' if loop.first }}> {{ name }}</label>
+{% endfor %}<p class="muted">{{ 'The other name is kept as a nickname' if m.names|length == 2 else 'The other names are kept as nicknames' }}.</p></fieldset></div>{% endif %}
+<div><button class="danger">Merge into one person</button> <a href="{{ cancel }}">Cancel</a></div>
 </form>
 {% endblock %}
