@@ -185,3 +185,12 @@ def test_the_install_guide_downloads_what_each_release_carries():
     run = steps[upload]["run"]
     assert "file compose.example.yaml > compose.yaml" in run and "file .env.example > example.env" in run
     assert 'gh release upload "$TAG" compose.yaml example.env' in run
+
+
+def test_images_from_elsewhere_are_the_same_in_both_compose_files():
+    """An update of one file only would leave every installed copy on the older image."""
+    def images(path: Path) -> dict[str, str]:
+        found = {s["image"] for s in yaml.safe_load(path.read_text())["services"].values() if "image" in s}
+        return dict(i.rsplit(":", 1) for i in found if "TEALEAVES" not in i)
+    released, developed = images(COMPOSE), images(APP / "docker-compose.yml")
+    assert released and released == {name: developed[name] for name in released}
