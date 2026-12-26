@@ -52,7 +52,7 @@ def test_a_send_is_described_in_counts_only():
 
 def test_every_part_explains_itself_when_empty(conn, key):
     page = _flat(_client().get("/sharing").text)
-    for part in ("Nothing is waiting.", "Approved for 30 days None, so every kind of request asks first.",
+    for part in ("Nothing is waiting for your OK.", "Approved for 30 days None, so every kind of request asks first.",
                  "Nothing has left this server.", "They haven&#39;t been tested on your own chats yet.",
                  "0 names found in your chats are being replaced; 0 are retired."):
         assert part in page, part

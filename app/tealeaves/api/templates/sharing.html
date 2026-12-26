@@ -22,7 +22,7 @@
 {% endfor %}
 {% if mode == 'per_job_type' %}<label class="tick"><input type="checkbox" name="kind" value="1"> When I approve, let that kind go without asking for 30 days</label>{% endif %}
 </form>
-{% elif mode != 'never' %}<p>Nothing is waiting.</p>{% endif %}
+{% elif mode != 'never' %}<p>Nothing is waiting for your OK.</p>{% endif %}
 </section>
 
 {% if approved or mode == 'per_job_type' %}

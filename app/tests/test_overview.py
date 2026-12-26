@@ -245,7 +245,7 @@ def test_jobs_waiting_for_the_privacy_checks_are_not_called_done(conn):
     page = _client().get("/").text
     assert ("The worker is idle. 2 jobs for the outside model are waiting until every privacy check passes. "
             "See the checks See Status") in _flat(page)
-    assert 'href="/privacy#checks">See the checks' in page
+    assert 'href="/sharing/checks">See the checks' in page
 
 
 def test_quiet_people_and_nobody_tracked(conn):

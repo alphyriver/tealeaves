@@ -236,7 +236,7 @@ def system_line(conn, now: datetime, budget: int) -> dict:
     if n := held.get("waiting_gate"):
         line["text"] += (f" {_plural(n, 'job')} for the outside model {'is' if n == 1 else 'are'} waiting until every "
                          f"privacy check passes.")
-        line["links"].append(("/privacy#checks", "See the checks"))
+        line["links"].append(("/sharing/checks", "See the checks"))
     return line
 
 

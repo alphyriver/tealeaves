@@ -41,7 +41,7 @@ def test_with_sending_on_requests_wait_for_approval(conn, key):
     cfg.set_ui_setting(conn, "analysis.outside.require_preview", "always")
     conn.commit()
     page = _page("/sharing")
-    assert "Nothing goes until you approve it. Preview shows exactly what would be sent. Nothing is waiting." in page
+    assert "Nothing goes until you approve it. Preview shows exactly what would be sent. Nothing is waiting for your OK." in page
     assert "Approved for 30 days" not in page  # every request asks, so no kind can be let through
 
 
