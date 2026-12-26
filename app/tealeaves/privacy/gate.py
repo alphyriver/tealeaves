@@ -179,7 +179,7 @@ def _recall_check(conn, c, serving: dict | None = None) -> dict:
     measured (archive_problem). Weights trained with names-train --groups learned everyone's names, so only the
     figure from that training counts (#316). Any figure counts only while the other passes' settings are the same."""
     from .. import config as cfg
-    from . import names
+    from . import names, names_train
 
     need = float(c.get("anonymiser.gate.min_recall") or 0.95)
     least = int(c.get("anonymiser.gate.min_mentions") or 100)
@@ -191,6 +191,9 @@ def _recall_check(conn, c, serving: dict | None = None) -> dict:
     if isinstance(running, dict) and (problem := archive_problem(conn, running)):
         return {**check, "state": problem}
     groups = running.get("groups") if isinstance(running, dict) else None
+    if isinstance(running, dict) and running.get("kind") == "trained" and not groups \
+            and names_train.load_unseen(conn, running.get("trained_at")) is None:
+        return {**check, "state": "unknown_names"}  # said before any measurement, as none can help (#337)
     if groups:
         r = cfg.get_state(conn, GROUPS_KEY) or {}
         model = r.get("model")

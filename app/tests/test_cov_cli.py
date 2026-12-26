@@ -328,7 +328,7 @@ def test_anonymiser_eval_uses_the_names_a_trained_model_never_saw_and_waits_for_
     conn.commit()
     model = _NameModel(["espie"], meta={"settings": {"seed": 7, "test_share": 0.5}, "trained_at": TRAINED_AT,
                                         "archive_id": cfg.archive_id(conn)})
-    names_train.keep_unseen(conn, TRAINED_AT, {"esperanza", "espie"})
+    names_train.keep_unseen(conn, names_train.forgotten_key(), TRAINED_AT, {"esperanza", "espie"})
     conn.commit()
     model.kind, model.name = "trained", "v1"
     from tealeaves import jobs
@@ -346,14 +346,14 @@ def test_anonymiser_eval_uses_the_names_a_trained_model_never_saw_and_waits_for_
 def test_only_names_nobody_in_training_had_count_as_unseen(conn, secrets, monkeypatch, capsys):
     """#337: a held-out contact who comes later with a name the model learned doesn't make it an unseen one, and
     another training run's names say nothing about this model."""
-    from tealeaves import __main__, config as cfg
+    from tealeaves import config as cfg
     from tealeaves.privacy import names, names_train
     _archive_with_names(conn)
     model = _NameModel(["espie"], meta={"settings": {"seed": 0, "test_share": 0.5}, "trained_at": TRAINED_AT,
                                         "archive_id": cfg.archive_id(conn)})
     model.kind, model.name = "trained", "v1"
     monkeypatch.setattr(names, "load", lambda c, kind: model)
-    names_train.keep_unseen(conn, TRAINED_AT, {"espie"})
+    names_train.keep_unseen(conn, names_train.forgotten_key(), TRAINED_AT, {"espie"})
     held = next(i for i in range(9000, 9100) if names_train.held_out(i, 0, 0.5))
     conn.execute("INSERT INTO persons (id, display_name) OVERRIDING SYSTEM VALUE VALUES (%s, 'Esperanza Quill')",
                  (held,))
@@ -364,18 +364,25 @@ def test_only_names_nobody_in_training_had_count_as_unseen(conn, secrets, monkey
     assert (state["mentions"], state["held_out_mentions"], state["held_out_missed"]) == (3, 2, 0)
     assert "espie" not in str(cfg.get_state(conn, names_train.UNSEEN_KEY))  # kept as keyed hashes only
     capsys.readouterr()
-    names_train.keep_unseen(conn, "2026-12-21T00:00:00+00:00", {"espie"})  # the model has been trained again since
+    cfg.clear_state(conn, names_train.UNSEEN_KEY)
+    names_train.keep_unseen(conn, names_train.forgotten_key(), "2026-12-21T00:00:00+00:00", {"espie"})  # another run's
     conn.commit()
     with pytest.raises(SystemExit):
         _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "trained")
     assert "not measured, as it isn't known here which names those are" in capsys.readouterr().out
     assert cfg.get_state(conn, "anonymiser_archive_recall")["held_out_mentions"] is None
-    # without the key nothing is kept, and what was kept can't be read
-    monkeypatch.setattr(names_train, "forgotten_key", lambda: None)
-    assert names_train.load_unseen(conn, "2026-12-21T00:00:00+00:00") is None
-    names_train.keep_unseen(conn, TRAINED_AT, {"espie"})
-    assert cfg.get_state(conn, names_train.UNSEEN_KEY) is None
-    assert __main__._name_detector(conn, cfg.Config.load(conn), "trained")[1] is None
+    # the record of a model still served stays when another one is trained, for the last few runs
+    names_train.keep_unseen(conn, names_train.forgotten_key(), TRAINED_AT, {"espie"})
+    assert names_train.load_unseen(conn, "2026-12-21T00:00:00+00:00")("espie")
+    assert names_train.load_unseen(conn, TRAINED_AT)("espie") and not names_train.load_unseen(conn, TRAINED_AT)("joy")
+    for day in range(22, 27):
+        names_train.keep_unseen(conn, names_train.forgotten_key(), f"2026-12-{day}T00:00:00+00:00", set())
+    assert names_train.load_unseen(conn, TRAINED_AT) is None
+    latest = "2026-12-26T00:00:00+00:00"
+    assert names_train.load_unseen(conn, latest)
+    for key in (None, b"another key"):  # it can't be read, or was changed since
+        monkeypatch.setattr(names_train, "forgotten_key", lambda key=key: key)
+        assert names_train.load_unseen(conn, latest) is None
 
 
 def test_the_measurement_reads_what_training_reads_and_keeps_the_other_passes(conn, secrets, monkeypatch):
@@ -447,7 +454,7 @@ def test_anonymiser_eval_counts_nobody_as_held_out_of_weights_measured_in_groups
     from tealeaves.privacy import names, names_train
     _archive_with_names(conn)
     settings = {"seed": 7, "test_share": 0.0, "groups": 3}
-    names_train.keep_unseen(conn, TRAINED_AT, set())
+    names_train.keep_unseen(conn, names_train.forgotten_key(), TRAINED_AT, set())
     model = _NameModel(["espie"], meta={"settings": settings, "trained_at": TRAINED_AT, "archive_id": cfg.archive_id(conn)})
     conn.commit()
     model.kind, model.name = "trained", "v1"
@@ -471,7 +478,7 @@ def test_anonymiser_eval_asks_the_names_service_when_it_is_switched_on(conn, sec
 
     from tealeaves import config as cfg
     from tealeaves.privacy import names_train
-    names_train.keep_unseen(conn, TRAINED_AT, {"esperanza", "espie"})
+    names_train.keep_unseen(conn, names_train.forgotten_key(), TRAINED_AT, {"esperanza", "espie"})
     serving = {"kind": "trained", "model": "v1", "threshold": 0.5, "trained_at": TRAINED_AT,
                "seed": 7, "test_share": 0.5, "archive_id": cfg.archive_id(conn)}
     conn.commit()

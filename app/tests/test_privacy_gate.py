@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from tealeaves import config as cfg
-from tealeaves.privacy import gate, names
+from tealeaves.privacy import gate, names, names_train
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
@@ -130,12 +130,21 @@ TRAINED = {"kind": "trained", "model": "v1", "threshold": 0.5, "trained_at": "20
 GLINER = {"kind": "gliner", "model": "urchade/gliner_multi-v2.1", "threshold": 0.5}
 
 
+KEY = b"a synthetic key"
+
+
+@pytest.fixture(autouse=True)
+def _key(monkeypatch):
+    monkeypatch.setattr(names_train, "forgotten_key", lambda: KEY)
+
+
 def _measured(conn, **over):
     r = {"mentions": 400, "capitalised": 100, "missed_with_model_caps": 8, "missed_with_model_caps_lower": 6,
          "held_out_mentions": 120, "held_out_missed": 2, "sweep": True, "model": TRAINED, "at": time.time(),
          "passes": gate.passes(_cfg(name_model={"enabled": True})), **over}
     cfg.set_state(conn, "anonymiser_archive_recall", r)
     cfg.set_state(conn, "archive_id", "archive-a")  # the archive TRAINED was trained on
+    names_train.keep_unseen(conn, KEY, TRAINED["trained_at"], {"espie"})
 
 
 def _all_good(monkeypatch, serving=TRAINED):
@@ -186,6 +195,7 @@ def test_a_trained_models_names_it_learned_dont_open_the_gate(conn, monkeypatch)
 def test_a_measurement_of_another_model_doesnt_count(conn, monkeypatch, serving):
     c = _all_good(monkeypatch, serving)
     _measured(conn)
+    names_train.keep_unseen(conn, KEY, "2026-12-21T00:00:00+00:00", {"espie"})
     st = gate.status(conn, c)
     assert not st["open"] and _by_key(st)["recall"]["state"] == "other_model"
     assert gate.reasons(st) == ["names caught on your own chats were measured with another name model than the one "
@@ -349,7 +359,12 @@ def test_a_trained_model_measured_without_knowing_its_unseen_names_keeps_the_gat
 
     from tealeaves.api.app import _gate_rows
     c = _all_good(monkeypatch)
+    _measured(conn)
+    assert gate.status(conn, c)["open"]
     _measured(conn, held_out_mentions=None, held_out_missed=None)
+    assert _by_key(gate.status(conn, c))["recall"]["state"] == "unknown_names"
+    _measured(conn, passes=None)  # said at once, not after a measurement that can't help
+    cfg.clear_state(conn, names_train.UNSEEN_KEY)
     st = gate.status(conn, c)
     assert _by_key(st)["recall"]["state"] == "unknown_names" and not st["open"] and len(gate.reasons(st)) == 1
     detail = _gate_rows(st, ZoneInfo("UTC"))[0]["detail"]
@@ -364,6 +379,7 @@ def test_weights_measured_in_groups_without_a_figure_are_shut(conn, monkeypatch)
 
 def test_never_measured_is_shut(conn, monkeypatch):
     cfg.set_state(conn, "archive_id", "archive-a")
+    names_train.keep_unseen(conn, KEY, TRAINED["trained_at"], {"espie"})
     st = gate.status(conn, _all_good(monkeypatch))
     assert _by_key(st)["recall"]["state"] == "not_measured" and not st["open"]
 

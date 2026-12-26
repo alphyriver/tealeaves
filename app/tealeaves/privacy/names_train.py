@@ -611,28 +611,28 @@ def measured_messages(conn, words, n: int, seed: int) -> list[str]:
 
 # ---------- the names a trained model never saw (#337) ----------
 
-UNSEEN_KEY = "name_model_unseen"  # in app state, for the last model trained with people held out
+UNSEEN_KEY = "name_model_unseen"  # in app state: training time -> the names that run left out
+UNSEEN_RUNS = 5  # runs kept, so a model still served can be measured after another one is trained
 
 
-def keep_unseen(conn, trained_at: str, unseen: set[str]) -> None:
+def _key_check(key: bytes) -> str:
+    return hmac.new(key, b"key check", hashlib.sha256).hexdigest()[:16]
+
+
+def keep_unseen(conn, key: bytes, trained_at: str, unseen: set[str]) -> None:
     """Keep which measured names a training run left out, as keyed hashes. Who has a name changes afterwards (a new
-    contact, two people merged), so it can't be worked out again later. Without pseudonym.key nothing is kept."""
-    key = forgotten_key()
-    if key is None:
-        cfg.clear_state(conn, UNSEEN_KEY)
-        log.warning("pseudonym.key can't be read, so the names this model never saw weren't kept and it can't be "
-                    "measured on them")
-        return
-    cfg.set_state(conn, UNSEEN_KEY, {"trained_at": trained_at,
-                                     "names": sorted(form_hash(key, f).hex() for f in unseen)})
+    contact, two people merged), so it can't be worked out again later."""
+    kept = {**(cfg.get_state(conn, UNSEEN_KEY) or {}),
+            trained_at: {"key": _key_check(key), "names": sorted(form_hash(key, f).hex() for f in unseen)}}
+    cfg.set_state(conn, UNSEEN_KEY, {at: kept[at] for at in sorted(kept)[-UNSEEN_RUNS:]})
 
 
 def load_unseen(conn, trained_at) -> Callable[[str], bool] | None:
-    """Whether the model trained at that time never saw a name, or None when that isn't known here: it was kept for
-    another training run, or not at all."""
-    kept = cfg.get_state(conn, UNSEEN_KEY) or {}
-    key = forgotten_key()
-    if key is None or not trained_at or kept.get("trained_at") != trained_at:
+    """Whether the model trained at that time never saw a name, or None when that isn't known here: nothing was kept
+    for that run, or pseudonym.key can't be read or is another one than then."""
+    kept = (cfg.get_state(conn, UNSEEN_KEY) or {}).get(str(trained_at))
+    key = forgotten_key() if kept else None
+    if key is None or kept["key"] != _key_check(key):
         return None
     hashes = set(kept["names"])
     return lambda name: form_hash(key, name).hex() in hashes
@@ -792,6 +792,9 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
     if not forms:
         raise SystemExit("no contact has a name the model could learn from")
     measured = measured_names(conn)
+    key = forgotten_key()
+    if key is None and not st.groups:  # checked now, not after hours of training
+        raise SystemExit("pseudonym.key can't be read, and the names held out are kept hashed with it")
     threshold = float(c.get("anonymiser.name_model.threshold") or 0.5)
     groups: list[Group] = []
     if st.groups:  # whatever the measurement needs is checked now, not after hours of training
@@ -871,6 +874,10 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
                 "commit": os.environ.get("TEALEAVES_COMMIT", "unknown"), "settings": asdict(st), **counts,
                 "held_out": result}
         (partial / names.META_FILE).write_text(json.dumps(meta, indent=2), encoding="utf-8")
+        if not groups:  # before the weights are in place, so they are never there without it
+            with db.tx() as tc:
+                keep_unseen(tc, key, trained_at, {f for f, owners in measured.items()
+                                                  if any(held_out(p, st.seed, st.test_share) for p in owners)})
         if target.exists():
             shutil.rmtree(target)
         partial.rename(target)
@@ -887,9 +894,6 @@ def run(conn, c, st: Settings, out: str, replace: bool = False, printer=print, g
             printer(f"{result['without_extra_check']} messages were measured without the extra check, as your model "
                     f"didn't answer; the share caught may be higher than this")
     else:
-        with db.tx() as tc:
-            keep_unseen(tc, trained_at, {f for f, owners in measured.items()
-                                         if any(held_out(p, st.seed, st.test_share) for p in owners)})
         printer(recall_line(result))
         printer(f"ordinary words it would replace in {counts['test_without_names']:,} messages without names: "
                 f"{result.get('ordinary_replaced', 0)} in {result.get('words_without_names', 0):,} words")
