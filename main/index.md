@@ -128,6 +128,8 @@
 | sharing-waiting-dark | `/sharing` | phone | sharing-waiting-dark-phone.png |  |
 | sharing-gate-wait | `/sharing` | desktop | sharing-gate-wait-desktop.png |  |
 | sharing-gate-wait | `/sharing` | phone | sharing-gate-wait-phone.png |  |
+| sharing-checks-in-groups | `/sharing/checks` | desktop | sharing-checks-in-groups-desktop.png |  |
+| sharing-checks-in-groups | `/sharing/checks` | phone | sharing-checks-in-groups-phone.png |  |
 | sharing-over-budget | `/sharing` | desktop | sharing-over-budget-desktop.png |  |
 | sharing-over-budget | `/sharing` | phone | sharing-over-budget-phone.png |  |
 | sharing-preview | `/sharing/waiting/7` | desktop | sharing-preview-desktop.png |  |
