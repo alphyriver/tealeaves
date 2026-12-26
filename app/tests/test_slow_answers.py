@@ -128,7 +128,7 @@ def test_a_conversation_that_is_always_too_slow_fails_after_three_tries_and_the_
     chat_id, pid = _seed(conn, sessions=1)
     slow = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id}, priority=10)
     behind = jobs.enqueue(conn, "topics", {"person_id": pid}, priority=50)
-    why = "the model took longer than 600 seconds to answer (Model timeout in Settings)"
+    why = f"session_summary: no conversation could be summarised; 1 conversation: {SLOW}"
     assert _run(conn, slow) == ("pending", 1, why)
     assert conn.execute("SELECT status FROM jobs WHERE id = %s", (behind,)).fetchone()[0] == "done"  # the same pass
     assert not health.waiting(conn) and health.state(conn)["down_since"] is None

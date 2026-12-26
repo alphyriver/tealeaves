@@ -1,0 +1,10 @@
+{# What left this server, on Waiting and sent (the latest few) and on /sharing/sent. #}
+{% macro sent_table(sent) %}
+<table class="register sent">
+<thead><tr><th scope="col">When</th><th scope="col">To</th><th scope="col">What</th><th scope="col" class="size">Size</th><th scope="col">Checks</th></tr></thead>
+<tbody>{% for r in sent %}<tr><td class="when">{{ r.when }}</td><td>{{ r.to }}{% if r.token %}<span class="note-line">{{ r.token }}</span>{% endif %}</td>
+<td class="what">{{ r.what }}{% if r.ok %}<span class="note-line">{{ r.ok }}</span>{% endif %}</td>
+<td class="size">{{ "{:,}".format(r.size) }}<span class="narrow"> token{{ 's' if r.size != 1 }}</span></td>
+<td class="tagged">{% if r.caught is none %}<span class="tag">Checked</span>{% elif r.caught %}<span class="tag model">{{ r.caught }} name{{ 's' if r.caught != 1 }} caught</span>{% else %}<span class="tag agree">Passed</span>{% endif %}</td></tr>{% endfor %}</tbody>
+</table>
+{% endmacro %}

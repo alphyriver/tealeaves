@@ -125,7 +125,7 @@ def mid_word(text: str, s: int, e: int) -> bool:
 
 def ordinary_phrase(surface: str) -> bool:
     """Whether a saved find is made only of ordinary English words (#138): the likeliest mistakes among the finds
-    replaced everywhere, flagged on the Privacy page for you to retire. A word that is also a name (Grace, Mark, Will)
+    replaced everywhere, flagged on Waiting and sent for you to retire. A word that is also a name (Grace, Mark, Will)
     is never flagged."""
     s = " ".join(surface.split()).lower()
     if not s or _CJK.search(s) or any(ch.isdigit() for ch in s):
@@ -563,7 +563,7 @@ class Anonymiser:
         # Saved finds from earlier Presidio and LLM sweeps.
         # A find refused now (a stopword, the app's own wording) stays in pseudonyms but is never matched again, so
         # rows saved before #51 stop replacing ordinary words without a migration that would need the key. A find
-        # retired on the Privacy page (#132) isn't matched either.
+        # retired on Waiting and sent (#132) isn't matched either.
         saved: list[tuple[str, str]] = []
         unreadable = 0
         for kind, enc, tok in self.conn.execute(
@@ -818,7 +818,7 @@ class Anonymiser:
     # ---------- local display ----------
     def ordinary_finds(self, retired: bool = False) -> list[tuple[int, str, str]]:
         """(id, source, value) of the saved finds, replaced everywhere or retired, that are only ordinary English
-        words (#138). Values are decrypted here for the Privacy page only and never leave the server."""
+        words (#138). Values are decrypted here for Waiting and sent only and never leave the server."""
         rows = self.conn.execute(
             "SELECT id, source, real_value_enc FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
             "'name_model') AND (retired_at IS NOT NULL) = %s ORDER BY id", (retired,)).fetchall()

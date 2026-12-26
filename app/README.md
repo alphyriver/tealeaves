@@ -287,7 +287,7 @@ are printed.
    retrain, switch models or change the threshold: a measurement of another model doesn't count. After
    wiping the database, train again with `--replace` or switch to GLiNER, and restart the names service: weights
    trained on another archive, or before the archive was recorded with them, keep the label tasks waiting. The
-   Privacy page lists each check.
+   checks before sending, on Waiting and sent, list each one.
 
 ## Faster mood scoring
 
@@ -373,13 +373,13 @@ key in `secrets/outside_model_api_key` (the shipped file reads it as `OUTSIDE_MO
 `tools/make_secrets.sh` copies an older `secrets/anthropic_api_key` into it once), `docker compose restart
 litellm`, then set the route. With the default "per job type" preview, the first payload of each job type waits on the
 Approvals page; approving the type lets the rest of that type through until you revoke it. Every
-payload that leaves is listed on the Outbound page. Results come back with the pseudonyms swapped
+payload that leaves is listed on Waiting and sent. Results come back with the pseudonyms swapped
 back to names on the server.
 
 ## Connect an AI client through MCP
 
-The MCP endpoint is `http://<server>:8081/mcp` (streamable HTTP). Make a token for each app on the
-Integrations page: it shows the value once, keeps only a hash, and lets you limit the token to some tools,
+The MCP endpoint is `http://<server>:8081/mcp` (streamable HTTP). Make a token for each app on
+Connected apps: it shows the value once, keeps only a hash, and lets you limit the token to some tools,
 rotate it (the old value works for 10 more minutes) or revoke it. Send it as `Authorization: Bearer <token>`.
 The token in `secrets/mcp_token`, if present, still works as "the server token", with the read tools it had
 before newer ones came (newer tools go only to tokens made on the page with them ticked); once every app
@@ -387,11 +387,11 @@ uses a token made on the page, remove that file and restart the MCP server.
 
 To reach the server from elsewhere, set `MCP_BIND` and `MCP_ALLOWED_HOSTS` (for example
 `tealeaves-mcp.example.home:443`) in `.env`, put it behind your reverse proxy, and set `mcp.public_url` in
-config.yaml so the Integrations page shows that address. Set `mcp.internal_url` (for example
-`http://mcp:8081`) too, and the Integrations page asks the server's `/healthz` each time it opens, instead of going by
+config.yaml so Connected apps shows that address. Set `mcp.internal_url` (for example
+`http://mcp:8081`) too, and Connected apps asks the server's `/healthz` each time it opens, instead of going by
 the note the server writes every 5 minutes. Everything it returns uses pseudonyms, for every
-token. Each call is recorded on the Integrations page with its token, and what it returned is listed on the
-Privacy page. Clients that add servers from a terminal take the same three things: the name `tealeaves`, the address
+token. Each call is recorded on Connected apps with its token, and what it returned is listed on
+Waiting and sent. Clients that add servers from a terminal take the same three things: the name `tealeaves`, the address
 and the `Authorization` header.
 
 ## Optional: pull straight from Telegram

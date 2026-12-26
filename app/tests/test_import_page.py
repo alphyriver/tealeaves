@@ -65,7 +65,7 @@ def test_contents_counts_say_what_they_count(conn):
     conn.commit()
     nav = _client().get("/add-chats").text.split('aria-label="Contents"')[1].split("</nav>")[0]
     assert re.search(r'<span class="count">\d+ tracked</span>', nav)
-    assert '<span class="count waiting">1 waiting</span>' in nav
+    assert '<span class="count waiting">1<span class="visually-hidden"> waiting</span></span>' in nav
 
 
 def test_status_holds_neither_the_upload_form_nor_the_imports(conn):

@@ -668,7 +668,7 @@ def test_groups_decide_access_at_every_sign_in(app, conn, provider, deploy):
 def test_a_user_reads_but_changes_nothing(app, conn, provider, deploy):
     provider.secret, provider.groups = "", ["readers"]
     c, _ = oidc_sign_in(app, provider)
-    for path in ("/", "/status", "/people", "/chats", "/privacy", "/log"):
+    for path in ("/", "/status", "/people", "/chats", "/sharing", "/log"):
         assert c.get(path).status_code == 200, path
     home = c.get("/").text
     assert 'class="read-only"' in home and "can read tealeaves but not change it" in home
@@ -677,7 +677,7 @@ def test_a_user_reads_but_changes_nothing(app, conn, provider, deploy):
         r = c.get(path)
         assert r.status_code == 303 and r.headers["location"].startswith("/?msg="), path
     assert c.get("/settings", headers={"HX-Request": "true"}).status_code == 403
-    for path in ("/settings/signin/builtin", "/settings/signin/oidc", "/add-chats", "/chats/pulling", "/privacy/waiting/1",
+    for path in ("/settings/signin/builtin", "/settings/signin/oidc", "/add-chats", "/chats/pulling", "/sharing/waiting/1",
                  "/settings/signin/accounts/1", "/settings/signin/sign-out-others", "/people/1/merge/2"):
         r = c.post(path, data={"on": "0"})
         assert r.status_code == 403 and b"Only an admin" in r.content, path

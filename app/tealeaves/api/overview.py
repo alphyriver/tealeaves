@@ -71,7 +71,7 @@ def waiting(conn, c, now: datetime) -> list[dict]:
     if pending:
         rows.append({"key": "approvals", "text": f"{_plural(pending, 'request')} to the outside model "
                      f"{'is' if pending == 1 else 'are'} waiting for your OK.",
-                     "href": "/privacy#waiting", "action": "Review requests", "primary": True})
+                     "href": "/sharing#waiting", "action": "Review requests", "primary": True})
     old = conn.execute(
         f"""SELECT count(*) {figures.OPEN_LOOPS} AND f.payload->>'owner' = 'me'
              AND coalesce(s.started_at, f.created_at) < %s""", (now - OLD_LOOP,)).fetchone()[0]
@@ -236,7 +236,7 @@ def system_line(conn, now: datetime, budget: int) -> dict:
     if n := held.get("waiting_gate"):
         line["text"] += (f" {_plural(n, 'job')} for the outside model {'is' if n == 1 else 'are'} waiting until every "
                          f"privacy check passes.")
-        line["links"].append(("/privacy#checks", "See the checks"))
+        line["links"].append(("/sharing/checks", "See the checks"))
     return line
 
 

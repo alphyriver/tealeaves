@@ -98,8 +98,8 @@ metrics:
 
 mcp:
   enabled: true
-  # public_url: https://tealeaves-mcp.example.lan/mcp   # the address apps use, shown on the Integrations page
-  # internal_url: http://mcp:8081   # where tealeaves reaches it inside the stack; Integrations asks its /healthz
+  # public_url: https://tealeaves-mcp.example.lan/mcp   # the address apps use, shown on Connected apps
+  # internal_url: http://mcp:8081   # where tealeaves reaches it inside the stack; Connected apps asks its /healthz
   calls_keep_days: 180          # each call's record (tool, token, size) is kept this long; 0 keeps them all (#252)
 
 exports:

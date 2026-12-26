@@ -1,0 +1,11 @@
+{% extends "base.html" %}{% block title %}{{ w.title }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/sharing#waiting">Waiting and sent</a></p>{% endblock %}
+{% block body %}
+<p class="lede">Exactly what would be sent to {{ w.to }}, once, if you approve it.</p>
+<p class="key">Asked {{ w.asked.strftime('%-d %b at %H:%M') }}. {% if w.what %}It holds {{ w.what }}, about{% else %}About{% endif %} {{ "{:,}".format(w.tokens) }} token{{ 's' if w.tokens != 1 }}. Names, numbers and places replaced: {{ "{:,}".format(w.replacements) }}.</p>
+<pre class="payload" tabindex="0" aria-label="What would be sent">{{ (w.body|pretty)|highlight }}</pre>
+<form method="post" action="/sharing/waiting/{{ w.id }}" class="asks">
+{% if mode == 'per_job_type' %}<label class="tick"><input type="checkbox" name="kind" value="1"> When I approve, let that kind go without asking for 30 days</label>{% endif %}
+<div class="acts"><button name="action" value="reject">Decline</button> <button class="primary" name="action" value="approve">Approve</button></div>
+</form>
+{% endblock %}

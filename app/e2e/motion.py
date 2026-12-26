@@ -106,7 +106,7 @@ class Checks:
     # ------------------------------------------------------------ what the reader does
 
     def loading(self, width: str) -> None:
-        for path in ("/", "/status", "/people", self.person, "/chats", "/log", "/checks", "/settings/account", "/settings/sharing", "/apps"):
+        for path in ("/", "/status", "/people", self.person, "/chats", "/log", "/checks", "/settings/account", "/settings/sharing", "/sharing", "/apps"):
             p = self.page(width, path)
             moved = p.evaluate("[...moved, ...folds]")
             self.check(f"nothing moves as {path if path != self.person else 'a person page'} loads", moved == [], moved)
