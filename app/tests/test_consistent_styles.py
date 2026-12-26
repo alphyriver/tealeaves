@@ -67,15 +67,8 @@ def test_the_strip_has_rows_for_each_screen_width():
         assert var in css
 
 
-def test_import_telegram_lines_use_the_section_style():
-    src = (TEMPLATES / "import.html").read_text()
-    section = src[src.index("<h2>Pull from Telegram</h2>"):src.index("</section>")]
-    lines = re.findall(r'<p class="([^"]*)">(?:Telegram API|Connected|Not connected)', section)
-    assert lines == ["key", "key", "key"]
-
-
 def test_bold_leads_in_telegram_cards_are_whole_sentences():
-    src = (TEMPLATES / "telegram.html").read_text()
+    src = (TEMPLATES / "add_chats.html").read_text().split('id="upload"')[0]
     leads = re.findall(r"<b>([^<]+)</b>(.)", src)
     assert leads, "the login card has bold leads"
     for text, after in leads:

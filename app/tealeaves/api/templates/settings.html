@@ -57,7 +57,7 @@ what it starts as. Changes apply from the next run.</p>
 </div>
 <div class="how">
 {%- if r.id == 'tg_chats' -%}
-<p>New chats: {{ new_chats }}.</p><a href="/telegram#chats">Choose which chats to pull</a>
+<p>New chats: {{ new_chats }}.</p><a href="/chats#new-chats">Choose what happens to new chats</a>
 {%- elif r.id == 'events' -%}
 <label class="tick off"><input type="checkbox" disabled> Not available yet</label>
 {%- elif r.fields|length > 1 -%}
@@ -66,7 +66,7 @@ what it starts as. Changes apply from the next run.</p>
 {% if r.id == 'routes' and not reviewer_on %}<p class="default">Sending to an outside model is No, so every job runs on your own model.</p>{% endif %}
 {%- else -%}
 {% for f in r.fields %}{{ control(f) }}{% endfor %}
-{%- if r.id == 'pull_time' %}<p class="default">{{ tz }} time. Nightly pulls are {{ 'on' if nightly else 'off' }}. <a href="/telegram">Turn nightly pulls on or off</a></p>{% endif %}
+{%- if r.id == 'pull_time' %}<p class="default">{{ tz }} time. Nightly pulls are {{ 'on' if nightly else 'off' }}. <a href="/add-chats#telegram">Turn nightly pulls on or off</a></p>{% endif %}
 {%- endif -%}
 </div>
 </div>

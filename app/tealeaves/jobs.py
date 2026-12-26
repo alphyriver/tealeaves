@@ -30,15 +30,17 @@ def dedupe_key(job_type: str, scope: dict) -> str:
 
 def enqueue(conn, job_type: str, scope: dict | None = None, priority: int = 100,
             delay_seconds: int = 0) -> int:
-    """Queue a job, or raise the priority of the same job already waiting. Returns the job's id either way."""
+    """Queue a job, or raise the priority of the same job already waiting. What a waiting job needs of the outside
+    model budget is forgotten, since what it would send has changed. Returns the job's id either way."""
     scope = scope or {}
     key = dedupe_key(job_type, scope)
     run_after = datetime.now(timezone.utc) + timedelta(seconds=delay_seconds)
     row = conn.execute(
         """INSERT INTO jobs (queue, type, scope, dedupe_key, priority, run_after)
            VALUES (%s, %s, %s, %s, %s, %s)
-           ON CONFLICT (dedupe_key) WHERE status IN ('pending', 'awaiting_approval', 'waiting_budget')
-           DO UPDATE SET priority = LEAST(jobs.priority, EXCLUDED.priority)
+           ON CONFLICT (dedupe_key)
+             WHERE status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')
+           DO UPDATE SET priority = LEAST(jobs.priority, EXCLUDED.priority), budget_tokens = NULL
            RETURNING id""",
         (queue_for(job_type), job_type, Jsonb(scope), key, priority, run_after),
     ).fetchone()
@@ -72,8 +74,40 @@ def finish(conn, job_id: int, status: str = "done", error: str | None = None) ->
     )
 
 
+def _copy_queued(conn, job_id: int, error: str) -> bool:
+    """Close a running job that was to go back in the queue when the same work was queued again meanwhile: two
+    waiting copies aren't allowed, and the newer one does the work (#307)."""
+    if not conn.execute(
+            """SELECT 1 FROM jobs j JOIN jobs l ON l.dedupe_key = j.dedupe_key AND l.id <> j.id
+               WHERE j.id = %s AND l.status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')
+               LIMIT 1""",
+            (job_id,)).fetchone():
+        return False
+    finish(conn, job_id, "done", f"{error[:3900]}; a newer copy is queued")
+    return True
+
+
+def again(conn, job_id: int, why: str) -> None:
+    """Run a job's work again from the start, when what it read went away while it ran: not a failed try."""
+    job_type, scope = conn.execute("SELECT type, scope FROM jobs WHERE id = %s", (job_id,)).fetchone()
+    enqueue(conn, job_type, scope)
+    finish(conn, job_id, "done", f"{why}; a newer copy is queued")
+
+
+def hold(conn, job_id: int, status: str, error: str, budget_tokens: int | None = None) -> None:
+    """Set a job aside in a waiting status until something else changes: the try doesn't count. budget_tokens: what
+    its request needs of the outside model budget, when it waits for that."""
+    if _copy_queued(conn, job_id, error):
+        return
+    conn.execute(
+        """UPDATE jobs SET status = %s, attempts = greatest(attempts - 1, 0), finished_at = now(), last_error = %s,
+                  budget_tokens = %s WHERE id = %s""", (status, error[:4000], budget_tokens, job_id))
+
+
 def wait_for_model(conn, job_id: int, error: str, seconds: int) -> None:
     """Back to pending for a model server that isn't answering: the try doesn't count."""
+    if _copy_queued(conn, job_id, error):
+        return
     conn.execute(
         """UPDATE jobs SET status = 'pending', attempts = greatest(attempts - 1, 0), last_error = %s,
                   run_after = now() + make_interval(secs => %s) WHERE id = %s""", (error[:4000], seconds, job_id))
@@ -82,7 +116,7 @@ def wait_for_model(conn, job_id: int, error: str, seconds: int) -> None:
 def fail(conn, job_id: int, attempts: int, error: str, max_attempts: int = 3) -> None:
     if attempts >= max_attempts:
         finish(conn, job_id, "failed", error[:4000])
-    else:
+    elif not _copy_queued(conn, job_id, error):
         conn.execute(
             """UPDATE jobs SET status = 'pending', last_error = %s,
                       run_after = now() + make_interval(secs => %s) WHERE id = %s""",
@@ -129,7 +163,7 @@ def recover_stale(conn, minutes: int | None = 120, max_attempts: int = 3) -> int
                 SELECT j.id, j.attempts >= %(max)s AS spent,
                        row_number() OVER (PARTITION BY j.dedupe_key ORDER BY j.id) > 1
                        OR EXISTS (SELECT 1 FROM jobs l WHERE l.dedupe_key = j.dedupe_key
-                                  AND l.status IN ('pending', 'awaiting_approval', 'waiting_budget')) AS queued
+                                  AND l.status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate')) AS queued
                 FROM jobs j WHERE j.status = 'running' {old})
             UPDATE jobs SET status = CASE WHEN o.spent OR o.queued THEN 'failed' ELSE 'pending' END,
                    finished_at = CASE WHEN o.spent OR o.queued THEN now() END,

@@ -101,7 +101,7 @@ def forget(conn, pid: int) -> dict:
                 "UPDATE chats SET counterpart_person_id = NULL WHERE counterpart_person_id = %(p)s",
                 "UPDATE sessions SET initiator_person_id = NULL WHERE initiator_person_id = %(p)s",
                 """DELETE FROM jobs WHERE scope->>'person_id' = %(ps)s
-                     AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'failed')"""):
+                     AND status IN ('pending', 'awaiting_approval', 'waiting_budget', 'waiting_gate', 'failed')"""):
         conn.execute(sql, {"p": pid, "ps": str(pid), "s": their_sessions})
 
     # Their name forms, hashed and linked to nobody, before the names go: a later training run of the name model

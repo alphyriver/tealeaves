@@ -18,7 +18,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, jobs
+from .. import db, eligible, jobs
 from ..llm import LLMError, ModelServerDown
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
@@ -26,7 +26,7 @@ from . import budget as tb
 from . import retrieval
 from . import tiny
 from . import topic_groups
-from .sessions import session_messages
+from .sessions import ends, in_part, read_counts, read_totals, session_messages
 
 log = logging.getLogger(__name__)
 
@@ -149,6 +149,7 @@ class Ctx:
         self.budget(job_type, system, schema).check(user)
         schema = answer_schema or SCHEMAS[schema or job_type]
         if route == "outside":
+            outbound.check_gate(self.conn, self.c)  # before the work of replacing names; send_to_outside checks again
             clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"outside:{job_type}")
             msgs = [{"role": "system", "content": clean.payload["system"]},
                     {"role": "user", "content": clean.payload["user"]}]
@@ -278,19 +279,19 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
     person_ids = [chat[1]] if chat[1] else []
     todo = sessions_needing_summary(ctx.conn, chat_id, version, model, tiny.skipped_sql(ctx.c))
     limit = int(ctx.c.get("analysis.max_session_messages") or 200)
-    done = trimmed = 0
+    done, reads = 0, []
     for sid, started, chash in todo:
-        rows = session_messages(ctx.conn, sid, limit)
+        whole = session_messages(ctx.conn, sid)
+        rows = ends(whole, limit)
         if not any(r[4] for r in rows):
             continue
         system = fill(template, owner=ctx.me_name)
         bud = ctx.budget("session_summary", system)
         sent, user = tb.keep_ends(rows, lambda rs: transcript(ctx, rs, started), bud)
-        user = tb.shorten(user, bud)  # one message longer than the whole window
-        ref = {"message_ids": [r[0] for r in sent], "content_hash": chash}
-        if len(sent) < len(rows):
-            ref["fit"] = {"messages": [len(sent), len(rows)]}
-            trimmed += 1
+        fitted = tb.shorten(user, bud)  # one message longer than the whole window
+        read = read_counts(len(whole), len(rows), len(sent), cut=fitted != user)
+        user = fitted
+        ref = {"message_ids": [r[0] for r in sent], "content_hash": chash, "read": read}
         res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid])
         _store(ctx, kind="summary",
                job_key=_job_key("session_summary", f"session:{sid}", chash, model, version),
@@ -305,15 +306,16 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
             jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=55 if retrieval.on(ctx.c) else 95)
         ctx.conn.commit()  # checkpoint after every session: a crash loses at most one
         done += 1
+        reads.append(read)
     # Reduce steps for this person, and the Self profile, once the map step is done.
     if chat[0] == "direct" and chat[1]:
         for t in ("open_loops", "topics", "person_labels"):
             jobs.enqueue(ctx.conn, t, {"person_id": chat[1]}, priority=60)
     jobs.enqueue(ctx.conn, "self_profile", {}, priority=80, delay_seconds=300)
     jobs.enqueue(ctx.conn, "rollups", {}, priority=50, delay_seconds=60)
-    out = {"chat_id": chat_id, "summarised": done, "pending_before": len(todo)}
-    if trimmed:
-        out["fit"] = f"{trimmed} of {done} conversations shortened to fit the model"
+    out = {"chat_id": chat_id, "summarised": done, "pending_before": len(todo), "read": read_totals(reads)}
+    if out["read"]["in_part"]:
+        out["fit"] = f"{out['read']['in_part']} of {done} conversations read in part"
     return out
 
 
@@ -367,6 +369,9 @@ def _allowed_person(ctx: Ctx, person_id: int) -> bool:
 
 # ---------------------------------------------------------------- open loops
 
+OPEN_LOOPS_MESSAGES = 120  # most messages of a conversation read for open loops, its start and end kept
+
+
 def job_open_loops(ctx: Ctx, scope: dict) -> dict:
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
@@ -379,7 +384,7 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
                job_key=_job_key("open_loops", f"person:{pid}", "rolling", ctx.model_for(ctx.route("open_loops")),
                                 version),
                supersede_prefix=f"open_loops|person:{pid}|", rows=[])
-        return {"loops": 0}
+        return {"person_id": pid, "loops": 0}
     sessions, chosen = _pick(ctx, "open_loops", sessions, None)
     ref_map, lines = _refs(sessions)
     other = _name(ctx, pid)
@@ -387,13 +392,15 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
     bud = ctx.budget("open_loops", system)
     # Chunk the transcripts by tokens so each call fits the model's context (#81); a session too long for one
     # call alone keeps its first and last messages.
-    blocks, shortened = [], 0
+    blocks, reads = [], {}
     for ref, started, _p in lines:
-        rows = session_messages(ctx.conn, ref_map[ref], 120)
+        whole = session_messages(ctx.conn, ref_map[ref])
+        rows = ends(whole, OPEN_LOOPS_MESSAGES)
         head = f"=== {ref} ({_fmt_time(started, ctx, start)}) ===\n"
         kept, block = tb.keep_ends(rows, lambda rs, head=head: head + transcript(ctx, rs, start), bud)
-        shortened += len(kept) < len(rows)
         blocks.append(tb.shorten(block, bud))
+        reads[ref_map[ref]] = read_counts(len(whole), len(rows), len(kept), cut=blocks[-1] != block)
+    shortened = sum(map(in_part, reads.values()))
     chunks = ["\n\n".join(blocks[i] for i in idx) for idx in tb.pack(blocks, bud)]
     loops, route, model = [], "local", ctx.llm.local_alias
     for ch in chunks:
@@ -410,13 +417,15 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
         owner = "me" if str(lp.get("owner")).lower() in ("me", "self", ctx.me_name.lower()) else "them"
         rows.append({"person_id": pid, "session_id": sid, "window_start": start, "window_end": end,
                      "route": route, "model": model, "prompt_version": version,
-                     "input_ref": {"session_ids": list(ref_map.values()), "fit": fit},
+                     "input_ref": {"session_ids": list(ref_map.values()), "fit": fit, "read": reads[sid]},
                      "payload": {"text": lp.get("text"), "owner": owner, "kind": lp.get("kind", "promise"),
                                  "status": lp.get("status", "open") if lp.get("status") in ("open", "done", "dropped") else "open"}})
+    _still_there(ctx, ref_map.values())
     _store(ctx, kind="open_loop", job_key=_job_key("open_loops", f"person:{pid}", "rolling", model, version),
            supersede_prefix=f"open_loops|person:{pid}|", rows=rows)
-    return {"person_id": pid, "loops": len(rows), "fit": f"{len(chunks)} call{'s' if len(chunks) != 1 else ''}"
-            + (f", {shortened} long conversation{'s' if shortened != 1 else ''} shortened" if shortened else "")}
+    return {"person_id": pid, "loops": len(rows), "read": read_totals(list(reads.values())),
+            "fit": f"{len(chunks)} call{'s' if len(chunks) != 1 else ''}"
+            + (f", {shortened} long conversation{'s' if shortened != 1 else ''} read in part" if shortened else "")}
 
 
 # ---------------------------------------------------------------- topics
@@ -527,6 +536,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
                      "input_ref": {"session_ids": sorted(sids), "fit": fit},
                      "payload": {"name": name, "session_ids": sorted(sids), "count": len(sids),
                                  "first_seen": times[0].isoformat(), "last_seen": times[-1].isoformat()}})
+    _still_there(ctx, ref_map.values())
     _store(ctx, kind="topic", job_key=_job_key("topics", f"person:{pid}", "all", model, version),
            supersede_prefix=f"topics|person:{pid}|", rows=rows)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
@@ -818,6 +828,25 @@ def _fit_words(fit: dict) -> str:
     return ", ".join(parts)
 
 
+def _still_there(ctx: Ctx, session_ids) -> None:
+    """Stop before storing a reading when a conversation it read was deleted during the model call: nothing would
+    delete the reading after that (#307). The job then runs again, on what is left. Kept until this commits, so a
+    delete starting now waits and then finds the reading."""
+    if not outbound.lock_sources(ctx.conn, session_ids):
+        raise outbound.SourceGone("a conversation this read was deleted meanwhile; it is made again from what is left")
+
+
+def _retire_left_out(ctx: Ctx, kind: str, pid: int, job_key: str, prefix: str) -> None:
+    """Retire a reading that isn't made again now, when it read a conversation in a chat kept out since (#307). Your
+    own profile only when that is known: one of its conversations grouped again says nothing about which chat."""
+    read = eligible.session_ids("f.input_ref")
+    left_out = eligible.rests_on_left_out(read, "f.person_id") if kind == "label" else eligible.read_left_out(read)
+    if ctx.conn.execute(
+            f"""SELECT EXISTS (SELECT 1 FROM findings f WHERE f.kind = %s AND f.person_id = %s
+                                AND f.superseded_by IS NULL AND {left_out})""", (kind, pid)).fetchone()[0]:
+        _store(ctx, kind=kind, job_key=job_key, supersede_prefix=prefix, rows=[])
+
+
 def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
@@ -826,13 +855,18 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     days = int(ctx.c.get("analysis.label_window_days") or 180)
     start, end = _window(ctx, days)
     words = ctx.conn.execute(
-        """SELECT coalesce(sum(word_count), 0) FROM messages m JOIN chats ch ON ch.id = m.chat_id
-           WHERE m.sender_person_id = %s AND ch.kind = 'direct' AND m.sent_at >= %s""", (pid, start)).fetchone()[0]
+        f"""SELECT coalesce(sum(word_count), 0) FROM messages m JOIN chats ch ON ch.id = m.chat_id
+           WHERE m.sender_person_id = %s AND ch.kind = 'direct' AND m.sent_at >= %s AND {eligible.CHAT}""",
+        (pid, start)).fetchone()[0]
+    prefix = f"person_labels|person:{pid}|"
+    planned = _job_key("person_labels", f"person:{pid}", f"{days}d", ctx.model_for(ctx.route("person_labels")), version)
     min_words = int(ctx.c.get("analysis.label_min_words") or 2000)
     if words < min_words:
+        _retire_left_out(ctx, "label", pid, planned, prefix)
         return {"skipped": f"only {words} words in the window (minimum {min_words})"}
     sessions = _person_sessions(ctx, pid, start, end)
     if not sessions:
+        _retire_left_out(ctx, "label", pid, planned, prefix)
         return {"skipped": "no summaries yet"}
     sessions, chosen = _pick(ctx, "person_labels", sessions, 200)
     ref_map, lines = _refs(sessions)
@@ -849,8 +883,9 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
     res, route, model = ctx.run("person_labels", system, body, [pid], session_ids=ref_map.values())
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
+    _still_there(ctx, ref_map.values())
     _store(ctx, kind="label", job_key=_job_key("person_labels", f"person:{pid}", f"{days}d", model, version),
-           supersede_prefix=f"person_labels|person:{pid}|",
+           supersede_prefix=prefix,
            rows=[{"person_id": pid, "window_start": start, "window_end": end, "route": route, "model": model,
                   "prompt_version": version, "input_ref": {"session_ids": list(ref_map.values()), "fit": fit},
                   "payload": labels, "confidence": conf}])
@@ -872,7 +907,9 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
                 AND ch.deleted_at IS NULL AND ch.skipped_reason IS NULL
            JOIN persons p ON p.id = ch.counterpart_person_id AND NOT p.excluded AND (p.tracked OR NOT %s)
            WHERE m.is_me AND m.sent_at >= %s""", (tracked_only, start)).fetchone()[0]
+    planned = _job_key("self_profile", "self", f"{days}d", ctx.model_for(ctx.route("self_profile")), version)
     if words < int(ctx.c.get("analysis.label_min_words") or 2000):
+        _retire_left_out(ctx, "self_profile", ctx.me, planned, "self_profile|self|")
         return {"skipped": f"only {words} of your words in the window"}
     sessions = ctx.conn.execute(
         """SELECT s.id, s.started_at, f.payload, p.display_name FROM sessions s
@@ -883,6 +920,7 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
            WHERE s.started_at >= %s ORDER BY s.started_at DESC LIMIT %s""",
         (tracked_only, start, None if retrieval.on(ctx.c) else 200)).fetchall()
     if not sessions:
+        _retire_left_out(ctx, "self_profile", ctx.me, planned, "self_profile|self|")
         return {"skipped": "no summaries yet"}
     sessions, chosen = _pick(ctx, "self_profile", sessions[::-1], None)
     ref_map = {f"S{i}": r[0] for i, r in enumerate(sessions, 1)}
@@ -907,6 +945,7 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
     res, route, model = ctx.run("self_profile", system, body, [], session_ids=ref_map.values())
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
+    _still_there(ctx, ref_map.values())
     _store(ctx, kind="self_profile", job_key=_job_key("self_profile", "self", f"{days}d", model, version),
            supersede_prefix="self_profile|self|",
            rows=[{"person_id": ctx.me, "window_start": start, "window_end": end, "route": route, "model": model,
@@ -960,8 +999,8 @@ def ask_sessions(c) -> int:
 
 def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, limit: int) -> list[tuple]:
     """The summarised conversations closest to the question, closest first: (session id, started, chat name,
-    payload, summary id). Excluded and deleted chats, excluded or forgotten people and superseded summaries are left
-    out, and so is a vector made from an earlier version of a summary (#278) until the indexer makes it again. With a
+    payload, summary id). Conversations that may not be analysed (eligible.py) and superseded summaries are left out,
+    and so is a vector made from an earlier version of a summary (#278) until the indexer makes it again. With a
     person, only their direct chat and group chats they are in; with dates, only conversations started in them.
 
     The distances are worked out for every conversation that passes the filters, and only then sorted (an exact
@@ -969,17 +1008,16 @@ def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, l
     afterwards, so a question narrowed to one person or a few weeks would read only the handful of those that are
     theirs. The table holds one vector per conversation, so the exact search stays quick."""
     return ctx.conn.execute(
-        """WITH candidates AS MATERIALIZED (
+        f"""WITH candidates AS MATERIALIZED (
                SELECT s.id, s.started_at, coalesce(p.display_name, ch.title, 'a chat') AS who, f.payload,
                       f.id AS summary_id, e.vector <=> %(v)s::vector AS distance
                FROM embeddings e
                JOIN sessions s ON s.id = e.ref_id
-               JOIN chats ch ON ch.id = s.chat_id AND NOT ch.excluded AND ch.deleted_at IS NULL
+               JOIN chats ch ON ch.id = s.chat_id
                LEFT JOIN persons p ON p.id = ch.counterpart_person_id
                JOIN findings f ON f.id = e.finding_id AND f.session_id = s.id AND f.kind = 'summary'
                     AND f.superseded_by IS NULL
-               WHERE e.scope = 'session' AND e.model = %(model)s
-                 AND (p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))
+               WHERE e.scope = 'session' AND e.model = %(model)s AND {eligible.CONVERSATION}
                  AND (%(pid)s::bigint IS NULL OR ch.counterpart_person_id = %(pid)s OR EXISTS (
                       SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(pid)s))
                  AND (%(start)s::date IS NULL OR s.started_at >= %(start)s::date::timestamp AT TIME ZONE %(tz)s)
@@ -1032,11 +1070,10 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
                         (scope["question_id"],)).fetchone() is None:
         return {"skipped": "the question was deleted while it was being answered"}
     still = ctx.conn.execute(
-        """SELECT f.id FROM findings f JOIN sessions s ON s.id = f.session_id
-           JOIN chats ch ON ch.id = s.chat_id AND NOT ch.excluded AND ch.deleted_at IS NULL
+        f"""SELECT f.id FROM findings f JOIN sessions s ON s.id = f.session_id
+           JOIN chats ch ON ch.id = s.chat_id
            LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND f.id = ANY(%s)
-             AND (p.id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))
+           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND f.id = ANY(%s) AND {eligible.CONVERSATION}
            FOR SHARE OF f""",
         (summary_ids,)).fetchall()
     if len({r[0] for r in still}) < len(summary_ids):

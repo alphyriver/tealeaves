@@ -137,6 +137,19 @@ def test_the_stacks_own_env_lines_never_reach_the_app_as_something_else():
     assert not (env_names & reads) - PASSED_ON - {"TEALEAVES_OIDC_ISSUER"}
 
 
+def test_ollama_and_the_worker_can_run_without_an_nvidia_gpu():
+    # WORKER_RUNTIME alone left the bundled Ollama asking for the nvidia runtime, so it couldn't start (#331).
+    runtimes = {name: s["runtime"] for name, s in _services().items() if "runtime" in s}
+    assert runtimes == {"worker": "${WORKER_RUNTIME:-nvidia}", "names-job": "${WORKER_RUNTIME:-nvidia}",
+                        "ollama": "${OLLAMA_RUNTIME:-nvidia}"}
+    own = yaml.safe_load((APP / "docker-compose.yml").read_text())["services"]
+    assert own["ollama"]["runtime"] == "${OLLAMA_RUNTIME:-nvidia}"
+    guide = (ROOT / "docs" / "install.md").read_text()
+    assert "(#without-an-nvidia-gpu)" in guide and "### Without an NVIDIA GPU" in guide
+    for name in ("WORKER_RUNTIME", "OLLAMA_RUNTIME"):
+        assert f"`{name}=runc`" in guide and re.search(rf"^# {name}=nvidia ", ENV.read_text(), re.M), name
+
+
 def test_the_example_env_sets_only_settings_tealeaves_reads_and_no_secret():
     lines = dict(re.findall(r"^# (TEALEAVES__[A-Z0-9_]+)=(\S.*?)(?:[ \t]+#.*)?$", ENV.read_text(), re.M))
     for must in ("TEALEAVES__STORAGE__PHOTOS", "TEALEAVES__STORAGE__S3__ENDPOINT", "TEALEAVES__STORAGE__S3__BUCKET",
@@ -157,3 +170,18 @@ def test_the_gateway_config_offers_the_aliases_the_app_asks_for():
         {m["litellm_params"]["model"] for m in bundled["model_list"]}
     assert inline["general_settings"] == bundled["general_settings"]
     assert inline["litellm_settings"] == bundled["litellm_settings"]
+
+
+def test_the_install_guide_downloads_what_each_release_carries():
+    """#329: from main, the files can be ahead of the released images and not start with them."""
+    guide = (ROOT / "docs" / "install.md").read_text()
+    files = set(re.findall(r"curl \S+ \S+ (\S+)", guide))
+    latest = "https://github.com/alphyriver/tealeaves/releases/latest/download/"
+    assert files == {latest + "compose.yaml", latest + "example.env"}
+    steps = yaml.safe_load((ROOT / ".github/workflows/release.yml").read_text())["jobs"]["publish"]["steps"]
+    upload, publish = (next(i for i, s in enumerate(steps) if what in s["run"])
+                       for what in ("gh release upload", "draft=false"))
+    assert upload < publish  # a published release can't change
+    run = steps[upload]["run"]
+    assert "file compose.example.yaml > compose.yaml" in run and "file .env.example > example.env" in run
+    assert 'gh release upload "$TAG" compose.yaml example.env' in run

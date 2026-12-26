@@ -1,0 +1,23 @@
+{% extends "base.html" %}{% from "_avatar.html" import avatar %}{% from "_chat_pull.html" import pull_form with context %}{% block title %}{{ c.title or '(no name)' }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/chats">Chats</a></p>{% endblock %}
+{% block body %}
+{% if said %}<p class="ok" role="status">{{ said }}</p>{% endif %}
+<p class="lede">{{ c.kind }}{{ ' chat' if c.kind == 'Direct' }}{% if c.pull == 'left' %}, left out of analysis{% elif c.pull == 'out' %}, kept out{% endif %}.
+{% if c.messages %}{{ "{:,}".format(c.messages) }} message{{ 's' if c.messages != 1 }} stored, {% if first.date() == c.last_stored.date() %}all from {{ first.strftime('%-d %B %Y') }}{% else %}from {{ first.strftime('%-d %B %Y') }} to {{ c.last_stored.strftime('%-d %B %Y') }}{% endif %}{% if sessions %}, in {{ "{:,}".format(sessions) }} conversation{{ 's' if sessions != 1 }}{% endif %}.{% else %}Nothing is stored from it.{% endif %}</p>
+{% if c.person %}<p><a href="/people/{{ c.person }}">Read about {{ c.title or 'this person' }}</a></p>{% endif %}
+
+<h2>Pulling</h2>
+<p class="key">{{ c.word }}.{% if c.note %} {{ c.note }}{% endif %}</p>
+{% if c.choices %}
+{{ pull_form(c, choices, back='chat') }}
+<p class="muted">{% if not c.pullable %}Telegram's chat list doesn't have this chat, so it only grows when you upload a newer export. {% endif %}Keeping it out leaves its messages stored but out of analysis, and no pull or upload adds to it. You can change this back.</p>
+{% endif %}
+
+{% if not (request.state.account and request.state.account.access == 'user') %}
+<section class="danger-zone" aria-labelledby="delete">
+<h2 id="delete">Delete this chat</h2>
+<p>Deleting removes the messages and everything made from them, and can't be undone. You see what goes, and choose whether later imports skip the chat, before anything is deleted.</p>
+<p><a class="button-link danger" href="/chats/{{ c.id }}/delete">Delete this chat</a></p>
+</section>
+{% endif %}
+{% endblock %}

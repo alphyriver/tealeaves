@@ -250,8 +250,8 @@ def test_a_long_conversation_keeps_its_ends_and_says_so(conn):
     chat_id, pid = _seed(conn, sessions=1, body_me=LUNCH * 6, body_them=CHINESE)
     ctx, res = _summarise(conn, chat_id, llm=SmallLLM(2300))
     ref = conn.execute("SELECT input_ref FROM findings WHERE kind = 'summary'").fetchone()[0]
-    assert ref["fit"]["messages"][1] == 4 and ref["fit"]["messages"][0] < 4 and len(ref["message_ids"]) < 4
-    assert res["fit"] == "1 of 1 conversations shortened to fit the model"
+    assert ref["read"] == {"original": 4, "selected": 4, "sent": len(ref["message_ids"])} and len(ref["message_ids"]) < 4
+    assert res["fit"] == "1 of 1 conversations read in part"
     _within(ctx, "session_summary", ctx.llm.calls)
 
 
@@ -270,7 +270,7 @@ def test_open_loops_chunks_fit_with_chinese_text(conn):
     ref = conn.execute("SELECT input_ref FROM findings WHERE kind = 'open_loop' LIMIT 1").fetchone()[0]
     assert ref["fit"]["chunks"] == len(calls)
     tight = _ctx(conn, llm=SmallLLM(3000))  # a conversation too long for one call keeps its ends
-    assert "shortened" in llm_jobs.job_open_loops(tight, {"person_id": pid})["fit"]
+    assert "read in part" in llm_jobs.job_open_loops(tight, {"person_id": pid})["fit"]
     _within(tight, "open_loops", [c for c in tight.llm.calls if c["job_type"] == "open_loops"])
 
 
