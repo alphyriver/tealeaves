@@ -30,7 +30,7 @@ Status key: **Done** (built and tested here), **Untested** (built, not yet run w
 | Grafana: six POC dashboards | Partial | 49 panel queries run; radar and calendar panels need the plugin, untested; topics stream graph left out |
 | Full `docker compose up` with NVIDIA runtime | Done | Running on the home server since the 0.6.1 deploy (2026-12-20) |
 | Encrypted nightly backups (pg_dump with age) | Untested | Built in 0.8.0 (#4): the backup service, the Status line and a restore drill that CI runs on synthetic data (`docs/backups.md`); not yet run on the home server |
-| Automated test suite | Done | Updated 2026-12-20: 66 test files in `app/tests`, many against a real Postgres 19 with pgvector. CI runs them on every pull request, with coverage at about 99.8% and a 90% minimum (archived issue 103); it also checks the Postgres 16 to 19 upgrade and takes screenshots of every page on the demo seed |
+| Automated test suite | Done | Updated 2026-12-20: 66 test files in `app/tests`, many against a real Postgres 19 with pgvector. CI runs them on every pull request, with coverage at about 99.8% and a 90% minimum (archived issue 103); it also restores a backup and takes screenshots of every page on the demo seed |
 
 Whether each of the eight POC acceptance checks in the design doc passes isn't recorded here yet.
 

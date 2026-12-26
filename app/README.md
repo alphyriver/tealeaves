@@ -486,7 +486,7 @@ every table in it, so give them a throwaway container, never the one with your c
 ```bash
 docker run -d --name tealeaves-test -p 5432:5432 \
   -e POSTGRES_USER=tealeaves -e POSTGRES_PASSWORD=tealeaves -e POSTGRES_DB=tealeaves \
-  pgvector/pgvector:0.8.7-pg19
+  pgvector/pgvector:1.0.0-pg19
 export DATABASE_URL=postgresql://tealeaves:tealeaves@localhost:5432/tealeaves
 python -m pytest tests -ra --cov --cov-report=term   # what CI runs; fails below 90% coverage
 ```

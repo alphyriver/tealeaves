@@ -1,17 +1,11 @@
-# The tealeaves Postgres image: Postgres 19 with pgvector, plus the Postgres 16 server files that pg_upgrade needs
-# to move data made before 0.6.1. On its first start with an empty data folder and Postgres 16 data mounted at
-# /var/lib/postgresql-16, it upgrades that data by itself (entrypoint.sh); otherwise it starts like the image it
-# is built on. docs/upgrading-postgres.md. The backup service runs it with tealeaves-backup.sh (docs/backups.md).
-FROM pgvector/pgvector:1.0.0-pg16 AS pg16
-
+# The tealeaves Postgres image: Postgres 19 with pgvector. It starts like the image it is built on, except that it
+# stops when it finds Postgres 16 data, which it can't read (entrypoint.sh, docs/postgres.md). The backup service
+# runs it with tealeaves-backup.sh (docs/backups.md). CI, the screenshots and the quick start use the same pgvector
+# version (tests/test_postgres_image.py).
 FROM pgvector/pgvector:1.0.0-pg19
-# Both images are Debian 12 with the same libraries, so the Postgres 16 files run here as they are; pgvector is
-# 0.8.7 in both, as pg_upgrade needs.
-COPY --from=pg16 /usr/lib/postgresql/16 /usr/lib/postgresql/16
-COPY --from=pg16 /usr/share/postgresql/16 /usr/share/postgresql/16
 COPY entrypoint.sh /usr/local/bin/tealeaves-postgres-entrypoint.sh
 # The backup service (#4) runs this image too, for a pg_dump that matches the server, and encrypts with age.
-# The upgrade takes Debian's security fixes released since the base image was built (the image scan, #159, fails on
+# apt-get upgrade takes Debian's security fixes released since the base image was built (the image scan, #159, fails on
 # a HIGH or CRITICAL finding that has a fix).
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends age \
  && rm -rf /var/lib/apt/lists/*
