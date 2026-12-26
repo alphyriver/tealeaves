@@ -82,6 +82,14 @@ def test_rotate_keeps_the_old_value_ten_minutes(conn, secrets):
     assert tokens.lookup(conn, new).id == tid
 
 
+def test_a_token_ends_only_as_the_form_offers(conn, secrets):
+    c = _client()
+    for odd in ("\u00b2", "9" * 12, "7"):
+        r, value = _new(c, expires=odd)
+        assert value is None and "Pick when the token stops working." in _flat(r.text)
+    assert conn.execute("SELECT count(*) FROM mcp_tokens").fetchone()[0] == 0
+
+
 def test_revoke_and_expiry_stop_a_token_at_once(conn, secrets):
     from tealeaves.mcp_server import tokens
     c = _client()

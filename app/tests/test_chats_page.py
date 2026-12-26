@@ -235,7 +235,8 @@ def test_a_chat_never_stored_can_be_kept_out_before_anything_comes_in(conn):
 def test_changes_to_a_chat_that_is_gone_or_to_nothing_are_refused(conn):
     ids = _seed(conn)
     gone = "/chats?error=That+chat+no+longer+exists."
-    assert _choose("out", chat="999999").headers["location"] == gone
+    for chat in ("999999", "\u00b2", "9" * 19):
+        assert _choose("out", chat=chat).headers["location"] == gone
     assert _choose("night", pid="nobody").headers["location"] == gone
     assert _choose("out", pid="nobody").headers["location"] == gone
     assert "error=Choose+whether" in _choose("maybe", chat=ids["Ben"]).headers["location"]
