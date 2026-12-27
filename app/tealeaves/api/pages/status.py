@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, health, jobs, photos, telegram_account as tg
+from ... import config as cfg, db, health, jobs, photos, schedules, telegram_account as tg
 from .. import figures, overview
 from .shared import render, TRACKED_PEOPLE
 
@@ -48,7 +48,7 @@ def _gpu_paused(conn, tz) -> dict | None:
     return {"kind": "gpu_hold", "by": hold["by"], "until": _since_day(hold["until"].astimezone(tz), datetime.now(tz))}
 
 
-BACKUP_STALE_DAYS = 2      # a backup older than this is a warning on Status (#4)
+BACKUP_STALE_DAYS = schedules.STALE_DAYS      # a backup older than this is a warning on Status (#4)
 BACKUP_STUCK_HOURS = 6     # a backup still marked running after this was stopped before it finished
 
 

@@ -94,8 +94,9 @@ def test_hours_set_in_the_environment_are_shown_and_locked(conn, monkeypatch):
 
 
 @needs_db
-def test_the_pull_says_when_it_runs_next_only_when_it_does(conn):
-    from tealeaves import config as cfg
+def test_the_pull_says_when_it_runs_next_only_when_it_does(conn, monkeypatch):
+    from tealeaves import config as cfg, telegram_account as tg
+    monkeypatch.setattr(tg, "state", lambda store: "logged_in")
     assert "UTC time. Nightly pulls are off." in _page()
     cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", True)
     conn.commit()
@@ -208,3 +209,36 @@ def test_a_form_left_open_whose_times_have_moved_saves_nothing(conn):
     said = _client().post("/settings/importing", data={"import.schedule": "05:00"}, follow_redirects=True)
     assert "Settings moved while that page was open, so nothing was saved." in _flat(said.text)
     assert said.url.path == "/settings/schedules" and cfg.Config.load(conn).get("import.schedule") == "0 3 * * *"
+
+
+@needs_db
+def test_a_backup_service_that_went_quiet_promises_no_next_run(conn):
+    from tealeaves import config as cfg
+    cfg.set_state(conn, "backup_schedule", {"at": "02:30", "tz": "UTC"})
+    conn.commit()
+    quiet = "Nothing has been heard from the backup service since"
+
+    def page():
+        conn.commit()
+        text = _page().split("Backups")[-1]
+        assert ("Next:" in text) is (quiet not in text)
+        return text
+    assert quiet not in page()   # it has just said when it runs
+    conn.execute("UPDATE settings SET updated_at = now() - interval '3 days' WHERE key = 'state.backup_schedule'")
+    assert quiet in page()   # and never tried
+    conn.execute("INSERT INTO backups (status, started_at) VALUES ('failed', now() - interval '1 day')")
+    assert quiet not in page()   # a try that failed shows that it runs
+    conn.execute("UPDATE backups SET started_at = now() - interval '50 hours'")
+    assert quiet in page() and "The last backup failed." in page()
+
+
+@needs_db
+def test_a_pull_is_promised_only_while_telegram_is_connected(conn, monkeypatch):
+    from tealeaves import config as cfg, telegram_account as tg
+    cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", True)
+    conn.commit()
+    for state in ("signed_out", "logged_in"):
+        monkeypatch.setattr(tg, "state", lambda store, state=state: state)
+        waits = "Pulls wait until Telegram is connected. Connect Telegram" in _page()
+        assert waits is (state != "logged_in") and ("UTC time. Next:" in _page()) is not waits
+        assert ("Pulls wait for Telegram" in _page()) is waits and ("Pulled every day" in _page()) is not waits

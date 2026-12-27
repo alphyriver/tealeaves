@@ -15,6 +15,7 @@ set -Eeuo pipefail
 
 BACKUP_DIR=${BACKUP_DIR:-/backups}
 AT=${BACKUP_AT:-02:30}
+MODE=${1:-run}
 KEEP_DAILY=${BACKUP_KEEP_DAILY:-7}
 KEEP_WEEKLY=${BACKUP_KEEP_WEEKLY:-4}
 RECIPIENT=${BACKUP_RECIPIENT_FILE:-/run/secrets/tealeaves/backup_age_recipient}
@@ -91,8 +92,9 @@ VALUES ('state.backup_schedule',
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE settings.value IS DISTINCT FROM EXCLUDED.value;
 SQL
 }
-# A setting this service can't use: say so in the log and, for Settings, in place of the schedule kept before.
-refuse() { say "$1"; tell "$1" || true; exit 1; }
+# A setting this service can't use: say so in the log and, for Settings, in place of the schedule kept before. A one-off
+# backup only says it: the service that runs every night can be another container, with settings of its own.
+refuse() { say "$1"; [ "$MODE" != run ] || tell "$1" || true; exit 1; }
 
 # When $1 (today, tomorrow) is at $AT. On the night the clocks go forward that time can be missing, which date refuses:
 # then it is as long before or after noon as on any other day, so an hour off, and never a night without a backup.
@@ -120,7 +122,7 @@ run() {
 [[ "$KEEP_DAILY" =~ ^[1-9][0-9]{0,3}$ ]] || refuse "BACKUP_KEEP_DAILY must be a whole number from 1, not $KEEP_DAILY"
 [[ "$KEEP_WEEKLY" =~ ^(0|[1-9][0-9]{0,3})$ ]] || refuse "BACKUP_KEEP_WEEKLY must be a whole number, not $KEEP_WEEKLY"
 
-case "${1:-run}" in
+case "$MODE" in
   run) run ;;
   once) once ;;
   *) say "usage: tealeaves-backup.sh [run|once]"; exit 2 ;;

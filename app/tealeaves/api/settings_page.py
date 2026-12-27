@@ -322,6 +322,8 @@ def summary(section: Section, c: cfg.Config, telegram: bool) -> str:
     if section.id == "importing":
         if not c.get("import.platforms.telegram.api_pull"):
             return "Pulled when you ask"
+        if not telegram:
+            return "Pulls wait for Telegram"
         if daily_time(schedules.pull_schedule(c)):
             return "Pulled every day"
         now = datetime.now(cfg.tz(c))

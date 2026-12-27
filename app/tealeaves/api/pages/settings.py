@@ -51,7 +51,9 @@ def _times(conn, c) -> dict:
     return {"now": f"{now:%H:%M}", "zone_from": zone,
             "pull": pull and schedules.when(pull, now), "pull_schedule": schedules.pull_schedule(c),
             "hours": hours and {**hours, "next": schedules.when(hours["next"], now)},
-            "backup": {**backup, "next": schedules.when(backup["next"], now)} if backup and "next" in backup else backup}
+            "backup": {**backup, "next": schedules.when(backup["next"], now),
+                       "silent": backup["silent"] and schedules.when(backup["silent"], now)}
+            if backup and "next" in backup else backup}
 
 
 @router.get("/settings", response_class=HTMLResponse)

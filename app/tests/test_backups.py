@@ -90,7 +90,12 @@ def test_the_service_says_when_it_runs_once_the_tables_are_there(tmp_path, conn)
         conn.execute(statement.replace(":'at'", "%(at)s::text").replace(":'tz'", "%(tz)s::text"), {"at": at, "tz": tz})
         assert cfg.get_state(conn, "backup_schedule") == {"at": at, "tz": tz}
     # a setting it stops at takes the schedule's place, so Settings promises no backup that won't come
-    assert script.count(" refuse ") == 3 and 'tell "$1" || true; exit 1; }' in script
+    assert script.count(" refuse ") == 3
+    refuse = re.search(r"^refuse\(\) .*$", script, re.M)[0]
+    for mode, told in (("run", "told no\n"), ("once", "")):   # a one-off backup leaves the service's record alone
+        out = subprocess.run(["bash", "-euc", f'MODE={mode}; say() {{ :; }}; tell() {{ echo "told $1"; }}\n{refuse}\nrefuse no'],
+                             capture_output=True, text=True)
+        assert (out.returncode, out.stdout) == (1, told)
     # it doesn't hold up the nights: the first try can come before the app has made the tables
     assert re.search(r"record_schedule &\n  while true", script)
 

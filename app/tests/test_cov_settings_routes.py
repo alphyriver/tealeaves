@@ -127,10 +127,11 @@ def test_each_section_sums_itself_up_in_a_few_words():
     assert s("account", {"me": {"names": ["Alex"]}}, True) == "1 name, Telegram connected"
     pulls = {"platforms": {"telegram": {"api_pull": True}}}
     assert s("importing", {}) == "Pulled when you ask"
-    assert s("importing", {"import": pulls}) == "Pulled every day"
-    weekly = s("importing", {"import": {**pulls, "schedule": "0 3 * * 1"}})
+    assert s("importing", {"import": pulls}, True) == "Pulled every day"
+    assert s("importing", {"import": pulls}) == "Pulls wait for Telegram"
+    weekly = s("importing", {"import": {**pulls, "schedule": "0 3 * * 1"}}, True)
     assert weekly.startswith("Next pull ") and weekly.endswith(" at 03:00")
-    assert s("importing", {"import": {**pulls, "schedule": "0 3 31 2 *"}}) == "No pull by itself: its schedule can't be read"
+    assert s("importing", {"import": {**pulls, "schedule": "0 3 31 2 *"}}, True) == "No pull by itself: its schedule can't be read"
     assert s("schedules", {}) == "UTC time" and s("schedules", {"timezone": "Asia/Tokyo"}) == "Asia/Tokyo time"
     assert s("analysis", {}) == "Tracked people" and s("analysis", {"analysis": {"tracked_only_llm": False}}) == "Everyone"
     assert s("sharing", {"analysis": {"outside": {"enabled": False}}}) == "Outside model off"
