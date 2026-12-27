@@ -123,3 +123,34 @@ def test_a_merge_is_recorded_with_what_each_entry_held(conn, twice):
     forget.forget(conn, fourth)
     assert conn.execute("SELECT count(*) FROM person_merges").fetchone()[0] == 0
     assert conn.execute("SELECT has_table_privilege('grafana_ro', 'person_merges', 'SELECT')").fetchone()[0] is False
+
+
+def test_a_followup_stays_listed_while_one_copy_of_its_chat_is_in(conn, twice):
+    """Keeping out the copy it was saved in must not hide it: the other copy has the same message, and isn't suggested."""
+    from tealeaves import follow_ups, people_merge
+    keep, gone, fid = twice
+    people_merge.merge_all(conn, (keep, gone), keep)
+    conn.execute("UPDATE follow_ups SET state = 'kept'")
+    its_chat = conn.execute("SELECT chat_id FROM follow_ups").fetchone()[0]
+
+    def where():
+        row = follow_ups.listed(conn, "kept", _today(conn))[0]
+        return conn.execute("SELECT chat_id FROM sessions WHERE id = %s", (row["sid"],)).fetchone()[0]
+    assert where() == its_chat  # the link opens the chat it was saved in
+    conn.execute("UPDATE chats SET excluded = true WHERE id = %s", (its_chat,))
+    assert where() not in (None, its_chat) and [f["id"] for f in follow_ups.to_check(conn, keep)] == [fid]
+    conn.execute("UPDATE chats SET excluded = true")
+    assert follow_ups.listed(conn, "kept", _today(conn)) == [] == follow_ups.to_check(conn, keep)
+
+
+def test_a_decision_is_known_under_the_other_name_too(conn):
+    """The two entries had different names, and a run after the merge words the follow-up with the one that is kept."""
+    from tealeaves import follow_ups, people_merge
+    _chat_id, keep = _chat(conn, 77, "Ana", [(5, [TABLE, "great", SECOND])])
+    _copy, gone = _chat(conn, 78, "Bea", [(5, [TABLE, "great", SECOND])])
+    _run(conn, gone, _model([(TABLE, "Remind Bea about the table", {})]))
+    follow_ups.save(conn, _finding(conn, gone), "done", _today(conn))
+    people_merge.merge_all(conn, (keep, gone), keep, "Ana")
+    conn.commit()
+    assert _run(conn, keep, _model([(TABLE, "Remind Ana about the table", {})]))["known"] >= 1
+    assert _suggested(conn) == []
