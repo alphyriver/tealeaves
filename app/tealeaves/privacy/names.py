@@ -313,11 +313,11 @@ class RemoteDetector:
 
         from .gate import address_place, straight
 
-        if address_place(self.url) == "outside":  # the texts hold every name there is to find (#467)
-            raise NameModelUnavailable(f"the names service at {self.url} is outside your network, so it was sent nothing")
         way = straight()
         out: list[list[tuple[int, int, float]]] = []
         for group in _batches(texts):
+            if address_place(self.url) == "outside":  # the texts hold every name there is to find (#467)
+                raise NameModelUnavailable(f"the names service at {self.url} is outside your network, so nothing is sent to it")
             try:
                 r = httpx.post(self.url + "/find", json={"texts": group}, timeout=self.timeout, **way)
                 r.raise_for_status()

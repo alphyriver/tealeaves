@@ -138,25 +138,35 @@ def _place_from_routes(routes: list[dict], alias: str) -> str:
 
 def _reader_from_routes(routes: list[dict], alias: str) -> str:
     """_place_from_routes for your own model, which still reads when it is outside, only never a name: so one whose
-    address the gateway doesn't show, or that it doesn't list at all, counts as outside (#467)."""
+    address the gateway doesn't show, or that only a route such as "*" can reach, counts as outside (#467). absent when
+    no route can reach it: that counts as outside too, but nothing was read there."""
     if not any(r.get("alias") == alias for r in routes):
-        return "outside"
+        return "outside" if any("*" in str(r.get("alias")) for r in routes) else "absent"
     place = _place_from_routes(routes, alias)
     return "outside" if place == "unlisted" else place
 
 
 def _reader_by_gateway(c, alias: str) -> str | None:
-    """Where the gateway says that your own model runs: None when it doesn't answer, so that an earlier record still
-    counts for a while, and unknown when what it answers isn't a list of models."""
+    """Where the gateway says that your own model runs, as _reader_from_routes does: None when it doesn't answer, so that
+    an earlier record still counts for a while, and unknown when what it answers isn't a list of models."""
+    import httpx
+
     from .. import runs
 
     try:
         routes = runs.read_routes(c)
+    except httpx.HTTPStatusError as e:
+        return None if _may_say_soon(e) else "unknown"
     except ValueError:
         return "unknown"
     except Exception:
         return None
     return None if routes is None else _reader_from_routes(routes, alias)
+
+
+def _may_say_soon(e) -> bool:
+    """Whether an error status from the gateway is one that passes by itself, rather than its answer."""
+    return e.response.status_code >= 500 or e.response.status_code in (408, 429)
 
 
 def gateway_place(c) -> str:
@@ -174,18 +184,19 @@ def _whose(c) -> tuple[str, str]:
     return str(c.get("llm.base_url") or ""), str(c.get("analysis.models.local") or "local-reader")
 
 
-def _keep(conn, key: str, place: str, base: str, alias: str) -> None:
+def _keep(conn, key: str, place: str, base: str, alias: str, read: bool = True) -> None:
     """Write a record of where a model runs, only when it changes or is RECORD_REFRESH_SECONDS old, so the database
-    isn't written every minute."""
+    isn't written every minute. read: whether the model can have read anything at that place."""
     from .. import config as cfg
 
     old = cfg.get_state(conn, key) or {}
-    if {place, old.get("place")} & set(OUTSIDE) and not cfg.get_state(conn, WAS_OUTSIDE_KEY) \
+    been = {place if read else None, old.get("place") if old.get("read", True) else None}
+    if been & set(OUTSIDE) and not cfg.get_state(conn, WAS_OUTSIDE_KEY) \
             and (key != EMBED_KEY or _embedded_before(conn, old)):
         cfg.set_state(conn, WAS_OUTSIDE_KEY, {"at": time.time()})  # kept: what was read there can't be called back
-    changed = (old.get("place"), old.get("base_url"), old.get("alias")) != (place, base, alias)
+    changed = (old.get("place"), old.get("base_url"), old.get("alias"), old.get("read", True)) != (place, base, alias, read)
     if changed or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
-        cfg.set_state(conn, key, {"place": place, "base_url": base, "alias": alias, "at": time.time(),
+        cfg.set_state(conn, key, {"place": place, "base_url": base, "alias": alias, "at": time.time(), "read": read,
                                   "was_lan": place == "lan" or _was_lan(old)})
 
 
@@ -214,16 +225,15 @@ def record_place(conn, c) -> str | None:
     """The worker's part (#102): read the gateway's routes and record where your own model runs, for the web app and
     the MCP server, which hold no key for the gateway. None, and nothing written, when the gateway doesn't answer here
     either: the last record then ages out to unknown."""
-
     base, alias = _whose(c)
     if gateway_outside(c):
         place = "outside"
     elif (place := _reader_by_gateway(c, alias)) is None:
         return None
-    else:
-        if place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
-            place = "unknown"
-    _keep(conn, PLACE_KEY, place, base, alias)
+    elif place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
+        place = "unknown"
+    read, place = place != "absent", "outside" if place == "absent" else place
+    _keep(conn, PLACE_KEY, place, base, alias, read)
     return place
 
 
@@ -258,7 +268,7 @@ def reader_place(c) -> str:
         said = _reader_by_gateway(c, key[1]) if cfg.read_secret("litellm_master_key", required=False) else None
         if said == "lan" and gateway_place(c) != "lan":
             said = "unknown"
-        place = said or _recorded_place(c)
+        place = "outside" if said == "absent" else said or _recorded_place(c)
         place = place if place in ("lan", "outside") else "unknown"
     with _PLACE_LOCK:
         _PLACE[key] = (place, time.monotonic())
@@ -303,7 +313,7 @@ def network_place(c, alias: str) -> str:
     try:
         routes = runs.read_routes(c)
     except httpx.HTTPStatusError as e:
-        if e.response.status_code >= 500 or e.response.status_code in (408, 429):  # it may well say in a moment
+        if _may_say_soon(e):
             raise ModelServerDown(f"the model gateway isn't answering ({e.response.status_code})", gateway=True) from e
         return "unlisted"
     except httpx.HTTPError as e:
@@ -522,7 +532,8 @@ REASONS = {
     ("extra_check", "outside"): "your own model is at an outside address, or its address isn't known, so the "
                                 "extra check doesn't run",
     ("extra_check", "down"): "your model isn't answering, so the extra check can't run",
-    ("reader", "outside"): "your own model is at an outside address, or the model gateway doesn't show its address",
+    ("reader", "outside"): "your own model is at an outside address, or the model gateway doesn't list it or doesn't "
+                           "show its address",
     ("reader", "unknown"): "where your own model runs couldn't be checked",
 }
 

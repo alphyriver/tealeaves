@@ -327,27 +327,38 @@ def test_a_names_service_outside_your_network_is_sent_nothing(conn, proxied, mon
     """The text it would look for names in holds them all (#467)."""
     from tealeaves.privacy import names
     way, find = proxied
-    with pytest.raises(names.NameModelUnavailable, match="is outside your network, so it was sent nothing"):
+    with pytest.raises(names.NameModelUnavailable, match="is outside your network, so nothing is sent to it"):
         find("https://8.8.8.8:8082")
     c = _cfg(anonymiser={"name_model": {"enabled": True, "url": "https://8.8.8.8:8082"}})
     check = next(ch for ch in gate.status(conn, c)["checks"] if ch["key"] == "name_model")
     assert (check["ok"], check["state"]) == (False, "outside")
     assert "the names service is at an address outside your network, so it is sent nothing" in gate.reasons(gate.status(conn, c))
+    from tealeaves import __main__ as cli
+    with pytest.raises(SystemExit, match="is outside your network, so nothing is sent to it"):
+        cli._name_detector(conn, c, "service")
     assert "/find" not in way["straight"] + way["by proxy"]
 
 
 @needs_db
-@pytest.mark.parametrize("said, place", [
-    ({}, "unknown"), ({"data": None}, "unknown"), ({"data": {"local-reader": {}}}, "unknown"), (["local-reader"], "unknown"),
-    ({"data": []}, "outside"), ({"data": [{"model_name": "*", "litellm_params": {"model": "ollama/*"}}]}, "outside")])
-def test_an_older_record_doesnt_outlive_an_answer(conn, monkeypatch, said, place):
-    """The gateway answered without a list, or doesn't list your own model: "on your network" ends at once (#467)."""
-    monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(200, json=said, request=httpx.Request("GET", url)))
+@pytest.mark.parametrize("said, place, read", [
+    ({}, "unknown", False), ({"data": None}, "unknown", False), ({"data": {"local-reader": {}}}, "unknown", False),
+    (["local-reader"], "unknown", False), ({"data": ["local-reader"]}, "unknown", False), (None, "unknown", False),
+    ({"data": [{"litellm_params": "ollama/x"}]}, "unknown", False), ("<html>", "unknown", False), (404, "unknown", False),
+    ({"data": []}, "outside", False), ({"data": [{"model_name": "another"}]}, "outside", False),
+    ({"data": [{"model_name": "*", "litellm_params": {"model": "ollama/*"}}]}, "outside", True)])
+def test_an_older_record_doesnt_outlive_an_answer(conn, monkeypatch, said, place, read):
+    """The gateway answered without a list, or doesn't list your own model: "on your network" ends at once (#467). Only
+    a route that takes any name can have let the model read something at an outside address."""
+    answer = {"text": said} if said == "<html>" else {"json": said}
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(
+        said if isinstance(said, int) else 200, request=httpx.Request("GET", url), **answer))
     c = _cfg()
     cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": c.get("llm.base_url"), "alias": "local-reader",
                                          "at": time.time()})
     conn.commit()
-    assert gate.record_place(conn, c) == place == cfg.get_state(conn, gate.PLACE_KEY)["place"]
+    assert gate.record_place(conn, c) == gate.record_place(conn, c) == place
+    assert cfg.get_state(conn, gate.PLACE_KEY)["place"] == place
+    assert bool(cfg.get_state(conn, gate.WAS_OUTSIDE_KEY)) == read
     conn.commit()
     gate._forget_place()
     monkeypatch.setattr(cfg, "read_secret", lambda name, required=True: "sk-test")

@@ -449,7 +449,7 @@ def test_the_name_model_extra_check_and_reader_checks(conn, monkeypatch):
     _routes(monkeypatch, [{"alias": "local-reader", "model": "anthropic/claude-x"}])
     assert gate.reasons(gate.status(conn, c)) == [
         "your own model is at an outside address, or its address isn't known, so the extra check doesn't run",
-        "your own model is at an outside address, or the model gateway doesn't show its address"]
+        "your own model is at an outside address, or the model gateway doesn't list it or doesn't show its address"]
     gate._forget_place()
     _routes(monkeypatch, None)
     assert gate.reasons(gate.status(conn, c)) == ["where your own model runs couldn't be checked"]
@@ -600,14 +600,14 @@ def test_gate_rows_say_each_state():
     assert details[4] == "Off in Settings, under Privacy checks."
     assert details[5].startswith("Off: your own model is at an outside address")
     assert details[6] == "Off: your model isn't answering."
-    assert details[7].startswith("At an outside address, or one that the model gateway doesn't show, so it is treated")
+    assert details[7].startswith("At an outside address, or the model gateway doesn't list it or doesn't show its address, so it is treated")
 
 
 def test_settings_say_why_an_outside_reader_reads_stand_ins(conn, monkeypatch):
     from tealeaves.api.settings_page import server_rows
     _routes(monkeypatch, [{"alias": "local-reader", "model": "anthropic/claude-x"}])
     (what, now, keys) = next(r for r in server_rows(_cfg()) if r[0] == "Summary model")
-    assert what == "Summary model" and "address outside your network, or doesn't show its address, so it reads stand-ins only" in now
+    assert what == "Summary model" and "address outside your network, doesn't list it or doesn't show its address, so it reads stand-ins only" in now
     gate._forget_place()
     _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/q"}])
     assert dict((w, n) for w, n, _k in server_rows(_cfg()))["Summary model"] == "local-reader, through the model gateway"

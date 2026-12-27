@@ -180,7 +180,7 @@ def _gate_rows(st: dict, tz) -> list[dict]:
         else:
             what = "Your own model"
             detail = {"lan": "On this network.",
-                      "outside": "At an outside address, or one that the model gateway doesn't show, so it is "
+                      "outside": "At an outside address, or the model gateway doesn't list it or doesn't show its address, so it is "
                                  "treated as outside: it reads stand-ins only and the extra check doesn't run.",
                       "unknown": "Where it runs couldn't be checked: the model gateway didn't answer, or gave no list "
                                  "of models."}[state]

@@ -228,6 +228,8 @@ def _name_detector(conn, c, kind: str):
         detector = names.for_anonymiser(c) or names.RemoteDetector(
             c.get("anonymiser.name_model.url") or "http://names:8082",
             float(c.get("anonymiser.name_model.timeout_seconds") or 60))
+        if gate.address_place(detector.url) == "outside":
+            sys.exit(f"anonymiser-eval: the names service at {detector.url} is outside your network, so nothing is sent to it")
         h = detector.health()
         if not h.get("ok"):
             sys.exit(f"anonymiser-eval: the names service at {detector.url} isn't answering")
