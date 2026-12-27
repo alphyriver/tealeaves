@@ -242,19 +242,24 @@ def in_chat(conn, chat_id: int, page: int, per_page: int = PAGE) -> dict:
             "last": min(page * per_page, total)}
 
 
-def conversation(conn, session_id: int, page: int, per_page: int = PAGE) -> dict | None:
-    """One conversation with a page of its messages, oldest first; None if it no longer exists."""
+def conversation(conn, session_id: int, page: int, per_page: int = PAGE, message: int | None = None) -> dict | None:
+    """One conversation with a page of its messages, oldest first, or the page that message is on; None if it no longer
+    exists."""
     info = conversations(conn, [session_id]).get(session_id)
     if info is None:
         return None
     base = SESSION_MESSAGES
     total = conn.execute("SELECT count(*) " + base, (session_id,)).fetchone()[0]
     pages = max(1, -(-total // per_page))
+    if message:
+        before = conn.execute("SELECT count(*) " + base + " AND (m.sent_at, m.id) < (SELECT sent_at, id FROM messages WHERE id = %s)",
+                              (session_id, message)).fetchone()[0]
+        page = before // per_page + 1
     page = min(max(page, 1), pages)
     rows = conn.execute(
-        "SELECT m.sent_at, m.is_me, p.display_name, m.body, m.media_type " + base +
+        "SELECT m.sent_at, m.is_me, p.display_name, m.body, m.media_type, m.id " + base +
         " ORDER BY m.sent_at, m.id LIMIT %s OFFSET %s", (session_id, per_page, (page - 1) * per_page)).fetchall()
     return {**info, "total": total, "page": page, "pages": pages, "first": (page - 1) * per_page + 1 if total else 0,
             "last": min(page * per_page, total),
-            "lines": [{"at": at, "me": me, "who": name, "text": body, "media": media}
-                      for at, me, name, body, media in rows]}
+            "lines": [{"at": at, "me": me, "who": name, "text": body, "media": media, "id": mid}
+                      for at, me, name, body, media, mid in rows]}

@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import how_made, run_links, tagged, titled %}{% from "_avatar.html" import avatar %}{% from "_people_actions.html" import said %}{% from "_coverage.html" import loop_read, summary_read %}{% from "_conversation.html" import read_it %}{% from "_follow_ups.html" import how_found %}{% block title %}{{ p.name }}{% endblock %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import how_made, run_links, tagged, titled %}{% from "_avatar.html" import avatar %}{% from "_people_actions.html" import said %}{% from "_coverage.html" import loop_read, summary_read %}{% from "_conversation.html" import read_it %}{% from "_follow_ups.html" import decided, follow_up, how_found %}{% block title %}{{ p.name }}{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/people">People</a> / {{ p.name }}</p>{{ avatar(p.id, p.name, p.picture, 'large') }}{% endblock %}
 {% block actions %}<div class="actions">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</div>{% endblock %}
 {% block body %}
@@ -9,10 +9,9 @@
 <p class="topics">{{ n }} message{{ 's' if n != 1 }}{% if s and s.mood %}, {{ s.mood }}{% endif %}{% if s and s.topics %}. {{ s.topics|join(', ') }}{% endif %}. {% if s %}{{ summary_read(read) }}{% endif %} {{ read_it(sid, started) }}</p></div>
 </div>{% endmacro %}
 {% macro every() %}{% for id, title, last in p.lists %}<p><a href="/chats/{{ id }}#conversations">See every conversation{% if p.lists|length > 1 %} in the chat {{ title or '(no name)' }}, last on {{ last.strftime('%-d %b %Y') }}{% endif %}</a></p>{% endfor %}{% endmacro %}
-{% macro follow_up(o) %}<li class="{{ 'theirs' if not o.mine }}">{{ o.text }}{% if o.at or o.plan %} <span class="muted" style="display:block">{{ 'A possible plan' if o.plan }}{% if o.at %}{{ ', from ' if o.plan else 'From ' }}{{ o.at.strftime('%-d %b %Y') }}{% set age = (p.today - o.at.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% endif %}</span>{% else %}<br>{% endif %}{{ loop_read(o.read) }}{{ read_it(o.sid, o.at) }}</li>{% endmacro %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg and not note %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
-{{ said(note, p.id) }}
+{{ said(note, p.id) }}{{ decided(decision, '/people/' ~ p.id) }}
 {% set m = p.monthly %}
 <article class="profile">
 <p class="standfirst">
@@ -61,17 +60,18 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% set partly = p.loops_read if p.tracked and p.loops_read and p.loops_read.in_part %}
 {% if p.follow_ups or partly %}
 <section class="wide" id="follow-ups">
-{{ titled('h2', 'Follow-ups', p.checked.loops) }}
-{% if p.follow_ups %}<p class="key">{{ how_found() }}</p>
+{% set rows = p.follow_ups|map(attribute='rows')|sum(start=[]) %}
+{{ titled('h2', 'Follow-ups', p.checked.loops if rows|rejectattr('id')|list or not rows) }}
+{% if p.follow_ups %}<p class="key">{{ how_found(rows) }}</p>
 <div class="pair">
 {% for g in p.follow_ups %}<div>
 <h3>{{ g.name }}</h3>
 {% if g.rows %}<ul class="loops">
-{% for o in g.rows[:6] %}{{ follow_up(o) }}
+{% for o in g.rows[:6] %}{{ follow_up(o, '/people/' ~ p.id, p.tomorrow, p.today, person=False) }}
 {% endfor %}</ul>
 {% if g.rows|length > 6 %}<details class="folded"><summary>Show {{ g.rows|length - 6 }} more<span class="visually-hidden"> under {{ g.name }}</span></summary>
 <ul class="loops">
-{% for o in g.rows[6:] %}{{ follow_up(o) }}
+{% for o in g.rows[6:] %}{{ follow_up(o, '/people/' ~ p.id, p.tomorrow, p.today, person=False) }}
 {% endfor %}</ul>
 {% if g.total > g.rows|length %}<p class="key">The newest {{ g.rows|length }} of {{ '{:,}'.format(g.total) }}.</p>{% endif %}
 </details>{% endif %}
@@ -305,6 +305,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <li>Your chats with them, both sides</li>
 <li>Their messages in group chats</li>
 <li>Every summary, label and figure about them, their picture, and your questions about them</li>
+{% if p.saved %}<li>{{ "{:,}".format(p.saved) }} follow-up{{ 's' if p.saved != 1 }} saved from your chats with them</li>{% endif %}
 </ul>
 {% with heading='h3' %}{% include "_can_stay.html" %}{% endwith %}
 <p>An entry with no name stays, so that later imports leave them out.</p>

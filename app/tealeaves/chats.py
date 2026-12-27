@@ -99,13 +99,15 @@ def preview(conn, chat_id: int) -> dict | None:
                       OR f.session_id IN (SELECT id FROM sessions WHERE chat_id = ch.id)),
                   (SELECT string_agg(DISTINCT CASE WHEN i.source = 'api' THEN 'Telegram pulls'
                                                    ELSE 'uploaded exports' END, ' and ') FROM imports i
-                      WHERE i.id IN (SELECT import_id FROM messages WHERE chat_id = ch.id))
+                      WHERE i.id IN (SELECT import_id FROM messages WHERE chat_id = ch.id)),
+                  (SELECT count(*) FROM follow_ups WHERE chat_id = ch.id)
            FROM chats ch WHERE ch.id = %s""", (chat_id,)).fetchone()
     if not row:
         return None
     people = _people_only_here(conn, chat_id, db.me_person_id(conn))
     return {"id": row[0], "title": row[1], "kind": row[2], "platform": row[3], "messages": row[4],
-            "sessions": row[5], "findings": row[6], "sources": row[7] or "", "people": [p[1] for p in people]}
+            "sessions": row[5], "findings": row[6], "sources": row[7] or "", "follow_ups": row[8],
+            "people": [p[1] for p in people]}
 
 
 def _forget_readings(conn, chat_id: int, session_ids: list[int]) -> list[int]:
@@ -169,6 +171,8 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         conn.execute("DELETE FROM messages WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM sessions WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM findings WHERE chat_id = %s", (chat_id,))
+        # What you decided about its follow-ups goes with it; the chat's row stays as a stub, so it doesn't cascade (#289).
+        conn.execute("DELETE FROM follow_ups WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM metric_rollups WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM metric_rollups_history WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM chat_members WHERE chat_id = %s", (chat_id,))

@@ -48,7 +48,7 @@ TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://192.168.1.10:8428
 
 ## Your own Grafana
 
-The files are in [`app/grafana`](https://github.com/kissahq/tealeaves/tree/main/app/grafana) in the repository.
+The files are in [`app/grafana` on GitHub](https://github.com/kissahq/tealeaves/tree/main/app/grafana) in the repository.
 
 1. Install the Business Charts plugin: `grafana cli plugins install volkovlabs-echarts-panel`, or
     `GF_INSTALL_PLUGINS=volkovlabs-echarts-panel` on the container. It draws the radar and calendar panels; everything

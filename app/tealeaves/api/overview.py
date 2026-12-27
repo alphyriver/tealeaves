@@ -79,9 +79,9 @@ def new_chats(conn, c) -> int:
 def _open_now(mine: int, theirs: int) -> str:
     """What is open with someone, by who follows it up; empty when nothing is."""
     if mine and theirs:
-        return f"Currently open: {_plural(mine, 'thing')} for you to follow up and {theirs:,} for them."
+        return f"Possibly open: {_plural(mine, 'thing')} for you to follow up and {theirs:,} for them."
     if mine or theirs:
-        return f"Currently open: {_plural(mine or theirs, 'thing')} for {'you' if mine else 'them'} to follow up."
+        return f"Possibly open: {_plural(mine or theirs, 'thing')} for {'you' if mine else 'them'} to follow up."
     return ""
 
 
@@ -108,10 +108,7 @@ def _changes(conn, since: datetime, tz=None) -> list[dict]:
            WHERE ch.kind = 'direct' AND {eligible.CONVERSATION} AND ch.counterpart_person_id = ANY(%(ids)s)
              AND s.started_at >= %(back)s
            GROUP BY 1""", {"since": since, "back": since - timedelta(weeks=USUAL_WEEKS), "ids": ids})}
-    loops = {pid: (mine, theirs) for pid, mine, theirs in conn.execute(
-        f"""SELECT f.person_id, count(*) FILTER (WHERE f.payload->>'owner' = 'me'),
-                   count(*) FILTER (WHERE f.payload->>'owner' = 'them')
-            {figures.OPEN_LOOPS} AND f.person_id = ANY(%s) GROUP BY 1""", (ids,))}
+    loops = figures.open_totals(conn, datetime.now(tz or since.tzinfo).date(), ids)
     reread = {r[0] for r in conn.execute(
         """SELECT DISTINCT person_id FROM findings WHERE kind = 'label' AND superseded_by IS NULL
              AND created_at >= %s AND person_id = ANY(%s)""", (since, ids))}

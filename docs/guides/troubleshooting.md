@@ -126,9 +126,10 @@ Test the checks, on the Requests page, lists each one with what is missing. Most
 **An AI client gets 401.** The token is wrong, was revoked or has expired. Make another on the Apps page.
 
 **An AI client gets 429.** It asked too often in a minute (`mcp.rate_limit_per_minute`), or its address sent 20 wrong tokens and
-has to wait up to 15 minutes.
+has to wait up to 15 minutes. A token that was revoked or has expired gets 401 and doesn't count as a wrong one, so it doesn't
+hold up the other apps at its address.
 
 ## Something else
 
-Look through the [open issues](https://github.com/kissahq/tealeaves/issues), or open one with the version from
+Look through the [open issues on GitHub](https://github.com/kissahq/tealeaves/issues), or open one with the version from
 `docker compose exec api python -c "import tealeaves; print(tealeaves.__version__)"` and what the log says.
