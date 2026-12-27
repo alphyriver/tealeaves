@@ -17,7 +17,7 @@ import logging
 import psycopg
 
 from . import config as cfg, jobs, logs
-from .llm import LLM, LLMError, ModelServerDown, embed_alias
+from .llm import LLM, LLMError, ModelServerDown, NotOnYourNetwork, PlaceUnknown, embed_alias
 from .privacy import gate
 
 log = logging.getLogger(__name__)
@@ -70,17 +70,17 @@ def resolve(conn, llm, queue: bool = True) -> int:
     that was for the same alias: another alias (analysis.models.embed) may be another model.
     Raises ModelServerDown when the gateway doesn't answer: which vectors may be used isn't known then. A change is
     committed at once, so that no other session waits on it while this one's model call runs. A job that began before
-    analysis.models.embed was changed carries on with its own alias, and that model isn't made the current one again."""
+    analysis.models.embed was changed carries on with its own alias, and that model isn't made the current one again.
+    Another model is recorded only while it runs on your network, asked now: nothing is sent to it otherwise (#408), so the
+    index that there is stays. NotOnYourNetwork or PlaceUnknown then, as LLM.embed raises them."""
     model, revision = llm.embed_identity()
     before = current(conn)
     if _for(conn, before, llm.embed_alias) and (model is None or _is(conn, before, model, revision)):
         return before
+    llm.embed_on_your_network()
     conn.execute("SELECT pg_advisory_xact_lock(%s)", (RECORD_LOCK,))
     before = current(conn)  # another process may have recorded it while this one waited
     c = cfg.Config.load(conn)
-    if before is not None and gate.embedding_refused(conn, c):  # nothing is sent to that model (#408), so the index stays
-        conn.commit()
-        return before
     first = conn.execute("SELECT NOT EXISTS (SELECT 1 FROM embedding_models)").fetchone()[0]
     same_alias = _for(conn, before, llm.embed_alias)
     if model is None and same_alias:
@@ -229,7 +229,7 @@ def check(conn, c) -> None:
         resolve(conn, llm, queue=indexing)
         if indexing:
             queue_missing(conn, llm.embed_alias)
-    except ModelServerDown:
+    except (ModelServerDown, NotOnYourNetwork, PlaceUnknown):
         conn.rollback()
     except psycopg.Error:
         raise

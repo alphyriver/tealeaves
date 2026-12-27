@@ -1108,7 +1108,11 @@ def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
     the conversation's older one; a summary deleted meanwhile gets none. With the embedding model outside your
     network, or its address not to be looked up, nothing is sent, and the job ends there: the worker queues it again
     once the model is on your network (#408)."""
-    model = embedding.resolve(ctx.conn, ctx.llm, queue=False)
+    try:
+        model = embedding.resolve(ctx.conn, ctx.llm, queue=False)
+    except (NotOnYourNetwork, PlaceUnknown) as e:
+        gate.note_skipped(ctx.conn)
+        return {"embedded": 0, "skipped": str(e)}
     rows = ctx.conn.execute(
         """SELECT f.id, f.session_id, f.payload->>'summary' FROM findings f
            WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (

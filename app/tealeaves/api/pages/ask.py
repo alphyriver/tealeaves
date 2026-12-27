@@ -95,6 +95,7 @@ def ask_question(request: Request, qid: int):
         hold = _gpu_paused(conn, tz) if q["state"] == "waiting" else None
         c = cfg.Config.load(conn)
         hours, indexing = c.get("analysis.llm_hours"), c.get("analysis.embeddings", True)
+        refused = gate.embedding_refused(conn, c)
     q["asked"] = q["asked"].astimezone(tz)
     if q["answered"]:
         q["answered"] = q["answered"].astimezone(tz)
@@ -103,7 +104,7 @@ def ask_question(request: Request, qid: int):
     cited = [convs[s] for s in q["cited"] if s in convs]
     others = sorted((c for s, c in convs.items() if s not in q["cited"]), key=lambda c: c["started"])
     return render(request, "ask_question.html", q=q, cited=cited, others=others,
-                  missing=len(q["read"]) - len(convs), ahead=ahead, hold=hold, llm_hours=hours, indexing=indexing)
+                  missing=len(q["read"]) - len(convs), ahead=ahead, hold=hold, llm_hours=hours, indexing=indexing, refused=refused)
 
 
 @router.post("/ask/{qid}/delete")

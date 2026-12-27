@@ -26,6 +26,9 @@ class Embedder(FakeLLM):
     def embed_identity(self):
         return self.model
 
+    def embed_on_your_network(self):
+        pass
+
     def embed(self, texts):
         self.asked += texts
         return [self.vector for _ in texts]
@@ -622,11 +625,60 @@ def test_the_worker_notices_another_model_by_itself(conn, chat, monkeypatch):
 def test_the_dashboards_role_cant_read_the_models(conn):
     assert conn.execute("SELECT has_table_privilege('grafana_ro', 'embedding_models', 'SELECT')").fetchone()[0] is False
 
+class Away(Embedder):
+    """Behind an alias whose model isn't on your network now: the calls that ask say so, as LLM's do (#408)."""
+
+    def __init__(self, model=NEW, error=None):
+        from types import SimpleNamespace
+
+        from tealeaves.llm import NotOnYourNetwork
+        super().__init__(model)
+        self.error, self.http = error or NotOnYourNetwork, SimpleNamespace(close=lambda: None)
+
+    def embed_on_your_network(self):
+        raise self.error("nothing was sent, because the model local-embed runs at an address outside your network")
+
+    def embed(self, texts):
+        self.embed_on_your_network()
+
+
+def _refusals():
+    from tealeaves.llm import NotOnYourNetwork, PlaceUnknown
+    return NotOnYourNetwork, PlaceUnknown
+
+
 @needs_db
-def test_a_model_outside_your_network_takes_no_place_in_the_record(conn, chat, monkeypatch):
-    """Nothing may be sent to it (#408), so the index that there is stays, and no indexing is queued to be refused."""
+@pytest.mark.parametrize("which", [0, 1])
+def test_a_model_outside_your_network_takes_no_place_in_the_record(conn, chat, monkeypatch, which):
+    """Nothing may be sent to it (#408), so the index that there is stays whole for when the alias is put back, and
+    nothing waits for the worker to have noticed."""
+    from tealeaves import embedding
+    from tealeaves.analysis import llm_jobs
+    error = _refusals()[which]
+    llm_jobs.job_embed_sessions(_ctx(conn, llm=Embedder()), {})
+    before, had = embedding.current(conn), _models(conn)
+    away = Away(error=error)
+    monkeypatch.setattr(embedding, "LLM", lambda c, conn=None: away)
+    embedding.check(conn, _cfg())
+    assert llm_jobs.job_embed_sessions(_ctx(conn, llm=away), {})["skipped"].startswith("nothing was sent")
+    with pytest.raises(error):
+        embedding.vectors(conn, away, ["a question"])
+    conn.rollback()
+    assert embedding.current(conn) == before and _models(conn) == had and _waiting(conn) == []
+    assert conn.execute("SELECT count(*) FROM embedding_models").fetchone()[0] == 1
+    # nor on the first look after the upgrade, when it would be given the vectors of the model from before
+    conn.execute("UPDATE embeddings SET embedding_model_id = NULL")
+    conn.execute("DELETE FROM embedding_models")
+    conn.commit()
+    embedding.check(conn, _cfg())
+    assert embedding.current(conn) is None and set(_models(conn).values()) == {None}
+
+
+@needs_db
+def test_another_model_on_your_network_is_told_apart_before_the_worker_has_looked(conn, chat, monkeypatch):
+    """The worker's record of where the model runs can be a minute old. Going by it, the new model's vectors would be
+    taken for the old one's."""
     import time
-    from types import SimpleNamespace
 
     from tealeaves import config as cfg, embedding
     from tealeaves.analysis import llm_jobs
@@ -634,15 +686,24 @@ def test_a_model_outside_your_network_takes_no_place_in_the_record(conn, chat, m
     c = _cfg()
     llm_jobs.job_embed_sessions(_ctx(conn, llm=Embedder()), {})
     before = embedding.current(conn)
-    conn.execute("DELETE FROM embeddings")  # something is waiting to be indexed
     cfg.set_state(conn, gate.EMBED_KEY, {"place": "outside", "base_url": c.get("llm.base_url"), "alias": "local-embed",
                                          "at": time.time()})
     conn.commit()
-    llm = Embedder(NEW)
-    llm.http = SimpleNamespace(close=lambda: None)
-    monkeypatch.setattr(embedding, "LLM", lambda c, conn=None: llm)
-    embedding.check(conn, c)
-    assert embedding.current(conn) == before and _waiting(conn) == []
-    cfg.set_state(conn, gate.EMBED_KEY, None)
-    embedding.check(conn, c)
-    assert embedding.current(conn) != before and _waiting(conn)
+    assert gate.embedding_refused(conn, c) == "outside"
+    made_by, _ = embedding.vectors(conn, Embedder(NEW), ["a question"])
+    assert made_by != before and embedding.current(conn) == made_by
+
+
+@needs_db
+def test_a_questions_page_doesnt_promise_an_index_while_nothing_is_sent(conn, chat, monkeypatch):
+    from tealeaves import ask
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.privacy import gate
+    qid = ask.ask(conn, "When was the last lunch?")
+    llm_jobs.job_ask(_ctx(conn, llm=Embedder()), {"question_id": qid})
+    conn.commit()
+    client = _client()
+    assert "Ask again once they are." in client.get(f"/ask/{qid}").text
+    monkeypatch.setattr(gate, "embedding_refused", lambda conn, c: "outside")
+    page = client.get(f"/ask/{qid}").text
+    assert "Nothing goes to the embedding model now, so they can't be indexed." in page and "Ask again once" not in page

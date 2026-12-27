@@ -800,6 +800,9 @@ def _fake_embedder(monkeypatch, vector=None, fail=False):
         def embed_identity(self):
             return "ollama/bge-m3", "aaaa"
 
+        def embed_on_your_network(self):
+            pass
+
         def embed(self, texts):
             if fail:
                 raise tealeaves.llm.ModelServerDown("down")

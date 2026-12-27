@@ -77,6 +77,9 @@ class FakeLLM:
     def embed_identity(self):
         return "ollama/bge-m3", "aaaa"
 
+    def embed_on_your_network(self):
+        pass
+
     def embed(self, texts):
         return [[0.01] * self.dims for _ in texts]
 

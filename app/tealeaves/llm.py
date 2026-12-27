@@ -433,11 +433,15 @@ class LLM:
             served = None
         return runs.model_behind(routes, served, self.embed_alias, runs.server_id(self.c, self.embed_alias))
 
+    def embed_on_your_network(self) -> None:
+        """Return only while the embedding model runs on your network, asked now (gate.require_on_network, #408)."""
+        from .privacy import gate
+        gate.require_on_network(self.c, self.embed_alias)
+
     def embed(self, texts: list[str]) -> list[list[float]]:
         """A vector for each text. The texts are summaries, questions and topic names, with names in them, so they go
         only to an embedding model on your network: where it runs is asked before every call (#408)."""
-        from .privacy import gate
-        gate.require_on_network(self.c, self.embed_alias)
+        self.embed_on_your_network()
         t0 = time.monotonic()
         try:
             r = self.http.post("/embeddings", json={"model": self.embed_alias, "input": texts, "disable_fallbacks": True})
