@@ -20,8 +20,8 @@ invented data before that, run the [demo](https://github.com/kissahq/tealeaves/b
 
 2. **Set two things in `.env`.** `ADMIN_PASSWORD` is the password you will sign in with, at least 12 characters. `TZ` and
     `TEALEAVES__TIMEZONE` are your time zone, such as `America/New_York`: remove the `#` in front of both. Every other line
-    can stay as it is. `docker compose config --quiet` should print
-    nothing.
+    can stay as it is. `docker compose config --quiet` should print nothing. Later, **Settings > Schedules** shows the time
+    zone and when each part runs next.
 
 3. **Start it:**
 

@@ -137,7 +137,7 @@ def test_nightly_pulls_are_switched_here(conn, logged_in):
     from tealeaves import config as cfg
     c = _client()
     page = c.post("/import/nightly", data={"on": "1"}).text
-    assert "Nightly pulls are on." in page and ">Stop nightly pulls</button>" in page and "Pulls run each night at 03:00." in page
+    assert "Nightly pulls are on." in page and ">Stop nightly pulls</button>" in page and "Pulls run every day at 03:00, UTC time." in page
     assert cfg.Config.load(conn).get("import.platforms.telegram.api_pull") is True
     assert "Nightly pulls are off." in c.post("/import/nightly", data={"on": "0"}).text
 

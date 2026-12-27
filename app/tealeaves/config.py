@@ -395,6 +395,12 @@ def unknown_keys(data: dict) -> list[str]:
     return sorted(out)
 
 
+def in_yaml(key: str) -> bool:
+    """Whether config.yaml itself has this top-level key: load_yaml has every default in it too."""
+    p = config_path()
+    return p.exists() and key in (yaml.safe_load(p.read_text()) or {})
+
+
 def load_yaml() -> dict:
     global _warned_old_names, _warned_unknown
     p = config_path()

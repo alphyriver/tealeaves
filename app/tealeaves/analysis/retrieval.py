@@ -4,7 +4,8 @@ With analysis.retrieval on, a job that has more summarised conversations in its 
 analysis.retrieval_sessions reads that many instead of the newest: half are the conversations whose summary is
 closest to the job's question (by their bge-m3 embedding, pgvector cosine distance), and half are spread evenly
 over the window, so a few salient moments don't crowd out ordinary weeks (which would skew trait ratings). A
-conversation without an embedding yet can only be picked by the spread. What was read, and how it was chosen, is
+conversation without an embedding yet can only be picked by the spread, and so can every one while the embedding model
+isn't on your network, as nothing is sent to it then (#408). What was read, and how it was chosen, is
 recorded on each finding (input_ref.chosen).
 
 Off by default: the issue's accuracy check (the profiles and open loops with full context on the 64k model, against
@@ -13,6 +14,8 @@ retrieval) runs on the server first.
 from __future__ import annotations
 
 import json
+
+from ..llm import NotOnYourNetwork
 
 # What each job looks for. Plain words: the embedding model reads them like a summary.
 QUERIES = {
@@ -57,19 +60,25 @@ def spread(items: list, n: int) -> list:
     return [items[round(i * step)] for i in range(n)]
 
 
-def choose(conn, llm, job_type: str, sessions: list[tuple], n: int) -> tuple[list[tuple], dict]:
+def choose(conn, llm, job_type: str, sessions: list[tuple], n: int,
+           match: bool = True) -> tuple[list[tuple], dict]:
     """sessions: (session id, started_at, ...) in time order. Returns the chosen ones, still in time order, and a
-    note of how they were chosen. Fewer than n sessions are all kept."""
+    note of how they were chosen. Fewer than n sessions are all kept. Without match,
+    and when the embedding model is refused, all of them are an even spread. PlaceUnknown is the caller's to wait on."""
     if len(sessions) <= n:
         return sessions, {"how": "all", "read": len(sessions), "of": len(sessions)}
     want_match = n // 2
     ids = [s[0] for s in sessions]
+    try:
+        query = _query_vector(llm, job_type) if match else None
+    except NotOnYourNetwork:
+        query = None
     rows = conn.execute(
         """SELECT e.ref_id FROM embeddings e
            JOIN findings f ON f.id = e.finding_id AND f.kind = 'summary' AND f.superseded_by IS NULL
            WHERE e.scope = 'session' AND e.model = %s AND e.ref_id = ANY(%s)
            ORDER BY e.vector <=> %s::vector LIMIT %s""",
-        (llm.embed_alias, ids, json.dumps(_query_vector(llm, job_type)), want_match)).fetchall()
+        (llm.embed_alias, ids, json.dumps(query), want_match)).fetchall() if query else []
     matched = {r[0] for r in rows}
     rest = [s for s in sessions if s[0] not in matched]
     spread_part = spread(rest, n - len(matched))

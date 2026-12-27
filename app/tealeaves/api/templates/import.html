@@ -23,7 +23,7 @@ TELEGRAM_API_HASH=your api_hash</pre></div></li>
 <div class="addrow"><p><span class="tag agree">Connected</span>
 {%- if running %} Pulling {{ running.chat or 'the chat list' }}{% if running.chats_total %}, {{ running.chats_done }} of {{ running.chats_total }} chats done{% endif %}. {{ "{:,}".format(running.arrived) }} new message{{ 's' if running.arrived != 1 }} so far.
 {%- elif pull_waiting %} A pull is starting. The importer picks it up within a minute.
-{%- else %} {% if next_pull %}Pulls run each night at {{ next_pull.strftime('%H:%M') }}.{% else %}Pulls run only when you ask.{% endif %}
+{%- else %} {% if not nightly %}Pulls run only when you ask.{% elif daily %}Pulls run every day at {{ daily }}, {{ tz }} time.{% elif next_pull %}Pulls run on the schedule {{ schedule }}. The next is {{ next_pull }}, {{ tz }} time.{% else %}No pull runs by itself, as the schedule {{ schedule }} can't be read. <a href="/settings/schedules">Choose a time</a>{% endif %}
 {%- if pulled %} The last one, {{ pulled.when }}, brought {{ "{:,}".format(pulled.new) }} message{{ 's' if pulled.new != 1 }}{% if pulled.chats %} from {{ "{:,}".format(pulled.chats) }} chat{{ 's' if pulled.chats != 1 }}{% endif %}.{% else %} None has finished yet.{% endif %}
 {%- endif %}</p>
 {% if running or pull_waiting %}<a class="button-link" href="/chats#imports">Follow the pull</a>
@@ -33,8 +33,8 @@ TELEGRAM_API_HASH=your api_hash</pre></div></li>
 <a class="button-link" href="/chats#new">Decide on {{ 'them' if new_chats != 1 else 'it' }}</a></div>
 {% elif not listed %}<div class="addrow"><p>A pull brings in only the chats you choose, so start with the list. Nothing is read from a chat until then.</p></div>
 {% elif not picked %}<div class="addrow"><p>No chat is chosen yet, so a pull brings nothing in.</p><a class="button-link" href="/chats">Choose chats</a></div>{% endif %}
-<div class="addrow"><p>{% if next_pull %}Nightly pulls are on, for {{ "{:,}".format(picked) }} chat{{ 's' if picked != 1 }}.{% else %}A pull brings in only what you chose: {{ "{:,}".format(picked) }} chat{{ 's' if picked != 1 }}.{% endif %}</p>
-<form action="/import/nightly" method="post"><input type="hidden" name="on" value="{{ '0' if next_pull else '1' }}"><button>{{ 'Stop nightly pulls' if next_pull else 'Pull each night' }}</button></form></div>
+<div class="addrow"><p>{% if nightly %}Nightly pulls are on, for {{ "{:,}".format(picked) }} chat{{ 's' if picked != 1 }}.{% else %}A pull brings in only what you chose: {{ "{:,}".format(picked) }} chat{{ 's' if picked != 1 }}.{% endif %}</p>
+<form action="/import/nightly" method="post"><input type="hidden" name="on" value="{{ '0' if nightly else '1' }}"><button>{{ 'Stop nightly pulls' if nightly else 'Pull each night' }}</button></form></div>
 </div>
 <details class="folded"><summary>How connecting works</summary>
 <p>tealeaves signs in to Telegram as you, with a code Telegram sends to your app, and keeps that session on this server, encrypted, to read your chats each night. Messages are only read, never sent or marked as read.</p>

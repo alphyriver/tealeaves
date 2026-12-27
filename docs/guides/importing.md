@@ -43,7 +43,7 @@ are only read, never sent or marked as read.
 4. Press **Get my chat list**, then switch on each chat to pull on the Chats page. A switch saves as you press it. To
     keep a chat out, select it there or open its own page. A chat kept out keeps what is stored, but is left out of the
     analysis, and no import adds to it. You also choose there what happens when a new chat appears.
-5. Press **Pull now**, or **Pull each night** for a run at 03:00 (`import.schedule`).
+5. Press **Pull now**, or **Pull each night** for a run at 03:00. **Settings > Schedules** changes the time (`import.schedule`).
 
 Each pull fetches messages newer than the last one stored and looks at the last 7 days again for edits. It also fetches the
 profile pictures of the people you track, and your own. They stay on your server;

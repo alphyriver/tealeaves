@@ -49,7 +49,7 @@ from a container. `127.0.0.1` there means the container itself: use the machine'
 **A job fails after three slow tries.** The model took over 10 minutes for one answer, which happens to long conversations
 [without a GPU](../install/local-models.md#without-an-nvidia-gpu). The timeout is under Settings, Server.
 
-**Nothing is summarised.** Only the people you track get summaries, and Settings, Analysis can limit them to some hours of the
+**Nothing is summarised.** Only the people you track get summaries, and Settings, Schedules can limit them to some hours of the
 day.
 
 **A person has no ratings.** They need about 2,000 words from that person (`analysis.label_min_words`).
