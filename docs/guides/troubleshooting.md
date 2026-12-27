@@ -92,6 +92,10 @@ The [reverse proxy guide](reverse-proxy.md) has an example for nginx, Caddy and 
 **"pg_dump or age stopped".** `docker compose logs backup` has the reason. The disk that `BACKUP_DIR` is on may be full, or the
 folder may not be writable for user 999.
 
+**"Can't be written", "can't be made" or "couldn't be put in".** The backup service couldn't use the folder that the message
+names. Check that the disk is there and not full, and that
+user 999 can write to the folder and owns the `.lock` in it.
+
 ## Signing in
 
 **The admin password is lost, or is refused.** `docker compose exec api cat /run/secrets/tealeaves/admin_password` prints the one
