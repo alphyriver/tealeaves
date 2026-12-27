@@ -283,6 +283,10 @@ def _batches(texts: list[str]) -> list[list[str]]:
     return out
 
 
+# NameModelUnavailable's message when the service took the text and then didn't answer: it was too slow, or it stopped.
+NO_ANSWER_RE = re.compile(r"didn't answer \((?:ReadTimeout|ReadError|RemoteProtocolError)\)")
+
+
 class RemoteDetector:
     """The names service, asked over HTTP. Raises NameModelUnavailable when it doesn't answer properly, or is outside
     your network, where no text goes; the error never holds any of the text."""

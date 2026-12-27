@@ -557,6 +557,47 @@ def test_your_own_model_outside_waits_for_a_names_service_that_cant_read_first(c
 
 
 @needs_db
+def test_a_text_that_stops_the_names_service_again_and_again_fails_its_job_only(conn, wire, monkeypatch):
+    """The service is busy with it for a while, so nothing can be read then, and it recovers in between. A service that is
+    down is waited for however long it takes (#467)."""
+    from tealeaves import jobs, worker
+    from tealeaves.privacy import names
+    real = cfg.read_secret
+    monkeypatch.setattr(cfg, "read_secret", lambda name, required=True: "sk-test" if name == "litellm_master_key" else real(name, required))
+    chat_id, _pid = _seed(conn)
+    for key, value in (("anonymiser.name_model.enabled", "true"), ("anonymiser.name_model.url", '"http://192.168.1.21:8082"')):
+        conn.execute("INSERT INTO settings (key, value, source) VALUES (%s, %s, 'ui')", (key, value))
+    conn.execute("DELETE FROM jobs")
+    job = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    conn.commit()
+    wire.at["local-reader"] = AWAY
+    monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": True})
+    service = {"busy": False, "error": "ReadTimeout"}
+
+    def find(self, texts):
+        if texts != ["Hello there."]:
+            service["busy"] = True
+        if service["busy"]:
+            raise names.NameModelUnavailable(f"the name model at home didn't answer ({service['error']})")
+        return [[] for _ in texts]
+    monkeypatch.setattr(names.RemoteDetector, "find", find)
+
+    def run():
+        service["busy"] = False  # it has recovered
+        gate._forget_place()
+        conn.execute("UPDATE jobs SET run_after = now()")
+        conn.commit()
+        worker.loop("gpu", threading.Event(), once=True)
+        return conn.execute("SELECT status, attempts FROM jobs WHERE id = %s", (job,)).fetchone()
+    service["error"] = "ConnectError"
+    assert [run() for _ in range(6)] == [("pending", 0)] * 6
+    service["error"] = "ReadTimeout"
+    assert [run() for _ in range(6)] == [("pending", 0)] * 3 + [("pending", 1), ("pending", 2), ("failed", 3)]
+    conn.execute("UPDATE jobs SET status = 'pending', attempts = 0 WHERE id = %s", (job,))  # Try again on Status
+    assert run() == ("pending", 0)
+
+
+@needs_db
 def test_your_own_model_outside_gets_nothing_while_a_saved_find_cant_be_read(conn, wire, monkeypatch):
     from tealeaves.privacy.anonymiser import UnreadableFinds
     _seed(conn)
