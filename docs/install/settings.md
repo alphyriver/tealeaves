@@ -90,8 +90,9 @@ of them, as the [threat model](../reference/threat-model.md) explains.
 **Keys as files.** Before 0.13.0, each key was a file in a `secrets` folder next to the compose file, named as in the table but
 in lower case (`secrets/s3_access_key`), except `secrets/pseudonym.key` and `secrets/session.key`. Those files still work. The `keys`
 service reads them through its group, so after adding one run `sudo chgrp -R 10001 secrets && sudo chmod -R g+rX secrets`. A line in `.env`, or a variable
-in the environment, with a value wins over the file. It keeps winning when a later command runs without it, until you change the
-file. To remove a key kept as a file, empty the file: deleting it leaves the copy in the volume.
+in the environment, with a value wins over the file, and an empty one removes the key whatever the file holds. That stays so when a later command runs without
+the line or variable, until you change the file. `docker compose logs keys` names the files that aren't used, and you can delete
+those. To remove a key by its file, empty the file: deleting it leaves the copy in the volume.
 
 To read a key from a file somewhere else, set `TEALEAVES_SECRET_<NAME>_FILE` to its path, with the name from the table: for
 example, `TEALEAVES_SECRET_PSEUDONYM_KEY_FILE`. The file must be mounted into the services that read it.
@@ -109,7 +110,7 @@ the two files can live in a repository, and any tool that runs Docker Compose ca
 
 Leave the keys out of the `.env` in the repository, and let the deploy tool set them as environment variables with the same
 names, from whatever secret store it uses. A variable in the environment that runs Compose wins over the same line in `.env`,
-for settings as well as keys. An empty one also wins: it clears a setting, and removes a key that comes from elsewhere. By hand, a second file outside the repository does the same:
+for settings as well as keys. An empty one also wins: it clears a setting, and removes a key, also one that a file in `secrets` holds. By hand, a second file outside the repository does the same:
 
 ```bash
 docker compose --env-file .env --env-file /path/to/keys.env up -d

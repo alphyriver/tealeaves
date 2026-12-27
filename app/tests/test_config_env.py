@@ -290,7 +290,7 @@ def test_keys_takes_secrets_from_the_environment_and_these_win(tmp_path, capsys)
     assert "set from the environment: pseudonym.key, admin_password, s3_access_key" in out
     assert not any(v in out for v in ("from-env", restored, "a long password", "111"))
     again = keys.prepare(dest, src, env=env)
-    assert again == keys.Prepared()
+    assert again == keys.Prepared(unused=["s3_access_key"])
 
     # a changed value takes effect, also of the admin password; the other made ones are kept, and the log says so
     env |= {"S3_ACCESS_KEY": "new", "PSEUDONYM_KEY": another, "ADMIN_PASSWORD": "another long one"}
@@ -313,16 +313,34 @@ def test_only_an_empty_line_removes_a_key_and_a_missing_one_leaves_it(tmp_path, 
     assert "nothing changed" in capsys.readouterr().out
     assert {p.name: p.read_text() for p in dest.iterdir()} == before and before["backup_age_recipient"] == "age1x"
     keys.main(str(dest), env={"S3_ACCESS_KEY": "", "ADMIN_PASSWORD": "", "POSTGRES_PASSWORD": ""})
-    assert "empty until you add it: s3_access_key\n" in capsys.readouterr().out
+    assert "removed: s3_access_key\n" in capsys.readouterr().out
     after = {p.name: p.read_text() for p in dest.iterdir()}
     assert after == before | {"s3_access_key": ""}   # and a made one can't be removed
 
-    # with a file in ./secrets, an empty line leaves the file's value, as example.env's lines are empty when switched on
+    # A file in ./secrets doesn't keep it: the line is what .env and the docs say removes a key. Nor does it bring it back.
     src = tmp_path / "supplied"
     src.mkdir()
-    (src / "s3_access_key").write_text("from the folder")
-    keys.main(str(dest), str(src), env={"S3_ACCESS_KEY": ""})
-    assert (dest / "s3_access_key").read_text() == "from the folder"
+    (src / "mcp_token").write_text("t")
+    for env in ({"MCP_TOKEN": ""}, {"MCP_TOKEN": ""}, {}):
+        keys.main(str(dest), str(src), env=env)
+        out = capsys.readouterr().out
+        assert (dest / "mcp_token").read_text() == "" and ("removed: mcp_token\n" in out) == ("nothing changed" not in out)
+        assert "in the secrets folder but not used: mcp_token. A line" in out
+
+
+def test_an_upgraded_install_loses_a_key_kept_as_a_file_when_its_line_is_empty(tmp_path):
+    """The key came from the file only, before there was a line for it, so nothing is on record yet."""
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    (src / "mcp_token").write_text("from the folder")
+    keys.prepare(dest, src)
+    done = keys.prepare(dest, src, env={"MCP_TOKEN": ""})
+    assert (dest / "mcp_token").read_text() == "" and done.removed == done.unused == ["mcp_token"] and not done.empty
+    assert keys.prepare(dest, src, env={}).unused == ["mcp_token"] and (dest / "mcp_token").read_text() == ""
+    # Before the key ever had a value, an empty line is only a line nobody filled in: a file made later is used.
+    keys.prepare(dest, src, env={"S3_ACCESS_KEY": ""})
+    (src / "s3_access_key").write_text("new")
+    assert keys.prepare(dest, src, env={}).copied == ["s3_access_key"]
 
 
 def test_an_older_file_never_wins_over_the_key_the_environment_gave_last(tmp_path, capsys):
@@ -360,6 +378,21 @@ def test_an_older_file_never_wins_over_the_key_the_environment_gave_last(tmp_pat
     (src / "s3_access_key").write_text("old-s3")
     keys.main(str(dest), str(src), env={})
     assert used()["s3_access_key"] == "old-s3" and used()["backup_age_recipient"] == "age1new"
+    # a key given while there was no file, or before the folder came back: the file that turns up may be as old as any
+    keys.main(str(dest), str(src), env={**tool, "OIDC_CLIENT_SECRET": "new-oidc"})
+    away = src.rename(tmp_path / "away")
+    for env in ({}, tool, {}):
+        keys.main(str(dest), str(src), env=env)
+    away.rename(src)
+    (src / "oidc_client_secret").write_text("old-oidc")
+    capsys.readouterr()
+    for _ in range(2):
+        keys.main(str(dest), str(src), env={})
+        assert used() == new and (dest / "oidc_client_secret").read_text() == "new-oidc"
+        assert "but not used: backup_age_recipient, oidc_client_secret, s3_access_key, mcp_token." in capsys.readouterr().out
+    (src / "oidc_client_secret").write_text("newest-oidc")   # until it is changed there
+    keys.main(str(dest), str(src), env={})
+    assert (dest / "oidc_client_secret").read_text() == "newest-oidc"
     # a record that can't be read is made again
     (dest / keys.FROM_ENV).write_text("{half")
     keys.main(str(dest), str(src), env=tool)
