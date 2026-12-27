@@ -93,6 +93,6 @@ Nothing has been read yet. The first import is listed below as it runs.
 {% for q in queues %}<tr><td>{{q[0]}}</td><td>{{q[1]}}</td><td>{{q[2]}}</td></tr>{% endfor %}</table>
 <p class="muted">Counts include jobs that finished in the last day.</p>
 </details>
-{% set src = source() %}<p class="key" data-key="source">tealeaves {{ src.version }}, free software under the GNU AGPL. <a href="{{ src.url }}" rel="noreferrer">Source code</a></p>
+{% set src = source() %}<p class="key" style="margin-top:1.5rem" data-key="source">tealeaves {{ src.version }}, free software under the GNU AGPL. <a href="{{ src.url }}" rel="noreferrer">Source code</a></p>
 <script src="{{ asset('live.js') }}" defer data-key="live-script"></script>
 {% endblock %}
