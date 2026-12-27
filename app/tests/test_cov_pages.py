@@ -328,7 +328,7 @@ def test_forget_needs_the_word_and_refuses_yourself_and_nobody(conn, monkeypatch
     assert res.headers["location"] == "/people?error=No+such+person."
     asked = []
 
-    monkeypatch.setattr(push, "forget_people", lambda c, pids: asked.extend(pids) or " Still there: their figures.")
+    monkeypatch.setattr(push, "forget_people", lambda c, pids, *_: asked.extend(pids) or " Still there: their figures.")
     res = client.post(f"/people/{pid}/forget", data={"confirm": " Forget "}, follow_redirects=False)
     _, q = _loc(res)
     assert q["msg"].startswith("Forgotten. 6 messages")  # still forgotten when the metrics store is away, and it says so

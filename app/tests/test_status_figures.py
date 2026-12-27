@@ -2,6 +2,7 @@
 pace of now, figures sent only where there is an address for them, and the time zone nobody set. Needs DATABASE_URL
 (see conftest.py); skipped without it.
 """
+import html
 import os
 import time
 
@@ -281,6 +282,50 @@ def test_forgetting_someone_deletes_their_figures_where_they_were_sent_before(co
     assert servers.forgotten()[-1][0] == "second:8428"
     assert "Still there: their figures" in said and "http://first:8428 didn't answer" in said and "second" not in said
     assert f'{{job=~"tealeaves_.*",person="p{pid:03d}"}}' in said and "Ben" not in said
+
+
+@pytest.mark.parametrize("selected", [True, False])
+def test_figures_left_after_a_merge_are_said_and_asked_for_again(conn, monkeypatch, selected):
+    """Someone merged away has no page any more, so nobody could ask for their figures later."""
+    from fastapi.testclient import TestClient
+    from tealeaves import config as cfg
+    from tealeaves.api.app import app
+    from tealeaves.metrics import push
+    servers = Servers(monkeypatch, "first:8428")
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://first:8428")
+    push.push(conn, cfg.Config.load(conn))
+    monkeypatch.delenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL")
+    keep, gone = (conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (n,)).fetchone()[0]
+                  for n in ("Ann Example", "Ann E"))
+    conn.commit()
+    servers.up.clear()
+    client = TestClient(app)
+    if selected:
+        page = client.post("/people/merge", data={"id": [keep, gone], "keep": keep, "back": ""}).text
+    else:
+        page = client.post(f"/people/{keep}/merge/{gone}").text
+    page = html.unescape(page)
+    assert "Merged into" in page and "Still there: " in page and "http://first:8428 didn't answer or refused" in page
+    assert f'person="p{gone:03d}"' in page
+    assert cfg.get_state(conn, push.LEFT) == {"http://first:8428": [gone]}
+    conn.rollback()
+    servers.up.add("first:8428")
+    ben, said = _forget(conn, "Ben Example")
+    assert f'person=~"p{gone:03d}|p{ben:03d}"' in servers.forgotten()[-1][1] and "Still there" not in said
+    assert cfg.get_state(conn, push.LEFT) == {} and push.left_behind(conn, "theirs") == ""
+
+
+@pytest.mark.parametrize("proof, said", [("a finished push", False), ("a fingerprint", True)])
+def test_a_finished_push_is_no_proof_where_the_address_is_set_to_nothing(conn, monkeypatch, proof, said):
+    """Up to 0.12.0 a push with nowhere to go finished too, so such an install may never have sent anything."""
+    from tealeaves import config as cfg, jobs
+    from tealeaves.metrics import push
+    Servers(monkeypatch)
+    jobs.finish(conn, jobs.enqueue(conn, "metrics_push", {}), "done")
+    if proof == "a fingerprint":
+        cfg.set_state(conn, push.ROLLUPS_SENT, proof)
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "")
+    assert ("Still there" in _forget(conn, "Ana Example")[1]) is said
 
 
 def test_a_push_that_stops_on_the_way_is_remembered_too(conn, monkeypatch):

@@ -363,7 +363,7 @@ def test_three_people_become_one(conn, people, monkeypatch):
     from tealeaves.api.pages import people as web
     forgotten = []
 
-    monkeypatch.setattr(web.push, "forget_people", lambda c, pids: forgotten.extend(pids) or " Still there.")
+    monkeypatch.setattr(web.push, "forget_people", lambda c, pids, *_: forgotten.extend(pids) or " Still there.")
     client = _client()
     three = [people[n] for n in ("Ann", "Ben", "Cat")]
     messages = conn.execute("SELECT count(*) FROM messages WHERE sender_person_id = ANY(%s)", (three,)).fetchone()[0]

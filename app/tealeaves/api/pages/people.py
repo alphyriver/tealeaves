@@ -264,7 +264,7 @@ def merge_selected_now(id: list[str] = Form([]), keep: int = Form(0), name: str 
     except (LookupError, ValueError):  # someone changed since the page was drawn: nothing is merged, look again
         return RedirectResponse("/people/merge?" + urlencode({"id": ids, "back": back, "changed": 1}, doseq=True),
                                 status_code=303)
-    push.forget_people(c, res["gone"])
+    push.forget_people(c, res["gone"])  # what it couldn't delete is said by people_actions.note
     return RedirectResponse(_people_back(back, done="merge", ids=[res["kept"]]), status_code=303)
 
 
@@ -476,6 +476,7 @@ def merge_people(pid: int, other: int, name: str = Form("")):
             res = people_merge.merge(conn, keep, gone, name or None)
         except (LookupError, ValueError):
             return _go(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."), "/people")
-    push.forget_people(c, [gone])
+    left = push.forget_people(c, [gone], "the merged person's old figures")
     msg = f"Merged into {res['name']}. Figures are counted again{', and the profile is rebuilt' if res.get('rebuild') else ''}."
+    msg += left
     return RedirectResponse(f"/people/{keep}?msg=" + quote_plus(msg), status_code=303)
