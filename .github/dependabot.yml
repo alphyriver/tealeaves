@@ -47,7 +47,7 @@ updates:
 
   # The images app/docker-compose.yml runs beside tealeaves (ollama, litellm, VictoriaMetrics, Grafana), pinned to
   # versions so an update is a reviewed pull request, not whatever "latest" was on the day of a pull. Those in
-  # docker/, which each release carries, move in the same one (tests/test_compose_example.py).
+  # docker/, which each release carries, move in the same one (tests/test_docker_folder.py).
   - package-ecosystem: docker-compose
     directories: [/docker, /app]
     schedule:

@@ -162,6 +162,35 @@ def _rpc(client, value, method, params=None):
                        json={"jsonrpc": "2.0", "id": 1, "method": method, **({"params": params} if params else {})})
 
 
+def test_the_server_token_can_be_turned_off_on_the_page_and_stays_off(conn, secrets, monkeypatch):
+    """#372: the page used to say to delete a file, which the next start made again."""
+    from starlette.testclient import TestClient
+    from tealeaves.mcp_server import server
+    client = _client()
+    assert "server token" not in client.get("/apps").text   # a new install has none
+    (secrets / "mcp_token").write_text("server-secret")
+    page = client.get("/apps").text
+    assert "Turn off the server token" in page and "secrets/mcp_token" not in page
+    with TestClient(server.build_app()) as mcp:
+        assert _rpc(mcp, "server-secret", "tools/list").status_code == 200
+        r = client.post("/apps/server-token", data={"on": "0"}, follow_redirects=False)
+        assert r.status_code == 303 and "refused+from+now+on" in r.headers["location"]
+        assert _rpc(mcp, "server-secret", "tools/list").status_code == 401   # from the next call, with no restart
+        page = client.get("/apps").text
+        assert "Turned off: apps that use it are refused." in page and 'aria-label="Turn on the server token"' in page
+        client.post("/apps/server-token", data={"on": "1"})
+        assert _rpc(mcp, "server-secret", "tools/list").status_code == 200
+        (secrets / "mcp_token").write_text("changed")   # as the keys step does with a changed MCP_TOKEN
+        assert _rpc(mcp, "changed", "tools/list").status_code == 200
+        assert _rpc(mcp, "server-secret", "tools/list").status_code == 401
+        monkeypatch.setenv("TEALEAVES__MCP__SERVER_TOKEN", "false")
+        assert _rpc(mcp, "changed", "tools/list").status_code == 401
+    page = client.get("/apps").text
+    assert "Set by TEALEAVES__MCP__SERVER_TOKEN" in page and 'action="/apps/server-token"' not in page
+    r = client.post("/apps/server-token", data={"on": "1"}, follow_redirects=False)
+    assert "error=" in r.headers["location"]
+
+
 def test_tokens_scope_and_call_record_through_the_server(conn, secrets):
     from starlette.testclient import TestClient
     from tealeaves.mcp_server import server, tokens
@@ -195,7 +224,7 @@ def test_tokens_scope_and_call_record_through_the_server(conn, secrets):
     assert "The server token" in page
     # the server token keeps its first five tools, so its row names them rather than "All read tools" (#1)
     assert ("List people (as stand-ins), A person&#39;s profile, Your own profile, Metrics over time, Open loops "
-            "Retire it on the server") in page
+            "Turn off") in page
     assert 'Connected app laptop' in _flat(c.get("/requests").text)
     every = _flat(c.get("/apps/calls").text)
     assert "open_loops, person all" in every and "Refused: this token may not use that tool" in every

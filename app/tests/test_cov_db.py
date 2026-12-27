@@ -42,6 +42,19 @@ def test_dsn_from_environment_and_password_secret(no_url, monkeypatch):
     assert db.dsn() == "postgresql://reader:from-secret@db.lan:6543/archive"  # the secret file wins
 
 
+def test_dsn_takes_any_password(no_url, monkeypatch):
+    """#369: the password can be one you chose, so an @, a / or a % in it mustn't end the address early."""
+    from psycopg.conninfo import conninfo_to_dict
+    from tealeaves import db
+    from tealeaves.notebooks import _ro
+    odd = "p@ss/w%20rd:#?&= é"
+    (no_url / "postgres_password").write_text(odd)
+    (no_url / "grafana_db_password").write_text(odd)
+    for address, user in ((db.dsn(), "tealeaves"), (_ro.dsn(), "grafana_ro")):
+        got = conninfo_to_dict(address)
+        assert (got["password"], got["user"], got["host"], got["dbname"]) == (odd, user, "postgres", "tealeaves")
+
+
 def test_tx_commits_on_success_and_rolls_back_on_error(conn):
     from tealeaves import config as cfg
     from tealeaves import db
