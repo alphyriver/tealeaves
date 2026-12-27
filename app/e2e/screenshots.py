@@ -215,9 +215,18 @@ DOWNLOADS = {
 }
 
 
+WORKER = []  # the connection that says a worker runs, while there is one
+
+
 def _download(kind: str | None) -> None:
-    """The bundled Ollama still downloading its models (#369), or a download that failed."""
-    from tealeaves import config as cfg, db, model_download
+    """The bundled Ollama still downloading its models (#369), or a download that failed, on an install with a worker: the
+    demo has none, and downloads nothing."""
+    from tealeaves import config as cfg, db, jobs, model_download
+    os.environ["TEALEAVES_DEMO"] = "0" if kind else "1"
+    if kind and not WORKER:
+        WORKER.append(jobs.take_worker_lock())
+    elif not kind and WORKER:
+        WORKER.pop().close()
     with db.tx() as conn:
         cfg.set_state(conn, model_download.KEY, {**DOWNLOADS[kind], "at": time.time()} if kind else None)
 
