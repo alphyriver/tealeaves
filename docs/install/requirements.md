@@ -10,8 +10,8 @@ What a machine needs to run tealeaves. When yours has it, go on to [installing](
     that Docker can use the GPU, and what works without one.
 - **Memory:** 8 GB free for tealeaves itself. On an archive of about 800,000 messages the services used about 5 GB
     together, and the worker's own peak was just under 6 GB. Models that don't fit on the GPU need more.
-- **GPU memory:** a 14B reader at the default context length used about 10 GB, so a 16 GB card has room for it, the mood
-    model and the embeddings. The second reader is only loaded for a [model comparison](local-models.md#compare-two-models).
+- **GPU memory:** a 14B reading model at the default context length used about 10 GB, so a 16 GB card has room for it,
+    the mood model and the search model. A second reading model is only loaded for a [model comparison](local-models.md#compare-two-models).
 - **Disk:** about 5 GB to download for the images, which take roughly twice that unpacked, and about 20 GB for the
     bundled Ollama's three models. The database of those 800,000 messages was about 600 MB.
 
