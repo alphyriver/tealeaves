@@ -43,7 +43,7 @@ def test_one_pgvector_version_everywhere():
     """CI, the screenshots, the demo and the documents use the version the released image has (#368)."""
     found = {}
     for path in ("app/postgres/Dockerfile", ".github/workflows/ci.yml", ".github/workflows/screenshots.yml",
-                 "docker/docker-compose.demo.yml", "docs/developer/development.md", "CLAUDE.md"):
+                 "docker/docker-compose.demo.yml", "docs/developer/development.md", "AGENTS.md"):
         found[path] = set(re.findall(r"pgvector/pgvector:([\w.-]+)", (REPO / path).read_text()))
     assert len(set.union(*found.values())) == 1 and all(found.values()), found
     assert re.fullmatch(r"[\d.]+-pg19", *set.union(*found.values()))
