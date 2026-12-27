@@ -57,6 +57,9 @@ body { margin: 0; overflow-wrap: break-word;  /* a long name or address breaks b
 
 main { padding: 2.25rem clamp(1.25rem, 4vw, 3.5rem) 5rem; min-width: 0; border-left: 1px solid var(--vein); }
 main > * { max-width: var(--measure); }
+main > .pg { max-width: var(--page); }  /* page numbers are as wide as their list (#384) */
+main > .transcript + .pg { max-width: var(--measure); }
+main > section.wide:has(.sent) + .pg { max-width: 60rem; }
 main > table, main > form:has(table), main > .wide, main > .masthead { max-width: var(--page); }
 
 /* The masthead: a breadcrumb where there is a way back, the title, and the page's own switches beside it. */
@@ -410,6 +413,8 @@ p.aside { margin: 0.5rem 0 0; }
 #chatlist .picks :is(a, input, button) { scroll-margin-bottom: 6rem; }  /* nor does the keyboard end up under it */
 .showfind { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.75rem 1.5rem; margin: 0 0 1rem; }
 .showfind .find { margin: 0; }
+.showfind .sorting { flex-basis: 100%; align-items: center; }  /* the order, on a row of its own under what is shown */
+.showfind .sorting > span { margin-right: 0.5rem; }
 .picker { display: flex; flex-wrap: wrap; gap: 0.25rem; font: 0.95rem var(--sans); }
 .picker a { display: inline-flex; align-items: center; min-height: 40px; padding: 0 0.75rem; border-radius: 3px; color: var(--ink); text-decoration: none; }
 .picker a:hover { color: var(--sencha); }
@@ -781,7 +786,8 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .chatlist.picks td.acts { grid-column: 3; }
   .picker a { min-height: 44px; }
   .showfind .find input[type=search] { flex: 1 1 0; min-width: 0; width: 0; min-height: 44px; }
-  .showfind .find { flex-wrap: nowrap; flex-basis: 100%; }
+  .showfind .find { flex-wrap: nowrap; flex-basis: 100%; min-width: 0; }
+  .showfind .find select { flex: 0 1 auto; min-width: 0; }
   .showfind .find label { flex: none; }
   .chatlist td.num { text-align: left; }
   .chatlist td.name:has(> .avatar) ~ td:not(.acts) { padding-left: calc(36px + 0.7rem); }  /* under the name */

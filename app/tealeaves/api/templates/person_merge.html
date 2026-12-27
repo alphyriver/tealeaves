@@ -1,13 +1,11 @@
-{% extends "base.html" %}{% block title %}Merge {{ person.name }} with someone{% endblock %}
+{% extends "base.html" %}{% from "_finder.html" import finder %}{% block title %}Merge {{ person.name }} with someone{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/people/{{ person.id }}">{{ person.name }}</a></p>{% endblock %}
 {% block body %}
 {% set error = request.query_params.get('error') %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 <p class="lede">When the same person reached tealeaves twice, for example once from an HTML export (which knows
 people only by the name shown) and once from a Telegram pull, merging puts their messages, chats and profile together.
 Pick the other copy of {{ person.name }}.</p>
-<form class="find" method="get" action="/people/{{ person.id }}/merge">
-<label for="merge-q">Search names</label> <input type="search" id="merge-q" name="q" value="{{ q }}" size="24"> <button>Search</button>
-</form>
+{{ finder('/people/' ~ person.id ~ '/merge', {'q': q}, 'person', id='merge') }}
 {% if found %}
 <p class="key">{% if q %}People matching "{{ q }}"{% else %}People with the same name or nickname{% endif %}, most messages first.</p>
 <table class="register everyone-table" aria-label="People to merge with">

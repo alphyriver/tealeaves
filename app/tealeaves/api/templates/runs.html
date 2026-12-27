@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_runs.html" import runs_table %}{% from "_pager.html" import pager %}
+{% extends "base.html" %}{% from "_finder.html" import finder %}{% from "_runs.html" import runs_table %}{% from "_pager.html" import pager %}
 {% block title %}Runs{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/findings">Findings</a></p>{% endblock %}
 {% block body %}
@@ -10,11 +10,7 @@ settings, models and prompts it used. Each number and summary on the other pages
 the model's output after later runs replace them; unpinning lets them go. Before you look at a run's numbers,
 <a href="/findings">write the question and what you expect on Findings</a>.</p>
 
-<form class="find wide" method="get" action="/runs">
-<span class="labelled"><label for="runs-show">Runs</label> <select id="runs-show" name="show">
-{% for key, label in [('all', 'All'), ('pinned', 'Pinned')] + kinds %}<option value="{{ key }}"{{ ' selected' if show == key }}>{{ label }}</option>{% endfor %}
-</select></span> <button>Show</button>
-</form>
+{{ finder('/runs', {'show': show if show != 'all' else ''}, shows=dict([('all', 'All'), ('pinned', 'Pinned')] + kinds), show=show, id='runs') }}
 
 {{ runs_table(runs, request.url.path ~ ('?' ~ request.url.query if request.url.query else ''),
    empty='No pinned runs yet.' if show == 'pinned' else 'No runs of this kind yet.' if show != 'all' else 'No runs yet.') }}
