@@ -284,8 +284,8 @@ def _batches(texts: list[str]) -> list[list[str]]:
 
 
 class RemoteDetector:
-    """The names service, asked over HTTP. Raises NameModelUnavailable when it doesn't answer properly; the error
-    never holds any of the text."""
+    """The names service, asked over HTTP. Raises NameModelUnavailable when it doesn't answer properly, or is outside
+    your network, where no text goes; the error never holds any of the text."""
 
     kind = "service"
 
@@ -298,10 +298,10 @@ class RemoteDetector:
         """The service's /health answer ({"ok": ..., **identity}), or {"ok": False} when it doesn't answer."""
         import httpx
 
-        from .gate import way_with_names
+        from .gate import way_to
 
         try:
-            r = httpx.get(self.url + "/health", timeout=min(self.timeout, 3.0), **way_with_names(self.url))
+            r = httpx.get(self.url + "/health", timeout=min(self.timeout, 3.0), **way_to(self.url))
             r.raise_for_status()
             got = r.json()
             return got if isinstance(got, dict) else {"ok": False}
@@ -311,9 +311,11 @@ class RemoteDetector:
     def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
         import httpx
 
-        from .gate import way_with_names
+        from .gate import address_place, straight
 
-        way = way_with_names(self.url)
+        if address_place(self.url) == "outside":  # the texts hold every name there is to find (#467)
+            raise NameModelUnavailable(f"the names service at {self.url} is outside your network, so it was sent nothing")
+        way = straight()
         out: list[list[tuple[int, int, float]]] = []
         for group in _batches(texts):
             try:

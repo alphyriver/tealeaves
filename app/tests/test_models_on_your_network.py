@@ -13,6 +13,7 @@ from test_cov_llm_jobs import _cfg, _ctx, _seed, _summarise, needs_db
 
 from tealeaves import config as cfg
 from tealeaves import llm as llm_mod
+from tealeaves import runs
 from tealeaves.privacy import gate
 
 HOME, AWAY = "http://192.168.1.20:8080/v1", "https://8.8.8.8/v1"
@@ -307,9 +308,50 @@ def test_text_with_names_waits_when_only_the_proxy_could_find_the_gateway(proxie
     client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
     assert way == {"straight": ["/v1/chat/completions"], "by proxy": []}  # a real one isn't found that way
     client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}])
-    assert way["by proxy"] == ["/v1/chat/completions"]
-    client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
-    assert way["by proxy"] == ["/v1/chat/completions"]
+    runs.litellm_routes(_cfg())  # nor is the gateway's key sent that way
+    assert way == {"straight": ["/v1/chat/completions"] * 2 + ["/model/info"], "by proxy": []}
+
+
+def test_the_gateways_way_can_change_while_it_is_used(proxied, monkeypatch):
+    way, _find = proxied
+    place = ["lan"]
+    monkeypatch.setattr(gate, "gateway_place", lambda c: place[0])
+    client = llm_mod.LLM(_cfg())
+    for place[0] in ("lan", "outside", "unknown"):
+        client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}])
+    assert way == {"straight": ["/v1/chat/completions"] * 2, "by proxy": ["/v1/chat/completions"]}
+
+
+@needs_db
+def test_a_names_service_outside_your_network_is_sent_nothing(conn, proxied, monkeypatch):
+    """The text it would look for names in holds them all (#467)."""
+    from tealeaves.privacy import names
+    way, find = proxied
+    with pytest.raises(names.NameModelUnavailable, match="is outside your network, so it was sent nothing"):
+        find("https://8.8.8.8:8082")
+    c = _cfg(anonymiser={"name_model": {"enabled": True, "url": "https://8.8.8.8:8082"}})
+    check = next(ch for ch in gate.status(conn, c)["checks"] if ch["key"] == "name_model")
+    assert (check["ok"], check["state"]) == (False, "outside")
+    assert "the names service is at an address outside your network, so it is sent nothing" in gate.reasons(gate.status(conn, c))
+    assert "/find" not in way["straight"] + way["by proxy"]
+
+
+@needs_db
+@pytest.mark.parametrize("said, place", [
+    ({}, "unknown"), ({"data": None}, "unknown"), ({"data": {"local-reader": {}}}, "unknown"), (["local-reader"], "unknown"),
+    ({"data": []}, "outside"), ({"data": [{"model_name": "*", "litellm_params": {"model": "ollama/*"}}]}, "outside")])
+def test_an_older_record_doesnt_outlive_an_answer(conn, monkeypatch, said, place):
+    """The gateway answered without a list, or doesn't list your own model: "on your network" ends at once (#467)."""
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(200, json=said, request=httpx.Request("GET", url)))
+    c = _cfg()
+    cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": c.get("llm.base_url"), "alias": "local-reader",
+                                         "at": time.time()})
+    conn.commit()
+    assert gate.record_place(conn, c) == place == cfg.get_state(conn, gate.PLACE_KEY)["place"]
+    conn.commit()
+    gate._forget_place()
+    monkeypatch.setattr(cfg, "read_secret", lambda name, required=True: "sk-test")
+    assert gate.reader_place(c) == place
 
 
 def test_certificates_from_the_environment_still_count(monkeypatch, tmp_path):

@@ -158,11 +158,9 @@ def litellm_routes(c) -> list[dict[str, Any]] | None:
     """Which model each alias (local-reader, ...) goes to, read from LiteLLM. litellm/config.yaml is covered
     by code_version, but a config of your own (LITELLM_CONFIG) is not, so the run records the routes.
     Only the alias, model, provider, server address, and whether a stored credential (never its name) and models that
-    may get its text too are set are kept; keys are never read back. None if LiteLLM is down, and empty when what answers gives no list."""
+    may get its text too are set are kept; keys are never read back. None if LiteLLM is down."""
     try:
         return read_routes(c)
-    except ValueError:  # it answered, only not with a list: no model is known to be anywhere (#467)
-        return []
     except Exception:
         return None
 

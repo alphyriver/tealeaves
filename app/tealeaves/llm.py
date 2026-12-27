@@ -103,7 +103,7 @@ class LLM:
         key = cfg.read_secret("litellm_master_key", required=False) or "sk-local"
         self.timeout = float(c.get("llm.timeout_seconds") or 600)
         self._key = key
-        self._direct = self._straight(names=True)
+        self._direct = self._straight()
         self.http = self._gateway(self._direct)
         self._other: httpx.Client | None = None  # the other way, once a call needs it
         self.local_alias = c.get("analysis.models.local") or "local-reader"
@@ -126,11 +126,11 @@ class LLM:
 
     # ---------------------------------------------------------------- the way to the gateway
 
-    def _straight(self, names: bool) -> bool:
-        """Whether a request goes past any proxy that the environment names. names: whether its text may hold some."""
+    def _straight(self) -> bool:
+        """Whether a request goes past any proxy that the environment names, as gate.way_to says it: the text may hold
+        names, and the request holds the gateway's key."""
         from .privacy import gate
-        place = gate.gateway_place(self.c)
-        return place != "outside" if names else place == "lan"
+        return gate.gateway_place(self.c) != "outside"
 
     def _gateway(self, direct: bool) -> httpx.Client:
         from .privacy import gate
@@ -370,7 +370,7 @@ class LLM:
         for attempt in range(3):
             t0 = time.monotonic()
             try:
-                r = self._post("/chat/completions", body, direct=self._straight(names=local))
+                r = self._post("/chat/completions", body, direct=self._straight())
             except httpx.ReadTimeout as e:  # asked once: another wait as long would hold up the jobs behind this one
                 raise self._no_answer(e, local) from e
             except httpx.HTTPError as e:

@@ -30,7 +30,7 @@ def _routes(monkeypatch, routes, key=True):
     does and the web app and MCP server don't."""
     from tealeaves import runs
     calls = []
-    monkeypatch.setattr(runs, "litellm_routes", lambda c: calls.append(1) or routes)
+    monkeypatch.setattr(runs, "read_routes", lambda c: calls.append(1) or routes)
     real = cfg.read_secret.__wrapped__ if hasattr(cfg.read_secret, "__wrapped__") else cfg.read_secret
 
     def read_secret(name, required=True):
@@ -138,7 +138,7 @@ def test_reader_place_reads_the_gateway_once_a_minute(monkeypatch):
                           {"alias": "local-reader", "model": "anthropic/claude"}])
     assert gate.reader_place(c) == "outside" and gate.reader_outside(c)  # any outside route makes it outside
     _routes(monkeypatch, [{"alias": "local-embed", "model": "ollama/bge-m3"}])
-    assert gate.reader_place(c) == "unknown"  # no route for it
+    assert gate.reader_place(c) == "outside"  # no route for it (#467)
     _routes(monkeypatch, None)
     assert gate.reader_place(c) == "unknown" and not gate.reader_outside(c)  # the gateway didn't answer
 
@@ -635,9 +635,8 @@ def test_the_worker_records_the_place_only_when_it_changes_or_is_old(conn, monke
     _routes(monkeypatch, None)
     assert gate.record_place(conn, c) is None and len(writes) == 1   # the gateway didn't answer: left to age out
     cfg.set_state(conn, gate.PLACE_KEY, {**cfg.get_state(conn, gate.PLACE_KEY), "place": "lan"})
-    _routes(monkeypatch, [])
-    assert gate.record_place(conn, c) == "unknown"   # it answered without a list: unknown at once (#467)
-    assert cfg.get_state(conn, gate.PLACE_KEY)["place"] == "unknown"
+    _routes(monkeypatch, [{"alias": "*", "model": "ollama/*"}])
+    assert gate.record_place(conn, c) == "outside"   # it answered, and doesn't list the model (#467)
 
 
 def test_without_the_gateways_key_the_place_comes_from_the_workers_record(conn, monkeypatch):

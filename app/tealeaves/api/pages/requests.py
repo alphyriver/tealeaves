@@ -162,6 +162,8 @@ def _gate_rows(st: dict, tz) -> list[dict]:
             detail = {"off": "Off. Train it, start the names service and turn on anonymiser.name_model in "
                              "config.yaml.",
                       "down": "On, but the names service isn't answering.",
+                      "outside": "On, but the names service is at an address outside your network, so it is sent "
+                                 "nothing. Set anonymiser.name_model.url in config.yaml to one on your network.",
                       "ok": f"On and answering ({ch.get('model')})."}[state]
             if ch.get("forgotten_since"):
                 n = ch["forgotten_since"]
@@ -180,7 +182,8 @@ def _gate_rows(st: dict, tz) -> list[dict]:
             detail = {"lan": "On this network.",
                       "outside": "At an outside address, or one that the model gateway doesn't show, so it is "
                                  "treated as outside: it reads stand-ins only and the extra check doesn't run.",
-                      "unknown": "Where it runs couldn't be checked: the model gateway didn't answer."}[state]
+                      "unknown": "Where it runs couldn't be checked: the model gateway didn't answer, or gave no list "
+                                 "of models."}[state]
         rows.append({"ok": ch["ok"], "what": what, "detail": detail})
     return rows
 

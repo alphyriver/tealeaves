@@ -122,14 +122,8 @@ def straight() -> dict:
 
 
 def way_to(url: str) -> dict:
-    """httpx options for a request without anyone's words in it: straight to an address on your network, and as the
-    environment says to any other."""
-    return straight() if address_place(url) == "lan" else {}
-
-
-def way_with_names(url: str) -> dict:
-    """The same for text with names in it: a proxy is only for an address that is surely outside, and one that can't be
-    looked up from here doesn't answer then."""
+    """httpx options for a request that may have names or a key in it: a proxy is only for an address that is surely
+    outside. One that can't be looked up from here doesn't answer then."""
     return {} if address_place(url) == "outside" else straight()
 
 
@@ -144,9 +138,25 @@ def _place_from_routes(routes: list[dict], alias: str) -> str:
 
 def _reader_from_routes(routes: list[dict], alias: str) -> str:
     """_place_from_routes for your own model, which still reads when it is outside, only never a name: so one whose
-    address the gateway doesn't show counts as outside (#467)."""
+    address the gateway doesn't show, or that it doesn't list at all, counts as outside (#467)."""
+    if not any(r.get("alias") == alias for r in routes):
+        return "outside"
     place = _place_from_routes(routes, alias)
     return "outside" if place == "unlisted" else place
+
+
+def _reader_by_gateway(c, alias: str) -> str | None:
+    """Where the gateway says that your own model runs: None when it doesn't answer, so that an earlier record still
+    counts for a while, and unknown when what it answers isn't a list of models."""
+    from .. import runs
+
+    try:
+        routes = runs.read_routes(c)
+    except ValueError:
+        return "unknown"
+    except Exception:
+        return None
+    return None if routes is None else _reader_from_routes(routes, alias)
 
 
 def gateway_place(c) -> str:
@@ -204,15 +214,13 @@ def record_place(conn, c) -> str | None:
     """The worker's part (#102): read the gateway's routes and record where your own model runs, for the web app and
     the MCP server, which hold no key for the gateway. None, and nothing written, when the gateway doesn't answer here
     either: the last record then ages out to unknown."""
-    from .. import runs
 
     base, alias = _whose(c)
     if gateway_outside(c):
         place = "outside"
-    elif (routes := runs.litellm_routes(c)) is None:
+    elif (place := _reader_by_gateway(c, alias)) is None:
         return None
     else:
-        place = _reader_from_routes(routes, alias)
         if place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
             place = "unknown"
     _keep(conn, PLACE_KEY, place, base, alias)
@@ -236,7 +244,6 @@ def reader_place(c) -> str:
     Read from the gateway where this process holds its key, otherwise from the worker's record (#102). Remembered
     for PLACE_SECONDS."""
     from .. import config as cfg
-    from .. import runs
 
     key = _whose(c)
     with _PLACE_LOCK:
@@ -248,10 +255,10 @@ def reader_place(c) -> str:
     if gateway_outside(c):
         place = "outside"
     else:
-        routes = runs.litellm_routes(c) if cfg.read_secret("litellm_master_key", required=False) else None
-        place = _recorded_place(c) if routes is None else _reader_from_routes(routes, key[1])
-        if routes is not None and gateway_place(c) != "lan" and place == "lan":  # the record has this in it already
-            place = "unknown"
+        said = _reader_by_gateway(c, key[1]) if cfg.read_secret("litellm_master_key", required=False) else None
+        if said == "lan" and gateway_place(c) != "lan":
+            said = "unknown"
+        place = said or _recorded_place(c)
         place = place if place in ("lan", "outside") else "unknown"
     with _PLACE_LOCK:
         _PLACE[key] = (place, time.monotonic())
@@ -462,6 +469,8 @@ def _name_model_check(conn, c) -> tuple[dict, dict | None]:
     detector = names.for_anonymiser(c)
     if detector is None:
         return {"key": "name_model", "ok": False, "state": "off"}, None
+    if address_place(detector.url) == "outside":
+        return {"key": "name_model", "ok": False, "state": "outside"}, None
     h = detector.health()
     if not h.get("ok"):
         return {"key": "name_model", "ok": False, "state": "down"}, None
@@ -508,6 +517,7 @@ REASONS = {
     ("recall", "low"): "too few names were caught on your own chats",
     ("name_model", "off"): "the name model is off",
     ("name_model", "down"): "the name model isn't answering",
+    ("name_model", "outside"): "the names service is at an address outside your network, so it is sent nothing",
     ("extra_check", "off"): "the extra check is off",
     ("extra_check", "outside"): "your own model is at an outside address, or its address isn't known, so the "
                                 "extra check doesn't run",
