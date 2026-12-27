@@ -51,21 +51,22 @@ Tested in a sandbox without a GPU, on a synthetic export (`python -m tealeaves s
 12 people, 18 chats, 14,149 messages over 2 years, with fake phone numbers, NRICs and addresses):
 
 - Import, file and message de-duplication, edits from a later export, group-size filter and
-  the size confirmation, skipping channels, bots and saved messages.
+    the size confirmation, skipping channels, bots and saved messages.
 - Sessions, lexicon sentiment, all stats and rollups, metrics push to VictoriaMetrics.
 - Local LLM jobs through LiteLLM (summaries, open loops, topics, labels, Self profile,
-  embeddings) against a stand-in for Ollama that returns fixed JSON.
+    embeddings) against a stand-in for Ollama that returns fixed JSON.
 - The outside model path against a stand-in model: jobs held for approval with nothing sent,
-  approve-type releasing the rest, and no real names, phones, NRICs or addresses in what arrived.
+    approve-type releasing the rest, and no real names, phones, NRICs or addresses in what arrived.
 - Anonymiser test set: 100% caught after adding nicknames (88% before), with and without Presidio.
 - MCP: token required, five tools, pseudonymised answers, calls logged.
 - All 49 Grafana panel queries run without errors and return data where data exists.
 - `docker compose config`, and the base image build and run (importer, api, Presidio, spaCy).
 
 Not tested here, only on your server:
+
 - The GPU image (PyTorch cu128), the XLM-T sentiment model, and Ollama with real models,
-  so summary quality, labels and the LLM sweep's recall are unknown until you run them.
+    so summary quality, labels and the LLM sweep's recall are unknown until you run them.
 - The full `docker compose up` stack, the LiteLLM container image and the NVIDIA runtime.
 - The radar and calendar panels (the plugin could not be installed here; their queries ran).
 - The Telegram API pull and login against real Telegram (no Telegram account was used; the web
-  login was tested end to end with a stand-in for Telegram).
+    login was tested end to end with a stand-in for Telegram).

@@ -83,8 +83,9 @@ def session_labels(conn) -> dict[int, dict]:
 
 
 def last_labelled(conn):
-    """When the reviewing model last labelled a conversation, or None."""
-    return conn.execute(f"SELECT max(i.answered_at) {LABELLED}").fetchone()[0]
+    """When the reviewing model last labelled a conversation, in a finished batch: the figures are worked out again when a
+    batch finishes, so an answer in one still under way isn't in them yet. None if there is none."""
+    return conn.execute(f"SELECT max(i.answered_at) {LABELLED} AND b.finished_at IS NOT NULL").fetchone()[0]
 
 
 def label_sources(conn) -> dict:

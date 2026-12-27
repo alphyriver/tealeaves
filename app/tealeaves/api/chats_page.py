@@ -94,9 +94,15 @@ def _state(row: dict, limit: int) -> tuple[str, str, str]:
     return "none", "Not stored", ""
 
 
-def rows(conn, c, tz) -> list[dict]:
+def one(conn, c, tz, chat_id: int) -> dict | None:
+    """The row of one stored chat, without counting the messages of every other (#450)."""
+    return next((r for r in rows(conn, c, tz, only=chat_id) if r["id"] == chat_id), None)
+
+
+def rows(conn, c, tz, only: int | None = None) -> list[dict]:
     """Every chat, the ones with the most messages first, then the newest; deleted chats' nameless stubs last. pull is
-    night, no, out or left. Only a chat Telegram lists has the switch; a chat left out or deleted can't be selected."""
+    night, no, out or left. Only a chat Telegram lists has the switch; a chat left out or deleted can't be selected.
+    only: of the stored chats, just this one."""
     limit = int(c.get("filters.group_size_limit") or 50)
     mode = c.get("import.platforms.telegram.selection") or "ask"
     running = conn.execute("SELECT current_chat FROM imports WHERE status = 'running' AND source = 'api' "
@@ -108,14 +114,15 @@ def rows(conn, c, tz) -> list[dict]:
                     AND first_seen_at > (SELECT min(first_seen_at) FROM telegram_dialogs) + interval '1 hour'
            FROM telegram_dialogs""")}
     stored = conn.execute(
-        """SELECT ch.id, ch.platform, ch.platform_chat_id, ch.kind, ch.title, ch.member_count, ch.size_confirm_needed,
+        f"""SELECT ch.id, ch.platform, ch.platform_chat_id, ch.kind, ch.title, ch.member_count, ch.size_confirm_needed,
                   ch.excluded, ch.skipped_reason, ch.deleted_at, coalesce(s.n, 0), s.last, coalesce(s.api, false),
                   s.uploaded, ch.counterpart_person_id
            FROM chats ch LEFT JOIN (
                SELECT m.chat_id, count(*) AS n, max(m.sent_at) AS last, bool_or(i.source = 'api') AS api,
                       max(i.started_at) FILTER (WHERE i.source <> 'api') AS uploaded
-               FROM messages m LEFT JOIN imports i ON i.id = m.import_id GROUP BY m.chat_id) s ON s.chat_id = ch.id
-        """).fetchall()
+               FROM messages m LEFT JOIN imports i ON i.id = m.import_id {'WHERE m.chat_id = %(only)s' if only is not None else ''}
+               GROUP BY m.chat_id) s ON s.chat_id = ch.id
+           {'WHERE ch.id = %(only)s' if only is not None else ''}""", {"only": only}).fetchall()
 
     def local(d):
         return d.astimezone(tz) if d else None

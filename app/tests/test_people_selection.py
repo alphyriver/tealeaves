@@ -363,10 +363,7 @@ def test_three_people_become_one(conn, people, monkeypatch):
     from tealeaves.api.pages import people as web
     forgotten = []
 
-    def forget_series(c, pid):
-        forgotten.append(pid)
-        raise OSError("metrics are down")  # said in the log; the merge stands
-    monkeypatch.setattr(web.push, "forget_person", forget_series)
+    monkeypatch.setattr(web.push, "forget_people", lambda c, pids, *_: forgotten.extend(pids) or " Still there.")
     client = _client()
     three = [people[n] for n in ("Ann", "Ben", "Cat")]
     messages = conn.execute("SELECT count(*) FROM messages WHERE sender_person_id = ANY(%s)", (three,)).fetchone()[0]
@@ -374,7 +371,7 @@ def test_three_people_become_one(conn, people, monkeypatch):
     conn.commit()
     _, data = _merge_form(_confirm(client, *three, back="sort=name").text)
     res = client.post("/people/merge", data={**data, "name": "Ben Example"})
-    assert _said(res.text) == "Merged into Ben Example. Figures are counted again." and "data-acted" in res.text
+    assert _said(res.text) == "Merged into Ben Example. Figures are counted again. Still there." and "data-acted" in res.text
     assert res.url.path == "/people" and "sort=name" in str(res.url)
     rows = conn.execute("SELECT id, display_name, nicknames, tracked FROM persons WHERE id = ANY(%s)", (three,)).fetchall()
     assert rows == [(people["Ann"], "Ben Example", ["Ann Example", "Cat Example"], True)]

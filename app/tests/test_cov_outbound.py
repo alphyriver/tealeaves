@@ -34,7 +34,7 @@ def _cfg(mode="per_job_type", budget=2_000_000):
 
 def _clean(body=None, purpose="session_summary"):
     body = body if body is not None else {"messages": ["Person_001: see you Saturday", "Self: ok"]}
-    return CleanPayload(body, [{"kind": "person", "token": "Person_001", "source": "known"}], purpose, _minted=True)
+    return CleanPayload(body, [{"kind": "person", "token": "Person_001", "source": "known"}], purpose, every_check=True, _minted=True)
 
 
 class Model:
@@ -266,6 +266,8 @@ def test_descriptions_use_counts_and_labels_only():
     assert outbound.purpose_label(None) == "Request" and outbound.purpose_label("") == "Request"
     assert outbound.purpose_label("person_labels") == "How someone comes across"
     assert outbound.purpose_label("weekly_digest") == "Weekly digest"
+    assert outbound.purpose_label("outside:session_summary") == "Conversation summary"  # as it is logged (#438)
+    assert outbound.describe("outside:topics", {"system": "s", "user": "u"}) == "Topics"
     assert outbound.purpose_label("mcp:search_messages") == "MCP search messages"
     assert outbound.counts([1]) == "1 item" and outbound.counts([1, 2, 3]) == "3 items"
     assert outbound.counts("Ana said hi") == "" and outbound.counts({"text": "Ana", "empty": []}) == ""

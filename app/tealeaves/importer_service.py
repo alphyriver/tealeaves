@@ -8,6 +8,8 @@ It stops cleanly on SIGTERM: between jobs it exits at once, and a Telegram pull 
 stopped (importers/telegram_api.py). When it starts and finds the last pull stopped midway, it asks for another,
 which carries on from the last message each chat stored.
 
+Each round first deletes the hidden copies of uploads that stopped midway (importers/inbox.py).
+
 Between rounds it tidies profile pictures (photos.housekeep): those kept anywhere but where storage.photos says go,
 and the S3 deletes that are due are tried.
 """
@@ -21,11 +23,10 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-from croniter import croniter
 
 from . import config as cfg
-from . import db, logs, photos
-from .importers import export_archive, telegram_desktop, telegram_html
+from . import db, logs, photos, schedules
+from .importers import export_archive, inbox as inbox_files, telegram_desktop, telegram_html
 from .importers.common import recover_interrupted
 
 log = logging.getLogger(__name__)
@@ -114,6 +115,7 @@ def scan_inbox(c: cfg.Config) -> list[dict]:
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
     for sub in ("done", "failed", ".extract"):
         (inbox / sub).mkdir(parents=True, exist_ok=True)
+    inbox_files.clear_uploads(inbox)
     results = []
     for path in _candidates(inbox):
         # Wait until it has stopped growing (still being copied in).
@@ -134,7 +136,8 @@ def scan_inbox(c: cfg.Config) -> list[dict]:
                 _record_refused(path, e)
             dest = inbox / "failed" / f"{stamp}-{path.name}"
             shutil.move(str(path), str(dest))
-            Path(str(dest) + ".error").write_text(repr(e))
+            # As in the log: a database error quotes the row it refused, and the note stays when the export is deleted
+            Path(str(dest) + ".error").write_text(logs.what(e))
     return results
 
 
@@ -194,18 +197,16 @@ def main() -> None:
     signal.signal(signal.SIGTERM, _on_sigterm)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
+    inbox_files.clear_extracted(Path(c.get("import.inbox_dir") or "/data/inbox"))
     tz = cfg.tz(c)
-    schedule = c.get("import.schedule") or "0 3 * * *"
-    it = croniter(schedule, datetime.now(tz))
-    next_pull = it.get_next(datetime)
+    schedule, next_pull = schedules.pull_schedule(c), _next_pull(c, tz)
     log.info("importer up; inbox %s; API pull %s (next %s)", c.get("import.inbox_dir"),
              "on" if c.get("import.platforms.telegram.api_pull") else "off", next_pull)
     while True:
         with db.tx() as conn:
             c = cfg.Config.load(conn)
-        if (c.get("import.schedule") or "0 3 * * *") != schedule:  # changed on the settings page
-            schedule = c.get("import.schedule") or "0 3 * * *"
-            next_pull = croniter(schedule, datetime.now(tz)).get_next(datetime)
+        if schedules.pull_schedule(c) != schedule:  # changed on the settings page
+            schedule, next_pull = schedules.pull_schedule(c), _next_pull(c, tz)
             log.info("pull schedule is now %s (next %s)", schedule, next_pull)
         try:
             scan_inbox(c)
@@ -213,12 +214,20 @@ def main() -> None:
             log.error("inbox scan failed: %s\n%s", logs.what(e), logs.where(e))
         if (requested := pull_requested()) is not None:
             _pull(c, f"Telegram API pull asked for ({requested[0]})", requested[1])
-        if datetime.now(tz) >= next_pull:
+        if next_pull and datetime.now(tz) >= next_pull:
             if c.get("import.platforms.telegram.api_pull"):
                 _pull(c, "nightly Telegram API pull", "schedule")
-            next_pull = croniter(schedule, datetime.now(tz)).get_next(datetime)
+            next_pull = _next_pull(c, tz)
         _housekeep_photos(c)
         _idle(int(c.get("import.inbox_poll_seconds") or 60))
+
+
+def _next_pull(c: cfg.Config, tz) -> datetime | None:
+    """When the next nightly pull is due; None, said in the log, for a schedule that can't be read. Uploads and the
+    pulls you ask for go on without one."""
+    if (due := schedules.next_pull(c, datetime.now(tz))) is None:
+        log.error("import.schedule is %s, which can't be read, so no pull runs by itself", schedules.pull_schedule(c))
+    return due
 
 
 def _housekeep_photos(c: cfg.Config) -> None:

@@ -163,7 +163,8 @@ def test_the_flagger_unites_presidio_the_capitalised_word_pass_and_a_model_witho
     assert f.engine.langs[-1] == "zh"
     assert f.spans("   ") == []
     monkeypatch.setattr(an, "shared_presidio", lambda: _Presidio(["quintessa"], fail=True))
-    assert names_train.Flagger().spans("ask quintessa") == []  # Presidio failing is not a find
+    # What Presidio failed on could hold any name, so no word of it is taught as an ordinary one ("ask" is refused).
+    assert names_train.Flagger().spans("ask quintessa") == [(4, 13)]
     assert names_train.Flagger(presidio=False).engine is None
 
 
@@ -766,6 +767,8 @@ def _group_run(monkeypatch, misses=(), sweep=None):
     """Stand-ins for training and the local model. Each trained model remembers what it was trained on and finds
     every name of PEOPLE but those in misses. Returns what happened, in order."""
     import tealeaves.llm
+    from tealeaves.privacy import gate
+    monkeypatch.setattr(gate, "reader_model", lambda c: {"model": "ollama/reader", "revision": "aaa"})
     log = types.SimpleNamespace(trained=[], measured=[], steps=[], models=[])
 
     class Model(_Saved):
@@ -1072,6 +1075,30 @@ def test_the_gate_reads_the_figure_a_run_in_groups_kept(conn, tmp_path, monkeypa
     _run_groups(conn, c, out, replace=True)
     assert gate._recall_check(conn, c, _serving(out))["ok"]
     assert gate._recall_check(conn, c, first)["state"] == "other_model"  # the service hasn't loaded the new ones yet
+
+
+def test_a_figure_in_groups_says_which_model_made_the_extra_check(conn, tmp_path, monkeypatch):
+    """#457: another model behind the same name doesn't answer for this figure, and one swapped in meanwhile voids it."""
+    from tealeaves.privacy import gate
+    _group_archive(conn, tmp_path, monkeypatch)
+    _group_run(monkeypatch)
+    c, out = _group_cfg(), tmp_path / "v1"
+    _run_groups(conn, c, out)
+    assert cfg.get_state(conn, gate.GROUPS_KEY)["made_with"]["reader"] == {"model": "ollama/reader", "revision": "aaa"}
+    monkeypatch.setattr(gate, "reader_model", lambda c: {"model": "ollama/reader", "revision": "bbb"})
+    assert gate._recall_check(conn, c, _serving(out))["state"] == "other_reader"
+    answers = iter(["aaa", "bbb", "ccc"])   # when training starts, when measuring starts, and at its end
+    monkeypatch.setattr(gate, "reader_model", lambda c: {"model": "ollama/reader", "revision": next(answers, "ccc")})
+    _meta, printed = _run_groups(conn, c, out, replace=True)
+    assert cfg.get_state(conn, gate.GROUPS_KEY)["made_with"] is None
+    assert any("another model was put behind" in line for line in printed) and out.exists()
+    assert gate._recall_check(conn, c, _serving(out))["state"] == "unknown_models"
+    answers = iter(["aaa"])   # another model while it trained: only the new one measured
+    monkeypatch.setattr(gate, "reader_model", lambda c: {"model": "ollama/reader", "revision": next(answers, "bbb")})
+    _run_groups(conn, c, out, replace=True)
+    assert cfg.get_state(conn, gate.GROUPS_KEY)["made_with"]["reader"]["revision"] == "bbb"
+    monkeypatch.setattr(gate, "reader_model", lambda c: None)
+    assert gate.UNKNOWN_READER in _run_groups(conn, c, out, replace=True)[1]
 
 
 def test_someone_forgotten_while_a_run_trains_counts_as_forgotten_since(conn, tmp_path, monkeypatch):

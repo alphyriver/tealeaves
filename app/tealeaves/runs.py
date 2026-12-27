@@ -25,6 +25,7 @@ from psycopg.types.json import Jsonb
 
 from . import __version__
 from . import config as cfg
+from . import logs
 
 # Settings that change what the analysis produces. Connection details, secrets and UI-only keys stay out.
 RUN_CONFIG_KEYS = ("timezone", "filters", "analysis", "anonymiser")
@@ -138,12 +139,14 @@ def model_server_models(c) -> dict[str, Any] | None:
     try:
         import httpx
 
+        from .privacy.gate import way_to
+
         if kind == "ollama":
-            tags = httpx.get(f"{url}/api/tags", timeout=3).json().get("models", [])
+            tags = httpx.get(f"{url}/api/tags", timeout=3, **way_to(url)).json().get("models", [])
             models: dict[str, Any] = {m["name"]: (m.get("digest") or "")[:12] for m in tags if m.get("name")}
         else:
             key = cfg.read_secret("model_server_api_key", required=False)
-            r = httpx.get(f"{url if url.endswith('/v1') else url + '/v1'}/models", timeout=3,
+            r = httpx.get(f"{url if url.endswith('/v1') else url + '/v1'}/models", timeout=3, **way_to(url),
                           headers={"Authorization": f"Bearer {key}"} if key else {})
             r.raise_for_status()
             models = {m["id"]: _openai_model(m) for m in r.json().get("data", []) if m.get("id")}
@@ -155,27 +158,86 @@ def model_server_models(c) -> dict[str, Any] | None:
 def litellm_routes(c) -> list[dict[str, Any]] | None:
     """Which model each alias (local-reader, ...) goes to, read from LiteLLM. litellm/config.yaml is covered
     by code_version, but a config of your own (LITELLM_CONFIG) is not, so the run records the routes.
-    Only the alias, model and server address are kept; keys are never read back. None if LiteLLM is down."""
+    Only the alias, model, provider, server address, and whether a stored credential (never its name) and models that
+    may get its text too are set are kept; keys are never read back. None if LiteLLM is down."""
+    try:
+        return read_routes(c)
+    except Exception:
+        return None
+
+
+def read_routes(c, timeout: float = 3) -> list[dict[str, Any]] | None:
+    """litellm_routes, with the failure raised: httpx's, or ValueError for an answer of any shape but LiteLLM's."""
     base = (os.environ.get("LLM_BASE_URL") or c.get("llm.base_url") or "").rstrip("/")
     if not base:
         return None
     root = base[: -len("/v1")] if base.endswith("/v1") else base
     key = cfg.read_secret("litellm_master_key", required=False) or "sk-local"
-    try:
-        import httpx
+    import httpx
 
-        r = httpx.get(f"{root}/model/info", headers={"Authorization": f"Bearer {key}"}, timeout=3)
-        r.raise_for_status()
-        routes = []
-        for d in r.json().get("data", []):
-            params = d.get("litellm_params") or {}
-            route = {"alias": d.get("model_name"), "model": params.get("model")}
-            if params.get("api_base"):
-                route["api_base"] = params["api_base"]
-            routes.append(route)
-    except Exception:
-        return None
+    from .privacy import gate
+    r = httpx.get(f"{root}/model/info", headers={"Authorization": f"Bearer {key}"}, timeout=timeout,
+                  **gate.way_to(root))
+    r.raise_for_status()
+    said = r.json()
+    listed = said.get("data") if isinstance(said, dict) else None
+    if not isinstance(listed, list) or not all(
+            isinstance(d, dict) and isinstance(d.get("litellm_params") or {}, dict) for d in listed):
+        raise ValueError("not a list of models")
+    routes = []
+    for d in listed:
+        params = d.get("litellm_params") or {}
+        route = {"alias": d.get("model_name"), "model": params.get("model")}
+        for k in ("api_base", "base_url"):  # LiteLLM takes either
+            if params.get(k):
+                route[k] = params[k]
+        # A provider set apart from the model's name goes before it, and use_litellm_proxy before both
+        if provider := "litellm_proxy" if params.get("use_litellm_proxy") else params.get("custom_llm_provider"):
+            route["provider"] = provider
+        if params.get("litellm_credential_name"):  # that there is one, which may hold an address; not its name
+            route["credential"] = True
+        if params.get("silent_model") or any("fallback" in k and v and isinstance(v, (list, dict))
+                                             for k, v in params.items()):
+            route["also"] = True
+        routes.append(route)
     return sorted(routes, key=lambda x: (str(x["alias"]), str(x["model"])))
+
+
+# What says which weights an OpenAI-style server has under a model id; the other fields kept (OPENAI_MODEL_FIELDS,
+# PRESET_KEYS) are settings, which can change while the weights stay.
+WEIGHT_PRESETS = ("model", "hf-repo", "hf-file")
+WEIGHT_META = ("n_params", "size", "n_embd", "n_vocab")
+
+
+def _weights(entry: Any) -> str | None:
+    """A model server's entry (model_server_models) as a short revision: Ollama's digest, or a hash of the fields that
+    name the weights. None when it gives neither."""
+    if isinstance(entry, str):
+        return entry or None
+    entry = entry if isinstance(entry, dict) else {}
+    preset, meta = (entry[k] if isinstance(entry.get(k), dict) else {} for k in ("preset", "meta"))
+    known = {k: preset[k] for k in WEIGHT_PRESETS if k in preset} or {k: meta[k] for k in WEIGHT_META if k in meta}
+    return hashlib.sha256(json.dumps(known, sort_keys=True).encode()).hexdigest()[:12] if known else None
+
+
+def server_id(c, alias: str) -> str | None:
+    """The model server's own name for an alias, when it is set (llm.model_server.ids)."""
+    given = (c.get("llm.model_server.ids") or {}).get(alias)
+    return str(given) if given else None
+
+
+def model_behind(routes: list[dict] | None, served: dict | None, alias: str,
+                 server_name: str | None = None) -> tuple[str | None, str | None]:
+    """(model, revision) behind an alias (#390), from litellm_routes and model_server_models: the model it is routed
+    to, and the revision of the weights the model server has under it, or None. (None, None) when the gateway doesn't
+    name one. server_name is the server's own name for the model (server_id), when it isn't the routed one."""
+    routed = sorted({str(r["model"]) for r in routes or [] if r.get("alias") == alias and r.get("model")})
+    if not routed:
+        return None, None
+    model = " and ".join(routed)
+    has = (served or {}).get("models") or {}
+    wanted = server_name or model.split("/", 1)[-1]
+    return model, _weights(has.get(wanted) or has.get(f"{wanted}:latest"))
 
 
 def _plain(obj: Any) -> Any:
@@ -339,6 +401,8 @@ def took(started: datetime | None, finished: datetime | None) -> str:
 def describe(conn, row, tz) -> dict:
     """A run as the pages show it."""
     (rid, kind, status, pinned, notes, started, finished, models, versions, result, code, chash, scope, check) = row
+    if isinstance(result, dict) and isinstance(result.get("error"), str):  # one kept before #479 may have a password
+        result = {**result, "error": logs.clean_addresses(result["error"])}
     return {
         "id": rid, "kind": kind, "what": RUN_KINDS.get(kind, kind.replace("_", " ").capitalize()),
         "who": _who(conn, scope), "status": status, "status_word": STATUS_WORDS.get(status, status.capitalize()),

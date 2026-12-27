@@ -202,6 +202,24 @@ def _inbox(tmp_path, monkeypatch) -> tuple[Path, cfg.Config]:
 
 
 @needs_db
+def test_the_note_beside_a_failed_export_quotes_no_message(conn, tmp_path, quiet):
+    """Postgres quotes the row that it refuses, and the note stays when you delete the export (#476)."""
+    inbox, c = _inbox(tmp_path, quiet)
+    (inbox / "refused.json").write_text(json.dumps(_export()))
+    conn.execute("ALTER TABLE messages ADD CONSTRAINT refuses CHECK (body <> 'line 2')")
+    conn.commit()
+    try:
+        assert svc.scan_inbox(c) == []
+    finally:
+        conn.execute("ALTER TABLE messages DROP CONSTRAINT refuses")
+        conn.commit()
+    note = next((inbox / "failed").glob("*.error")).read_text()
+    assert note == "CheckViolation (23514)"
+    # the row is quoted where the app shows it to someone who is signed in, so the test did refuse one
+    assert "line 2" in conn.execute("SELECT error FROM imports").fetchone()[0]
+
+
+@needs_db
 def test_scan_inbox_imports_good_exports_and_sets_aside_bad_ones(conn, tmp_path, quiet):
     inbox, c = _inbox(tmp_path, quiet)
     (inbox / "good.json").write_text(json.dumps(_export()))
@@ -376,7 +394,7 @@ def test_main_recovers_resumes_imports_and_pulls_then_stops(conn, tmp_path, quie
     pulls, handlers, idles = [], [], []
     quiet.setattr(telegram_account, "logged_in_session", lambda c: "session")
     quiet.setattr(svc, "run_api_pull", lambda c, started_by=None: pulls.append(started_by) or {"status": "done"})
-    quiet.setattr(svc, "croniter", _PastCron)
+    quiet.setattr(svc.schedules, "croniter", _PastCron)
     quiet.setattr(svc, "signal", SimpleNamespace(signal=lambda s, h: handlers.append((s, h)),
                                                  SIGTERM=real_signal.SIGTERM))
 
@@ -406,7 +424,7 @@ def test_main_without_api_pull_only_scans_the_inbox(conn, tmp_path, quiet):
     _inbox(tmp_path, quiet)
     pulls = []
     quiet.setattr(svc, "run_api_pull", lambda c, started_by=None: pulls.append(started_by))
-    quiet.setattr(svc, "croniter", _PastCron)
+    quiet.setattr(svc.schedules, "croniter", _PastCron)
     quiet.setattr(svc, "signal", SimpleNamespace(signal=lambda s, h: None, SIGTERM=real_signal.SIGTERM))
     quiet.setattr(svc, "scan_inbox", lambda c: (_ for _ in ()).throw(OSError("inbox unreadable")))
 
@@ -416,3 +434,10 @@ def test_main_without_api_pull_only_scans_the_inbox(conn, tmp_path, quiet):
     with pytest.raises(SystemExit):
         svc.main()  # a failed scan is logged, not fatal
     assert pulls == []
+
+
+def test_a_schedule_that_cant_be_read_stops_only_the_nightly_pull(caplog):
+    from zoneinfo import ZoneInfo
+    c = SimpleNamespace(get=lambda key, default=None: "03:00")
+    assert svc._next_pull(c, ZoneInfo("UTC")) is None
+    assert "import.schedule is 03:00, which can't be read, so no pull runs by itself" in caplog.text

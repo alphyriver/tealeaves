@@ -9,8 +9,8 @@ from pathlib import Path
 import yaml
 from test_compose_secrets import EXPECTED, NEVER_FOR_MCP
 
+from tealeaves import auth, keys
 from tealeaves import config as cfg
-from tealeaves import keys
 
 APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
@@ -21,6 +21,7 @@ TARGET = "/run/secrets/tealeaves/"
 POSTGRES_CAPS = {"CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE"}
 READ_ONLY = {"api", "mcp", "importer"}
 # .env lines the app is meant to read, beside TEALEAVES__*: the sign-in proxy and MCP host checks
+KEYS = {keys.env_name(n) for n in (*keys.GENERATED, *keys.OUTSIDE)}  # the keys' names in .env (#369)
 PASSED_ON = {"API_TRUSTED_PROXIES", "API_AUTH_HEADER", "MCP_ALLOWED_HOSTS", "MCP_TRUSTED_PROXIES"}
 
 
@@ -102,7 +103,7 @@ def test_the_images_are_the_released_ones_at_the_current_release():
     text = COMPOSE.read_text()
     version = re.search(r'^__version__ = "([^"]+)"', (APP / "tealeaves" / "__init__.py").read_text(), re.M)[1]
     for line in text.splitlines():
-        if "ghcr.io/alphyriver/tealeaves/" in line and "image:" in line:
+        if "ghcr.io/kissahq/tealeaves/" in line and "image:" in line:
             assert f"${{TEALEAVES_TAG:-{version}}}" in line and "# x-release-please-version" in line, line
     for name, s in _services().items():
         assert "build" not in s, name
@@ -126,17 +127,17 @@ def test_the_stacks_own_env_lines_never_reach_the_app_as_something_else():
     assert {"API_PORT", "POSTGRES_PORT", "SECRETS_DIR"} <= reads  # the scan finds them
     text = COMPOSE.read_text()
     knobs = set(re.findall(r"\$\{([A-Z][A-Z0-9_]*)", text))
-    assert not (knobs & reads) - PASSED_ON, (knobs & reads) - PASSED_ON
+    assert not (knobs & reads) - PASSED_ON - KEYS, (knobs & reads) - PASSED_ON - KEYS
     appenv = _services()["api"]["environment"]
     for name in ("SECRETS_DIR", "POSTGRES_HOST", "POSTGRES_PORT", "API_PORT", "MCP_PORT", "NAMES_PORT"):
         assert name in appenv, name
     for name in ("api", "mcp", "importer", "worker", "names", "names-job"):
         assert _services()[name]["env_file"] == [{"path": ".env", "required": False}], name
     env_names = set(re.findall(r"^#? ?([A-Z][A-Z0-9_]+)=", ENV.read_text(), re.M))
-    stray = {n for n in env_names - knobs - PASSED_ON
+    stray = {n for n in env_names - knobs - PASSED_ON - KEYS
              if not n.startswith(("TEALEAVES__", "TEALEAVES_OIDC_"))}
     assert not stray, f"example.env names that nothing reads: {sorted(stray)}"
-    assert not (env_names & reads) - PASSED_ON - {"TEALEAVES_OIDC_ISSUER"}
+    assert not (env_names & reads) - PASSED_ON - KEYS - set(auth.DEPLOY_KEYS.values())
 
 
 def test_ollama_and_the_worker_can_run_without_an_nvidia_gpu():
@@ -150,23 +151,122 @@ def test_ollama_and_the_worker_can_run_without_an_nvidia_gpu():
     assert "## Without an NVIDIA GPU" in guide
     assert "(local-models.md#without-an-nvidia-gpu)" in (ROOT / "docs" / "install" / "install.md").read_text()
     for name in ("WORKER_RUNTIME", "OLLAMA_RUNTIME"):
-        assert f"`{name}=runc`" in guide and re.search(rf"^# {name}=nvidia ", ENV.read_text(), re.M), name
+        assert f"`{name}=runc`" in guide and re.search(rf"^# {name}=runc\b", ENV.read_text(), re.M), name
 
 
-def test_the_example_env_sets_only_settings_tealeaves_reads_and_no_secret():
+def test_only_the_keys_service_gets_the_keys_from_env():
+    """#369: .env holds the keys, and every app service reads all of .env, so each key's name is emptied for them. Only
+    the one-off keys service gets the values, and writes each to the file that the services needing it mount (#208).
+    A new key without its empty line here would reach every service."""
+    for name, s in _services().items():
+        env = s.get("environment") or {}
+        if name == "keys":
+            # names only: ${NAME:-} would pass one that is set nowhere as empty, which removes the key
+            assert env == dict.fromkeys(KEYS) and "--env" in s["command"]
+        elif s.get("env_file"):
+            assert {k: env.get(k) for k in KEYS} == dict.fromkeys(KEYS, ""), name
+        else:
+            assert not KEYS & set(env), name
+        filled_in = {k for k in KEYS if re.search(rf"(?<!\$)\$\{{?{k}\b", json.dumps(s))}  # $$NAME is the container's own
+        assert not filled_in, name
+
+
+def test_no_page_sends_you_to_a_secrets_folder():
+    """#369: a new install has none. A key is a line in .env, and only the folded parts for
+    app/docker-compose.yml, on Import and beside the admin password, name files, by their paths. Status and Settings say
+    on such an install where its files are (config.older_install)."""
+    pages = [*(APP / "tealeaves" / "api").rglob("*.html"), *(APP / "tealeaves" / "api").rglob("*.py"), APP / "tealeaves" / "photos.py"]
+    assert len(pages) > 40
+    assert not [p.name for p in pages if "secrets folder" in p.read_text() or "secret file s3" in p.read_text()]
+    older = re.compile(r"(\{% if older_install\(\) %\}).*?(?=\{% else %\})", re.S)
+    named = {p.name for p in pages if p.suffix == ".html" and re.search(r"(?<!run/)secrets/", older.sub("", p.read_text()))}
+    assert named == {"import.html", "_password_elsewhere.html", "requests_names.html"}   # for the older install, folded
+
+
+def test_every_setting_can_come_from_the_environment_that_runs_compose():
+    """#369: env_file passes on .env only, and a deploy tool may use the environment instead. So one variable holds a line
+    for each setting. A name listed without a value would hide the one in .env when Compose gets another --env-file. A
+    new config key needs its line here."""
+    elsewhere = {"grafana_admin_password", "outside_model_api_key", "backup_age_recipient"}   # read by other services
+    files = {cfg.secret_env_name(k) for k in {*keys.GENERATED, *keys.OUTSIDE} - elsewhere}
+    want = {cfg.env_name(k) for k in cfg.public_keys()} | set(auth.DEPLOY_KEYS.values()) | files
+    for name in ("api", "mcp", "importer", "worker", "names", "names-job"):
+        env = _services()[name]["environment"]
+        assert not [k for k, v in env.items() if v is None], name
+        lines = env[cfg.COMPOSE_SETTINGS].splitlines()
+        assert len(lines) == len(want) and set(lines) == {f"${{{k}+{k}=}}${{{k}-}}" for k in want}, name  # no line when unset
+
+
+def test_a_setting_from_the_environment_wins_and_an_unset_one_leaves_env_alone():
+    env = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ME__DISPLAY_NAME": "Me", "TEALEAVES_OIDC_ADMIN_GROUPS": "staff", cfg.COMPOSE_SETTINGS:
+           "\nTEALEAVES__ME__DISPLAY_NAME=Sam\n\n\nTEALEAVES_OIDC_ADMIN_GROUPS=\nTEALEAVES__FILTERS__EXCLUDE=[a,\n b=c]\nPOSTGRES_HOST=x\n"
+           "TEALEAVES_OIDC_ISSUER=https://sign-in.example.net/?a=b\n"}
+    cfg.take_compose_settings(env)
+    assert env.pop(cfg.COMPOSE_SETTINGS) and env == {
+        "TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ME__DISPLAY_NAME": "Sam", "TEALEAVES_OIDC_ADMIN_GROUPS": "",
+        "TEALEAVES__FILTERS__EXCLUDE": "[a,\n b=c]\nPOSTGRES_HOST=x", "TEALEAVES_OIDC_ISSUER": "https://sign-in.example.net/?a=b"}
+    env = {"TEALEAVES__TIMEZONE": "UTC"}  # the older install has no such variable
+    cfg.take_compose_settings(env)
+    assert env == {"TEALEAVES__TIMEZONE": "UTC"}
+
+
+def test_every_command_takes_the_settings_from_compose(monkeypatch, tmp_path, capsys):
+    from tealeaves.__main__ import main
+    monkeypatch.setenv(cfg.COMPOSE_SETTINGS, "TEALEAVES__ME__DISPLAY_NAME=Sam\n")
+    monkeypatch.setenv("TEALEAVES__ME__DISPLAY_NAME", "Me")   # .env's
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "none.yaml"))
+    monkeypatch.setattr("tealeaves.db.tx", lambda: (_ for _ in ()).throw(OSError("no database here")))
+    main(["config", "env"])
+    assert "TEALEAVES__ME__DISPLAY_NAME=Sam" in capsys.readouterr().out
+
+
+def test_no_line_of_the_example_env_turns_its_note_into_a_value():
+    """Compose reads what follows an = and spaces as the value, a # included, so a key's note there became the key."""
+    switched_on = re.findall(r"^#? ?([A-Z][A-Za-z0-9_]*)=(.*)$", ENV.read_text(), re.M)
+    assert len(switched_on) > 50
+    for name, value in switched_on:
+        assert not value.strip().startswith("#"), name
+
+
+def test_the_example_env_has_each_key_empty_and_marked_and_the_admin_password_near_the_top():
+    text = ENV.read_text()
+    top, rest = text.split("You don't need to change anything below.")
+    lines = dict(re.findall(r"^#? ?([A-Z][A-Z0-9_]*)=(.*)$", text, re.M))
+    note = ""
+    for line in text.splitlines():
+        if not (m := re.match(r"#? ?([A-Z][A-Z0-9_]*)=", line)):
+            note = line if not note.startswith("# KEY") or line.startswith("# KEY") or not line.startswith("# ") else note
+        elif m[1] in KEYS - {"BACKUP_AGE_RECIPIENT"}:   # a public key
+            assert lines[m[1]] == "" and note.startswith("# KEY"), m[1]
+        else:
+            assert not note.startswith("# KEY"), m[1]
+    assert re.findall(r"^[A-Z].*", text, re.M) == ["ADMIN_PASSWORD="]   # never a default password
+    assert "ADMIN_PASSWORD=" in top and "TEALEAVES_TAG" in rest
+
+
+def test_the_gateway_starts_again_with_a_changed_key_or_model():
+    """#374, #375: it reads both once, at its start."""
+    s = _services()["litellm"]
+    label = s["labels"]["tealeaves.models"]
+    assert {k for k in re.findall(r"\$\{(LLM_[A-Z_]+)", _doc()["configs"]["litellm"]["content"])} == set(re.findall(r"\{(LLM_[A-Z_]+)", label))
+    watched = re.search(r"for f in ([\w ]+); do", s["command"][0])[1].split()
+    assert set(watched) == _secrets(s) and "kill 1" in s["command"][0]
+
+
+def test_the_example_env_sets_only_settings_tealeaves_reads():
     lines = dict(re.findall(r"^# (TEALEAVES__[A-Z0-9_]+)=(\S.*?)(?:[ \t]+#.*)?$", ENV.read_text(), re.M))
     for must in ("TEALEAVES__STORAGE__PHOTOS", "TEALEAVES__STORAGE__S3__ENDPOINT", "TEALEAVES__STORAGE__S3__BUCKET",
                  "TEALEAVES__STORAGE__S3__PREFIX", "TEALEAVES__STORAGE__S3__REGION"):
         assert must in lines, must
     env = cfg.from_env(lines)
     assert not env.unknown and not env.problems and not env.retired
-    assert not re.search(r"^#? ?\w*(PASSWORD|SECRET|TOKEN|API_KEY|ACCESS_KEY)\w*=", ENV.read_text(), re.M)
 
 
 def test_every_setting_of_the_stack_is_in_the_install_guide_and_the_example_env():
     """#323: each ${NAME:-default} in the compose file has a row in the guide's table, with that default, and a line in
     example.env."""
     knobs = dict(re.findall(r"\$\{([A-Z][A-Z0-9_]*):-([^}]*)\}", COMPOSE.read_text()))
+    knobs = {k: v for k, v in knobs.items() if k not in KEYS}
     guide = (ROOT / "docs" / "install" / "settings.md").read_text().split("### The stack's own settings")[1].split("\n## ")[0]
     rows = {name: default.strip("`") for name, default in re.findall(r"^\| `([A-Z0-9_]+)` \| ([^|]+) \|", guide, re.M)}
     assert set(rows) == set(knobs)
@@ -190,7 +290,7 @@ def test_the_gateway_config_offers_the_aliases_the_app_asks_for():
 
 def test_the_install_guide_downloads_what_each_release_carries():
     """#329: from main, the files can be ahead of the released images and not start with them."""
-    latest = "https://github.com/alphyriver/tealeaves/releases/latest/download/"
+    latest = "https://github.com/kissahq/tealeaves/releases/latest/download/"
     for page in ("README.md", "docs/install/install.md"):
         files = set(re.findall(r"curl -fsSLo (\S+) (https://\S+)", (ROOT / page).read_text()))
         # compose.yaml, because 0.12.0 has the file under that name only, and every release until 1.0.0 has both names
@@ -218,7 +318,7 @@ def test_every_file_in_the_folder_says_who_it_is_for_and_where_to_get_it():
     for name, words in {"docker-compose.yml": ["for anyone who wants to run it", "from the latest release, not from main"],
                         "docker-compose.build.yml": ["For changing tealeaves", "builds its images from this checkout"],
                         "docker-compose.demo.yml": ["demo", "to look around", "No real chats"],
-                        "example.env": ["Settings for docker-compose.yml", "from the latest release, not from main"]}.items():
+                        "example.env": ["Settings and keys for docker-compose.yml", "from the latest release, not from main"]}.items():
         head = " ".join(line.lstrip("# ") for line in (DOCKER / name).read_text().splitlines()[:8])
         assert all(w in head for w in words), name
 
@@ -257,7 +357,7 @@ def test_the_demo_shares_no_service_or_volume_with_an_install():
     assert not set(demo["services"]) & set(base["services"])
     assert not set(demo["volumes"]) & set(base["volumes"])
     assert all(v["name"].startswith("tealeaves-demo-") for v in demo["volumes"].values())
-    text = (ROOT / "README.md").read_text()
+    text = (ROOT / "docs/install/demo.md").read_text()
     assert "docker-compose.demo.yml exec demo cat /data/secrets/admin_password" in text
 
 

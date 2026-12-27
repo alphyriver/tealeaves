@@ -45,100 +45,24 @@ def test_a_visit_is_written_at_most_once_an_hour(conn):
     assert overview.visit(conn, None, t1) is None and overview.visit(conn, 999999, t1) is None
 
 
-def test_waiting_rows_have_one_action_each_and_the_section_goes_with_them(conn):
+def test_waiting_rows_have_one_action_each(conn):
     from test_reading_pages import _seed
     _seed(conn)
-    conn.commit()
-    assert "Waiting for you" not in _flat(_client().get("/").text)
+    pid = conn.execute("SELECT id FROM persons WHERE display_name = 'Ana'").fetchone()[0]
     conn.execute("INSERT INTO outbound_pending (job_type, destination, payload, replacements) "
                  "VALUES ('person_labels', 'outside', '{}', '[]')")
+    old = conn.execute("SELECT id FROM sessions ORDER BY started_at LIMIT 1").fetchone()[0]
+    new = conn.execute("SELECT id FROM sessions ORDER BY started_at DESC LIMIT 1").fetchone()[0]
+    for sid in (old, new):  # yours to follow up: only the one from over two weeks ago waits
+        conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, person_id, session_id, payload)
+                        VALUES ('open_loop', 'test', 'local', 'm', 'v1', %s, %s, '{"owner": "me", "text": "send the file"}')""", (pid, sid))
     conn.commit()
     page = _client().get("/").text
-    assert "1 request to the outside model is waiting for your OK. Review requests" in _flat(page)
-    assert 'href="/requests#waiting">Review requests' in page
-
-
-def test_follow_ups_and_recent_conversations_come_first(conn):
-    """#287: what you kept, what a model suggests and the newest conversations, then what waits, changed and came in."""
-    from test_reading_pages import _seed
-    from tealeaves import follow_ups
-    _seed(conn)
-    ana = _ana(conn)
-    conn.execute("INSERT INTO outbound_pending (job_type, destination, payload, replacements) "
-                 "VALUES ('person_labels', 'outside', '{}', '[]')")
-    sid = conn.execute("SELECT max(id) FROM sessions").fetchone()[0]
-    for _ in range(3):
-        _loop(conn, ana, sid)
-    finding = conn.execute("SELECT id FROM findings WHERE payload->>'text' = 'Send the photos'").fetchone()[0]
-    follow_ups.save(conn, finding, "kept", datetime.now(timezone.utc).date())
-    conn.commit()
-    c = _client()
-    page = c.get("/").text
-    order = re.findall(r'<h2 id="ov-([\w-]+)">', page)
-    assert order == ["follow", "recent", "waiting", "since", "chats"]
-    first = _flat(page.split('id="ov-follow"')[1].split("</section>")[0])
-    assert re.search(r"Kept by you Send the photos With Ana , .* Next step: you\. Kept .* Suggestions Model, not checked", first)
-    assert first.count("Possible follow-up for") == 3 and "See all" not in first
-    # a choice made here comes back here
-    r = c.post("/follow-ups/decide", data={"finding": str(conn.execute(
-        "SELECT max(id) FROM findings WHERE kind = 'open_loop'").fetchone()[0]), "state": "done", "back": "/"},
-        follow_redirects=False)
-    assert r.headers["location"].startswith("/?did=saved") and "Done: “" in _flat(c.get(r.headers["location"]).text)
-    for _ in range(3):
-        _loop(conn, ana, sid)
-    conn.commit()
-    assert "See all 5 suggestions" in _flat(c.get("/").text)
-
-
-def test_the_first_screen_is_of_use_with_nothing_to_follow_up(conn):
-    from test_reading_pages import _seed
-    _seed(conn)
-    conn.execute("DELETE FROM findings WHERE kind = 'open_loop'")
-    conn.commit()
-    newest = conn.execute("SELECT id FROM sessions ORDER BY started_at DESC LIMIT 1").fetchone()[0]
-    page = _client().get("/").text
-    assert "Nothing is left open. To save something yourself, press Follow up beside a message" in _flat(page)
-    recent = page.split('id="ov-recent"')[1].split("</section>")[0]
-    assert "They talk about the weekend." in recent and f'href="/conversations/{newest}"' in recent
-    assert recent.count('class="read-it"') == 1  # one a person, the newest
-    assert "Model, not checked" in recent and ", 4 messages." in _flat(recent)
-    conn.execute("DELETE FROM findings WHERE kind = 'summary'")
-    conn.commit()
-    recent = _client().get("/").text.split('id="ov-recent"')[1].split("</section>")[0]
-    assert "Not summarised yet." in recent and "Model, not checked" not in recent  # nothing here was read by a model
-    conn.execute("UPDATE persons SET tracked = false")
-    conn.commit()
-    assert "Not summarised, as you don&#39;t track Ana." in _client().get("/").text.replace("n't", "n&#39;t")
-    conn.execute("UPDATE chats SET excluded = true")
-    conn.commit()
-    assert 'id="ov-recent"' not in _client().get("/").text
-
-
-def test_a_short_history_isnt_compared_with_a_usual(conn):
-    """#287: a person's usual week needs a few weeks before it, and counts only the weeks there are."""
-    from tealeaves.api import overview
-    from test_reading_pages import _seed
-    _seed(conn)
-    since = datetime.now(timezone.utc) - timedelta(days=7)
-
-    def said():
-        return overview.since_visit(conn, since)[0][0]["text"]
-
-    conn.execute("DELETE FROM sessions WHERE started_at < %s", (since - timedelta(weeks=6),))
-    assert re.fullmatch(r"\d+ new conversations? one to one, against a usual [34] a week\.", said())
-    conn.execute("DELETE FROM sessions WHERE started_at < %s", (since - timedelta(weeks=3),))
-    assert re.fullmatch(r"\d+ new conversations? one to one\.", said())
-
-
-def test_an_old_import_says_newer_messages_arent_here(conn):
-    from test_reading_pages import _seed
-    _seed(conn)
-    conn.commit()
-    assert "newer messages aren't here yet" not in _flat(_client().get("/").text)
-    conn.execute("UPDATE imports SET finished_at = now() - interval '12 days'")
-    conn.commit()
-    flat = _flat(_client().get("/").text)
-    assert "That was 12 days ago, so newer messages aren't here yet. Bring in new messages See your chats" in flat
+    flat = _flat(page)
+    assert "1 request to the outside model is waiting for your OK. Review requests" in flat
+    assert "1 thing you may have offered to do is more than two weeks old. See your follow-ups" in flat
+    assert 'href="/requests#waiting">Review requests' in page and 'href="/you/follow-ups?show=offered">See your' in page
+    assert "send the file" not in page  # counts only on the Overview
 
 
 def test_since_your_last_visit_tags_each_line_by_how_it_was_made(conn):
@@ -150,7 +74,7 @@ def test_since_your_last_visit_tags_each_line_by_how_it_was_made(conn):
                     VALUES ('open_loop', 'new', 'local', 'm', 'v1', %s, '{"owner": "them", "text": "x"}')""", (pid,))
     conn.commit()
     flat = _flat(_client().get("/").text)
-    assert "What is left to follow up, what you last talked about, and what changed in the last 7 days." in flat  # no earlier visit to go by
+    assert "What changed in the last 7 days, and what is waiting for you." in flat  # no earlier visit to go by
     assert re.search(r"In the last 7 days .* Ana \d+ new conversations? one to one, against a usual \d a week\. "
                      r"Counted", flat)
     assert re.search(r"Counted Possibly open: 1 thing for you to follow up and 1 for them\. Model, not checked", flat)  # under the same name
@@ -235,7 +159,8 @@ def test_every_count_of_follow_ups_leaves_out_a_chat_kept_out(conn):
     _loop(conn, ana, old)
 
     def counts():
-        return overview.to_follow_up(conn, now.date())["suggested"]["total"], figures.follow_up_counts(conn)["offered"], sum(g["total"] for g in figures.open_with(conn, ana, "Ana", now.date()))
+        rows = [w["text"] for w in overview.waiting(conn, None, now) if w["key"] == "loops"]
+        return len(rows), figures.follow_up_counts(conn)["offered"], sum(g["total"] for g in figures.open_with(conn, ana, "Ana", now.date()))
 
     assert counts() == (1, 1, 1)
     for column, out, back in (("excluded", "true", "false"), ("skipped_reason", "'size'", "NULL")):
@@ -363,7 +288,7 @@ def test_chats_and_system_lines_link_on(conn):
 def test_a_new_install_starts_on_the_overview(conn):
     flat = _flat(_client().get("/").text)
     assert "Nothing has been read yet." in flat and "Upload an export" in flat
-    assert "Waiting for you" not in flat and "Follow-ups" not in flat and "No chats have come in yet." in flat
+    assert "Nothing is waiting for you." in flat and "No chats have come in yet." in flat
     assert "Every job is done and the worker is idle. See Status" in flat
     conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('cpu', 'classify', 'w1'), ('cpu', 'classify', 'w2')")
     conn.commit()

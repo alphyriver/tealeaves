@@ -39,7 +39,32 @@ def test_windows_cover_a_long_text_in_overlapping_pieces_cut_at_spaces():
         assert text[o2 - 1] == " " and not p1.endswith("word")  # cut between words
     # no spaces at all: plain cuts
     solid = "x" * 450
-    assert [(o, len(p)) for o, p in names.windows(solid, size=200, overlap=50)] == [(0, 200), (200, 200), (400, 50)]
+    assert [(o, len(p)) for o, p in names.windows(solid, size=200, overlap=50)] == [(0, 200), (150, 200), (300, 150)]
+
+
+CHINESE = "今天我们一起去公园散步然后回家吃饭"
+TEXTS = {
+    "Chinese": CHINESE * 80,
+    "mixed": ("ok lah " + CHINESE + " then lunch ") * 45,
+    "a space now and then": "".join(ch + (" " if i % 97 == 0 else "") for i, ch in enumerate(CHINESE * 80)),
+    "one space just before a cut": CHINESE * 35 + CHINESE[:3] + " " + CHINESE * 35,
+    "English": "we went to the park and then had lunch at home " * 28,
+}
+
+
+@pytest.mark.parametrize("text", TEXTS.values(), ids=TEXTS)
+@pytest.mark.parametrize("size,overlap", [(600, 150), (200, 50), (6000, 500)])
+def test_a_name_on_a_cut_is_whole_in_a_piece(text, size, overlap):
+    """#456: with or without spaces. Every place a name could be in is tried."""
+    text = text * (1 + 3 * size // len(text))
+    pieces = names.windows(text, size, overlap)
+    assert len(pieces) > 1 and all(len(p) <= size and text[off:off + len(p)] == p for off, p in pieces)
+    for (o1, p1), (o2, _p2) in zip(pieces, pieces[1:]):
+        assert overlap // 2 <= o1 + len(p1) - o2 <= overlap
+    ends = {off: off + len(p) for off, p in pieces}
+    long = overlap // 2
+    assert all(any(off <= at and at + long <= end for off, end in ends.items())
+               for cut in ends.values() for at in range(max(0, cut - long), min(cut, len(text) - long) + 1))
 
 
 def test_to_words_widens_a_span_to_whole_words_but_not_across_chinese():
@@ -178,6 +203,35 @@ def test_gliner_detector_reads_long_texts_in_windows_and_widens_finds(monkeypatc
     assert out[2] == []
     assert det.model.calls == [(1 + len(list(names.windows(long))), 16)]  # every window of every text in one call
     assert det.find([]) == [] and det.find(["   "]) == [[]] and len(det.model.calls) == 1  # nothing to ask about
+
+
+def test_gliner_says_which_weights_and_library_it_runs(monkeypatch, tmp_path):
+    """#457: weights downloaded again under the same name, or another version of the library, are another model."""
+    import hashlib
+    _fake_torch(monkeypatch, cuda=False)
+    _fake_gliner(monkeypatch, {})
+    monkeypatch.setattr(names, "version", lambda package: {"gliner": "0.2.24"}.get(package))
+    folder = tmp_path / "gliner"
+    folder.mkdir()
+    (folder / "pytorch_model.bin").write_bytes(b"one")
+    det = names.GlinerDetector(str(folder), threshold=0.5)
+    was = names.identity(det)
+    assert was["weights"] == hashlib.sha256(b"one").hexdigest()[:12] and was["library"] == "gliner 0.2.24"
+    (folder / "pytorch_model.bin").write_bytes(b"two")
+    assert names.identity(names.GlinerDetector(str(folder), threshold=0.5))["weights"] != was["weights"]
+    # the download cache keeps a large file under its own hash, which is taken as it is
+    blob = tmp_path / ("ab" * 32)
+    blob.write_bytes(b"three")
+    link = tmp_path / "model.safetensors"
+    link.symlink_to(blob)
+    hub = types.ModuleType("huggingface_hub")
+    hub.try_to_load_from_cache = lambda model, name: str(link) if name == "model.safetensors" else None
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    assert names._weights_of("some/gliner") == "ab" * 6
+    hub.try_to_load_from_cache = lambda model, name: None
+    assert names._weights_of("some/gliner") is None
+    monkeypatch.setitem(sys.modules, "huggingface_hub", None)
+    assert names._weights_of("some/gliner") is None
 
 
 def _fake_transformers(monkeypatch, tmp_path, name_words=("zorblax",), labels=None):
@@ -382,11 +436,11 @@ def test_batches_are_small_enough_to_answer_inside_the_timeout(monkeypatch):
     assert names._batches([]) == []
 
 
-def test_remote_detector_asks_the_service_in_batches(monkeypatch):
+def test_remote_detector_asks_the_service_in_batches(monkeypatch, server_here):
     import httpx
     sent = []
 
-    def post(url, json, timeout):
+    def post(url, json, timeout, **way):
         sent.append((url, len(json["texts"]), timeout))
         return _Resp({"spans": [[[0, 3, 0.9]] for _ in json["texts"]]})
 
@@ -404,10 +458,10 @@ def test_remote_detector_asks_the_service_in_batches(monkeypatch):
     _Resp({"wrong": []}),                     # not an answer at all
     ConnectionError("refused"),               # not running
 ])
-def test_remote_detector_raises_without_the_text_when_the_service_fails(monkeypatch, answer):
+def test_remote_detector_raises_without_the_text_when_the_service_fails(monkeypatch, server_here, answer):
     import httpx
 
-    def post(url, json, timeout):
+    def post(url, json, timeout, **way):
         if isinstance(answer, Exception):
             raise answer
         return answer

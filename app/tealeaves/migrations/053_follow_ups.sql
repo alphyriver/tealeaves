@@ -16,6 +16,8 @@ CREATE TABLE follow_ups (
     model          text,                    -- what found it, when a model did
     prompt_version text,
     run_id         bigint REFERENCES analysis_runs(id) ON DELETE SET NULL,
+    named          boolean NOT NULL DEFAULT true,  -- false when the model said no message: then its source is the first
+                                                   -- one of the conversation
     checked_to     timestamptz NOT NULL,    -- messages up to here were read for whether it has been settled
     created_at     timestamptz NOT NULL DEFAULT now(),
     changed_at     timestamptz NOT NULL DEFAULT now(),
@@ -43,5 +45,18 @@ CREATE INDEX follow_up_messages_message ON follow_up_messages (message_id);
 -- A finding that is one the owner has already decided about: it isn't suggested again.
 ALTER TABLE findings ADD COLUMN follow_up_id bigint REFERENCES follow_ups(id) ON DELETE SET NULL;
 CREATE INDEX findings_follow_up ON findings (follow_up_id) WHERE follow_up_id IS NOT NULL;
+
+-- The dashboards count open loops as the app does: what the owner decided outranks the model, and a dismissed one was
+-- never a follow-up. Only the status is seen there, never the follow-up.
+CREATE OR REPLACE VIEW grafana.open_loops AS
+    SELECT f.person_id, f.window_end,
+           CASE f.payload->>'owner' WHEN 'me' THEN 'you' ELSE 'them' END AS owed_by,
+           CASE WHEN u.state IN ('done', 'elsewhere') THEN 'done' WHEN u.id IS NOT NULL THEN 'open'
+                WHEN f.payload->>'status' IN ('done', 'dropped') THEN f.payload->>'status' ELSE 'open' END AS status
+    FROM public.findings f LEFT JOIN public.follow_ups u ON u.id = f.follow_up_id
+    LEFT JOIN public.sessions s ON s.id = f.session_id LEFT JOIN public.chats ch ON ch.id = s.chat_id
+    WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.person_id IN (SELECT id FROM grafana.persons)
+      AND (ch.id IS NULL OR (NOT ch.excluded AND ch.skipped_reason IS NULL AND ch.deleted_at IS NULL))
+      AND u.state IS DISTINCT FROM 'dismissed';
 
 REVOKE ALL ON follow_ups, follow_up_messages FROM grafana_ro;

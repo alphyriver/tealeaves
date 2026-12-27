@@ -2,14 +2,18 @@
 
 Asking queues an `ask` job on the GPU queue, ahead of the background model jobs (PRIORITY); the job (analysis.llm_jobs.job_ask)
 finds the conversation summaries closest to the question and has your own model answer from them. The answer is a
-finding of kind 'answer'. Nothing here is sent out: the job runs on the local route only.
+finding of kind 'answer'. Nothing here is sent out: the job runs on the local route only, and a question isn't taken
+while the embedding model, which reads it, isn't on your network (#408).
 """
 from __future__ import annotations
 
 from datetime import date
 
-from . import jobs
+from . import config as cfg
+from . import eligible, embedding, jobs, logs
 from .analysis.sessions import SESSION_MESSAGES, SUMMARY_READ
+from .llm import embed_alias
+from .privacy import gate
 
 MAX_QUESTION = 500     # characters in a question
 FIRST_ROWS = 8         # questions listed under the form before "See all"
@@ -35,7 +39,10 @@ def _day(value: str | date | None, what: str) -> date | None:
 def ask(conn, question: str, person_id: str | int | None = None, date_from: str | date | None = None,
         date_to: str | date | None = None) -> int:
     """Store a question and queue its job. Returns the question's id. Raises QuestionError for a question that is
-    empty or too long, a person who can't be asked about, or dates out of order."""
+    empty or too long, a person who can't be asked about, dates out of order, or an embedding model that isn't on your
+    network."""
+    if gate.embedding_refused(conn, cfg.Config.load(conn)):
+        raise QuestionError("Questions can't be answered now, so this one wasn't saved. The notice below says why.")
     text = " ".join((question or "").split())
     if not text:
         raise QuestionError("Type a question first.")
@@ -78,7 +85,7 @@ def _row(r) -> dict:
     else:
         state = "failed"  # the job failed, or is gone without an answer
     return {"id": qid, "question": text, "person_id": pid, "person": name, "date_from": start, "date_to": end,
-            "asked": asked, "state": state, "error": error if state == "failed" else None, "attempts": attempts,
+            "asked": asked, "state": state, "error": logs.clean_addresses(error) if error and state == "failed" else None, "attempts": attempts,
             "answer": (payload or {}).get("answer"), "cited": (payload or {}).get("cited", []),
             "model": model, "prompt_version": version, "run_id": run_id, "answered": answered,
             "fit": (ref or {}).get("fit", {}), "read": list(read or []), "job_id": job_id,
@@ -90,11 +97,11 @@ def get(conn, qid: int) -> dict | None:
     if row is None:
         return None
     q = _row(row)
-    q["outdated"], q["unindexed"] = outdated(conn, q["read"], q["summary_ids"])
+    q["outdated"], q["unindexed"] = outdated(conn, embed_alias(cfg.Config.load(conn)), q["read"], q["summary_ids"])
     return q
 
 
-def outdated(conn, read: list[int], summary_ids: list[int] | None) -> tuple[int, int]:
+def outdated(conn, alias: str, read: list[int], summary_ids: list[int] | None) -> tuple[int, int]:
     """How many of the conversations an answer read have had their summary written again since (#278), by another
     reader model or prompt, or after an edit. The page shows only current summaries, never the earlier text, so it
     says how many differ. Then how many of those have no vector yet, so that asking again wouldn't find them until
@@ -102,9 +109,44 @@ def outdated(conn, read: list[int], summary_ids: list[int] | None) -> tuple[int,
     if not read or not summary_ids:
         return 0, 0
     return conn.execute(
-        """SELECT count(*), count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.finding_id = f.id))
+        f"""SELECT count(*), count(*) FILTER (WHERE NOT EXISTS (
+                  SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.model = %s AND e.finding_id = f.id
+                    AND e.embedding_model_id IS NOT DISTINCT FROM {embedding.CURRENT}))
              FROM findings f WHERE f.kind = 'summary' AND f.superseded_by IS NULL
-              AND f.session_id = ANY(%s) AND NOT f.id = ANY(%s)""", (read, summary_ids)).fetchone()
+              AND f.session_id = ANY(%s) AND NOT f.id = ANY(%s)""", (alias, read, summary_ids)).fetchone()
+
+
+def coverage(conn, alias: str) -> tuple[int, int, int]:
+    """(conversations a question can reach, summarised conversations that may be searched, summarised ones left out
+    because their chat or person is kept out). A summary is reachable once the embedding model in place (alias, and
+    the model behind it) has made a vector from it."""
+    return conn.execute(
+        f"""SELECT count(e.id) FILTER (WHERE {eligible.CONVERSATION}), count(*) FILTER (WHERE {eligible.CONVERSATION}),
+                   count(*) FILTER (WHERE NOT {eligible.CONVERSATION})
+           FROM findings f JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
+           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           LEFT JOIN embeddings e ON e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
+                AND e.finding_id = f.id AND e.embedding_model_id IS NOT DISTINCT FROM {embedding.CURRENT}
+           WHERE f.kind = 'summary' AND f.superseded_by IS NULL""", (alias,)).fetchone()
+
+
+# A question's person and dates, for a query that names the conversation s and its chat ch.
+FILTERS = """(%(pid)s::bigint IS NULL OR ch.counterpart_person_id = %(pid)s OR EXISTS (
+                      SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(pid)s))
+                 AND (%(start)s::date IS NULL OR s.started_at >= %(start)s::date::timestamp AT TIME ZONE %(tz)s)
+                 AND (%(end)s::date IS NULL OR s.started_at < (%(end)s::date + 1)::timestamp AT TIME ZONE %(tz)s)"""
+
+
+def not_indexed(conn, alias: str, model: int, person_id: int | None, start, end, tz: str) -> int:
+    """How many summarised conversations a question's filters allow that it can't find yet, because this embedding
+    model hasn't made a vector from their summary."""
+    return conn.execute(
+        f"""SELECT count(*) FROM findings f JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
+           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+           WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND {eligible.CONVERSATION} AND {FILTERS}
+             AND NOT EXISTS (SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = s.id
+                               AND e.model = %(alias)s AND e.finding_id = f.id AND e.embedding_model_id = %(model)s)""",
+        {"alias": alias, "model": model, "pid": person_id, "start": start, "end": end, "tz": tz}).fetchone()[0]
 
 
 def recent(conn, limit: int = FIRST_ROWS, offset: int = 0) -> list[dict]:
@@ -168,15 +210,36 @@ def conversations(conn, session_ids: list[int]) -> dict[int, dict]:
         return {}
     rows = conn.execute(
         f"""SELECT s.id, s.started_at, s.message_count, coalesce(p.display_name, ch.title, 'a chat'), ch.kind,
-                  ch.counterpart_person_id, f.payload, {SUMMARY_READ}
+                  ch.counterpart_person_id, f.payload, {SUMMARY_READ}, ch.id
            FROM sessions s JOIN chats ch ON ch.id = s.chat_id AND ch.deleted_at IS NULL
            LEFT JOIN persons p ON p.id = ch.counterpart_person_id
            LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
            WHERE s.id = ANY(%s)""", (list(session_ids),)).fetchall()
     return {sid: {"id": sid, "started": started, "messages": n, "who": who, "group": kind != "direct",
-                  "person_id": pid, "summary": (payload or {}).get("summary"),
+                  "person_id": pid, "chat_id": chat, "summary": (payload or {}).get("summary"),
                   "read": read if payload else None}
-            for sid, started, n, who, kind, pid, payload, read in rows}
+            for sid, started, n, who, kind, pid, payload, read, chat in rows}
+
+
+def in_chat(conn, chat_id: int, page: int, per_page: int = PAGE) -> dict:
+    """A page of one chat's conversations, newest first (#450), for the pager; none while the chat, or the person a
+    one-to-one chat is with, is left out of analysis (eligible). Only the page's own rows are read."""
+    source = f"""FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+                 LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+                 WHERE s.chat_id = %s AND {eligible.CONVERSATION}"""
+    total = conn.execute("SELECT count(*) " + source, (chat_id,)).fetchone()[0]
+    pages = max(1, -(-total // per_page))
+    page = min(max(page, 1), pages)
+    rows = conn.execute(
+        f"""SELECT o.id, o.started_at, o.message_count, f.payload->>'summary'
+            FROM (SELECT s.id, s.started_at, s.message_count {source}
+                  ORDER BY s.started_at DESC, s.id DESC LIMIT %s OFFSET %s) o
+            LEFT JOIN findings f ON f.session_id = o.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+            ORDER BY o.started_at DESC, o.id DESC""", (chat_id, per_page, (page - 1) * per_page)).fetchall()
+    return {"rows": [{"id": sid, "started": started, "messages": n, "summary": summary}
+                     for sid, started, n, summary in rows],
+            "total": total, "page": page, "pages": pages, "first": (page - 1) * per_page + 1 if total else 0,
+            "last": min(page * per_page, total)}
 
 
 def conversation(conn, session_id: int, page: int, per_page: int = PAGE, message: int | None = None) -> dict | None:

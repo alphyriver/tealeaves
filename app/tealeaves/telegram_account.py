@@ -53,11 +53,18 @@ def decrypt(token: bytes | memoryview | None) -> str | None:
 
 
 def api_credentials() -> tuple[int, str] | None:
+    if set(api_keys().values()) != {"found"}:
+        return None
+    return int(cfg.read_secret("telegram_api_id")), cfg.read_secret("telegram_api_hash")
+
+
+def api_keys() -> dict[str, str]:
+    """What the server has of the Telegram app's two keys (#401), by their names in .env: found, missing, or wrong for
+    an api_id that isn't a number."""
     api_id = cfg.read_secret("telegram_api_id", required=False)
     api_hash = cfg.read_secret("telegram_api_hash", required=False)
-    if not api_id or not api_hash:
-        return None
-    return int(api_id.strip()), api_hash.strip()
+    return {"TELEGRAM_API_ID": "missing" if not api_id else "found" if re.fullmatch("[0-9]+", api_id) else "wrong",
+            "TELEGRAM_API_HASH": "found" if api_hash else "missing"}
 
 
 def mask_phone(phone: str) -> str:
@@ -127,7 +134,9 @@ def telethon_client(session: str):
 
     creds = api_credentials()
     if creds is None:
-        raise LoginError("The secrets telegram_api_id and telegram_api_hash are not set. See the README.")
+        lacking = " and ".join(f"{name} {'is not a number' if is_ == 'wrong' else 'is missing'}"
+                               for name, is_ in api_keys().items() if is_ != "found")
+        raise LoginError(f"Telegram API access isn't set up on the server: {lacking}.")
     return TelegramClient(StringSession(session), creds[0], creds[1])
 
 
@@ -156,6 +165,9 @@ async def start_login(store: Store, client_factory: ClientFactory, phone: str) -
     except Exception as e:
         if _name(e) in ("PhoneNumberInvalidError", "PhoneNumberBannedError", "PhoneNumberUnoccupiedError"):
             raise LoginError("Telegram didn't accept that phone number.") from e
+        if _name(e) == "ApiIdInvalidError":
+            raise LoginError("Telegram didn't accept this server's two keys. TELEGRAM_API_ID and TELEGRAM_API_HASH must "
+                             "come from the same app on my.telegram.org.") from e
         if _name(e) == "FloodWaitError":
             raise LoginError(f"Telegram asks to wait {getattr(e, 'seconds', '?')} seconds before trying again.") from e
         raise

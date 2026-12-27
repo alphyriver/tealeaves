@@ -17,6 +17,9 @@ import pytest
 
 pytest.importorskip("psycopg")
 
+from tealeaves.privacy.anonymiser import Anonymiser  # noqa: E402
+
+REAL_CLEAN = Anonymiser._clean_all
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 T0 = datetime(2026, 11, 1, 10, tzinfo=timezone.utc)
 NAME, NICK = "Wilhelmina Quaresma-Okonkwo", "Minnow"
@@ -125,6 +128,16 @@ def _reply(task: dict, pick=None) -> dict:
     if pick:
         return {"pick": pick(task)}
     return {"pick": "first" if "GOOD" in task["summary_1"] else "second"}
+
+
+def _clean_with(monkeypatch, clean) -> None:
+    """clean(self, text, sweep, caps) in place of the anonymiser's cleaning of each text; _clean_one is the real one."""
+    monkeypatch.setattr(Anonymiser, "_clean_all", lambda self, texts, sweep, caps, *_args: {
+        t: ("", *clean(self, t, sweep, caps)) for t in texts})
+
+
+def _clean_one(self, text, sweep, caps=False):
+    return REAL_CLEAN(self, [text], sweep, caps, set())[text][1:]
 
 
 def _caller(conn, scope=("check_list", "check_next", "check_submit")):
@@ -339,9 +352,9 @@ def test_a_task_you_declined_or_one_with_a_name_left_is_left_out(conn, keys, mon
     assert batch["total"] == 2 and batch["rule"]["left_out_declined"] == 1 and "waits" in out["notes"][0]
     real = Anonymiser.pseudonymise
     monkeypatch.setattr(Anonymiser, "pseudonymise", lambda self, payload, purpose, sweep=None, keep=frozenset(),
-                        caps=False: (
-        CleanPayload(payload, [], purpose, _minted=True) if purpose == "mcp:check_next"
-        else real(self, payload, purpose, sweep, keep)))
+                        every_check=False: (
+        CleanPayload(payload, [], purpose, every_check=True, _minted=True) if purpose == "mcp:check_next"
+        else real(self, payload, purpose, sweep, keep, every_check)))
     out = _as(caller, server.check_next)
     assert out["tasks"] == [] and out["notes"][0].startswith("A task was left out: a name was still in it")
     batch = checks.get_batch(conn, batch["id"])
@@ -379,11 +392,10 @@ def test_a_task_whose_conversation_layout_the_stand_ins_damaged_is_left_out(conn
     """#132: a line header, a speaker's colon or a line break eaten by a stand-in keeps the task here."""
     from tealeaves import check_jobs, checks
     from tealeaves.mcp_server import server
-    from tealeaves.privacy.anonymiser import Anonymiser
     _archive(conn, short=0)
     check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none", "check_short": "none"}))
     conn.commit()
-    real = Anonymiser.clean_text
+    real = _clean_one
     damaged = []
 
     def eats_a_header(self, text, sweep, caps=False):  # a bad saved find, as on 0.9.0-rc.1
@@ -393,7 +405,7 @@ def test_a_task_whose_conversation_layout_the_stand_ins_damaged_is_left_out(conn
             out = out.replace("[Day", "Place_011", 1)
         return out, reps
 
-    monkeypatch.setattr(Anonymiser, "clean_text", eats_a_header)
+    _clean_with(monkeypatch, eats_a_header)
     out = _as(_caller(conn), server.check_next, limit=5)
     assert damaged and out["notes"][0] == "A task was left out: the stand-ins changed the conversation's layout."
     assert "Place_011" not in json.dumps(out)
@@ -406,12 +418,11 @@ def test_when_one_look_of_a_pair_is_left_out_its_other_look_is_not_served(conn, 
     """#134: leaving out a pair's first look removes the item, so its second look can't be answered either."""
     from tealeaves import check_jobs
     from tealeaves.mcp_server import server
-    from tealeaves.privacy.anonymiser import Anonymiser
     arch = _archive(conn)
     bid = _model_pairs(conn, arch, n=2)
     check_jobs.start(conn, _cfg(analysis__routes={"check_labels": "none", "check_short": "none"}))
     conn.commit()
-    real = Anonymiser.clean_text
+    real = _clean_one
     damaged = []
 
     def eats_a_header_once(self, text, sweep, caps=False):
@@ -421,7 +432,7 @@ def test_when_one_look_of_a_pair_is_left_out_its_other_look_is_not_served(conn, 
             out = out.replace("[Day", "Place_011", 1)
         return out, reps
 
-    monkeypatch.setattr(Anonymiser, "clean_text", eats_a_header_once)
+    _clean_with(monkeypatch, eats_a_header_once)
     out = _as(_caller(conn), server.check_next, limit=5)
     assert damaged and out["notes"][0].startswith("A task was left out")
     kept = {r[0] for r in conn.execute("SELECT id FROM check_items WHERE batch_id = %s", (bid,))}
@@ -433,12 +444,11 @@ def test_when_one_look_of_a_pair_is_left_out_its_other_look_is_not_served(conn, 
 def test_when_a_pairs_second_look_is_left_out_its_first_is_taken_back(conn, keys, monkeypatch):
     from tealeaves import check_jobs
     from tealeaves.mcp_server import server
-    from tealeaves.privacy.anonymiser import Anonymiser
     arch = _archive(conn)
     bid = _model_pairs(conn, arch, n=2)
     check_jobs.start(conn, _cfg(analysis__routes={"check_labels": "none", "check_short": "none"}))
     conn.commit()
-    real = Anonymiser.clean_text
+    real = _clean_one
     calls = []
 
     def eats_the_second_looks_header(self, text, sweep, caps=False):
@@ -449,7 +459,7 @@ def test_when_a_pairs_second_look_is_left_out_its_first_is_taken_back(conn, keys
                 out = out.replace("[Day", "Place_011", 1)
         return out, reps
 
-    monkeypatch.setattr(Anonymiser, "clean_text", eats_the_second_looks_header)
+    _clean_with(monkeypatch, eats_the_second_looks_header)
     out = _as(_caller(conn), server.check_next, limit=5)
     kept = {r[0] for r in conn.execute("SELECT id FROM check_items WHERE batch_id = %s", (bid,))}
     assert len(kept) == 1 and [t["task"] for t in out["tasks"]] == [f"C{iid}.{look}" for iid in kept for look in (1, 2)]
@@ -460,7 +470,6 @@ def test_a_task_with_any_name_the_app_knows_left_in_it_is_left_out(conn, keys, m
     """#60: the last check before a task goes covers every name the app knows, not only the people in it."""
     from tealeaves import check_jobs, checks
     from tealeaves.mcp_server import server
-    from tealeaves.privacy.anonymiser import Anonymiser
     arch = _archive(conn, short=0)
     conn.execute("INSERT INTO persons (display_name) VALUES ('Ottoline Brackenbury')")
     first = conn.execute("SELECT first_message_id FROM sessions WHERE id = %s", (arch["sessions"][0],)).fetchone()[0]
@@ -468,13 +477,13 @@ def test_a_task_with_any_name_the_app_knows_left_in_it_is_left_out(conn, keys, m
     conn.execute("UPDATE messages SET body = %s WHERE id = %s", ("hello\nbrackenbury says hi", first))
     check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none", "check_short": "none"}))
     conn.commit()
-    real = Anonymiser.clean_text
+    real = _clean_one
 
     def misses_others(self, text, sweep, caps=False):  # a pass that only knows the people in the conversation
         out, reps = real(self, text, sweep, caps)
         return out.replace("Person_002 says hi", "brackenbury says hi"), reps
 
-    monkeypatch.setattr(Anonymiser, "clean_text", misses_others)
+    _clean_with(monkeypatch, misses_others)
     out = _as(_caller(conn), server.check_next, limit=5)
     assert len(out["tasks"]) == 2 and out["notes"][0].startswith("A task was left out: a name was still in it")
     assert "brackenbury" not in json.dumps(out).lower()
@@ -633,7 +642,7 @@ def test_only_a_token_given_the_check_tools_can_use_them(conn, keys):
     for name in tokens.CHECK_TOOLS:
         with pytest.raises(ToolError, match="may not use"):
             anyio.run(go, reader, name, {})
-    auth = server.TokenAuth(None, server_token="server-secret", per_minute=5)
+    auth = server.TokenAuth(None, server_token=lambda: "server-secret", per_minute=5)
     assert not set(tokens.CHECK_TOOLS) & set(auth._who("server-secret").scope)
     res = anyio.run(go, _caller(conn), "check_list", {})
     assert not res.is_error
@@ -761,6 +770,7 @@ def test_worker_queues_check_start_where_outside_labels(conn, keys):
 
 
 @needs_db
+@pytest.mark.usefixtures("models_here")
 def test_bakeoff_starts_reviewers_labels_says_they_are_unfinished_and_hands_over_the_pairs(conn, keys, monkeypatch,
                                                                                         capsys):
     import tealeaves.llm
@@ -904,3 +914,42 @@ def test_settings_switch_each_kind_of_work_and_start_off(conn, keys):
     c = cfg.Config.load(conn)
     assert [sp.current(c, f) for f in fields] == ["none", "mcp", "none", "none", "none"]
     assert [cfg.check_route(c, j) for j in cfg.CHECK_JOB_TYPES] == ["none", "mcp", "none", "none", "none"]
+
+
+@needs_db
+def test_a_task_presidio_cant_read_doesnt_hold_up_the_next(conn, keys, monkeypatch):
+    """#454: it is skipped, and at the third time left out and counted; and an answer that is saved says so, also while Presidio is down."""
+    from tealeaves import check_jobs, checks
+    from tealeaves.mcp_server import server
+    from tealeaves.privacy import anonymiser
+    (keys / "config.yaml").write_text(NEVER_YAML.replace("presidio: false", "presidio: true"))
+    _archive(conn)
+    check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none", "check_labels": "none"}))
+    conn.commit()
+    asked = []
+
+    class Engine:
+        supported_languages = ["en"]
+        down = False
+
+        def analyze(self, text, language, entities):
+            asked.append(text)
+            if self.down or text == asked[0]:
+                raise ValueError(text)
+            return []
+    monkeypatch.setattr(anonymiser, "_PRESIDIO", {"engine": Engine()})
+    caller = _caller(conn)
+    items = lambda: conn.execute("SELECT count(*) FROM check_items").fetchone()[0]  # noqa: E731
+    before = items()
+    for _ in range(2):
+        out = _as(caller, server.check_next)
+        assert out["tasks"] and "A task was skipped for now: the name finder couldn't read it." in out["notes"]
+        assert items() == before
+        conn.commit()
+    out = _as(caller, server.check_next)
+    assert out["tasks"] and "A task was left out: the name finder couldn't read it." in out["notes"]
+    assert items() == before - 1
+    assert checks.batches(conn)[0]["rule"]["left_out_unread"] == 1
+    Engine.down = True
+    task = out["tasks"][0]
+    assert _as(caller, server.check_submit, task["task"], _reply(task, 1), model="example-reviewer-1")["saved"] == task["task"]

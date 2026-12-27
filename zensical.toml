@@ -1,0 +1,112 @@
+# The docs website, https://tealeaves.pages.dev/, built from docs/ with Zensical (#380). GitHub shows the same pages.
+#
+#   zensical build --strict     from this folder: writes site/, and fails on a broken link (CI runs it on every PR)
+#   zensical serve              the site while you write, on http://localhost:8000
+#
+# docs/developer/development.md has the setup. Each release publishes the site (.github/workflows/release.yml).
+[project]
+site_name = "tealeaves"
+site_url = "https://tealeaves.pages.dev/"   # the address, here only
+site_description = "Set up and use tealeaves, a self-hosted app for studying your own chat history."
+docs_dir = "docs"
+extra_css = ["assets/site.css"]
+# Pages that are built and found by the search, but aren't in a menu.
+not_in_nav = """
+/postgres.md
+/logo/README.md
+/developer/history/*
+"""
+nav = [
+  { "Home" = "README.md" },
+  { "Install" = [
+    "install/requirements.md",
+    "install/demo.md",
+    "install/install.md",
+    "install/first-steps.md",
+    "install/settings.md",
+    "install/local-models.md",
+    "install/updating.md",
+    "install/older-installs.md",
+    "install/postgres.md",
+  ] },
+  { "Guides" = [
+    "guides/importing.md",
+    "guides/signing-in.md",
+    "guides/reverse-proxy.md",
+    "guides/backups.md",
+    "guides/dashboards.md",
+    "guides/name-model.md",
+    "guides/outside-models-and-mcp.md",
+    "guides/run-exports-and-notebooks.md",
+    "guides/troubleshooting.md",
+  ] },
+  { "Reference" = [
+    "reference/privacy.md",
+    "reference/threat-model.md",
+    "reference/metrics-reference.md",
+    "reference/stability.md",
+  ] },
+  { "Developer" = [
+    "developer/architecture.md",
+    "developer/development.md",
+    "developer/build-from-source.md",
+    "developer/releasing.md",
+  ] },
+]
+
+[project.extra]
+release = "0.12.0"   # x-release-please-version
+
+[[project.extra.social]]
+icon = "simple/github"
+link = "https://github.com/kissahq/tealeaves"
+name = "tealeaves on GitHub"
+
+[project.theme]
+custom_dir = "docs-site"          # the logo and the line that names the release
+favicon = "assets/favicon.svg"
+font = false                      # else every page asks Google for its fonts
+features = [
+  "content.code.copy",
+  "navigation.footer",
+  "navigation.tabs",
+  "navigation.top",
+  "search.highlight",
+  "toc.follow",
+]
+
+# Light and dark follow the device until the reader picks one. The colours are in docs/assets/site.css.
+[[project.theme.palette]]
+media = "(prefers-color-scheme)"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun-moon"
+toggle.name = "Switch to light mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: light)"
+scheme = "default"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/sun"
+toggle.name = "Switch to dark mode"
+
+[[project.theme.palette]]
+media = "(prefers-color-scheme: dark)"
+scheme = "slate"
+primary = "custom"
+accent = "custom"
+toggle.icon = "lucide/moon"
+toggle.name = "Use the device's setting"
+
+# Only what the pages use, so a page reads here as it does on GitHub. Headings get GitHub's addresses.
+[project.markdown_extensions.toc]
+permalink = true
+permalink_title = "Link to this heading"
+slugify = { object = "pymdownx.slugs.slugify", kwds = { case = "lower" } }
+[project.markdown_extensions.pymdownx.betterem]
+[project.markdown_extensions.pymdownx.highlight]
+[project.markdown_extensions.pymdownx.magiclink]
+[project.markdown_extensions.pymdownx.superfences]
+[project.markdown_extensions.pymdownx.tilde]
+subscript = false

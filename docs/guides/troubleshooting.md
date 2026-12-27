@@ -3,10 +3,10 @@
 ## Where to look
 
 1. **The Status page.** It says what is paused, which jobs failed and why, how the last backup went, and which settings need a
-   look.
+    look.
 2. **`docker compose ps -a`.** Every service should be running, except `keys`, which exits with 0 when it is done.
 3. **The log of the service that has the problem:** `docker compose logs --tail 100 worker`. The others are `api` (the web
-   app), `importer`, `mcp`, `litellm`, `ollama`, `postgres` and `backup`.
+    app), `importer`, `mcp`, `litellm`, `ollama`, `postgres` and `backup`.
 
 Before you share a log, read it through. tealeaves leaves names and messages out of its own logs, but other programs' logs
 can hold addresses and host names. Never attach a chat export to a bug report.
@@ -36,7 +36,8 @@ header ([why](reverse-proxy.md#if-the-proxy-signs-people-in)).
 
 ## Summaries and other model jobs
 
-**Model jobs fail at once, and the `litellm` or `ollama` log says a model wasn't found.** The bundled Ollama starts empty. Run the three `ollama pull` commands from
+**Model jobs fail at once, and the `litellm` or `ollama` log says a model wasn't found.** The bundled Ollama starts empty.
+Run the three `ollama pull` commands from
 [local models](../install/local-models.md#the-bundled-ollama), then press Try again on Status.
 `docker compose exec ollama ollama list` shows which models it has. With your own model server, check that the `LLM_*` lines
 use the ids it lists at `/v1/models`.
@@ -48,7 +49,7 @@ from a container. `127.0.0.1` there means the container itself: use the machine'
 **A job fails after three slow tries.** The model took over 10 minutes for one answer, which happens to long conversations
 [without a GPU](../install/local-models.md#without-an-nvidia-gpu). The timeout is under Settings, Server.
 
-**Nothing is summarised.** Only the people you track get summaries, and Settings, Analysis can limit them to some hours of the
+**Nothing is summarised.** Only the people you track get summaries, and Settings, Schedules can limit them to some hours of the
 day.
 
 **A person has no ratings.** They need about 2,000 words from that person (`analysis.label_min_words`).
@@ -91,11 +92,20 @@ The [reverse proxy guide](reverse-proxy.md) has an example for nginx, Caddy and 
 **"pg_dump or age stopped".** `docker compose logs backup` has the reason. The disk that `BACKUP_DIR` is on may be full, or the
 folder may not be writable for user 999.
 
+**"Can't be written", "can't be made" or "couldn't be put in".** The backup service couldn't use the folder that the message
+names. Check that the disk is there and not full, and that
+user 999 can write to the folder and owns the `.lock` in it.
+
 ## Signing in
 
-**The admin password is lost.** With `docker-compose.yml`, the last step of
-[installing](../install/install.md) prints it. With `app/docker-compose.yml`, it is in
-`secrets/admin_password`.
+**The admin password is lost, or is refused.** `docker compose exec api cat /run/secrets/tealeaves/admin_password` prints the one
+in use. To set another, change `ADMIN_PASSWORD` in `.env` (at least 12 characters) and run `docker compose up -d`.
+`docker compose logs keys` says when the one you set is too short. Two setups keep it elsewhere:
+
+- **With `app/docker-compose.yml`**, it is the file `app/secrets/admin_password`. Write another there, then run
+    `docker compose restart api` in `app/`.
+- **The demo** makes its own. In the `docker` folder, `docker compose -f docker-compose.demo.yml exec demo cat
+    /data/secrets/admin_password` prints it.
 
 **No admin can sign in**, for example because single sign-on is broken and the built-in admin is off. From the server, bring the
 built-in admin back:
@@ -116,9 +126,10 @@ Test the checks, on the Requests page, lists each one with what is missing. Most
 **An AI client gets 401.** The token is wrong, was revoked or has expired. Make another on the Apps page.
 
 **An AI client gets 429.** It asked too often in a minute (`mcp.rate_limit_per_minute`), or its address sent 20 wrong tokens and
-has to wait up to 15 minutes.
+has to wait up to 15 minutes. A token that was revoked or has expired gets 401 and doesn't count as a wrong one, so it doesn't
+hold up the other apps at its address.
 
 ## Something else
 
-Look through the [open issues](https://github.com/alphyriver/tealeaves/issues), or open one with the version from
+Look through the [open issues on GitHub](https://github.com/kissahq/tealeaves/issues), or open one with the version from
 `docker compose exec api python -c "import tealeaves; print(tealeaves.__version__)"` and what the log says.

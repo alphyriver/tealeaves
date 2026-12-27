@@ -27,16 +27,12 @@ import argparse
 import asyncio
 import contextlib
 import json
-import logging
+import os
 import random
 import signal
 import sys
 import time
 from pathlib import Path
-
-
-def _setup_logging():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
 def cmd_migrate(a):
@@ -107,12 +103,14 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
     written in lower case, on held-out people (split: (name, its people) -> bool, the names a trained model never
     saw; without it their counts are None, not measured), and by the ordinary English words it replaces in n random
     messages. Only counts come back; no text or name leaves this function. It stops with NameModelUnavailable when the
-    model fails once, as the counts would then say it missed what it never read (#338); a message the extra check
+    model fails once, as the counts would then say it missed what it never read (#338), and with PresidioUnavailable when
+    Presidio is on and doesn't work; a message the extra check
     didn't answer for is counted without it, which can only make the shares too low. keep, when given, is
     holding_gpu's, called now and then."""
     import re
 
     from .privacy import anonymiser as an
+    from .privacy import gate
     from .privacy import names as name_model
     from .privacy import names_train
 
@@ -143,7 +141,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
     def held(f: str) -> bool:
         return split(f.lower(), owners[f.lower()])
 
-    sweep = bool(c.get("anonymiser.llm_sweep")) and llm is not None
+    every = {**gate.EVERY_CHECK, "sweep": gate.EVERY_CHECK["sweep"] and bool(c.get("anonymiser.llm_sweep")) and llm is not None}
     for k, body in enumerate(rows):
         if keep and k % 50 == 0:
             keep()
@@ -153,17 +151,18 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         out["mentions"] += len(found)
         out["capitalised"] += sum(1 for _s, _e, f in found if f[:1].isupper())
         anon.sweep_down = None
-        cleaned, _ = anon.clean_text(body, sweep)
+        cleaned, capped, _ = anon.clean_steps(body, **every)
+        anon.stop_without_presidio()
         left = names_train.names_left(pattern, before, cleaned)
         out["missed"] += len(left)
         out["missed_capitalised"] += sum(1 for f in left if f[:1].isupper())
-        capped, _ = anon._apply(cleaned, an.caps_spans(cleaned, anon.loc))
         out["missed_with_caps"] += len(names_train.names_left(pattern, before, capped))
         if with_model is None:
             out["without_extra_check"] += bool(anon.sweep_down)
             continue
         with_model.sweep_down = None
-        cleaned, _ = with_model.clean_text(body, sweep)
+        cleaned, capped, _ = with_model.clean_steps(body, **every)
+        with_model.stop_without_presidio()
         spans = with_model._name_model_spans(body)
         if with_model.name_model_down:
             raise name_model.NameModelUnavailable(with_model.name_model_down)
@@ -171,7 +170,6 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         left = names_train.names_left(pattern, before, cleaned)
         out["missed_with_model"] += len(left)
         out["missed_with_model_capitalised"] += sum(1 for f in left if f[:1].isupper())
-        capped, _ = with_model._apply(cleaned, an.caps_spans(cleaned, with_model.loc))
         left = names_train.names_left(pattern, before, capped)
         out["missed_with_model_caps"] += len(left)
         out["missed_with_model_caps_lower"] += sum(1 for f in left if not f[:1].isupper())
@@ -228,9 +226,11 @@ def _name_detector(conn, c, kind: str):
         detector = names.for_anonymiser(c) or names.RemoteDetector(
             c.get("anonymiser.name_model.url") or "http://names:8082",
             float(c.get("anonymiser.name_model.timeout_seconds") or 60))
+        if gate.address_place(detector.url) == "outside":
+            sys.exit(f"anonymiser-eval: the names service at {detector.url} is outside your network, so nothing is sent to it")
         h = detector.health()
         if not h.get("ok"):
-            sys.exit(f"anonymiser-eval: the names service at {detector.url} isn't answering")
+            sys.exit(f"anonymiser-eval: the names service at {detector.name} isn't answering")
         model = {k: v for k, v in h.items() if k != "ok"}
     else:
         try:
@@ -259,7 +259,7 @@ def cmd_anonymiser_eval(a):
     from . import db
     from .llm import LLM
     from .privacy import gate, names, names_train
-    from .privacy.anonymiser import Anonymiser
+    from .privacy.anonymiser import Anonymiser, PresidioUnavailable
 
     if a.archive:
         with _stopping_cleanly(), db.connect() as conn:
@@ -273,6 +273,9 @@ def cmd_anonymiser_eval(a):
                     else contextlib.nullcontext())
             passes = gate.passes(c)
             with hold as keep:
+                made_with = gate.made_with(c, fresh=True)  # now, as the wait for the GPU can be long
+                if not a.no_sweep and not made_with["reader"]:
+                    print(gate.UNKNOWN_READER)
                 detector, split, model = _name_detector(conn, c, kind)
                 try:
                     r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector,
@@ -280,11 +283,18 @@ def cmd_anonymiser_eval(a):
                 except names.NameModelUnavailable as e:
                     sys.exit(f"anonymiser-eval: stopped, and nothing was saved: {e}. Run it again once the name model "
                              f"answers")
+                except PresidioUnavailable as e:
+                    sys.exit(f"anonymiser-eval: stopped, and nothing was saved: {e}. Run it again once that is fixed, or "
+                             "switch it off in Settings, under Privacy checks")
                 problem = gate.archive_problem(conn, model) if model else None
             conn.rollback()  # nothing found here is kept
+            if not a.no_sweep and gate.made_with(c, fresh=True) != made_with:
+                sys.exit("anonymiser-eval: stopped, and nothing was saved: another model was put behind your own model's "
+                         "name while it ran, or which one it is couldn't be told. Run it again")
             with db.tx() as c2:
                 cfg.set_state(c2, "anonymiser_archive_recall",
-                              {**r, "at": time.time(), "sweep": not a.no_sweep, "model": model, "passes": passes})
+                              {**r, "at": time.time(), "sweep": not a.no_sweep, "model": model, "passes": passes,
+                               "made_with": made_with})
         if not r["mentions"]:
             print(f"no message mentions any of {r['names']} contacts' first names or nicknames")
             sys.exit(0)
@@ -302,7 +312,7 @@ def cmd_anonymiser_eval(a):
                   f"answer; the shares caught may be higher than these")
         print(f"  Presidio and the sweep: {r['mentions'] - r['missed']} caught ({rec:.1%}), {r['missed']} missed "
               f"({r['missed_capitalised']} of them capitalised)")
-        print(f"  with the capitalised-word pass (the reviewing model's label tasks): {r['mentions'] - r['missed_with_caps']} "
+        print(f"  with the capitalised-word pass: {r['mentions'] - r['missed_with_caps']} "
               f"caught ({rec_caps:.1%}), {r['missed_with_caps']} missed")
         if detector is None:
             sys.exit(0 if rec_caps >= a.min else 1)
@@ -314,7 +324,7 @@ def cmd_anonymiser_eval(a):
         print(f"  with the name model, Presidio and the sweep: {r['mentions'] - r['missed_with_model']} caught "
               f"({rec_model:.1%}), {r['missed_with_model']} missed ({r['missed_with_model_capitalised']} of them "
               f"capitalised)")
-        print(f"  with the name model and the capitalised-word pass (the reviewing model's label tasks): "
+        print(f"  with the name model and the capitalised-word pass, as everything that leaves with text in it: "
               f"{r['mentions'] - r['missed_with_model_caps']} caught ({rec_all:.1%}); written in lower case "
               f"{share(lower - r['missed_with_model_caps_lower'], lower)}")
         if problem:
@@ -386,6 +396,36 @@ def cmd_names_train(a):
             sys.exit("names-train needs the GPU image (PyTorch and transformers)")
 
 
+NAMES_READ = "It sends conversations with the names in them, so each model must be on your network."
+
+
+def _still_on_your_network(c, alias: str) -> None:
+    """gate.require_on_network for a command that asks before each conversation and can run for hours: a gateway that
+    misses an answer is asked twice more, a little later (#408)."""
+    from .llm import ModelServerDown
+    from .privacy import gate
+
+    for wait in (1, 5, None):
+        try:
+            return gate.require_on_network(c, alias)
+        except ModelServerDown:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
+def _on_your_network(command: str, c, *aliases: str) -> None:
+    """Stop a command that sends conversations as they are, before it sends one to a model that isn't on your network
+    (#408)."""
+    from .llm import LLMError
+
+    for alias in dict.fromkeys(aliases):
+        try:
+            _still_on_your_network(c, alias)
+        except LLMError as e:
+            sys.exit(f"{command}: {e}. {NAMES_READ}")
+
+
 def cmd_model_bakeoff(a):
     """#82: run the same conversations through two local models, put both summaries on the Checks page as a blind
     model comparison (#50), and score each model against the conversations the reviewing model labelled there. Conversations are
@@ -399,7 +439,7 @@ def cmd_model_bakeoff(a):
     from .analysis import llm_jobs
     from .analysis.sessions import session_messages
     from .analysis.text import language
-    from .llm import LLM, _strip_fences
+    from .llm import LLM, NotOnYourNetwork, PlaceUnknown, _strip_fences
 
     with db.connect() as conn:
         c = cfg.Config.load(conn)
@@ -408,6 +448,7 @@ def cmd_model_bakeoff(a):
             ctx = llm_jobs.Ctx(conn, c, llm, job_id=0)
         except llm_jobs.NoOwner as e:
             sys.exit(f"model-bakeoff: {e}")
+        _on_your_network("model-bakeoff", c, a.model_a, a.model_b)
         check_jobs.start(conn, c)  # The reviewing model's labels, where that is on: a batch for each kind that has none
         conn.commit()
         waiting = [b for b in check_jobs.unfinished(conn) if b["kind"] == "session_labels"]
@@ -458,9 +499,11 @@ def cmd_model_bakeoff(a):
         for side in ("a", "b"):
             llm.unload_models()
             for sid, user in prompts:
-                t0 = time.time()
                 sides[side]["calls"] += 1
+                t0 = time.time()
                 try:
+                    _still_on_your_network(c, sides[side]["label"])  # asked each time: it can run for hours (#408)
+                    t0 = time.time()
                     text, _ = llm.chat(sides[side]["label"], [{"role": "system", "content": system},
                                                               {"role": "user", "content": user}],
                                        schema=llm_jobs.SCHEMAS["session_summary"], max_tokens=bud.answer)
@@ -468,6 +511,9 @@ def cmd_model_bakeoff(a):
                     if not isinstance(res, dict) or not checks.summary_text(res):
                         raise ValueError("not a summary")
                     outputs[side][sid] = res
+                except (NotOnYourNetwork, PlaceUnknown) as e:
+                    llm.unload_models()
+                    sys.exit(f"model-bakeoff: {e}. {NAMES_READ}")
                 except Exception:
                     sides[side]["failed"] += 1
                 took = time.time() - t0
@@ -631,7 +677,8 @@ def cmd_slots_check(a):
     from .analysis import budget as tb
     from .analysis import llm_jobs
     from .analysis.sessions import session_messages
-    from .llm import LLM
+    from .llm import LLM, ModelServerDown, NotOnYourNetwork
+    from .privacy import gate
     from .worker import model_slots
 
     with db.connect() as conn:
@@ -641,6 +688,7 @@ def cmd_slots_check(a):
             ctx = llm_jobs.Ctx(conn, c, llm, job_id=0)
         except llm_jobs.NoOwner as e:
             sys.exit(f"slots-check: {e}")
+        _on_your_network("slots-check", c, llm.local_alias)
         slots = a.slots or max(2, model_slots(c))
         _version, template = llm_jobs.load_prompt("session_summary")
         system = llm_jobs.fill(template, owner=ctx.me_name)
@@ -663,16 +711,22 @@ def cmd_slots_check(a):
     schema = llm_jobs.SCHEMAS["session_summary"]
 
     def ask(msgs):
+        gate.require_on_network(c, llm.local_alias)  # each time (#408), and once: a wait would spoil the times
         return llm.chat(llm.local_alias, msgs, temperature=0, schema=schema, max_tokens=bud.answer)[0]
 
     before = _gpu_memory()
     t0 = time.time()
-    one = [ask(m) for m in prompts]
-    serial = time.time() - t0
-    t0 = time.time()
-    with ThreadPoolExecutor(max_workers=slots) as pool:
-        many = list(pool.map(ask, prompts))
-    parallel = time.time() - t0
+    try:
+        one = [ask(m) for m in prompts]
+        serial = time.time() - t0
+        t0 = time.time()
+        with ThreadPoolExecutor(max_workers=slots) as pool:
+            many = list(pool.map(ask, prompts))
+        parallel = time.time() - t0
+    except NotOnYourNetwork as e:
+        sys.exit(f"slots-check: {e}. {NAMES_READ}")
+    except ModelServerDown as e:
+        sys.exit(f"slots-check: {e}. Run it again once it answers.")
     after = _gpu_memory()
     same = sum(x == y for x, y in zip(one, many))
     print(f"{len(prompts)} conversations, summarised at temperature 0 by {llm.local_alias}.")
@@ -787,7 +841,7 @@ def _secrets_dir():
 def cmd_keys(a):
     from . import keys
 
-    raise SystemExit(keys.main(a.dir, a.source, a.group, a.writable))
+    raise SystemExit(keys.main(a.dir, a.source, a.group, a.writable, os.environ if a.env else None))
 
 
 def cmd_config_env(a):
@@ -807,7 +861,11 @@ def cmd_config_env(a):
 
 
 def main(argv=None):
-    _setup_logging()
+    from . import config as cfg
+    from . import logs
+
+    logs.setup()
+    cfg.take_compose_settings()
     p = argparse.ArgumentParser(prog="tealeaves", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -901,6 +959,8 @@ def main(argv=None):
     s.add_argument("--dir", default=None, help="the secrets folder to fill (default: SECRETS_DIR)")
     s.add_argument("--from", dest="source", default=None,
                    help="a folder of secret files you supply, copied in: outside keys each time, others if missing")
+    s.add_argument("--env", action="store_true",
+                   help="also take secrets from the environment (ADMIN_PASSWORD, S3_ACCESS_KEY...); these win over --from")
     s.add_argument("--group", type=int, default=None, help="the group that may read the files, such as 10001")
     s.add_argument("--writable", action="append", default=[], metavar="DIR",
                    help="a folder the group may also write in, such as the backups folder; may be given again")
