@@ -136,11 +136,11 @@ def test_the_last_test_and_where_the_extra_check_is_on_in_a_line():
     st = {"checks": [{"key": "recall", "ok": True, "recall": 0.97, "mentions": 100, "at": at}]}
     on = lambda a, b: cfg.Config({"anonymiser": {"llm_sweep": a, "llm_sweep_mcp": b}})  # noqa: E731
     line = _checks_now(on(True, False), st, timezone.utc)
-    assert line == ("The last test, on 20 Dec, caught 97 of 100 names. The extra check is on for the outside model and "
-                    "off for connected apps.")
+    assert line == ("The last test, on 20 Dec, caught 97 of 100 names. The extra check is on for text, and off for "
+                    "answers with figures only.")
     assert _checks_now(on(True, True), st, timezone.utc).endswith("The extra check is on.")
     assert _checks_now(on(False, False), {"checks": []}, timezone.utc) == (
-        "They haven't been tested on your own chats yet. The extra check is off.")
+        "They haven't been tested on your own chats yet. The extra check is off, so no text from your conversations leaves.")
 
 
 def test_the_send_log_shows_eight_then_pages(conn, key):

@@ -57,6 +57,8 @@ def test_payload_values_keep_numbers_flags_and_fixed_labels_only():
                             ("disagreement", None, True, None), ("mood", None, None, "mixed")]
     assert dropped == 2  # the summary and the topic name
     assert run_export.payload_values(None, keys) == ([], 0)
+    assert run_export.payload_values({"owner": "me", "messages": [8123, 8124]}, keys)[0] == \
+        run_export.payload_values({"owner": "me"}, keys)[0]  # the messages behind a follow-up are evidence (#289)
     assert run_export.payload_values({"pick": "second", "conflict_handling": "unclear", "mood": "elated"}, keys) == \
         ([("pick", None, None, "second"), ("conflict_handling", None, None, "unclear")], 1)
 
@@ -128,7 +130,8 @@ def test_a_pinned_run_exports_and_reads_back_with_the_same_numbers(conn, tmp_pat
     assert sorted(p.name for p in folder.iterdir()) == ["finding_values.parquet", "findings.parquet",
                                                          "manifest.json", "rollups.parquet"]
     # the folder is named for the run as stored, not for the number as asked for
-    assert run_export.export_run(conn, f"00{count}", tmp_path, TZ)["folder"] == out["folder"]
+    again = run_export.export_run(conn, f"00{count}", tmp_path, TZ)
+    assert again["folder"] == out["folder"]
     rollups = pq.read_table(folder / "rollups.parquet").to_pylist()
     back = {(r["scope"], r["person_id"], r["chat_id"], r["period"], r["period_start"], r["metric"]): r["value"]
             for r in rollups}
@@ -137,7 +140,7 @@ def test_a_pinned_run_exports_and_reads_back_with_the_same_numbers(conn, tmp_pat
     assert pq.read_table(folder / "findings.parquet").num_rows == 0  # a count of messages makes no findings
 
     manifest = json.loads((folder / "manifest.json").read_text())
-    assert manifest == {k: v for k, v in out.items() if k != "folder"}
+    assert manifest == {k: v for k, v in again.items() if k != "folder"}   # the last export wrote it, with its own time
     assert manifest["run"]["id"] == count and manifest["run"]["kind"] == "rollups" and manifest["run"]["pinned"]
     assert manifest["run"]["note"] == "before the model switch" and manifest["payload_values_left_out"] == 0
     for name, f in manifest["files"].items():

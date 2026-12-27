@@ -100,7 +100,7 @@ What each release changed is in the [release notes](CHANGELOG.md).
 
 ## Development
 
-The test suite needs Python 3.12 and a throwaway Postgres 19 with pgvector, the same image CI uses. It empties every table, so never point it at a database with real chats. The setup is in [`CLAUDE.md`](CLAUDE.md), with how work is planned and merged, and in [development](docs/developer/development.md).
+The test suite needs Python 3.12 and a throwaway Postgres 19 with pgvector, the same image CI uses. It empties every table, so never point it at a database with real chats. The setup is in [`AGENTS.md`](AGENTS.md), with how work is planned and merged, and in [development](docs/developer/development.md).
 
 Contributions are welcome: [contributing](CONTRIBUTING.md) says how a change gets in. Report a security problem [privately](SECURITY.md).
 

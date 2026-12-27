@@ -57,6 +57,11 @@ Import page ends it there too. `python -m tealeaves telegram-login` in the api c
 Channels, bots, Saved Messages and groups of more than 50 people are skipped. Settings, Importing changes this. For a group
 close to the limit, the Chats page asks how many people are in it.
 
+Each import has a page of its own: select it under **Recent imports** on the Chats page, or in the import history. It says
+which chats were read and which were skipped, with a link to the setting that decides it, what came with the messages that
+isn't text, and who has the same name as someone already there. The counts are kept with the import, so changing a setting
+later doesn't change them.
+
 ## Choose who to track
 
 On the People page, select 10 to 20 people and press Track. Only they, and you, get summaries and a profile; everyone else

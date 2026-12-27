@@ -13,6 +13,7 @@ import pytest
 
 import tealeaves
 import tealeaves.config as cfg
+from conftest import checks_that_run
 from test_check_jobs import keys  # noqa: F401 - a config and the pseudonym key, as a fixture
 from test_cov_mcp_server import archive  # noqa: F401 - made-up people, rollups and findings, as a fixture
 
@@ -271,6 +272,7 @@ def test_the_read_tools_answer_with_the_recorded_fields(archive, keys, conn, mon
     c = cfg.Config.load(conn)
     llm_jobs.job_embed_sessions(llm_jobs.Ctx(conn, c, llm.LLM(c), job_id=None), {})  # search reads the summaries' vectors
     monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True, "checks": []})
+    checks_that_run(monkeypatch)
     got = {"list_people": s.list_people(), "person_profile": s.person_profile(ana), "self_profile": s.self_profile(),
            "get_metrics": s.get_metrics(["messages"], ana), "open_loops": s.open_loops(),
            "import_status": s.import_status(), "summaries": s.summaries(), "topics": s.topics(),

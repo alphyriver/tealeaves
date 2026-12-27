@@ -31,6 +31,10 @@ class SourceGone(Exception):
     """What this payload was made from was deleted or excluded while it was being made: nothing is held or sent."""
 
 
+class Declined(PermissionError):
+    """You said no to this payload. Unlike the other refusals here, a job may go on without what it was for."""
+
+
 class HeldForApproval(Exception):
     """The job waits in the web UI until you approve its first payload."""
 
@@ -223,13 +227,16 @@ def _log(conn, destination: str, clean: CleanPayload, job_id, approved_by, previ
 
 
 def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: CleanPayload,
-                   messages: list[dict], schema: dict, person_ids: list[int], session_ids=(),
+                   messages: list[dict], schema: dict, person_ids: list[int], session_ids=(), optional: bool = False,
                    holds: dict[str, int] | None = None) -> dict:
     """Send a pseudonymised payload to the outside model, or hold it: while the privacy gate is shut (GateShut), or
     for your approval. session_ids names the conversations it was made from: if one of them is gone by now, nothing
-    is held or sent (SourceGone). holds says how much it holds, as counts alone: {"messages": 42}."""
+    is held or sent (SourceGone). One you declined raises Declined; optional says on the held row that its job goes on
+    without it, so that declining it doesn't end the job. holds says how much it holds, as counts alone: {"messages": 42}."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("only a pseudonymised payload can be sent to the outside model")
+    if not clean.every_check:
+        raise PermissionError("this payload didn't get every check that the measurement counts")
     check_gate(conn, c)  # before any lock: it asks the names service
     if person_ids:
         # Locked until this commits, so a Forget starting now waits and then finds the held row (#275).
@@ -240,6 +247,10 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         raise SourceGone("a conversation this was made from was deleted meanwhile; it is made again from what is left")
 
     est_tokens = len(clean.json()) // 3 + 1500
+    # Once you declined what a job can go on without, it isn't asked for again in that job, whatever is in it by then.
+    if optional and conn.execute("""SELECT 1 FROM outbound_pending WHERE job_id = %s AND status = 'rejected'
+                                    AND (payload->>'optional')::boolean""", (job_id,)).fetchone():
+        raise Declined("you rejected this kind of payload for this job")
     budget = int(c.get("analysis.outside.monthly_token_budget") or 0)
     if budget and (used := month_tokens(conn)) + est_tokens > budget:
         raise OverBudget(est_tokens, used, budget)
@@ -251,7 +262,7 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
             """SELECT 1 FROM outbound_pending WHERE job_id = %s AND payload->>'hash' = %s AND status = 'rejected'""",
             (job_id, clean.hash())).fetchone():
         # A payload you declined never goes out, even after its kind is approved or previews are switched off.
-        raise PermissionError("you rejected this payload")
+        raise Declined("you rejected this payload")
     seen = conn.execute(
         """SELECT 1 FROM outbound_pending WHERE job_id = %s AND payload->>'hash' = %s AND status = 'approved'""",
         (job_id, clean.hash())).fetchone()
@@ -270,13 +281,13 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
                                                          session_ids)
                        VALUES (%s, %s, 'outside', %s, %s, %s, %s)""",
                     (job_id, job_type, Jsonb({"hash": clean.hash(), "body": clean.payload, "messages": messages,
-                                             **({"holds": holds} if holds else {})}),
+                           **({"optional": True} if optional else {}), **({"holds": holds} if holds else {})}),
                      Jsonb(clean.replacements), [int(p) for p in person_ids or ()],
                      sorted({int(x) for x in session_ids or ()})),
                 )
             raise HeldForApproval(f"{job_type} payload waits for your approval in the web UI")
         if row[1] == "rejected":
-            raise PermissionError("you rejected this payload")
+            raise Declined("you rejected this payload")
         preview_shown = True
         approved_by = "preview"
     elif mode == "never":
@@ -304,6 +315,8 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_
     check item, its people and conversation), so Forget and deleting a chat delete it (purge_previews, #275)."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("only a pseudonymised payload can be served over MCP")
+    if not clean.every_check:
+        raise PermissionError("this item didn't get every check that the measurement counts")
     row = conn.execute(
         """SELECT status FROM outbound_pending WHERE job_id IS NULL AND job_type = %s AND payload->>'hash' = %s
            ORDER BY id DESC LIMIT 1""", (job_type, clean.hash())).fetchone()
@@ -369,8 +382,11 @@ def purge_previews(conn, person_ids=(), session_ids=()) -> int:
     return len(gone)
 
 
-def log_mcp(conn, clean: CleanPayload, tool: str, token_id: int | None = None) -> int:
-    """Record an MCP response, with the token that asked for it (None: the server token). Returns the row id."""
+def log_mcp(conn, clean: CleanPayload, tool: str, token_id: int | None = None, text: bool = True) -> int:
+    """Record an MCP response, with the token that asked for it (None: the server token). Returns the row id. text:
+    whether it has words from your conversations in it, or written from them: False only for figures and dates."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("MCP results must be pseudonymised")
+    if text and not clean.every_check:
+        raise PermissionError("this answer didn't get every check that the measurement counts")
     return _log(conn, "mcp", clean, None, "mcp_token", False, len(clean.json()) // 4, token_id)
