@@ -107,20 +107,36 @@ def test_an_export_that_is_being_read_counts_too(conn, ana, tmp_path):
     [upload] = leftovers.can_stay(conn, c)
     done, failed = tmp_path / "inbox" / "done", tmp_path / "inbox" / "failed"
     assert f"stays in {done} or {failed} afterwards" in upload.text   # it goes to failed when the import stops
-    assert upload.todo.endswith(f"rm -r {failed}/NAME deletes the one called NAME in failed. One is still being read, so "
-                                "look again once it is done.")
+    assert upload.todo.endswith(f"rm -r {failed}/NAME deletes the one called NAME in failed. One may still be arriving "
+                                "or being read, so look again after that.")
 
 
-@pytest.mark.parametrize("name", [".upload-20261201-ab.part", "closed"], ids=["an upload cut short", "a folder it can't read"])
-def test_what_the_importer_passes_over_in_the_inbox_counts_too(conn, ana, tmp_path, monkeypatch, name):
+def test_an_upload_that_is_arriving_or_was_cut_short_counts_too(conn, ana, tmp_path):
     from tealeaves import config as cfg, leftovers
     inbox = tmp_path / "inbox"
-    (inbox / name).mkdir(parents=True)
-    access = leftovers.os.access   # root, as in some containers, can read any folder
-    monkeypatch.setattr(leftovers.os, "access", lambda p, mode: False if leftovers.Path(p).name == "closed" else access(p, mode))
+    inbox.mkdir()
+    (inbox / ".upload-20261201-ab.part").write_text("{")
     [upload] = leftovers.can_stay(conn, cfg.Config.load(conn))
-    assert f"stays in {inbox} afterwards" in upload.text and f"ls -A {inbox} lists" in upload.todo
-    assert f"rm -r {inbox}/NAME deletes" in upload.todo and "still being read" not in upload.todo
+    assert f"ls -A {inbox / 'done'} {inbox / 'failed'} {inbox} lists" in upload.todo   # wherever it is by then
+    assert upload.todo.endswith("One may still be arriving or being read, so look again after that.")
+
+
+@pytest.mark.parametrize("whole", [False, True], ids=["a folder in it", "the inbox itself"])
+def test_what_the_app_may_not_open_counts_too_and_is_deleted_on_the_server(conn, ana, tmp_path, monkeypatch, whole):
+    from tealeaves import config as cfg, leftovers
+    inbox = tmp_path / "inbox"
+    (inbox / "closed").mkdir(parents=True)
+    listed = leftovers.Path.iterdir   # stand-ins, as root in some containers can open any folder
+
+    def refused(p):
+        if whole and p == inbox:
+            raise PermissionError(p)
+        return listed(p)
+    monkeypatch.setattr(leftovers.Path, "iterdir", refused)
+    monkeypatch.setattr(leftovers.os, "access", lambda p, mode: False)
+    [upload] = leftovers.can_stay(conn, cfg.Config.load(conn))
+    assert f"stays in {inbox} afterwards" in upload.text and "being read" not in upload.todo
+    assert upload.todo.endswith("What tealeaves isn't allowed to open, you delete on the server itself.")
 
 
 def test_your_own_models_at_an_outside_address_have_a_line_also_after_they_moved_back(conn, ana, monkeypatch):
