@@ -197,8 +197,8 @@ def test_the_environment_wins_over_the_settings_page_which_shows_it_and_cant_cha
     assert re.search(r'name="analysis\.tracked_only_llm"[^>]*disabled', raw)
     monkeypatch.setenv("TEALEAVES__LLM__MODEL_SERVER__URL", "http://192.168.1.20:8080")
     server = _text(client.get("/settings/server").text)
-    assert server.count("Set in the server's environment") == 1  # on the Model server row only
-    assert re.search(r"Model server \S+, http://192\.168\.1\.20:8080 llm\.model_server Set in the server's environment", server)
+    assert server.count("From the server's environment") == 1  # on the Model server row only
+    assert "TEALEAVES__LLM__MODEL_SERVER__URL http://192.168.1.20:8080 From the server's environment" in server
 
     # A disabled checkbox sends nothing, which must not read as false; the env-set keys are skipped, the rest saved.
     form = {"analysis.label_window_days": "120", "analysis.label_min_words": "2000",

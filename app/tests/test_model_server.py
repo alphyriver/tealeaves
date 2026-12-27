@@ -232,17 +232,16 @@ def test_a_model_that_hangs_waits_only_when_its_own_server_is_down(monkeypatch, 
 
 
 def test_settings_name_a_kind_it_does_not_know():
-    from tealeaves.api.settings_page import server_rows
-    rows = {what: now for what, now, _ in server_rows(conf({"model_server": {"kind": "vllm"}}))}
-    assert "must be one of" in rows["Model server"]
+    from tealeaves.api.settings_page import _now
+    assert "must be one of" in _now(conf({"model_server": {"kind": "vllm"}}), "llm.model_server.kind")
 
 
 def test_settings_show_the_readers_address_without_a_password_in_it(monkeypatch):
-    from tealeaves.api.settings_page import server_rows
+    from tealeaves.api.settings_page import _now
     monkeypatch.setenv("READER_API_BASE", "http://me:s3cret@192.168.1.21:8080/v1")
     monkeypatch.setenv("READER_MODEL", "openai/reader")
-    rows = {what: now for what, now, _ in server_rows(conf({}))}
-    assert rows["Model server"] == "openai, http://192.168.1.21:8080/v1"
+    c = conf({})
+    assert _now(c, "llm.model_server.kind") == "openai" and _now(c, "llm.model_server.url") == "http://192.168.1.21:8080/v1"
 
 
 def test_none_kind_and_unreachable_server_record_nothing(monkeypatch, secrets):

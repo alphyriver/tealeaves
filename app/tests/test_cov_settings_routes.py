@@ -138,7 +138,7 @@ def test_each_section_sums_itself_up_in_a_few_words():
     assert s("sharing", {"analysis": {"outside": {"enabled": True}}}) == "Outside model, no job chosen"
     assert s("sharing", {"analysis": {"outside": {"enabled": True}, "routes": {"topics": "outside"}}}) == \
         "Outside model, for chosen jobs"
-    assert s("server", {}) == "Mostly in config.yaml" and summary(SIGN_IN, _cfg(), False) == ""
+    assert s("server", {}) == "Mostly set in .env" and summary(SIGN_IN, _cfg(), False) == ""
     assert labels()["session_summary"] and set(labels()) == {j for j, _ in ROUTE_ROWS}
 
 

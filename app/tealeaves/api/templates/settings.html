@@ -74,6 +74,13 @@
 {% if r.id == 'outside' and place != 'lan' and not is_demo() %}<p>No doesn't keep text on your network now: {{ 'your own model counts as outside it' if place == 'outside' else "the app can't tell where your own model runs" }}. It still reads your chats, with stand-ins in place of real names.</p>{% endif %}
 {% for f in r.fields if f.key in env %}<p>{% if not one %}{{ f.label }}: set{% else %}Set{% endif %} in the server's environment (<code>{{ env[f.key] }}</code>), so it can't be changed here.</p>{% endfor %}
 {% for f in r.fields if f.key in rewrites and demo_off('rewrite') %}<p id="demo-{{ fid(f) }}">{{ demo_off('rewrite') }}</p>{% endfor %}
+{% if r.id in details %}{% set d = details[r.id] %}<details class="facts"><summary aria-label="Details of {{ r.title }}">Details</summary><dl>
+{% if one %}{% set f = d.fields[0] %}<dt>Default</dt><dd>{{ f.default }}</dd>
+<dt>Now from</dt><dd>{{ f.source }}</dd>
+{% else %}{% for f in d.fields %}<dt>{{ f.label }}</dt><dd>Default: {{ f.default }}. Now from {{ f.source }}.</dd>{% endfor %}
+{% endif %}<dt>Change</dt><dd>{% if d.locked %}Change the line below, then run <code>docker compose up -d</code>.{% elif not d.after %}Used right away.{% endif %}
+{% if d.after %}{{ sp.rich(d.after) }}{% endif %}</dd>
+<dt>In .env</dt><dd class="lines">{% for f in d.fields %}<code>{{ f.line }}</code>{% endfor %}</dd></dl></details>{% endif %}
 </div>
 <div class="how">
 {%- if r.id == 'telegram_id' -%}
@@ -126,15 +133,17 @@
 {% for r in sec.rows if r.less %}{{ row(r) }}{% endfor %}
 {% endif %}
 {% if sec.id == 'server' %}
-<details class="server-yaml" id="config-yaml"><summary>Settings read from config.yaml</summary>
-<p class="key">These are read from config.yaml, or the server's environment, when tealeaves starts. Change them there and
-restart. In the environment, each key is <code>TEALEAVES__</code> and its path in capitals, each dot written as a double
-underscore. Passwords and keys are {% if older_install() %}files in <code>app/secrets</code>{% else %}lines of their own in <code>.env</code>{% endif %} and never show here.</p>
-<table class="server-table" aria-label="Settings read from config.yaml"><thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">Config key</th></tr></thead>
-<tbody>{% for what, now, keys in server %}<tr><th scope="row">{{ what }}</th><td>{{ now }}</td>
-<td>{% for k in keys %}<span class="cfgkey"><code>{{ k }}</code>{% if not loop.last %},{% endif %}</span>{% if not loop.last %} {% endif %}{% endfor %}
-{%- if sp.in_env(env, keys) %}<br><span class="muted">Set in the server's environment</span>{% endif %}</td></tr>{% endfor %}</tbody></table>
-</details>
+<h3 class="less" id="files">Set in files</h3>
+<p class="key">These are lines in <code>.env</code>, or keys in config.yaml, which <code>.env</code> wins over. After a change, run
+<code>docker compose up -d</code>. Passwords and keys are {% if older_install() %}files in <code>app/secrets</code>{% else %}lines of their own in <code>.env</code>{% endif %} and never show here.</p>
+{% for title, rows in others %}<details class="server-yaml"><summary>{{ title }}: {{ rows|length }}</summary>
+{% if title == 'Models' %}<p class="key">Which model does what, and whether it works, is under <a href="/settings/models">Models</a>.</p>
+{% endif %}
+<table class="server-table" aria-label="{{ title }}, set in files"><thead><tr><th scope="col">Setting</th><th scope="col">Now</th><th scope="col">Default</th></tr></thead>
+<tbody>{% for r in rows %}<tr><th scope="row">{{ r.name }}<span class="what">{{ r.what }}</span><code>{{ r.line }}</code></th>
+<td>{{ r.now }}<span class="muted">From {{ r.source }}</span>{% if r.elsewhere %}<a href="{{ r.elsewhere[1] }}">{{ r.elsewhere[2] }}</a>{% endif %}</td>
+<td><span class="label">Default: </span>{{ r.default }}</td></tr>{% endfor %}</tbody></table>
+</details>{% endfor %}
 {% endif %}
 <div class="savebar"><span class="unsaved" role="status" tabindex="-1"></span>
 <button type="button" class="discard" hidden>Discard</button> <button class="primary">Save<span class="on-wide"> changes</span></button></div>

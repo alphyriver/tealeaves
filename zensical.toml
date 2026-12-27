@@ -43,6 +43,7 @@ nav = [
     "guides/troubleshooting.md",
   ] },
   { "Reference" = [
+    "reference/settings.md",
     "reference/privacy.md",
     "reference/threat-model.md",
     "reference/metrics-reference.md",

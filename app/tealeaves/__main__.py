@@ -904,9 +904,14 @@ def cmd_demo(a):
     print("loaded the demo data: everyone in it is invented")
 
 
-def cmd_config_env(a):
-    """Print TEALEAVES__* lines for the settings in effect that differ from their defaults (#271): config.yaml, the
-    Settings page's values (when the database answers) and the environment, to move them into a compose file."""
+def cmd_config(a):
+    """env: print TEALEAVES__* lines for the settings in effect that differ from their defaults (#271): config.yaml, the
+    Settings page's values (when the database answers) and the environment, to move them into a compose file.
+    reference: print docs/reference/settings.md (#395)."""
+    if a.action == "reference":
+        from . import settings_list
+        print(settings_list.reference(), end="")
+        return
     from . import config as cfg
     from . import db
 
@@ -1032,9 +1037,10 @@ def main(argv=None):
     s.set_defaults(fn=lambda a: cmd_keys(argparse.Namespace(**{**vars(a), "dir": a.dir or str(_secrets_dir())})))
     s = sub.add_parser("demo", help="make the keys and fill an empty database with invented chats, for the demo (#369)")
     s.set_defaults(fn=cmd_demo)
-    s = sub.add_parser("config", help="config env: print TEALEAVES__* lines for the settings in effect (#271)")
-    s.add_argument("action", choices=["env"])
-    s.set_defaults(fn=cmd_config_env)
+    s = sub.add_parser("config", help="config env: print TEALEAVES__* lines for the settings in effect (#271); config reference: "
+                                      "the docs' page of every setting (#395)")
+    s.add_argument("action", choices=["env", "reference"])
+    s.set_defaults(fn=cmd_config)
     s = sub.add_parser("synth")
     s.add_argument("--out", required=True)
     s.add_argument("--later", action="store_true")
