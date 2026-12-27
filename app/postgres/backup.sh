@@ -41,7 +41,7 @@ prune() {  # $1 folder, $2 how many to keep
   for f in "${old[@]}"; do rm -f -- "$1/$f"; done
 }
 
-once() {
+once() (  # in a subshell, so the lock goes with it: the service that runs every night would keep it until the next one
   umask 077
   mkdir -p "$BACKUP_DIR/daily" "$BACKUP_DIR/weekly"
   exec 9>"$BACKUP_DIR/.lock"
@@ -79,7 +79,7 @@ once() {
   bytes=$(stat -c %s "$BACKUP_DIR/daily/$name")
   finish_row "$row" done "$name" "$bytes" ""
   say "backed up to $name ($bytes bytes)"
-}
+)
 
 # When this service runs, for Settings. Its clock is TZ as this container reads it, which can differ from the app's and
 # from what the app would make of the same name, so it says the moment of its next run, and how far its clock is from

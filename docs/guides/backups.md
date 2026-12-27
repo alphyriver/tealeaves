@@ -134,6 +134,7 @@ To recover it, put the copy in `secrets/pseudonym.key` on the new server before 
 4. starts a second, empty Postgres from the image, as on a new server. It checks that the dashboards' role is there, runs `roles.sql` again, restores the backup in one transaction, and compares the row counts. Then it starts the app on it and checks four things. The dashboards' role reads the counts through its views. It is refused message text. Signing in as the admin shows the chats and their messages. An import adds new messages;
 5. adds old copies and backs up again, and checks that only the newest 7 daily and 4 weekly are left;
 6. leaves a half-written `.part` file and backs up again, and checks that it is gone;
-7. runs `once` without a key, and with a post-quantum key, and checks that each try is recorded as failed and no file is written.
+7. starts the service itself, lets it make a nightly backup, and runs `once` beside it, as you would before an update;
+8. runs `once` without a key, and with a post-quantum key, and checks that each try is recorded as failed and no file is written.
 
 Run it from `app/` with docker and the app installed: `bash tools/check_backup.sh`.
