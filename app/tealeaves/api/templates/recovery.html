@@ -1,0 +1,33 @@
+{# What this install needs after losing the server (#405). It says what is kept where, never that a copy exists. #}
+{% extends "base.html" %}{% block title %}Recovery checklist{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/status">Status</a></p>{% endblock %}{% block body %}
+{% if msg %}<p class="ok" role="status">{{ msg }}</p>{% endif %}{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+<p class="lede">The nightly backup holds the database. If this server is lost, you need the rest of this list too. tealeaves can't see what you keep elsewhere, so check that you have a copy of each.</p>
+{% macro rows(held, label) %}
+<ul class="recover" data-key="{{ 'held' if held else 'not-held' }}" aria-label="{{ label }}">
+{% for i in items if i.held == held %}<li id="{{ i.key }}">
+<h3>{{ i.title }}</h3>
+<p>{{ i.text }}</p>
+{% if i.command %}<pre><code>{{ i.command }}</code></pre>{% endif %}
+</li>
+{% endfor %}</ul>
+{% endmacro %}
+<section class="wide">
+<h2>In the backup</h2>
+<p class="key">{% if backup.last_ok %}The newest good backup is from {{ backup.last_ok }}, {{ backup.size }}. What was added since isn't in it.{% else %}There is no good backup yet, so tealeaves has backed up nothing below.{% endif %}</p>
+{{ rows(true, 'In the backup') }}
+</section>
+<section class="wide">
+<h2>Not in the backup</h2>
+<p class="key">Keep a copy of each away from this server, and the private key apart from the backups it opens.</p>
+{{ rows(false, 'Not in the backup') }}
+</section>
+<section class="wide" id="restore">
+<h2>Try a restore</h2>
+<p data-key="tried">{% if not tried.on %}No try is recorded. {% elif tried.old %}<b>You last tried a restore {{ tried.months }} months ago, on {{ tried.on.strftime('%-d %B %Y') }}.</b> It is time to try again. {% else %}You last tried a restore on {{ tried.on.strftime('%-d %B %Y') }}. {% endif %}Only a restore shows that a backup and its key work. You can restore into a second database next to this one, which changes nothing here: docs/guides/backups.md has the commands under Restoring.</p>
+<form method="post" action="/status/recovery/tried" class="controls recover-tried">
+<label class="field">Day you last tried<input type="date" name="on" value="{{ tried.on or '' }}" max="{{ today }}"></label>
+<button>Save the day</button>
+</form>
+</section>
+{% endblock %}

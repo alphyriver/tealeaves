@@ -633,7 +633,7 @@ def test_only_a_token_given_the_check_tools_can_use_them(conn, keys):
     for name in tokens.CHECK_TOOLS:
         with pytest.raises(ToolError, match="may not use"):
             anyio.run(go, reader, name, {})
-    auth = server.TokenAuth(None, server_token="server-secret", per_minute=5)
+    auth = server.TokenAuth(None, server_token=lambda: "server-secret", per_minute=5)
     assert not set(tokens.CHECK_TOOLS) & set(auth._who("server-secret").scope)
     res = anyio.run(go, _caller(conn), "check_list", {})
     assert not res.is_error
@@ -761,6 +761,7 @@ def test_worker_queues_check_start_where_outside_labels(conn, keys):
 
 
 @needs_db
+@pytest.mark.usefixtures("models_here")
 def test_bakeoff_starts_reviewers_labels_says_they_are_unfinished_and_hands_over_the_pairs(conn, keys, monkeypatch,
                                                                                         capsys):
     import tealeaves.llm

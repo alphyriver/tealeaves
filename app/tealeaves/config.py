@@ -4,7 +4,8 @@ config.yaml seeds the settings table, and a value changed on the Settings page w
 server's environment (TEALEAVES__ and the key's path, #271) wins over both, so a deployment kept in git stays the
 source of truth; the Settings page shows such a key and can't change it.
 
-Secrets are files in SECRETS_DIR (default /run/secrets/tealeaves), never in config.yaml or the environment.
+Secrets are files in SECRETS_DIR (default /run/secrets/tealeaves), never in config.yaml or a service's environment.
+With docker/docker-compose.yml, .env can hold them: only the one-off keys service gets them, to write those files (keys.py).
 """
 from __future__ import annotations
 
@@ -132,14 +133,15 @@ DEFAULTS: dict[str, Any] = {
             "temperature": 0.2, "rating_temperature": 0.0, "json_schema": False, "cache_prompt": False,
             "thinking": None},
     "metrics": {
-        "victoriametrics_url": "http://victoriametrics:8428",
+        "victoriametrics_url": "",  # where the figures for the dashboards go (metrics.push.address); empty = nowhere
         "push_after_import": True,
         "min_messages_for_series": 20,
     },
     # internal_url (#17): where the API reaches the MCP server inside the stack, such as http://mcp:8081; set, the
     # The Apps page asks its /healthz each time it opens. Empty: the page goes by the MCP server's heartbeat.
     "mcp": {"enabled": True, "rate_limit_per_minute": 60, "public_url": "", "internal_url": "",
-            "calls_keep_days": 180},  # the record of each call is kept this many days; 0 keeps it all (#252)
+            "calls_keep_days": 180,  # the record of each call is kept this many days; 0 keeps it all (#252)
+            "server_token": True},  # whether the mcp_token secret, if there is one, still works (#372)
     # where `tealeaves export-run` and the Export button write a run's Parquet files (#9); ./data/runs on the server
     "exports": {"runs_dir": "/data/runs"},
     # sign-in (#6): how long a session lasts without use; the single sign-on (OIDC) setup is in Settings, Account, Sign-in
@@ -154,6 +156,7 @@ DEFAULTS: dict[str, Any] = {
 # Keys the web UI may change (stored in the settings table with source='ui'). The settings page
 # (api/settings_page.py) says what each one does.
 UI_KEYS = {
+    "mcp.server_token",
     "analysis.routes.check_labels",
     "analysis.routes.check_short",
     "analysis.routes.check_pairs",
@@ -278,6 +281,13 @@ def config_path() -> Path:
     return Path(os.environ.get("TEALEAVES_CONFIG", "/config/config.yaml"))
 
 
+def older_install() -> bool:
+    """Whether this runs from app/docker-compose.yml, where a key is a file and never a line in .env, so that pages can
+    say where one goes. That file names a config.yaml. So does the demo, but it has none, nor a model gateway file."""
+    return "TEALEAVES_CONFIG" in os.environ and (
+        config_path().exists() or bool((os.environ.get("LITELLM_CONFIG") or "").strip()))
+
+
 def secrets_dir() -> Path:
     return Path(os.environ.get("SECRETS_DIR", "/run/secrets/tealeaves"))
 
@@ -288,18 +298,21 @@ def secret_env_name(name: str) -> str:
     return "TEALEAVES_SECRET_" + re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_FILE"
 
 
+def secret_file(name: str) -> Path:
+    """The file read_secret reads for a name, whether or not it is there."""
+    if elsewhere := (os.environ.get(secret_env_name(name)) or "").strip():
+        return Path(elsewhere)
+    p, alt = secrets_dir() / name, secrets_dir() / name.replace(".", "_")
+    return alt if not p.exists() and alt.exists() else p
+
+
 def read_secret(name: str, required: bool = True) -> str | None:
     """The secret in SECRETS_DIR/<name>, or in the file TEALEAVES_SECRET_<NAME>_FILE names (secret_env_name), for a
-    secret kept elsewhere. A secret's value never comes from the environment itself, which docker inspect and logs can
-    show. A name with dots (pseudonym.key) is also found with underscores (pseudonym_key), for secret stores that only
+    secret kept elsewhere. A secret's value never comes from this process's environment, which docker inspect and logs
+    can show. A name with dots (pseudonym.key) is also found with underscores (pseudonym_key), for secret stores that only
     allow letters, digits and underscores in file names. The name as given wins when both exist. An empty file counts
     as not set."""
-    elsewhere = (os.environ.get(secret_env_name(name)) or "").strip()
-    p = Path(elsewhere) if elsewhere else secrets_dir() / name
-    if not elsewhere and not p.exists() and "." in name:
-        alt = secrets_dir() / name.replace(".", "_")
-        if alt.exists():
-            p = alt
+    p = secret_file(name)
     value = p.read_text().strip() if p.is_file() else ""
     if not value:  # missing, or empty: tools/make_secrets.sh creates unused secrets as empty files (#208)
         if required:
@@ -389,6 +402,19 @@ def unknown_keys(data: dict) -> list[str]:
     return sorted(out)
 
 
+def is_set(c: "Config", dotted: str) -> bool:
+    """Whether the environment or config.yaml sets a key, to its default too: what tells a choice from a default."""
+    p = config_path()
+    data = yaml.safe_load(p.read_text()) if p.exists() else None
+    return dotted in c.env or get_path(data or {}, dotted, _ABSENT) is not _ABSENT
+
+
+def in_yaml(key: str) -> bool:
+    """Whether config.yaml itself has this top-level key: load_yaml has every default in it too."""
+    p = config_path()
+    return p.exists() and key in (yaml.safe_load(p.read_text()) or {})
+
+
 def load_yaml() -> dict:
     global _warned_old_names, _warned_unknown
     p = config_path()
@@ -473,6 +499,19 @@ def _retired_as(dotted: str) -> str | None:
     return None
 
 
+COMPOSE_SETTINGS = "SETTINGS_FROM_COMPOSE"
+
+
+def take_compose_settings(environ=None) -> None:
+    """Settings set in the environment that runs Compose, which docker/docker-compose.yml passes on as NAME=value lines in
+    one variable (#369): each one that is set, also to nothing, takes the place of the same name from .env. Compose can't
+    do both itself: a name listed without a value also hides the one in .env when Compose was given another --env-file."""
+    environ = os.environ if environ is None else environ
+    for m in re.finditer(r"^(TEALEAVES_[A-Z0-9_]+)=(.*(?:\n(?!TEALEAVES_[A-Z0-9_]+=).*)*)",
+                         environ.get(COMPOSE_SETTINGS) or "", re.M):
+        environ[m[1]] = m[2].strip()
+
+
 def from_env(environ=None) -> EnvSettings:
     """The config keys the environment sets (TEALEAVES__*), read afresh each time: a few dictionary lookups."""
     environ = os.environ if environ is None else environ
@@ -534,14 +573,21 @@ def _keep_local(data: dict, env: dict[str, str], saved: dict) -> dict[str, str]:
     return out
 
 
+# Keys whose default can be a choice: UTC, or Status says that no zone is set, and no address for the figures, or an
+# install from before 0.13.0 goes on sending them (#430).
+CHOSEN = ("timezone", "metrics.victoriametrics_url")
+
+
 def env_lines(c: "Config") -> list[str]:
-    """TEALEAVES__* lines for every key whose effective value differs from its default, to move a config.yaml (and
-    the Settings page's values) into a compose file. Secrets are files and never config keys, so none is printed."""
+    """TEALEAVES__* lines for every key whose effective value differs from its default, and those of CHOSEN that are set,
+    to move a config.yaml (and the Settings page's values) into a compose file. Secrets are files and never config
+    keys, so none is printed."""
     lines = []
     defaults = flatten(DEFAULTS)
     for key in sorted(public_keys()):
         value = c.get(key, defaults.get(key))
-        if key in defaults and json.dumps(value, default=str) == json.dumps(defaults[key], default=str):
+        if key in defaults and json.dumps(value, default=str) == json.dumps(defaults[key], default=str) \
+                and not (key in CHOSEN and is_set(c, key)):
             continue
         if key not in defaults and value is None:
             continue

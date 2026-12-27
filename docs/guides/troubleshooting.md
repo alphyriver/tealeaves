@@ -36,7 +36,8 @@ header ([why](reverse-proxy.md#if-the-proxy-signs-people-in)).
 
 ## Summaries and other model jobs
 
-**Model jobs fail at once, and the `litellm` or `ollama` log says a model wasn't found.** The bundled Ollama starts empty. Run the three `ollama pull` commands from
+**Model jobs fail at once, and the `litellm` or `ollama` log says a model wasn't found.** The bundled Ollama starts empty.
+Run the three `ollama pull` commands from
 [local models](../install/local-models.md#the-bundled-ollama), then press Try again on Status.
 `docker compose exec ollama ollama list` shows which models it has. With your own model server, check that the `LLM_*` lines
 use the ids it lists at `/v1/models`.
@@ -48,7 +49,7 @@ from a container. `127.0.0.1` there means the container itself: use the machine'
 **A job fails after three slow tries.** The model took over 10 minutes for one answer, which happens to long conversations
 [without a GPU](../install/local-models.md#without-an-nvidia-gpu). The timeout is under Settings, Server.
 
-**Nothing is summarised.** Only the people you track get summaries, and Settings, Analysis can limit them to some hours of the
+**Nothing is summarised.** Only the people you track get summaries, and Settings, Schedules can limit them to some hours of the
 day.
 
 **A person has no ratings.** They need about 2,000 words from that person (`analysis.label_min_words`).
@@ -91,11 +92,20 @@ The [reverse proxy guide](reverse-proxy.md) has an example for nginx, Caddy and 
 **"pg_dump or age stopped".** `docker compose logs backup` has the reason. The disk that `BACKUP_DIR` is on may be full, or the
 folder may not be writable for user 999.
 
+**"Can't be written", "can't be made" or "couldn't be put in".** The backup service couldn't use the folder that the message
+names. Check that the disk is there and not full, and that
+user 999 can write to the folder and owns the `.lock` in it.
+
 ## Signing in
 
-**The admin password is lost.** With `docker-compose.yml`, the last step of
-[installing](../install/install.md) prints it. With `app/docker-compose.yml`, it is in
-`secrets/admin_password`.
+**The admin password is lost, or is refused.** `docker compose exec api cat /run/secrets/tealeaves/admin_password` prints the one
+in use. To set another, change `ADMIN_PASSWORD` in `.env` (at least 12 characters) and run `docker compose up -d`.
+`docker compose logs keys` says when the one you set is too short. Two setups keep it elsewhere:
+
+- **With `app/docker-compose.yml`**, it is the file `app/secrets/admin_password`. Write another there, then run
+    `docker compose restart api` in `app/`.
+- **The demo** makes its own. In the `docker` folder, `docker compose -f docker-compose.demo.yml exec demo cat
+    /data/secrets/admin_password` prints it.
 
 **No admin can sign in**, for example because single sign-on is broken and the built-in admin is off. From the server, bring the
 built-in admin back:

@@ -376,7 +376,7 @@ def test_main_recovers_resumes_imports_and_pulls_then_stops(conn, tmp_path, quie
     pulls, handlers, idles = [], [], []
     quiet.setattr(telegram_account, "logged_in_session", lambda c: "session")
     quiet.setattr(svc, "run_api_pull", lambda c, started_by=None: pulls.append(started_by) or {"status": "done"})
-    quiet.setattr(svc, "croniter", _PastCron)
+    quiet.setattr(svc.schedules, "croniter", _PastCron)
     quiet.setattr(svc, "signal", SimpleNamespace(signal=lambda s, h: handlers.append((s, h)),
                                                  SIGTERM=real_signal.SIGTERM))
 
@@ -406,7 +406,7 @@ def test_main_without_api_pull_only_scans_the_inbox(conn, tmp_path, quiet):
     _inbox(tmp_path, quiet)
     pulls = []
     quiet.setattr(svc, "run_api_pull", lambda c, started_by=None: pulls.append(started_by))
-    quiet.setattr(svc, "croniter", _PastCron)
+    quiet.setattr(svc.schedules, "croniter", _PastCron)
     quiet.setattr(svc, "signal", SimpleNamespace(signal=lambda s, h: None, SIGTERM=real_signal.SIGTERM))
     quiet.setattr(svc, "scan_inbox", lambda c: (_ for _ in ()).throw(OSError("inbox unreadable")))
 
@@ -416,3 +416,10 @@ def test_main_without_api_pull_only_scans_the_inbox(conn, tmp_path, quiet):
     with pytest.raises(SystemExit):
         svc.main()  # a failed scan is logged, not fatal
     assert pulls == []
+
+
+def test_a_schedule_that_cant_be_read_stops_only_the_nightly_pull(caplog):
+    from zoneinfo import ZoneInfo
+    c = SimpleNamespace(get=lambda key, default=None: "03:00")
+    assert svc._next_pull(c, ZoneInfo("UTC")) is None
+    assert "import.schedule is 03:00, which can't be read, so no pull runs by itself" in caplog.text

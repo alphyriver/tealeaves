@@ -59,7 +59,18 @@ A job routed to an outside model waits while the gate is shut, even one whose re
 
 The MCP tools go through the same gate. While it is shut, label tasks wait and nothing of them is sent; `summaries`, `topics`, `life_events` and `search` refuse; and `person_profile`, `self_profile` and `open_loops` still answer with scores, counts and dates but leave out quotes, summaries, topic names and the words of open loops, with a `withheld` note that says why (#234).
 
-**Your own model at an outside address.** If the model gateway sends `local-reader` to an address that isn't loopback, private or link-local (a cloud model, say), the app treats it as outside: your own model reads stand-ins only, as if Settings said so, the extra check doesn't run (it would show that model whatever the other passes missed), the gate stays shut, and the Server settings say why. Where the gateway doesn't answer, nothing changes until it does, and the gate stays shut. Carrier-grade NAT addresses (100.64.0.0/10), which some VPNs such as Tailscale use, count as outside too, as they aren't private addresses: point the gateway at the model's address on your own network instead.
+**Your own model at an outside address.** If the model gateway sends `local-reader` to an address that isn't loopback, private or link-local (a cloud model, say), or the gateway itself is at such an address, the app treats it as outside: your own model reads stand-ins only, as if Settings said so, the extra check doesn't run (it would show that model whatever the other passes missed), the gate stays shut, and the Server settings say why. Where the gateway doesn't answer, nothing changes until it does, and the gate stays shut. Carrier-grade NAT addresses (100.64.0.0/10), which some VPNs such as Tailscale use, count as outside too, as they aren't private addresses: point the gateway at the model's address on your own network instead. Conversations are counted in tokens before any name is replaced, so the model server's own counter is asked only at an address on your network; anywhere else the length is estimated here.
+
+**Models that read names, so must be on your network.** Some text is sent as it is, with the names in it, so it goes only to a model at an address on your network. The app asks the model gateway where the model runs before every call, and sends nothing when that address or the gateway's own is outside or can't be looked up from here, or when the gateway doesn't say (#408):
+
+- **The embedding model** (`local-embed`) reads each conversation summary, each question on the Ask page, each search from a connected app, and topic names. Without it, questions and search by meaning are off, topics aren't grouped, and Status, Ask and the Server settings say why. Once the model is on your network, summaries written meanwhile are indexed, and topics are grouped.
+- **`model-bakeoff` and `slots-check`** send conversations as they are, so they stop when a model they would use is outside.
+
+While the gateway itself doesn't answer, nothing is sent either, and the work waits. While the model's address or the gateway's can't be looked up, as when a container is being replaced, questions and the readings that choose conversations by meaning wait too, for an hour at most. Then a question fails and says why, and a reading goes on with an even spread of conversations. Indexing and grouping are done later, and a connected app's search is refused. A gateway that only a proxy can find never counts as on your network, so set an address for it that this machine can look up.
+
+LiteLLM can fall back to another model when one is down. The app only knows where the model it named runs, so every request also says `disable_fallbacks`, which LiteLLM 1.115.1 obeys for chat and embeddings. Any `fallbacks` in its config do nothing for tealeaves. With a gateway other than LiteLLM, make sure that it never passes text on to another model by itself.
+
+The app goes by the addresses in the gateway's config. An `ollama/` or `ollama_chat/` model without an `api_base` counts as on your network, since LiteLLM then asks this machine. If you set LiteLLM's own `OLLAMA_API_BASE`, put that address in `api_base` instead, so that the app can check it.
 
 People become stable tokens (`Person_017`), you are always `Self`, organisations become `Org_004`, places other than countries, the towns of any region you switched on included, become `Place_003`, and numbers become typed placeholders such as `[PHONE]`. Real values are stored encrypted with a key in `secrets/pseudonym.key`, never in Postgres in the clear. Answers that come back are swapped to names only when shown to you locally.
 
@@ -91,9 +102,9 @@ A Telegram Desktop export holds no profile pictures, so people known only from o
 ### Keeping them in S3 (optional)
 
 By default the pictures are in the database. With `storage.photos: s3` (config.yaml, with `storage.s3.endpoint` and
-`bucket`, and the keys in `secrets/s3_access_key` and `secrets/s3_secret_key`), they go to an S3-compatible bucket
+`bucket`, and the keys `S3_ACCESS_KEY` and `S3_SECRET_KEY`), they go to an S3-compatible bucket
 instead. These can also be set in the server's environment (`TEALEAVES__STORAGE__PHOTOS=s3` and so on,
-[installing](../install/settings.md#settings)). While S3 is asked for but any of the four is missing, pictures pause: none is fetched or
+[settings](../install/settings.md#settings)). While S3 is asked for but any of the four is missing, pictures pause: none is fetched or
 shown, so pages show initials, and none is deleted, so a key file missing for a moment doesn't empty the bucket.
 Status says what is missing.
 
@@ -131,13 +142,13 @@ The server keeps what you import (messages, chat titles, people's names, usernam
 | Secrets as files with tight permissions, mounted read-only, each service getting only the files it reads | Built (`tools/make_secrets.sh`, #208) |
 | Web app only reachable through your [reverse proxy](../guides/reverse-proxy.md) (`API_TRUSTED_PROXIES`, `API_AUTH_HEADER`) | Built; off until you set them |
 | Telegram login session encrypted | Built (only if you turn on the API pull) |
-| Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them ([backups](../guides/backups.md)) | Built; each night fails, and Status says so, until `secrets/backup_age_recipient` holds the public key |
+| Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them ([backups](../guides/backups.md)) | Built; each night fails, and Status says so, until `BACKUP_AGE_RECIPIENT` holds the public key |
 
-Back up `secrets/pseudonym.key` and `secrets/session.key` separately. Without them the pseudonym table and the Telegram login can't be read.
+Back up `pseudonym.key` and `session.key` separately ([how](../guides/backups.md#keeping-the-keys)). Without them the pseudonym table and the Telegram login can't be read.
 
 ## Forgetting someone
 
-The People page's Forget action deletes everything about a person and keeps them out of later imports. It can't be undone.
+The People page's Forget action deletes everything about a person and keeps them out of later imports. It can't be undone. The page lists what it removes and what can stay, such as earlier backups, before you confirm, and afterwards says what is left for you to do.
 
 - Your direct chats with them are deleted as deleting a chat does (below): both sides of the conversation, its conversations, summaries, embeddings and rollups. Each leaves a nameless stub so imports skip it.
 - Their messages in group chats are deleted, with their scores and embeddings. The summaries of the group conversations they took part in go too, and those conversations are rebuilt from what is left.
@@ -167,7 +178,9 @@ While a one-to-one chat is kept out, your own profile is also left out when it r
 
 ## Deleting a chat
 
-Delete, on a chat's own page, removes its messages and everything made from them: scores, conversations, summaries, embeddings, the chat's rollups, the answers to your questions that read its conversations, and the requests on the Requests page made from its conversations, waiting or decided. For a one-to-one chat, the person's labels, topics and open loops and your own profile go too when they read it, baselines kept by a pinned run included, and are made again from what is left. Metrics are recalculated without it. People who appear in no other chat are deleted with it, including their notes, nicknames and profile picture. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes before you type *delete*. It can't be undone.
+Delete, on a chat's own page, removes its messages and everything made from them: scores, conversations, summaries, embeddings, the chat's rollups, the answers to your questions that read its conversations, and the requests on the Requests page made from its conversations, waiting or decided. For a one-to-one chat, the person's labels, topics and open loops and your own profile go too when they read it, baselines kept by a pinned run included, and are made again from what is left. Metrics are recalculated without it. The figures that earlier runs kept for comparison, about a person or your whole archive, are numbers only and stay until those runs are cleared. People who appear in no other chat are deleted with it, including their notes, nicknames and profile picture. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes, and what can stay, before you type *delete*. It can't be undone.
+
+Neither reaches a copy made earlier: a backup (restoring one brings the data back), an export file you uploaded (it stays in the inbox's `done` folder, or in `failed` if its import stopped), results you exported to files, what was already sent to an outside model or read by a connected AI client, and what your own models read at an outside address, which can include names. Both confirmations list the ones that apply to your install.
 
 By default a stub of the chat stays so that later pulls and uploads skip it. The stub holds only the chat's platform id and kind: no title, members or messages. The Chats page lists it without its title too, under Kept out, where "Include again" lets it back in. Untick "Keep it out of future imports" to drop the chat completely, so that the next import that includes it brings it back. Once every chat from an upload is deleted, uploading the same file again imports it instead of reporting a duplicate.
 
