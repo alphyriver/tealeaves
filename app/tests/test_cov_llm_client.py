@@ -156,10 +156,42 @@ def test_outside_unreachable_is_an_error_not_a_wait(make):
 
 
 def test_a_bad_request_fails_at_once_with_the_gateway_text(make):
-    gw = Gateway(httpx.Response(400, text="context window exceeded " + "x" * 1000))
-    with pytest.raises(llm_mod.LLMError, match="LiteLLM 400: context window exceeded") as e:
+    gw = Gateway(httpx.Response(400, text="unknown field " + "x" * 1000))
+    with pytest.raises(llm_mod.LLMError, match="LiteLLM 400: unknown field") as e:
         make(gw).chat("local-reader", [])
     assert len(gw.requests) == 1 and len(str(e.value)) < 530  # gateway text is cut to 500 characters
+    assert not isinstance(e.value, llm_mod.PromptTooLong)
+
+
+@pytest.mark.parametrize("status, said, sizes", [
+    (400, '{"error":{"code":400,"message":"the request exceeds the available context size, try increasing it",'
+          '"type":"exceed_context_size_error","n_prompt_tokens":74183,"n_ctx":65536}}', " (74,183 tokens for a window of 65,536)"),
+    (400, "litellm.ContextWindowExceededError: This model's maximum context length is 65536 tokens. Dinner with Ana", ""),
+    (413, "prompt is too long", ""), (500, "litellm.ContextWindowExceededError", ""),
+    (500, '{"message":"exceeds the context size","n_prompt_tokens":70000,"n_ctx":65536}', " (70,000 tokens for a window of 65,536)")])
+def test_a_prompt_the_server_refuses_as_too_long_says_so(make, status, said, sizes):
+    """Once, as it wouldn't fit the second time, and without the answer's own words, which can quote the prompt (#485)."""
+    gw = Gateway(*[httpx.Response(status, text=said)] * 3)
+    with pytest.raises(llm_mod.PromptTooLong) as e:
+        make(gw).chat("local-reader", [])
+    assert str(e.value) == f"the prompt is longer than the model's window{sizes}, so the model server refused it"
+    assert len(gw.requests) == 1 and e.value.status == status
+
+
+def test_a_server_that_ran_out_of_room_while_answering_is_asked_again(make, monkeypatch):
+    """Its 500 names the context size as well, though the prompt fitted: other answers shared the room."""
+    monkeypatch.setattr(llm_mod.time, "sleep", lambda s: None)
+    gw = Gateway(httpx.Response(500, text="Context size has been exceeded."),
+                 httpx.Response(200, json={"choices": [{"message": {"content": "{}"}, "finish_reason": "stop"}]}))
+    assert make(gw).chat("local-reader", [])[0] == "{}" and len(gw.requests) == 2
+
+
+def test_a_retry_that_no_longer_fits_reports_the_wrong_answer(make):
+    gw = Gateway(httpx.Response(200, json={"choices": [{"message": {"content": "not JSON"}, "finish_reason": "stop"}]}),
+                 httpx.Response(400, text="maximum context length"))
+    with pytest.raises(llm_mod.LLMError, match="did not match schema") as e:
+        make(gw).complete_json("topics", [{"role": "user", "content": "x"}], {"type": "object"})
+    assert not isinstance(e.value, llm_mod.PromptTooLong) and len(gw.requests) == 2
 
 
 # ---------- complete_json ----------
