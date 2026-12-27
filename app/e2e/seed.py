@@ -100,21 +100,22 @@ def _demo_scores(conn) -> None:
 def _saved_follow_ups(conn, people: dict, today: date) -> dict:
     """What the owner decided about some follow-ups (#289): one kept that a later message may have settled, one snoozed,
     one done, and one written from a message with a date. Returns that message and the later one."""
-    def suggested(name, owner):
+    def suggested(name, text):
         return conn.execute("""SELECT id FROM findings WHERE kind = 'open_loop' AND person_id = %s
-                               AND payload->>'owner' = %s""", (people[name][0], owner)).fetchone()[0]
+                               AND payload->>'text' = %s""", (people[name][0], text)).fetchone()[0]
 
     def newest(name, words):
         return conn.execute("SELECT id FROM messages WHERE chat_id = %s AND body = %s ORDER BY sent_at DESC LIMIT 1",
                             (people[name][1], words)).fetchone()[0]
 
-    kept = follow_ups.save(conn, suggested("Darren Koh", "them"), "kept", today)["id"]
-    later = newest("Darren Koh", "noted")
-    follow_ups.possibly(conn, kept, later, "done", "local-reader", "v1", None)
-    follow_ups.save(conn, suggested("Priya Nair", "me"), "snoozed", today, today + timedelta(days=14))
-    follow_ups.save(conn, suggested("Priya Nair", "them"), "done", today)
-    message = newest("Mei Ling Tan", "yes let's do it")
-    follow_ups.write(conn, message, "Book the table for Mei's birthday", "me", "promise", today + timedelta(days=9))
+    kept = follow_ups.save(conn, suggested("Darren Koh", "Send Darren the name of the bicycle shop"), "kept", today)["id"]
+    later = newest("Darren Koh", "Your bicycle shop was good by the way. Chain is fixed")
+    if not follow_ups.possibly(conn, kept, later, "done", "local-reader", "v1", None):
+        raise RuntimeError("the demo has no follow-up that a later message may have settled")
+    follow_ups.save(conn, suggested("Priya Nair", "Tell Priya how the lentil curry turned out"), "snoozed", today, today + timedelta(days=14))
+    follow_ups.save(conn, suggested("Priya Nair", "Send you the lemon cake recipe"), "done", today)
+    message = newest("Mei Ling Tan", "A small one. He'll complain and then eat two slices")
+    follow_ups.write(conn, message, "Order a small cake for the birthday dinner", "me", "promise", today + timedelta(days=9))
     return {"message": message, "later": later}
 
 

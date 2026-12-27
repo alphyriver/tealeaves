@@ -90,6 +90,8 @@ def test_the_demo_shows_each_conversation_with_its_own_summary_and_messages(seed
         for loop in talk["loops"]:
             shown = loop["text"].replace("'", "&#39;") in follow_ups
             assert shown == (loop.get("status") != "done"), loop["text"]
+    kept = c.get("/you/follow-ups?show=kept").text
+    assert "Possibly done" in kept and "Your bicycle shop was good by the way" in kept and "Written by you" in kept
     person = c.get(f"/people/{seeded['people']['Priya Nair']}").text
     assert "Send me a picture, even if it&#39;s ugly!" in person and "cooking" in person
     assert "The shelves need to be up" in c.get("/ask/1").text
