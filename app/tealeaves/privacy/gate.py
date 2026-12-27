@@ -678,6 +678,13 @@ def note_presidio(conn, c, down: str | None) -> None:
         cfg.set_state(own, key, {"at": time.time(), "run": RUN, "why": down} if down else None)
 
 
+def presidio_noted(conn) -> bool:
+    """Whether there is a record that Presidio doesn't work in this process."""
+    from .. import config as cfg
+
+    return bool(cfg.get_state(conn, PRESIDIO_KEY + PROCESS))
+
+
 def try_presidio(conn, c) -> None:
     """For the worker and the MCP server, now and then: where it didn't work, try it again, so that what waits for it goes
     on once it does. A record from before a restart is tried at once."""

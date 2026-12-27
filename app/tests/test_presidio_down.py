@@ -217,6 +217,40 @@ def test_a_text_it_cant_read_doesnt_hold_back_the_others(conn, archive, monkeypa
     assert a.pseudonymise(["ho", "hi"], "mcp:summaries", every_check=True).payload == ["ho", "hi"]
 
 
+def test_a_conversation_it_cant_read_doesnt_end_the_job_for_the_others(conn, fake_llm, secrets, monkeypatch):
+    """On the outside route too: the others are summarised, and that one is marked as failed."""
+    checks_that_run(monkeypatch)
+    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True, "checks": []})
+    chat_id, _pid = _seed(conn, sessions=3)
+    _set(conn, analysis__routes__session_summary="outside", analysis__outside__enabled=True,
+         analysis__outside__require_preview="never")
+    conn.execute("""UPDATE messages SET body = 'zorb ' || body WHERE id =
+                    (SELECT first_message_id FROM sessions ORDER BY id LIMIT 1)""")
+    _engine(monkeypatch, Picky())
+    job = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    conn.commit()
+    _run_once(conn, "gpu")
+    assert conn.execute("SELECT status FROM jobs WHERE id = %s", (job,)).fetchone()[0] == "done"
+    assert conn.execute("SELECT count(*) FROM sessions WHERE summary_failed_at IS NOT NULL").fetchone()[0] == 1
+    assert sum(call["route"] == "outside" for llm in fake_llm for call in llm.calls) == 2
+
+
+def test_an_english_text_doesnt_say_that_chinese_works_again(conn, archive, monkeypatch):
+    class NoChinese(QuietPresidio):
+        supported_languages = ["en", "zh"]
+
+        def analyze(self, text, language, entities):
+            if language == "zh":
+                raise MemoryError(text)
+            return []
+    _engine(monkeypatch, NoChinese())
+    a = an.Anonymiser(conn, cfg.Config.load(conn), llm=FakeLLM(), name_detector=FindsNothing())
+    with pytest.raises(an.PresidioUnavailable):
+        a.pseudonymise("你好", "mcp:summaries", every_check=True)
+    a.pseudonymise("hello", "mcp:summaries", every_check=True)
+    assert _check(conn)["state"] == "down"
+
+
 def test_figures_alone_dont_say_that_it_works_again(conn, archive):
     c = cfg.Config.load(conn)
     gate.note_presidio(conn, c, "it failed (MemoryError)")

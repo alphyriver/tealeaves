@@ -199,6 +199,8 @@ class Ctx:
                                                every_check=True, own={"system": _prompt_words()}, numbered=True)
             except PresidioUnavailable as e:  # the gate is shut by now, and it isn't a failed try
                 raise outbound.GateShut(f"waits until the privacy checks pass: {e}") from e
+            except PresidioFailed as e:  # this text alone: it fails as one the model can't answer does
+                raise LLMError(f"nothing was sent to the outside model: {e}") from e
             msgs = [{"role": "system", "content": clean.payload["system"]},
                     {"role": "user", "content": clean.payload["user"]}]
             res = outbound.send_to_outside(self.conn, self.c, self.llm, self.job_id, job_type, clean, msgs, schema,

@@ -704,7 +704,8 @@ class Anonymiser:
             elif self.presidio_down != NOT_STARTED:  # else it has started since, and can read this one next time
                 raise PresidioFailed(f"the name finder (Presidio) can't read this text: {self.presidio_down}")
             raise PresidioUnavailable(f"the name finder (Presidio) isn't working: {self.presidio_down}")
-        if self._presidio_read:
+        # One text read isn't enough to say that it works again: the Chinese model alone can be down.
+        if self._presidio_read and gate.presidio_noted(self.conn) and presidio_works():
             gate.note_presidio(self.conn, self.c, None)
 
     def stop_without_presidio(self) -> None:
