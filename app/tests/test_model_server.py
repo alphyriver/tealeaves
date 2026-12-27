@@ -163,6 +163,19 @@ def test_litellm_routes_keep_alias_model_and_base_only(monkeypatch, secrets):
     assert "sk-leak" not in repr(out)
 
 
+@pytest.mark.parametrize("said", [{}, {"data": None}, {"data": {"local-reader": {}}}, {"data": ["local-reader"]},
+                                  {"data": [{"litellm_params": "ollama/x"}]}, ["local-reader"], None, "ok"])
+def test_an_answer_without_a_list_names_no_model(monkeypatch, secrets, said):
+    """It isn't the gateway being down, so what was known of it before doesn't count any more (#467)."""
+    make_calls(monkeypatch).routes["http://litellm:4000/model/info"] = said
+    assert runs.litellm_routes(Config(DEFAULTS)) == []
+
+
+def test_an_answer_that_isnt_json_names_no_model(monkeypatch, secrets):
+    monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(200, text="<html>", request=httpx.Request("GET", url)))
+    assert runs.litellm_routes(Config(DEFAULTS)) == []
+
+
 def test_litellm_down_records_nothing(monkeypatch, secrets):
     make_calls(monkeypatch)
     assert runs.litellm_routes(Config(DEFAULTS)) is None

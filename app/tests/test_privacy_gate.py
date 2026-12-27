@@ -633,6 +633,10 @@ def test_the_worker_records_the_place_only_when_it_changes_or_is_old(conn, monke
     assert gate.record_place(conn, c) == "outside" and len(writes) == 1   # old: rewritten so readers see it's current
     _routes(monkeypatch, None)
     assert gate.record_place(conn, c) is None and len(writes) == 1   # the gateway didn't answer: left to age out
+    cfg.set_state(conn, gate.PLACE_KEY, {**cfg.get_state(conn, gate.PLACE_KEY), "place": "lan"})
+    _routes(monkeypatch, [])
+    assert gate.record_place(conn, c) == "unknown"   # it answered without a list: unknown at once (#467)
+    assert cfg.get_state(conn, gate.PLACE_KEY)["place"] == "unknown"
 
 
 def test_without_the_gateways_key_the_place_comes_from_the_workers_record(conn, monkeypatch):

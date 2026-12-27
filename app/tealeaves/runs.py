@@ -158,9 +158,11 @@ def litellm_routes(c) -> list[dict[str, Any]] | None:
     """Which model each alias (local-reader, ...) goes to, read from LiteLLM. litellm/config.yaml is covered
     by code_version, but a config of your own (LITELLM_CONFIG) is not, so the run records the routes.
     Only the alias, model, provider, server address, and whether a stored credential (never its name) and models that
-    may get its text too are set are kept; keys are never read back. None if LiteLLM is down."""
+    may get its text too are set are kept; keys are never read back. None if LiteLLM is down, and empty when what answers gives no list."""
     try:
         return read_routes(c)
+    except ValueError:  # it answered, only not with a list: no model is known to be anywhere (#467)
+        return []
     except Exception:
         return None
 
@@ -178,10 +180,12 @@ def read_routes(c) -> list[dict[str, Any]] | None:
     r = httpx.get(f"{root}/model/info", headers={"Authorization": f"Bearer {key}"}, timeout=3, **gate.way_to(root))
     r.raise_for_status()
     said = r.json()
-    if not isinstance(said, dict):
+    listed = said.get("data") if isinstance(said, dict) else None
+    if not isinstance(listed, list) or not all(
+            isinstance(d, dict) and isinstance(d.get("litellm_params") or {}, dict) for d in listed):
         raise ValueError("not a list of models")
     routes = []
-    for d in said.get("data", []):
+    for d in listed:
         params = d.get("litellm_params") or {}
         route = {"alias": d.get("model_name"), "model": params.get("model")}
         for k in ("api_base", "base_url"):  # LiteLLM takes either
