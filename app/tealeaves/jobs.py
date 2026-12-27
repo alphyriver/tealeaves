@@ -219,18 +219,23 @@ def gpu_running(conn) -> int:
     return conn.execute("SELECT count(*) FROM jobs WHERE queue = 'gpu' AND status = 'running'").fetchone()[0]
 
 
-PLACE_WAIT = timedelta(hours=1)  # a job waits this long for a model's address that can't be looked up, then fails and says so
+PLACE_WAIT = timedelta(hours=1)  # how long a job waits for a model's address that can't be looked up. Then a question
+#                                  fails and says so, and a reading goes on without choosing by meaning (#408)
+PLACE_TRY = timedelta(minutes=10)  # what one try counts for at most
 
 
 def waited_for_address(conn, job_id: int) -> bool:
-    """Whether this job has found a model's address missing for PLACE_WAIT: it is then no container being replaced. Only
-    the present wait counts: not one before a try that ended in another way, as before Try again on Status, nor one from
-    before a stop as long as the wait itself, such as a night with the server off."""
-    now = since = datetime.now(timezone.utc)
-    for started, held in conn.execute(
-            """SELECT started_at, status = 'held' AND coalesce(result->>'reason', '') LIKE '%%be looked up from here%%'
-               FROM analysis_runs WHERE job_id = %s AND status <> 'running' ORDER BY id DESC""", (job_id,)):
-        if not held or since - started >= PLACE_WAIT:
+    """Whether this job has waited PLACE_WAIT for a model's address: it is then no container being replaced. The time
+    after each such try counts, up to PLACE_TRY, so a night with the server off isn't a wait, and hours in which the
+    model may not work don't start it again. A try that ended, as before Try again on Status, begins a wait of its own;
+    one held for something else, such as your approval, doesn't."""
+    waited, newer = timedelta(), datetime.now(timezone.utc)
+    for started, held, reason in conn.execute(
+            """SELECT started_at, status = 'held', result->>'reason' FROM analysis_runs
+               WHERE job_id = %s AND status <> 'running' ORDER BY id DESC""", (job_id,)):
+        if not held:
             break
-        since = started
-    return now - since >= PLACE_WAIT
+        if "be looked up from here" in (reason or ""):
+            waited += min(newer - started, PLACE_TRY)
+        newer = started
+    return waited >= PLACE_WAIT

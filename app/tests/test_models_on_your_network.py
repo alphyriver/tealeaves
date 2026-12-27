@@ -294,11 +294,11 @@ def test_a_question_doesnt_wait_for_ever(conn, wire):
     conn.execute("UPDATE jobs SET created_at = now() - interval '2 days'")  # held for something else until now
     conn.commit()
     wire.at["local-embed"] = "http://embedder.internal:8080/v1"
-    for _ in range(2):
+    for _ in range(6):
         worker.loop("gpu", threading.Event(), once=True)
         assert ask.get(conn, qid)["state"] == "waiting"
         conn.execute("UPDATE jobs SET run_after = now()")
-        conn.execute("UPDATE analysis_runs SET started_at = started_at - interval '31 minutes'")
+        conn.execute("UPDATE analysis_runs SET started_at = started_at - interval '10 minutes'")
         conn.commit()
     worker.loop("gpu", threading.Event(), once=True)
     q = ask.get(conn, qid)
@@ -313,21 +313,23 @@ def test_a_question_doesnt_wait_for_ever(conn, wire):
 
 @needs_db
 @pytest.mark.parametrize("runs, over", [
-    ([("place", 61)], False),                       # nothing tried for an hour: the server was off
-    ([("place", 20), ("place", 40), ("place", 61)], True),
-    ([("place", 20), ("place", 40), ("place", 59)], False),
-    ([("place", 20), ("budget", 40), ("place", 61)], False),  # held for something else in between
-    ([("place", 5), ("place", 90), ("place", 100)], False),  # a stop between two waits
+    ([("place", 600)], False),                                    # one try before a night with the server off
+    ([("place", m) for m in range(5, 65, 5)], True),
+    ([("place", m) for m in range(5, 60, 5)], False),
+    ([("approval", 1), *(("place", m) for m in range(5, 65, 5))], False),  # 56 minutes
+    ([("approval", 1), *(("place", m) for m in range(5, 75, 5))], True),   # it went on after its hour, and still may
+    ([("place", 5), ("failed", 6), *(("place", m) for m in range(10, 100, 10))], False),  # Try again on Status
+    ([*(("place", m) for m in range(5, 35, 5)), *(("place", m) for m in range(1445, 1475, 5))], True),  # two nights
     ([], False),
 ])
 def test_only_the_present_wait_counts(conn, runs, over):
     from tealeaves import jobs
     job = jobs.enqueue(conn, "ask", {})
     for why, minutes in reversed(runs):
-        reason = {"place": "the address of the model x can't be looked up from here", "budget": "over budget"}[why]
+        reason = {"place": "the address of the model x can't be looked up from here"}.get(why, why)
         conn.execute("""INSERT INTO analysis_runs (kind, job_id, status, code_version, config_hash, config, started_at, result)
-                        VALUES ('ask', %s, 'held', '', '', '{}', now() - make_interval(mins => %s), %s)""",
-                     (job, minutes, json.dumps({"reason": reason})))
+                        VALUES ('ask', %s, %s, '', '', '{}', now() - make_interval(mins => %s), %s)""",
+                     (job, "failed" if why == "failed" else "held", minutes, json.dumps({"reason": reason})))
     conn.execute("""INSERT INTO analysis_runs (kind, job_id, status, code_version, config_hash, config)
                     VALUES ('ask', %s, 'running', '', '', '{}')""", (job,))
     assert jobs.waited_for_address(conn, job) is over
@@ -426,7 +428,7 @@ def test_topics_left_ungrouped_are_grouped_later_without_asking_for_them_again(c
     fit, version, route, sids = conn.execute(
         """SELECT input_ref->'fit', prompt_version, route, input_ref->'session_ids' FROM findings
            WHERE kind = 'topic' AND superseded_by IS NULL""").fetchone()
-    assert "grouping_failed" not in fit and fit["grouped_from"] == 4 and "+topic_group" in version
+    assert "grouping_failed" not in fit and fit["grouped_from"] == 4 and fit["group_model"] == "m" and "+topic_group" in version
     assert route == "outside" and len(sids) == 4
     assert "made again" in _topics_run(conn, pid, group=True)[0]["skipped"]
 
@@ -442,7 +444,21 @@ def test_grouping_later_never_puts_older_topics_back(conn, wire):
     assert out == {"person_id": pid, "skipped": "the topics were made again meanwhile"}
     conn.execute("UPDATE findings SET superseded_by = NULL WHERE kind = 'topic'")
     out, asked = _topics_run(conn, pid, topics_max=15, group=True)  # the setting was raised: nothing to group
-    assert "few enough" in out["skipped"] and out["topics"] == 4 and asked == []
+    assert "few enough" in out["skipped"] and out["topics"] == 4 and asked == [] and "grouped" not in out
+
+
+@needs_db
+def test_grouping_later_is_tried_again_when_the_names_cant_be_embedded(conn, wire, monkeypatch):
+    _chat_id, pid = _chat(conn)
+    wire.at["local-embed"] = AWAY
+    _topics_run(conn, pid)
+    wire.at["local-embed"] = HOME
+
+    def broken(self, texts):
+        raise llm_mod.LLMError("the model is still loading", status=500)
+    monkeypatch.setattr(llm_mod.LLM, "embed", broken)
+    with pytest.raises(llm_mod.LLMError):
+        _topics_run(conn, pid, group=True)
 
 
 @needs_db
@@ -459,10 +475,10 @@ def test_a_grouping_that_waited_too_long_is_queued_again_once_the_model_is_back(
     wire.at["local-embed"] = "http://embedder.internal:8080/v1"
     jobs.enqueue(conn, "topics", {"person_id": pid, "group": True})
     conn.commit()
-    for _ in range(3):
+    for _ in range(7):
         worker.loop("gpu", threading.Event(), once=True)
         conn.execute("UPDATE jobs SET run_after = now()")
-        conn.execute("UPDATE analysis_runs SET started_at = started_at - interval '31 minutes'")
+        conn.execute("UPDATE analysis_runs SET started_at = started_at - interval '10 minutes'")
         conn.commit()
     assert conn.execute("SELECT status FROM jobs WHERE type = 'topics'").fetchone()[0] == "failed"
     assert cfg.get_state(conn, gate.SKIPPED_KEY)

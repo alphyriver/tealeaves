@@ -614,6 +614,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     started_of = {sid: started for sid, started, _ in sessions}
     rows = _topic_rows(pid, merged, started_of, fit, route=route, model=model, version=version)
     _still_there(ctx, ref_map.values())
+    _one_at_a_time(ctx, pid)
     _store(ctx, kind="topic", job_key=_job_key("topics", f"person:{pid}", "all", model, version),
            supersede_prefix=f"topics|person:{pid}|", rows=rows)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
@@ -659,17 +660,22 @@ def _group_stored(ctx: Ctx, pid: int) -> dict:
         if not_grouped:
             return out | {"skipped": f"{len(topics)} topics left ungrouped: {not_grouped}"}
         fit |= grouped
-        if (named_by := ctx.model_for(route)) != model:
-            fit["grouped_by"] = named_by
+        out["grouped"] = f"{len(stored)} topics grouped into {len(topics)}"
     else:
         out["skipped"] = "few enough to need no grouping now"  # so no model was asked
     _still_there(ctx, set().union(*topics.values()))
-    if len(ctx.conn.execute("SELECT id FROM findings WHERE id = ANY(%s) AND superseded_by IS NULL FOR UPDATE",
+    _one_at_a_time(ctx, pid)
+    if len(ctx.conn.execute("SELECT id FROM findings WHERE id = ANY(%s) AND superseded_by IS NULL",
                             ([r[0] for r in stored],)).fetchall()) < len(stored):  # another job slot was faster
         return {"person_id": pid, "skipped": "the topics were made again meanwhile"}
     _store(ctx, kind="topic", job_key=job_key, supersede_prefix=f"topics|person:{pid}|",
            rows=_topic_rows(pid, topics, started_of, fit, route=route, model=model, version=version))
-    return out | {"topics": len(topics), "grouped": f"{len(stored)} topics grouped into {len(topics)}"}
+    return out | {"topics": len(topics)}
+
+
+def _one_at_a_time(ctx: Ctx, pid: int) -> None:
+    """Until this commits, no other job slot stores topics for this person: each sees what the one before it stored."""
+    ctx.conn.execute("SELECT pg_advisory_xact_lock(hashtext('topics'), %s)", (pid,))
 
 
 def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = False) -> tuple[dict[str, set[int]], dict, str]:
@@ -681,7 +687,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
     if they weren't: when the names can't be embedded the topics stay as they were, and the fit note says so in
     counts only. When the address of the embedding model can't be looked up, they are stored like that too and grouped
     later (_group_stored), as a job that waited would have every summary read again; with wait, for a job that read none,
-    the job waits."""
+    the job waits, or is tried again when the embedding call fails."""
     names = sorted(merged, key=lambda n: (-len(merged[n]), n))  # largest first, then by name: the same order each time
     try:
         vectors = []
@@ -694,6 +700,8 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
         return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
     except LLMError as e:
         ctx.carry_on(e)
+        if wait:  # tried again like any job
+            raise
         # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
         return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (
             f"the model gateway answered {e.status})" if e.status else "the embedding call failed)")
@@ -702,7 +710,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
     version, system = load_prompt("topic_group")
     bud = ctx.budget("topics", system, "topic_group")
     named: dict[str, set[int]] = {}
-    unnamed = 0
+    unnamed, named_by = 0, ""
     for group in groups:
         members = [names[i] for i in group]  # already largest first
         name = members[0]
@@ -715,14 +723,14 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
                     break
                 listed.append(m)
             try:
-                res, _route, _model = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group",
-                                              session_ids=set().union(*(merged[m] for m in listed)))
+                res, _route, by = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group",
+                                          session_ids=set().union(*(merged[m] for m in listed)))
                 given = str(res.get("name", "")).strip().lower()[:TOPIC_NAME_CHARS]
             except LLMError as e:
                 ctx.carry_on(e)
                 given = ""
             if given:
-                name = given
+                name, named_by = given, by
             else:
                 unnamed += 1
         named.setdefault(name, set()).update(*(merged[m] for m in members))
@@ -736,7 +744,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
     for sid, in_groups in by_session.items():
         for name in sorted(in_groups, key=lambda n: (-size[n], n))[:TOPICS_PER_SESSION]:
             out.setdefault(name, set()).add(sid)
-    note = {"grouped_from": len(merged), "group_prompt": version}
+    note = {"grouped_from": len(merged), "group_prompt": version, **({"group_model": named_by} if named_by else {})}
     if unnamed:
         note["names_failed"] = unnamed
     return out, note, ""
