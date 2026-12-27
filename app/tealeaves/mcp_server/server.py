@@ -1101,6 +1101,9 @@ async def _warm_presidio() -> None:
         await anyio.to_thread.run_sync(_load_presidio)
     except Exception:
         log.exception("could not load the anonymiser's models at start; the first call loads them")
+
+
+async def _retry_presidio() -> None:
     while True:
         await anyio.sleep(60)
         try:
@@ -1127,6 +1130,7 @@ def build_app():
         async with mcp_app.router.lifespan_context(mcp_app), anyio.create_task_group() as tg:
             tg.start_soon(_heartbeat)
             tg.start_soon(_warm_presidio)
+            tg.start_soon(_retry_presidio)
             yield
             tg.cancel_scope.cancel()
 
