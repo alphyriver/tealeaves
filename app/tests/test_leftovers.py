@@ -60,19 +60,56 @@ def test_only_what_applies_to_this_install_is_listed(conn, ana, tmp_path):
     from tealeaves import config as cfg, leftovers
     pid, chat = ana
     c = cfg.Config.load(conn)
-    assert leftovers.can_stay(conn, c, chat) == [] and leftovers.words([]) == ""
-    assert [x.key for x in leftovers.can_stay(conn, c, person=pid)] == ["mentions"]
+    assert leftovers.can_stay(conn, c) == [] and leftovers.words([]) == ""
+    assert [x.key for x in leftovers.can_stay(conn, c, person=True)] == ["mentions"]
     conn.execute("INSERT INTO backups (status) VALUES ('failed')")   # one that failed holds nothing
     (tmp_path / "inbox" / "done").mkdir(parents=True)
-    assert leftovers.can_stay(conn, c, chat) == []
+    assert leftovers.can_stay(conn, c) == []
     (tmp_path / "inbox" / "done").rmdir()
     (tmp_path / "inbox").rmdir()
     _everything(conn, tmp_path)
-    keys = [x.key for x in leftovers.can_stay(conn, c, chat)]
+    keys = [x.key for x in leftovers.can_stay(conn, c)]
     assert keys == ["backups", "uploads", "exports", "outside", "apps", "name_model"]
-    assert [x.key for x in leftovers.can_stay(conn, c, person=pid)] == [*keys[:5], "mentions", "name_model"]
-    conn.execute("UPDATE imports SET source = 'api'")   # what this chat holds came from Telegram, not from a file
-    assert "uploads" not in [x.key for x in leftovers.can_stay(conn, c, chat)]
+    assert [x.key for x in leftovers.can_stay(conn, c, person=True)] == [*keys[:5], "mentions", "name_model"]
+
+
+def test_an_upload_is_named_whichever_import_stored_the_messages_and_also_when_it_failed(conn, ana, tmp_path):
+    from tealeaves import config as cfg, leftovers
+    c = cfg.Config.load(conn)
+    assert conn.execute("SELECT DISTINCT source FROM imports").fetchall() == [("api",)]   # a pull had them first
+    failed = tmp_path / "inbox" / "failed"
+    failed.mkdir(parents=True)
+    (failed / "result.json").write_text("{}")
+    [upload] = leftovers.can_stay(conn, c)
+    assert upload.key == "uploads" and f"stays in {failed} afterwards" in upload.text
+    done = tmp_path / "inbox" / "done"
+    done.mkdir()
+    (done / "result.json").write_text("{}")
+    [upload] = leftovers.can_stay(conn, c)
+    assert f"{done} or {failed}" in upload.text and f"exec importer ls {done} {failed} lists" in upload.todo
+
+
+def test_your_own_model_at_an_outside_address_counts_as_one(conn, ana, monkeypatch):
+    from tealeaves import config as cfg, leftovers
+    from tealeaves.privacy import gate
+    monkeypatch.setattr(gate, "reader_place", lambda c: "outside")   # what it reads isn't in the outbound log
+    assert [x.key for x in leftovers.can_stay(conn, cfg.Config.load(conn))] == ["outside"]
+
+
+def test_a_model_trained_in_groups_is_trained_in_groups_again(conn, ana):
+    from tealeaves import config as cfg, leftovers
+    from tealeaves.privacy import gate, names_train
+
+    def todo():
+        [model] = leftovers.can_stay(conn, cfg.Config.load(conn))
+        assert model.todo.endswith("docker compose --profile names restart names.")
+        return "names-train --replace --groups." in model.todo
+    cfg.set_state(conn, gate.GROUPS_KEY, {"model": {"trained_at": "2026-12-02T10:00:00+00:00"}})
+    assert todo()
+    cfg.set_state(conn, names_train.UNSEEN_KEY, {"2026-12-01T10:00:00+00:00": {"key": "k", "names": []}})
+    assert todo()
+    cfg.set_state(conn, names_train.UNSEEN_KEY, {"2026-12-03T10:00:00+00:00": {"key": "k", "names": []}})
+    assert not todo()
 
 
 def test_a_name_model_in_use_counts_as_trained_and_one_trained_on_no_chats_doesnt(conn, ana, monkeypatch):
@@ -94,7 +131,7 @@ def test_the_chat_page_says_both_and_the_message_says_what_is_left_to_do(conn, a
     page = client.get(f"/chats/{chat}/delete").text
     removes, stays = _lists(page)
     assert removes[0] == "Its 4 messages, from Telegram pulls" and stays == []
-    assert "Nothing of it is known to stay anywhere else" in page and "This can't be undone." in page
+    assert "No backup, export or request sent out is on record here." in page and "This can't be undone." in page
     _everything(conn, tmp_path)
     removes, stays = _lists(client.get(f"/chats/{chat}/delete").text)
     assert removes[0].endswith("from uploaded exports") and len(stays) == 6

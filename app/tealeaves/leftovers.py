@@ -1,14 +1,16 @@
 """What can stay after a chat is deleted or a person is forgotten (#403), for the page that asks and for the message
 afterwards. The delete itself is in chats.delete and privacy/forget.py; docs/reference/privacy.md has the whole account.
 
-Only what applies to this install is listed: a kind of copy is named once there is a sign that one was made. Each item
-is worked out before the delete, as it needs the messages that go.
+Only what applies to this install is listed: a kind of copy is named once there is a sign that one was made here.
+Whether this chat or person is in it isn't recorded, so the page says that it can stay, not that it does.
 """
 from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
 
+from . import config as cfg
+from .privacy import gate, names_train
 from .run_export import MANIFEST
 
 
@@ -32,44 +34,52 @@ def _holds(folder, pattern: str = "*") -> bool:
         return False
 
 
-def can_stay(conn, c, chat_id: int | None = None, person: int | None = None) -> list[Left]:
-    """What stays after chat_id is deleted, or after person is forgotten."""
+def can_stay(conn, c, person: bool = False) -> list[Left]:
+    """What can stay after a chat is deleted, or after a person is forgotten."""
     out = []
     if _any(conn, "SELECT 1 FROM backups WHERE status = 'done'"):
         out.append(Left("backups", "Backups made before now. Restoring one brings all of this back.",
                         "If you restore a backup made before now, do this again."))
-    inbox = Path(c.get("import.inbox_dir") or "/data/inbox") / "done"
-    theirs = """SELECT 1 FROM messages m JOIN imports i ON i.id = m.import_id
-                WHERE i.source <> 'api' AND (m.chat_id = %s OR m.sender_person_id = %s OR m.chat_id IN (
-                      SELECT id FROM chats WHERE counterpart_person_id = %s))"""
-    if _holds(inbox) and _any(conn, theirs, chat_id, person, person):
-        out.append(Left("uploads", f"The export files you uploaded. Each stays in {inbox} once it is imported.",
-                        f"Delete the export files you no longer need from {inbox}."))
+    inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
+    kept = [str(inbox / x) for x in ("done", "failed") if _holds(inbox / x)]
+    if kept:  # which chats a file has isn't recorded: a message counts for the import that stored it first
+        out.append(Left("uploads", f"Export files you uploaded. Each stays in {' or '.join(kept)} afterwards, with "
+                                   "every message in it.",
+                        f"Delete the export files you no longer need. docker compose exec importer ls {' '.join(kept)} "
+                        "lists them, and rm -r in place of ls deletes the ones you name."))
     runs_dir = c.get("exports.runs_dir") or "/data/runs"
     if _holds(runs_dir, f"*/{MANIFEST}"):
         out.append(Left("exports", f"Results you exported to files, in {runs_dir}.",
-                        f"Delete the exported results you no longer need from {runs_dir}."))
-    if _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'outside'"):
+                        f"Delete the exported results you no longer need. docker compose exec api ls {runs_dir} lists "
+                        "them, and rm -r in place of ls deletes the ones you name."))
+    # Your own model at an outside address reads the chats too, and the log doesn't list what it reads.
+    if gate.reader_outside(c) or _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'outside'"):
         out.append(Left("outside", "What was already sent to an outside model, with stand-ins in place of names. It "
                                    "can't be called back from here."))
     if _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'mcp'"):
         out.append(Left("apps", "What a connected AI client already read, with stand-ins in place of names. It can't be "
                                 "called back from here."))
-    if person is not None:
+    if person:
         out.append(Left("mentions", "Other people's messages that mention them, and what was made from those messages."))
     if _trained(conn, c):
         out.append(Left("name_model", "What the name-detection model learned from names in your chats, until it is trained "
                                       "again.", "Train the name-detection model again: docker compose --profile train run --rm names-job "
-                        "names-train --replace"))
+                        f"names-train --replace{' --groups' if _in_groups(conn) else ''}. Then restart it, as it keeps the old "
+                        "one until then: docker compose --profile names restart names."))
     return out
 
 
 def _trained(conn, c) -> bool:
     """Whether a name model was trained on these chats: a training run left its record, or one is in use."""
-    from . import config as cfg
-    from .privacy import gate, names_train
     return bool(cfg.get_state(conn, names_train.UNSEEN_KEY) or cfg.get_state(conn, gate.GROUPS_KEY)) or bool(
         c.get("anonymiser.name_model.enabled") and (c.get("anonymiser.name_model.kind") or "trained") == "trained")
+
+
+def _in_groups(conn) -> bool:
+    """Whether the newest training was one in groups (#316), which has to be done again the same way: the privacy gate
+    counts no other figure for a small archive."""
+    groups = ((cfg.get_state(conn, gate.GROUPS_KEY) or {}).get("model") or {}).get("trained_at")
+    return bool(groups) and str(groups) > max(cfg.get_state(conn, names_train.UNSEEN_KEY) or {}, default="")
 
 
 def words(left: list[Left]) -> str:

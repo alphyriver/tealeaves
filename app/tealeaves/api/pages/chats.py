@@ -241,7 +241,7 @@ def chat_page(request: Request, chat_id: int, done: str = ""):
 def delete_chat_page(request: Request, chat_id: int):
     with db.tx() as conn:
         info = chat_store.preview(conn, chat_id)
-        left = leftovers.can_stay(conn, cfg.Config.load(conn), chat_id)
+        left = leftovers.can_stay(conn, cfg.Config.load(conn))
         gone = conn.execute("SELECT deleted_at IS NOT NULL FROM chats WHERE id = %s", (chat_id,)).fetchone()
     if info is None:
         return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
@@ -258,7 +258,7 @@ def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form(""))
         if row and confirm.strip().casefold() != (row[0] or "delete").strip().casefold():
             return _go(f"/chats/{chat_id}/delete?error=" + quote_plus(
                 "Type the chat's name exactly to confirm." if row[0] else "Type delete to confirm."), "/chats")
-        left = leftovers.can_stay(conn, c, chat_id)  # before what tells them apart is gone
+        left = leftovers.can_stay(conn, c)
         try:
             res = chat_store.delete(conn, chat_id, keep_out=bool(keep_out))
         except LookupError:
