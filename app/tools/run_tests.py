@@ -60,7 +60,9 @@ def main(argv=None) -> int:
         old.unlink()
 
     # The role for Grafana belongs to the server, so on a new one, shards that migrate at once would each try to make it.
-    subprocess.run([sys.executable, "-c", "from tealeaves import db; db.migrate()"], cwd=APP, check=True)
+    # Made in a new database, as the one in DATABASE_URL may hold what another branch's migrations left.
+    subprocess.run([sys.executable, "-c", "from tealeaves import db; db.migrate()"], cwd=APP, check=True,
+                   env={**os.environ, "DATABASE_URL": database(url, "role")})
     databases = [database(url, f"shard{i}") for i in range(len(groups) + 1)]
 
     def start(i: int, group: list[Path]) -> tuple[subprocess.Popen, Path]:

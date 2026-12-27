@@ -167,7 +167,7 @@ while read -r TZ_SET KNOWN READ_AS; do
       FROM settings WHERE key = 'state.backup_schedule'")
     [ -n "$SAID" ] && break; sleep 1
   done
-  docker rm -f "$RUN-nightly" >/dev/null
+  docker rm -fv "$RUN-nightly" >/dev/null
   [ "$SAID" = "04:15 $TZ_SET $KNOWN 04:15" ] || { echo "the backup service didn't record when it runs at TZ=$TZ_SET: $SAID"; exit 1; }
 done <<'ZONES'
 Europe/Berlin true Europe/Berlin

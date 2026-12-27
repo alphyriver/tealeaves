@@ -14,7 +14,9 @@ At `BACKUP_AT` (02:30 by default, in `TZ`, which is UTC unless `.env` sets it, f
 
 **Settings > Schedules** shows when the next one runs and in which time zone, and says so when that isn't the one the rest of tealeaves uses.
 
-The Status page shows when the last backup finished and how large it was. It warns when the last try failed, or when the newest good backup is 2 days old or more. A backup still marked as running after 6 hours counts as failed.
+The Status page shows when the last database backup finished and how large it was. It warns when the last try failed, or when the newest good backup is 2 days old or more. A backup still marked as running after 6 hours counts as failed.
+
+The backup holds the database and nothing else. If you lose the server, you also need the backup file itself, the private key that opens it, `pseudonym.key`, `session.key`, your `.env` (and `config/config.yaml` and your own LiteLLM file on an older install), the keys from other services in `secrets/`, and, where you use them, the pictures in S3 and the name model. **See what else a recovery needs** on Status opens a checklist of what your install needs, with what the backup has and what it doesn't. The app can't see what you keep elsewhere, so the list can't say whether you have a copy. You can record there when you last [tried a restore](#restoring); after six months the page says how long ago that was.
 
 Only the public key is on the server. A backup can be written there but not read there, so someone with the server's disk can't open the backups either.
 
@@ -57,7 +59,7 @@ docker compose exec backup tealeaves-backup.sh once
 
 `BACKUP_DIR` in `.env` puts the backups somewhere other than `backups/`, such as a disk that the host's own backups cover. With `docker-compose.yml`, the `keys` service makes that folder writable for the backup service if it can; with `app/docker-compose.yml`, run `sudo chown 999:999 /path/to/backups`.
 
-The backups hold the database only. Three keys are kept separately, each in its own place: see [Keeping the keys](#keeping-the-keys).
+Three keys are kept apart from the backups, each in its own place: see [Keeping the keys](#keeping-the-keys).
 
 ## Restoring
 
