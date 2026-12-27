@@ -108,7 +108,7 @@ async def upload(file: UploadFile):
         return RedirectResponse("/import?upload_error=not_export#upload", status_code=303)
     with inbox_files.uploading(inbox) as (tmp, f):  # deleted at the end, unless it was put in the inbox
         shutil.copyfileobj(file.file, f, 1 << 20)
-        f.flush()
+        inbox_files.written(f)
         with db.tx() as conn:
             verdict, when = upload_check.check(conn, tmp, suffix)
         if verdict == "ok":

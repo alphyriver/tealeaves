@@ -188,3 +188,31 @@ def test_the_importer_clears_both_when_it_starts(conn, tmp_path, monkeypatch, ca
     monkeypatch.setattr(box.Path, "iterdir", lambda self: (_ for _ in ()).throw(OSError("stale file handle")))
     box.clear_extracted(inbox)
     assert "can't be looked at" in caplog.text
+
+
+@needs_db
+def test_a_disk_whose_locks_keep_others_out_is_no_trouble(web, tmp_path, monkeypatch):
+    """There a shared lock keeps the file from being written, also by its holder, and a conflict is a PermissionError."""
+    held, copy = [], box.shutil.copyfileobj
+    monkeypatch.setattr(box.fcntl, "flock", lambda f, how: held.append(how & ~box.fcntl.LOCK_NB))
+
+    def copied(*a, **k):
+        assert held == [box.fcntl.LOCK_EX]
+        return copy(*a, **k)
+    monkeypatch.setattr(box.shutil, "copyfileobj", copied)
+    web[1]()
+    assert held[:2] == [box.fcntl.LOCK_EX, box.fcntl.LOCK_SH]
+
+    def refused(f, how):
+        raise PermissionError(13, "Permission denied")
+    monkeypatch.setattr(box.fcntl, "flock", refused)
+    old = _aged(_file(tmp_path, ".upload-20270102030405-0a1b2c3d.part"), box.UNLOCKABLE + 60)
+    assert box.clear_uploads(tmp_path) == 0 and old.exists()
+
+
+def test_a_folder_with_a_like_name_and_something_else_in_it_stays(tmp_path):
+    folder = tmp_path / ".20270102-030405-notes.part"
+    folder.mkdir()
+    (folder / "mine.txt").write_text("keep")
+    _aged(folder, box.UNLOCKABLE + 60)
+    assert box.clear_uploads(tmp_path) == 0 and (folder / "mine.txt").exists()

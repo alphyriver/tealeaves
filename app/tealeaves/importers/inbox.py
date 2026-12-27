@@ -37,10 +37,17 @@ def uploading(inbox: Path) -> Iterator[tuple[Path, BinaryIO]]:
     tmp = inbox / f".upload-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}.part"  # two at once don't meet
     with open(tmp, "w+b") as f:
         try:
-            _lock(f, fcntl.LOCK_SH)  # shared, so that the check can read it on a disk where a lock keeps others out
+            _lock(f, fcntl.LOCK_EX)  # on some network disks a shared one would keep this very file from being written
             yield tmp, f
         finally:
             tmp.unlink(missing_ok=True)
+
+
+def written(f: BinaryIO) -> None:
+    """The upload is complete: from here its lock is shared, so that the check can read it on a disk where a lock keeps
+    others out. Between the two locks its age protects it, as it was changed just now."""
+    f.flush()
+    _lock(f, fcntl.LOCK_SH)
 
 
 def put(inbox: Path, tmp: Path, f: BinaryIO, name: str) -> None:
@@ -66,7 +73,7 @@ def _lock(f: BinaryIO, how: int) -> bool | None:
     try:
         fcntl.flock(f, how | fcntl.LOCK_NB)
         return True
-    except BlockingIOError:
+    except (BlockingIOError, PermissionError):  # some network disks refuse a file that another holds with the second
         return False
     except OSError:
         return None
@@ -78,8 +85,8 @@ def _left(path: Path, now: float) -> bool:
     age = now - path.lstat().st_mtime
     if age < SETTLED:
         return False
-    if not page.exists():  # an empty folder
-        return True
+    if not page.exists():  # ours only when it is empty
+        return not any(path.iterdir())
     with open(page, "r+b") as f:  # to write, which some network disks want for a lock; nothing is written
         locked = _lock(f, fcntl.LOCK_EX)
     return bool(locked) or locked is None and age >= UNLOCKABLE
