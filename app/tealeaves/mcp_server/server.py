@@ -965,7 +965,8 @@ def check_submit(task: str, answer: dict, model: str = "") -> dict:
             refused = None
     if refused is not None:
         raise Refused(refused)
-    return _respond("check_submit", out, text=False)
+    # It is saved by now, so this answer has no words that a check could refuse: "saved" is the task's own id.
+    return _respond("check_submit", out, keep=frozenset({"saved"}), text=False)
 
 
 # The work tools' names, retired in 0.12.0 (#162): each answers as the check tool that replaced it until 0.13.0.
@@ -1073,7 +1074,6 @@ async def _heartbeat() -> None:
     while True:
         try:
             await anyio.to_thread.run_sync(beat)
-            await anyio.to_thread.run_sync(_try_presidio)
         except Exception:
             log.exception("could not note the MCP server's heartbeat")
         await anyio.sleep(HEARTBEAT_SECONDS)
@@ -1087,12 +1087,12 @@ def _try_presidio() -> None:
 
 def _load_presidio() -> None:
     with db.tx() as conn:
-        enabled = cfg.Config.load(conn).get("anonymiser.presidio", True)
-    if enabled:
-        from ..privacy import gate
-        from ..privacy.anonymiser import shared_presidio
-        if shared_presidio() is None:
-            gate.note_presidio(None, None, "it couldn't be started")
+        c = cfg.Config.load(conn)
+    if c.get("anonymiser.presidio", True):
+        from ..privacy import anonymiser, gate
+        works = anonymiser.presidio_works()
+        with db.tx() as conn:
+            gate.note_presidio(conn, c, None if works else anonymiser.NOT_STARTED)
 
 
 async def _warm_presidio() -> None:
@@ -1101,11 +1101,20 @@ async def _warm_presidio() -> None:
         await anyio.to_thread.run_sync(_load_presidio)
     except Exception:
         log.exception("could not load the anonymiser's models at start; the first call loads them")
+    while True:
+        await anyio.sleep(60)
+        try:
+            await anyio.to_thread.run_sync(_try_presidio)
+        except Exception:
+            log.exception("could not try the name finder (Presidio) again")
 
 
 def build_app():
     from mcp.server.transport_security import TransportSecuritySettings
 
+    from ..privacy import gate
+
+    gate.PROCESS = "mcp"
     c = cfg.Config.load()
     allowed = [h.strip() for h in os.environ.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
     security = TransportSecuritySettings(enable_dns_rebinding_protection=bool(allowed),

@@ -24,6 +24,9 @@ class Broken(QuietPresidio):
         raise MemoryError(text)
 
 
+KEY = gate.PRESIDIO_KEY + "other"
+
+
 def _engine(monkeypatch, engine):
     monkeypatch.setattr(an, "_build_presidio", lambda: engine)
     monkeypatch.setattr(an, "_PRESIDIO", {})
@@ -45,8 +48,8 @@ def test_nothing_that_would_leave_is_made_and_local_use_goes_on(conn, archive, m
     assert "Zorbina" not in caplog.text
     for purpose in ("local:topics", "preview"):
         assert a.pseudonymise("Ana Example came by", purpose, sweep=False).payload == "Person_001 came by"
-    assert _check(conn) == {"key": "presidio", "ok": False, "state": "down"}
-    assert "Zorbina" not in json.dumps(cfg.get_state(conn, gate.PRESIDIO_KEY))
+    assert _check(conn) == {"key": "presidio", "ok": False, "state": "down", "where": ["other"]}
+    assert "Zorbina" not in json.dumps(cfg.get_state(conn, KEY))
     # Switched off it is no failure, and once it works again the next text says so.
     _set(conn, anonymiser__presidio=False)
     assert _check(conn) == {"key": "presidio", "ok": True, "state": "off"}
@@ -56,7 +59,7 @@ def test_nothing_that_would_leave_is_made_and_local_use_goes_on(conn, archive, m
     _engine(monkeypatch, QuietPresidio())
     a = an.Anonymiser(conn, cfg.Config.load(conn), llm=FakeLLM(), name_detector=FindsNothing())
     assert a.pseudonymise("hi", "mcp:summaries", every_check=True).payload == "hi"
-    assert _check(conn) == {"key": "presidio", "ok": True, "state": "ok"}
+    assert _check(conn) == {"key": "presidio", "ok": True, "state": "ok", "where": []}
 
 
 def test_the_requests_page_says_which_check_is_down(conn, archive, monkeypatch):
@@ -64,7 +67,10 @@ def test_the_requests_page_says_which_check_is_down(conn, archive, monkeypatch):
     from tealeaves.api.app import app
     page = lambda: TestClient(app).get("/requests/checks").text  # noqa: E731
     assert "On: Presidio looks for names, places and organisations." in page()
-    gate.note_presidio(conn, cfg.Config.load(conn), "it couldn't be started")
+    for process in ("worker", "mcp"):
+        monkeypatch.setattr(gate, "PROCESS", process)
+        gate.note_presidio(conn, cfg.Config.load(conn), "it couldn't be started")
+    assert "The log of the worker and of the MCP server says why." in page()
     assert "On, but Presidio isn&#39;t working, so no text leaves." in page()
     assert gate.reasons({"checks": [_check(conn)]}) == ["the name finder (Presidio) isn't working"]
     _set(conn, anonymiser__presidio=False)
@@ -89,15 +95,15 @@ def test_a_job_for_the_outside_model_waits_and_goes_on_by_itself(conn, fake_llm,
     assert (status, attempts, sent()) == ("waiting_gate", 0, 0) and "the name finder (Presidio) isn't working" in why
     conn.commit()
     c = cfg.Config.load(conn)
-    rec = cfg.get_state(conn, gate.PRESIDIO_KEY)
+    rec = cfg.get_state(conn, KEY)
 
     def later(seconds):
-        cfg.set_state(conn, gate.PRESIDIO_KEY, {**rec, "at": time.time() - seconds})
+        cfg.set_state(conn, KEY, {**rec, "at": time.time() - seconds})
         conn.commit()
         gate.try_presidio(conn, c)
         return _check(conn)["state"]
     assert later(10) == "down" and later(400) == "down"            # tried again, and it still doesn't work
-    assert cfg.get_state(conn, gate.PRESIDIO_KEY)["at"] > time.time() - 60
+    assert cfg.get_state(conn, KEY)["at"] > time.time() - 60
     _engine(monkeypatch, QuietPresidio())
     assert later(10) == "down" and later(400) == "ok"
     conn.commit()
@@ -107,25 +113,42 @@ def test_a_job_for_the_outside_model_waits_and_goes_on_by_itself(conn, fake_llm,
 
 
 def test_only_the_process_it_fails_in_can_say_it_works(conn, archive, monkeypatch):
-    gate.note_presidio(conn, cfg.Config.load(conn), "it failed (MemoryError)")
-    monkeypatch.setattr(gate.socket, "gethostname", lambda: "another")
     c = cfg.Config.load(conn)
+    monkeypatch.setattr(gate, "PROCESS", "worker")
+    gate.note_presidio(conn, c, "it failed (MemoryError)")
+    monkeypatch.setattr(gate, "PROCESS", "mcp")
+    gate.note_presidio(conn, c, "it failed (OSError)")
+    assert _check(conn)["where"] == ["worker", "mcp"]
     gate.note_presidio(conn, c, None)
-    rec = cfg.get_state(conn, gate.PRESIDIO_KEY)
-    cfg.set_state(conn, gate.PRESIDIO_KEY, {**rec, "at": time.time() - 400})
+    assert _check(conn)["where"] == ["worker"]
+    key = gate.PRESIDIO_KEY + "worker"
+    rec = cfg.get_state(conn, key)
+    cfg.set_state(conn, key, {**rec, "at": time.time() - 400})
     conn.commit()
     gate.try_presidio(conn, c)
-    assert _check(conn)["state"] == "down"
-    cfg.set_state(conn, gate.PRESIDIO_KEY, {**rec, "at": time.time() - 1000})   # that one has stopped: no word since
+    assert _check(conn)["where"] == ["worker"]
+    cfg.set_state(conn, key, {**rec, "at": time.time() - 1000})   # that one has stopped: no word since
+    assert _check(conn)["state"] == "ok"
+
+
+def test_a_restarted_process_tries_it_at_once(conn, archive, monkeypatch):
+    c = cfg.Config.load(conn)
+    gate.note_presidio(conn, c, "it failed (MemoryError)")
+    gate.try_presidio(conn, c)
+    assert _check(conn)["state"] == "down"       # this run tried it a moment ago
+    monkeypatch.setattr(gate, "RUN", "the next one")
+    gate.try_presidio(conn, c)
     assert _check(conn)["state"] == "ok"
 
 
 def test_the_mcp_server_says_so_at_its_start_and_tries_again(conn, archive, monkeypatch):
     from tealeaves.mcp_server import server
+    monkeypatch.setattr(gate, "PROCESS", "mcp")
     _engine(monkeypatch, None)
     server._load_presidio()
-    assert _check(conn)["state"] == "down"
-    cfg.set_state(conn, gate.PRESIDIO_KEY, {**cfg.get_state(conn, gate.PRESIDIO_KEY), "at": time.time() - 400})
+    assert _check(conn)["where"] == ["mcp"]
+    key = gate.PRESIDIO_KEY + "mcp"
+    cfg.set_state(conn, key, {**cfg.get_state(conn, key), "at": time.time() - 400})
     conn.commit()
     _engine(monkeypatch, QuietPresidio())
     server._try_presidio()
@@ -177,8 +200,68 @@ def test_a_long_transaction_doesnt_keep_the_record_locked(conn, archive, monkeyp
     _engine(monkeypatch, Broken())
     with db.tx() as other:
         other.execute("SET lock_timeout = '2s'")
-        cfg.set_state(other, gate.PRESIDIO_KEY, None)
-        cfg.set_state(other, gate.PRESIDIO_KEY, {"at": 0, "by": "x"})
+        cfg.set_state(other, KEY, {"at": 0, "run": "x"})
     with pytest.raises(an.PresidioUnavailable):
         a.pseudonymise("four", "mcp:people")
     assert _check(conn)["state"] == "down"
+
+
+class NoChinese(QuietPresidio):
+    supported_languages = ["en", "zh"]
+
+    def analyze(self, text, language, entities):
+        if language == "zh":
+            raise OSError(text)
+        return []
+
+
+def test_the_chinese_model_alone_can_be_down(conn, archive, monkeypatch):
+    _engine(monkeypatch, NoChinese())
+    with pytest.raises(an.PresidioUnavailable):
+        an.Anonymiser(conn, cfg.Config.load(conn)).pseudonymise("你好", "mcp:people")
+    assert _check(conn)["state"] == "down"
+
+
+def test_a_text_isnt_blamed_when_the_engine_starts_after_all(conn, archive, monkeypatch):
+    built = []
+    monkeypatch.setattr(an, "_build_presidio", lambda: built.append(1) or (QuietPresidio() if len(built) > 1 else None))
+    monkeypatch.setattr(an, "_PRESIDIO", {})
+    monkeypatch.setattr(an, "PRESIDIO_RETRY_SECONDS", 0)
+    a = an.Anonymiser(conn, cfg.Config.load(conn))
+    with pytest.raises(an.PresidioUnavailable):
+        a.pseudonymise("hi", "mcp:people")
+    assert _check(conn)["state"] == "ok" and a.pseudonymise("hi", "mcp:people").payload == "hi"
+
+
+def test_the_extra_check_isnt_asked_for_text_that_wont_leave(conn, archive, monkeypatch):
+    _engine(monkeypatch, Broken())
+    llm = FakeLLM()
+    with pytest.raises(an.PresidioUnavailable):
+        an.Anonymiser(conn, cfg.Config.load(conn), llm=llm, name_detector=FindsNothing()).pseudonymise(
+            "hi there", "mcp:summaries", every_check=True)
+    assert llm.calls == []
+
+
+def test_a_measurement_stops_rather_than_count_what_presidio_never_read(conn, archive, monkeypatch):
+    """A message that it alone can't read still counts, as one that it found nothing in."""
+    from tealeaves.__main__ import _archive_recall
+    from tealeaves.privacy import names_train
+    c = cfg.Config.load(conn)
+    monkeypatch.setattr(names_train, "measured_messages", lambda *a: ["zorb and Ana", "Ana came"])
+    _engine(monkeypatch, Picky())
+    assert _archive_recall(conn, c, None, 10)["messages"] == 2
+    _engine(monkeypatch, Broken())
+    for detector in (None, FindsNothing()):
+        with pytest.raises(an.PresidioUnavailable):
+            _archive_recall(conn, c, None, 10, detector=detector)
+    group = names_train.Group(names={"ana": {1}}, messages=["Ana came"])
+    monkeypatch.setattr(an.Anonymiser, "_ask_name_model", lambda self, texts: None)
+    with pytest.raises(an.PresidioUnavailable):
+        names_train.measure_groups(conn, c, [group], None, None)
+
+
+def test_a_message_presidio_cant_read_teaches_no_ordinary_words(monkeypatch):
+    from tealeaves.privacy import names_train
+    _engine(monkeypatch, Picky())
+    read = names_train.Flagger().spans_many(["ask zorb about lunch", "ask about lunch"])
+    assert (4, 8) in read[0] and read[1] == []

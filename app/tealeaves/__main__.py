@@ -108,7 +108,8 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
     written in lower case, on held-out people (split: (name, its people) -> bool, the names a trained model never
     saw; without it their counts are None, not measured), and by the ordinary English words it replaces in n random
     messages. Only counts come back; no text or name leaves this function. It stops with NameModelUnavailable when the
-    model fails once, as the counts would then say it missed what it never read (#338); a message the extra check
+    model fails once, as the counts would then say it missed what it never read (#338), and with PresidioUnavailable when
+    Presidio is on and doesn't work; a message the extra check
     didn't answer for is counted without it, which can only make the shares too low. keep, when given, is
     holding_gpu's, called now and then."""
     import re
@@ -156,6 +157,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         out["capitalised"] += sum(1 for _s, _e, f in found if f[:1].isupper())
         anon.sweep_down = None
         cleaned, capped, _ = anon.clean_steps(body, **every)
+        anon.stop_without_presidio()
         left = names_train.names_left(pattern, before, cleaned)
         out["missed"] += len(left)
         out["missed_capitalised"] += sum(1 for f in left if f[:1].isupper())
@@ -165,6 +167,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
             continue
         with_model.sweep_down = None
         cleaned, capped, _ = with_model.clean_steps(body, **every)
+        with_model.stop_without_presidio()
         spans = with_model._name_model_spans(body)
         if with_model.name_model_down:
             raise name_model.NameModelUnavailable(with_model.name_model_down)
@@ -261,7 +264,7 @@ def cmd_anonymiser_eval(a):
     from . import db
     from .llm import LLM
     from .privacy import gate, names, names_train
-    from .privacy.anonymiser import Anonymiser
+    from .privacy.anonymiser import Anonymiser, PresidioUnavailable
 
     if a.archive:
         with _stopping_cleanly(), db.connect() as conn:
@@ -282,6 +285,9 @@ def cmd_anonymiser_eval(a):
                 except names.NameModelUnavailable as e:
                     sys.exit(f"anonymiser-eval: stopped, and nothing was saved: {e}. Run it again once the name model "
                              f"answers")
+                except PresidioUnavailable as e:
+                    sys.exit(f"anonymiser-eval: stopped, and nothing was saved: {e}. Run it again once that is fixed, or "
+                             "switch it off in Settings, under Privacy checks")
                 problem = gate.archive_problem(conn, model) if model else None
             conn.rollback()  # nothing found here is kept
             with db.tx() as c2:
