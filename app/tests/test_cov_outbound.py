@@ -266,6 +266,8 @@ def test_descriptions_use_counts_and_labels_only():
     assert outbound.purpose_label(None) == "Request" and outbound.purpose_label("") == "Request"
     assert outbound.purpose_label("person_labels") == "How someone comes across"
     assert outbound.purpose_label("weekly_digest") == "Weekly digest"
+    assert outbound.purpose_label("outside:session_summary") == "Conversation summary"  # as it is logged (#438)
+    assert outbound.describe("outside:topics", {"system": "s", "user": "u"}) == "Topics"
     assert outbound.purpose_label("mcp:search_messages") == "MCP search messages"
     assert outbound.counts([1]) == "1 item" and outbound.counts([1, 2, 3]) == "3 items"
     assert outbound.counts("Ana said hi") == "" and outbound.counts({"text": "Ana", "empty": []}) == ""
