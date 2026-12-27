@@ -39,4 +39,4 @@
 
 {# What the last choice did, at the top of the page it led to. The address ends in #did, so focus moves here. #}
 {% macro decided(note, back) %}{% if note %}<div class="undo" id="did" tabindex="-1"><p>{{ note.says }}</p>
-{% if note.undo %}<form class="inline" method="post" action="/follow-ups/undo" data-once><input type="hidden" name="id" value="{{ note.undo.id }}"><input type="hidden" name="was" value="{{ note.undo.was }}"><input type="hidden" name="until" value="{{ note.undo.until }}"><input type="hidden" name="back" value="{{ back }}"><button>Undo</button></form>{% endif %}</div>{% endif %}{% endmacro %}
+{% if note.undo %}<form class="inline" method="post" action="/follow-ups/undo" data-once><input type="hidden" name="id" value="{{ note.undo.id }}"><input type="hidden" name="was" value="{{ note.undo.was }}"><input type="hidden" name="until" value="{{ note.undo.until }}"><input type="hidden" name="at" value="{{ note.undo.at }}"><input type="hidden" name="back" value="{{ back }}"><button>Undo</button></form>{% endif %}</div>{% endif %}{% endmacro %}

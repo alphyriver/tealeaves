@@ -2,6 +2,7 @@
 which page it came from and leads back there, with what happened and an Undo."""
 from __future__ import annotations
 
+from datetime import datetime
 from urllib.parse import parse_qsl, urlencode, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -14,7 +15,7 @@ from .shared import _int_or_none, _today, _tz_name, render
 
 router = APIRouter()
 
-SAID = ("did", "id", "was", "until")  # what the page an action led to is told, in its address: ids and states, never words
+SAID = ("did", "id", "was", "until", "at")  # what the page an action led to is told, in its address: ids, states and times, never words
 
 
 def _back(back: str, **said) -> RedirectResponse:
@@ -40,9 +41,10 @@ def note(conn, request: Request) -> dict | None:
     the follow-up as it is, so it can't claim something that isn't so."""
     q = request.query_params
     did, fid = q.get("did", ""), _int_or_none(q.get("id"))
-    if did in ("gone", "undone", "day"):
+    if did in ("gone", "undone", "day", "since"):
         return {"undo": None, "says": {
             "gone": "That follow-up has changed since this page was opened, so nothing was saved. Here it is as it is now.",
+            "since": "That follow-up has changed since then, so nothing was undone. Here it is as it is now.",
             "undone": "Undone.", "day": "A snooze needs a day after today, so nothing was saved."}[did]}
     row = conn.execute("SELECT text, state, snoozed_until, due FROM follow_ups WHERE id = %s", (fid,)).fetchone() if fid else None
     if row is None or did not in ("saved", "written", "due", "open"):
@@ -54,7 +56,8 @@ def note(conn, request: Request) -> dict | None:
         return {"undo": None, "says": f"“{text}” is still open. That message won't be brought up again."}
     says = f"“{text}” is snoozed until {until:%-d %b %Y}." if state == "snoozed" and until else \
         f"{follow_ups.STATES[state]}: “{text}”."
-    return {"says": says, "undo": None if did == "written" else {"id": fid, "was": q.get("was", ""), "until": q.get("until", "")}}
+    return {"says": says, "undo": None if did == "written" else {"id": fid, "was": q.get("was", ""), "until": q.get("until", ""),
+                                                                      "at": q.get("at", "")}}
 
 
 @router.post("/follow-ups/decide")
@@ -74,14 +77,24 @@ def decide(finding: str = Form(""), saved: str = Form(""), state: str = Form("")
                 res = follow_ups.save(conn, _int_or_none(finding) or 0, state, now, day)
         except LookupError:
             return _back(back, did="gone")
-    return _back(back, did="saved", id=res["id"], was=res["was"], until=res["until"])
+    return _back(back, did="saved", id=res["id"], was=res["was"], until=res["until"], at=res["at"].isoformat())
+
+
+def _time(value: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
 
 
 @router.post("/follow-ups/undo")
-def undo(id: str = Form(""), was: str = Form(""), until: str = Form(""), back: str = Form("")):
+def undo(id: str = Form(""), was: str = Form(""), until: str = Form(""), at: str = Form(""), back: str = Form("")):
+    """Take back the choice made at that time, unless something was changed since."""
     with db.tx() as conn:
         try:
-            follow_ups.undo(conn, _int_or_none(id) or 0, was, follow_ups.day(until))
+            follow_ups.undo(conn, _int_or_none(id) or 0, was, follow_ups.day(until), _time(at))
+        except follow_ups.Changed:
+            return _back(back, did="since")
         except ValueError:
             return HTMLResponse("No such choice.", status_code=400)
     return _back(back, did="undone")

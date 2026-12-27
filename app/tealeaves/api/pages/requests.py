@@ -360,11 +360,11 @@ def _decide(pid: int, action: str) -> str:
     """Approve, approve the kind for 30 days, or decline one waiting request. Returns what to say."""
     with db.tx() as conn:
         # Locked: a Forget deleting this request right now (#275) finishes first, and then there is nothing to approve.
-        row = conn.execute("""SELECT job_id, job_type FROM outbound_pending WHERE id = %s AND status = 'pending'
+        row = conn.execute("""SELECT job_id, job_type, coalesce((payload->>'optional')::boolean, false) FROM outbound_pending WHERE id = %s AND status = 'pending'
                               FOR UPDATE""", (pid,)).fetchone()
         if not row:  # decided already, or deleted with what it was made from
             return "That request is no longer waiting."
-        job_id, job_type = row
+        job_id, job_type, optional = row
         label = outbound.purpose_label(job_type)
         if action in ("approve", "approve_type"):
             conn.execute("UPDATE outbound_pending SET status = 'approved', decided_at = now() WHERE id = %s", (pid,))
@@ -381,6 +381,10 @@ def _decide(pid: int, action: str) -> str:
             return (f"Approved. {label} requests go without asking for {outbound.APPROVAL_DAYS} days."
                     if action == "approve_type" else "Approved. It goes out once, exactly as previewed.")
         conn.execute("UPDATE outbound_pending SET status = 'rejected', decided_at = now() WHERE id = %s", (pid,))
+        if optional:  # the rest of its job goes on without it
+            row = conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0 WHERE id = %s
+                                  RETURNING scope ? 'check'""", (job_id,)).fetchone()
+            return "Declined. Nothing was sent." + ("" if row and row[0] else " The rest of the job goes on without it.")
         conn.execute("UPDATE jobs SET status = 'failed', last_error = 'payload rejected by you' WHERE id = %s",
                      (job_id,))
         return "Declined. Nothing was sent."

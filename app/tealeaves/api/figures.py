@@ -767,25 +767,37 @@ OPEN_LOOPS = f"""FROM findings f JOIN persons p ON p.id = f.person_id LEFT JOIN 
                    AND (ch.id IS NULL OR {eligible.CHAT})"""
 
 
+def open_totals(conn, today: date, pids: list[int]) -> dict[int, tuple[int, int]]:
+    """{person: (how many follow-ups are open for you, how many for them)}: those you kept, and the suggestions. The one
+    count for every page that says how much is open with someone."""
+    kept = saved.kept_with(conn, today)
+    out = {pid: list(kept.get(pid, (0, 0))) for pid in pids}
+    for pid, mine, n in conn.execute(
+            f"""SELECT f.person_id, coalesce(f.payload->>'owner' = 'me', false), count(*) {OPEN_LOOPS} AND f.person_id = ANY(%s)
+                GROUP BY 1, 2""", (pids,)):
+        out[pid][0 if mine else 1] += n
+    return {pid: (mine, theirs) for pid, (mine, theirs) in out.items()}
+
+
 def open_with(conn, pid: int, name: str, today: date, limit: int = 20) -> list[dict]:
     """What is open with a person, by who would act next: your next step, then what you're waiting on, each
     {"name", "rows" (those you kept, then the suggestions, newest conversation first), "total", "none" (what to say
     when it is empty)}.
     Empty when nothing is open."""
-    out = []
+    out, totals = [], open_totals(conn, today, [pid])[pid]
     for mine, title, none in ((True, "Your next step", "Nothing for you to follow up was found."),
                               (False, "What you're waiting on", f"Nothing for {name} to follow up was found.")):
         rows = conn.execute(
             f"""SELECT f.payload->>'text', s.started_at, f.input_ref->'read', s.id,
-                       coalesce(f.payload->>'kind' = 'plan', false), count(*) OVER (), f.id,
+                       coalesce(f.payload->>'kind' = 'plan', false), f.id,
                        (f.payload->'messages'->>0)::bigint {OPEN_LOOPS}
                   AND f.person_id = %s AND coalesce(f.payload->>'owner' = 'me', false) = %s
                 ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s""", (pid, mine, limit)).fetchall()
         kept = saved.listed(conn, "kept", today, pid, mine, limit)
         out.append({"name": title, "none": none,
-                    "total": saved.counts(conn, today, pid, mine)["kept"] + (rows[0][5] if rows else 0),
+                    "total": totals[0 if mine else 1],
                     "rows": (kept + [{"finding": fid, "text": t, "mine": mine, "at": at, "read": read, "sid": sid,
-                                      "mid": mid, "plan": plan} for t, at, read, sid, plan, _n, fid, mid in rows])[:limit]})
+                                      "mid": mid, "plan": plan} for t, at, read, sid, plan, fid, mid in rows])[:limit]})
     return out if any(g["rows"] for g in out) else []
 
 

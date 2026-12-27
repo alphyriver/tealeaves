@@ -31,6 +31,10 @@ class SourceGone(Exception):
     """What this payload was made from was deleted or excluded while it was being made: nothing is held or sent."""
 
 
+class Declined(PermissionError):
+    """You said no to this payload. Unlike the other refusals here, a job may go on without what it was for."""
+
+
 class HeldForApproval(Exception):
     """The job waits in the web UI until you approve its first payload."""
 
@@ -222,10 +226,11 @@ def _log(conn, destination: str, clean: CleanPayload, job_id, approved_by, previ
 
 
 def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: CleanPayload,
-                   messages: list[dict], schema: dict, person_ids: list[int], session_ids=()) -> dict:
+                   messages: list[dict], schema: dict, person_ids: list[int], session_ids=(), optional: bool = False) -> dict:
     """Send a pseudonymised payload to the outside model, or hold it: while the privacy gate is shut (GateShut), or
     for your approval. session_ids names the conversations it was made from: if one of them is gone by now, nothing
-    is held or sent (SourceGone)."""
+    is held or sent (SourceGone). One you declined raises Declined; optional says on the held row that its job goes on
+    without it, so that declining it doesn't end the job."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("only a pseudonymised payload can be sent to the outside model")
     check_gate(conn, c)  # before any lock: it asks the names service
@@ -249,7 +254,7 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
             """SELECT 1 FROM outbound_pending WHERE job_id = %s AND payload->>'hash' = %s AND status = 'rejected'""",
             (job_id, clean.hash())).fetchone():
         # A payload you declined never goes out, even after its kind is approved or previews are switched off.
-        raise PermissionError("you rejected this payload")
+        raise Declined("you rejected this payload")
     seen = conn.execute(
         """SELECT 1 FROM outbound_pending WHERE job_id = %s AND payload->>'hash' = %s AND status = 'approved'""",
         (job_id, clean.hash())).fetchone()
@@ -267,13 +272,14 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
                     """INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, person_ids,
                                                          session_ids)
                        VALUES (%s, %s, 'outside', %s, %s, %s, %s)""",
-                    (job_id, job_type, Jsonb({"hash": clean.hash(), "body": clean.payload, "messages": messages}),
+                    (job_id, job_type, Jsonb({"hash": clean.hash(), "body": clean.payload, "messages": messages,
+                           **({"optional": True} if optional else {})}),
                      Jsonb(clean.replacements), [int(p) for p in person_ids or ()],
                      sorted({int(x) for x in session_ids or ()})),
                 )
             raise HeldForApproval(f"{job_type} payload waits for your approval in the web UI")
         if row[1] == "rejected":
-            raise PermissionError("you rejected this payload")
+            raise Declined("you rejected this payload")
         preview_shown = True
         approved_by = "preview"
     elif mode == "never":
