@@ -317,7 +317,12 @@ def were_outside(conn, c) -> str | None:
 
 def names_ready(conn, c) -> bool:
     """Whether the names service can read a text now, or isn't used at all."""
-    return _name_model_check(conn, c)[0]["state"] not in ("outside", "down")
+    from . import names
+
+    if _name_model_check(conn, c)[0]["state"] in ("outside", "down"):
+        return False
+    detector = names.for_anonymiser(c)
+    return detector is None or detector.reads()
 
 
 def note_unchecked(conn) -> None:

@@ -544,6 +544,16 @@ def test_your_own_model_outside_waits_for_a_names_service_that_cant_read_first(c
     monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": True})
     status, why = run()
     assert status == "failed" and "the name model at" in why and not gate.unchecked(conn)
+    conn.execute("UPDATE jobs SET status = 'pending', attempts = 2 WHERE type = 'session_summary' AND NOT scope ? 'again'")
+
+    def broken(self, texts):
+        raise names.NameModelUnavailable("the name model at home didn't answer (HTTPStatusError)")
+    monkeypatch.setattr(names.RemoteDetector, "find", broken)   # up, but it can't read any text: that is waited for too
+    for _ in range(2):
+        status, why = run()
+        assert status == "pending" and "didn't answer" in why and gate.unchecked(conn)
+        gate.clear_unchecked(conn, cfg.Config.load(conn))
+        assert gate.unchecked(conn)
 
 
 @needs_db

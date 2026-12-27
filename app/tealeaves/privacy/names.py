@@ -308,6 +308,15 @@ class RemoteDetector:
         except Exception:
             return {"ok": False}
 
+    def reads(self) -> bool:
+        """Whether it can read a text now, asked with an invented one. /health says ok as soon as a model is loaded, also
+        when that model fails, or is still busy with a text that takes too long."""
+        try:
+            RemoteDetector(self.url, min(self.timeout, 10.0)).find(["Hello there."])
+            return True
+        except NameModelUnavailable:
+            return False
+
     def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
         import httpx
 
