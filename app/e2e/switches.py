@@ -143,7 +143,7 @@ class Switches(Checks):
                    p.locator("[data-count]").inner_text())
         self.shot(p, f"selected-{width}")
         p.locator("#pickbar").get_by_role("button", name="Pull", exact=True).click()
-        p.wait_for_selector("#done")
+        p.wait_for_selector("#done:focus")  # the address ends in #done, so the browser moves the focus there
         self.check("Pull does all three and says so where the focus is", self.pulled(*[f"Contact {i:02}" for i in range(1, 61)]) == 4
                    and p.locator("#done").inner_text() == "3 chats are pulled from the next pull on."
                    and p.evaluate("document.activeElement.id") == "done", p.locator("#done").inner_text())
