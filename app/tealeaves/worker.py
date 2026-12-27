@@ -263,6 +263,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         if time.time() - state.get("started", 0) < SETTLE_FOR and not push.settled(conn, c):
             _settle_figures(conn, c)
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
+        gate.record_reader(conn, c)  # and which model it is (#457)
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
         # What went without the embedding model while nothing was sent to it (#408). The note goes only if it is still

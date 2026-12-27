@@ -98,6 +98,15 @@ jobs:
           load: true
           tags: tealeaves-scan/app-postgres:ci
 
+      # Whoever passes an image on has to pass the licence text on with it (#443).
+      - name: Each image has the licence text and the notices
+        run: |
+          for image in app app-postgres; do
+            for file in LICENSE THIRD_PARTY.md; do
+              docker run --rm --entrypoint cat "tealeaves-scan/$image:ci" "/usr/share/licenses/tealeaves/$file" | cmp - "$file"
+            done
+          done
+
       - name: Scan both images
         run: |
           set -o pipefail

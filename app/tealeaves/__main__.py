@@ -270,6 +270,9 @@ def cmd_anonymiser_eval(a):
                     else contextlib.nullcontext())
             passes = gate.passes(c)
             with hold as keep:
+                made_with = gate.made_with(c, fresh=True)  # now, as the wait for the GPU can be long
+                if not a.no_sweep and not made_with["reader"]:
+                    print(gate.UNKNOWN_READER)
                 detector, split, model = _name_detector(conn, c, kind)
                 try:
                     r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector,
@@ -279,9 +282,13 @@ def cmd_anonymiser_eval(a):
                              f"answers")
                 problem = gate.archive_problem(conn, model) if model else None
             conn.rollback()  # nothing found here is kept
+            if not a.no_sweep and gate.made_with(c, fresh=True) != made_with:
+                sys.exit("anonymiser-eval: stopped, and nothing was saved: another model was put behind your own model's "
+                         "name while it ran, or which one it is couldn't be told. Run it again")
             with db.tx() as c2:
                 cfg.set_state(c2, "anonymiser_archive_recall",
-                              {**r, "at": time.time(), "sweep": not a.no_sweep, "model": model, "passes": passes})
+                              {**r, "at": time.time(), "sweep": not a.no_sweep, "model": model, "passes": passes,
+                               "made_with": made_with})
         if not r["mentions"]:
             print(f"no message mentions any of {r['names']} contacts' first names or nicknames")
             sys.exit(0)

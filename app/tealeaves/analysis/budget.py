@@ -7,13 +7,13 @@ tokens and by how many the answer has room to list (#48), and profiles drop samp
 summaries, and past that read period notes made from the summaries in chunks. What was left out is recorded as counts on the finding and on the run.
 
 Ctx.run checks every prompt against its budget before it is sent, and raises PromptTooLong instead of sending one
-that would overflow.
+that would overflow. Should the server refuse one all the same, that is a PromptTooLong too.
 """
 from __future__ import annotations
 
 import hashlib
 
-from ..llm import OUTSIDE_CONTEXT_TOKENS, DEFAULT_CONTEXT_TOKENS, estimate_tokens
+from ..llm import OUTSIDE_CONTEXT_TOKENS, DEFAULT_CONTEXT_TOKENS, PromptTooLong, estimate_tokens
 
 MARGIN = 0.10            # of the context, kept free for tokenizer differences and stand-ins
 TEMPLATE_TOKENS = 64     # the chat template's own tokens around the two messages
@@ -22,10 +22,6 @@ ANSWER_TOKENS = {        # room kept for each job's answer
     "period_notes": 2048, "topic_group": 256, "ask": 1024,
 }
 DEFAULT_ANSWER = 2048
-
-
-class PromptTooLong(RuntimeError):
-    """A prompt that can't be made to fit; it is never sent."""
 
 
 class Budget:

@@ -96,4 +96,4 @@ Contributions are welcome: [contributing](CONTRIBUTING.md) says how a change get
 
 ## Licence
 
-Copyright 2026 the tealeaves authors. tealeaves is free software under the [GNU Affero General Public License](LICENSE), version 3 or, at your choice, any later version: you may use, change and share it, and if you offer a changed version to others, over a network too, you share its source with them. The word lists, font and models it uses have [licences of their own](THIRD_PARTY.md).
+Copyright 2026 the tealeaves authors. tealeaves is free software under the [GNU Affero General Public License](LICENSE), version 3 or, at your choice, any later version: you may use, change and share it, and if you offer a changed version to others, over a network too, you share its source with them. The word lists, font and models it uses have [licences of their own](THIRD_PARTY.md). Each image keeps both texts in `/usr/share/licenses/tealeaves/`, and the foot of the Status page links the source of the version that is running. If you run a changed version for others, point that link at your source (`SOURCE_URL` in [`shared.py`](app/tealeaves/api/pages/shared.py)).
