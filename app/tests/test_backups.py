@@ -180,7 +180,8 @@ def test_a_backup_is_refused_while_another_one_runs(tmp_path):
     (tmp_path / "bin" / "pg_dump").write_text("#!/bin/sh\necho dumping >&2\nread -r _\necho dump\n")
     with subprocess.Popen(**start, stdin=subprocess.PIPE, stderr=subprocess.PIPE) as first:
         assert first.stderr.readline() == "dumping\n"
-        second = _backup_once(tmp_path)
+        # with the same stand-ins: written anew, one could be cut short just as the first run starts it
+        second = subprocess.run(**start, capture_output=True, stdin=subprocess.DEVNULL)
         assert second.returncode == 1 and "another backup is running" in second.stderr
         first.communicate("go on\n", timeout=30)
     assert first.returncode == 0 and _kept(tmp_path) == (1, 1)
