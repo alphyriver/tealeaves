@@ -30,8 +30,8 @@ def test_their_links_lead_somewhere(name):
     assert links and [link for link in links if not (REPO / link).exists()] == []
 
 
-def test_third_party_names_every_model_the_app_downloads():
+def test_third_party_names_every_model_in_the_settings():
     page = (REPO / "THIRD_PARTY.md").read_text()
     config = (REPO / "app/tealeaves/config.py").read_text()
-    models = set(re.findall(r"\b(?:cardiffnlp|s-nlp|urchade)/[\w.-]+\w", config))
-    assert len(models) >= 3 and [m for m in models if f"huggingface.co/{m})" not in page] == []
+    models = set(re.findall(r"\b[\w-]+/[\w.-]*(?:bert|gliner|emotion|sentiment)[\w.-]*\w", config))
+    assert len(models) >= 4 and [m for m in models if f"huggingface.co/{m})" not in page] == []

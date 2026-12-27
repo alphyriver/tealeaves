@@ -26,7 +26,8 @@ These aren't part of tealeaves or its images. You download them from their publi
 | Model | Used for | Licence |
 |---|---|---|
 | [twitter-xlm-roberta-base-sentiment](https://huggingface.co/cardiffnlp/twitter-xlm-roberta-base-sentiment) | Mood | **None stated on its page.** The authors' [code](https://github.com/cardiffnlp/xlm-t) is under Apache 2.0 |
-| [mdistilbert-base-formality-ranker](https://huggingface.co/s-nlp/mdistilbert-base-formality-ranker) | Formality | OpenRAIL++, which **limits what it may be used for** |
+| [mdistilbert-base-formality-ranker](https://huggingface.co/s-nlp/mdistilbert-base-formality-ranker) | Formality, only if you turn it on | OpenRAIL++, which **limits what it may be used for** |
+| [multilingual-emotion-classification](https://huggingface.co/tabularisai/multilingual-emotion-classification) | Emotions, only if you turn them on | MIT |
 | [gliner_multi-v2.1](https://huggingface.co/urchade/gliner_multi-v2.1) | The starting point of the name-detection model | Apache 2.0 |
 | [Qwen2.5 14B Instruct](https://huggingface.co/Qwen/Qwen2.5-14B-Instruct) and [Qwen3 14B](https://huggingface.co/Qwen/Qwen3-14B) | The two readers | Apache 2.0 |
 | [bge-m3](https://huggingface.co/BAAI/bge-m3) | Finding summaries close to a question | MIT |
