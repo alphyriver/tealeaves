@@ -28,7 +28,8 @@ docker run -d --name tealeaves-test -p 5432:5432 \
   -e POSTGRES_USER=tealeaves -e POSTGRES_PASSWORD=tealeaves -e POSTGRES_DB=tealeaves \
   pgvector/pgvector:1.0.0-pg19
 export DATABASE_URL=postgresql://tealeaves:tealeaves@localhost:5432/tealeaves
-python -m pytest tests -ra --cov --cov-report=term   # what CI runs; fails below 90% coverage
+python tools/run_tests.py   # what CI runs: four shards, each with a database of its own; fails below 90% coverage
+python -m pytest tests/test_ask.py   # one file
 ```
 
 Without `DATABASE_URL` the database tests skip themselves: the run still passes, but it tests less and reports

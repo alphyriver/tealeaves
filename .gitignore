@@ -27,4 +27,6 @@ app/build/
 /.cache/
 *.egg-info/
 .coverage
+.coverage.*
+.shard*.log
 coverage.xml
