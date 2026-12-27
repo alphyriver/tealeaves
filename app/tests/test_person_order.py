@@ -145,3 +145,11 @@ def test_follow_ups_say_whose_step_is_next_and_fold_after_six(conn, ana):
     assert "Show 2 more under Your next step" in flat and "The newest" not in flat
     assert "What you're waiting on Nothing for Ana to follow up was found." in flat
     assert part.count("<li") == 8 and 'class="theirs"' not in part
+
+
+@needs_db
+def test_a_follow_up_whose_conversation_is_gone_says_so_on_a_line_of_its_own(conn, ana):
+    conn.execute("UPDATE findings SET session_id = NULL WHERE kind = 'open_loop'")
+    conn.commit()
+    part = _part(_client().get(f"/people/{ana}").text, "follow-ups")
+    assert '<br><span class="muted">The conversation is no longer available.</span>' in part
