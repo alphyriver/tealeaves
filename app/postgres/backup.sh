@@ -50,8 +50,9 @@ once() (  # in a subshell, so the lock goes with it: the service that runs every
   local row name part status=0 bytes
   row=$(start_row)
   if [ ! -s "$RECIPIENT" ]; then
-    say "no age public key in $RECIPIENT, so nothing was backed up (docs/guides/backups.md says how to make one)"
-    finish_row "$row" failed "" 0 "no age public key in $RECIPIENT"
+    say "no age public key, so nothing was backed up: set BACKUP_AGE_RECIPIENT in .env, or the file" \
+      "secrets/backup_age_recipient (docs/guides/backups.md says how to make one)"
+    finish_row "$row" failed "" 0 "no age public key; set BACKUP_AGE_RECIPIENT in .env, or the file secrets/backup_age_recipient"
     return 1
   fi
   name="tealeaves-$(date +%Y-%m-%d-%H%M%S).dump.age"

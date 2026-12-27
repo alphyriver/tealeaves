@@ -40,6 +40,8 @@ log = logging.getLogger(__name__)
 PLACE_SECONDS = 60  # how long where local-reader runs is remembered, so the gateway isn't asked on every payload
 PLACE_KEY = "reader_place"  # the worker's record, in app state
 EMBED_KEY = "embedding_place"  # the worker's record for the embedding model (#408)
+WAS_OUTSIDE_KEY = "models_were_outside"  # when one of the two was first known to have read at an outside address (#403)
+OUTSIDE = ("outside", "gateway")  # the places in either record that are outside your network
 SKIPPED_KEY = "embedding_skipped"  # when summaries or topic names last went without the embedding model (#408)
 RECORD_REFRESH_SECONDS = 600  # the worker rewrites an unchanged record this often, so readers can tell it's current
 RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the worker has stopped or can't see it
@@ -114,9 +116,23 @@ def _keep(conn, key: str, place: str, base: str, alias: str) -> None:
     from .. import config as cfg
 
     old = cfg.get_state(conn, key) or {}
+    if {place, old.get("place")} & set(OUTSIDE) and not cfg.get_state(conn, WAS_OUTSIDE_KEY) \
+            and (key != EMBED_KEY or _embedded_before(conn, old)):
+        cfg.set_state(conn, WAS_OUTSIDE_KEY, {"at": time.time()})  # kept: what was read there can't be called back
     changed = (old.get("place"), old.get("base_url"), old.get("alias")) != (place, base, alias)
     if changed or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
-        cfg.set_state(conn, key, {"place": place, "base_url": base, "alias": alias, "at": time.time()})
+        cfg.set_state(conn, key, {"place": place, "base_url": base, "alias": alias, "at": time.time(),
+                                  "was_lan": place == "lan" or _was_lan(old)})
+
+
+def _embedded_before(conn, old: dict) -> bool:
+    """Whether an embedding model at an outside address may have read text there. Since #408 one gets none, so only what
+    was embedded before then counts: there are embeddings, and the model has never been seen on your network."""
+    return not _was_lan(old) and conn.execute("SELECT EXISTS (SELECT 1 FROM embeddings)").fetchone()[0]
+
+
+def _was_lan(record: dict) -> bool:
+    return bool(record.get("was_lan") or record.get("place") == "lan")
 
 
 def _kept(conn, key: str, base: str, alias: str) -> str | None:
@@ -190,6 +206,14 @@ def reader_place(c) -> str:
 
 def reader_outside(c) -> bool:
     return reader_place(c) == "outside"
+
+
+def were_outside(conn, c) -> bool:
+    """Whether your own model runs at an outside address or did once, or the embedding model read text at one (#403)."""
+    from .. import config as cfg
+
+    return bool(cfg.get_state(conn, WAS_OUTSIDE_KEY) or reader_outside(c)
+                or (cfg.get_state(conn, PLACE_KEY) or {}).get("place") in OUTSIDE)
 
 
 # ---------------------------------------------------------------- models that read names (#408)

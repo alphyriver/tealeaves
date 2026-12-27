@@ -102,9 +102,9 @@ A Telegram Desktop export holds no profile pictures, so people known only from o
 ### Keeping them in S3 (optional)
 
 By default the pictures are in the database. With `storage.photos: s3` (config.yaml, with `storage.s3.endpoint` and
-`bucket`, and the keys in `secrets/s3_access_key` and `secrets/s3_secret_key`), they go to an S3-compatible bucket
+`bucket`, and the keys `S3_ACCESS_KEY` and `S3_SECRET_KEY`), they go to an S3-compatible bucket
 instead. These can also be set in the server's environment (`TEALEAVES__STORAGE__PHOTOS=s3` and so on,
-[installing](../install/settings.md#settings)). While S3 is asked for but any of the four is missing, pictures pause: none is fetched or
+[settings](../install/settings.md#settings)). While S3 is asked for but any of the four is missing, pictures pause: none is fetched or
 shown, so pages show initials, and none is deleted, so a key file missing for a moment doesn't empty the bucket.
 Status says what is missing.
 
@@ -142,13 +142,13 @@ The server keeps what you import (messages, chat titles, people's names, usernam
 | Secrets as files with tight permissions, mounted read-only, each service getting only the files it reads | Built (`tools/make_secrets.sh`, #208) |
 | Web app only reachable through your [reverse proxy](../guides/reverse-proxy.md) (`API_TRUSTED_PROXIES`, `API_AUTH_HEADER`) | Built; off until you set them |
 | Telegram login session encrypted | Built (only if you turn on the API pull) |
-| Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them ([backups](../guides/backups.md)) | Built; each night fails, and Status says so, until `secrets/backup_age_recipient` holds the public key |
+| Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them ([backups](../guides/backups.md)) | Built; each night fails, and Status says so, until `BACKUP_AGE_RECIPIENT` holds the public key |
 
-Back up `secrets/pseudonym.key` and `secrets/session.key` separately. Without them the pseudonym table and the Telegram login can't be read.
+Back up `pseudonym.key` and `session.key` separately ([how](../guides/backups.md#keeping-the-keys)). Without them the pseudonym table and the Telegram login can't be read.
 
 ## Forgetting someone
 
-The People page's Forget action deletes everything about a person and keeps them out of later imports. It can't be undone.
+The People page's Forget action deletes everything about a person and keeps them out of later imports. It can't be undone. The page lists what it removes and what can stay, such as earlier backups, before you confirm, and afterwards says what is left for you to do.
 
 - Your direct chats with them are deleted as deleting a chat does (below): both sides of the conversation, its conversations, summaries, embeddings and rollups. Each leaves a nameless stub so imports skip it.
 - Their messages in group chats are deleted, with their scores and embeddings. The summaries of the group conversations they took part in go too, and those conversations are rebuilt from what is left.
@@ -178,7 +178,9 @@ While a one-to-one chat is kept out, your own profile is also left out when it r
 
 ## Deleting a chat
 
-Delete, on a chat's own page, removes its messages and everything made from them: scores, conversations, summaries, embeddings, the chat's rollups, the answers to your questions that read its conversations, and the requests on the Requests page made from its conversations, waiting or decided. For a one-to-one chat, the person's labels, topics and open loops and your own profile go too when they read it, baselines kept by a pinned run included, and are made again from what is left. Metrics are recalculated without it. People who appear in no other chat are deleted with it, including their notes, nicknames and profile picture. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes before you type *delete*. It can't be undone.
+Delete, on a chat's own page, removes its messages and everything made from them: scores, conversations, summaries, embeddings, the chat's rollups, the answers to your questions that read its conversations, and the requests on the Requests page made from its conversations, waiting or decided. For a one-to-one chat, the person's labels, topics and open loops and your own profile go too when they read it, baselines kept by a pinned run included, and are made again from what is left. Metrics are recalculated without it. The figures that earlier runs kept for comparison, about a person or your whole archive, are numbers only and stay until those runs are cleared. People who appear in no other chat are deleted with it, including their notes, nicknames and profile picture. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes, and what can stay, before you type *delete*. It can't be undone.
+
+Neither reaches a copy made earlier: a backup (restoring one brings the data back), an export file you uploaded (it stays in the inbox's `done` folder, or in `failed` if its import stopped), results you exported to files, what was already sent to an outside model or read by a connected AI client, and what your own models read at an outside address, which can include names. Both confirmations list the ones that apply to your install.
 
 By default a stub of the chat stays so that later pulls and uploads skip it. The stub holds only the chat's platform id and kind: no title, members or messages. The Chats page lists it without its title too, under Kept out, where "Include again" lets it back in. Untick "Keep it out of future imports" to drop the chat completely, so that the next import that includes it brings it back. Once every chat from an upload is deleted, uploading the same file again imports it instead of reporting a duplicate.
 

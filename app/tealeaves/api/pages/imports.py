@@ -85,7 +85,8 @@ def import_page(request: Request, msg: str | None = None, error: str | None = No
         paused = [p for p in _problems(conn, tz) if p["kind"] in ("signed_out", "flood")]
         pull_waiting = _pull_waiting(conn)
     nightly, next_pull = bool(c.get("import.platforms.telegram.api_pull")), schedules.next_pull(c, now)
-    return render(request, "import.html", creds=tg.api_credentials() is not None, step=step, account=account,
+    return render(request, "import.html", creds=tg.api_credentials() is not None, keys=tg.api_keys(), step=step,
+                  account=account,
                   running=running, pulled=pulled, nightly=nightly, daily=settings_page.daily_time(schedules.pull_schedule(c)),
                   schedule=schedules.pull_schedule(c), next_pull=next_pull and schedules.when(next_pull, now), picked=picked, listed=listed, paused=paused,
                   new_chats=new_chats, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)
