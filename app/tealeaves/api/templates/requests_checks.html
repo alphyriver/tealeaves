@@ -12,7 +12,7 @@
 
 <h2 id="sees">See what would be sent</h2>
 {% if sample %}
-<p class="key">{% if text %}Your text{% else %}A message from your own chats{% endif %}, before and after names, numbers and places are replaced. The same person always gets the same stand-in. Nothing on this page is sent anywhere.</p>
+<p class="key">{% if text %}Your text{% else %}A message from your own chats{% endif %}, before and after names, numbers and places are replaced. The same person always gets the same stand-in. Before anything is sent, your own model reads it once more, which isn't done here. Nothing on this page is sent anywhere.</p>
 <dl class="sample">
 <dt>Stored here</dt><dd>{{ sample.stored }}</dd>
 <dt>Sent out</dt><dd>{{ sample.sent|highlight }}</dd>

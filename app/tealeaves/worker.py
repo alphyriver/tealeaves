@@ -15,9 +15,9 @@ import time
 import traceback
 
 from . import config as cfg
-from . import check_jobs, check_status, db, health, jobs, logs, rebuild, runs
+from . import check_jobs, check_status, db, embedding, health, jobs, logs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
-from .llm import LLM, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown, embed_alias
+from .llm import LLM, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, embed_alias
 from .metrics import push
 from .privacy import gate, outbound
 
@@ -71,8 +71,10 @@ def h_classify(conn, c, job_id, scope):
 def h_rollups(conn, c, job_id, scope, run_id=None):
     me = db.ensure_me(conn, c)
     res = stats.rebuild_rollups(conn, c, me, run_id=run_id)
-    if c.get("metrics.push_after_import", True):
+    push.settle_address(conn, c)
+    if c.get("metrics.push_after_import", True) and push.address(conn, c):
         jobs.enqueue(conn, "metrics_push", {}, priority=35)
+    push.ask_again(conn, c)
     return res
 
 
@@ -85,12 +87,23 @@ def h_metrics_push(conn, c, job_id, scope):
 def _queue_indexing(conn, c) -> None:
     """Index summaries that have no vector made from them: at start, as after the upgrade that records which summary a
     vector was made from (#278) nothing else would until the next import, and once the embedding model is on your
-    network again (#408)."""
-    if c.get("analysis.embeddings", True) and conn.execute(
-            """SELECT 1 FROM findings f WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
-                 SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
-                   AND e.finding_id = f.id) LIMIT 1""", (embed_alias(c),)).fetchone():
+    network again (#408). The CPU queue's first pass looks whether another embedding model is in place (#390)."""
+    if c.get("analysis.embeddings", True) and embedding.unindexed(conn, embed_alias(c)):
         jobs.enqueue(conn, "embed_sessions", {}, priority=95)
+
+
+def _settle_figures(conn, c) -> None:
+    """Where the figures go now (#430), and a push for an address set since, so it doesn't wait for the next import."""
+    push.settle_address(conn, c)
+    if c.get("metrics.push_after_import", True) and push.due(conn, c):
+        jobs.enqueue(conn, "metrics_push", {}, priority=35)
+
+
+def _drop_pushes(conn, c) -> None:
+    """With nowhere to send the figures, the pushes that failed or still wait for an address go, so Status and the
+    Overview don't ask you to look at them (#430)."""
+    if push.settled(conn, c) and not push.address(conn, c):
+        conn.execute("DELETE FROM jobs WHERE type = 'metrics_push' AND status IN ('failed', 'pending')")
 
 
 def _queue_check_start(conn, c) -> None:
@@ -195,6 +208,9 @@ def _put_back(conn, job_id: int, attempts: int, e: Exception) -> None:
         log.warning("could not put job %s back after the database came back: %s", job_id, logs.what(again))
 
 
+SETTLE_FOR = 600  # seconds after its start that the worker looks for the stack's own VictoriaMetrics, which may start later
+
+
 def loop(queue: str, stop: threading.Event, once: bool = False, models_only: bool = False) -> int:
     """Run jobs from one queue. With once=True, return when the queue is empty (for tests and backfills).
     models_only: an extra model slot (#90), which leaves the GPU's other jobs (mood scoring, embeddings) to the
@@ -202,7 +218,7 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
     restarting, say) doesn't end the loop: it reconnects, puts the job it was on back, and carries on (#236)."""
     ran = 0
     conn = db.connect()
-    state = {"budget_checked": 0.0}
+    state = {"budget_checked": 0.0, "embedding_checked": 0.0, "started": time.time()}
     tries = 0
     while not stop.is_set():
         try:
@@ -235,16 +251,20 @@ def _queue_ungrouped(conn, c) -> None:
 
 def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
     """One pass of loop(): "ran" a job, "waited" (nothing to do), or "empty" when once=True and nothing is left.
-    state carries when this thread last checked the outside model budget."""
+    state carries when this thread last checked the outside model budget and the embedding model."""
     c = cfg.Config.load(conn)
     conn.commit()
     if queue == "cpu" and time.time() - state["budget_checked"] > 60:  # one thread is enough
         state["budget_checked"] = time.time()
         if (n := outbound.release_budget_waits(conn, c)):
             log.info("the outside model budget has room again: %s waiting requests queued", n)
+        gate.try_presidio(conn, c)
         if (n := outbound.release_gate_waits(conn, c)):
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
+        if time.time() - state.get("started", 0) < SETTLE_FOR and not push.settled(conn, c):
+            _settle_figures(conn, c)
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
+        gate.record_reader(conn, c)  # and which model it is (#457)
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
         # What went without the embedding model while nothing was sent to it (#408). The note goes only if it is still
@@ -255,8 +275,17 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
             _queue_indexing(conn, c)
             _queue_ungrouped(conn, c)
         conn.commit()
+    if queue == "cpu" and time.time() - state["embedding_checked"] > embedding.CHECK_SECONDS:
+        state["embedding_checked"] = time.time()
+        embedding.check(conn, c)  # another model behind the embedding alias: its index starts now (#390)
+        conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
     leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
+    if queue == "gpu" and gate.unchecked(conn) and time.time() - state.get("names_checked", 0) > health.RETRY_SECONDS:
+        state["names_checked"] = time.time()  # not on the other queue, which an import can hold for hours
+        gate.clear_unchecked(conn, c)
+    if gate.unchecked(conn):  # they would only be refused, one after another (#467)
+        leave = tuple(set(leave) | {t for t in jobs.CHAT_TYPES if cfg.route(c, t) == "local"})
     if models_only:
         leave = tuple(set(leave) | (jobs.GPU_TYPES - jobs.CHAT_TYPES))
     held = queue == "gpu" and jobs.gpu_hold(conn) is not None  # a one-off job has the GPU (#78)
@@ -288,7 +317,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
         finish_run(conn, run_id, "done", res)
         jobs.finish(conn, job_id, "done")
-        if job_type in jobs.MODEL_TYPES and "skipped" not in (res or {}):  # one that stopped early may have asked no model
+        # One that stopped early, or had nothing to index, may have asked no model.
+        if job_type in jobs.MODEL_TYPES and "skipped" not in (res or {}) and (res or {}).get("embedded") != 0:
             health.mark_ok(conn)
         conn.commit()
         log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
@@ -306,6 +336,13 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         jobs.hold(conn, job_id, "waiting_gate", str(e))
         conn.commit()
         log.info("[%s] %s %s", queue, job_type, e)
+    except NamesUnchecked as e:  # your own model is outside, and the names service can't read text for it now (#467)
+        conn.rollback()
+        finish_run(conn, run_id, "held", {"reason": str(e)})
+        jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
+        gate.note_unchecked(conn)
+        conn.commit()
+        log.warning("[%s] %s job %s waits for what finds names", queue, job_type, job_id)
     except PlaceUnknown as e:  # the gateway answered, and other models may too: only this job waits, for a while (#408)
         conn.rollback()
         over = jobs.waited_for_address(conn, job_id)
@@ -345,8 +382,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         if conn.broken:  # the database went away mid-job: loop() reconnects and puts the job back
             raise
         conn.rollback()
-        finish_run(conn, run_id, "failed", {"error": str(e)[:500]})
-        jobs.fail(conn, job_id, attempts, f"{e}\n{traceback.format_exc()[-1500:]}")
+        finish_run(conn, run_id, "failed", {"error": logs.clean_addresses(str(e))[:500]})
+        jobs.fail(conn, job_id, attempts, f"{e}\n{logs.clean_addresses(traceback.format_exc())[-1500:]}")
         if isinstance(e, ModelTooSlow) and e.server_up:  # slow, not down: Status mustn't say it isn't answering (#334)
             health.mark_ok(conn)
         conn.commit()
@@ -358,6 +395,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
 
 
 def main(once: bool = False) -> None:
+    gate.PROCESS = "worker"
     db.wait_for_db()
     db.migrate()
     # The only worker takes back every job a stopped worker left running; with another worker about, only old ones.
@@ -380,6 +418,8 @@ def main(once: bool = False) -> None:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         slots = model_slots(c)
+        _settle_figures(conn, c)
+        _drop_pushes(conn, c)
         _queue_indexing(conn, c)
         _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,

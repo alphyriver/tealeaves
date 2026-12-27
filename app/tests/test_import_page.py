@@ -42,6 +42,39 @@ def _mode(conn, mode):
     cfg.set_ui_setting(conn, "import.platforms.telegram.selection", mode)
 
 
+def test_without_keys_the_page_says_where_each_goes_and_which_is_missing(conn, tmp_path, monkeypatch):
+    """#401: the page alone gets someone with a new install to the phone number."""
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    page = _client().get("/import").text
+    assert page.count('<span class="named-tag"><code>TELEGRAM_API_') == 2   # a name and its tag wrap together
+    assert page.count("Not found</span></span>") == 2 and "docker compose up -d" in page and "session.key" not in page
+    # with a #, a link to the address the page already has only jumps; without one, a browser loads the page again
+    assert '<a href="/import">Load this page again.</a>' in page and 'name="phone"' not in page
+    (tmp_path / "telegram_api_id").write_text("abc")
+    (tmp_path / "telegram_api_hash").write_text("0a1b")
+    page = _client().get("/import").text
+    assert "<code>TELEGRAM_API_ID</code> <span class=\"tag\">Not a number</span>" in page
+    assert "<code>TELEGRAM_API_HASH</code> <span class=\"tag agree\">Found</span>" in page and "0a1b" not in page
+    (tmp_path / "telegram_api_id").write_text("12345")
+    page = _client().get("/import").text
+    assert 'name="phone"' in page and "TELEGRAM_API_ID" not in page
+
+
+def test_the_page_and_the_guide_say_the_same_about_the_keys():
+    """Both name the lines example.env has, the same command, and where the older install keeps them."""
+    from pathlib import Path
+    root = Path(__file__).resolve().parents[2]
+    template = (root / "app/tealeaves/api/templates/import.html").read_text()
+    guide = (root / "docs/guides/importing.md").read_text()
+    env = (root / "docker/example.env").read_text()
+    for said in ("https://my.telegram.org/apps", "TELEGRAM_API_ID", "TELEGRAM_API_HASH", "docker compose up -d",
+                 "app/docker-compose.yml", "phone number"):
+        assert said in template and said in guide, said
+    assert "\n# TELEGRAM_API_ID=" in env and "\n# TELEGRAM_API_HASH=" in env  # so both say to remove the #
+    from tealeaves import keys
+    assert {"telegram_api_id", "telegram_api_hash"} <= set(keys.OUTSIDE)  # the files the page names
+
+
 def test_the_three_answers_and_the_switches(conn):
     from tealeaves import config as cfg
     from tealeaves import telegram_account as tg

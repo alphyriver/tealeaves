@@ -85,7 +85,7 @@ def test_long_lists_link_to_their_full_tables(conn):
     c = _client()
     html = c.get("/you").text
     assert '<a href="/you/style">See all 10 people</a>' in html
-    assert ('<a href="/you/follow-ups?show=offered">See all 10<span class="visually-hidden"> under You offered</span></a>'
+    assert ('<a href="/you/follow-ups?show=offered">See all 10<span class="visually-hidden"> under You may have offered</span></a>'
             in html and html.count("Send thing") == figures.FOLLOW_UP_ROWS)
     style = c.get("/you/style").text
     assert "Your style" in style and ">Person 9</a>" in style and "1–10 of 10" in style
@@ -111,16 +111,16 @@ def test_follow_ups_come_first_in_three_kinds_and_a_plan_isnt_an_obligation(conn
     assert html.index("Your follow-ups</h2>") < html.index("Your style</h2>") < html.index("How you come across</h2>")
     part = html.split('id="follow-ups"')[1].split("</section>")[0]
     groups = {g.split("</h3>")[0]: g for g in part.split("<h3>")[1:]}
-    assert list(groups) == ["You offered", "Waiting for a reply", "Possible plans"]
-    assert all(t in groups["You offered"] for t in ("Send the photos", "Say which day", "From before kinds"))
-    assert "Share the address" in groups["Waiting for a reply"] and "Next step: Person 0." in groups["Waiting for a reply"]
-    assert "Get coffee" in groups["Possible plans"] and "Next step: you." in groups["Possible plans"]
-    assert "Get coffee" not in groups["You offered"] and "owe" not in part
+    assert list(groups) == ["You may have offered", "You may be waiting for", "Possible plans"]
+    assert all(t in groups["You may have offered"] for t in ("Send the photos", "Say which day", "From before kinds"))
+    assert "Share the address" in groups["You may be waiting for"] and "Possible follow-up for Person 0." in groups["You may be waiting for"]
+    assert "Get coffee" in groups["Possible plans"] and "Possible follow-up for you." in groups["Possible plans"]
+    assert "Get coffee" not in groups["You may have offered"] and "owe" not in part
     assert "Suggestions" in part and "excerpts of your conversations" in part and "conversation summaries" not in part
     plans = c.get("/you/follow-ups?show=plans").text
     assert "See the exhibition" in plans and "Send the photos" not in plans and "1–2 of 2" in plans
-    assert 'show=plans" aria-current="page">Possible plans 2</a>' in plans and "All 6</a>" in plans
-    assert "All 6</a>" in c.get("/you/follow-ups?show=nonsense").text
+    assert 'show=plans" aria-current="page">Possible plans 2</a>' in plans and "All suggestions 6</a>" in plans
+    assert "All suggestions 6</a>" in c.get("/you/follow-ups?show=nonsense").text
 
 
 @needs_db

@@ -43,7 +43,7 @@ def test_one_pgvector_version_everywhere():
     """CI, the screenshots, the demo and the documents use the version the released image has (#368)."""
     found = {}
     for path in ("app/postgres/Dockerfile", ".github/workflows/ci.yml", ".github/workflows/screenshots.yml",
-                 "docker/docker-compose.demo.yml", "docs/developer/development.md", "CLAUDE.md"):
+                 "docker/docker-compose.demo.yml", "docs/developer/development.md", "AGENTS.md"):
         found[path] = set(re.findall(r"pgvector/pgvector:([\w.-]+)", (REPO / path).read_text()))
     assert len(set.union(*found.values())) == 1 and all(found.values()), found
     assert re.fullmatch(r"[\d.]+-pg19", *set.union(*found.values()))
@@ -106,7 +106,8 @@ def test_ci_starts_the_image_hardened_on_each_kind_of_data():
     assert [s["run"] for s in ci["steps"][-2:]] == ["bash tools/check_postgres_image.sh", "bash tools/check_backup.sh"]
     sh = (APP / "tools" / "check_postgres_image.sh").read_text()
     assert ('HARDENED=(--cap-drop ALL --cap-add CHOWN --cap-add SETUID --cap-add SETGID --cap-add DAC_OVERRIDE\n'
-            '          --security-opt no-new-privileges:true)') in sh
+            '          --security-opt no-new-privileges:true --group-add 10001)') in sh
+    assert "chown -R 0:10001 ." in sh and "chmod 640 postgres_password" in sh   # the password as the compose files give it (#501)
     assert 'docker run -d --name "$RUN" "${HARDENED[@]}"' in sh
     for old in ("/var/lib/postgresql-16", "/var/lib/postgresql", "/var/lib/postgresql/data"):
         assert re.search(rf'^stops .*-v "\$RUN-old:{old}"', sh, re.M), old

@@ -7,6 +7,7 @@ import pytest
 
 pytest.importorskip("psycopg")
 
+from conftest import checks_that_run  # noqa: E402
 from test_cov_outbound import MESSAGES, SCHEMA, Model, _clean, _job, _log_rows  # noqa: E402
 from test_cov_outbound import _cfg as _outbound_cfg  # noqa: E402
 from test_cov_worker import _job as _state  # noqa: E402
@@ -24,6 +25,7 @@ WHY = "waits until the privacy checks pass: the extra check is off"
 def lever(monkeypatch):
     """The gate, shut by the extra check until lever["open"] is set."""
     state = {"open": False}
+    checks_that_run(monkeypatch)
     monkeypatch.setattr(gate, "status", lambda conn, c: {"open": state["open"], "checks": [
         {"key": "extra_check", "ok": state["open"], "state": "ok" if state["open"] else "off"}]})
     return state

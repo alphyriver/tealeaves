@@ -7,7 +7,8 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, health, jobs, photos, recovery, schedules, telegram_account as tg
+from ... import config as cfg, db, health, jobs, logs, photos, recovery, schedules, telegram_account as tg
+from ...metrics import push
 from ...privacy import gate
 from .. import figures, overview
 from .shared import render, TRACKED_PEOPLE
@@ -17,7 +18,8 @@ router = APIRouter()
 
 def _problems(conn, tz) -> list[dict]:
     """What has paused work and needs saying (#56): Telegram signed out, Telegram asking to wait, a one-off job
-    holding the GPU (#78), the model server not answering, an embedding model that isn't on your network (#408)."""
+    holding the GPU (#78), the model server not answering, your own model waiting for the names service (#467), an
+    embedding model that isn't on your network (#408)."""
     out = []
     now = datetime.now(tz)
     if tg.signed_out_at(conn) and tg.state(tg.DbStore(conn)) != "logged_in":
@@ -39,6 +41,8 @@ def _problems(conn, tz) -> list[dict]:
         out.append({"kind": "model", "since": ms["down_since"].astimezone(tz),
                     "last_ok": _since_day(ms["last_ok"].astimezone(tz), now) if ms["last_ok"] else None})
     c = cfg.Config.load(conn)
+    if gate.unchecked(conn):
+        out.append({"kind": "unchecked"})
     if c.get("analysis.embeddings", True) and (why := gate.embedding_refused(conn, c)):
         out.append({"kind": "embedding", "why": why})
     return out
@@ -66,16 +70,17 @@ def _size(n: int) -> str:
 
 def _backup(conn, tz) -> dict:
     """Where the nightly backups stand (#4): the newest good one, and whether the newest try failed or it is too old.
-    kind is none (no backup has ever been tried), ok, failed or stale."""
+    kind is none (no backup has ever been tried), ok, failed, weekly (its daily copy is good, and its weekly one went wrong) or
+    stale."""
     rows = conn.execute(
-        """SELECT status, started_at, finished_at, bytes, error,
-                  status = 'running' AND started_at < now() - make_interval(hours => %s)
+        f"""SELECT status, started_at, finished_at, bytes, error,
+                  status = 'running' AND started_at < now() - make_interval(hours => %s), {schedules.BACKED_UP}
            FROM backups ORDER BY started_at DESC, id DESC LIMIT 50""", (BACKUP_STUCK_HOURS,)).fetchall()
     if not rows:
         return {"kind": "none"}
     now = datetime.now(tz)
-    good = next((r for r in rows if r[0] == "done"), None) or conn.execute(  # or before all of those
-        """SELECT status, started_at, finished_at, bytes, error, false FROM backups WHERE status = 'done'
+    good = next((r for r in rows if r[6]), None) or conn.execute(  # or before all of those
+        f"""SELECT status, started_at, finished_at, bytes, error, false, true FROM backups WHERE {schedules.BACKED_UP}
            ORDER BY started_at DESC, id DESC LIMIT 1""").fetchone()
     out = {"last_ok": _day_and_time(good[2].astimezone(tz), now) if good else None,
            "size": _size(good[3] or 0) if good else None}
@@ -88,6 +93,8 @@ def _backup(conn, tz) -> dict:
     days = (now - good[2].astimezone(tz)).days
     if days >= BACKUP_STALE_DAYS:
         return {**out, "kind": "stale", "days": days}
+    if good[0] == "failed":
+        return {**out, "kind": "weekly", "error": good[4]}
     return {**out, "kind": "ok"}
 
 
@@ -155,12 +162,15 @@ def status_page(request: Request):
         paused = _problems(conn, tz)
         creds = tg.api_credentials() is not None
         backup = _backup(conn, tz)
+        sends_figures = bool(push.address(conn, c))
         collation = [f"{n}: set up with {old}, the server has {new}" for n, old, new in db.collation_mismatches(conn)]
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
-                 "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
+                 "tries": f[3], "error": logs.clean_addresses(f[4]).strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, backup=backup, collation=collation, imports_any=imports_any,
-                  pictures=pictures, env=cfg.from_env(), asked_outside=c.kept_local.get("analysis.routes.ask"))
+                  pictures=pictures, env=cfg.from_env(), sends_figures=sends_figures,
+                  zone_set=bool(cfg.is_set(c, "timezone") and c.get("timezone")),
+                  asked_outside=c.kept_local.get("analysis.routes.ask"))
 
 
 @router.get("/status/recovery", response_class=HTMLResponse)

@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config as cfg
+from . import config as cfg, schedules
 from .privacy import gate, names_train
 
 
@@ -53,7 +53,7 @@ def _in_inbox(inbox: Path) -> bool:
 def can_stay(conn, c, person: bool = False, people: bool = False) -> list[Left]:
     """What can stay after a chat is deleted, with people if some are found only there, or after a person is forgotten."""
     out = []
-    if _any(conn, "SELECT 1 FROM backups WHERE status IN ('done', 'running')"):  # one being made has it already
+    if _any(conn, f"SELECT 1 FROM backups WHERE status = 'running' OR {schedules.BACKED_UP}"):  # one being made has it already
         out.append(Left("backups", "Backups made before now. Restoring one brings all of this back.",
                         "If you restore a backup made before now, do this again."))
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
@@ -74,9 +74,12 @@ def can_stay(conn, c, person: bool = False, people: bool = False) -> list[Left]:
         out.append(Left("exports", f"Results you exported to files, in {runs_dir}.",
                         f"Delete the exported results you no longer need. docker compose exec api ls {runs_dir} lists "
                         f"them, and docker compose exec api rm -r {runs_dir}/NAME deletes the one called NAME."))
-    if gate.were_outside(conn, c):  # the outbound log doesn't list what these read
+    if been := gate.were_outside(conn, c):  # the outbound log doesn't list what these read
         out.append(Left("own_outside", "What your own models read at an outside address, which can include names. It can't "
-                                       "be called back from here."))
+                                       "be called back from here." if been == "did" else
+                        "What your own model may have read at an outside address, which can include names. The model "
+                        "gateway doesn't say where that model runs. If it is outside, what it read can't be called back "
+                        "from here."))
     if _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'outside'"):
         out.append(Left("outside", "What was already sent to an outside model, with stand-ins in place of names. It "
                                    "can't be called back from here."))

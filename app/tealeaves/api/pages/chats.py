@@ -1,20 +1,18 @@
 """The Chats list and each chat's page."""
 from __future__ import annotations
 
-import logging
 from datetime import datetime
 from urllib.parse import quote_plus, urlencode
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import chats as chat_store, config as cfg, db, jobs, leftovers, photos, telegram_account as tg
+from ... import ask as ask_store, chats as chat_store, config as cfg, db, jobs, leftovers, photos, telegram_account as tg
 from ...metrics import push
 from .. import chats_page
 from .imports import CHATS_IMPORTS, _imports, _last_pull, _pull_waiting
 from .shared import _go, _int_or_none, _page_of, render, templates
 
-log = logging.getLogger(__name__)
 router = APIRouter()
 
 KEPT_PEOPLE_FIRST_ROWS = 8
@@ -219,21 +217,24 @@ def include_deleted_chat(chat_id: int):
 
 
 @router.get("/chats/{chat_id}", response_class=HTMLResponse)
-def chat_page(request: Request, chat_id: int, done: str = ""):
-    """One chat's own page (#223): what is stored from it, whether it is pulled, and Delete."""
+def chat_page(request: Request, chat_id: int, done: str = "", page: int = 1):
+    """One chat's own page (#223): what is stored from it, its conversations (#450), whether it is pulled, and Delete."""
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         tz = cfg.tz(c)
-        row = next((r for r in chats_page.rows(conn, c, tz) if r["id"] == chat_id), None)
+        row = chats_page.one(conn, c, tz, chat_id)
         if row is None or row["deleted"]:
             return _chats_back(error="That chat no longer exists." if row is None else
                                "That chat is deleted, so it has no page. Allow it again to let imports bring it back.")
         first, sessions = conn.execute("""SELECT (SELECT min(sent_at) FROM messages WHERE chat_id = %(c)s),
                                                  (SELECT count(*) FROM sessions WHERE chat_id = %(c)s)""",
                                        {"c": chat_id}).fetchone()
+        talks = ask_store.in_chat(conn, chat_id, page)
+        for r in talks["rows"]:
+            r["started"] = r["started"].astimezone(tz)
         pictures = photos.shown(conn, c, [row["person"]]) if row["person"] else {}
         nightly = bool(c.get("import.platforms.telegram.api_pull"))
-    return render(request, "chat.html", c=row, first=first.astimezone(tz) if first else None, sessions=sessions,
+    return render(request, "chat.html", c=row, first=first.astimezone(tz) if first else None, sessions=sessions, talks=talks,
                   pulled_when=chats_page.pulled_when(nightly), pictures=pictures, said=chats_page.said(row, done, nightly))
 
 
@@ -263,17 +264,13 @@ def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form(""))
             res = chat_store.delete(conn, chat_id, keep_out=bool(keep_out))
         except LookupError:
             return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
-    for pid in res["people"]:
-        try:
-            push.forget_person(c, pid)
-        except Exception as e:
-            log.warning("could not delete VictoriaMetrics series: %s", e)
+    still_there = push.forget_people(c, res["people"])
     people = len(res["people"])
     msg = f"Deleted {res['messages']:,} message{'s' if res['messages'] != 1 else ''}"
     if people:
         msg += f" and {people} {'person' if people == 1 else 'people'} found only in that chat"
     msg += ". Later imports skip it." if res["kept_out"] else ". A later import can bring it back."
-    msg += leftovers.words(left)
+    msg += still_there + leftovers.words(left)
     return RedirectResponse("/chats?msg=" + quote_plus(msg), status_code=303)
 
 

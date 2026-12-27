@@ -42,13 +42,17 @@
 <button class="danger">Revoke {{ t.name }}</button></form></details></td>
 </tr>{% endfor %}
 {% if server_token %}<tr>
-<td class="name">The server token<br><span class="muted">Set in secrets/mcp_token on the server.</span></td>
+<td class="name">The server token<br><span class="muted">{% if server_token_on %}One token for every app, kept on the server.{% else %}Turned off: apps that use it are refused.{% endif %}</span></td>
 <td>{{ server_used }}</td><td>{{ server_scope }}</td>
-<td class="acts muted">Retire it on the server</td>
+<td class="acts">{% if server_token_env %}<span class="muted">Set by {{ server_token_env }} in the server's environment</span>
+{% elif server_token_on %}<details class="revoke"><summary class="danger" aria-label="Turn off the server token">Turn off</summary>
+<form method="post" action="/apps/server-token"><input type="hidden" name="on" value="0"><p>Every app using the server token is refused from its next call{{ ', and it was last used ' ~ server_used|lower if server_used != 'Never' else '; none has used it yet' }}. You can turn it on again here.</p>
+<button class="danger">Turn off the server token</button></form></details>
+{% else %}<form class="inline" method="post" action="/apps/server-token"><input type="hidden" name="on" value="1"><button aria-label="Turn on the server token">Turn on</button></form>{% endif %}</td>
 </tr>{% endif %}
 </table>
 <p class="key">Rotating makes a new value and stops the old one after 10 minutes. Only a fingerprint of each token is kept, so a lost one can't be shown again.</p>
-{% if server_token %}<p class="muted">The server token is read from secrets/mcp_token. Once every app uses a token made here, delete that file and restart the MCP server to retire it.</p>{% endif %}
+{% if server_token and server_token_on %}<p class="muted">Installs made before version 0.13.0 have a server token. Once every app has a token of its own, turn the server token off.</p>{% endif %}
 {% else %}
 <p class="key">No tokens yet. Make one for each app or computer that should reach tealeaves, so you can stop one without touching the others.</p>
 {% endif %}

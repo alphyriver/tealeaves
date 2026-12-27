@@ -7,7 +7,7 @@ What goes:
   conversations' summaries and embeddings (they read those messages); the group's conversations are
   rebuilt from what is left;
 - questions asked about them, and questions whose answers read a conversation they were in;
-- their profile picture, findings, rollups, pseudonyms, annotations, graph edges, chat memberships and
+- their profile picture, findings, the follow-ups you saved with them, rollups, pseudonyms, annotations, graph edges, chat memberships and
   waiting jobs about them;
 - check items that show them or a group conversation they wrote in, and the requests on the Requests page made from
   their conversations or showing their stand-in, waiting or decided (outbound.purge_previews, #275). The outbound
@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import hashlib
 
+from psycopg.types.json import Jsonb
+
 from .. import ask, chats, db, jobs, photos
 from . import outbound
 
@@ -47,7 +49,8 @@ def forgotten_ids(conn) -> set[int]:
 def forget(conn, pid: int) -> dict:
     """Forget person pid. Raises LookupError for an unknown person and ValueError for yourself.
 
-    The caller removes their VictoriaMetrics series after commit (metrics.push.forget_person).
+    The caller removes their VictoriaMetrics series after commit (metrics.push.forget_people) and shows what it returns:
+    what is left to do where that failed.
     """
     if pid == db.me_person_id(conn):
         raise ValueError("you can't forget yourself")
@@ -88,6 +91,7 @@ def forget(conn, pid: int) -> dict:
         jobs.enqueue(conn, "post_import", {"chat_ids": sorted(groups), "reason": "forget"}, priority=10)
 
     for sql in ("DELETE FROM findings WHERE person_id = %(p)s",
+                "DELETE FROM follow_ups WHERE person_id = %(p)s",  # what you decided about theirs (#289)
                 "DELETE FROM check_items WHERE %(p)s = ANY(person_ids)",  # pairs and labels that show them (#50)
                 # and those of a group conversation with their messages in it (#275)
                 "DELETE FROM check_items WHERE session_id = ANY(%(s)s)",
@@ -126,6 +130,12 @@ def forget(conn, pid: int) -> dict:
         """UPDATE persons SET display_name = 'Forgotten person', nicknames = '{}', notes = NULL,
                   relationship_tag = NULL, tracked = false, excluded = true, forgotten_at = now()
            WHERE id = %s""", (pid,))
+    # An import's report lists the ids of people with one name (#404): beside a namesake's, theirs would say who they were.
+    # After the row's update, which waits for an import that is writing one (common.same_name).
+    for iid, same in conn.execute("SELECT id, report->'same_name' FROM imports WHERE report->'same_name' @> %s",
+                                  (Jsonb([[pid]]),)).fetchall():
+        left = [ids for group in same if len(ids := [i for i in group if i != pid]) > 1]
+        conn.execute("UPDATE imports SET report = jsonb_set(report, '{same_name}', %s) WHERE id = %s", (Jsonb(left), iid))
     # Their row stays, as the tombstone, so nothing cascades to the picture. After the row's update, which waits for
     # a pull that is saving one right now (photos.save).
     photos.delete(conn, pid)

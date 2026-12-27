@@ -35,17 +35,7 @@ You need Docker with Compose. For the summaries and ratings you also need a plac
 
 ## Try it with demo data
 
-The demo runs the web app on invented data, so you can look around before setting anything up. It needs only Docker with Compose: no GPU, no model server and no chats of your own.
-
-```bash
-git clone https://github.com/kissahq/tealeaves.git
-cd tealeaves/docker
-docker compose -f docker-compose.demo.yml up -d --build      # the first build takes a few minutes
-```
-
-Then open <http://127.0.0.1:8080> and sign in as `admin`, with the password that `docker compose -f docker-compose.demo.yml exec demo cat /data/secrets/admin_password` prints. Three people are tracked, with summaries, topics, open loops, the models' readings of each person, life events, the reviewing model's checks and analysis runs to look at. Everyone in the demo is invented.
-
-The demo shows what is already in its database: the worker, the local model and the importer don't run, so nothing new gets imported or analysed, and the Status page shows the worker's steps as unfinished. It has its own containers and database, so it can't touch a real install. [`docker/docker-compose.demo.yml`](docker/docker-compose.demo.yml) says how to stop it and how to delete it.
+The demo runs the web app on invented data, with only Docker and Git: no GPU, no model server and no chats of your own. [Try the demo](docs/install/demo.md) says how to start it, sign in and remove it.
 
 ## Docs
 
@@ -91,7 +81,8 @@ The roadmap lives in the [milestones](https://github.com/kissahq/tealeaves/miles
 | 0.10.0 (released) | The second round of metrics: emotions and word categories, a trained formality model, a check status for every metric with a reviewing model as a second rater, and the models' readings in place of your ratings. Then sign-in and hardening, MCP for outside clients, faster model jobs | [#125](https://github.com/kissahq/tealeaves/issues/125) |
 | 0.11.0 (released) | Security: the security review and its fixes, dependency, image and secret scans in CI | [#166](https://github.com/kissahq/tealeaves/issues/166) |
 | 0.12.0 (released) | Quality, efficiency and the 1.0 blockers: profile pictures, optional S3 storage, settings from the environment, the stability rules, the logo | [#167](https://github.com/kissahq/tealeaves/issues/167) |
-| 0.13.0 | Conversations first: follow-ups and recent conversations lead Overview, Person and You, with saved follow-ups. Then the feature freeze | [#297](https://github.com/kissahq/tealeaves/issues/297) |
+| 0.13.0 | Conversations first: follow-ups and recent conversations lead Overview, Person and You, with saved follow-ups | [#297](https://github.com/kissahq/tealeaves/issues/297) |
+| 0.14.0 | What the app centres on, decided from feedback on 0.13.0. Then the feature freeze | [#506](https://github.com/kissahq/tealeaves/issues/506) |
 | 1.0.0 | The release checks: upgrade and restore tests, a seven-day trial, the docs | [#31](https://github.com/kissahq/tealeaves/issues/31) |
 | 1.1.0 | More sources (WhatsApp, Instagram), a weekly review, one communication habit at a time | |
 | Later | Voice notes and calls, the social graph, relationship tagging, social deduction game videos | |
@@ -100,10 +91,10 @@ What each release changed is in the [release notes](CHANGELOG.md).
 
 ## Development
 
-The test suite needs Python 3.12 and a throwaway Postgres 19 with pgvector, the same image CI uses. It empties every table, so never point it at a database with real chats. The setup is in [`CLAUDE.md`](CLAUDE.md), with how work is planned and merged, and in [development](docs/developer/development.md).
+The test suite needs Python 3.12 and a throwaway Postgres 19 with pgvector, the same image CI uses. It empties every table, so never point it at a database with real chats. The setup is in [`AGENTS.md`](AGENTS.md), with how work is planned and merged, and in [development](docs/developer/development.md).
 
 Contributions are welcome: [contributing](CONTRIBUTING.md) says how a change gets in. Report a security problem [privately](SECURITY.md).
 
 ## Licence
 
-Copyright 2026 the tealeaves authors. tealeaves is free software under the [GNU Affero General Public License](LICENSE), version 3 or, at your choice, any later version: you may use, change and share it, and if you offer a changed version to others, over a network too, you share its source with them. The word lists, font and models it uses have [licences of their own](THIRD_PARTY.md).
+Copyright 2026 the tealeaves authors. tealeaves is free software under the [GNU Affero General Public License](LICENSE), version 3 or, at your choice, any later version: you may use, change and share it, and if you offer a changed version to others, over a network too, you share its source with them. The word lists, font and models it uses have [licences of their own](THIRD_PARTY.md). Each image keeps both texts in `/usr/share/licenses/tealeaves/`, and the foot of the Status page links the source of the version that is running. If you run a changed version for others, point that link at your source (`SOURCE_URL` in [`shared.py`](app/tealeaves/api/pages/shared.py)).

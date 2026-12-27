@@ -16,7 +16,7 @@ from pathlib import Path
 
 from e2e import demo_conversations as demo
 from tealeaves import config as cfg
-from tealeaves import db, runs, schedules, synth
+from tealeaves import db, follow_ups, runs, schedules, synth
 from tealeaves.analysis.sessions import build_sessions
 from tealeaves.analysis.stats import STATS_VERSION, rebuild_rollups
 from tealeaves.importers import telegram_desktop
@@ -95,6 +95,28 @@ def _demo_scores(conn) -> None:
               next((e for word, e in DEMO_EMOTIONS if word in body.lower()), "neutral"),
               _demo_formality(body) if sc["language"] == "en" else None, sc["language"])
              for (mid, body), sc in zip(rows, scores)])
+
+
+def _saved_follow_ups(conn, people: dict, today: date) -> dict:
+    """What the owner decided about some follow-ups (#289): one kept that a later message may have settled, one snoozed,
+    one done, and one written from a message with a date. Returns that message and the later one."""
+    def suggested(name, text):
+        return conn.execute("""SELECT id FROM findings WHERE kind = 'open_loop' AND person_id = %s
+                               AND payload->>'text' = %s""", (people[name][0], text)).fetchone()[0]
+
+    def newest(name, words):
+        return conn.execute("SELECT id FROM messages WHERE chat_id = %s AND body = %s ORDER BY sent_at DESC LIMIT 1",
+                            (people[name][1], words)).fetchone()[0]
+
+    kept = follow_ups.save(conn, suggested("Darren Koh", "Send Darren the name of the bicycle shop"), "kept", today)["id"]
+    later = newest("Darren Koh", "Your bicycle shop was good by the way. Chain is fixed")
+    if not follow_ups.possibly(conn, kept, later, "done", "local-reader", "v1", None):
+        raise RuntimeError("the demo has no follow-up that a later message may have settled")
+    follow_ups.save(conn, suggested("Priya Nair", "Tell Priya how the lentil curry turned out"), "snoozed", today, today + timedelta(days=14))
+    follow_ups.save(conn, suggested("Priya Nair", "Send you the lemon cake recipe"), "done", today)
+    message = newest("Mei Ling Tan", "A small one. He'll complain and then eat two slices")
+    follow_ups.write(conn, message, "Order a small cake for the birthday dinner", "me", "promise", today + timedelta(days=9))
+    return {"message": message, "later": later}
 
 
 def _empty(conn) -> None:
@@ -419,12 +441,15 @@ def seed(today: date | None = None) -> dict:
              json.dumps({key: demo.of("Priya Nair")[0][key] for key in ("summary", "mood", "topics")}))).fetchone()[0]
         conn.execute("UPDATE findings SET superseded_by = %s WHERE id = %s", (newer, priya_read[0][1]))
         # Every current summary is indexed for search, as the worker's embedding job leaves them (made-up vectors).
+        embedder = conn.execute("""INSERT INTO embedding_models (name, revision, current_since, alias)
+                                   VALUES ('ollama/bge-m3', '790764642607', now(), 'local-embed') RETURNING id""").fetchone()[0]
         for i, (sid, fid) in enumerate(conn.execute(
                 "SELECT session_id, id FROM findings WHERE kind = 'summary' AND superseded_by IS NULL ORDER BY id")):
             vector = [0.0] * 1024
             vector[i % 1024] = 1.0
-            conn.execute("""INSERT INTO embeddings (scope, ref_id, model, vector, finding_id)
-                            VALUES ('session', %s, 'local-embed', %s, %s)""", (sid, json.dumps(vector), fid))
+            conn.execute("""INSERT INTO embeddings (scope, ref_id, model, vector, finding_id, embedding_model_id)
+                            VALUES ('session', %s, 'local-embed', %s, %s, %s)""",
+                         (sid, json.dumps(vector), fid, embedder))
         waiting = conn.execute(
             """INSERT INTO jobs (queue, type, scope, dedupe_key, priority) VALUES ('gpu', 'ask', '{"question_id": 2}',
                'ask|{"question_id": 2}', 25) RETURNING id""").fetchone()[0]
@@ -463,6 +488,7 @@ def seed(today: date | None = None) -> dict:
         analysis_log.record_finding(conn, first, "Every figure matched run 1 within its tolerance (run 2's check).", 2)
         conn.execute("UPDATE analysis_log SET created_at = now() - interval '3 days', "
                      "found_at = now() - interval '2 days' WHERE id = %s", (first,))
+        saved = _saved_follow_ups(conn, people, today)
         analysis_log.add(conn, "Do the people the reviewing model rates as warmer also get longer replies from you?",
                          "A weak link at most, a rank correlation under 0.3: reply length follows the topic more "
                          "than the person.")
@@ -472,6 +498,7 @@ def seed(today: date | None = None) -> dict:
                 "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
                 "conversation": mei_answer[1][0],
                 "event": conn.execute("SELECT id FROM annotations WHERE text = 'Trip to Kyoto'").fetchone()[0],
+                "follow_ups": saved,
                 "checks": {"polite": polite, "events": events, "model": model, "short": short, "traits": traits,
                            "reviewer": reviewer}}
 

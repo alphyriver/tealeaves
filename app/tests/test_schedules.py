@@ -232,6 +232,9 @@ def test_an_empty_schedule_is_the_default_and_a_failed_backup_is_said(conn, monk
     conn.execute("INSERT INTO backups (status, started_at) VALUES ('failed', now() - interval '1 hour')")
     conn.commit()
     assert "The last backup failed. Status says why." in _page()
+    conn.execute("INSERT INTO backups (status, started_at, file) VALUES ('failed', now(), 'a.dump.age')")   # only its weekly copy
+    conn.commit()
+    assert "The last backup has no weekly copy. Status says why." in _page()
 
 
 @needs_db

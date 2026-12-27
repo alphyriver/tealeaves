@@ -7,12 +7,13 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 | Asset | Where it lives | Who needs it |
 |---|---|---|
 | Message text, and the summaries, topics, open loops and quotes made from it | Postgres | worker, api, mcp (pseudonymised) |
+| Follow-ups you saved, and the messages each links to | Postgres | worker, api, mcp (only what you decided) |
 | Profile pictures | Postgres; or, with `storage.photos: s3`, an S3 bucket, each encrypted with a key of its own kept in Postgres | importer, api |
 | Real names and identifiers behind the stand-ins | Postgres, encrypted with `pseudonym.key` | worker, api, mcp |
 | The Telegram login (a session gives full access to the account) | Postgres, encrypted with `session.key` | importer, api |
-| The single sign-on client secret | Postgres, encrypted with `session.key`, or `secrets/oidc_client_secret` | api |
+| The single sign-on client secret | Postgres, encrypted with `session.key`, or `OIDC_CLIENT_SECRET` in `.env` | api |
 | Sign-in sessions and MCP tokens | Postgres, as SHA-256 hashes only | api, mcp |
-| Secret files: database passwords, keys, the admin password, model API keys | With `docker-compose.yml`, the `keys` volume; with `app/docker-compose.yml`, `app/secrets/`. One file each, group 10001, mode 640 | only the services that read each one |
+| Secret files: database passwords, keys, the admin password, model API keys | With `docker-compose.yml`, the `keys` volume, and the ones you set also in `.env` or your deploy tool; with `app/docker-compose.yml`, `app/secrets/`. One file each, group 10001, mode 640 | only the services that read each one |
 | Backups | `backups/`, or `BACKUP_DIR`, encrypted with age to a public key | you, with the private key, off the server |
 
 ## Who might try
@@ -31,7 +32,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 ### The web app (port 8080)
 
 - **Exposure.** It listens on 127.0.0.1 until you set `API_BIND`. Put it behind an HTTPS [reverse proxy](../guides/reverse-proxy.md) before you open it to the network.
-- **Sign-in.** Every page needs a session: either the built-in admin (`secrets/admin_password`) or single sign-on with an allowed group or user.
+- **Sign-in.** Every page needs a session: either the built-in admin (`ADMIN_PASSWORD`) or single sign-on with an allowed group or user.
     - The session token is random, sent in an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` over HTTPS), and stored only as its hash.
     - Password tries are limited to 5 a username and 20 an address in 15 minutes. Behind a proxy, `API_TRUSTED_PROXIES` makes the address the client's, not the proxy's (#211).
 - **Requests that skip the proxy.** With `API_TRUSTED_PROXIES` and `API_AUTH_HEADER` set, anything that didn't come through the proxy gets 403 (`api/guard.py`).
@@ -79,12 +80,13 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 ### Container logs
 
 - **Errors.** A failed job, import or request logs the exception's class and where it was raised, not its message, which can quote data (#212).
+- **Addresses.** The name and password in an address, such as `http://user:password@host`, are taken out of every line the app's containers log and of a job's error (#479).
 - **Model output.** A model's answer that fails its schema is logged by rule and place, not content (#63).
 - **Where the full text goes.** The full error stays in the database, for signed-in users.
 
 ### Inside the containers
 
-- **Secrets.** Each service mounts only the secret files it reads (#208). The MCP server, the one other apps talk to, can't read the Telegram keys, `session.key`, the outside model's key or the admin password.
+- **Secrets.** Each service mounts only the secret files it reads (#208). Keys in `.env` go to the one-off `keys` service alone, which has no network, writes those files and exits. Every app service reads `.env` for its settings, so the keys' names are emptied for them, and a test fails when a new one isn't (#369). No key is written to a log. The MCP server, the one other apps talk to, can't read the Telegram keys, `session.key`, the outside model's key or the admin password.
 - **Privileges:**
     - the app images run as uid 10001, not root;
     - every container drops all Linux capabilities and can't gain privileges; Postgres adds back four it needs to own its data directory (#209);
@@ -94,6 +96,8 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 ## What is left to you
 
 - **The disk.** Encrypt it. The database holds message text in the clear, and the secret files sit beside it.
+- **`.env`.** It holds the keys you set, so let only its owner read it (`chmod 600 .env`), and keep keys out of git ([how](../install/settings.md#keeping-the-install-in-git)).
+- **Docker.** Anyone who may run Docker on the server, which includes everyone in its `docker` group and any tool given its socket, can read everything: every key, with `docker inspect` on the `keys` container or by opening the volume, and the whole database. Treat that access as root.
 - **The backup key.** Keep the age private key off the server: anyone with it and a backup can read everything.
 - **The proxy.** Set `API_TRUSTED_PROXIES` (and `MCP_TRUSTED_PROXIES`) to its addresses, or the limits count every client as one.
 - **Grafana.** Decide who can open it: its users see people's names, and the counts and moods they have.
@@ -105,27 +109,60 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 
 Replace the secret, then do what the table says:
 
-- **With `app/docker-compose.yml`**, replace the file in `app/secrets/`, and keep group 10001 and mode 640.
-- **With `docker-compose.yml`**, a secret that comes from elsewhere is a file in `secrets/`: change it, then run `docker compose up -d` and `docker compose restart`. One that tealeaves made is kept in the `keys` volume and never replaced from `secrets/`, so write the new value there:
+- **With `app/docker-compose.yml`**, replace the file in `app/secrets/`, and keep group 10001 and mode 640. Then always restart the services that read it. Each file is mounted by itself, so a running service goes on reading the old one, and a leaked key keeps working.
+- **With `docker-compose.yml`**, change its line in `.env` and run `docker compose up -d`. That covers `ADMIN_PASSWORD` and every key that comes from elsewhere, and nothing needs a restart. The ones tealeaves made on its first start are never replaced that way, because the database was set up with them. Write the new value where they are kept:
 
     ```bash
-    printf '%s' 'the-new-value' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/admin_password'
+    printf '%s' 'the-new-value' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/grafana_db_password'
     ```
 
-    This works for `admin_password`, `grafana_db_password`, `postgres_password`, `mcp_token`, `litellm_master_key`, `session.key` and `pseudonym.key`. Your shell keeps the line in its history, so remove it there.
+    This works for `grafana_db_password`, `grafana_admin_password`, `postgres_password`, `litellm_master_key`, `session.key` and `pseudonym.key`. Your shell keeps the line in its history, so remove it there. If `.env` has a line for the same key, change it too.
 
-A file the app reads at each use takes effect at once; one read at start needs that service restarted.
+A new `ADMIN_PASSWORD` under 12 characters isn't used: the one from before still works, and `docker compose logs keys` says so.
+
+For the ones made on the first start, a file the app reads at each use takes effect at once; one read at start needs that service restarted. Where the table names no restart, that is for `docker-compose.yml`.
 
 | Secret | After replacing it |
 |---|---|
-| `admin_password` | Takes effect at the next sign-in. Sessions already open stay open; end them with Sign out on other devices, under Settings, Account, Sign-in. |
+| `admin_password` | Takes effect at the next sign-in; with `app/docker-compose.yml`, once `api` is restarted. Sessions already open stay open; end them with Sign out on other devices, under Settings, Account, Sign-in. |
 | `grafana_db_password` | Restart `api`; it sets the role's password at start. Give Grafana the new one. |
+| `grafana_admin_password` | Grafana reads it only when it sets up its own database. Change the password in Grafana, under your profile, and write the new one here too, so that the two agree. |
 | `postgres_password` | Change the role's password in Postgres first (`ALTER ROLE`), then replace the file and restart every service that reads it. |
-| `mcp_token` | Restart `mcp`. Tokens made on the Apps page rotate there instead; the old value works for 10 more minutes. |
+| `mcp_token` | Takes effect at the next call. With `app/docker-compose.yml`, restart `mcp` and `api`: the old token works until then. Tokens made on the Apps page rotate there instead; the old value works for 10 more minutes. |
 | `litellm_master_key`, `model_server_api_key`, `outside_model_api_key` | Restart `litellm`, then the services that read them. |
 | `telegram_api_id`, `telegram_api_hash` | Restart `importer` and `api`; log in to Telegram again if Telegram ends the session. |
 | `oidc_client_secret` | Replace it at the provider and here, or enter it again in Settings, Account, Sign-in. |
 | `session.key` | The stored Telegram login and the stored single sign-on secret can't be read with a new key. Replace it only if it leaked, then log in to Telegram again and enter the client secret again. |
 | `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. |
 | `backup_age_recipient` | The next backup uses the new public key. Keep the old private key for the backups made before. |
-| `s3_access_key`, `s3_secret_key` | Make the new key at the S3 server, replace both files, then remove the old key there. Read at each use, so no restart is needed. The pictures' own keys are in the database and don't change. |
+| `s3_access_key`, `s3_secret_key` | Make the new key at the S3 server and replace both here. They are read at each use, so no restart is needed; with `app/docker-compose.yml`, restart `api` and `importer`. Then remove the old key there. The pictures' own keys are in the database and don't change. |
+
+### Putting an earlier pseudonym.key back
+
+After a move or a restore without your copy of the key, tealeaves runs with a new `pseudonym.key`. The names it saved before
+can't be read then. The Names found page, under Requests, says how many, and nothing goes to the reviewing model or a connected app
+until they can. If you have a copy of the earlier key, put it back:
+
+1. Print the key in use now and keep it until everything works. What was saved with it since can't be read with the earlier
+    one.
+
+    ```bash
+    docker compose exec api cat /run/secrets/tealeaves/pseudonym.key
+    ```
+
+2. Write the earlier key where the keys are kept, then restart the services that read it:
+
+    ```bash
+    printf '%s' 'the-earlier-key' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/pseudonym.key'
+    docker compose restart api mcp worker
+    ```
+
+    Changing `PSEUDONYM_KEY` in `.env` isn't enough, because a key that was made is never replaced from there. If the line has a
+    value, change it too, so that the two agree. With `app/docker-compose.yml`, replace the file `app/secrets/pseudonym.key`
+    instead.
+
+3. Open Names found again. If there is no message about the key, you are done. If it says that no key works,
+    write the key again: it wasn't copied whole.
+4. If it says that finds can't be read, it counts what was saved with the newer key, which can't be read now, and nothing goes out until that is
+    retired. Press **Retire the finds that can't be read** there. Those names are replaced in every text again once a check
+    finds them.

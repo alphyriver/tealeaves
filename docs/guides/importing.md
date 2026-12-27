@@ -10,6 +10,8 @@ be used together. WhatsApp and Instagram exports are planned.
     videos and files unticked to keep it small. Tick "Account information" too, so the export says which messages are yours.
 3. On the Import page, upload `result.json`, or the export's folder as a `.zip`. The importer picks it up within a minute.
 
+If an upload breaks off, upload the export again. The half that was saved is deleted by itself within a quarter of an hour.
+
 Importing the same export again does nothing, and a newer one adds only new and edited messages. From a zip, only the chat
 data is read, never the media, and at most 2 GiB of it (`import.max_extract_bytes`).
 
@@ -32,15 +34,18 @@ cp result.json data/inbox/                              # or, with app/docker-co
 tealeaves can also read your chats through Telegram's own API, signed in as you. It is off until you connect it. Messages
 are only read, never sent or marked as read.
 
-1. Create an app at <https://my.telegram.org> (any name, platform "Other"). Save its api_id and api_hash in
-    `secrets/telegram_api_id` and `secrets/telegram_api_hash`, then run `docker compose up -d` and
-    `docker compose restart api importer`.
-2. On the Import page, enter your phone number, the code Telegram sends to your app, and your two-step verification
+1. **Get two keys.** Create an app at <https://my.telegram.org/apps>, with any name and the platform "Other". It then shows an
+    api_id, which is a number, and an api_hash.
+2. **Give them to tealeaves.** In the `.env` beside your `docker-compose.yml`, fill in `TELEGRAM_API_ID` and
+    `TELEGRAM_API_HASH`, and remove the `#` in front of them. Then run `docker compose up -d` there. The Import page should now
+    ask for your phone number. If it doesn't, it says which of the two it can't find. With `app/docker-compose.yml`, the
+    keys are [files](../install/older-installs.md).
+3. On the Import page, enter your phone number, the code Telegram sends to your app, and your two-step verification
     password if you have one. It goes straight to Telegram and isn't stored.
-3. Press **Get my chat list**, then switch on each chat to pull on the Chats page. A switch saves as you press it. To
-    keep a chat out, select it there or open its own page. A chat kept out keeps what is stored, but is left out of the
+4. Press **Get my chat list**, then switch on each chat to pull on the Chats page. A switch saves as you press it. To
+    keep a chat out, select it there or open its own page, which also lists every conversation in it. A chat kept out keeps what is stored, but is left out of the
     analysis, and no import adds to it. You also choose there what happens when a new chat appears.
-4. Press **Pull now**, or **Pull each night** for a run at 03:00. **Settings > Schedules** changes the time (`import.schedule`).
+5. Press **Pull now**, or **Pull each night** for a run at 03:00. **Settings > Schedules** changes the time (`import.schedule`).
 
 Each pull fetches messages newer than the last one stored and looks at the last 7 days again for edits. It also fetches the
 profile pictures of the people you track, and your own. They stay on your server;
@@ -53,6 +58,11 @@ Import page ends it there too. `python -m tealeaves telegram-login` in the api c
 
 Channels, bots, Saved Messages and groups of more than 50 people are skipped. Settings, Importing changes this. For a group
 close to the limit, the Chats page asks how many people are in it.
+
+Each import has a page of its own: select it under **Recent imports** on the Chats page, or in the import history. It says
+which chats were read and which were skipped, with a link to the setting that decides it, what came with the messages that
+isn't text, and who has the same name as someone already there. The counts are kept with the import, so changing a setting
+later doesn't change them.
 
 ## Choose who to track
 

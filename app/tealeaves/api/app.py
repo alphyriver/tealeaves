@@ -15,7 +15,7 @@ from fastapi.staticfiles import StaticFiles
 
 from .. import auth, db
 from . import errors, guard, signin
-from .pages import apps, ask, chats, checks, events, imports, people, requests, runs, settings, status, you
+from .pages import apps, ask, chats, checks, events, follow_ups, imports, people, requests, runs, settings, status, you
 from .pages.shared import HERE, templates
 
 log = logging.getLogger(__name__)
@@ -52,7 +52,7 @@ def startup():
     with db.tx() as conn:
         auth.ensure_builtin(conn)
         if auth.builtin_on(conn) and auth.builtin_password() is None:
-            log.warning("the built-in admin can't sign in: secrets/admin_password is missing or too short")
+            log.warning("the built-in admin can't sign in: ADMIN_PASSWORD (the admin_password secret) is missing or too short")
 
 
 @app.get("/healthz")
@@ -60,7 +60,7 @@ def healthz():
     return {"ok": True}
 
 
-for _page in (status, runs, checks, imports, ask, people, you, chats, settings, requests, events, apps):
+for _page in (status, runs, checks, imports, ask, people, you, follow_ups, chats, settings, requests, events, apps):
     app.include_router(_page.router)
 
 

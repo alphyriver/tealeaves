@@ -74,6 +74,12 @@ class FakeLLM:
                     "interests": ["food"]}
         raise AssertionError(f"unexpected job type {job_type}")
 
+    def embed_identity(self):
+        return "ollama/bge-m3", "aaaa"
+
+    def embed_on_your_network(self):
+        pass
+
     def embed(self, texts):
         return [[0.01] * self.dims for _ in texts]
 
@@ -670,15 +676,16 @@ def test_embed_sessions_stores_one_vector_per_summary_once(conn):
 
 @needs_db
 def test_embed_sessions_refuses_vectors_of_the_wrong_size(conn):
+    from tealeaves.llm import LLMError
     from tealeaves.analysis import llm_jobs
     chat_id, _ = _seed(conn, sessions=1)
     _summarise(conn, chat_id)
-    with pytest.raises(ValueError, match="768 dimensions"):
+    with pytest.raises(LLMError, match="gives 768 numbers for each text, and the search index needs 1,024"):
         llm_jobs.job_embed_sessions(_ctx(conn, llm=FakeLLM(dims=768)), {})
 
 
 def test_every_llm_job_type_has_a_handler_and_a_schema():
     from tealeaves import jobs
     from tealeaves.analysis import llm_jobs
-    assert set(llm_jobs.HANDLERS) - {"embed_sessions"} == set(llm_jobs.SCHEMAS) - {"period_notes", "topic_group"}
+    assert set(llm_jobs.HANDLERS) - {"embed_sessions"} == set(llm_jobs.SCHEMAS) - {"period_notes", "topic_group", "follow_up_check"}
     assert set(llm_jobs.HANDLERS) <= jobs.MODEL_TYPES
