@@ -90,6 +90,35 @@ def test_where_you_left_off_is_the_newest_conversation_summarised_or_not(conn, a
 
 
 @needs_db
+@pytest.mark.parametrize("out", ["excluded = true", "skipped_reason = 'size'", "deleted_at = now()"])
+def test_a_chat_kept_out_or_skipped_isnt_where_you_left_off_nor_recent(conn, ana, out):
+    """The person isn't kept out, only one of their two chats, and it has the newest conversations."""
+    (allowed,) = conn.execute("""SELECT s.id FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+                                 WHERE ch.counterpart_person_id = %s ORDER BY s.started_at DESC LIMIT 1""", (ana,)).fetchone()
+    (other,) = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, counterpart_person_id)
+                               VALUES ('telegram', '556', 'direct', %s) RETURNING id""", (ana,)).fetchone()
+    newer = [conn.execute(f"""INSERT INTO sessions (chat_id, started_at, ended_at, message_count, first_message_id,
+                                                    last_message_id, gap_hours, content_hash)
+                              SELECT %s, now() - make_interval(hours => %s), now(), message_count, {first},
+                                     last_message_id, 3, '' FROM sessions WHERE id = %s RETURNING id""",
+                          (other, hours, allowed)).fetchone()[0]
+             for hours, first in ((1, "first_message_id"), (2, "last_message_id"))]
+    for sid in newer:
+        conn.execute("""INSERT INTO findings (kind, job_key, chat_id, session_id, route, model, prompt_version, payload)
+                        VALUES ('summary', %s, %s, %s, 'local', 'local-reader', 'v1', '{"summary": "From the other chat."}')""",
+                     (f"other|{sid}", other, sid))
+    conn.commit()
+    page = _client().get(f"/people/{ana}").text
+    assert f'href="/conversations/{newer[0]}"' in _part(page, "left-off")
+    assert f'href="/conversations/{newer[1]}"' in _part(page, "recent")
+    conn.execute(f"UPDATE chats SET {out} WHERE id = %s", (other,))
+    conn.commit()
+    page = _client().get(f"/people/{ana}").text
+    assert f'href="/conversations/{allowed}"' in _part(page, "left-off")
+    assert "From the other chat." not in page and not any(f'href="/conversations/{sid}"' in page for sid in newer)
+
+
+@needs_db
 def test_a_phone_can_jump_to_what_the_page_has(conn, ana):
     def jumps(pid):
         nav = re.search(r'<nav class="jump".*?</nav>', _client().get(f"/people/{pid}").text, re.S)

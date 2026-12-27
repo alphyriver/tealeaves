@@ -357,14 +357,15 @@ def person(request: Request, pid: int):
             f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ} FROM findings f
                JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
                WHERE f.kind = 'summary' AND f.superseded_by IS NULL
-                 AND ch.counterpart_person_id = %s AND ch.kind = 'direct'
+                 AND ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.CHAT}
                ORDER BY s.started_at DESC LIMIT {RECENT_ROWS + 1}""", (pid,)).fetchall()
-        # where you left off (#286): the newest conversation, summarised or not; the recent ones are those before it
+        # where you left off (#286): the newest conversation, summarised or not; the recent ones are those before it.
+        # Neither shows a chat that is kept out or skipped, also when the person isn't
         left_off = None if row[3] else conn.execute(
             f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ} FROM sessions s
                JOIN chats ch ON ch.id = s.chat_id
                LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
-               WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct' AND ch.deleted_at IS NULL
+               WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.CHAT}
                ORDER BY s.started_at DESC, s.id DESC LIMIT 1""", (pid,)).fetchone()
         recent = [r for r in recent if not left_off or r[3] != left_off[3]][:RECENT_ROWS]
         shown = [r[3] for r in ([left_off] if left_off else []) + recent]
