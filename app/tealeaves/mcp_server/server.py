@@ -901,6 +901,7 @@ for _old, _new in tokens.RETIRED_TOOLS.items():
 
 FAILED_TOKENS = 20         # wrong or missing tokens from one address in FAILED_WINDOW, then that address waits (#211)
 FAILED_WINDOW = 15 * 60    # seconds, as for password tries
+TURNED_OFF = "turned off"
 
 
 class TokenAuth:
@@ -926,11 +927,12 @@ class TokenAuth:
             recent.popleft()
         return recent
 
-    def _who(self, value: str) -> tokens.Caller | None:
+    def _who(self, value: str) -> tokens.Caller | str | None:
+        """The token's caller, None for one nobody has, or TURNED_OFF for the server token when it doesn't work."""
         if tokens.server_token_matches(value, self.server_token()):  # read at each call: the file can change (#374)
             with db.tx() as conn:
                 if not cfg.Config.load(conn).get("mcp.server_token", True):  # turned off on the Apps page (#372)
-                    return None
+                    return TURNED_OFF
             return tokens.Caller(None, tokens.SERVER_TOKEN, tokens.SERVER_TOOLS)  # newer and check tools: page tokens only
         if not value.startswith(tokens.PREFIX):
             return None
@@ -949,6 +951,8 @@ class TokenAuth:
         auth = dict(scope.get("headers") or []).get(b"authorization", b"").decode("latin-1")
         value = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
         caller = await anyio.to_thread.run_sync(self._who, value) if value else None
+        if caller == TURNED_OFF:  # not a guess: an app that still has it mustn't lock out the others at its address
+            return await JSONResponse({"error": "unauthorised"}, status_code=401)(scope, receive, send)
         if caller is None:
             refused.append(now)
             if len(refused) == FAILED_TOKENS:

@@ -1,6 +1,7 @@
 """Requests (#226): what's waiting for your OK, approvals by kind that last 30 days, what has left this server
 (described in structure and counts only), the privacy checks, and the names they found.
 Needs DATABASE_URL (see conftest.py)."""
+import html
 import os
 import re
 from datetime import datetime, timedelta, timezone
@@ -262,9 +263,10 @@ def test_saved_finds_another_key_saved_are_counted_with_the_way_out(conn, key):
     page = _client().get("/requests/names").text
     assert 'data-key="unreadable-finds"' in page and "1 saved find is encrypted with a different pseudonym.key" in page
     assert "retire them below" in page
-    steps = "Putting an earlier pseudonym.key back"     # the steps it names are there
-    assert f"{steps} in docs/reference/threat-model.md" in page
-    assert f"### {steps}\n" in (Path(__file__).parents[2] / "docs" / "reference" / "threat-model.md").read_text()
+    docs = (Path(__file__).parents[2] / "docs" / "reference" / "threat-model.md").read_text()
+    commands = [c for pre in re.findall(r"<pre>(.*?)</pre>", page, re.S) for c in html.unescape(pre).splitlines()]
+    assert len(commands) == 3 and "docs/" not in page  # the steps are on the page itself, and the docs have the same ones
+    assert all(c in docs.split("### Putting an earlier pseudonym.key back\n")[1] for c in commands), commands
     page = _flat(_client().get("/requests").text)
     assert "1 can't be read with this pseudonym.key" in page and "Fix the names found" in page
 

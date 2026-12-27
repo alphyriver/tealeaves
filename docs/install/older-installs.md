@@ -6,7 +6,7 @@ something to change, their address, in step 3 below. The file will be removed in
 
 With this file, a key is always a file in `app/secrets/`, never a line in `.env`. Where a guide names one, such as
 `TELEGRAM_API_ID`, use the file with that name in lower case, `app/secrets/telegram_api_id`, and restart the services that
-read it.
+read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` and `SESSION_KEY` is `session.key`.
 
 ## Updating it
 
@@ -50,7 +50,12 @@ and `session_key`.
 2. Follow [installing](install.md) in a new folder up to the start, and paste the lines into its `.env`.
 3. Make a `secrets` folder there and copy each file in `app/secrets/` into it before the first start. The `keys` service
     then uses them instead of making new ones. This includes `pseudonym.key`, `session.key`, `postgres_password` and the
-    admin password.
+    admin password. Let the `keys` service read them, through its group:
+
+    ```bash
+    sudo chgrp -R 10001 secrets && sudo chmod -R g+rX secrets
+    ```
+
 4. The new stack starts with its own empty database, so restore your newest backup into it, as
     [backups](../guides/backups.md#on-a-new-server) describes.
 

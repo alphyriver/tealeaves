@@ -178,7 +178,7 @@ def test_no_page_sends_you_to_a_secrets_folder():
     assert len(pages) > 40
     assert not [p.name for p in pages if "secrets folder" in p.read_text() or "secret file s3" in p.read_text()]
     named = {p.name for p in pages if p.suffix == ".html" and re.search(r"(?<!run/)secrets/", p.read_text())}
-    assert named == {"import.html", "_password_elsewhere.html"}
+    assert named == {"import.html", "_password_elsewhere.html", "requests_names.html"}   # for the older install, folded
 
 
 def test_every_setting_can_come_from_the_environment_that_runs_compose():
@@ -190,16 +190,16 @@ def test_every_setting_can_come_from_the_environment_that_runs_compose():
         env = _services()[name]["environment"]
         assert not [k for k, v in env.items() if v is None], name
         lines = env[cfg.COMPOSE_SETTINGS].splitlines()
-        assert len(lines) == len(want) and set(lines) == {f"{k}=${{{k}-}}" for k in want}, name
+        assert len(lines) == len(want) and set(lines) == {f"${{{k}+{k}=}}${{{k}-}}" for k in want}, name  # no line when unset
 
 
 def test_a_setting_from_the_environment_wins_and_an_unset_one_leaves_env_alone():
-    env = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ME__DISPLAY_NAME": "Me", cfg.COMPOSE_SETTINGS:
-           "TEALEAVES__ME__DISPLAY_NAME=Sam\nTEALEAVES__TIMEZONE=\nTEALEAVES__FILTERS__EXCLUDE=[a,\n b=c]\nPOSTGRES_HOST=x\n"
+    env = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ME__DISPLAY_NAME": "Me", "TEALEAVES_OIDC_ADMIN_GROUPS": "staff", cfg.COMPOSE_SETTINGS:
+           "\nTEALEAVES__ME__DISPLAY_NAME=Sam\n\n\nTEALEAVES_OIDC_ADMIN_GROUPS=\nTEALEAVES__FILTERS__EXCLUDE=[a,\n b=c]\nPOSTGRES_HOST=x\n"
            "TEALEAVES_OIDC_ISSUER=https://sign-in.example.net/?a=b\n"}
     cfg.take_compose_settings(env)
     assert env.pop(cfg.COMPOSE_SETTINGS) and env == {
-        "TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ME__DISPLAY_NAME": "Sam",
+        "TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ME__DISPLAY_NAME": "Sam", "TEALEAVES_OIDC_ADMIN_GROUPS": "",
         "TEALEAVES__FILTERS__EXCLUDE": "[a,\n b=c]\nPOSTGRES_HOST=x", "TEALEAVES_OIDC_ISSUER": "https://sign-in.example.net/?a=b"}
     env = {"TEALEAVES__TIMEZONE": "UTC"}  # the older install has no such variable
     cfg.take_compose_settings(env)

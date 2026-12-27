@@ -125,9 +125,11 @@ def test_keys_telegram_refuses_are_named():
 
 
 def test_telethon_client_needs_api_credentials(secrets):
-    with pytest.raises(tg.LoginError, match="the Import page says which key is missing"):
+    with pytest.raises(tg.LoginError, match="server: TELEGRAM_API_ID is missing and TELEGRAM_API_HASH is missing."):
         tg.telethon_client("")
     (secrets / "telegram_api_id").write_text("12345")
+    with pytest.raises(tg.LoginError, match="server: TELEGRAM_API_HASH is missing."):
+        tg.telethon_client("")
     (secrets / "telegram_api_hash").write_text("abc")
     client = tg.telethon_client("")  # built, not connected
     assert type(client).__name__ == "TelegramClient" and client.api_id == 12345

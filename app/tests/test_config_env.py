@@ -332,7 +332,7 @@ def test_a_value_that_cant_be_meant_is_refused_by_name_before_anything_is_writte
     fine = keys.GENERATED["session.key"]()
     for env, said in (
             ({"MCP_TOKEN": "# KEY, one token for every app"}, "MCP_TOKEN is a comment, not a value"),
-            ({"POSTGRES_PASSWORD": "#KEY"}, "POSTGRES_PASSWORD is a comment, not a value"),
+            ({"POSTGRES_PASSWORD": "#"}, "POSTGRES_PASSWORD is a comment, not a value"),
             ({"PSEUDONYM_KEY": fine[:-4], "SESSION_KEY": fine}, "PSEUDONYM_KEY isn't a key tealeaves can use"),
             ({"SESSION_KEY": "a long password"}, "SESSION_KEY isn't a key tealeaves can use")):
         assert keys.main(str(dest), str(src), env={"S3_ACCESS_KEY": "s3", **env}) == 1
@@ -343,6 +343,32 @@ def test_a_value_that_cant_be_meant_is_refused_by_name_before_anything_is_writte
     assert keys.main(str(dest), str(src)) == 1 and "The file pseudonym.key isn't a key" in capsys.readouterr().out
     assert keys.main(str(dest), str(src), env={"PSEUDONYM_KEY": fine}) == 0   # the environment wins, and a key in use
     assert keys.main(str(dest), str(src)) == 0 and (dest / "pseudonym.key").read_text() == fine
+    assert keys.main(str(dest), env={"ADMIN_PASSWORD": "#a-long-password"}) == 0   # quoted in .env, and no comment
+    assert (dest / "admin_password").read_text() == "#a-long-password"
+
+
+def test_a_supplied_key_file_is_found_under_either_name_and_one_it_may_not_read_is_named(tmp_path, capsys, monkeypatch):
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    saved = keys.GENERATED["pseudonym.key"]()
+    (src / "pseudonym_key").write_text(saved)   # as config.read_secret also finds it
+    assert keys.main(str(dest), str(src)) == 0 and (dest / "pseudonym.key").read_text() == saved
+
+    def refuse(where):
+        def read(p, real=keys._read):
+            if p.parent == where:
+                raise PermissionError(13, "Permission denied", str(p))
+            return real(p)
+        return read
+    capsys.readouterr()
+    with monkeypatch.context() as m:   # the service has no capabilities, so it needs the folder's group
+        m.setattr(keys, "_read", refuse(src))
+        assert keys.main(str(tmp_path / "new"), str(src)) == 1
+        out = capsys.readouterr().out
+        assert "may not read the secrets folder: it stopped at pseudonym.key" in out and "chgrp -R 10001 secrets" in out
+        m.setattr(keys, "_read", refuse(dest))
+        with pytest.raises(PermissionError):   # its own volume: not something the reader can mend that way
+            keys.main(str(dest), str(src))
 
 
 def test_a_too_short_admin_password_never_replaces_one_that_works(tmp_path, capsys, monkeypatch):

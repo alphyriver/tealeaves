@@ -78,7 +78,8 @@ Passwords, tokens and API keys are lines in `.env` too. Each one is needed only 
 - The keys in the last row are made or read once. If you change one later, the one in use is kept, and
     `docker compose logs keys` says so. The [threat model](../reference/threat-model.md#rotating-secrets) says how to replace
     one.
-- Put a value with a `$` or a `#` in it between single quotes, or Compose reads it as something else.
+- Put a value with a `$` or a `#` in it between single quotes, or Compose reads it as something else. One that starts with a `#`
+    and a space is refused, because that is what a comment looks like.
 
 **Who can read them.** On every `docker compose up`, the one-off `keys` service runs first. Only it gets the keys. It writes
 each one to a file of its own in the `keys` volume, makes the ones that are missing, and exits. Every other service mounts only
@@ -87,7 +88,8 @@ be read by their owner and group 10001 only. No key is written to a log. Anyone 
 of them, as the [threat model](../reference/threat-model.md) explains.
 
 **Keys as files.** Before 0.13.0, each key was a file in a `secrets` folder next to the compose file, named as in the table but
-in lower case (`secrets/s3_access_key`, `secrets/pseudonym.key`). Those files still work. A line in `.env` with a value wins
+in lower case (`secrets/s3_access_key`), except `secrets/pseudonym.key` and `secrets/session.key`. Those files still work. The `keys`
+service reads them through its group, so after adding one run `sudo chgrp -R 10001 secrets && sudo chmod -R g+rX secrets`. A line in `.env` with a value wins
 over the file. To remove a key kept that way, empty its file: deleting the file leaves the copy in the volume.
 
 To read a key from a file somewhere else, set `TEALEAVES_SECRET_<NAME>_FILE` to its path, with the name from the table: for
@@ -104,7 +106,7 @@ the two files can live in a repository, and any tool that runs Docker Compose ca
 
 Leave the keys out of the `.env` in the repository, and let the deploy tool set them as environment variables with the same
 names, from whatever secret store it uses. A variable in the environment that runs Compose wins over the same line in `.env`,
-for settings as well as keys. By hand, a second file outside the repository does the same:
+for settings as well as keys. An empty one also wins: it clears a setting, and removes a key that comes from elsewhere. By hand, a second file outside the repository does the same:
 
 ```bash
 docker compose --env-file .env --env-file /path/to/keys.env up -d

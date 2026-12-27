@@ -113,6 +113,14 @@ def _write(p: Path, value: str, group: int | None) -> None:
         raise
 
 
+def _supplied(source: Path | None, name: str) -> str | None:
+    """The secret as a file in the folder the user made: under its own name or, for pseudonym.key and session.key, the one
+    config.read_secret also finds, pseudonym_key."""
+    if source is None:
+        return None
+    return _read(source / name) or _read(source / name.replace(".", "_"))
+
+
 def _is_fernet(value: str) -> bool:
     try:
         Fernet(value.encode())
@@ -126,13 +134,13 @@ def problems(dest: Path, source: Path | None, env: Mapping[str, str]) -> list[st
     out = []
     for name in (*GENERATED, *OUTSIDE):
         value, where = env.get(env_name(name), "").strip(), env_name(name)
-        if value.startswith("#"):
-            out.append(f"{where} is a comment, not a value: it starts with a #")
+        if re.match(r"#(\s|$)", value):   # `NAME=   # a note` in .env gives the note; a quoted '#a-password' is a value
+            out.append(f"{where} is a comment, not a value: it starts with a # and a space")
             continue
         if GENERATED.get(name) is not _fernet:
             continue
         if not value and source and not _read(dest / name):  # a file is only used when there is no key yet
-            value, where = _read(source / name) or "", f"The file {name}"
+            value, where = _supplied(source, name) or "", f"The file {name}"
         if value and not _is_fernet(value):
             out.append(f"{where} isn't a key tealeaves can use: copy it whole from the server that made it")
     return out
@@ -161,11 +169,11 @@ def prepare(dest: Path, source: Path | None = None, group: int | None = None,
         if have and len(value) < MIN_CHARACTERS <= len(have):
             out.short = True  # nobody could sign in with it
             continue
-        given = value or (_read(source / name) if source else None)
+        given = value or _supplied(source, name)
         _write(dest / name, given or make(), group)
         (out.given if value else out.copied if given else out.made).append(name)
     for name in OUTSIDE:
-        given, have = set_here.get(name) or (_read(source / name) if source else None), _read(dest / name)
+        given, have = set_here.get(name) or _supplied(source, name), _read(dest / name)
         if given is None and (have is None or name in set_here):
             given = ""
         if given is not None and given != have:
@@ -195,6 +203,12 @@ def main(dest: str, source: str | None = None, group: int | None = None, folders
     except ValueError as e:
         print(f"{e} No key was changed. Correct it in .env, or where your deploy tool keeps it, and run docker compose up -d "
               "again.")
+        return 1
+    except PermissionError as e:
+        if not (source and e.filename and Path(e.filename).is_relative_to(source)):
+            raise
+        print(f"The keys service may not read the secrets folder: it stopped at {Path(e.filename).name}. In the folder with "
+              "docker-compose.yml, run sudo chgrp -R 10001 secrets && sudo chmod -R g+rX secrets, then docker compose up -d again.")
         return 1
     for folder in folders or ():
         if note := writable(Path(folder), group):

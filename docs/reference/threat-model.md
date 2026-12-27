@@ -114,7 +114,7 @@ Replace the secret, then do what the table says:
     printf '%s' 'the-new-value' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/grafana_db_password'
     ```
 
-    This works for `grafana_db_password`, `postgres_password`, `litellm_master_key`, `session.key` and `pseudonym.key`. Your shell keeps the line in its history, so remove it there. If `.env` has a line for the same key, change it too.
+    This works for `grafana_db_password`, `grafana_admin_password`, `postgres_password`, `litellm_master_key`, `session.key` and `pseudonym.key`. Your shell keeps the line in its history, so remove it there. If `.env` has a line for the same key, change it too.
 
 A new `ADMIN_PASSWORD` under 12 characters isn't used: the one from before still works, and `docker compose logs keys` says so.
 
@@ -124,6 +124,7 @@ For the ones made on the first start, and with `app/docker-compose.yml`, a file 
 |---|---|
 | `admin_password` | Takes effect at the next sign-in. Sessions already open stay open; end them with Sign out on other devices, under Settings, Account, Sign-in. |
 | `grafana_db_password` | Restart `api`; it sets the role's password at start. Give Grafana the new one. |
+| `grafana_admin_password` | Grafana reads it only when it sets up its own database. Change the password in Grafana, under your profile, and write the new one here too, so that the two agree. |
 | `postgres_password` | Change the role's password in Postgres first (`ALTER ROLE`), then replace the file and restart every service that reads it. |
 | `mcp_token` | Takes effect at the next call. Tokens made on the Apps page rotate there instead; the old value works for 10 more minutes. |
 | `litellm_master_key`, `model_server_api_key`, `outside_model_api_key` | Restart `litellm`, then the services that read them. |

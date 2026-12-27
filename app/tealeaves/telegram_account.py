@@ -134,7 +134,9 @@ def telethon_client(session: str):
 
     creds = api_credentials()
     if creds is None:
-        raise LoginError("Telegram API access isn't set up: the Import page says which key is missing and where it goes.")
+        lacking = " and ".join(f"{name} {'is not a number' if is_ == 'wrong' else 'is missing'}"
+                               for name, is_ in api_keys().items() if is_ != "found")
+        raise LoginError(f"Telegram API access isn't set up on the server: {lacking}.")
     return TelegramClient(StringSession(session), creds[0], creds[1])
 
 

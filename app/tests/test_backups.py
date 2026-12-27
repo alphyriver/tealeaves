@@ -214,7 +214,7 @@ def test_before_any_backup_status_says_how_they_start(conn):
 
 @needs_db
 def test_a_recent_backup_is_one_quiet_line(conn):
-    _row(conn, "failed", timedelta(days=3), error="no age public key in /run/secrets/tealeaves/backup_age_recipient")
+    _row(conn, "failed", timedelta(days=3), error="no age public key; set BACKUP_AGE_RECIPIENT in .env, or the file secrets/backup_age_recipient")
     _row(conn, "done", timedelta(hours=1), 1288490189)
     page = _status(conn)
     assert re.search(r"Last backup: (today|yesterday) at \d\d:\d\d, 1\.2 GB, encrypted\.", page)

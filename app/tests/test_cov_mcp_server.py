@@ -464,6 +464,17 @@ def test_auth_limits_refused_tokens_per_address(conn):
     assert len(mw.failed) < 10
 
 
+def test_an_app_with_the_server_token_that_was_turned_off_locks_nobody_out(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.mcp_server import server, tokens
+    _id, good = tokens.create(conn, "a", ["get_metrics"])
+    cfg.set_ui_setting(conn, "mcp.server_token", False)
+    conn.commit()
+    mw = server.TokenAuth(_App(), server_token=lambda: "server-secret", per_minute=1000)
+    assert {_asgi(mw, auth="Bearer server-secret") for _ in range(server.FAILED_TOKENS + 1)} == {401}
+    assert _asgi(mw, auth=f"Bearer {good}") is None   # another app at the same address
+
+
 def test_allowed_hosts_turn_away_other_host_headers(conn, secrets, monkeypatch):
     from starlette.testclient import TestClient
     from tealeaves.mcp_server import server

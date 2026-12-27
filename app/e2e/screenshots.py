@@ -20,6 +20,7 @@ from pathlib import Path
 
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 TELEGRAM = {"state": "logged_in", "keys": None}  # what the stood-in Telegram account says, changed between pages
+OTHER_KEY: list[str] = []  # the stand-in of the find that _other_key saved
 
 
 def _secrets(folder: Path) -> None:
@@ -135,6 +136,19 @@ def _server_token(on: bool) -> None:
     from tealeaves import config as cfg, db
     with db.tx() as conn:
         cfg.set_ui_setting(conn, "mcp.server_token", on)
+
+
+def _other_key(on: bool) -> None:
+    """A saved find that another pseudonym.key encrypted, as after a restore without the key (#251), or none."""
+    from cryptography.fernet import Fernet
+    from tealeaves import config as cfg, db
+    from tealeaves.privacy import anonymiser as an
+    with db.tx() as conn:
+        if OTHER_KEY:
+            conn.execute("DELETE FROM pseudonyms WHERE token = %s", (OTHER_KEY.pop(),))
+        if on:
+            OTHER_KEY.append(an.Anonymiser(conn, cfg.Config.load(conn), keyring=an.Keyring(Fernet.generate_key().decode()),
+                                           name_detector=None).token_for("person", "Zorbelina", "presidio"))
 
 
 def _gpu_hold(on: bool) -> None:
@@ -473,6 +487,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("requests-checks-text", "/requests/checks?text=Lunch+with+Mei+Ling+Tan+at+noon%3F", {}),
         ("requests-names", "/requests/names", {}),
         ("requests-names-dark", "/requests/names", {"dark": True}),
+        ("requests-names-other-key", "/requests/names", {"other_key": True, "open": ".folded > summary"}),
         ("settings", "/settings", {}),
         ("settings-dark", "/settings", {"dark": True}),
         ("settings-account", "/settings/account", {}),
@@ -554,6 +569,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _mcp_url(setup.get("mcp_url"), port)
     _backup(setup.get("backup", "ok"))
     _server_token(setup.get("server_token", True))
+    _other_key(setup.get("other_key", False))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
     _read_in_part(seeded, setup.get("read_in_part", False))
