@@ -182,12 +182,13 @@ class Ctx:
 
     def run(self, job_type: str, system: str, user: str, person_ids: list[int],
             schema: str | None = None, answer_schema: dict | None = None,
-            session_ids=(), optional: bool = False) -> tuple[dict, str, str]:
+            session_ids=(), optional: bool = False, holds: dict[str, int] | None = None) -> tuple[dict, str, str]:
         """Run one LLM call on the configured route. Returns (result, route, model). A prompt over the token
         budget is never sent: PromptTooLong. schema names a call other than the job's main one (period notes),
         which still runs on the job's route. answer_schema replaces the named schema for this one call (topics
         sets the batch size in it, #59). session_ids: the conversations the prompt was made from, so that deleting
-        one deletes a request held from it (#275). optional: the job goes on without this call when you decline it."""
+        one deletes a request held from it (#275). optional: the job goes on without this call when you decline it.
+        holds: how much the prompt holds, for the Requests page (#451)."""
         route = self.route(job_type)
         self.budget(job_type, system, schema).check(user)
         schema = answer_schema or SCHEMAS[schema or job_type]
@@ -198,7 +199,7 @@ class Ctx:
             msgs = [{"role": "system", "content": clean.payload["system"]},
                     {"role": "user", "content": clean.payload["user"]}]
             res = outbound.send_to_outside(self.conn, self.c, self.llm, self.job_id, job_type, clean, msgs, schema,
-                                          person_ids, session_ids, optional=optional)
+                                          person_ids, session_ids, optional=optional, holds=holds)
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
             return res, route, self.llm.outside_alias
         if self.stand_ins:
@@ -374,7 +375,8 @@ def job_session_summary(ctx: Ctx, scope: dict) -> dict:
         user = fitted
         ref = {"message_ids": [r[0] for r in sent], "content_hash": chash, "read": read}
         try:
-            res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid])
+            res, route, model = ctx.run("session_summary", system, user, person_ids, session_ids=[sid],
+                                        holds={"messages": len(sent)})
         except LLMError as e:
             ctx.carry_on(e)
             failed[str(e)] += 1
@@ -557,11 +559,14 @@ def _find_open_loops(ctx: Ctx, pid: int) -> dict:
                   day="Day 14" if ctx.c.get("anonymiser.dates") == "relative" else "2026-05-09")
     bud = ctx.budget("open_loops", system)
     ref_map, blocks, reads, messages = _numbered(ctx, sessions, start, bud)
+    sent = [len(numbers) for numbers in messages.values()]  # by block
     shortened = sum(map(in_part, reads.values()))
-    chunks = ["\n\n".join(blocks[i] for i in idx) for idx in tb.pack(blocks, bud)]
+    chunks = tb.pack(blocks, bud)
     loops, route, model = [], "local", ctx.llm.local_alias
-    for ch in chunks:
-        res, route, model = ctx.run("open_loops", system, ch, [pid], session_ids=ref_map.values())
+    for idx in chunks:
+        res, route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i] for i in idx), [pid],
+                                    session_ids=ref_map.values(),
+                                    holds={"conversations": len(idx), "messages": sum(sent[i] for i in idx)})
         loops += res.get("loops", [])
     fit = {"chunks": len(chunks), "sessions_shortened": shortened}
     if chosen:
@@ -724,7 +729,8 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
     for idx in tb.pack([text for _rows, text in blocks], bud):
         try:
             res, _route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i][1] for i in idx), [pid],
-                                         schema="follow_up_check", session_ids=read, optional=True)
+                                         schema="follow_up_check", session_ids=read, optional=True,
+                                         holds={"follow-ups": len(saved), "messages": sum(len(blocks[i][0]) for i in idx)})
         except (LLMError, tb.PromptTooLong, outbound.Declined, outbound.OverBudget) as e:
             if isinstance(e, LLMError):
                 ctx.carry_on(e)
@@ -823,7 +829,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         body = "\n".join(texts[i] for i in idx)
         try:
             res, route, model = ctx.run("topics", system, body, [pid], answer_schema=topics_schema(len(idx)),
-                                        session_ids=ref_map.values())
+                                        session_ids=ref_map.values(), holds={"summaries": len(idx)})
         except LLMError as e:
             ctx.carry_on(e)
             # The batches that worked are kept (#59); this one is counted and said why, in counts only.
@@ -965,7 +971,8 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
                 listed.append(m)
             try:
                 res, _route, by = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group",
-                                          session_ids=set().union(*(merged[m] for m in listed)))
+                                          session_ids=set().union(*(merged[m] for m in listed)),
+                                          holds={"topics": len(listed)})
                 given = str(res.get("name", "")).strip().lower()[:TOPIC_NAME_CHARS]
             except LLMError as e:
                 ctx.carry_on(e)
@@ -1132,7 +1139,7 @@ def _period_notes(ctx: Ctx, job_type: str, other: str, lines: list[str], person_
     notes = []
     for idx in tb.pack(texts, bud, sep="\n"):
         res, _route, _model = ctx.run(job_type, system, "\n".join(texts[i] for i in idx), person_ids,
-                                      schema="period_notes", session_ids=session_ids)
+                                      schema="period_notes", session_ids=session_ids, holds={"summaries": len(idx)})
         for n in res.get("notes", []):
             refs = [str(r) for r in n.get("refs", []) if str(r).strip()]
             if str(n.get("text", "")).strip():
@@ -1192,6 +1199,12 @@ def _fit_profile(ctx: Ctx, job_type: str, system: str, other: str, summaries: li
     fit["notes_kept"] = len(kept[0])
     sams = most_samples(sums(kept[0], head), 0) or []
     return done(sums(kept[0], head), sams)
+
+
+def _fit_holds(fit: dict) -> dict[str, int]:
+    """What a profile's prompt holds, from what _fit_profile kept."""
+    read = {"notes": fit["notes_kept"]} if "notes_kept" in fit else {"summaries": fit["summaries"][0]}
+    return {**read, "messages": fit["samples"][0]}
 
 
 def _fit_words(fit: dict) -> str:
@@ -1259,7 +1272,7 @@ def job_person_labels(ctx: Ctx, scope: dict) -> dict:
         "", [pid], ref_map.values())
     if chosen:
         fit["chosen"] = chosen
-    res, route, model = ctx.run("person_labels", system, body, [pid], session_ids=ref_map.values())
+    res, route, model = ctx.run("person_labels", system, body, [pid], session_ids=ref_map.values(), holds=_fit_holds(fit))
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
     _still_there(ctx, ref_map.values())
@@ -1321,7 +1334,8 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
         ref_map.values())
     if chosen:
         fit["chosen"] = chosen
-    res, route, model = ctx.run("self_profile", system, body, [], session_ids=ref_map.values())
+    res, route, model = ctx.run("self_profile", system, body, [], session_ids=ref_map.values(),
+                                holds={**_fit_holds(fit), "style_measures": len(style)})
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
     _still_there(ctx, ref_map.values())

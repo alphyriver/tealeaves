@@ -253,11 +253,13 @@ def _requests(on: bool) -> None:
     waiting = [("topics", "outside", {
                     "system": fill(load_prompt("topics")[1], owner="Self", other="Person_001"),
                     "user": "\n".join(f"S{n} ({demo.starts(c, EXPORT_END):%Y-%m}): {demo.stand_ins(c['summary'])} "
-                                      f"[topics: {', '.join(c['topics'])}]" for n, c in enumerate(demo.of("Mei Ling Tan"), start=1))}),
+                                      f"[topics: {', '.join(c['topics'])}]" for n, c in enumerate(demo.of("Mei Ling Tan"), start=1))},
+                {"summaries": len(demo.of("Mei Ling Tan"))}),
                ("session_summary", "outside", {
                     "system": fill(load_prompt("session_summary")[1], owner="Self"),
-                    "user": "\n".join(f"[{line['at']}] {line['from']}: {line['text']}" for line in talks[0])}),
-               ("check_labels", "mcp", {"conversations": [{"messages": lines[:6]} for lines in talks[:4]]})]
+                    "user": "\n".join(f"[{line['at']}] {line['from']}: {line['text']}" for line in talks[0])},
+                {"messages": len(talks[0])}),
+               ("check_labels", "mcp", {"conversations": [{"messages": lines[:6]} for lines in talks[:4]]}, None)]
     with db.tx() as conn:
         conn.execute("DELETE FROM outbound_pending")
         conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'demo-request-%'")
@@ -265,13 +267,14 @@ def _requests(on: bool) -> None:
         outbound.revoke_type(conn, "person_labels")
         if not on:
             return
-        for i, (kind, to, body) in enumerate(waiting):
+        for i, (kind, to, body, holds) in enumerate(waiting):
             job = conn.execute("""INSERT INTO jobs (queue, type, scope, dedupe_key, status) VALUES
                                   ('gpu', %s, '{}', %s, 'awaiting_approval') RETURNING id""",
                                (kind, f"demo-request-{i}")).fetchone()[0]
             conn.execute("""INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, created_at)
                             VALUES (%s, %s, %s, %s, %s, now() - interval '40 minutes')""",
-                         (job, kind, to, Jsonb({"hash": f"demo-{i}", "body": body}), Jsonb([{"token": "Person_001"}])))
+                         (job, kind, to, Jsonb({"hash": f"demo-{i}", "body": body, **({"holds": holds} if holds else {})}),
+                          Jsonb([{"token": "Person_001"}])))
         outbound.approve_type(conn, "person_labels")
         for i in range(60):
             conn.execute("""INSERT INTO outbound_log (at, destination, purpose, payload_hash, token_count, approved_by,
@@ -279,7 +282,7 @@ def _requests(on: bool) -> None:
                             VALUES (now() - %s * interval '5 hours', 'outside', 'outside:person_labels', 'demo-sent', %s, %s,
                                     %s, %s, %s)""",
                          (i + 1, 1400 + 130 * (i % 7), "preview" if i % 3 == 0 else "job_type_approval",
-                          outbound.describe("outside:person_labels", {"system": "", "user": ""}), 5600, 2 if i % 4 == 1 else 0))
+                          outbound.describe("outside:person_labels", None, {"summaries": 40 + 9 * (i % 5), "messages": 150}), 5600, 2 if i % 4 == 1 else 0))
 
 
 def _imported(seeded: dict, how: str | None) -> None:
@@ -346,10 +349,11 @@ def _long_names(seeded: dict, on: bool) -> None:
                 conn.execute(f"UPDATE {table} SET {column} = %s WHERE {key} = %s", (name if on else own, pid))
 
 
-def _first_waiting() -> int:
+def _waiting(n: int) -> int:
     from tealeaves import db
     with db.tx() as conn:
-        return (conn.execute("SELECT min(id) FROM outbound_pending").fetchone()[0] or 0)
+        row = conn.execute("SELECT id FROM outbound_pending ORDER BY id OFFSET %s LIMIT 1", (n,)).fetchone()
+        return row[0] if row else 0
 
 
 def _kept_out(on: bool) -> None:
@@ -640,6 +644,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
                                              "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
                                                      "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
         ("requests-preview", "/requests/waiting/first", {"requests": True}),
+        ("requests-preview-conversation", "/requests/waiting/second", {"requests": True}),
         ("requests-preview-dark", "/requests/waiting/first", {"requests": True, "dark": True}),
         ("requests-sent", "/requests/sent", {"requests": True}),
         ("requests-sent-dark", "/requests/sent", {"requests": True, "dark": True}),
@@ -762,7 +767,9 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _requests(setup.get("requests", False))
     _long_names(seeded, setup.get("long_names", False))
     _imported(seeded, setup.get("imported"))
-    return path.replace("/waiting/first", f"/waiting/{_first_waiting()}").replace("/history/shown", f"/history/{_REPORT['shown']}")
+    for n, which in enumerate(("first", "second")):
+        path = path.replace(f"/waiting/{which}", f"/waiting/{_waiting(n)}")
+    return path.replace("/history/shown", f"/history/{_REPORT['shown']}")
 
 
 def arrange(page, setup: dict) -> None:

@@ -43,6 +43,17 @@ def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
     return out
 
 
+# A job's request to the outside model is two texts (llm_jobs.Ctx.run), each shown under what it is.
+TEXTS = {"system": "Instructions", "user": "What the model reads"}
+
+
+def _texts(body) -> list[tuple[str, str]]:
+    """(heading, text) for each text of a request to the outside model; none for a body of any other shape."""
+    if not isinstance(body, dict) or set(body) != set(TEXTS) or not all(isinstance(v, str) for v in body.values()):
+        return []
+    return [(heading, body[key]) for key, heading in TEXTS.items()]
+
+
 def _waiting(conn, tz, pid: int | None = None) -> list[dict]:
     """The requests waiting for your OK, the oldest first, or just one of them."""
     rows = conn.execute(
@@ -51,10 +62,12 @@ def _waiting(conn, tz, pid: int | None = None) -> list[dict]:
     out = []
     for pid, job_type, dest, payload, reps, created in rows:
         body = payload.get("body", payload) if isinstance(payload, dict) else payload
-        out.append({"id": pid, "title": outbound.purpose_label(job_type), "what": outbound.counts(body),
+        holds = payload.get("holds") if isinstance(payload, dict) else None
+        out.append({"id": pid, "title": outbound.purpose_label(job_type), "what": outbound.counts(body, holds),
                     "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
                     "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
-                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body})
+                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body,
+                    "texts": _texts(body)})
     return out
 
 

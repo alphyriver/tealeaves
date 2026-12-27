@@ -641,6 +641,9 @@ def test_a_check_you_decline_leaves_the_search_for_new_ones_to_go_on(conn, tmp_p
     before = conn.execute("SELECT checked_to FROM follow_ups").fetchone()
     with pytest.raises(outbound.HeldForApproval):
         run()
+    [(held,)] = conn.execute("SELECT payload->'holds' FROM outbound_pending").fetchall()
+    assert held["follow-ups"] == 1 and held["messages"] >= 2
+    assert "1 follow-up" in outbound.counts(None, held)   # what Requests says it holds (#451)
     page, status = answer("reject")
     assert "The rest of the job goes on without it." in page and status == "pending"   # not over
     with pytest.raises(outbound.HeldForApproval):   # the declined one isn't asked for again: this is the search
