@@ -77,7 +77,7 @@ def test_since_your_last_visit_tags_each_line_by_how_it_was_made(conn):
     assert "What changed in the last 7 days, and what is waiting for you." in flat  # no earlier visit to go by
     assert re.search(r"In the last 7 days .* Ana \d+ new conversations? one to one, against a usual \d a week\. "
                      r"Counted", flat)
-    assert re.search(r"Counted Currently open: 1 thing for you to follow up and 1 for them\. Model, not checked", flat)  # under the same name
+    assert re.search(r"Counted Possibly open: 1 thing for you to follow up and 1 for them\. Model, not checked", flat)  # under the same name
     since = flat.split("In the last 7 days")[1].split("Your chats")[0]
     assert since.count("Ana") == 1
     assert "All 1 tracked person" in flat
@@ -87,7 +87,7 @@ def test_since_your_last_visit_tags_each_line_by_how_it_was_made(conn):
     conn.commit()
     assert check_status.latest(conn)["open_loops"]["status"] == "agree"
     said = "Models agreed on sampled examples over 12 conversations, last checked on 18 Dec 2026"
-    assert f"Counted Currently open: 1 thing for you to follow up and 1 for them. {said}" in _flat(_client().get("/").text)
+    assert f"Counted Possibly open: 1 thing for you to follow up and 1 for them. {said}" in _flat(_client().get("/").text)
 
 
 def test_conversations_in_a_chat_kept_out_arent_counted_until_it_is_allowed_again(conn):
@@ -126,12 +126,12 @@ def test_only_open_follow_ups_are_counted_each_for_whoever_owes_it(conn):
     _loop(conn, ana, status="done")
     _loop(conn, ana, owner="them", status="dropped")
     flat = _flat(_client().get("/").text)
-    assert "Ana" in flat and "Currently open" not in flat
+    assert "Ana" in flat and "Possibly open" not in flat
     _loop(conn, ana, status="open")
-    assert "Currently open: 1 thing for you to follow up." in _flat(_client().get("/").text)
+    assert "Possibly open: 1 thing for you to follow up." in _flat(_client().get("/").text)
     _loop(conn, ana, owner="them")
     _loop(conn, ana, owner="them", days_ago=90)  # stored long before this visit, still open
-    assert "Currently open: 1 thing for you to follow up and 2 for them." in _flat(_client().get("/").text)
+    assert "Possibly open: 1 thing for you to follow up and 2 for them." in _flat(_client().get("/").text)
 
 
 def test_reading_the_same_follow_up_again_changes_nothing(conn):
@@ -160,7 +160,7 @@ def test_every_count_of_follow_ups_leaves_out_a_chat_kept_out(conn):
 
     def counts():
         rows = [w["text"] for w in overview.waiting(conn, None, now) if w["key"] == "loops"]
-        return len(rows), figures.follow_up_counts(conn)["offered"], sum(g["total"] for g in figures.open_with(conn, ana, "Ana"))
+        return len(rows), figures.follow_up_counts(conn)["offered"], sum(g["total"] for g in figures.open_with(conn, ana, "Ana", now.date()))
 
     assert counts() == (1, 1, 1)
     for column, out, back in (("excluded", "true", "false"), ("skipped_reason", "'size'", "NULL")):

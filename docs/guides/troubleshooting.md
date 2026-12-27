@@ -131,5 +131,5 @@ hold up the other apps at its address.
 
 ## Something else
 
-Look through the [open issues](https://github.com/kissahq/tealeaves/issues), or open one with the version from
+Look through the [open issues on GitHub](https://github.com/kissahq/tealeaves/issues), or open one with the version from
 `docker compose exec api python -c "import tealeaves; print(tealeaves.__version__)"` and what the log says.
