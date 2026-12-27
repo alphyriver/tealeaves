@@ -682,6 +682,14 @@ def _score(r, top: float) -> float | None:
     return max(1.0, min(top, float(v))) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
+# How many conversations' summaries a profile was read from: those that fitted the model (#81), of those picked. None when
+# it read notes made from them instead and not every note fitted, as nothing then says how many conversations that leaves,
+# or no note was made.
+SUMMARIES_READ = """CASE WHEN (input_ref->'fit'->>'notes_kept')::int < (input_ref->'fit'->>'period_notes')::int
+                           OR ((input_ref->'fit') ? 'notes_kept' AND (input_ref->'fit'->>'period_notes')::int = 0) THEN NULL
+                    ELSE coalesce((input_ref->'fit'->'summaries'->>0)::int, jsonb_array_length(input_ref->'session_ids')) END"""
+
+
 def model_readings(conn, pid: int, labels: dict | None) -> dict | None:
     """The models' reading of a person for the top of their page (#39): the five traits and closeness from the
     local model's current label finding, and the reviewing model's from the newest trait rating it gave through the MCP work
@@ -699,6 +707,7 @@ def model_readings(conn, pid: int, labels: dict | None) -> dict | None:
     five = [t for t in five if t["local"] is not None or t["reviewer"] is not None]
     close = labels.get("closeness") if isinstance(labels.get("closeness"), dict) else {}
     closeness = {"local": _score(close, 7), "confidence": close.get("confidence"),
+                 "cites": len(set(close.get("evidence") or [])),
                  "reviewer": _score(reviewer.get("closeness"), 7)}
     if not five and closeness["local"] is None and closeness["reviewer"] is None:
         return None

@@ -181,12 +181,13 @@ def seed(today: date | None = None) -> dict:
             runs.finish(conn, run, "done", {"written": conn.execute(
                 "SELECT count(*) FROM findings WHERE run_id = %s", (run,)).fetchone()[0]}, models, versions)
 
-        def finding(kind, pid, chat_id, payload, session_id=None, run=None):
+        def finding(kind, pid, chat_id, payload, session_id=None, run=None, read=None):
             conn.execute(
                 """INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version,
-                                         payload, run_id)
-                   VALUES (%s, %s, %s, %s, %s, 'local', 'local-reader', 'v1', %s::jsonb, %s)""",
-                (kind, f"{kind}|{pid}|{session_id}", pid, chat_id, session_id, json.dumps(payload), run))
+                                         payload, run_id, input_ref, confidence)
+                   VALUES (%s, %s, %s, %s, %s, 'local', 'local-reader', 'v1', %s::jsonb, %s, %s::jsonb, %s)""",
+                (kind, f"{kind}|{pid}|{session_id}", pid, chat_id, session_id, json.dumps(payload), run,
+                 json.dumps({"session_ids": read}) if read else None, payload.get("confidence")))
 
         talks = {}  # each written conversation with its id, newest first for each person
         for name, (pid, chat_id) in people.items():
@@ -222,11 +223,11 @@ def seed(today: date | None = None) -> dict:
                 "communication_style": {"directness": rating(3, reading["directness"]),
                                         "warmth": rating(4, reading["warmth"]),
                                         "verbosity": rating(2), "humour_frequency": rating(3)},
-                "responsiveness": rating(4), "closeness": rating(2 + len(name) % 5), "interests": reading["interests"],
-                "values": [{"value": v} for v in reading["values"]], "words_in_window": 4200,
+                "responsiveness": rating(4), "closeness": {**rating(2 + len(name) % 5), "evidence": sids[:3]},
+                "interests": reading["interests"], "values": [{"value": v} for v in reading["values"]], "words_in_window": 4200,
                 "conflict_handling": {"style": checks.CONFLICT_STYLES[len(name) % 5], "confidence": 0.5,
                                       "evidence": sids[:1], "support": "weak"},
-                "confidence": 0.72}, run=run)
+                "confidence": 0.72}, run=run, read=sids[:12])
             end_run(run)
             conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', %s)",
                          (EXPORT_END.replace(hour=0) - timedelta(days=150), pid,
@@ -250,8 +251,9 @@ def seed(today: date | None = None) -> dict:
         run = llm_run("self_profile", {})
         rating = lambda sc, q=None: {"score": sc, "confidence": 0.7, **({"quote": q} if q else {})}  # noqa: E731
         conn.execute(
-            """INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload, confidence, run_id)
-               VALUES ('self_profile', 'self_profile|self|180d', %s, 'local', 'local-reader', 'v3', %s::jsonb, 0.68, %s)""",
+            """INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload, confidence, run_id,
+                                     input_ref)
+               VALUES ('self_profile', 'self_profile|self|180d', %s, 'local', 'local-reader', 'v3', %s::jsonb, 0.68, %s, %s::jsonb)""",
             (me, json.dumps({
                 "big_five": {"openness": rating(4), "conscientiousness": rating(3.5), "extraversion": rating(3),
                              "agreeableness": rating(4, demo.OWN_READING["agreeableness"]), "emotional_stability": rating(3.5)},
@@ -261,7 +263,8 @@ def seed(today: date | None = None) -> dict:
                 "responsiveness": rating(4), "interests": ["food", "badminton", "travel"],
                 "values": [{"value": "friendship"}, {"value": "reliability"}], "words_in_window": 9100,
                 "style_by_contact": [{"person": "Mei Ling Tan", "note": "Longer messages and more questions."},
-                                     {"person": "Darren Koh", "note": "Short replies, mostly about plans."}]}), run))
+                                     {"person": "Darren Koh", "note": "Short replies, mostly about plans."}]}), run,
+             json.dumps({"session_ids": [sid for own in talks.values() for sid, _ in own]})))
         end_run(run)
         conn.execute("INSERT INTO annotations (at, kind, text) VALUES (%s, 'life_event', 'Moved to Tampines')",
                      (datetime.combine(today - timedelta(days=300), datetime.min.time(), timezone.utc),))

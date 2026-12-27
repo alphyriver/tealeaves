@@ -208,10 +208,11 @@ WHERE kind = 'label' AND family = 'big_five' AND person_id = {PID}
 ORDER BY created_at DESC""", RADAR_JS, 0, 37, w=10, h=12,
                 desc="Ratings of how this person writes to you. Not a personality test."),
         sql("Ratings", f"""
-SELECT trait AS rating, round(score::numeric, 1) AS score, round(confidence::numeric, 2) AS confidence
+SELECT trait AS rating, round(score::numeric, 1) AS score, round(confidence::numeric, 2) AS "model's own confidence"
 FROM grafana.traits WHERE kind = 'label' AND person_id = {PID}
 ORDER BY 1""", 10, 37, w=14, h=12,
-            desc="Scores and how sure the model was. The quotes it gave as evidence stay in tealeaves."),
+            desc="Scores, and the confidence the model gave itself, from 0 to 1. That isn't a measured chance of being right. "
+                 "The quotes it gave as evidence stay in tealeaves."),
         sql("Open loops", f"""
 SELECT owed_by, status, count(*) AS loops, max(window_end)::date AS latest
 FROM grafana.open_loops WHERE person_id = {PID}

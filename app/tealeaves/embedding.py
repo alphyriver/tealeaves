@@ -17,7 +17,7 @@ import logging
 import psycopg
 
 from . import config as cfg, jobs, logs
-from .llm import LLM, LLMError, ModelServerDown, NotOnYourNetwork, PlaceUnknown, embed_alias
+from .llm import LLM, LLMError, ModelChanged, ModelServerDown, NotOnYourNetwork, PlaceUnknown, embed_alias
 from .privacy import gate
 
 log = logging.getLogger(__name__)
@@ -174,7 +174,7 @@ def vectors(conn, llm, texts: list[str], for_index: bool = True) -> tuple[int, l
             break
         before = after
     else:
-        raise LLMError("the embedding model kept changing while it was asked")
+        raise ModelChanged("the embedding model kept changing while it was asked")
     if for_index and any(len(v) != DIMENSIONS for v in made):
         raise LLMError(f"The embedding model {name(conn, after)} gives {len(made[0]):,} numbers for each text, and the "
                        f"search index needs {DIMENSIONS:,}. Choose a model with {DIMENSIONS:,} dimensions, such as "

@@ -9,7 +9,7 @@ from pathlib import Path
 import yaml
 from test_compose_secrets import EXPECTED, NEVER_FOR_MCP
 
-from tealeaves import auth, keys
+from tealeaves import auth, keys, models
 from tealeaves import config as cfg
 
 APP = Path(__file__).resolve().parents[1]
@@ -22,7 +22,8 @@ POSTGRES_CAPS = {"CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE"}
 READ_ONLY = {"api", "mcp", "importer"}
 # .env lines the app is meant to read, beside TEALEAVES__*: the sign-in proxy and MCP host checks
 KEYS = {keys.env_name(n) for n in (*keys.GENERATED, *keys.OUTSIDE)}  # the keys' names in .env (#369)
-PASSED_ON = {"API_TRUSTED_PROXIES", "API_AUTH_HEADER", "MCP_ALLOWED_HOSTS", "MCP_TRUSTED_PROXIES"}
+PASSED_ON = {"API_TRUSTED_PROXIES", "API_AUTH_HEADER", "MCP_ALLOWED_HOSTS", "MCP_TRUSTED_PROXIES",
+             "LLM_READER"}  # the Models page shows the gateway's own lines, with the same meaning (#391)
 
 
 def _doc() -> dict:
@@ -190,6 +191,7 @@ def test_every_setting_can_come_from_the_environment_that_runs_compose():
     elsewhere = {"grafana_admin_password", "outside_model_api_key", "backup_age_recipient"}   # read by other services
     files = {cfg.secret_env_name(k) for k in {*keys.GENERATED, *keys.OUTSIDE} - elsewhere}
     want = {cfg.env_name(k) for k in cfg.public_keys()} | set(auth.DEPLOY_KEYS.values()) | files
+    want |= {line for line, _model in models.LINES.values()} | {models.TIMEOUT_LINE}  # what the Models page shows (#391)
     for name in ("api", "mcp", "importer", "worker", "names", "names-job"):
         env = _services()[name]["environment"]
         assert not [k for k, v in env.items() if v is None], name
@@ -200,11 +202,12 @@ def test_every_setting_can_come_from_the_environment_that_runs_compose():
 def test_a_setting_from_the_environment_wins_and_an_unset_one_leaves_env_alone():
     env = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ME__DISPLAY_NAME": "Me", "TEALEAVES_OIDC_ADMIN_GROUPS": "staff", cfg.COMPOSE_SETTINGS:
            "\nTEALEAVES__ME__DISPLAY_NAME=Sam\n\n\nTEALEAVES_OIDC_ADMIN_GROUPS=\nTEALEAVES__FILTERS__EXCLUDE=[a,\n b=c]\nPOSTGRES_HOST=x\n"
-           "TEALEAVES_OIDC_ISSUER=https://sign-in.example.net/?a=b\n"}
+           "TEALEAVES_OIDC_ISSUER=https://sign-in.example.net/?a=b\nLLM_READER=openai/reader\n"}
     cfg.take_compose_settings(env)
     assert env.pop(cfg.COMPOSE_SETTINGS) and env == {
         "TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ME__DISPLAY_NAME": "Sam", "TEALEAVES_OIDC_ADMIN_GROUPS": "",
-        "TEALEAVES__FILTERS__EXCLUDE": "[a,\n b=c]\nPOSTGRES_HOST=x", "TEALEAVES_OIDC_ISSUER": "https://sign-in.example.net/?a=b"}
+        "TEALEAVES__FILTERS__EXCLUDE": "[a,\n b=c]\nPOSTGRES_HOST=x", "TEALEAVES_OIDC_ISSUER": "https://sign-in.example.net/?a=b",
+        "LLM_READER": "openai/reader"}
     env = {"TEALEAVES__TIMEZONE": "UTC"}  # the older install has no such variable
     cfg.take_compose_settings(env)
     assert env == {"TEALEAVES__TIMEZONE": "UTC"}
