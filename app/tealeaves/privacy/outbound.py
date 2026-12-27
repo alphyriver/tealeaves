@@ -78,7 +78,7 @@ def purpose_label(purpose: str | None) -> str:
     return PURPOSES.get(purpose, purpose.replace("_", " ").capitalize() or "Request")
 
 
-_ONE = {"open_loops": "open loop", "people": "person"}  # where the first word isn't the one that changes, or not by its "s"
+_ONE = {"open_loops": "open loop", "people": "person", "sample_messages": "sample message"}  # where the first word isn't the one that changes, or not by its "s"
 
 
 def _one(key: str) -> str:
@@ -93,22 +93,23 @@ def _one(key: str) -> str:
     return " ".join([first, *rest])
 
 
-def counts(payload) -> str:
-    """What a payload holds, as counts of its parts: "42 messages, 3 summaries"."""
+def counts(payload, holds: dict[str, int] | None = None) -> str:
+    """What a payload holds, as counts of its parts: "42 messages, 3 summaries". holds gives them for one that is all
+    text, as a request to the outside model is: the job that wrote it knows them (#451)."""
     parts = []
-    if isinstance(payload, dict):
-        for key, value in payload.items():
-            if isinstance(value, (list, dict)) and value:
-                parts.append(f"{len(value):,} {_one(key) if len(value) == 1 else key.replace('_', ' ')}")
+    if holds is None and isinstance(payload, dict):
+        holds = {key: len(value) for key, value in payload.items() if isinstance(value, (list, dict))}
+    if holds:
+        parts = [f"{n:,} {_one(key) if n == 1 else key.replace('_', ' ')}" for key, n in holds.items() if n]
     elif isinstance(payload, list):
         parts.append(f"{len(payload):,} item{'s' if len(payload) != 1 else ''}")
     return ", ".join(parts[:4])
 
 
-def describe(purpose: str | None, payload) -> str:
+def describe(purpose: str | None, payload, holds: dict[str, int] | None = None) -> str:
     """A short description of a send in structure and counts only, never names or text:
     "Conversation summary: 42 messages"."""
-    held = counts(payload)
+    held = counts(payload, holds)
     return purpose_label(purpose) + (": " + held if held else "")
 
 
@@ -210,22 +211,23 @@ def caught(clean: CleanPayload) -> int:
 
 
 def _log(conn, destination: str, clean: CleanPayload, job_id, approved_by, preview_shown, tokens=None,
-         token_id=None) -> int:
+         token_id=None, holds=None) -> int:
     return conn.execute(
         """INSERT INTO outbound_log (destination, purpose, job_id, payload_hash, token_count, replacements,
                                      approved_by, preview_shown, what, size_bytes, token_id, caught)
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id""",
         (destination, clean.purpose, job_id, clean.hash(), tokens, len(clean.replacements), approved_by,
-         preview_shown, describe(clean.purpose, clean.payload), len(clean.json().encode()), token_id,
+         preview_shown, describe(clean.purpose, clean.payload, holds), len(clean.json().encode()), token_id,
          caught(clean)),
     ).fetchone()[0]
 
 
 def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean: CleanPayload,
-                   messages: list[dict], schema: dict, person_ids: list[int], session_ids=()) -> dict:
+                   messages: list[dict], schema: dict, person_ids: list[int], session_ids=(),
+                   holds: dict[str, int] | None = None) -> dict:
     """Send a pseudonymised payload to the outside model, or hold it: while the privacy gate is shut (GateShut), or
     for your approval. session_ids names the conversations it was made from: if one of them is gone by now, nothing
-    is held or sent (SourceGone)."""
+    is held or sent (SourceGone). holds says how much it holds, as counts alone: {"messages": 42}."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("only a pseudonymised payload can be sent to the outside model")
     check_gate(conn, c)  # before any lock: it asks the names service
@@ -267,7 +269,8 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
                     """INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, person_ids,
                                                          session_ids)
                        VALUES (%s, %s, 'outside', %s, %s, %s, %s)""",
-                    (job_id, job_type, Jsonb({"hash": clean.hash(), "body": clean.payload, "messages": messages}),
+                    (job_id, job_type, Jsonb({"hash": clean.hash(), "body": clean.payload, "messages": messages,
+                                             **({"holds": holds} if holds else {})}),
                      Jsonb(clean.replacements), [int(p) for p in person_ids or ()],
                      sorted({int(x) for x in session_ids or ()})),
                 )
@@ -279,7 +282,7 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     elif mode == "never":
         approved_by = "preview_off"
 
-    _log(conn, "outside", clean, job_id, approved_by, preview_shown, est_tokens)
+    _log(conn, "outside", clean, job_id, approved_by, preview_shown, est_tokens, holds=holds)
     conn.commit()
     return llm.complete_json(job_type, messages, schema, route="outside", gate=GATE)
 
