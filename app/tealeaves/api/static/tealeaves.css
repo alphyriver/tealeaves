@@ -66,7 +66,7 @@ main > table, main > form:has(table), main > .wide, main > .masthead { max-width
 .titlerow .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 
 /* Titles in the display cut; prose in the text cut. */
-h1, h2, h3 { font-family: var(--serif); font-weight: 400; color: var(--ink); }
+h1, h2, h3, .titled > h4 { font-family: var(--serif); font-weight: 400; color: var(--ink); }
 h1 { min-width: 0; overflow-wrap: anywhere; font-size: 3.75rem; line-height: 1.02; margin: 0; font-variation-settings: "opsz" 72; letter-spacing: -0.02em; }
 h2 { font-size: 1.875rem; line-height: 1.2; margin: 3.5rem 0 0.25rem; font-variation-settings: "opsz" 36; }
 h3 { font-size: 1.2rem; font-style: italic; margin: 1.75rem 0 0.5rem; }
@@ -192,8 +192,9 @@ table.facts td { overflow-wrap: anywhere; vertical-align: top; }
 .pair > section > h2:first-child { margin-top: 0; }
 /* A person's page (#286): each heading with the tag that says how it was made beside it, and the rest of it folded. */
 .titled { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.9rem; margin: 3.5rem 0 0.5rem; }
-.titled:has(> h3) { margin-top: 1.75rem; }
-.titled > h2, .titled > h3 { margin: 0; }
+.titled:has(> h3), .titled:has(> h4) { margin-top: 1.75rem; }
+.titled > h2, .titled > h3, .titled > h4 { margin: 0; }
+.titled > h4 { font-size: 1.05rem; font-style: italic; }
 section.wide > .pair, #wording > .pair { margin-top: 1rem; }
 .pair > div > h3:first-child, .pair > div > .titled:first-child, .ratings .titled:first-child { margin-top: 0; }
 #wording { margin-top: 2.5rem; }

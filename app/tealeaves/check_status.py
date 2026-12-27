@@ -466,7 +466,7 @@ STYLE = ["directness", "warmth", "formality", "verbosity", "humour_frequency", "
          "politeness", "self_disclosure"]
 PERSON_SECTIONS = {  # the metrics each section of a person's page shows
     "together": ["messages", "rhythm"], "clock": ["messages"], "give": ["messages", "questions"],
-    "topics": ["topics"], "loops": ["open_loops"], "five": BIG_FIVE, "traits": STYLE + ["interests", "values"],
+    "topics": ["topics"], "loops": ["open_loops"], "five": BIG_FIVE, "traits": STYLE, "leanings": ["interests", "values"],
     "politeness": ["politeness_words"], "words": ["values_words", "word_categories"], "emotions": ["emotions"],
     "recent": ["summaries"], "closeness": ["closeness"], "tie": ["tie_strength"],
 }
@@ -482,10 +482,9 @@ def person_lines(conn, tz=None) -> dict[str, dict]:
         said = line(statuses, keys)
         assert said is not None  # every section names metrics of the registry
         status = said["status"]
-        if status == "agree" and any(BY_KEY[k].compare and (statuses.get(k) or {}).get("status")
+        if status == "agree" and any(not BY_KEY[k].descriptive and (statuses.get(k) or {}).get("status")
                                      in (None, "unchecked") for k in keys):
-            status = "unchecked"  # one the models agreed on doesn't speak for the rest; the line names each, and
-            # also what no second model reads (interests and values)
+            status = "unchecked"  # one the models agreed on doesn't speak for the rest; the line names each
         rests = basis(statuses, keys) if status in ("agree", "disagree") else ""
         out[section] = {**said, "tag": (STATUSES[status], TAG_CLASS[status], rests)}
     return out

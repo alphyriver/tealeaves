@@ -53,6 +53,7 @@ def test_conversations_and_follow_ups_come_first_and_the_models_readings_last(se
     assert dict(tags)["Five traits"] == dict(tags)["Politeness, in English messages"] == "Models disagreed on sampled examples"
     assert re.search(r'Five traits</h3>.*?<span class="basis">over \d+ people, last checked on \d+ \w+ \d{4}</span>', readings, re.S)
     assert len(tags) == 14 and len(made) == len(set(made)) == 14  # the tie strength's tag stands in its own line
+    assert re.search(r'Interests and values</h4><span class="tagline"><span class="tag \w+">Model, not checked</span>', readings)
     assert "not on Mei Ling Tan alone" in page
     # the long ones fold, each with a line that says what is in it (#225)
     folds = dict(re.findall(r'data-fold="(\w+)"><summary>([^<]+)</summary>', readings))
@@ -202,8 +203,10 @@ def test_a_section_is_agreed_on_only_when_every_reading_in_it_was_compared(monke
     from tealeaves import check_status
     agreed = {"status": "agree", "figure": {"checks": []}}
     never = {k: {"status": "unchecked"} for k in ("interests", "values")}   # no second model reads these two
-    every = {k: agreed for k in check_status.STYLE} | never
+    every = {k: agreed for k in check_status.STYLE} | never   # so they have a tag of their own
     for statuses, tag in (({**every, "warmth": {"status": "unchecked"}}, "Model, not checked"),
                           (every, "Models agreed on sampled examples")):
         monkeypatch.setattr(check_status, "latest", lambda conn, tz=None, s=statuses: s)
-        assert check_status.person_lines(None)["traits"]["tag"][0] == tag
+        lines = check_status.person_lines(None)
+        assert lines["traits"]["tag"][0] == tag and "interests" not in lines["traits"]["text"]
+        assert lines["leanings"]["tag"][0] == "Model, not checked"
