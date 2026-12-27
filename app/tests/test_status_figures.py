@@ -83,8 +83,11 @@ def test_the_time_left_leaves_a_pause_out(conn):
     _summaries(conn, *old)  # nothing for 45 minutes: paused now
     assert 350 <= figures._pace(conn) <= 361
     conn.execute("DELETE FROM findings")
-    _summaries(conn, *range(400, 8000, 400))  # a slow model that takes over five minutes each time isn't pausing
-    assert 8.9 <= figures._pace(conn) <= 9.1
+    _summaries(conn, *range(700, 8000, 700))  # a slow model that takes over ten minutes each time isn't pausing
+    assert 5.1 <= figures._pace(conn) <= 5.2
+    conn.execute("DELETE FROM findings")
+    _summaries(conn, *range(700, 4200, 700), *range(3504, 3604, 4))  # nor is one that just got much slower
+    assert figures._pace(conn) < 40  # 900 an hour before
 
 
 def test_the_pace_counts_the_time_the_model_takes(conn):
@@ -283,12 +286,24 @@ def test_forgetting_someone_deletes_their_figures_where_they_were_sent_before(co
 def test_a_push_that_stops_on_the_way_is_remembered_too(conn, monkeypatch):
     from tealeaves import config as cfg
     from tealeaves.metrics import push
-    Servers(monkeypatch)
+    servers = Servers(monkeypatch)
     monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://first:8428")
-    with pytest.raises(httpx.ConnectError):
-        push.push(conn, cfg.Config.load(conn))
-    conn.rollback()
-    assert cfg.get_state(conn, push.SENT_TO) == ["http://first:8428"]
+
+    def stops(error):
+        with pytest.raises(type(error)):
+            push.push(conn, cfg.Config.load(conn))
+        conn.rollback()
+        return cfg.get_state(conn, push.SENT_TO)
+
+    assert stops(httpx.ConnectError("")) is None  # a mistyped address: nothing ever got there
+    servers.up.add("first:8428")
+
+    def slow(url, params=None, content=None, timeout=None):
+        if "import" in url:
+            raise httpx.ReadTimeout("no answer yet")
+        return servers.answer("POST", url, params)
+    monkeypatch.setattr(servers, "post", slow, raising=False)
+    assert stops(httpx.ReadTimeout("")) == ["http://first:8428"]
 
 
 @pytest.mark.parametrize("url", ["", "http://own:8428"])
@@ -303,10 +318,14 @@ def test_figures_from_before_addresses_were_noted_are_looked_for_at_the_stacks_o
     servers.up.remove(STACK)
     # with an address of your own nothing says that the stack's was ever used, and without one it may have been
     assert ("Still there" in _forget(conn, "Ben Example")[1]) is (not url)
-    if url:
-        servers.up.add(STACK)
+    if url:  # noted from now on, and the stack's own, down at the time, is still looked for
         push.push(conn, cfg.Config.load(conn))
-        assert cfg.get_state(conn, push.SENT_TO) == [push.BUNDLED, url]
+        conn.commit()
+        assert cfg.get_state(conn, push.SENT_TO) == [url]
+        servers.up.add(STACK)
+        servers.sent.clear()
+        assert "Still there" not in _forget(conn, "Cat Example")[1]
+        assert [at for at, _ in servers.forgotten()] == ["own:8428", STACK]
 
 
 def test_several_people_at_once_are_one_request(conn, monkeypatch):
@@ -316,6 +335,44 @@ def test_several_people_at_once_are_one_request(conn, monkeypatch):
     c = cfg.Config({"metrics": {"victoriametrics_url": "http://first:8428"}})
     assert push.forget_people(c, []) == ""
     assert '{job=~"tealeaves_.*",person=~"p003|p014"}' in push.forget_people(c, [3, 14])
+    many = push.forget_people(c, list(range(2, 1200)))
+    assert len(many) < 300 and "the api container's log names" in many
+
+
+def test_a_failed_look_at_the_database_still_says_what_is_left(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+
+    def down():
+        raise OSError("the database restarts")
+    monkeypatch.setattr(push.db, "tx", down)
+    assert "Still there" in push.forget_people(cfg.Config({}), [3])
+
+
+def test_the_worker_waits_for_a_server_that_starts_after_it(conn, monkeypatch):
+    from tealeaves import config as cfg, jobs, worker
+    from tealeaves.metrics import push
+    servers = Servers(monkeypatch)
+    _seed(conn, sessions=2)
+    cfg.set_state(conn, push.ROLLUPS_SENT, "a fingerprint")
+    worker.h_rollups(conn, cfg.Config.load(conn), None, {})
+    waiting = "SELECT count(*) FROM jobs WHERE type = 'metrics_push' AND status = 'pending'"
+    jobs.enqueue(conn, "metrics_push", {})
+    worker._settle_figures(conn, cfg.Config.load(conn))
+    worker._drop_pushes(conn, cfg.Config.load(conn))
+    assert conn.execute(waiting).fetchone()[0] == 1  # not decided yet, so it stays
+    servers.up.add(STACK)
+    conn.execute("DELETE FROM jobs")
+    conn.commit()
+    monkeypatch.setattr(worker.time, "sleep", lambda s: None)
+    monkeypatch.setattr(worker.gate, "record_place", lambda conn, c: None)
+    long_ago = {"budget_checked": 0.0, "started": time.time() - 3600}
+    monkeypatch.setattr(worker.jobs, "claim", lambda *a: None)
+    worker._pass("cpu", conn, True, False, dict(long_ago))
+    assert push.address(conn, cfg.Config.load(conn)) == ""  # looked for long enough; the next import looks again
+    worker._pass("cpu", conn, True, False, {**long_ago, "started": time.time()})
+    assert push.address(conn, cfg.Config.load(conn)) == push.BUNDLED
+    assert conn.execute(waiting).fetchone()[0] == 1
 
 
 def test_status_says_that_times_are_in_utc_until_a_zone_is_set(conn, monkeypatch):

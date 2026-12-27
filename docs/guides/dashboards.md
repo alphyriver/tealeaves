@@ -35,10 +35,11 @@ TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://192.168.1.10:8428
 - An install that sent figures with 0.12.0 or earlier and set no address goes on using the stack's own. To
     stop it, set the address to nothing: `TEALEAVES__METRICS__VICTORIAMETRICS_URL=`.
 - The worker sends the figures again only when they change, and all of them when it starts with a new address. After
-    emptying a VictoriaMetrics, send them all once with `docker compose exec worker python -m tealeaves push-metrics`.
+    emptying a VictoriaMetrics, or with `metrics.push_after_import` off, send them all once with `docker compose exec worker python -m tealeaves push-metrics`.
 - Forgetting someone, or deleting a chat, deletes the figures of the people who are gone at every address that figures were
     ever sent to, also after you change the address or take it out. When one doesn't answer, the page says so and names the
-    series that are left. To delete them there yourself, with the series and the address from the message:
+    series that are left. tealeaves keeps no name or password of an earlier address, so one that asks for them is left to you. To delete
+    the series there yourself, with the series and the address from the message, and `-u name:password` if it asks:
 
     ```sh
     curl http://192.168.1.10:8428/api/v1/admin/tsdb/delete_series \

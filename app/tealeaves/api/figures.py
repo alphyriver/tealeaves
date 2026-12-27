@@ -12,7 +12,6 @@ import math
 import statistics
 from collections import defaultdict
 from datetime import date, datetime, timedelta
-from itertools import dropwhile, takewhile
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
@@ -356,7 +355,7 @@ def everyone_quieter(conn, today: date, tz: str, weeks: int = 52) -> str | None:
 
 
 PACE_SUMMARIES = 30  # the time left goes by the pace of at most this many of the newest summaries
-PAUSE_SECONDS = 300  # no summary for longer than this, and than five times what they usually take, was a pause
+PAUSE_SECONDS = 600  # no summary for longer than this, and than five times what they took since, was a pause
 
 
 def _pace(conn) -> float:
@@ -371,10 +370,18 @@ def _pace(conn) -> float:
     gaps = [older - newer for newer, older in zip(ages, ages[1:])]  # newest first
     if not gaps:
         return 0.0
-    pause = max(PAUSE_SECONDS, 5 * statistics.median_low(gaps))  # so at least one gap isn't one
-    work = list(takewhile(lambda g: g <= pause, dropwhile(lambda g: g > pause, gaps)))
+
+    def pause(gap: float, others: list[float]) -> bool:
+        return gap > max(PAUSE_SECONDS, 5 * statistics.median(others or [gap]))
+
+    just_back = pause(gaps[0], gaps[1:2])  # one summary since the pause says nothing yet: go by those before it
+    work = [gaps[just_back]]
+    for gap in gaps[just_back + 1:]:
+        if pause(gap, work):
+            break
+        work.append(gap)
     seconds = sum(work)
-    if gaps[0] <= pause and ages[0] <= pause:
+    if not just_back and not pause(ages[0], work):
         seconds += max(0.0, ages[0] - seconds / len(work))
     return len(work) * 3600 / max(seconds, 0.001)
 

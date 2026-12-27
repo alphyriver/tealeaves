@@ -22,7 +22,7 @@ from zoneinfo import ZoneInfo
 import httpx
 
 from .. import config as cfg
-from .. import db, jobs
+from .. import db, jobs, logs
 
 log = logging.getLogger(__name__)
 
@@ -71,6 +71,7 @@ def _line(name: str, labels: dict, value: float, ts_ms: int) -> str:
 
 ROLLUPS_SENT = "metrics_rollups_sent"  # state: {"rollups": fingerprint of the series last sent (#124), "to": address}
 SENT_TO = "metrics_sent_to"  # state: every address that figures were sent to, so that forgetting someone reaches them
+MAYBE_BUNDLED = "metrics_maybe_sent_to_bundled"  # state: true when figures went out before addresses were noted
 BUNDLED = "http://victoriametrics:8428"  # the stack's own (--profile obs): the address up to 0.12.0 when none was set
 USES_BUNDLED = "metrics_uses_bundled"  # state: true for an install from before an address had to be set (#430)
 ADDRESS = "metrics.victoriametrics_url"
@@ -99,7 +100,7 @@ def _bundled_answers() -> bool:
 
 
 def settle_address(conn, c) -> None:
-    """At each start of the worker and after each import, until it is settled: note once whether this install sent its
+    """When the worker starts and after each import, until it is settled: note once whether this install sent its
     figures to the stack's own VictoriaMetrics because no address was set, so it keeps doing so. It has to answer: an
     earlier version didn't note where figures went, and they may have gone to a server of your own. Setting an address,
     or none, ends that for good, so taking the line out later sends nothing."""
@@ -112,6 +113,10 @@ def settle_address(conn, c) -> None:
             cfg.set_state(conn, USES_BUNDLED, True)
 
 
+def settled(conn, c) -> bool:
+    return cfg.is_set(c, ADDRESS) or cfg.get_state(conn, USES_BUNDLED) is not None
+
+
 def address(conn, c) -> str:
     """Where the figures go: metrics.victoriametrics_url, or "" when none is set and nothing is sent (#430). An install
     that sent figures before an address had to be set keeps using the stack's own VictoriaMetrics (settle_address)."""
@@ -122,12 +127,37 @@ def address(conn, c) -> str:
 
 
 def _sent_to(conn, url: str) -> list[str]:
-    """Every address that figures were sent to. For an install from before they were noted that may be the stack's own
-    too: it counts when it answers, and when no address is set, so nobody is told that everything is gone when it isn't."""
+    """Every address that figures were sent to. An install from before they were noted may have sent some to the stack's
+    own too: that counts whenever it answers, and when nothing says where else they went."""
     known = cfg.get_state(conn, SENT_TO)
+    maybe = _sent_before(conn) if known is None else cfg.get_state(conn, MAYBE_BUNDLED)
+    if maybe and BUNDLED not in (known or []) and ((known is None and url in ("", BUNDLED)) or _bundled_answers()):
+        return [BUNDLED, *(known or [])]
+    return known or []
+
+
+def _note_sent(conn, url: str) -> None:
+    """Remember an address that has figures now. Committed at once: a push that fails later has left some there too."""
+    known = cfg.get_state(conn, SENT_TO)
+    if _plain(url) in (known or []):
+        return
     if known is None:
-        known = [BUNDLED] if _sent_before(conn) and (url in ("", BUNDLED) or _bundled_answers()) else []
-    return known
+        cfg.set_state(conn, MAYBE_BUNDLED, _sent_before(conn))
+    cfg.set_state(conn, SENT_TO, [*(known or []), _plain(url)])
+    conn.commit()
+
+
+def _send(conn, http, url: str, lines: list[str]) -> None:
+    try:
+        r = http.post(f"{url}/api/v1/import/prometheus", content="\n".join(lines).encode())
+    except (httpx.ConnectError, httpx.ConnectTimeout):  # nothing got there: a mistyped address isn't remembered
+        raise
+    except httpx.HTTPError:
+        _note_sent(conn, url)
+        raise
+    if r.status_code < 400 or r.status_code >= 500:
+        _note_sent(conn, url)
+    r.raise_for_status()
 
 
 def due(conn, c) -> bool:
@@ -228,10 +258,6 @@ def push(conn, c, rollups: bool = True, force: bool = False) -> dict:
     url = address(conn, c)
     if not url:
         return {"skipped": "no victoriametrics_url"}
-    known = _sent_to(conn, url)
-    if _plain(url) not in known or cfg.get_state(conn, SENT_TO) is None:
-        cfg.set_state(conn, SENT_TO, list(dict.fromkeys([*known, _plain(url)])))
-        conn.commit()  # before anything goes out: a push that fails on the way has left figures there too
     res = {}
     with httpx.Client(timeout=120) as http:
         n = 0
@@ -244,9 +270,7 @@ def push(conn, c, rollups: bool = True, force: bool = False) -> dict:
                 http.post(f"{url}/api/v1/admin/tsdb/delete_series", params={"match[]": '{job="tealeaves_rollup"}'})
                 lines = build_lines(conn, c, series)
                 for i in range(0, len(lines), 50_000):
-                    r = http.post(f"{url}/api/v1/import/prometheus",
-                                  content="\n".join(lines[i:i + 50_000]).encode())
-                    r.raise_for_status()
+                    _send(conn, http, url, lines[i:i + 50_000])
                 n += len(lines)
                 cfg.set_state(conn, ROLLUPS_SENT, sent)
                 res["rollups"] = "sent"
@@ -257,8 +281,7 @@ def push(conn, c, rollups: bool = True, force: bool = False) -> dict:
                   params={"match[]": '{job="tealeaves_pipeline",__name__=~"tealeaves_import_messages_new'
                                      '|tealeaves_llm_tokens_total|tealeaves_outbound_payloads_total"}'})
         pl = pipeline_lines(conn)
-        r = http.post(f"{url}/api/v1/import/prometheus", content="\n".join(pl).encode())
-        r.raise_for_status()
+        _send(conn, http, url, pl)
         n += len(pl)
         _refresh(http, url, flush=res.get("rollups") == "sent")
     return {"samples": n, **res}
@@ -288,26 +311,37 @@ def forget_selector(person_ids: list[int]) -> str:
     return '{job=~"tealeaves_.*",person=~"%s"}' % "|".join(f"p{pid:03d}" for pid in person_ids)
 
 
+MOST_NAMED = 20  # people whose series the message names; more are in the log
+
+
 def forget_people(c, person_ids: list[int]) -> str:
     """Delete these people's series at the address in the settings and at every other one that figures were ever sent
     to (#430). Returns what is left to do where that failed, as a sentence to end the page's message with, or "". It
     raises nothing: the people are forgotten by then, and the page has to say so."""
     if not person_ids:
         return ""
-    with db.tx() as conn:
-        url = address(conn, c)
-        others = [at for at in _sent_to(conn, url) if at != _plain(url)]
     selector, left = forget_selector(person_ids), []
-    for at in ([url] if url else []) + others:
+    try:
+        with db.tx() as conn:
+            url = address(conn, c)
+            sent_to = ([url] if url else []) + [at for at in _sent_to(conn, url) if at != _plain(url)]
+    except Exception as e:
+        log.warning("could not look up where the figures were sent, to delete the series %s: %s", selector, logs.what(e))
+        return _still_there(person_ids, "the database didn't say where they went", "a VictoriaMetrics with them")
+    for at in sent_to:
         try:
             with httpx.Client(timeout=httpx.Timeout(60, connect=5)) as http:
                 http.post(f"{at}/api/v1/admin/tsdb/delete_series", params={"match[]": selector}).raise_for_status()
                 _refresh(http, at)
         except Exception as e:  # a wrong address raises more than httpx's own
-            log.warning("could not delete VictoriaMetrics series: %s", type(e).__name__)
+            log.warning("could not delete the series %s at %s: %s", selector, _plain(at), type(e).__name__)
             left.append(_plain(at))
-    if not left:
-        return ""
-    return (f" Still there: their figures for the Grafana dashboards, because {' and '.join(left)} didn't answer or "
-            f"refused. If you still have that VictoriaMetrics, delete the series {selector} in it, as the dashboards "
-            "guide shows.")
+    return _still_there(person_ids, f"{' and '.join(left)} didn't answer or refused", "that VictoriaMetrics") if left else ""
+
+
+def _still_there(person_ids: list[int], why: str, where: str) -> str:
+    # The message travels in the page's address, which has room for a few people only.
+    few = len(person_ids) <= MOST_NAMED
+    series = f"the series {forget_selector(person_ids)}" if few else "the series that the api container's log names"
+    return (f" Still there: their figures for the Grafana dashboards, because {why}. If you still have {where}, delete "
+            f"{series} in it, as the dashboards guide shows.")

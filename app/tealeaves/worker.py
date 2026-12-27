@@ -92,10 +92,17 @@ def _queue_indexing(conn, c) -> None:
         jobs.enqueue(conn, "embed_sessions", {}, priority=95)
 
 
+def _settle_figures(conn, c) -> None:
+    """Where the figures go now (#430), and a push for an address set since, so it doesn't wait for the next import."""
+    push.settle_address(conn, c)
+    if c.get("metrics.push_after_import", True) and push.due(conn, c):
+        jobs.enqueue(conn, "metrics_push", {}, priority=35)
+
+
 def _drop_pushes(conn, c) -> None:
     """With nowhere to send the figures, the pushes that failed or still wait for an address go, so Status and the
     Overview don't ask you to look at them (#430)."""
-    if not push.address(conn, c):
+    if push.settled(conn, c) and not push.address(conn, c):
         conn.execute("DELETE FROM jobs WHERE type = 'metrics_push' AND status IN ('failed', 'pending')")
 
 
@@ -201,6 +208,9 @@ def _put_back(conn, job_id: int, attempts: int, e: Exception) -> None:
         log.warning("could not put job %s back after the database came back: %s", job_id, logs.what(again))
 
 
+SETTLE_FOR = 600  # seconds after its start that the worker looks for the stack's own VictoriaMetrics, which may start later
+
+
 def loop(queue: str, stop: threading.Event, once: bool = False, models_only: bool = False) -> int:
     """Run jobs from one queue. With once=True, return when the queue is empty (for tests and backfills).
     models_only: an extra model slot (#90), which leaves the GPU's other jobs (mood scoring, embeddings) to the
@@ -208,7 +218,7 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
     restarting, say) doesn't end the loop: it reconnects, puts the job it was on back, and carries on (#236)."""
     ran = 0
     conn = db.connect()
-    state = {"budget_checked": 0.0}
+    state = {"budget_checked": 0.0, "started": time.time()}
     tries = 0
     while not stop.is_set():
         try:
@@ -239,6 +249,8 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
             log.info("the outside model budget has room again: %s waiting requests queued", n)
         if (n := outbound.release_gate_waits(conn, c)):
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
+        if time.time() - state["started"] < SETTLE_FOR and not push.settled(conn, c):
+            _settle_figures(conn, c)
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
@@ -349,10 +361,8 @@ def main(once: bool = False) -> None:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         slots = model_slots(c)
-        push.settle_address(conn, c)
+        _settle_figures(conn, c)
         _drop_pushes(conn, c)
-        if c.get("metrics.push_after_import", True) and push.due(conn, c):  # an address set since: don't wait for an import
-            jobs.enqueue(conn, "metrics_push", {}, priority=35)
         _queue_indexing(conn, c)
         _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,
