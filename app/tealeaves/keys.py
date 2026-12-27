@@ -14,6 +14,8 @@ admin_password, PSEUDONYM_KEY for pseudonym.key), or else from a file in S. The 
   environment is removed, whatever S holds. One that isn't set at all stays: a command run by hand, without a deploy
   tool's variables, mustn't erase the keys. Nor does an older file in S come back then: what the environment said last
   stays until the file changes (FROM_ENV), also when S is away for a while. A file taken out of S leaves D as it is too.
+  The MCP server token was a made one until 0.13.0, so a file that differs from the token in use was ignored then, and
+  may hold a retired one: the first run after the update keeps the token in use, and the file counts once it changes.
   A key never given is an empty file in D: every service mounts its secret files one by one (#208), so each has to
   exist, and an empty one counts as not set (config.read_secret).
 
@@ -79,7 +81,8 @@ def env_name(name: str) -> str:
     return re.sub(r"[^A-Z0-9]", "_", name.upper())
 
 
-FROM_ENV = ".from-env"  # in D: the OUTSIDE keys the environment gave or removed last, never their values
+FROM_ENV = ".from-env"  # in D: the OUTSIDE keys whose file in S doesn't count until it changes, never their values
+MADE_BEFORE = "mcp_token"  # GENERATED until 0.13.0
 
 
 @dataclass
@@ -89,7 +92,7 @@ class Prepared:
     given: list[str] = field(default_factory=list)   # from the environment
     empty: list[str] = field(default_factory=list)
     removed: list[str] = field(default_factory=list)  # by an empty line
-    unused: list[str] = field(default_factory=list)  # has a file in S that says something else than the environment did
+    unused: list[str] = field(default_factory=list)  # has a file in S that says something else than what is in use
     kept: list[str] = field(default_factory=list)    # given, but another one is in use and can't be changed here
     short: bool = False                              # ADMIN_PASSWORD is too short, and the one from before is kept
 
@@ -138,19 +141,27 @@ def _from_env(dest: Path, source: Path | None, set_here: Mapping[str, str], grou
     """The OUTSIDE keys whose file in S doesn't count: the environment gives or removes them now, or did so last and the
     file hasn't changed since. A file that is away for a while hasn't changed, and one that turns up only later hasn't
     either: it may be as old as any. Kept in D before any key is written, so a run that is cut short is only carried on
-    with."""
+    with. Every install gets a record on its first run, so an update from 0.12 is the only one that has keys and none:
+    then a file that differs from the MCP server token doesn't count. Nor does any that differs from its key when the
+    record can't be read."""
+    kept, unsure = _read(dest / FROM_ENV), (MADE_BEFORE,)
     try:
-        old = json.loads(_read(dest / FROM_ENV) or "{}")
+        old = json.loads(kept or "{}")
     except ValueError:
-        old = {}
+        old, unsure = {}, OUTSIDE
     salt = old.get("salt") or secrets.token_hex(16)
+    ignored = set()
+    for name in () if old else unsure:
+        file, have = _supplied(source, name), _read(dest / name)   # none in use yet: a new install
+        if have is not None and file != have and (have or file):
+            ignored.add(name)
     files = {n: _fingerprint(_supplied(source, n), salt) for n in OUTSIDE}
     had = old.get("files") or {}
     now = {n: files[n] or had.get(n, "") for n in OUTSIDE
-           if (n in had and (not had[n] or files[n] in ("", had[n])))
+           if n in ignored or (n in had and (not had[n] or files[n] in ("", had[n])))
            # an empty line on an install that never had the key says nothing about a file made later
            or (n in set_here and (set_here[n] or files[n] or _read(dest / n)))}
-    if now != had:
+    if now != had or not old:
         _write(dest / FROM_ENV, json.dumps({"salt": salt, "files": now}), group, whole=True)
     return set(now)
 
@@ -260,9 +271,9 @@ def main(dest: str, source: str | None = None, group: int | None = None, folders
     if not (done.made or done.copied or done.given or done.removed or done.empty):
         print("every secret file is in place; nothing changed")
     if done.unused:
-        print(f"in the secrets folder but not used: {', '.join(done.unused)}. A line in .env or a variable set each of these "
-              "keys last, or removed it, and that stays. To use a file's value, put it on the key's line in .env. Otherwise you can "
-              "delete the file.")
+        print(f"in the secrets folder but not used: {', '.join(done.unused)}. Each of these keys has another value in use, or "
+              "was removed, and that stays, because the file may be an old one. If it holds the one you want, put its value on "
+              "the key's line in .env. Otherwise you can delete the file.")
     if done.kept:
         print(f"{', '.join(env_name(n) for n in done.kept)}: another value is in use since the first start, and is kept. "
               "docs/reference/threat-model.md says how to replace one.")

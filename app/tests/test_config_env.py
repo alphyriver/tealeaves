@@ -251,7 +251,7 @@ def test_keys_makes_the_secrets_it_can_once_and_sets_out_the_rest(tmp_path):
     assert sorted(done.made) == sorted(keys.GENERATED) and done.copied == ["s3_access_key"]
     assert set(done.empty) == set(keys.OUTSIDE) - {"s3_access_key"}
     assert _mode(dest) == 0o750
-    assert {p.name for p in dest.iterdir()} == set(keys.GENERATED) | set(keys.OUTSIDE)  # no temp file left behind
+    assert {p.name for p in dest.iterdir()} == set(keys.GENERATED) | set(keys.OUTSIDE) | {keys.FROM_ENV}  # no temp file left behind
     assert all(_mode(p) == 0o640 for p in dest.iterdir())
     from cryptography.fernet import Fernet
     Fernet((dest / "pseudonym.key").read_text().encode())  # a real key
@@ -325,7 +325,7 @@ def test_only_an_empty_line_removes_a_key_and_a_missing_one_leaves_it(tmp_path, 
         keys.main(str(dest), str(src), env=env)
         out = capsys.readouterr().out
         assert (dest / "mcp_token").read_text() == "" and ("removed: mcp_token\n" in out) == ("nothing changed" not in out)
-        assert "in the secrets folder but not used: mcp_token. A line in .env" in out
+        assert "in the secrets folder but not used: mcp_token. Each of these" in out
 
 
 def test_an_upgraded_install_loses_a_key_kept_as_a_file_when_its_line_is_empty(tmp_path):
@@ -413,6 +413,16 @@ def test_an_older_file_never_wins_over_the_key_the_environment_gave_last(tmp_pat
     keys.main(str(dest), str(src), env=tool)
     keys.main(str(dest), str(src), env={})
     assert used()["s3_access_key"] == "new-s3"
+    # and until then no file that differs from its key counts: any of them may be the old one
+    keys.main(str(dest), str(src), env={**tool, "MCP_TOKEN": ""})
+    was = used()
+    (dest / keys.FROM_ENV).write_text("{half")
+    for _ in range(2):
+        keys.main(str(dest), str(src), env={})
+        assert used() == was and was["mcp_token"] == ""
+    (src / "s3_secret_key").write_text("a new one")   # a key it never had isn't one of those
+    keys.main(str(dest), str(src), env={})
+    assert (dest / "s3_secret_key").read_text() == "a new one"
 
 
 def test_a_value_that_cant_be_meant_is_refused_by_name_before_anything_is_written(tmp_path, capsys):
@@ -513,6 +523,47 @@ def test_a_new_install_has_no_server_token_and_an_old_one_keeps_its_own(tmp_path
     for _ in range(2):
         keys.prepare(dest, src)
         assert (dest / "mcp_token").read_text() == ""
+
+
+@pytest.mark.parametrize("token,file", [("in use", "retired"), ("in use", ""), ("in use", None), ("", "retired")])
+def test_the_update_from_0_12_keeps_the_server_token_in_use(tmp_path, capsys, token, file):
+    """0.12 used secrets/mcp_token on its first start only. The token was replaced in the volume since, so the file may
+    hold a retired one."""
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    for folder in (dest, src):
+        folder.mkdir()
+    (dest / "mcp_token").write_text(token)
+    (dest / "s3_access_key").write_text("old")
+    (src / "s3_access_key").write_text("new")   # 0.12 copied this one on every start, so a file that differs is newer
+    if file is not None:
+        (src / "mcp_token").write_text(file)
+    for n in range(3):
+        if n == 1 and file is None:   # the folder was away for the first run
+            (src / "mcp_token").write_text("retired")
+        keys.main(str(dest), str(src), env={})
+        assert (dest / "mcp_token").read_text() == token and (dest / "s3_access_key").read_text() == "new"
+        assert ("but not used: mcp_token." in capsys.readouterr().out) == (src / "mcp_token").exists()
+    (src / "mcp_token").write_text("changed")
+    assert keys.prepare(dest, src, env={}).copied == ["mcp_token"] and (dest / "mcp_token").read_text() == "changed"
+
+
+def test_a_server_token_file_that_was_in_use_still_counts_after_the_update(tmp_path):
+    """On the update it says what is in use, and on a new install there is no other token."""
+    for had in ("same", None):
+        dest, src = tmp_path / f"keys-{had}", tmp_path / f"supplied-{had}"
+        for folder in (dest, src):
+            folder.mkdir()
+        if had:
+            (dest / "mcp_token").write_text(had)
+        (src / "mcp_token").write_text("same")
+        assert not keys.prepare(dest, src, env={}).unused and (dest / "mcp_token").read_text() == "same"
+        (src / "mcp_token").write_text("newer")
+        assert keys.prepare(dest, src, env={}).copied == ["mcp_token"] and (dest / "mcp_token").read_text() == "newer"
+    # a line in .env says what is meant, on the first run too
+    dest = tmp_path / "keys-line"
+    dest.mkdir()
+    (dest / "mcp_token").write_text("in use")
+    assert keys.prepare(dest, src, env={"MCP_TOKEN": "given"}).given == ["mcp_token"]
 
 
 def test_keys_restores_a_made_secret_from_the_folder_and_prints_only_names(tmp_path, capsys):
