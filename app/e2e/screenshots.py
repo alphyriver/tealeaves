@@ -494,7 +494,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-server", "/settings/server", {}),
         ("settings-server-dark", "/settings/server", {"dark": True}),
         ("settings-server-outside", "/settings/server", {"reader": "outside"}),
-        ("settings-server-embedding-outside", "/settings/server", {"embedding": "outside"}),
+        ("settings-server-embedding-outside", "/settings/server", {"embedding": "outside", "open": "#config-yaml > summary"}),
         ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
