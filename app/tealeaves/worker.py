@@ -368,8 +368,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         if conn.broken:  # the database went away mid-job: loop() reconnects and puts the job back
             raise
         conn.rollback()
-        finish_run(conn, run_id, "failed", {"error": str(e)[:500]})
-        jobs.fail(conn, job_id, attempts, f"{e}\n{traceback.format_exc()[-1500:]}")
+        finish_run(conn, run_id, "failed", {"error": logs.no_password(str(e))[:500]})
+        jobs.fail(conn, job_id, attempts, f"{e}\n{logs.no_password(traceback.format_exc())[-1500:]}")
         if isinstance(e, ModelTooSlow) and e.server_up:  # slow, not down: Status mustn't say it isn't answering (#334)
             health.mark_ok(conn)
         conn.commit()

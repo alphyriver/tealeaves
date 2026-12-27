@@ -1,9 +1,13 @@
 """What failures put in the container log (#212): the error's class and where it happened, never its message, which
 can carry data (a database error's DETAIL quotes the row). The whole message stays in jobs.last_error.
 Needs DATABASE_URL for the worker test (see conftest.py)."""
+import io
 import logging
 import os
+import sys
 import threading
+from http.server import BaseHTTPRequestHandler, HTTPServer
+from pathlib import Path
 
 import pytest
 
@@ -48,3 +52,150 @@ def test_a_failed_job_logs_its_kind_and_keeps_the_message_in_the_database(conn, 
     assert MARKER not in logged
     last_error = conn.execute("SELECT last_error FROM jobs WHERE id = %s", (jid,)).fetchone()[0]
     assert MARKER in last_error
+
+
+# ---------- the password of an address that has one (#479) ----------
+
+@pytest.fixture
+def log():
+    """What a container's log gets, with the logging every command sets up, from two loggers: httpx's and one whose
+    handler is its own, like uvicorn's."""
+    from tealeaves import logs
+    before, hook, out = logging.getLogRecordFactory(), sys.excepthook, io.StringIO()
+    handler = logging.StreamHandler(out)
+    loggers = [logging.getLogger(n) for n in ("httpx", "tealeaves", "uvicorn")]
+    levels = [lg.level for lg in loggers]
+    for lg in loggers:
+        lg.addHandler(handler)
+        lg.setLevel(logging.INFO)
+    logs.setup()
+    yield out
+    logging.setLogRecordFactory(before)
+    sys.excepthook = hook
+    for lg, level in zip(loggers, levels):
+        lg.removeHandler(handler)
+        lg.setLevel(level)
+
+
+@pytest.fixture
+def server():
+    """A server that answers every request with server.answer."""
+    class Handler(BaseHTTPRequestHandler):
+        def _answer(self):
+            self.rfile.read(int(self.headers.get("Content-Length") or 0))
+            self.send_response(self.server.answer)
+            self.end_headers()
+
+        do_GET = do_POST = _answer
+
+        def log_message(self, *a):
+            pass
+
+    srv = HTTPServer(("127.0.0.1", 0), Handler)
+    srv.answer = 204
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    yield srv
+    srv.shutdown()
+    srv.server_close()
+
+
+@pytest.mark.parametrize("text, clean", [
+    ("POST http://ada:hunter2@host:8428/api", "POST http://host:8428/api"),
+    ("for url 'https://ada:hun'ter@2@host/x'\nmore: https://example.org/401", "for url 'https://host/x'\nmore: https://example.org/401"),
+    ("postgresql://ada:hunter2@db/tealeaves", "postgresql://db/tealeaves"),
+    ("Invalid port: 'hunt'", "Invalid port"),   # http://ada:hunt/er2@host
+    ("http://host:8428/x, or write to ada@example.org", "http://host:8428/x, or write to ada@example.org"),
+])
+def test_no_password_takes_it_out_of_addresses_only(text, clean):
+    from tealeaves import logs
+    assert logs.no_password(text) == clean
+
+
+@pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+@pytest.mark.parametrize("answer, status", [(204, "done"), (401, "pending")])
+def test_neither_the_log_nor_a_jobs_error_has_the_password(conn, monkeypatch, log, server, answer, status):
+    import httpx
+    from tealeaves import jobs, worker
+
+    at = f"127.0.0.1:{server.server_port}"
+
+    def send(conn, c, job_id, scope):
+        try:
+            httpx.post(f"http://ada:hunter2@{at}/import").raise_for_status()
+        except httpx.HTTPError as e:   # a second error: the traceback quotes the first one too
+            raise RuntimeError(f"not sent: {e}") from e
+
+    server.answer = answer
+    monkeypatch.setitem(worker.CPU_HANDLERS, "metrics_push", send)
+    jid = jobs.enqueue(conn, "metrics_push", {})
+    conn.commit()
+    worker.loop("cpu", threading.Event(), once=True)
+    conn.commit()
+    got, error = conn.execute("SELECT status, last_error FROM jobs WHERE id = %s", (jid,)).fetchone()
+    assert got == status
+    assert f"http://{at}/import" in log.getvalue()   # the request is logged, its password isn't
+    assert "hunter2" not in log.getvalue() and "hunter2" not in (error or "")
+    if answer == 401:
+        assert f"http://{at}/import" in error
+
+
+@pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+def test_every_way_a_job_ends_keeps_the_password_out(conn):
+    from tealeaves import jobs
+    why = "no answer from http://ada:hunter2@host/v1"
+    ways = {"finish": lambda j: jobs.finish(conn, j, "failed", why),
+            "hold": lambda j: jobs.hold(conn, j, "waiting_gate", why),
+            "wait": lambda j: jobs.wait_for_model(conn, j, why, 5),
+            "fail": lambda j: jobs.fail(conn, j, 1, why),
+            "over": lambda j: jobs.fail(conn, j, jobs.MAX_TRIES, why)}
+    for name, end in ways.items():
+        jid = jobs.enqueue(conn, "metrics_push", {"n": name})
+        end(jid)
+        assert conn.execute("SELECT last_error FROM jobs WHERE id = %s", (jid,)).fetchone()[0] \
+            == "no answer from http://host/v1", name
+
+
+def test_a_traceback_in_the_log_has_no_password(log, capsys):
+    try:
+        raise ValueError("http://ada:hunter2@host/x")
+    except ValueError as e:
+        logging.getLogger("uvicorn").exception("Exception in ASGI application")
+        sys.excepthook(type(e), e, e.__traceback__)   # the error that ends a command
+    ended = capsys.readouterr().err
+    for text in (log.getvalue(), ended):
+        assert "ValueError: http://host/x" in text and "Traceback" in text and "hunter2" not in text
+
+
+def test_lines_with_other_arguments_are_left_to_logging(log):
+    from tealeaves import logs
+    args = ("1.2.3.4:5", "GET", "/x?next=http://a:b@host", "1.1", 200)
+    assert logs._record("uvicorn.access", logging.INFO, "f", 1, '%s "%s %s %s" %s', args, None).args == args
+    assert logs._record("tealeaves", logging.INFO, "f", 1, "%d", ("x",), None).args == ("x",)
+
+
+def test_every_command_sets_the_logging_up(log, tmp_path):
+    from tealeaves import __main__, logs
+    logging.setLogRecordFactory(logging.LogRecord)
+    __main__.main(["synth", "--out", str(tmp_path / "export")])
+    assert logging.getLogRecordFactory() is logs._record
+
+
+def test_every_container_of_the_app_starts_through_the_command_line():
+    import yaml
+    folder = Path(__file__).resolve().parents[2] / "docker"
+    if not folder.is_dir():
+        pytest.skip("the compose files aren't here")
+    found = 0
+    for name in ("docker-compose.yml", "docker-compose.demo.yml"):
+        for service, s in yaml.safe_load((folder / name).read_text())["services"].items():
+            runs = [*(s.get("entrypoint") or []), *(s.get("command") or [])]
+            if "python" in " ".join(runs):
+                assert runs[:3] == ["python", "-m", "tealeaves"], service
+                found += 1
+    assert found
+
+
+def test_the_names_service_is_named_without_its_password():
+    from tealeaves.privacy import names
+    with pytest.raises(names.NameModelUnavailable, match="the name model at http://127.0.0.1:9 didn't answer"):
+        names.RemoteDetector("http://ada:hunter2@127.0.0.1:9", timeout=1).find(["x"])

@@ -79,6 +79,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 ### Container logs
 
 - **Errors.** A failed job, import or request logs the exception's class and where it was raised, not its message, which can quote data (#212).
+- **Addresses.** The name and password in an address, such as `http://user:password@host`, are taken out of every line the app's containers log and of a job's error (#479).
 - **Model output.** A model's answer that fails its schema is logged by rule and place, not content (#63).
 - **Where the full text goes.** The full error stays in the database, for signed-in users.
 

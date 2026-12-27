@@ -27,17 +27,12 @@ import argparse
 import asyncio
 import contextlib
 import json
-import logging
 import os
 import random
 import signal
 import sys
 import time
 from pathlib import Path
-
-
-def _setup_logging():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
 def cmd_migrate(a):
@@ -853,8 +848,9 @@ def cmd_config_env(a):
 
 def main(argv=None):
     from . import config as cfg
+    from . import logs
 
-    _setup_logging()
+    logs.setup()
     cfg.take_compose_settings()
     p = argparse.ArgumentParser(prog="tealeaves", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
