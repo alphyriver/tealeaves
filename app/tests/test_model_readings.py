@@ -82,7 +82,7 @@ def test_reviewers_ratings_show_beside_the_local_models(conn):
     assert '<i class="reviewer" style="left:25.0%"></i>' in page and "the diamond is the reviewing model" in page
     assert "<b>4 of 7</b> by the local model, 60% confident. The reviewing model: 6 of 7." in page
     assert "(example-reviewer-1, as it reported itself)" in page
-    assert 'data-status="unchecked">AI, not checked' in page  # one person rated: nothing compared yet
+    assert 'data-status="unchecked">Model, not checked' in page  # one person rated: nothing compared yet
 
 
 @needs_db
