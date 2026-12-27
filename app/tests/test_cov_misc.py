@@ -90,7 +90,8 @@ def test_a_garbled_model_server_state_reads_as_unknown(conn):
     from tealeaves import config as cfg
     from tealeaves import health
     cfg.set_state(conn, health.KEY, {"down_since": "yesterday-ish", "checked_at": 12, "last_ok": None, "error": "x"})
-    assert health.state(conn) == {"down_since": None, "checked_at": None, "last_ok": None, "error": "x"}
+    assert health.state(conn) == {"down_since": None, "checked_at": None, "last_ok": None, "error": "x",
+                                  "gateway": False}
     assert not health.waiting(conn)
 
 

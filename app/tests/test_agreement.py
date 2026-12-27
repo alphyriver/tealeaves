@@ -133,6 +133,7 @@ def test_regression_reports_agreement_for_both_sides(conn):
 
 
 @needs_db
+@pytest.mark.usefixtures("models_here")
 def test_bakeoff_scores_both_models_against_reviewers_labels(conn, monkeypatch, capsys, tmp_path):
     import tealeaves.llm
     from cryptography.fernet import Fernet
@@ -190,6 +191,7 @@ def test_bakeoff_scores_both_models_against_reviewers_labels(conn, monkeypatch, 
 
 
 @needs_db
+@pytest.mark.usefixtures("models_here")
 def test_bakeoff_with_a_tie_skips_empty_conversations_and_counts_shortened_ones(conn, monkeypatch, capsys, tmp_path):
     import tealeaves.llm
     from cryptography.fernet import Fernet

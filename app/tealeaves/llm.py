@@ -31,7 +31,17 @@ class LLMError(RuntimeError):
 
 
 class ModelServerDown(LLMError):
-    """The model gateway, or the model server behind it, isn't answering. The job waits; it hasn't failed."""
+    """The model gateway, or the model server behind it, isn't answering. The job waits; it hasn't failed. gateway: it
+    was the gateway itself, so its next answer to anything shows that it is back."""
+
+    def __init__(self, *args, gateway: bool = False):
+        super().__init__(*args)
+        self.gateway = gateway
+
+
+class PlaceUnknown(ModelServerDown):
+    """Text with names in it was not sent, because the address of the model that would read it can't be looked up right
+    now, as while its container is being replaced (#408). The job waits, though nothing is known to be down."""
 
 
 class ModelTooSlow(LLMError):
@@ -41,6 +51,11 @@ class ModelTooSlow(LLMError):
     def __init__(self, *args, server_up: bool = False):
         super().__init__(*args)
         self.server_up = server_up
+
+
+class NotOnYourNetwork(LLMError):
+    """Text with names in it was not sent, because the model that would read it runs at an address outside your network,
+    or the gateway doesn't say where it runs (#408). Asking again changes nothing until the address does."""
 
 
 # How LiteLLM words a model server it can't reach, in the body of its 500.
@@ -102,6 +117,7 @@ class LLM:
         self._litellm: list | None = None
         self._tokenize: bool | None = None  # None: not tried yet; False: the server has no /tokenize
         self._tokenize_after = 0.0          # after a failed count, estimate until then (#186)
+        self._counts_here: bool | None = None  # whether the model server is on your network, once looked up (#408)
 
     # ---------------------------------------------------------------- context size and token counts (#81)
 
@@ -218,14 +234,15 @@ class LLM:
         return self._contexts[alias]
 
     def count_tokens(self, text: str, route: str = "local", model: str | None = None) -> int:
-        """Tokens in text: the model server's own tokenizer where it has one (llama-server /tokenize), else a
-        conservative estimate. The reviewing model is always estimated. The count is the model's own (an alias; the reader by
+        """Tokens in text: the model server's own tokenizer where it has one (llama-server /tokenize) and is on your
+        network, since it is counted before any name is replaced (#408), else a conservative estimate. The reviewing
+        model is always estimated. The count is the model's own (an alias; the reader by
         default): its server id goes with the request, which a router-mode llama-server needs to pick the tokenizer
         (#186). A server without /tokenize (404) is estimated from then on; any other failure is estimated for a
         minute, then asked again, so one bad answer doesn't turn exact counts off for good."""
         if route == "local" and self._tokenize is not False and time.monotonic() >= self._tokenize_after:
             root = self._server_root()
-            if root:
+            if root and self._counts_on_your_network(root):
                 from . import config as cfg_mod
                 key = cfg_mod.read_secret("model_server_api_key", required=False)
                 body = {"content": text}
@@ -247,6 +264,18 @@ class LLM:
                     log.info("the model server didn't count tokens (%s); estimating for %d s",
                              type(e).__name__, TOKENIZE_RETRY_SECONDS)
         return estimate_tokens(text)
+
+    def _counts_on_your_network(self, root: str) -> bool:
+        """Whether the model server may be sent text to count: only at an address on your network. One that can't be
+        looked up is asked about again after a minute, and estimated meanwhile."""
+        from .privacy import gate
+        if self._counts_here is None:
+            place = gate.address_place(root)
+            if place == "unknown":
+                self._tokenize_after = time.monotonic() + TOKENIZE_RETRY_SECONDS
+                return False
+            self._counts_here = place == "lan"
+        return self._counts_here
 
     def _usage(self, route, model, job_type, usage, valid: bool | None = None, seconds: float | None = None):
         if self.conn is None or not usage:
@@ -292,7 +321,8 @@ class LLM:
         the cap or the context cut it off), and the answer and its usage in last_text and last_usage, so a job
         can say in counts why an answer failed (#59)."""
         local = alias != self.outside_alias
-        body: dict = {"model": alias, "messages": messages,
+        # disable_fallbacks: LiteLLM would pass the text on to another model, maybe outside, when this one is down (#408)
+        body: dict = {"model": alias, "messages": messages, "disable_fallbacks": True,
                       "temperature": self.temperature if temperature is None else temperature}
         if max_tokens:
             body["max_tokens"] = int(max_tokens)
@@ -315,7 +345,7 @@ class LLM:
                 raise self._no_answer(e, local) from e
             except httpx.HTTPError as e:
                 if attempt == 2:
-                    raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}") from e
+                    raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
                 time.sleep(5 * (attempt + 1))
                 continue
             if local:
@@ -380,13 +410,17 @@ class LLM:
         raise LLMError(f"{job_type}: output did not match schema after retry: {last_err}")
 
     def embed(self, texts: list[str]) -> list[list[float]]:
+        """A vector for each text. The texts are summaries, questions and topic names, with names in them, so they go
+        only to an embedding model on your network: where it runs is asked before every call (#408)."""
+        from .privacy import gate
+        gate.require_on_network(self.c, self.embed_alias)
         t0 = time.monotonic()
         try:
-            r = self.http.post("/embeddings", json={"model": self.embed_alias, "input": texts})
+            r = self.http.post("/embeddings", json={"model": self.embed_alias, "input": texts, "disable_fallbacks": True})
         except httpx.ReadTimeout as e:
             raise self._no_answer(e) from e
         except httpx.HTTPError as e:
-            raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}") from e
+            raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
         self._check_gave_up(r, time.monotonic() - t0)
         if r.status_code != 200 and _unreachable(r.status_code, r.text):
             raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
