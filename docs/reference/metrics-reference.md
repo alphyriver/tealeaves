@@ -16,12 +16,12 @@ Two rules follow from the research below and are already in the design: compare 
 
 Each metric carries a status that says how far it has been checked, worked out from stored results and never set by hand:
 
-- **Descriptive**: an exact count or ratio, or a count of words from a published list. Nothing to check against another rater.
-- **AI, not checked**: made by a model, with no second model's answers to compare yet.
-- **Models agree**: the local model and the reviewing model, through the MCP server, agree. For ratings across people, the test is a rank agreement (Spearman) of 0.5 or more. For a yes or no, it is Cohen's kappa of 0.4 or more (moderate from 0.41, Landis and Koch 1977). Either way, over at least 5 people or conversations. The reviewing model is the one its MCP client reported, which the app can't verify.
-- **Models disagree**: the same comparison falls short. The figure is shown either way.
+- **Counted**: an exact count or ratio, or a count of words from a published list. Nothing to check against another rater.
+- **Model, not checked**: made by a model, with no second model's answers to compare yet.
+- **Models agreed on sampled examples**: the local model and the reviewing model, through the MCP server, agreed on the people or conversations both had read. For ratings across people, the test is a rank agreement (Spearman) of 0.5 or more. For a yes or no, it is Cohen's kappa of 0.4 or more (moderate from 0.41, Landis and Koch 1977). Either way, over at least 5 people or conversations. The reviewing model is the one its MCP client reported, which the app can't verify.
+- **Models disagreed on sampled examples**: the same comparison falls short. The figure is shown either way.
 
-Two models agreeing shows they are consistent, not that they are right: models can share the same errors (Peters and Matz 2024). There is no status for the owner's own sample: the app's readings are checked between models, not against the owner's ratings (#39).
+The status belongs to the metric over that sample, not to the one person or conversation it is shown beside, so the size of the sample and the date of the last check are shown with it. Two models agreeing shows they are consistent, not that they are right: models can share the same errors (Peters and Matz 2024). There is no status for the owner's own sample: the app's readings are checked between models, not against the owner's ratings (#39).
 
 The status is worked out again after each conversation-summary or person-label run, and each time a batch the reviewing model answers finishes. A row is stored only when a metric's status or figure changes, with the run (and check batch) it came from. Each section of a person's page shows the status of what it shows in one line, the checks page lists every metric, and the regression check reports the statuses that changed between two runs.
 
@@ -39,47 +39,47 @@ Every rating of a person in tealeaves is read from chats by a model, and checked
 
 | Metric | Made by | Status it starts with | Checked against |
 |---|---|---|---|
-| Messages, words and turns | Counted exactly from the messages | Descriptive | not needed |
-| Share of your messaging | Counted exactly from the messages | Descriptive | not needed |
-| Days active and conversations | Counted exactly from the messages | Descriptive | not needed |
-| Reply time | Counted exactly from the messages | Descriptive | not needed |
-| Questions and unanswered messages | Counted exactly from the messages | Descriptive | not needed |
-| Emoji | Counted exactly from the messages | Descriptive | not needed |
-| Tie strength | Counted exactly from the messages | Descriptive | not needed |
-| Style matching | Counted with published word lists | Descriptive | Its own earlier and later halves of each history (stability) |
-| Formality words | Counted with published word lists | Descriptive | The reviewing model's formality rating of each person, from the traits check |
-| Politeness in English messages | Counted with published word lists | Descriptive | The reviewing model's politeness ratings (your messages); The reviewing model's politeness ratings (their messages) |
-| Values words | Counted with published word lists | Descriptive | not needed |
-| What the words are about | Counted with published word lists | Descriptive | not needed |
-| Mood of the messages | A classifier model | AI, not checked | nothing yet |
-| Emotions in the messages | A classifier model | AI, not checked | nothing yet |
-| Formality from a classifier model | A classifier model | AI, not checked | The reviewing model's formality rating of each person, from the traits check |
-| Follow-up questions in conversations | The local model | AI, not checked | The reviewing model's conversation labels (follow-up questions you asked); The reviewing model's conversation labels (follow-up questions they asked) |
-| Personal sharing in conversations | The local model | AI, not checked | The reviewing model's conversation labels (times you shared something personal); The reviewing model's conversation labels (times they shared something personal) |
-| Disagreements in conversations | The local model | AI, not checked | The reviewing model's conversation labels (whether the two sides disagreed) |
-| Conversation summaries | The local model | AI, not checked | nothing yet |
-| Topics | The local model | AI, not checked | nothing yet |
-| Things left open | The local model | AI, not checked | nothing yet |
-| Openness | The local model | AI, not checked | The reviewing model's trait ratings |
-| Conscientiousness | The local model | AI, not checked | The reviewing model's trait ratings |
-| Extraversion | The local model | AI, not checked | The reviewing model's trait ratings |
-| Agreeableness | The local model | AI, not checked | The reviewing model's trait ratings |
-| Emotional stability | The local model | AI, not checked | The reviewing model's trait ratings |
-| Directness | The local model | AI, not checked | The reviewing model's trait ratings |
-| Warmth | The local model | AI, not checked | The reviewing model's trait ratings |
-| Formality | The local model | AI, not checked | The reviewing model's trait ratings |
-| Writes at length | The local model | AI, not checked | The reviewing model's trait ratings |
-| Humour | The local model | AI, not checked | The reviewing model's trait ratings |
-| Asks questions | The local model | AI, not checked | The reviewing model's trait ratings |
-| Responsiveness | The local model | AI, not checked | The reviewing model's trait ratings |
-| Politeness | The local model | AI, not checked | The reviewing model's trait ratings |
-| Self-disclosure | The local model | AI, not checked | The reviewing model's trait ratings |
-| Closeness | The local model | AI, not checked | The reviewing model's trait ratings |
-| Interests | The local model | AI, not checked | nothing yet |
-| What seems to matter to them | The local model | AI, not checked | nothing yet |
-| Humour styles | The local model | AI, not checked | nothing yet |
-| Conflict handling | The local model | AI, not checked | The reviewing model's conflict style for each person, from the traits check |
-| Your own profile | The local model | AI, not checked | nothing yet |
+| Messages, words and turns | Counted exactly from the messages | Counted | not needed |
+| Share of your messaging | Counted exactly from the messages | Counted | not needed |
+| Days active and conversations | Counted exactly from the messages | Counted | not needed |
+| Reply time | Counted exactly from the messages | Counted | not needed |
+| Questions and unanswered messages | Counted exactly from the messages | Counted | not needed |
+| Emoji | Counted exactly from the messages | Counted | not needed |
+| Tie strength | Counted exactly from the messages | Counted | not needed |
+| Style matching | Counted with published word lists | Counted | Its own earlier and later halves of each history (stability) |
+| Formality words | Counted with published word lists | Counted | The reviewing model's formality rating of each person, from the traits check |
+| Politeness in English messages | Counted with published word lists | Counted | The reviewing model's politeness ratings (your messages); The reviewing model's politeness ratings (their messages) |
+| Values words | Counted with published word lists | Counted | not needed |
+| What the words are about | Counted with published word lists | Counted | not needed |
+| Mood of the messages | A classifier model | Model, not checked | nothing yet |
+| Emotions in the messages | A classifier model | Model, not checked | nothing yet |
+| Formality from a classifier model | A classifier model | Model, not checked | The reviewing model's formality rating of each person, from the traits check |
+| Follow-up questions in conversations | The local model | Model, not checked | The reviewing model's conversation labels (follow-up questions you asked); The reviewing model's conversation labels (follow-up questions they asked) |
+| Personal sharing in conversations | The local model | Model, not checked | The reviewing model's conversation labels (times you shared something personal); The reviewing model's conversation labels (times they shared something personal) |
+| Disagreements in conversations | The local model | Model, not checked | The reviewing model's conversation labels (whether the two sides disagreed) |
+| Conversation summaries | The local model | Model, not checked | nothing yet |
+| Topics | The local model | Model, not checked | nothing yet |
+| Things left open | The local model | Model, not checked | nothing yet |
+| Openness | The local model | Model, not checked | The reviewing model's trait ratings |
+| Conscientiousness | The local model | Model, not checked | The reviewing model's trait ratings |
+| Extraversion | The local model | Model, not checked | The reviewing model's trait ratings |
+| Agreeableness | The local model | Model, not checked | The reviewing model's trait ratings |
+| Emotional stability | The local model | Model, not checked | The reviewing model's trait ratings |
+| Directness | The local model | Model, not checked | The reviewing model's trait ratings |
+| Warmth | The local model | Model, not checked | The reviewing model's trait ratings |
+| Formality | The local model | Model, not checked | The reviewing model's trait ratings |
+| Writes at length | The local model | Model, not checked | The reviewing model's trait ratings |
+| Humour | The local model | Model, not checked | The reviewing model's trait ratings |
+| Asks questions | The local model | Model, not checked | The reviewing model's trait ratings |
+| Responsiveness | The local model | Model, not checked | The reviewing model's trait ratings |
+| Politeness | The local model | Model, not checked | The reviewing model's trait ratings |
+| Self-disclosure | The local model | Model, not checked | The reviewing model's trait ratings |
+| Closeness | The local model | Model, not checked | The reviewing model's trait ratings |
+| Interests | The local model | Model, not checked | nothing yet |
+| What seems to matter to them | The local model | Model, not checked | nothing yet |
+| Humour styles | The local model | Model, not checked | nothing yet |
+| Conflict handling | The local model | Model, not checked | The reviewing model's conflict style for each person, from the traits check |
+| Your own profile | The local model | Model, not checked | nothing yet |
 
 <!-- /check-status -->
 
