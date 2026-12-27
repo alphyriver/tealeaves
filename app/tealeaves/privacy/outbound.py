@@ -67,7 +67,7 @@ PURPOSES = {
 
 
 def purpose_label(purpose: str | None) -> str:
-    purpose = purpose or ""
+    purpose = (purpose or "").removeprefix("outside:")  # as a request to the outside model is logged
     if purpose.startswith("mcp:"):
         return "MCP " + purpose[4:].replace("_", " ")
     return PURPOSES.get(purpose, purpose.replace("_", " ").capitalize() or "Request")

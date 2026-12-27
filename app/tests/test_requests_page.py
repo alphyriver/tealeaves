@@ -276,3 +276,18 @@ def test_a_visit_runs_no_anonymiser_until_an_example_is_asked_for(conn, key, mon
     assert calls == [""] and "Once you have messages here" in page
     client.get("/requests/checks", params={"text": "hello there"})
     assert calls == ["", "hello there"]
+
+
+def test_a_request_to_the_outside_model_has_the_name_its_kind_has_everywhere(conn):
+    """#438: also one logged under the wrong name before, which the page puts right."""
+    from tealeaves.privacy import outbound
+    for purpose, what in (("outside:session_summary", "Outside:session summary"),
+                          ("outside:topics", "Outside:topics: 2 messages"),
+                          ("outside:person_labels", outbound.describe("outside:person_labels", {"system": "s"}))):
+        conn.execute("""INSERT INTO outbound_log (destination, purpose, payload_hash, token_count, what, size_bytes)
+                        VALUES ('outside', %s, 'h', 10, %s, 40)""", (purpose, what))
+    conn.commit()
+    for path in ("/requests", "/requests/sent"):
+        page = _flat(_client().get(path).text)
+        assert "Conversation summary" in page and "Topics: 2 messages" in page and "How someone comes across" in page
+        assert "Outside:" not in page
