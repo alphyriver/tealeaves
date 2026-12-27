@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, config as cfg, db, eligible, llm as llm_client
+from ... import ask as ask_store, config as cfg, db, embedding, llm as llm_client
 from .shared import render, _tz_name
 from .status import _gpu_paused
 
@@ -19,20 +19,6 @@ def _ask_people(conn) -> list[tuple[int, str]]:
     return conn.execute(
         """SELECT id, display_name FROM persons WHERE tracked AND NOT excluded AND forgotten_at IS NULL
              AND id IS DISTINCT FROM %s ORDER BY lower(display_name), id""", (db.me_person_id(conn),)).fetchall()
-
-
-def _ask_coverage(conn) -> tuple[int, int, int]:
-    """(conversations a question can reach, summarised conversations that may be searched, summarised ones left out
-    because their chat or person is kept out): a summary is reachable once embedded."""
-    embed = llm_client.embed_alias(cfg.Config.load(conn))
-    return conn.execute(
-        f"""SELECT count(e.id) FILTER (WHERE {eligible.CONVERSATION}), count(*) FILTER (WHERE {eligible.CONVERSATION}),
-                   count(*) FILTER (WHERE NOT {eligible.CONVERSATION})
-           FROM findings f JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
-           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-           LEFT JOIN embeddings e ON e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
-                AND e.finding_id = f.id
-           WHERE f.kind = 'summary' AND f.superseded_by IS NULL""", (embed,)).fetchone()
 
 
 @router.get("/ask", response_class=HTMLResponse)
@@ -47,13 +33,15 @@ def _ask_form(request: Request, error: str | None = None, deleted: str | None = 
         tz = ZoneInfo(_tz_name(conn))
         rows, total = ask_store.recent(conn), ask_store.count(conn)
         people = _ask_people(conn)
-        reachable, summarised, kept_out = _ask_coverage(conn)
+        alias = llm_client.embed_alias(cfg.Config.load(conn))
+        reachable, summarised, kept_out = ask_store.coverage(conn, alias)
+        replaced = reachable < summarised and embedding.being_replaced(conn, alias)
         # questions run on the GPU queue: while a one-off job holds it, say so where a question waits
         hold = _gpu_paused(conn, tz) if any(r["state"] == "waiting" for r in rows) else None
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
     page = render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
-                  summarised=summarised, kept_out=kept_out, error=error, deleted=deleted, hold=hold,
+                  summarised=summarised, kept_out=kept_out, replaced=replaced, error=error, deleted=deleted, hold=hold,
                   form=draft or {"q": "", "person": "", "date_from": "", "date_to": ""})
     page.status_code = status
     return page

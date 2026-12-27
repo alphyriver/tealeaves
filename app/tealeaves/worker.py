@@ -14,7 +14,7 @@ import time
 import traceback
 
 from . import config as cfg
-from . import check_jobs, check_status, db, health, jobs, logs, rebuild, runs
+from . import check_jobs, check_status, db, embedding, health, jobs, logs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelServerDown, ModelTooSlow, embed_alias
 from .metrics import push
@@ -83,11 +83,9 @@ def h_metrics_push(conn, c, job_id, scope):
 
 def _queue_indexing(conn, c) -> None:
     """Index summaries that have no vector made from them, at start: after the upgrade that records which summary a
-    vector was made from (#278), nothing else would until the next import."""
-    if c.get("analysis.embeddings", True) and conn.execute(
-            """SELECT 1 FROM findings f WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
-                 SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
-                   AND e.finding_id = f.id) LIMIT 1""", (embed_alias(c),)).fetchone():
+    vector was made from (#278), nothing else would until the next import. The CPU queue's first pass looks whether
+    another embedding model is in place (#390)."""
+    if c.get("analysis.embeddings", True) and embedding.unindexed(conn, embed_alias(c)):
         jobs.enqueue(conn, "embed_sessions", {}, priority=95)
 
 
@@ -200,7 +198,7 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
     restarting, say) doesn't end the loop: it reconnects, puts the job it was on back, and carries on (#236)."""
     ran = 0
     conn = db.connect()
-    state = {"budget_checked": 0.0}
+    state = {"budget_checked": 0.0, "embedding_checked": 0.0}
     tries = 0
     while not stop.is_set():
         try:
@@ -222,7 +220,7 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
 
 def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
     """One pass of loop(): "ran" a job, "waited" (nothing to do), or "empty" when once=True and nothing is left.
-    state carries when this thread last checked the outside model budget."""
+    state carries when this thread last checked the outside model budget and the embedding model."""
     c = cfg.Config.load(conn)
     conn.commit()
     if queue == "cpu" and time.time() - state["budget_checked"] > 60:  # one thread is enough
@@ -232,6 +230,10 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         if (n := outbound.release_gate_waits(conn, c)):
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
+        conn.commit()
+    if queue == "cpu" and time.time() - state["embedding_checked"] > embedding.CHECK_SECONDS:
+        state["embedding_checked"] = time.time()
+        embedding.check(conn, c)  # another model behind the embedding alias: its index starts now (#390)
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
     leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)

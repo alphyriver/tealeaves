@@ -34,7 +34,7 @@ from starlette.routing import Mount, Route
 
 from .. import check_jobs, check_status
 from .. import config as cfg
-from .. import db, eligible
+from .. import db, eligible, embedding
 from ..analysis import llm_jobs
 from ..analysis.sessions import SUMMARY_READ
 from ..api import guard
@@ -806,7 +806,8 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
         from ..llm import LLM
         llm = LLM(c, conn)
         try:
-            vector = llm.embed([query])[0]  # the local model only: the query never leaves this server
+            # the local model only: the query never leaves this server
+            model, (vector,) = embedding.vectors(conn, llm, [query])
         except Exception as e:
             raise Refused(f"The search model isn't answering, so search can't run now ({type(e).__name__}).") from None
         finally:
@@ -817,15 +818,18 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
                        e.vector <=> %s::vector AS distance
                 FROM embeddings e JOIN ({_replace_select(_SUMMARY_FROM)}) q ON q.sid = e.ref_id AND q.fid = e.finding_id
                 JOIN findings f ON f.id = q.fid JOIN sessions s ON s.id = q.sid
-                WHERE e.scope = 'session' AND e.model = %s
+                WHERE e.scope = 'session' AND e.model = %s AND e.embedding_model_id = %s
                 ORDER BY distance, s.id LIMIT %s""",
-            (json.dumps(vector), pid, pid, llm.embed_alias, SEARCH_MATCHES)).fetchall()
+            (json.dumps(vector), pid, pid, llm.embed_alias, model, SEARCH_MATCHES)).fetchall()
+        replaced = embedding.being_replaced(conn, llm.embed_alias)
         page, more = _page(rows, cursor)
         anon = Anonymiser(conn, c)
         items = [{**_summary_item(c, anon, r, now), "closeness": round(1 - float(r[6]), 3)} for r in page]
     return _respond("search", {"query": query, "matches": items, "total": len(rows), "next_cursor": more,
                                "notes": "closeness is 1 minus the cosine distance between the query's embedding and "
-                                        "the summary's: higher is closer."}, keep=frozenset({"notes"}))
+                                        "the summary's: higher is closer." + (
+                                            " The embedding model changed, so conversations are being indexed again: "
+                                            "those not done yet can't be found." if replaced else "")}, keep=frozenset({"notes"}))
 
 
 def _replace_select(from_clause: str) -> str:

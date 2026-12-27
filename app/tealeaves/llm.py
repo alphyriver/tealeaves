@@ -66,8 +66,8 @@ _CJK = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U0002fff
 
 
 def embed_alias(c: cfg.Config) -> str:
-    """The LiteLLM alias of the embedding model (analysis.models.embed): what the embeddings are stored under and
-    searched by, so every reader of the embeddings table asks for the same one."""
+    """The LiteLLM alias of the embedding model (analysis.models.embed). The embeddings are stored under it, with the
+    model behind it (embedding.py), and every reader of the embeddings table asks for both."""
     return c.get("analysis.models.embed") or "local-embed"
 
 
@@ -378,6 +378,28 @@ class LLM:
                                    {"role": "user", "content": f"That did not match the JSON schema ({str(e)[:300]}). "
                                                                "Reply with only the corrected JSON."}]
         raise LLMError(f"{job_type}: output did not match schema after retry: {last_err}")
+
+    def embed_identity(self) -> tuple[str, str | None]:
+        """(model, revision) behind the embedding alias now (runs.model_behind). A gateway that doesn't answer raises
+        ModelServerDown, as the model behind it isn't known then; one that answers but doesn't list its models (another
+        gateway, or a key that may not ask) leaves the alias as the name."""
+        from . import runs
+        try:
+            routes = runs.read_routes(self.c)
+        except httpx.HTTPStatusError as e:
+            if e.response.status_code >= 500:
+                raise ModelServerDown(f"the model gateway isn't answering ({e.response.status_code})") from e
+            routes = None
+        except httpx.HTTPError as e:
+            raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}") from e
+        except ValueError:
+            routes = None
+        try:
+            served = runs.model_server_models(self.c)
+        except ValueError:  # a kind of server it doesn't know
+            served = None
+        given = (self.c.get("llm.model_server.ids") or {}).get(self.embed_alias)
+        return runs.model_behind(routes, served, self.embed_alias, str(given) if given else None)
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         t0 = time.monotonic()
