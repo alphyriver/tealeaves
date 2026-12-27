@@ -47,7 +47,8 @@ def forgotten_ids(conn) -> set[int]:
 def forget(conn, pid: int) -> dict:
     """Forget person pid. Raises LookupError for an unknown person and ValueError for yourself.
 
-    The caller removes their VictoriaMetrics series after commit (metrics.push.forget_person).
+    The caller removes their VictoriaMetrics series after commit (metrics.push.forget_people) and shows what it returns:
+    what is left to do where that failed.
     """
     if pid == db.me_person_id(conn):
         raise ValueError("you can't forget yourself")
