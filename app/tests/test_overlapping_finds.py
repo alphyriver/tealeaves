@@ -17,25 +17,21 @@ def _apply(text: str, *finds) -> str:
                                        for w, kind, rep, src in finds])[0]
 
 
-ONE_NAME, PART = "known_alone", "known"   # a contact saved under one name, and a part of a longer one
-
-
-@pytest.mark.parametrize("text,known,found,alone,part", [
-    ("met Zorbina Quellmark today", "Zorbina", "Zorbina Quellmark", "met Person_001 today", "met Person_001 [NAME] today"),
-    ("met zorbina quellmark today", "zorbina", "zorbina quellmark", "met Person_001 today", "met Person_001 [NAME] today"),
-    ("with Hugo Quellmark, then", "Quellmark", "Hugo Quellmark", "with Person_001, then", "with [NAME] Person_001, then"),
-    ("ask old zorbina quellmark-lee.", "zorbina", "old zorbina quellmark-lee", "ask Person_001.",
-     "ask [NAME] Person_001 [NAME]."),
-    ("昨天和陈小明明吃饭", "小明", "陈小明明", "昨天和Person_001吃饭", "昨天和[NAME] Person_001 [NAME]吃饭"),
-    # never over a line's end; no word is left over; and an owner's 's stays
-    ("Zorbina\nKit Moe: hi", "Zorbina", "Zorbina\nKit Moe", "Person_001\n[NAME]: hi", "Person_001\n[NAME]: hi"),
-    ("Zorbina (Quellmark) hi", "Zorbina", "Zorbina (", "Person_001 (Quellmark) hi", "Person_001 (Quellmark) hi"),
-    ("Zorbina's sister", "Zorbina", "Zorbina's", "Person_001's sister", "Person_001's sister"),
-], ids=["inside", "lower case", "at the end", "both sides", "Chinese", "two lines", "no words over", "'s"])
-def test_a_known_part_of_a_longer_find(text, known, found, alone, part):
-    """Someone with one name is that person, whatever their surname. Beside a part of a longer name it could be another."""
-    for source, out in ((ONE_NAME, alone), (PART, part)):
-        assert _apply(text, (known, "person", "Person_001", source), (found, "person", "Person_007", "name_model")) == out
+@pytest.mark.parametrize("text,known,found,out", [
+    ("met Zorbina Quellmark today", "Zorbina", "Zorbina Quellmark", "met Person_001 [NAME] today"),
+    ("met zorbina quellmark today", "zorbina", "zorbina quellmark", "met Person_001 [NAME] today"),
+    ("with Hugo Quellmark, then", "Quellmark", "Hugo Quellmark", "with [NAME] Person_001, then"),
+    ("ask old zorbina quellmark-lee.", "zorbina", "old zorbina quellmark-lee", "ask [NAME] Person_001 [NAME]."),
+    ("昨天和陈小明明吃饭", "小明", "陈小明明", "昨天和[NAME] Person_001 [NAME]吃饭"),
+    # never over a line's end; no word is left over; an owner's 's and an "and" stay
+    ("Zorbina\nKit Moe: hi", "Zorbina", "Zorbina\nKit Moe", "Person_001\n[NAME]: hi"),
+    ("Zorbina (Quellmark) hi", "Zorbina", "Zorbina (", "Person_001 (Quellmark) hi"),
+    ("Zorbina's sister", "Zorbina", "Zorbina's", "Person_001's sister"),
+    ("saw Zorbina and Kit", "Zorbina", "Zorbina and Kit", "saw Person_001 and [NAME]"),
+    ("saw Kit and Zorbina", "Zorbina", "Kit and Zorbina", "saw [NAME] and Person_001"),
+], ids=["inside", "lower case", "at the end", "both sides", "Chinese", "two lines", "no words over", "'s", "and", "and before"])
+def test_a_known_part_of_a_longer_find(text, known, found, out):
+    assert _apply(text, (known, "person", "Person_001", "known"), (found, "person", "Person_007", "name_model")) == out
 
 
 @pytest.mark.parametrize("text,first,second,out", [
@@ -55,14 +51,14 @@ def test_an_overlap_on_one_side_of_the_same_kind():
 @pytest.mark.parametrize("change", [str, str.lower])
 def test_three_checks_at_once(change):
     text = change("Mail zor@example.com Zorbina Quellmark of Quellmark Lane")
-    assert _apply(text, (change("zor@example.com"), "email", "[EMAIL]", "regex"), (change("Zorbina"), "person", "Person_001", PART),
+    assert _apply(text, (change("zor@example.com"), "email", "[EMAIL]", "regex"), (change("Zorbina"), "person", "Person_001", "known"),
                   (change("zor@example.com Zorbina Quellmark"), "person", "Person_007", "name_model"),
                   (change("Zorbina Quellmark of Quellmark Lane"), "place", "Place_002", "presidio")) == \
         change("Mail ") + "[EMAIL] Person_001 Place_002"
 
 
 def test_two_people_in_one_find_stay_two():
-    assert _apply("Ana van Ben came", ("Ana", "person", "Person_001", PART), ("Ben", "person", "Person_002", PART),
+    assert _apply("Ana van Ben came", ("Ana", "person", "Person_001", "known"), ("Ben", "person", "Person_002", "known"),
                   ("Ana van Ben", "person", "Person_007", "presidio")) == "Person_001 [NAME] Person_002 came"
 
 
@@ -73,13 +69,14 @@ def test_a_surname_that_anyone_could_have_gives_way_to_a_full_name():
 
 @pytest.mark.parametrize("text,out", [
     ("去小明Person_002家", "去Person_001 Person_002家"), ("去Person_002小明家", "去Person_002 Person_001家"),
-    ("Person_002, 小明家", "Person_002, Person_001家"), ("小明家", "Person_001家")])
+    ("Person_002, 小明家", "Person_002, Person_001家"), ("小明家", "Person_001家"), ("去小明Name_004家", "去Person_001 Name_004家"),
+    ("去Self小明家", "去Self Person_001家")])
 def test_stand_ins_side_by_side_stay_two(text, out):
     """One of them can be from an earlier pass."""
     assert _apply(text, ("小明", "person", "Person_001", "known")) == out
 
 
-def _anon(conn, *full, kind="person", detector=True):
+def _anon(conn, *full, detector=True):
     from tealeaves import config as cfg
 
     class Finds:
@@ -93,11 +90,36 @@ KEYS = an.Keyring(Fernet.generate_key().decode())
 
 @needs_db
 @pytest.mark.parametrize("name,full", [("Zorbina", "Zorbina Quellmark"), ("Zorbina", "zorbina quellmark"), ("小明", "陈小明")])
-def test_a_known_person_keeps_their_stand_in_each_time(conn, name, full):
-    """The full name is saved as a find the first time, and the person is still the known one the next."""
-    conn.execute("INSERT INTO persons (display_name) VALUES (%s)", (name,))
-    for detector in (True, True, False):
-        assert _anon(conn, full, detector=detector).clean_text(f"和 {full} 吃饭", False)[0] == "和 Person_001 吃饭"
+def test_a_known_person_keeps_their_stand_in(conn, name, full):
+    pid = conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (name,)).fetchone()[0]
+    a = _anon(conn, full)
+    out = a.clean_text(f"met {full} today", False)[0]
+    assert a.person_token(pid) in out and "[NAME]" in out and not re.search("(?i)zorb|quell|[陈小明]", out)
+
+
+@needs_db
+def test_the_rest_of_a_name_is_replaced_wherever_it_is(conn):
+    """The words beside a known name go by the rules of the capitalised words: numbered for an outside model, and
+    replaced in lower case too, also where no check found them."""
+    conn.execute("INSERT INTO persons (display_name) VALUES ('Zorbina')")
+    a = _anon(conn, "Zorbina Quellmark")
+    texts = ["met Zorbina Quellmark", "quellmark is late"]
+    words: dict[str, str] = {}
+    out = a._clean_all(texts, False, True, set(), numbered=words)
+    assert out[texts[0]][1].endswith(" [NAME_1]") and out[texts[1]][1] == "[NAME_1] is late" and words == {"[NAME_1]": "Quellmark"}
+    conn.execute("DELETE FROM pseudonyms WHERE source = 'name_model'")
+    a = _anon(conn, "Zorbina Quellmark")
+    out = a._clean_all(texts, False, True, set())
+    assert out[texts[0]][1].endswith(" [NAME]") and out[texts[1]][1] == "[NAME] is late"
+
+
+@needs_db
+def test_two_contacts_whose_names_overlap_both_stay(conn):
+    ids = [conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (n,)).fetchone()[0]
+           for n in ("Mei Ling Tann", "Ling Tann Hockk")]
+    a = _anon(conn, detector=False)
+    first, second = map(a.person_token, ids)
+    assert a.clean_text("Mei Ling Tann Hockk", False)[0] == f"{first} {second}"
 
 
 @needs_db
