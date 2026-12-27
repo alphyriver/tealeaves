@@ -382,8 +382,9 @@ def test_anonymiser_eval_stops_without_saving_when_the_name_model_fails_once(con
 def test_anonymiser_eval_says_when_the_extra_check_didnt_answer(conn, secrets, no_presidio, monkeypatch, capsys, model):
     import tealeaves.llm
     from tealeaves import config as cfg
-    from tealeaves.privacy import anonymiser, names
+    from tealeaves.privacy import anonymiser, gate, names
     _archive_with_names(conn)
+    monkeypatch.setattr(gate, "reader_model", lambda c: {"model": "ollama/reader", "revision": None})
 
     class Sweep:
         def __init__(self, c, conn=None):
@@ -521,6 +522,43 @@ def test_the_measurement_reads_what_training_reads_and_keeps_the_other_passes(co
         _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "gliner")
     state = cfg.get_state(conn, "anonymiser_archive_recall")
     assert state["mentions"] == 3 and state["passes"] == gate.passes(cfg.Config.load(conn))
+
+
+def test_a_measurement_is_dropped_when_another_model_was_put_behind_the_name_meanwhile(conn, secrets, monkeypatch, capsys):
+    """#457: half of the figure would be the old model's."""
+    from tealeaves import config as cfg
+    from tealeaves import llm
+    from tealeaves.privacy import gate, names
+
+    class Quiet:
+        def complete_json(self, *a, **k):
+            return {"items": []}
+
+    _archive_with_names(conn)
+    model = _NameModel(["espie"])
+    model.kind, model.name = "gliner", "test/gliner"
+    monkeypatch.setattr(names, "load", lambda c, kind: model)
+    monkeypatch.setattr(llm, "LLM", lambda c, conn=None: Quiet())
+    behind = {"now": iter([])}
+    monkeypatch.setattr(gate, "reader_model", lambda c: next(behind["now"], None))
+
+    def measure(*models):
+        behind["now"] = iter([m and {"model": m, "revision": None} for m in models])
+        with pytest.raises(SystemExit) as e:
+            _run("anonymiser-eval", "--archive", "--name-model", "gliner")
+        return e.value.code
+
+    assert "another model was put behind" in measure("a", "b")
+    assert cfg.get_state(conn, "anonymiser_archive_recall") is None
+    assert "another model was put behind" in measure("a", None)
+    assert cfg.get_state(conn, "anonymiser_archive_recall") is None
+    measure("a", "a")
+    assert cfg.get_state(conn, "anonymiser_archive_recall")["made_with"]["reader"] == {"model": "a", "revision": None}
+    assert gate.UNKNOWN_READER not in capsys.readouterr().out
+    measure(None, None)   # the counts are still worth reading
+    assert gate.UNKNOWN_READER in capsys.readouterr().out
+    conn.rollback()
+    assert cfg.get_state(conn, "anonymiser_archive_recall")["made_with"]["reader"] is None
 
 
 def test_a_hyphenated_name_half_replaced_counts_as_missed_on_the_archive(conn, secrets):

@@ -15,6 +15,7 @@ text is kept or logged here, and the service answers with offsets only.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -24,6 +25,8 @@ import threading
 from pathlib import Path
 
 from pydantic import BaseModel
+
+from .. import logs
 
 log = logging.getLogger(__name__)
 
@@ -145,14 +148,51 @@ def _threads(torch, device: str) -> None:
 
 
 # What tells one serving model from another.
-IDENTITY_KEYS = ("kind", "model", "threshold", "trained_at", "archive_id", "groups")
+IDENTITY_KEYS = ("kind", "model", "threshold", "trained_at", "archive_id", "groups", "weights", "library")
+
+
+def version(package: str) -> str | None:
+    """The installed version of a package, or None."""
+    from importlib import metadata
+
+    try:
+        return metadata.version(package)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def _library(package: str) -> str | None:
+    return f"{package} {v}" if (v := version(package)) else None
+
+
+def _weights_of(model: str) -> str | None:
+    """A short hash of the weights that GLiNER loads for a name or a folder, or None when they can't be found. The download
+    cache names a large file by its hash, so it is read only where it doesn't."""
+    for name in ("model.safetensors", "pytorch_model.bin"):  # in GLiNER's own order
+        if Path(model).is_dir():
+            found = Path(model) / name
+        else:
+            try:
+                from huggingface_hub import try_to_load_from_cache
+            except ImportError:
+                return None
+            found = try_to_load_from_cache(model, name)
+        if isinstance(found, (str, Path)) and Path(found).is_file():
+            stored = Path(os.path.realpath(found)).name
+            if not re.fullmatch(r"[0-9a-f]{64}", stored):
+                with open(found, "rb") as f:
+                    stored = hashlib.file_digest(f, "sha256").hexdigest()
+            return stored[:12]
+    return None
 
 
 def identity(detector) -> dict:
     """What a detector is, so a measurement can be tied to the model it measured: its kind, model and threshold, and
     for a trained model when it was trained, on which archive (cfg.archive_id, None when its weights don't say) and
-    which people it held out (seed and test share), or in how many groups it was measured instead (#316)."""
+    which people it held out (seed and test share), or in how many groups it was measured instead (#316). Also the
+    weights behind GLiNER's name, and the version of the library that runs either (#457)."""
     out = {"kind": detector.kind, "model": detector.name, "threshold": getattr(detector, "threshold", None)}
+    out |= {k: v for k in ("weights", "library") if (v := getattr(detector, k, None))}
     meta = getattr(detector, "meta", None)
     if meta:
         out.update(_training(meta))
@@ -168,7 +208,9 @@ def _training(meta: dict) -> dict:
 
 def trained_identity(meta: dict, threshold: float) -> dict:
     """identity() of the weights meta describes, once a service loads them with this threshold."""
-    return {"kind": TrainedDetector.kind, "model": meta["name"], "threshold": threshold, **_training(meta)}
+    library = _library("transformers")
+    return {"kind": TrainedDetector.kind, "model": meta["name"], "threshold": threshold,
+            **({"library": library} if library else {}), **_training(meta)}
 
 
 def read_meta(path) -> dict:
@@ -193,6 +235,7 @@ class GlinerDetector:
         self.threshold = threshold
         self.batch_size = batch_size
         self.model = GLiNER.from_pretrained(model)
+        self.weights, self.library = _weights_of(model), _library("gliner")
         self.device = _device(torch, device)
         _threads(torch, self.device)
         self.model.to(self.device)
@@ -244,6 +287,7 @@ class TrainedDetector:
         self.max_length, self.stride, self.batch_size = max_length, stride, batch_size
         self.tokenizer, self.model = tokenizer, model
         self.outside = int(self.model.config.label2id.get("O", 0))
+        self.library = _library("transformers")
         self.device = _device(torch, device)
         _threads(torch, self.device)
         self.model.to(self.device)
@@ -295,7 +339,7 @@ class RemoteDetector:
 
     def __init__(self, url: str, timeout: float = 60.0):
         self.url = url.rstrip("/")
-        self.name = self.url
+        self.name = logs.plain_address(self.url)
         self.timeout = timeout
 
     def health(self) -> dict:
@@ -341,7 +385,7 @@ class RemoteDetector:
                     raise ValueError("an answer for each text was expected")
                 got = [[(int(s), int(e), float(p)) for s, e, p in row] for row in spans]
             except Exception as e:
-                raise NameModelUnavailable(f"the name model at {self.url} didn't answer ({type(e).__name__})") from None
+                raise NameModelUnavailable(f"the name model at {self.name} didn't answer ({type(e).__name__})") from None
             out += got
         return out
 

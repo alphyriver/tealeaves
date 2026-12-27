@@ -27,17 +27,12 @@ import argparse
 import asyncio
 import contextlib
 import json
-import logging
 import os
 import random
 import signal
 import sys
 import time
 from pathlib import Path
-
-
-def _setup_logging():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
 def cmd_migrate(a):
@@ -232,7 +227,7 @@ def _name_detector(conn, c, kind: str):
             sys.exit(f"anonymiser-eval: the names service at {detector.url} is outside your network, so nothing is sent to it")
         h = detector.health()
         if not h.get("ok"):
-            sys.exit(f"anonymiser-eval: the names service at {detector.url} isn't answering")
+            sys.exit(f"anonymiser-eval: the names service at {detector.name} isn't answering")
         model = {k: v for k, v in h.items() if k != "ok"}
     else:
         try:
@@ -275,6 +270,9 @@ def cmd_anonymiser_eval(a):
                     else contextlib.nullcontext())
             passes = gate.passes(c)
             with hold as keep:
+                made_with = gate.made_with(c, fresh=True)  # now, as the wait for the GPU can be long
+                if not a.no_sweep and not made_with["reader"]:
+                    print(gate.UNKNOWN_READER)
                 detector, split, model = _name_detector(conn, c, kind)
                 try:
                     r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector,
@@ -284,9 +282,13 @@ def cmd_anonymiser_eval(a):
                              f"answers")
                 problem = gate.archive_problem(conn, model) if model else None
             conn.rollback()  # nothing found here is kept
+            if not a.no_sweep and gate.made_with(c, fresh=True) != made_with:
+                sys.exit("anonymiser-eval: stopped, and nothing was saved: another model was put behind your own model's "
+                         "name while it ran, or which one it is couldn't be told. Run it again")
             with db.tx() as c2:
                 cfg.set_state(c2, "anonymiser_archive_recall",
-                              {**r, "at": time.time(), "sweep": not a.no_sweep, "model": model, "passes": passes})
+                              {**r, "at": time.time(), "sweep": not a.no_sweep, "model": model, "passes": passes,
+                               "made_with": made_with})
         if not r["mentions"]:
             print(f"no message mentions any of {r['names']} contacts' first names or nicknames")
             sys.exit(0)
@@ -854,8 +856,9 @@ def cmd_config_env(a):
 
 def main(argv=None):
     from . import config as cfg
+    from . import logs
 
-    _setup_logging()
+    logs.setup()
     cfg.take_compose_settings()
     p = argparse.ArgumentParser(prog="tealeaves", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)

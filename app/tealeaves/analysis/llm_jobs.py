@@ -769,9 +769,10 @@ def topics_per_call(bud: tb.Budget, last_ref: str) -> int:
     The answer names at most MAX_TOPICS topics of TOPIC_NAME_CHARS each, then one entry a session with at most
     TOPICS_PER_SESSION positions (#59). An entry costs its tokens counted with the model, and at least one token a
     character of its compact form, which also covers tokenizers that split numbers into single digits and a model
-    that indents its JSON."""
-    entry = json.dumps({"ref": last_ref, "topics": [MAX_TOPICS - 1] * TOPICS_PER_SESSION}) + ", "
-    cost = max(bud.count(entry), len(entry))
+    that indents its JSON; where tokens are only estimated, the indented form can count for more than that."""
+    entry = {"ref": last_ref, "topics": [MAX_TOPICS - 1] * TOPICS_PER_SESSION}
+    compact = json.dumps(entry) + ", "
+    cost = max(bud.count(compact), len(compact), bud.count(json.dumps([entry], indent=2)))
     names = bud.count(json.dumps({"topics": ["x" * TOPIC_NAME_CHARS] * MAX_TOPICS, "sessions": []}))
     return max(1, (bud.answer - names) // cost)
 
@@ -833,7 +834,8 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         except LLMError as e:
             ctx.carry_on(e)
             # The batches that worked are kept (#59); this one is counted and said why, in counts only.
-            failed.append(f"call {n} of {len(batches)}: {e}{_answer_shape(ctx.llm)}")
+            shape = "" if isinstance(e, tb.PromptTooLong) else _answer_shape(ctx.llm)  # else the last answer is another call's
+            failed.append(f"call {n} of {len(batches)}: {e}{shape}")
             continue
         names = [str(t).strip().lower() for t in res.get("topics", [])][:MAX_TOPICS]
         for entry in res.get("sessions", []):

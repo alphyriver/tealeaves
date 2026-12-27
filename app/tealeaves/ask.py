@@ -10,7 +10,7 @@ from __future__ import annotations
 from datetime import date
 
 from . import config as cfg
-from . import eligible, embedding, jobs
+from . import eligible, embedding, jobs, logs
 from .analysis.sessions import SESSION_MESSAGES, SUMMARY_READ
 from .llm import embed_alias
 from .privacy import gate
@@ -85,7 +85,7 @@ def _row(r) -> dict:
     else:
         state = "failed"  # the job failed, or is gone without an answer
     return {"id": qid, "question": text, "person_id": pid, "person": name, "date_from": start, "date_to": end,
-            "asked": asked, "state": state, "error": error if state == "failed" else None, "attempts": attempts,
+            "asked": asked, "state": state, "error": logs.clean_addresses(error) if error and state == "failed" else None, "attempts": attempts,
             "answer": (payload or {}).get("answer"), "cited": (payload or {}).get("cited", []),
             "model": model, "prompt_version": version, "run_id": run_id, "answered": answered,
             "fit": (ref or {}).get("fit", {}), "read": list(read or []), "job_id": job_id,
