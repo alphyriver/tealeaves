@@ -73,7 +73,7 @@ ROLLUPS_SENT = "metrics_rollups_sent"  # state: {"rollups": fingerprint of the s
 # state: {address: ids of the people whose figures were sent there, or null when an earlier version sent some and didn't
 # note whose}, so that forgetting someone reaches every address that has theirs
 SENT_TO = "metrics_sent_to"
-LEFT = "metrics_left_behind"  # state: {address: ids of people whose series couldn't be deleted there}, asked for once more
+LEFT = "metrics_left_behind"  # state: {address: ids of people whose series couldn't be deleted there}, ask_again tries
 MAYBE_BUNDLED = "metrics_maybe_sent_to_bundled"  # state: true when figures went out before addresses were noted
 BUNDLED = "http://victoriametrics:8428"  # the stack's own (--profile obs): the address up to 0.12.0 when none was set
 USES_BUNDLED = "metrics_uses_bundled"  # state: true for an install from before an address had to be set (#430)
@@ -146,9 +146,10 @@ def _concerned(conn, c, url: str, person_ids: list[int]) -> dict[str, tuple[set[
     return found
 
 
-def _note_sent(conn, url: str, people: set[int], cleared: bool = False) -> None:
+def _note_sent(conn, url: str, people: set[int], cleared: bool = False) -> dict | None:
     """Remember whose figures an address has now: these people's too, or nobody's once it is cleared. Committed at once:
-    a push that fails later has left some there, and nobody waits for the note while the figures go out."""
+    a push that fails later has left some there, and nobody waits for the note while the figures go out. Returns what was
+    noted before."""
     conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (SENT_TO,))
     known, at = cfg.get_state(conn, SENT_TO), _plain(url)
     before = known is None and _sent_before(conn)
@@ -160,21 +161,44 @@ def _note_sent(conn, url: str, people: set[int], cleared: bool = False) -> None:
         cfg.set_state(conn, SENT_TO, {**(known or {}), at: there})
     if cleared:
         _keep_left(conn, at, (cfg.get_state(conn, LEFT) or {}).get(at, []), [])
+        cfg.set_state(conn, ROLLUPS_SENT, None)  # so that a push that stops from here on is sent again
+    conn.commit()
+    return known
+
+
+def _take_back(conn, url: str, people: set[int], before: dict | None) -> None:
+    """Nothing got there after all: forget what was noted for this push."""
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (SENT_TO,))
+    known, at = cfg.get_state(conn, SENT_TO) or {}, _plain(url)
+    if before is None:
+        cfg.set_state(conn, SENT_TO, None)
+    elif at not in before:
+        cfg.set_state(conn, SENT_TO, {a: ids for a, ids in known.items() if a != at})
+    elif before[at] is not None:
+        cfg.set_state(conn, SENT_TO, {**known, at: [i for i in known.get(at, []) if i in before[at] or i not in people]})
     conn.commit()
 
 
 def _send(conn, http, url: str, lines: list[str], people: set[int] = frozenset()) -> None:
-    """people: whose figures the lines hold."""
+    """people: whose figures the lines hold. They are noted first, so that forgetting one of them meanwhile deletes them."""
+    before = _note_sent(conn, url, people)
     try:
         r = http.post(f"{url}/api/v1/import/prometheus", content="\n".join(lines).encode())
     except (httpx.ConnectError, httpx.ConnectTimeout):  # nothing got there: a mistyped address isn't remembered
+        _take_back(conn, url, people, before)
         raise
-    except httpx.HTTPError:
-        _note_sent(conn, url, people)
-        raise
-    if r.status_code < 400 or r.status_code >= 500:
-        _note_sent(conn, url, people)
+    if 400 <= r.status_code < 500:
+        _take_back(conn, url, people, before)
     r.raise_for_status()
+
+
+def _gone_meanwhile(conn, url: str, people: set[int]) -> None:
+    """Someone forgotten or merged away while a push was on its way had figures in it still."""
+    here = {r[0] for r in conn.execute("SELECT id FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL", ([*people],))}
+    if gone := people - here:
+        deleted = _delete_series(url, sorted(gone))
+        _keep_left(conn, _plain(url), deleted, gone - deleted)
+        conn.commit()
 
 
 def due(conn, c) -> bool:
@@ -291,8 +315,8 @@ def push(conn, c, rollups: bool = True, force: bool = False) -> dict:
                 lines = build_lines(conn, c, series)
                 for i in range(0, len(lines), 50_000):
                     _send(conn, http, url, lines[i:i + 50_000], people)
+                _gone_meanwhile(conn, url, people)
                 n += len(lines)
-                cfg.set_state(conn, ROLLUPS_SENT, sent)
                 res["rollups"] = "sent"
         # Per-import and per-day counters are rebuilt from the database each time, so drop their old
         # points first. Gauges read "now" (jobs pending, recall, last import) are only appended,
@@ -303,6 +327,8 @@ def push(conn, c, rollups: bool = True, force: bool = False) -> dict:
         pl = pipeline_lines(conn)
         _send(conn, http, url, pl)
         n += len(pl)
+        if res.get("rollups") == "sent":  # last, as it says that some were sent before addresses were noted
+            cfg.set_state(conn, ROLLUPS_SENT, sent)
         _refresh(http, url, flush=res.get("rollups") == "sent")
     return {"samples": n, **res}
 
@@ -336,17 +362,16 @@ MOST_ASKED = 500  # people in one request: a big group can have thousands, and s
 
 
 def forget_people(c, person_ids: list[int], whose: str = "their figures") -> str:
-    """Delete these people's series at every address that figures of theirs were sent to (#430), with those of anyone it
-    couldn't delete there before: someone merged away has no page to forget them on again. Returns what is left to do
+    """Delete these people's series at every address that figures of theirs were sent to (#430). Returns what is left to do
     where it failed, as a sentence to end the page's message with, or "". That is about these people only, so it is said
-    once. It raises nothing: the people are forgotten by then, and the page has to say so."""
+    once; ask_again tries later without a word. It raises nothing: the people are forgotten by then, and the page has to
+    say so."""
     if not person_ids:
         return ""
     try:
         with db.tx() as conn:
             url = address(conn, c)
             concerned = _concerned(conn, c, url, person_ids)
-            behind = cfg.get_state(conn, LEFT) or {}
     except Exception as e:
         log.warning("could not look up where the figures were sent, to delete the series %s: %s", forget_selector(person_ids),
                     logs.what(e))
@@ -354,8 +379,7 @@ def forget_people(c, person_ids: list[int], whose: str = "their figures") -> str
     left: dict[str, list[int]] = {}
     for at, (theirs, sent) in concerned.items():
         plain = _plain(at)
-        # The address in the settings may have a password, which isn't kept with the noted one
-        deleted = _delete_series(url if plain == _plain(url) else at, sorted({*theirs, *behind.get(plain, [])}))
+        deleted = _delete_series(_whole(at, url), sorted(theirs))
         if missed := sorted(theirs - deleted) if sent else []:
             left[plain] = missed
         try:
@@ -364,6 +388,20 @@ def forget_people(c, person_ids: list[int], whose: str = "their figures") -> str
         except Exception as e:
             log.warning("could not note which series are left: %s", logs.what(e))
     return _left_at(left, whose)
+
+
+def _whole(at: str, url: str) -> str:
+    """A noted address, or the one in the settings where it is the same: that may have a password, which isn't noted."""
+    return url if at == _plain(url) else at
+
+
+def ask_again(conn, c) -> None:
+    """Delete the series that forget_people couldn't, each time figures are counted: someone merged away has no page to
+    forget them on again. The page said once that they are left, so nothing is said here."""
+    for at, ids in (cfg.get_state(conn, LEFT) or {}).items():
+        if deleted := _delete_series(_whole(at, address(conn, c)), ids):
+            _keep_left(conn, at, deleted, [])
+        conn.commit()
 
 
 def _delete_series(url: str, ids: list[int]) -> set[int]:
@@ -383,10 +421,11 @@ def _delete_series(url: str, ids: list[int]) -> set[int]:
                     log.warning("could not delete the series %s at %s: %s", forget_selector(batch), _plain(url),
                                 e.response.status_code)
                 asked += len(batch)
-            if deleted:
-                _refresh(http, url)
     except Exception as e:  # a wrong address raises more than httpx's own
         log.warning("could not delete the series %s at %s: %s", forget_selector(ids[asked:]), _plain(url), type(e).__name__)
+    if deleted:
+        with httpx.Client(timeout=httpx.Timeout(60, connect=5)) as http:
+            _refresh(http, url)
     return deleted
 
 
@@ -397,14 +436,8 @@ def _left_at(left: dict[str, list[int]], whose: str) -> str:
                         "that VictoriaMetrics")
 
 
-def left_behind(conn, person_ids: list[int]) -> str:
-    """What forget_people couldn't delete of these people, who were merged away, for as long as that holds."""
-    left = {at: mine for at, ids in (cfg.get_state(conn, LEFT) or {}).items() if (mine := [*{*ids} & {*person_ids}])}
-    return _left_at(left, "the merged people's old figures").strip()
-
-
 def _keep_left(conn, at: str, deleted, left) -> None:
-    """Remember whose series are left at an address, for the next time it is asked: ids only. And that it has none of
+    """Remember whose series are left at an address, for ask_again: ids only. And that it has none of
     these people's figures to send again. By difference and one at a time, so two at once lose none."""
     if not deleted and not left:
         return
