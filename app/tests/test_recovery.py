@@ -15,7 +15,8 @@ def secrets(tmp_path, monkeypatch):
     """A new install (docker/docker-compose.yml) whose keys are the ones made on its first start."""
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     monkeypatch.delenv("TEALEAVES_SECRET_PSEUDONYM_KEY_FILE", raising=False)
-    monkeypatch.delenv("TEALEAVES_CONFIG", raising=False)
+    for name in ("TEALEAVES_CONFIG", "LITELLM_CONFIG", "LLM_API_BASE"):
+        monkeypatch.delenv(name, raising=False)
     return tmp_path
 
 
@@ -46,6 +47,15 @@ def test_an_older_install_is_told_its_own_files(conn, secrets, monkeypatch):
     assert "the model gateway's file, or set LITELLM_CONFIG" in got["env"].text
     assert got["pseudonym.key"].command == "" and "It is the file secrets/pseudonym.key." in got["pseudonym.key"].text
     assert got["env"].title == "The .env file and config.yaml"
+
+
+def test_an_older_install_with_no_config_yaml_is_told_of_its_gateways_file(conn, secrets, monkeypatch):
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(secrets / "config.yaml"))   # not there: every setting is in .env
+    monkeypatch.setenv("LITELLM_CONFIG", "./litellm/mine.yaml")
+    got = _items(conn)
+    assert got["env"].title == "The .env file" and got["env"].text.startswith("It is in the install folder.")
+    assert "or set LITELLM_CONFIG in .env to one of your own, keep that too" in got["env"].text
+    assert "It is the file secrets/pseudonym.key." in got["pseudonym.key"].text
 
 
 def test_the_file_named_is_the_one_the_key_is_read_from(conn, secrets, monkeypatch):
@@ -103,6 +113,13 @@ def test_the_keys_the_web_app_cant_read_go_by_the_settings(conn, secrets, monkey
     monkeypatch.setenv("TEALEAVES__ANALYSIS__OUTSIDE__ENABLED", "true")
     monkeypatch.setenv("TEALEAVES__LLM__MODEL_SERVER__KIND", "openai")
     assert "uses outside_model_api_key (if you gave one), model_server_api_key (if you gave one)." in _items(conn)["secrets"].text
+
+
+@pytest.mark.parametrize("name, value", [("LLM_API_BASE", "http://192.168.1.20:8000/v1"), ("LITELLM_CONFIG", "./mine.yaml"),
+                                         ("TEALEAVES__LLM__MODEL_SERVER__KIND", "none")])
+def test_a_model_server_of_your_own_may_have_a_key_whatever_kind_it_is(conn, secrets, monkeypatch, name, value):
+    monkeypatch.setenv(name, value)
+    assert "uses model_server_api_key (if you gave one)." in _items(conn)["secrets"].text
 
 
 def test_a_sign_on_secret_in_a_file_needs_no_session_key(conn, secrets):

@@ -29,8 +29,10 @@ class Item:
 
 def items(conn, c) -> list[Item]:
     """What this install needs, in the order the checklist shows it: what the backup has first."""
-    # app/docker-compose.yml, whose settings are in config.yaml too. The demo names one, but has none.
-    older = "TEALEAVES_CONFIG" in os.environ and cfg.config_path().exists()
+    # app/docker-compose.yml, whose settings can be in config.yaml too. The demo names one, but has none.
+    own_yaml = "TEALEAVES_CONFIG" in os.environ and cfg.config_path().exists()
+    own_routes = bool((os.environ.get("LITELLM_CONFIG") or "").strip())  # only that compose file reads it
+    older = own_yaml or own_routes
     out = [Item("database", "Your chats, and what was made from them",
                 "Messages, people, conversations, summaries, follow-ups, accounts and the settings changed in the app, "
                 "as they were when the backup was made.", held=True)]
@@ -57,8 +59,8 @@ def items(conn, c) -> list[Item]:
         out.append(_key("session.key", "The key to saved logins", older,
                         f"The backup has {' and '.join(saved)}, encrypted with this key. Without it, set "
                         f"{'them' if len(saved) > 1 else 'it'} up again."))
-    out.append(Item("env", "The .env file" + (" and config.yaml" if older else ""),
-                    ("They are in the install folder, config.yaml in its config folder" if older else "It is in the install folder")
+    out.append(Item("env", "The .env file" + (" and config.yaml" if own_yaml else ""),
+                    ("They are in the install folder, config.yaml in its config folder" if own_yaml else "It is in the install folder")
                     + ". What is set there is in no backup: which models are used, the address of the app and the time "
                     "zone, for example." + (" If you changed the model gateway's file, or set LITELLM_CONFIG in .env to "
                                             "one of your own, keep that too: it says where each model runs. It is in "
@@ -95,8 +97,10 @@ def _key(name: str, title: str, older: bool, text: str) -> Item:
 def _keys_from_others(c) -> list[str]:
     """The keys that came from a service. The web app isn't given the two for models, so those go by the settings, which
     can't tell whether there is a key."""
+    # The kind of server only says who is asked about a model's weights: the gateway uses the key whatever it is.
+    own_server = any((os.environ.get(x) or "").strip() for x in ("LLM_API_BASE", "LITELLM_CONFIG"))
     models = {"outside_model_api_key": cfg.outside_enabled(c),
-              "model_server_api_key": c.get("llm.model_server.kind") == "openai"}
+              "model_server_api_key": own_server or c.get("llm.model_server.kind") in ("openai", "none")}
 
     def there(name):   # single sign-on's setup can name a file of its own for its secret
         return auth.file_secret(auth.deploy_oidc()) if name == "oidc_client_secret" else cfg.read_secret(name, required=False)
