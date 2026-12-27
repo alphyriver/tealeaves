@@ -194,10 +194,8 @@ def _checks_now(c, st: dict, tz) -> str:
         test = f"The last test, on {when}, caught {round(recall['recall'] * n):,} of {n:,} names."
     else:
         test = "They haven't been tested on your own chats yet."
-    on = {k: bool(c.get(f"anonymiser.{k}")) for k in ("llm_sweep", "llm_sweep_mcp")}
-    where = ("on" if all(on.values()) else "off" if not any(on.values())
-             else f"{'on' if on['llm_sweep'] else 'off'} for the outside model and "
-                  f"{'on' if on['llm_sweep_mcp'] else 'off'} for connected apps")
+    where = ("off, so no text from your conversations leaves" if not c.get("anonymiser.llm_sweep") else "on"
+             if c.get("anonymiser.llm_sweep_mcp") else "on for text, and off for answers with figures only")
     return f"{test} The extra check is {where}."
 
 

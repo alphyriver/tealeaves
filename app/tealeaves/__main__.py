@@ -114,6 +114,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
     import re
 
     from .privacy import anonymiser as an
+    from .privacy import gate
     from .privacy import names as name_model
     from .privacy import names_train
 
@@ -144,7 +145,7 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
     def held(f: str) -> bool:
         return split(f.lower(), owners[f.lower()])
 
-    sweep = bool(c.get("anonymiser.llm_sweep")) and llm is not None
+    every = {**gate.EVERY_CHECK, "sweep": gate.EVERY_CHECK["sweep"] and bool(c.get("anonymiser.llm_sweep")) and llm is not None}
     for k, body in enumerate(rows):
         if keep and k % 50 == 0:
             keep()
@@ -154,17 +155,16 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         out["mentions"] += len(found)
         out["capitalised"] += sum(1 for _s, _e, f in found if f[:1].isupper())
         anon.sweep_down = None
-        cleaned, _ = anon.clean_text(body, sweep)
+        cleaned, capped, _ = anon.clean_steps(body, **every)
         left = names_train.names_left(pattern, before, cleaned)
         out["missed"] += len(left)
         out["missed_capitalised"] += sum(1 for f in left if f[:1].isupper())
-        capped, _ = anon._apply(cleaned, an.caps_spans(cleaned, anon.loc))
         out["missed_with_caps"] += len(names_train.names_left(pattern, before, capped))
         if with_model is None:
             out["without_extra_check"] += bool(anon.sweep_down)
             continue
         with_model.sweep_down = None
-        cleaned, _ = with_model.clean_text(body, sweep)
+        cleaned, capped, _ = with_model.clean_steps(body, **every)
         spans = with_model._name_model_spans(body)
         if with_model.name_model_down:
             raise name_model.NameModelUnavailable(with_model.name_model_down)
@@ -172,7 +172,6 @@ def _archive_recall(conn, c, llm, n: int, seed: int = 7, detector=None, split=No
         left = names_train.names_left(pattern, before, cleaned)
         out["missed_with_model"] += len(left)
         out["missed_with_model_capitalised"] += sum(1 for f in left if f[:1].isupper())
-        capped, _ = with_model._apply(cleaned, an.caps_spans(cleaned, with_model.loc))
         left = names_train.names_left(pattern, before, capped)
         out["missed_with_model_caps"] += len(left)
         out["missed_with_model_caps_lower"] += sum(1 for f in left if not f[:1].isupper())
@@ -303,7 +302,7 @@ def cmd_anonymiser_eval(a):
                   f"answer; the shares caught may be higher than these")
         print(f"  Presidio and the sweep: {r['mentions'] - r['missed']} caught ({rec:.1%}), {r['missed']} missed "
               f"({r['missed_capitalised']} of them capitalised)")
-        print(f"  with the capitalised-word pass (the reviewing model's label tasks): {r['mentions'] - r['missed_with_caps']} "
+        print(f"  with the capitalised-word pass: {r['mentions'] - r['missed_with_caps']} "
               f"caught ({rec_caps:.1%}), {r['missed_with_caps']} missed")
         if detector is None:
             sys.exit(0 if rec_caps >= a.min else 1)
@@ -315,7 +314,7 @@ def cmd_anonymiser_eval(a):
         print(f"  with the name model, Presidio and the sweep: {r['mentions'] - r['missed_with_model']} caught "
               f"({rec_model:.1%}), {r['missed_with_model']} missed ({r['missed_with_model_capitalised']} of them "
               f"capitalised)")
-        print(f"  with the name model and the capitalised-word pass (the reviewing model's label tasks): "
+        print(f"  with the name model and the capitalised-word pass, as everything that leaves with text in it: "
               f"{r['mentions'] - r['missed_with_model_caps']} caught ({rec_all:.1%}); written in lower case "
               f"{share(lower - r['missed_with_model_caps_lower'], lower)}")
         if problem:

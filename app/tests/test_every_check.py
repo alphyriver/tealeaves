@@ -1,0 +1,215 @@
+"""Everything that the privacy gate lets out gets every check that the figure behind the gate counts (#453): jobs for an
+outside model, the answers to connected apps that have text in them, and the reviewing model's tasks.
+
+Three made-up names that nobody told the app about, each caught by one check alone: Zorbina by the capitalised-word
+pass, quellmark by the extra check, toviq by the name model. Needs DATABASE_URL (see conftest.py).
+"""
+import json
+import os
+
+import pytest
+
+pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+from test_check_jobs import _archive, _as, _caller, keys  # noqa: E402, F401 - fixtures
+from test_check_jobs import _cfg as _checks_cfg  # noqa: E402
+from test_cov_mcp_server import _finding, _token, archive, secrets  # noqa: E402, F401 - fixtures
+
+from tealeaves import config as cfg, embedding  # noqa: E402
+from tealeaves.privacy import anonymiser as an  # noqa: E402
+from tealeaves.privacy import gate, names, outbound  # noqa: E402
+
+TEXT = "Zorbina and quellmark had tea with toviq"
+HIDDEN = ("zorbina", "quellmark", "toviq")
+
+
+class Names:
+    """The names service, which finds toviq."""
+    kind, name = "trained", "test"
+
+    def find(self, texts):
+        return [[(t.index("toviq"), t.index("toviq") + 5, 0.9)] if "toviq" in t else [] for t in texts]
+
+
+class Model:
+    """The gateway: your own model finds quellmark in the extra check, and the outside one answers with what it got."""
+    local_alias, outside_alias, embed_alias = "local-reader", "outside-reader", "bge-m3"
+    base = "http://test"
+
+    def __init__(self, c=None, conn=None):
+        self.http = self
+
+    def close(self):
+        pass
+
+    def complete_json(self, job_type, messages, schema=None, route="local", gate=None):
+        said = messages[-1]["content"]
+        if job_type == "anonymiser_sweep":
+            SWEPT.append(said)
+            return {"items": [{"text": "quellmark", "kind": "person"}] if "quellmark" in said else []}
+        SENT.append((route, messages))
+        return {"summary": said}
+
+    def embed_identity(self):
+        return "ollama/bge-m3", "aaaa"
+
+    def embed_on_your_network(self):
+        pass
+
+    def embed(self, texts):
+        return [[1.0] + [0.0] * 1023 for _ in texts]
+
+
+SWEPT: list[str] = []
+SENT: list[tuple] = []
+
+
+@pytest.fixture(autouse=True)
+def every_check(monkeypatch, gate_open, no_presidio):
+    import tealeaves.llm
+    SWEPT.clear()
+    SENT.clear()
+    an._sweep_cache_clear()
+    monkeypatch.setattr(names, "for_anonymiser", lambda c: Names())
+    monkeypatch.setattr(tealeaves.llm, "LLM", Model)
+
+
+def _nothing_left(out) -> None:
+    said = json.dumps(out).lower()
+    assert not [w for w in HIDDEN if w in said], said
+
+
+def _outside(conn, system="Mark what is said by Self."):
+    from tealeaves.analysis import llm_jobs
+    c = cfg.Config(cfg._deep_merge(cfg.DEFAULTS, {"analysis": {
+        "routes": {"session_summary": "outside"}, "outside": {"enabled": True, "require_preview": "never"}}}))
+    job = conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'session_summary', 's') RETURNING id"
+                       ).fetchone()[0]
+    ctx = llm_jobs.Ctx(conn, c, Model(), job_id=job)
+    ctx.budget = lambda *a, **k: type("Any", (), {"check": lambda self, user: None})()
+    return ctx.run("session_summary", system, TEXT, [])
+
+
+def test_a_job_for_the_outside_model(conn, archive):
+    res, route, _model = _outside(conn)
+    ((sent_to, messages),) = SENT
+    assert route == sent_to == "outside"
+    _nothing_left(messages)
+    assert messages[0]["content"] == "Mark what is said by Self."   # the app's own words, though Mark is a name too
+    assert messages[1]["content"].startswith("[NAME_1] and ")
+    assert res["summary"] == TEXT   # and here, with every word back in its place
+    _nothing_left(conn.execute("SELECT replacements FROM outbound_log").fetchall()[0][0] or [])
+
+
+@pytest.fixture()
+def everywhere(conn, archive):
+    """The text in everything that an app can ask for."""
+    ana, me, sess = archive["ana"], archive["me"], archive["session"]
+    conn.execute("DELETE FROM findings")
+    summary = _finding(conn, "summary", {"summary": TEXT}, ana, sess)
+    _finding(conn, "label", {"warmth": {"value": 0.8, "evidence": [sess], "quote": TEXT}}, ana, confidence=0.7)
+    _finding(conn, "self_profile", {"curiosity": {"value": 0.6, "evidence": [sess], "why": TEXT}}, me, confidence=0.5)
+    _finding(conn, "topic", {"name": TEXT, "count": 3, "last_seen": "2026-12-01T00:00:00+00:00"}, ana)
+    _finding(conn, "open_loop", {"text": TEXT, "owner": "me", "status": "open", "kind": "plan"}, ana, sess)
+    conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (now(), %s, 'life_event', %s)", (ana, TEXT))
+    model = embedding.resolve(conn, Model())
+    conn.execute("""INSERT INTO embeddings (scope, ref_id, model, vector, finding_id, embedding_model_id)
+                    VALUES ('session', %s, 'bge-m3', %s::vector, %s, %s)""",
+                 (sess, json.dumps([1.0] + [0.0] * 1023), summary, model))
+    conn.commit()
+    return _token(conn, ana)
+
+
+@pytest.mark.parametrize("also_figures", [False, True])
+def test_the_answers_to_connected_apps(conn, everywhere, also_figures):
+    from tealeaves.mcp_server import server
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('anonymiser.llm_sweep_mcp', %s, 'ui')",
+                 (json.dumps(also_figures),))
+    conn.commit()
+    for tool, args in ((server.person_profile, (everywhere,)), (server.self_profile, ()), (server.open_loops, ()),
+                       (server.summaries, ()), (server.topics, ()), (server.life_events, ()), (server.search, ("tea",))):
+        out = tool(*args)
+        assert "had tea with" in json.dumps(out), tool.__name__
+        _nothing_left(out)
+
+
+def test_figures_go_out_as_before_while_the_gate_is_shut(conn, everywhere, monkeypatch):
+    from tealeaves.mcp_server import server
+    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": False, "checks": [
+        {"key": "extra_check", "ok": False, "state": "down"}]})
+    for out in (server.person_profile(everywhere), server.self_profile(), server.open_loops(), server.list_people(),
+                server.get_metrics(["messages"]), server.import_status(), server.person_profile("Person_404")):
+        assert "had tea with" not in json.dumps(out)
+    assert SWEPT == []
+
+
+def test_the_reviewing_models_tasks(conn, keys):
+    from tealeaves import check_jobs
+    from tealeaves.mcp_server import server
+    _archive(conn)
+    conn.execute("UPDATE messages SET body = body || '. ' || %s", (TEXT,))
+    check_jobs.start(conn, _checks_cfg())
+    conn.commit()
+    tasks = _as(_caller(conn), server.check_next, limit=5)["tasks"]
+    assert tasks and all("had tea with" in t["conversation"] for t in tasks)
+    _nothing_left(tasks)
+
+
+def test_the_measurements_use_the_same_checks(conn, keys, monkeypatch):
+    """Take a check out of the one list, and the measurements and what leaves both go without it."""
+    from tealeaves import __main__
+    from tealeaves.privacy import names_train
+    ran = []
+    real = an.Anonymiser._clean_all
+    monkeypatch.setattr(an.Anonymiser, "_clean_all", lambda self, texts, sweep, caps, *a: (
+        ran.append((sweep, caps)) or real(self, texts, sweep, caps, *a)))
+    _archive(conn)
+    c = cfg.Config(cfg.DEFAULTS)
+    group = names_train.Group(names={"tea": {1}}, messages=[TEXT], found={TEXT: []})
+    for every in ({"sweep": True, "caps": True}, {"sweep": True, "caps": False}, {"sweep": False, "caps": True}):
+        monkeypatch.setattr(gate, "EVERY_CHECK", every)
+        ran.clear()
+        __main__._archive_recall(conn, c, Model(), 10, detector=Names())
+        assert set(ran) == {tuple(every.values())}
+        ran.clear()
+        names_train.measure_groups(conn, c, [group], Model(), an.Keyring.load())
+        assert set(ran) == {tuple(every.values())}
+        ran.clear()
+        an.Anonymiser(conn, c, llm=Model()).pseudonymise(TEXT, "mcp:summaries", every_check=True)
+        assert set(ran) == {tuple(every.values())}
+
+
+def test_nothing_goes_out_when_one_of_them_cant_run(conn, keys, monkeypatch):
+    _archive(conn)
+    c = cfg.Config(cfg.DEFAULTS)
+    with pytest.raises(names.NameModelUnavailable):
+        an.Anonymiser(conn, c, llm=Model(), name_detector=None).pseudonymise(TEXT, "mcp:summaries", every_check=True)
+    with pytest.raises(an.ExtraCheckUnavailable):
+        an.Anonymiser(conn, c).pseudonymise(TEXT, "mcp:summaries", every_check=True)
+    anon = an.Anonymiser(conn, c, llm=Model())
+    monkeypatch.setattr(gate, "reader_outside", lambda c: True)
+    with pytest.raises(an.ExtraCheckUnavailable):
+        anon.pseudonymise(TEXT, "mcp:summaries", every_check=True)
+
+
+def test_the_doors_refuse_text_that_missed_a_check(conn, keys):
+    _archive(conn)
+    c = cfg.Config(cfg.DEFAULTS)
+    clean = an.Anonymiser(conn, c, llm=Model()).pseudonymise({"text": TEXT}, "outside:topics", sweep=True)
+    with pytest.raises(PermissionError, match="every check"):
+        outbound.send_to_outside(conn, c, Model(), None, "topics", clean, [], {}, [])
+    with pytest.raises(PermissionError, match="every check"):
+        outbound.hold_for_mcp(conn, c, "check_labels", clean)
+    assert SENT == []
+
+
+def test_the_extra_check_reads_short_texts_together_and_a_find_counts_in_all(conn, keys):
+    _archive(conn)
+    texts = [f"note {n}" for n in range(200)] + ["quellmark is late", "ask Quellmark's brother", "x" * an.SWEEP_CHARS]
+    out = an.Anonymiser(conn, cfg.Config(cfg.DEFAULTS), llm=Model()).pseudonymise({"notes": texts}, "mcp:summaries",
+                                                                                  every_check=True)
+    assert len(SWEPT) == 2 and all(len(s) <= an.SWEEP_CHARS for s in SWEPT)
+    token = out.payload["notes"][200].split()[0]
+    assert token.startswith("Name_") or token.startswith("Person_")
+    assert out.payload["notes"][201].startswith(f"ask {token}")   # written another way there
+    assert out.payload["notes"][:200] == texts[:200]

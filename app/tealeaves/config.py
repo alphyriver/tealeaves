@@ -104,8 +104,8 @@ DEFAULTS: dict[str, Any] = {
         # patterns (emails, URLs, international phone numbers, street addresses, codes, dates).
         "regions": [],
         "dates": "relative",
-        "llm_sweep": True,
-        "llm_sweep_mcp": False,
+        "llm_sweep": True,        # the extra check of all text that leaves, which the privacy gate needs (#453)
+        "llm_sweep_mcp": False,   # and of answers to connected apps that have only figures in them
         "presidio": True,
         # The name-detection model (#67), served by the names container (`tealeaves names`). enabled: the anonymiser
         # asks it, and refuses anything that would leave the server while it doesn't answer. kind: trained (the

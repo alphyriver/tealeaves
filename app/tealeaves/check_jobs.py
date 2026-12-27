@@ -330,12 +330,10 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
                 return {"tasks": tasks, "notes": notes + ([_caps_note(caps)] if caps else [])}
             if item[0] in gone:
                 continue
-            # conversation text: swept by the local model where anonymiser.llm_sweep is on, as anything sent to the reviewing model
             sources = _sources(ctx.conn, item)
             raw = _raw_task(ctx, job, item, look)
             clean = ctx.anon.pseudonymise(raw, purpose="mcp:check_next",
-                                          sweep=bool(ctx.c.get("anonymiser.llm_sweep")), keep=FIXED_FIELDS,
-                                          caps=True)
+                                          keep=FIXED_FIELDS, every_check=True)
             # The conversation's layout must come through as it was (#132): a stand-in that ate a line header, a
             # speaker's colon or a line break is a damaged task, and the task stays here.
             body = "summaries" if job == "check_traits" else "conversation"

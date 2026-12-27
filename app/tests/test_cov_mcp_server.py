@@ -819,6 +819,9 @@ def _fake_embedder(monkeypatch, vector=None, fail=False):
                 raise tealeaves.llm.ModelServerDown("down")
             return [vector or [1.0] + [0.0] * 1023 for _ in texts]
 
+        def complete_json(self, *_args, **_kw):  # the extra check, which finds nothing more
+            return {"items": []}
+
     monkeypatch.setattr(tealeaves.llm, "LLM", Embedder)
 
 

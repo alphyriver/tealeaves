@@ -228,6 +228,8 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
     is held or sent (SourceGone)."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("only a pseudonymised payload can be sent to the outside model")
+    if not clean.every_check:
+        raise PermissionError("this payload didn't get every check that the measurement counts")
     check_gate(conn, c)  # before any lock: it asks the names service
     if person_ids:
         # Locked until this commits, so a Forget starting now waits and then finds the held row (#275).
@@ -301,6 +303,8 @@ def hold_for_mcp(conn, c: cfg.Config, job_type: str, clean: CleanPayload, check_
     check item, its people and conversation), so Forget and deleting a chat delete it (purge_previews, #275)."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("only a pseudonymised payload can be served over MCP")
+    if not clean.every_check:
+        raise PermissionError("this item didn't get every check that the measurement counts")
     row = conn.execute(
         """SELECT status FROM outbound_pending WHERE job_id IS NULL AND job_type = %s AND payload->>'hash' = %s
            ORDER BY id DESC LIMIT 1""", (job_type, clean.hash())).fetchone()

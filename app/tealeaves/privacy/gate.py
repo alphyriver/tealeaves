@@ -318,6 +318,13 @@ def archive_problem(conn, model: dict) -> str | None:
     return None if model["archive_id"] == cfg.get_state(conn, "archive_id") else "other_archive"
 
 
+# The checks beside contacts' names, the patterns, Presidio and the name model that the figure behind this gate counts:
+# the extra check, and the capitalised words that could be a name. The measurements clean text with these
+# (anonymiser-eval --archive and names-train --groups), and so does everything that the gate lets out
+# (Anonymiser.pseudonymise with every_check), so neither can have a check that the other doesn't (#453).
+EVERY_CHECK = {"sweep": True, "caps": True}
+
+
 def passes(c) -> dict:
     """The settings of the passes beside the name model that change what they catch. Every measurement is kept with
     them, and counts only while they are the same (#316, #337)."""

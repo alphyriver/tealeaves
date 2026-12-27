@@ -637,8 +637,9 @@ def test_the_capitalised_word_pass_runs_only_when_asked(conn, keyring):
     out, reps = a.clean_text(text, False, caps=True)
     assert out == "Lunch with [NAME] tomorrow? Sure, [PHONE]"
     assert [(r.kind, r.token, r.source) for r in reps] == [("phone", "[PHONE]", "regex"), ("name", "[NAME]", "caps")]
-    clean = a.pseudonymise({"conversation": text, "instructions": "Tell Esperanza"}, "mcp:check_next", sweep=False,
-                           keep=frozenset({"instructions"}), caps=True)
+    a = _anon(conn, keyring, llm=SimpleNamespace(complete_json=lambda *a, **k: {"items": []}, local_alias="m", base="b"), name_detector=_NameModel([]))
+    clean = a.pseudonymise({"conversation": text, "instructions": "Tell Esperanza"}, "mcp:check_next",
+                           keep=frozenset({"instructions"}), every_check=True)
     assert clean.payload == {"conversation": "Lunch with [NAME] tomorrow? Sure, [PHONE]",
                              "instructions": "Tell Esperanza"}
     assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0  # [NAME] is never saved

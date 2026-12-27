@@ -147,10 +147,10 @@ SECTIONS = [
             outside=True),
         Row("checks", "Privacy checks",
             "Anything that leaves goes through these, answers to connected apps included. The extra check has your own "
-            "model reread each payload: slower, catches more.",
+            "model reread it: slower, catches more. Text from your conversations leaves only while it is on.",
             [Field("anonymiser.presidio", "bool", "Name finder (Presidio)"),
-             Field("anonymiser.llm_sweep", "bool", "Extra check, outside model"),
-             Field("anonymiser.llm_sweep_mcp", "bool", "Extra check, connected apps"),
+             Field("anonymiser.llm_sweep", "bool", "Extra check"),
+             Field("anonymiser.llm_sweep_mcp", "bool", "Extra check of figures too, for connected apps"),
              Field("anonymiser.dates", "tick", "Dates as \"3 days ago\"",
                    choices=(("relative", "as \"3 days ago\""), ("exact", "as the date")))]),
         Row("own_reads", "What your own model reads",
