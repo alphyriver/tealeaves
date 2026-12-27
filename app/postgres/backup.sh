@@ -76,7 +76,7 @@ once() (
   row=$(start_row)
   if [ ! -s "$RECIPIENT" ]; then
     say "docs/guides/backups.md says how to make a key"
-    gave_up "no age public key in $RECIPIENT"
+    gave_up "no age public key; set BACKUP_AGE_RECIPIENT in .env, or the file secrets/backup_age_recipient"
   fi
   name="tealeaves-$(date +%Y-%m-%d-%H%M%S).dump.age"
   part="$BACKUP_DIR/daily/.$name.part"
