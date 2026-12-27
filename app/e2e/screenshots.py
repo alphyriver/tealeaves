@@ -172,11 +172,20 @@ def _requests(on: bool) -> None:
 
     from tealeaves import db
     from tealeaves.privacy import outbound
-    talk = [{"at": "19:02", "from": "Person_001", "text": "Are you free on Saturday? Place_003 has a table at seven."},
-            {"at": "19:05", "from": "Me", "text": "Yes, see you there."}] * 14
-    waiting = [("topics", "outside", {"summaries": ["They made plans for the weekend."] * 30, "topics_so_far": ["Travel"]}),
-               ("session_summary", "outside", {"messages": talk}),
-               ("check_labels", "mcp", {"conversations": [{"messages": talk[:6]}] * 4})]
+    from e2e import demo_conversations as demo
+    from tealeaves.analysis.llm_jobs import fill, load_prompt
+    from e2e.seed import EXPORT_END
+    talks = [[{"at": f"Day 0 {at:%a %H:%M}", "from": "Self" if who == demo.ME else "Person_001", "text": demo.stand_ins(text)}
+              for who, at, text in demo.timed(talk, EXPORT_END)] for talk in demo.CONVERSATIONS]
+    # The bodies as the jobs make them: a prompt and what it is about, as text, for the outside model
+    waiting = [("topics", "outside", {
+                    "system": fill(load_prompt("topics")[1], owner="Self", other="Person_001"),
+                    "user": "\n".join(f"S{n} ({demo.starts(c, EXPORT_END):%Y-%m}): {demo.stand_ins(c['summary'])} "
+                                      f"[topics: {', '.join(c['topics'])}]" for n, c in enumerate(demo.of("Mei Ling Tan"), start=1))}),
+               ("session_summary", "outside", {
+                    "system": fill(load_prompt("session_summary")[1], owner="Self"),
+                    "user": "\n".join(f"[{line['at']}] {line['from']}: {line['text']}" for line in talks[0])}),
+               ("check_labels", "mcp", {"conversations": [{"messages": lines[:6]} for lines in talks[:4]]})]
     with db.tx() as conn:
         conn.execute("DELETE FROM outbound_pending")
         conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'demo-request-%'")
