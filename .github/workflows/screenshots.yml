@@ -1,10 +1,11 @@
 # Screenshots of every page on the demo seed (app/e2e), at desktop width and at 390px, for checking page changes.
 # Runs on every pull request and on main. A push to a branch named screens/... runs it too, which is how a pull
 # request opened before this workflow existed gets screenshots: merge it with main into screens/<name> and push.
-# It then checks what a still can't show in the same browser: the motion on the pages (e2e/motion.py, #229), selecting
-# people and acting on them (e2e/selection.py, #227), the switch that pulls a chat (e2e/switches.py, #343), and what a
-# screen reader, a keyboard and a narrow phone need (e2e/accessibility.py, #163). The docs website gets the same look,
-# and may ask no other site for anything (e2e/docs_site.py, #380).
+# It then checks what a still can't show in the same browser: signing in with the password (e2e/sign_in.py, #426), the
+# motion on the pages (e2e/motion.py, #229), selecting people and acting on them (e2e/selection.py, #227), the switch
+# that pulls a chat (e2e/switches.py, #343), and what a screen reader, a keyboard and a narrow phone need
+# (e2e/accessibility.py, #163). The docs website gets the same look, and may ask no other site for anything
+# (e2e/docs_site.py, #380).
 # Each run also commits its PNGs to the screenshots branch (never merged), in the folder pr-<N> or the branch's name,
 # so a pull request can show them inline with links by commit, as earlier PRs do.
 name: Screenshots
@@ -62,6 +63,10 @@ jobs:
 
       - name: Take the screenshots
         run: python -m e2e.screenshots --out screenshots
+
+      - name: Check signing in with the password, and signing out
+        if: ${{ !cancelled() }}
+        run: python -m e2e.sign_in --out screenshots
 
       - name: Check what moves on the pages, and that reduced motion stops it
         if: ${{ !cancelled() }}  # so one run shows everything there is to fix
