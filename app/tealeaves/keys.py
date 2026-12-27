@@ -212,11 +212,12 @@ def prepare(dest: Path, source: Path | None = None, group: int | None = None,
         given = set_here.get(name, None if name in ours else file)
         if given is None and have is None:
             given = ""
+        if unused := name in ours and file is not None and file != (have if given is None else given):
+            out.unused.append(name)
         if given is not None and given != have:
             _write(dest / name, given, group)
-            (out.given if set_here.get(name) else out.copied if given else out.removed if have else out.empty).append(name)
-        if name in ours and file and file != (have if given is None else given):
-            out.unused.append(name)
+            if given or have or not unused:  # else it isn't missing, only unused
+                (out.given if set_here.get(name) else out.copied if given else out.removed if have else out.empty).append(name)
     return out
 
 
@@ -259,8 +260,9 @@ def main(dest: str, source: str | None = None, group: int | None = None, folders
     if not (done.made or done.copied or done.given or done.removed or done.empty):
         print("every secret file is in place; nothing changed")
     if done.unused:
-        print(f"in the secrets folder but not used: {', '.join(done.unused)}. A line or variable gave or removed each of these "
-              "keys last. A file counts again once you change it; otherwise you can delete it.")
+        print(f"in the secrets folder but not used: {', '.join(done.unused)}. A line in .env or a variable set each of these "
+              "keys last, or removed it, and that stays. To use a file's value, put it on the key's line in .env. Otherwise you can "
+              "delete the file.")
     if done.kept:
         print(f"{', '.join(env_name(n) for n in done.kept)}: another value is in use since the first start, and is kept. "
               "docs/reference/threat-model.md says how to replace one.")

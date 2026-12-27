@@ -91,8 +91,9 @@ of them, as the [threat model](../reference/threat-model.md) explains.
 in lower case (`secrets/s3_access_key`), except `secrets/pseudonym.key` and `secrets/session.key`. Those files still work. The `keys`
 service reads them through its group, so after adding one run `sudo chgrp -R 10001 secrets && sudo chmod -R g+rX secrets`. A line in `.env`, or a variable
 in the environment, with a value wins over the file, and an empty one removes the key whatever the file holds. That stays so when a later command runs without
-the line or variable, until you change the file. `docker compose logs keys` names the files that aren't used, and you can delete
-those. To remove a key by its file, empty the file: deleting it leaves the copy in the volume.
+the line or variable, also for a file you add or bring back afterwards, because it may be an old one. To use a file's value then, put it
+on the key's line, or change the file once the line is gone. `docker compose logs keys` names the files that aren't used, and you can
+delete those. To remove a key by its file, empty the file: deleting it leaves the copy in the volume.
 
 To read a key from a file somewhere else, set `TEALEAVES_SECRET_<NAME>_FILE` to its path, with the name from the table: for
 example, `TEALEAVES_SECRET_PSEUDONYM_KEY_FILE`. The file must be mounted into the services that read it.

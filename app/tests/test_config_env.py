@@ -325,7 +325,7 @@ def test_only_an_empty_line_removes_a_key_and_a_missing_one_leaves_it(tmp_path, 
         keys.main(str(dest), str(src), env=env)
         out = capsys.readouterr().out
         assert (dest / "mcp_token").read_text() == "" and ("removed: mcp_token\n" in out) == ("nothing changed" not in out)
-        assert "in the secrets folder but not used: mcp_token. A line" in out
+        assert "in the secrets folder but not used: mcp_token. A line in .env" in out
 
 
 def test_an_upgraded_install_loses_a_key_kept_as_a_file_when_its_line_is_empty(tmp_path):
@@ -341,6 +341,21 @@ def test_an_upgraded_install_loses_a_key_kept_as_a_file_when_its_line_is_empty(t
     keys.prepare(dest, src, env={"S3_ACCESS_KEY": ""})
     (src / "s3_access_key").write_text("new")
     assert keys.prepare(dest, src, env={}).copied == ["s3_access_key"]
+
+
+def test_the_log_names_every_file_that_isnt_used_and_putting_its_value_on_the_line_uses_it(tmp_path, capsys):
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    (src / "mcp_token").write_text("right")
+    keys.main(str(dest), str(src), env={"MCP_TOKEN": "", "S3_ACCESS_KEY": "s3"})   # a first start with a line nobody filled in
+    out = capsys.readouterr().out
+    assert "but not used: mcp_token." in out and "mcp_token" not in out.split("empty until you add it:")[1].split("\n")[0]
+    keys.main(str(dest), str(src), env={"MCP_TOKEN": "right"})
+    assert (dest / "mcp_token").read_text() == "right" and "not used" not in capsys.readouterr().out
+    # An empty file that turns up beside a key from the environment is one of the empty ones older installs have.
+    (src / "s3_access_key").write_text("")
+    keys.main(str(dest), str(src), env={})
+    assert (dest / "s3_access_key").read_text() == "s3" and "but not used: s3_access_key." in capsys.readouterr().out
 
 
 def test_an_older_file_never_wins_over_the_key_the_environment_gave_last(tmp_path, capsys):
