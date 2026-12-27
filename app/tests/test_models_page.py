@@ -69,15 +69,15 @@ def test_the_page_says_which_model_writes_summaries_and_where_to_change_it(conn,
     assert page.status_code == 200
     row = page.text.split('id="reader"')[1].split('<div class="set role"')[0]
     words = " ".join(unescape(re.sub(r"<[^>]+>", " ", row)).split())
-    assert words.startswith("> Reader Writes the summaries")
+    assert words.startswith("> Reading model Writes summaries, topics and follow-ups")
     assert "LLM_READER isn't set. To change it, put this line in .env , with the model you want: LLM_READER=ollama_chat/reader:14b" in words
     assert "Then run: docker compose up -d --force-recreate litellm" in words
     assert "Ready reader:14b Your own server, through the model gateway Last used" in words
     assert "local-reader" not in words
     assert "config.yaml" not in page.text.split('id="reader"')[1]
     assert re.findall(r"<h3>([^<]+)</h3>", page.text) == [
-        "Reader", "Search", "Comparison reader", "Outside model", "Mood", "Emotion", "Formality", "Name detection",
-        "Reviewing model", "Time for one answer"]
+        "Reading model", "Search model", "Second reading model", "Outside model", "Mood model", "Emotion model",
+        "Formality model", "Name model", "Reviewing model", "Time for one answer"]
     assert 'data-key="models-wrong"' not in page.text and "reader:14b writes summaries" in page.text
     assert "not by LLM_OUTSIDE" in page.text and "savebar" not in page.text
 
@@ -98,7 +98,7 @@ def test_what_isnt_ready_is_said_with_what_fixes_it(conn, one_env, monkeypatch):
     assert (got["reviewing"].state, got["sentiment"].state) == ("off", "ready")
     conn.commit()
     page = TestClient(app).get("/settings/models").text
-    assert "Reader needs a look." in page
+    assert "Reading model needs a look." in page
     # .env already names another model: the gateway still runs the one it was made with.
     _known(conn, monkeypatch)
     monkeypatch.setenv("LLM_EMBED", "ollama/new-embedder")

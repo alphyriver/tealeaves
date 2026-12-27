@@ -205,8 +205,8 @@ def roles(conn, c) -> list[Role]:
 
 def _reader(conn, c, routes, server, fresh) -> Role:
     alias = c.get("analysis.models.local") or "local-reader"
-    role = Role("reader", "Reader", "Writes the summaries, and finds topics, open loops and ratings in them. It also "
-                "answers your questions, and can check a request for names before it leaves.",
+    role = Role("reader", "Reading model", "Writes summaries, topics and follow-ups, and answers your questions. It "
+                "can also check a request for names before it leaves.",
                 effect="Everything written from then on uses the new model. What is already written stays until it is "
                        "next made again.")
     role.last = _last_call(conn, "route = 'local' AND model = %s AND job_type IS DISTINCT FROM 'embed'", alias)
@@ -226,8 +226,8 @@ def _reader(conn, c, routes, server, fresh) -> Role:
 
 def _embeddings(conn, c, routes, server, fresh) -> Role:
     alias = c.get("analysis.models.embed") or "local-embed"
-    role = Role("embeddings", "Search", "Turns each summary into numbers, so that a question finds the conversations "
-                "closest to it. An embedding model with 1,024 dimensions is needed.",
+    role = Role("embeddings", "Search model", "Finds the conversations closest to a question, from their summaries. It "
+                "has to be an embedding model with 1,024 dimensions.",
                 effect="The search index is made again in the background with the new model.")
     if not c.get("analysis.embeddings", True):
         role.state, role.note = "off", f"{cfg.env_name('analysis.embeddings')} is false, so questions find no conversations."
@@ -239,7 +239,7 @@ def _embeddings(conn, c, routes, server, fresh) -> Role:
 
 
 def _comparison(conn, routes, server, fresh) -> Role:
-    role = Role("comparison", "Comparison reader", "A second reader, used only while you compare two models.",
+    role = Role("comparison", "Second reading model", "Used only while you compare two models.",
                 never="Not used yet: no comparison has run", effect="Only the next comparison uses it.")
     role.last = _last_call(conn, "route = 'local' AND model = %s", COMPARISON)
     _through_gateway(role, conn, COMPARISON, routes, server, fresh)
@@ -250,7 +250,7 @@ def _comparison(conn, routes, server, fresh) -> Role:
 
 def _outside(conn, c, routes, server, fresh) -> Role:
     alias = c.get("analysis.models.outside") or "outside-reader"
-    role = Role("outside", "Outside model", "Does the jobs you choose under Sharing in place of your own reader. It "
+    role = Role("outside", "Outside model", "Does the jobs you choose under Sharing in place of your reading model. It "
                 "gets stand-ins such as Person_001, never names.",
                 effect="The next request uses it. What the earlier model wrote stays. The key for its provider goes in "
                        "secrets/outside_model_api_key.")
@@ -277,10 +277,11 @@ def _scoring(conn, c) -> list[Role]:
     lists = c.get("analysis.classifier.backend") != "transformers"
     out = []
     for id_, title, purpose, key, example in (
-            ("sentiment", "Mood", "Scores each message as positive, neutral or negative.", "sentiment_model", ""),
-            ("emotion", "Emotion", "Names the strongest emotion in a message, such as joy or anger.", "emotion_model",
+            ("sentiment", "Mood model", "Scores the mood of each message: positive, neutral or negative.",
+             "sentiment_model", ""),
+            ("emotion", "Emotion model", "Names the strongest emotion in a message, such as joy or anger.", "emotion_model",
              "tabularisai/multilingual-emotion-classification"),
-            ("formality", "Formality", "Scores how formal an English message is.", "formality_model",
+            ("formality", "Formality model", "Scores how formal an English message is.", "formality_model",
              "s-nlp/mdistilbert-base-formality-ranker")):
         full = f"analysis.classifier.{key}"
         value = c.get(full)
@@ -310,8 +311,8 @@ def _backend_source(c) -> str:
 
 def _names(c) -> Role:
     from .privacy import names
-    role = Role("names", "Name detection", "Finds people's names in a text before anything leaves this server. Without "
-                "it, no summary or conversation can be sent.", where="Your own server, in a service of its own",
+    role = Role("names", "Name model", "Finds people's names, so they can be replaced before anything leaves this server. "
+                "Without it, no summary or conversation can be sent.", where="Your own server, in a service of its own",
                 effect="The privacy checks stay shut until names caught on your own chats are measured with the new "
                        "model. docs/guides/name-model.md goes through it.")
     trained = (c.get("anonymiser.name_model.kind") or "trained") == "trained"
