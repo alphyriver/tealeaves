@@ -247,6 +247,9 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 conn.commit()
                 if not want:
                     why = _left_alone(ent)
+                    if count is None:  # Telegram leaves it out of the list for some groups: go by an earlier pull's
+                        count = conn.execute("SELECT member_count FROM telegram_dialogs WHERE platform_chat_id = %s",
+                                             (pid,)).fetchone()[0]
                     if why == "off" and (pid in kept_out or not pullable(kind, count, limit)):
                         total.skip(pid, _never_pulled(kind, pid in kept_out, limit))  # no switch would bring it in
                     else:

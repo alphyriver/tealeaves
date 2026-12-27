@@ -588,6 +588,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("import-one", "/import/history/shown", {}),
         ("import-one-pull", "/import/history/shown", {"imported": "pull"}),
         ("import-one-pull-dark", "/import/history/shown", {"imported": "pull", "dark": True}),
+        ("import-names", "/import/history/shown/names", {"imported": "pull"}),
         ("import-one-older", "/import/history/shown", {"imported": "older"}),
         ("import", "/import", {"telegram": "logged_in"}),
         ("import-dark", "/import", {"telegram": "logged_in", "dark": True}),

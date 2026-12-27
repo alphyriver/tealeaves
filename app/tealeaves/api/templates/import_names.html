@@ -1,9 +1,10 @@
-{% extends "base.html" %}{% from "_same_name.html" import person %}{% from "_pager.html" import pager_of %}
+{% extends "base.html" %}{% from "_same_name.html" import merge, messages %}{% from "_pager.html" import pager_of %}
 {% block title %}People with the same name{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/import">Import</a> / <a href="/import/history">Import history</a> / <a href="/import/history/{{ i.id }}">{{ i.started_at.strftime('%-d %b %Y, %H:%M') }}</a></p>{% endblock %}
 {% block body %}
 <p class="lede">This import added someone with each of these names, and another person here has the same one. They may be two
 people, or one who came in twice.</p>
-<ul>{% for one in p.rows %}<li>{{ person(one) }}</li>{% endfor %}</ul>
+<table class="phone-rows" aria-label="People with the same name"><thead><tr><th scope="col">Name</th><th scope="col">People</th><th scope="col">Messages from each</th><th scope="col">Merge</th></tr></thead>
+<tbody>{% for one in p.rows %}<tr><td class="lead">{{ one.name }}</td><td>{{ one.ids|length }} people</td><td>{{ messages(one) }} messages</td><td>{{ merge(one) }}</td></tr>{% endfor %}</tbody></table>
 {{ pager_of('/import/history/' ~ i.id ~ '/names', p) }}
 {% endblock %}

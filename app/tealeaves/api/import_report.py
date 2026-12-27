@@ -54,6 +54,14 @@ def _day(stamp: str | None, tz) -> str:
     return f"{d:%-d %b %Y}" if d else ""
 
 
+def _setting_day(value: str | None) -> str:
+    """The start date that was set, or the setting as it stood: config.yaml takes a year alone too."""
+    try:
+        return f"{date.fromisoformat((value or '')[:10]):%-d %b %Y}"
+    except ValueError:
+        return value or ""
+
+
 def view(conn, rep: dict | None, tz, pull: bool = False) -> dict | None:
     """The report as the page shows it, or None for an import without one. pull: it came from Telegram itself."""
     if not rep:
@@ -78,7 +86,7 @@ def view(conn, rep: dict | None, tz, pull: bool = False) -> dict | None:
             "dates": first if first == last else f"{first} to {last}", "skipped": rows, "out": out,
             "off": not_pulled.get("off", 0),
             "gone": _list([_count(not_pulled[k], SKIPPED[k][:2]) for k in ("deleted", "forgotten") if not_pulled.get(k)]),
-            "before": left_out.get("before", 0), "since": f"{date.fromisoformat(since[:10]):%-d %b %Y}" if since else "",
+            "before": left_out.get("before", 0), "since": _setting_day(since),
             "forgotten": left_out.get("forgotten", 0),
             "unread": [_count(n, words) for words, n in sorted(others.items(), key=lambda x: (-x[1], x[0]))],
             "same_name": _same_name(conn, rep.get("same_name") or [])}

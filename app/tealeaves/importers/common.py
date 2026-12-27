@@ -254,8 +254,10 @@ def upsert_chat(conn, platform: str, pc: ParsedChat, c: cfg.Config, excluded_ids
 
 
 def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_platform_id: str | None,
-                import_id: int, c: cfg.Config) -> ImportStats:
-    stats = ImportStats()
+                import_id: int, c: cfg.Config, total: ImportStats | None = None) -> ImportStats:
+    """Store what an export or a page of a pull holds, a chat at a time. total: where the counts go, chat by chat as each
+    is stored, so that an import that breaks halfway still has those of the chats before it (#404)."""
+    total = ImportStats() if total is None else total
     me_pid = db.ensure_me(conn, c)
     resolver = PersonResolver(conn, platform, me_platform_id, me_pid)
     excluded_chat_ids = {str(x) for x in (c.get("filters.exclude.chats") or [])}
@@ -264,18 +266,17 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
     forgotten = forgotten_ids(conn)
 
     for pc in chats:
+        stats = ImportStats()
         counterpart = None
         if pc.kind == "direct" and pc.counterpart_platform_id:
             counterpart = resolver.resolve(pc.counterpart_platform_id, pc.counterpart_name or pc.title)
         if counterpart in forgotten:  # a direct chat with someone you forgot is never stored
-            stats.chats_skipped += 1
-            stats.skipped[pc.platform_chat_id] = "forgotten"
+            total.skip(pc.platform_chat_id, "forgotten")
             log.info("skipping a direct chat with a forgotten person")
             continue
         chat_id, reason = upsert_chat(conn, platform, pc, c, excluded_chat_ids, counterpart)
         if reason:
-            stats.chats_skipped += 1
-            stats.skipped[pc.platform_chat_id] = reason
+            total.skip(pc.platform_chat_id, reason)
             log.info("skipping chat %s (%s): %s", pc.title, pc.kind, reason)
             continue
         stats.chats[pc.platform_chat_id] = pc.kind
@@ -339,8 +340,10 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
                          (import_id, chat_id))
         conn.commit()
-    stats.new_people = resolver.added
-    return stats
+        stats.new_people = set(resolver.added)
+        total.add(stats)
+    total.new_people |= resolver.added
+    return total
 
 
 def _mark_recompute(conn, chat_id: int, platform_message_id: str) -> None:
