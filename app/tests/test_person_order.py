@@ -172,6 +172,9 @@ def test_a_conversation_with_no_text_never_waits_for_a_summary(conn, ana):
     assert "Not summarised yet." in _part(c.get(f"/people/{ana}").text, "left-off")
     conn.execute("""UPDATE messages m SET body = NULL FROM sessions s WHERE s.id = %s AND m.chat_id = s.chat_id
                     AND m.sent_at BETWEEN s.started_at AND s.ended_at""", (sid,))   # stickers and photos only
+    conn.execute("""UPDATE messages SET body = 'phone_call', media_type = 'service' WHERE id = (SELECT min(m.id) FROM messages m
+                    JOIN sessions s ON s.id = %s AND m.chat_id = s.chat_id AND m.sent_at BETWEEN s.started_at AND s.ended_at)""",
+                 (sid,))   # and a call, whose text is Telegram's own
     conn.commit()
     first = _part(c.get(f"/people/{ana}").text, "left-off")
     assert "Not summarised." in first and "yet" not in first
@@ -198,7 +201,9 @@ def test_every_day_is_in_your_time_zone(conn, ana, monkeypatch):
 def test_a_section_is_agreed_on_only_when_every_reading_in_it_was_compared(monkeypatch):
     from tealeaves import check_status
     agreed = {"status": "agree", "figure": {"checks": []}}
-    some = {k: agreed for k in check_status.STYLE}
-    for statuses, tag in ((some, "Model, not checked"), ({**some, "interests": agreed, "values": agreed}, "Models agreed on sampled examples")):
+    never = {k: {"status": "unchecked"} for k in ("interests", "values")}   # no second model reads these two
+    every = {k: agreed for k in check_status.STYLE} | never
+    for statuses, tag in (({**every, "warmth": {"status": "unchecked"}}, "Model, not checked"),
+                          (every, "Models agreed on sampled examples")):
         monkeypatch.setattr(check_status, "latest", lambda conn, tz=None, s=statuses: s)
         assert check_status.person_lines(None)["traits"]["tag"][0] == tag

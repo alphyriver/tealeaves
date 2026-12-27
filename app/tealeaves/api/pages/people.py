@@ -366,7 +366,7 @@ def person(request: Request, pid: int):
         to_read = row[2] or not c.get("analysis.tracked_only_llm", True)
         left_off = None if row[3] else conn.execute(
             f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ}, %s AND NOT {tiny.skipped_sql(c)}
-                       AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = s.chat_id AND m.body <> ''
+                       AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = s.chat_id AND m.body <> '' AND coalesce(m.media_type, '') <> 'service'
                                    AND m.sent_at BETWEEN s.started_at AND s.ended_at)
                FROM sessions s
                JOIN chats ch ON ch.id = s.chat_id

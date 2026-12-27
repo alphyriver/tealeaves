@@ -482,9 +482,10 @@ def person_lines(conn, tz=None) -> dict[str, dict]:
         said = line(statuses, keys)
         assert said is not None  # every section names metrics of the registry
         status = said["status"]
-        if status == "agree" and any(not BY_KEY[k].descriptive and (statuses.get(k) or {}).get("status")
+        if status == "agree" and any(BY_KEY[k].compare and (statuses.get(k) or {}).get("status")
                                      in (None, "unchecked") for k in keys):
-            status = "unchecked"  # one the models agreed on doesn't speak for the rest; the line names each
+            status = "unchecked"  # one the models agreed on doesn't speak for the rest; the line names each, and
+            # also what no second model reads (interests and values)
         rests = basis(statuses, keys) if status in ("agree", "disagree") else ""
         out[section] = {**said, "tag": (STATUSES[status], TAG_CLASS[status], rests)}
     return out
