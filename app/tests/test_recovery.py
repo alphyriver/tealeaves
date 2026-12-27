@@ -145,6 +145,10 @@ def test_a_name_model_in_use_counts_and_one_trained_on_no_chats_doesnt(conn, sec
     assert "name_model" not in _items(conn)
     from tealeaves import config as cfg
     from tealeaves.privacy import gate
+    for kind, listed in (("gliner", False), ("trained", True)):   # measured once, before training left a record
+        cfg.set_state(conn, "anonymiser_archive_recall", {"model": {"kind": kind}})
+        assert ("name_model" in _items(conn)) is listed
+    conn.execute("DELETE FROM settings WHERE key = 'state.anonymiser_archive_recall'")
     cfg.set_state(conn, gate.GROUPS_KEY, {"model": {"trained_at": "2026-12-01"}})
     assert "nothing with free text leaves" not in _items(conn)["name_model"].text   # trained once, but not in use
 
