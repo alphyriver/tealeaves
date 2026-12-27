@@ -1,23 +1,29 @@
-"""The Overview, the home page (#222): what waits for you, what changed for the people you track since your last
-visit, one line about your chats and one about the system.
+"""The Overview, the home page (#222): what is left to follow up and what you last talked about, then what waits for
+you, what changed for the people you track since your last visit, one line about your chats and one about the system
+(in this order since #287, so the first screen is of use also when nothing is overdue).
 
 Each line about a person is tagged with how it was made, in check_status's words: Counted (exact counts), Model, not
 checked (the local model, not yet set against a second model), or that the two models agreed or disagreed on sampled
-examples, with how many and when (#290). So a reading by a model never passes for a count. Only counts and stand-in free page text are built here; no message text.
+examples, with how many and when (#290). So a reading by a model never passes for a count.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
-from .. import check_status, db, eligible
+from .. import check_status, db, eligible, follow_ups
 from .. import telegram_account as tg
+from ..analysis import tiny
+from ..analysis.sessions import SUMMARY_READ
 from . import figures
 
 VISIT_GAP = timedelta(hours=1)   # a page opened again within this is the same visit: no write
 FIRST_LOOK = timedelta(days=7)   # with no earlier visit to go by, "since" is this long ago
-OLD_LOOP = timedelta(days=14)    # something you offered longer ago than this waits for you
 USUAL_WEEKS = 12                 # a person's usual conversations a week, from the weeks before "since"
+ENOUGH_WEEKS = 4                 # with fewer weeks before "since" than this, there is no usual to compare with
 PEOPLE_ROWS = 12
+FOLLOW_UP_ROWS = 3               # of those you kept, and of the suggestions
+RECENT_ROWS = 5
+OLD_IMPORT = timedelta(days=7)   # past this, the page says that newer messages aren't here yet
 
 COUNTED = (check_status.STATUSES["descriptive"], check_status.TAG_CLASS["descriptive"], "")  # as check_status.tag
 
@@ -59,14 +65,34 @@ def waiting(conn, c, now: datetime) -> list[dict]:
         rows.append({"key": "approvals", "text": f"{_plural(pending, 'request')} to the outside model "
                      f"{'is' if pending == 1 else 'are'} waiting for your OK.",
                      "href": "/requests#waiting", "action": "Review requests", "primary": True})
-    old = conn.execute(
-        f"""SELECT count(*) {figures.OPEN_LOOPS} AND {figures.FOLLOW_UP_GROUP} = 'offered'
-             AND coalesce(s.started_at, f.created_at) < %s""", (now - OLD_LOOP,)).fetchone()[0]
-    if old:
-        rows.append({"key": "loops", "text": f"{_plural(old, 'thing')} you may have offered to do "
-                     f"{'is' if old == 1 else 'are'} more than two weeks old.",
-                     "href": "/you/follow-ups?show=offered", "action": "See your follow-ups", "primary": False})
     return rows
+
+
+def to_follow_up(conn, today: date) -> dict:
+    """What you kept, the nearest date first, then what a model suggests, the newest conversation first: the first few of
+    each, and how many there are."""
+    return {"kept": {"rows": follow_ups.listed(conn, "kept", today, limit=FOLLOW_UP_ROWS),
+                     "total": follow_ups.counts(conn, today)["kept"]},
+            "suggested": {"rows": figures.follow_ups(conn, limit=FOLLOW_UP_ROWS),
+                          "total": sum(figures.follow_up_counts(conn).values())}}
+
+
+def recent(conn, c, tz) -> list[dict]:
+    """The newest one-to-one conversation with each person you talked to last, summarised or not: "coming" when it is
+    still to be, and "left_out" when it won't be because you don't track that person."""
+    only_tracked = bool(c.get("analysis.tracked_only_llm", True))
+    rows = conn.execute(
+        f"""SELECT * FROM (
+                SELECT DISTINCT ON (p.id) p.id, p.display_name, s.id AS sid, s.started_at, s.message_count,
+                       f.payload->>'summary', {SUMMARY_READ}, p.tracked OR NOT %s AS read, {tiny.to_read_sql(c)}
+                FROM sessions s JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
+                LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+                WHERE ch.kind = 'direct' AND {eligible.CONVERSATION}
+                ORDER BY p.id, s.started_at DESC, s.id DESC) newest
+            ORDER BY started_at DESC, sid DESC LIMIT %s""", (only_tracked, RECENT_ROWS)).fetchall()
+    return [{"pid": pid, "name": name, "sid": sid, "at": at.astimezone(tz), "messages": n, "summary": summary, "read": read,
+             "coming": theirs and to_read, "left_out": not theirs}
+            for pid, name, sid, at, n, summary, read, theirs, to_read in rows]
 
 
 def new_chats(conn, c) -> int:
@@ -88,8 +114,9 @@ def _open_now(mine: int, theirs: int) -> str:
 def _changes(conn, since: datetime, tz=None) -> list[dict]:
     """Each tracked person, by name, with what changed since then: "lines" for the page, each with its tag, and "off",
     how many conversations one to one they are away from their usual number for that long. A count line when they had
-    conversations one to one, or none against a usual one a week or more; with new conversations, a line for what is
-    open now; and a line when there is a new reading of how they come across.
+    conversations one to one, or none against a usual one a week or more, compared only once there are ENOUGH_WEEKS to
+    compare with (#287); with new conversations, a line for what is open now; and a line when there is a new reading of
+    how they come across.
 
     Follow-ups are stored again on every run, so nothing here can tell a new one from an old one (#279)."""
     me = db.me_person_id(conn)
@@ -99,14 +126,14 @@ def _changes(conn, since: datetime, tz=None) -> list[dict]:
     if not people:
         return []
     ids = [p[0] for p in people]
-    talk = {pid: (new, usual) for pid, new, usual in conn.execute(
+    talk = {pid: (new, usual, first) for pid, new, usual, first in conn.execute(
         f"""SELECT ch.counterpart_person_id,
                   count(*) FILTER (WHERE s.started_at >= %(since)s),
-                  count(*) FILTER (WHERE s.started_at < %(since)s AND s.started_at >= %(back)s)
+                  count(*) FILTER (WHERE s.started_at < %(since)s AND s.started_at >= %(back)s),
+                  min(s.started_at)
            FROM sessions s JOIN chats ch ON ch.id = s.chat_id
            LEFT JOIN persons p ON p.id = ch.counterpart_person_id
            WHERE ch.kind = 'direct' AND {eligible.CONVERSATION} AND ch.counterpart_person_id = ANY(%(ids)s)
-             AND s.started_at >= %(back)s
            GROUP BY 1""", {"since": since, "back": since - timedelta(weeks=USUAL_WEEKS), "ids": ids})}
     loops = figures.open_totals(conn, datetime.now(tz or since.tzinfo).date(), ids)
     reread = {r[0] for r in conn.execute(
@@ -118,15 +145,18 @@ def _changes(conn, since: datetime, tz=None) -> list[dict]:
     out = []
     for pid, name in people:
         lines = []
-        new, usual_n = talk.get(pid, (0, 0))
-        usual = usual_n / USUAL_WEEKS
-        usual_text = f"a usual {usual:.0f} a week" if usual >= 1 else "fewer than 1 a week usually"
+        new, usual_n, first = talk.get(pid, (0, 0, None))
+        known = min((since - first).days / 7, USUAL_WEEKS) if first else 0  # weeks there are to compare with
+        enough = known >= ENOUGH_WEEKS
+        usual = usual_n / known if enough else 0
+        against = ("" if not enough else f", against a usual {usual:.0f} a week" if usual >= 1
+                   else ", against fewer than 1 a week usually")
         if new:
             lines.append({"tag": COUNTED,
-                          "text": f"{_plural(new, 'new conversation')} one to one, against {usual_text}."})
+                          "text": f"{_plural(new, 'new conversation')} one to one{against}."})
         elif usual >= 1 and weeks >= 1:
             lines.append({"tag": COUNTED,
-                          "text": f"No conversations one to one in that time, against {usual_text}."})
+                          "text": f"No conversations one to one in that time{against}."})
         open_now = _open_now(*loops.get(pid, (0, 0)))
         if new and open_now:
             lines.append({"tag": check_status.tag(statuses, ["open_loops"]), "text": open_now})
@@ -172,8 +202,8 @@ def by_person(lines: list[dict]) -> list[dict]:
     return out
 
 
-def chats_line(conn, tz) -> dict | None:
-    """The latest finished import or pull, in one line."""
+def chats_line(conn, tz, now: datetime) -> dict | None:
+    """The latest finished import or pull, in one line, and whether it is long enough ago to say so."""
     row = conn.execute(
         """SELECT source, finished_at, messages_new, chats_total FROM imports
            WHERE status = 'done' AND finished_at IS NOT NULL ORDER BY id DESC LIMIT 1""").fetchone()
@@ -181,11 +211,12 @@ def chats_line(conn, tz) -> dict | None:
         return None
     source, at, new, chats = row
     at = at.astimezone(tz)
-    today = datetime.now(tz).date()
-    when = f"at {at:%H:%M} today" if at.date() == today else f"on {at:%-d %b} at {at:%H:%M}"
+    when = f"at {at:%H:%M} today" if at.date() == now.date() else f"on {at:%-d %b} at {at:%H:%M}"
+    old = now - at > OLD_IMPORT
+    since = f" That was {(now.date() - at.date()).days} days ago, so newer messages aren't here yet." if old else ""
     what = "The latest Telegram pull" if source == "api" else "The latest upload"
     where = f" from {_plural(chats, 'chat')}" if source == "api" and chats else ""
-    return {"text": f"{what}, {when}, brought {_plural(new or 0, 'new message')}{where}."}
+    return {"text": f"{what}, {when}, brought {_plural(new or 0, 'new message')}{where}.{since}", "old": old}
 
 
 def budget_resets(now: datetime) -> str:
@@ -246,9 +277,11 @@ def build(conn, c, tz, since: datetime | None, now: datetime) -> dict:
     first = since is None
     since = since or now - FIRST_LOOK
     lines, tracked = since_visit(conn, since, tz)
-    return {"waiting": waiting(conn, c, now), "new_chats": new_chats(conn, c), "people": by_person(lines),
+    return {"follow_ups": to_follow_up(conn, now.date()), "recent": recent(conn, c, tz), "tomorrow": now.date() + timedelta(days=1),
+            "checked": check_status.person_lines(conn, tz),
+            "waiting": waiting(conn, c, now), "new_chats": new_chats(conn, c), "people": by_person(lines),
             "tracked": tracked, "since": since.astimezone(tz), "first": first,
-            "chats": chats_line(conn, tz),
+            "chats": chats_line(conn, tz, now.astimezone(tz)),
             "system": system_line(conn, now.astimezone(tz), int(c.get("analysis.outside.monthly_token_budget") or 0)),
             "messages": conn.execute("SELECT count(*) FROM messages").fetchone()[0],
             "creds": tg.api_credentials() is not None}

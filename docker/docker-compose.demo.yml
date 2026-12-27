@@ -29,6 +29,7 @@ x-app: &app
     POSTGRES_PASSWORD: demo   # reached only by the demo's own containers
     SECRETS_DIR: /data/secrets   # made on the first start (demo-init.sh), kept in the demo-app volume
     TEALEAVES_CONFIG: /config/config.yaml   # not mounted here, so the app's built-in defaults apply
+    TEALEAVES_DEMO: "1"   # so no page takes this for an install from app/docker-compose.yml, which names one too
   volumes:
     - demo-app:/data
 

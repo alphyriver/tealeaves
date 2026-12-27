@@ -348,7 +348,7 @@ def person(request: Request, pid: int):
         saved = conn.execute("SELECT count(*) FROM follow_ups WHERE person_id = %s", (pid,)).fetchone()[0]
         follow_ups = figures.open_with(conn, pid, row[1], _today(conn))
         label = conn.execute(
-            """SELECT payload, confidence, created_at FROM findings
+            f"""SELECT payload, confidence, created_at, {figures.SUMMARIES_READ} FROM findings
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
                ORDER BY created_at DESC LIMIT 1""", (pid,)).fetchone()
         recent = conn.execute(
@@ -362,9 +362,7 @@ def person(request: Request, pid: int):
         c = cfg.Config.load(conn)
         to_read = row[2] or not c.get("analysis.tracked_only_llm", True)
         left_off = None if row[3] else conn.execute(
-            f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ}, %s AND NOT {tiny.skipped_sql(c)}
-                       AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = s.chat_id AND m.body <> '' AND coalesce(m.media_type, '') <> 'service'
-                                   AND m.sent_at BETWEEN s.started_at AND s.ended_at)
+            f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ}, %s AND {tiny.to_read_sql(c)}
                FROM sessions s
                JOIN chats ch ON ch.id = s.chat_id
                LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
@@ -416,7 +414,7 @@ def person(request: Request, pid: int):
         "topics": topics, "follow_ups": follow_ups, "saved": saved, "loops_read": loops_read,
         "left_off": left_off, "recent": recent, "lists": lists,
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
-        "label_made": label[2] if label else None,
+        "label_made": label[2] if label else None, "label_read": label[3] if label else None,
         "traits": traits, "traits_span": _span([(t["name"], t["score"]) for t in traits]), "five_span": _span(five),
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
         "split": split, "today": today, "tomorrow": today + timedelta(days=1), "made": made, "readings": readings, "tie": tie, "wording": words,

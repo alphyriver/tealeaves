@@ -20,10 +20,10 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, eligible, embedding, follow_ups, jobs
-from ..llm import LLMError, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
+from .. import db, eligible, embedding, follow_ups, health, jobs
+from ..llm import LLMError, ModelChanged, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
-from ..privacy.anonymiser import Anonymiser, PresidioFailed, PresidioUnavailable
+from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable, PresidioFailed, PresidioUnavailable
 from ..privacy.names import NO_ANSWER_RE, NameModelUnavailable
 from . import budget as tb
 from . import retrieval
@@ -133,6 +133,7 @@ class Ctx:
         self.me_name = row[0]
         self._anon = None
         self.slow: list[ModelTooSlow] = []  # the slow answers of this try, for a job that carries on after one
+        self.group_later = False  # topics stay ungrouped for now, and the worker is to see to them again (#408, #472)
 
     @property
     def anon(self) -> Anonymiser:
@@ -211,7 +212,7 @@ class Ctx:
             # Same replacements as for the reviewing model, but with no preview, log or extra check.
             try:
                 clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
-                                               sweep=False)
+                                               sweep=False, numbered=True)
             except NameModelUnavailable as e:  # only for one outside your network
                 if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
                     # Slow, as the service may still be busy with it: a job of many texts then stops after two.
@@ -227,7 +228,7 @@ class Ctx:
         res = self.llm.complete_json(job_type, [{"role": "system", "content": system},
                                                 {"role": "user", "content": user}], schema, route="local")
         if self.stand_ins:
-            res = _map_strings(res, self.anon.detokenise)
+            res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
         return res, route, self.model_for(route)
 
 
@@ -861,9 +862,15 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         raise ctx.none_worked("topics: no call gave topics; " + "; ".join(failed))
     fit: dict = {"batches": len(batches), **({"failed": failed_calls} if failed else {})}
     grouped: dict = {}
-    not_grouped = ""
+    not_grouped, stopped = "", None
     if len(merged) > topic_groups.max_topics(ctx.c):
-        merged, grouped, not_grouped = _group_topics(ctx, merged, pid)
+        try:
+            merged, grouped, not_grouped = _group_topics(ctx, merged, pid)
+        except NOT_NOW as e:
+            if ctx.route("topics") != "outside":
+                raise
+            # The outside model was paid for these, so they are kept, and a job of their own groups them (#472)
+            grouped, not_grouped, stopped = {"grouping_failed": len(merged)}, f"that waits ({e})", e
         fit |= grouped
     started_of = {sid: started for sid, started, _ in sessions}
     rows = _topic_rows(pid, merged, started_of, fit, route=route, model=model, version=version)
@@ -871,6 +878,11 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     _one_at_a_time(ctx, pid)
     _store(ctx, kind="topic", job_key=_job_key("topics", f"person:{pid}", "all", model, version),
            supersede_prefix=f"topics|person:{pid}|", rows=rows)
+    # Every job locks these in the same order: a person's topics, the note, the model server.
+    if stopped or ctx.group_later:
+        gate.note_skipped(ctx.conn)
+    if isinstance(stopped, ModelServerDown):
+        health.mark_down(ctx.conn, str(stopped), stopped.gateway)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
     if not_grouped:
         out["grouped"] = f"{len(rows)} topics left ungrouped: {not_grouped}"
@@ -878,7 +890,14 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         out["grouped"] = f"{grouped['grouped_from']} topics grouped into {len(rows)}"
     if failed:
         out |= {"failed_calls": failed_calls, "errors": failed}
+    if stopped:
+        out["model_server"] = "not sure"  # so that this job doesn't mark it up
     return out
+
+
+# What an outage does to the call that names a group. The gate shuts too when the gateway doesn't say where a model runs.
+# A request that waits for your approval, or for the next month's budget, holds the whole job as before.
+NOT_NOW = (ModelServerDown, outbound.GateShut, ExtraCheckUnavailable, NameModelUnavailable)
 
 
 def _topic_rows(pid: int, topics: dict[str, set[int]], started_of: dict, fit: dict, *, route, model, version) -> list[dict]:
@@ -910,8 +929,14 @@ def _group_stored(ctx: Ctx, pid: int) -> dict:
     fit = {k: v for k, v in fit.items() if k != "grouping_failed"}
     out = {"person_id": pid}
     if len(topics) > topic_groups.max_topics(ctx.c):
-        topics, grouped, not_grouped = _group_topics(ctx, topics, pid, wait=True)
+        try:
+            topics, grouped, not_grouped = _group_topics(ctx, topics, pid, wait=True)
+        except (ExtraCheckUnavailable, NameModelUnavailable) as e:
+            if gate.status(ctx.conn, ctx.c)["open"]:  # one text it can't read: a try like any other, or it never ends
+                raise
+            raise outbound.GateShut(str(e)) from e  # it waits for the privacy checks, however long
         if not_grouped:
+            gate.note_skipped(ctx.conn)
             return out | {"skipped": f"{len(topics)} topics left ungrouped: {not_grouped}"}
         fit |= grouped
         out["grouped"] = f"{len(stored)} topics grouped into {len(topics)}"
@@ -950,16 +975,18 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
             vectors += some
             made_by.add(model)
         if len(made_by) > 1:  # two models' vectors can't be compared (#390)
-            raise LLMError("the embedding model changed between two calls")
+            raise ModelChanged("the embedding model changed between two calls")
     except (NotOnYourNetwork, PlaceUnknown) as e:
         if wait and isinstance(e, PlaceUnknown):
             raise
-        gate.note_skipped(ctx.conn)  # the worker has them grouped once it may (#408)
+        ctx.group_later = True  # the caller notes it once they are stored, and the worker groups them once it may (#408)
         return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
     except LLMError as e:
         ctx.carry_on(e)
-        if wait:  # tried again like any job
+        may_pass = isinstance(e, (ModelTooSlow, ModelChanged)) or e.status and (e.status in (408, 429) or e.status >= 500)
+        if wait:  # tried again like any job, and shown as failed after the last try
             raise
+        ctx.group_later = bool(may_pass)
         # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
         return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (
             f"the model gateway answered {e.status})" if e.status else "the embedding call failed)")
@@ -1104,9 +1131,10 @@ def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool
             out["humour_styles"].update({"evidence": ev, "support": "experimental"})
     ch = res.get("conflict_handling")
     if min_disagreements_ok and isinstance(ch, dict) and str(ch.get("style", "")).strip().lower() in CONFLICT_STYLES:
-        ev = [ref_map[e] for e in ch.get("evidence", []) if e in ref_map]
+        ev = list(dict.fromkeys(ref_map[e] for e in ch.get("evidence", []) if e in ref_map))
         conf = _share(ch.get("confidence", 0.3))
         if ev and conf is not None:
+            conf = min(conf, CONF_CAP_BY_EVIDENCE.get(len(ev), CONF_CAP_MAX))
             out["conflict_handling"] = {"style": str(ch["style"]).strip().lower(), "confidence": round(conf, 2),
                                         "evidence": ev, "support": "weak"}
     raw = res.get("interests")

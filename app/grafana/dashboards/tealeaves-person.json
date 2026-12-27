@@ -492,7 +492,7 @@
      "rawQuery": true,
      "editorMode": "code",
      "format": "table",
-     "rawSql": "SELECT trait AS rating, round(score::numeric, 1) AS score, round(confidence::numeric, 2) AS confidence\nFROM grafana.traits WHERE kind = 'label' AND person_id = substring('$person' from 2)::bigint\nORDER BY 1"
+     "rawSql": "SELECT trait AS rating, round(score::numeric, 1) AS score, round(confidence::numeric, 2) AS \"model's own confidence\"\nFROM grafana.traits WHERE kind = 'label' AND person_id = substring('$person' from 2)::bigint\nORDER BY 1"
     }
    ],
    "gridPos": {
@@ -509,7 +509,7 @@
     "showHeader": true,
     "cellHeight": "sm"
    },
-   "description": "Scores and how sure the model was. The quotes it gave as evidence stay in tealeaves."
+   "description": "Scores, and the confidence the model gave itself, from 0 to 1. That isn't a measured chance of being right. The quotes it gave as evidence stay in tealeaves."
   },
   {
    "id": 21,
