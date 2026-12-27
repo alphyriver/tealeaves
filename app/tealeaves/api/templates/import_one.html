@@ -5,14 +5,17 @@
 {% block crumb %}<p class="crumb"><a href="/import">Import</a> / <a href="/import/history">Import history</a> / {{ i.started_at.strftime('%-d %b %Y, %H:%M') }}</p>{% endblock %}
 {% macro n(v, one, many=none) %}{{ "{:,}".format(v) }} {{ one if v == 1 else (many or one ~ 's') }}{% endmacro %}
 {% block body %}
-<p class="lede">{% if i.status == 'running' %}Started {{ i.started_at.strftime('%-d %B %Y at %H:%M') }} and still running, with {{ n(i.arrived, 'new message') }} so far.
+<p class="lede" data-key="lede" data-import="{{ i.id }}" data-status="{{ i.status }}">{% if i.status == 'running' %}Started {{ i.started_at.strftime('%-d %B %Y at %H:%M') }} and still running, with {{ n(i.arrived, 'new message') }} so far.
 {%- elif i.status == 'duplicate' %}The same export was imported before, so nothing was read on {{ i.started_at.strftime('%-d %B %Y at %H:%M') }}.
 {%- elif i.status == 'failed' %}{{ 'Stopped for a restart' if stopped else 'Failed' }} on {{ (i.finished_at or i.started_at).strftime('%-d %B %Y at %H:%M') }}.
-{%- if i.messages_new %} The {{ n(i.messages_new, 'message') }} it had added {{ 'stays' if i.messages_new == 1 else 'stay' }}.{% endif %}
+{%- if i.arrived %} The {{ n(i.arrived, 'message') }} it had added {{ 'stays' if i.arrived == 1 else 'stay' }}.{% endif %}
 {%- else %}Done on {{ i.finished_at.strftime('%-d %B %Y at %H:%M') if i.finished_at }}{% if took %}, after {{ took }}{% endif %}.
-{%- if i.status == 'emptied' %} Every chat it added messages to was deleted since. {{ 'The next pull can bring them back, unless you keep them out' if pull else 'You can upload the same file again' }}.{% endif %}{% endif %}</p>
-{% if i.file_name and not pull %}<p class="key">From {{ i.file_name }}.</p>{% endif %}
-{% if i.status == 'failed' and not stopped and i.error %}<p class="bad">{{ i.error[:300] }}</p>{% endif %}
+{%- if i.status == 'emptied' %} Every chat it added messages to was deleted since. {{ 'A later pull' if pull else 'Uploading the same file again' }} can bring back only those you didn't keep out.{% endif %}{% endif %}</p>
+<p class="visually-hidden" aria-live="polite" data-key="live-say" data-live-skip></p>
+{% if i.status == 'running' %}<p class="key live-note" data-key="live-note" data-live-every="10">What it read and skipped shows here once it ends. This page keeps itself up to date while it is open.</p>
+{% else %}<p class="key live-note" data-key="live-note" data-live-every="off" hidden></p>{% endif %}
+{% if i.file_name and not pull %}<p class="key" data-key="file">From {{ i.file_name }}.</p>{% endif %}
+{% if i.status == 'failed' and not stopped and i.error %}<p class="bad" data-key="why">{{ i.error[:300] }}</p>{% endif %}
 
 {% if i.status not in ('running', 'duplicate') %}
 {% if r and (r.found or r.off or r.gone) %}<section data-key="chats">
@@ -28,7 +31,7 @@
 <h2>Messages</h2>
 <table class="facts" aria-label="What happened to the messages">
 <tr><th scope="row">Added</th><td>{{ "{:,}".format(i.messages_new) }}</td></tr>
-{% if r or i.status != 'failed' %}<tr><th scope="row">Edited</th><td>{{ "{:,}".format(i.messages_updated) }}</td></tr>
+{% if r or i.messages_seen or i.status != 'failed' %}<tr><th scope="row">Edited</th><td>{{ "{:,}".format(i.messages_updated) }}</td></tr>
 <tr><th scope="row">Already there</th><td>{{ "{:,}".format(already) }}</td></tr>{% endif %}
 {% if r and r.before %}<tr><th scope="row">Too old</th><td>{{ "{:,}".format(r.before) }} from before {{ r.since }}. <a href="/settings/importing#history_from">Change the start date</a></td></tr>{% endif %}
 {% if r and r.forgotten %}<tr><th scope="row">Not stored</th><td>{{ "{:,}".format(r.forgotten) }} in groups, from people you asked to forget.</td></tr>{% endif %}
@@ -58,8 +61,6 @@
 {% if r.same_name|length > rows %}<p><a href="/import/history/{{ i.id }}/names">All {{ "{:,}".format(r.same_name|length) }} names</a></p>{% endif %}
 </section>{% endif %}
 {% endif %}
-{% elif i.status == 'running' %}<p class="key live-note" data-key="live-note" data-live-every="10">What it read and skipped shows here once it ends. This page keeps itself up to date while it is open.</p>
 {% endif %}
-{% if i.status != 'running' %}<p class="key live-note" data-key="live-note" data-live-every="off" hidden></p>{% endif %}
 <script src="{{ asset('live.js') }}" defer data-key="live-script"></script>
 {% endblock %}

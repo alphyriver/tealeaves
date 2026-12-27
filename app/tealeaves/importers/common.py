@@ -117,6 +117,10 @@ def same_name(conn, new_people: set) -> list[list[int]]:
     came in twice, as an HTML export knows people only by name."""
     if not new_people:
         return []
+    # Someone being forgotten right now is waited for, and whoever forgets one of them from here on waits for this import:
+    # it then finds the report and takes them out (privacy/forget.py)
+    conn.execute("""SELECT 1 FROM persons WHERE lower(display_name) IN (SELECT lower(display_name) FROM persons
+                    WHERE id = ANY(%s)) ORDER BY id FOR SHARE""", (list(new_people),))
     return [r[0] for r in conn.execute(
         """SELECT array_agg(p.id ORDER BY p.id) FROM persons p
            WHERE p.forgotten_at IS NULL AND p.id IS DISTINCT FROM %s

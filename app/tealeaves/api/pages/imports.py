@@ -31,7 +31,7 @@ def _imports(conn, limit: int, offset: int = 0, show: str = "all", iid: int | No
     cur = conn.execute(
         f"""SELECT i.id, i.source, i.file_name, i.started_at, i.finished_at, i.messages_new, i.messages_updated,
                    i.messages_seen, i.report, i.chats_skipped, i.status, i.error, i.started_by, i.chats_total, i.chats_done, d.title AS chat, i.current_chat AS current,
-                   CASE WHEN i.status = 'running'
+                   CASE WHEN i.status = 'running' OR %(iid)s::bigint IS NOT NULL
                         THEN (SELECT count(*) FROM messages m WHERE m.import_id = i.id) END AS arrived
             FROM imports i LEFT JOIN telegram_dialogs d ON d.platform_chat_id = i.current_chat
             {IMPORT_SHOWS[show] if iid is None else "WHERE i.id = %(iid)s"}

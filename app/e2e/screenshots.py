@@ -273,18 +273,23 @@ def _requests(on: bool) -> None:
 
 def _imported(seeded: dict, how: str | None) -> None:
     """The import a page is about (#404): the seed's own as one from before reasons were kept ("older"), or a first
-    Telegram pull with every kind of thing to say ("pull"), or neither."""
+    Telegram pull with every kind of thing to say ("pull"), an upload that is still being read ("running"), or neither."""
     from psycopg.types.json import Jsonb
 
     from tealeaves import db
     with db.tx() as conn:
-        conn.execute("DELETE FROM imports WHERE file_name = 'demo-report'")
+        conn.execute("DELETE FROM imports WHERE file_name IN ('demo-report', 'demo-export.json')")
         for pid, own in _REPORT.pop("renamed", {}).items():
             conn.execute("UPDATE persons SET display_name = %s WHERE id = %s", (own, pid))
         first = conn.execute("SELECT min(id) FROM imports").fetchone()[0]
         kept = _REPORT.setdefault("seed", conn.execute("SELECT report FROM imports WHERE id = %s", (first,)).fetchone()[0])
         conn.execute("UPDATE imports SET report = %s WHERE id = %s", (None if how == "older" else Jsonb(kept), first))
         _REPORT["shown"] = first
+        if how == "running":
+            _REPORT["shown"] = conn.execute(
+                """INSERT INTO imports (platform, source, file_name, status, started_at) VALUES
+                   ('telegram', 'desktop_json', 'demo-export.json', 'running', now() - interval '4 minutes')
+                   RETURNING id""").fetchone()[0]
         if how != "pull":
             return
         # Four people from the groups, as if they were two names that came in twice
@@ -588,6 +593,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("import-one", "/import/history/shown", {}),
         ("import-one-pull", "/import/history/shown", {"imported": "pull"}),
         ("import-one-pull-dark", "/import/history/shown", {"imported": "pull", "dark": True}),
+        ("import-one-running", "/import/history/shown", {"imported": "running"}),
         ("import-names", "/import/history/shown/names", {"imported": "pull"}),
         ("import-one-older", "/import/history/shown", {"imported": "older"}),
         ("import", "/import", {"telegram": "logged_in"}),

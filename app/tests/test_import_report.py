@@ -181,7 +181,65 @@ def test_an_import_whose_chats_are_gone_says_so(conn, tmp_path):
     assert "was deleted since" not in _page(iid)
     chats.delete(conn, conn.execute("SELECT id FROM chats").fetchone()[0])
     conn.commit()
-    assert "Every chat it added messages to was deleted since. You can upload the same file again." in _page(iid)
+    assert ("Every chat it added messages to was deleted since. Uploading the same file again can bring back only those you "
+            "didn't keep out.") in _page(iid)
+    conn.execute("UPDATE imports SET status = 'failed', messages_new = 1 WHERE id = %s", (iid,))
+    conn.commit()
+    assert "it had added" not in _page(iid)  # nor does it say that they stay when it failed
+
+
+def test_a_running_imports_page_can_be_kept_up_to_date(conn):
+    """live.js matches the blocks of the page by their keys: one without a key is added again each time."""
+    from html.parser import HTMLParser
+
+    from tealeaves.importers.common import start_import
+    iid = start_import(conn, "telegram", "desktop_json", "a.json", "h")
+    conn.commit()
+
+    class Blocks(HTMLParser):
+        depth, keys = None, []
+
+        def handle_starttag(self, tag, attrs):
+            if self.depth == 0:
+                self.keys.append(dict(attrs).get("data-key") or dict(attrs).get("id"))
+            if tag == "main":
+                self.depth = 0
+            elif self.depth is not None:
+                self.depth += 1
+
+        def handle_endtag(self, tag):
+            self.depth = None if tag == "main" or self.depth is None else self.depth - 1
+    for status, every in (("running", "10"), ("failed", "off")):
+        conn.execute("UPDATE imports SET status = %s, error = 'x' WHERE id = %s", (status, iid))
+        conn.commit()
+        html, parser = _client().get(f"/import/history/{iid}").text, Blocks()
+        parser.keys = []
+        parser.feed(html)
+        assert f'data-live-every="{every}"' in html and f'data-import="{iid}" data-status="{status}"' in html
+        assert {"lede", "live-say", "live-note", "file"} < set(parser.keys) and None not in parser.keys, parser.keys
+
+
+def test_an_import_waits_for_a_forget_that_is_running(conn):
+    import threading
+
+    from tealeaves import db
+    from tealeaves.importers.common import ImportStats, finish_import, start_import
+    from tealeaves.privacy import forget
+    a, b = [conn.execute("INSERT INTO persons (display_name) VALUES ('Kai Moreau') RETURNING id").fetchone()[0] for _ in "ab"]
+    iid = start_import(conn, "telegram", "desktop_json", "a.json", "h")
+    conn.commit()
+    forget.forget(conn, a)  # not committed yet
+
+    def ends():
+        with db.tx() as other:
+            finish_import(other, iid, ImportStats(messages_new=1, new_people={a, b}), "done")
+    importer = threading.Thread(target=ends)
+    importer.start()
+    importer.join(0.5)
+    assert importer.is_alive()
+    conn.commit()
+    importer.join(10)
+    assert _report(conn, iid)["same_name"] == []
 
 
 def test_a_start_date_that_is_only_a_year(conn):
