@@ -9,6 +9,7 @@ import threading
 
 import pytest
 
+from conftest import checks_that_run
 from test_ask import _axis, _client, _index, _sessions
 from test_cov_llm_jobs import _cfg, _ctx, _seed, _summarise, FakeLLM
 
@@ -193,6 +194,7 @@ def test_many_nearer_vectors_of_the_old_model_dont_crowd_out_the_new_ones(conn, 
         assert "embeddings_hnsw" in str(own.execute(
             "EXPLAIN SELECT id FROM embeddings ORDER BY vector <=> %s::vector LIMIT 5", (json.dumps(_axis(0)),)).fetchall())
         assert retrieval.choose(own, new, "person_labels", [(s, None) for s in sids], 3)[1]["by_match"] == 1
+    checks_that_run(monkeypatch)
     monkeypatch.setattr("tealeaves.llm.LLM", lambda c, conn=None: new)
     monkeypatch.setattr(server, "_gate", lambda conn, c: None)
     assert server.search(query="lunch")["total"] == 4

@@ -779,7 +779,7 @@ def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
             read += 1
             before = [f.lower() for f in pattern.findall(body)]
             anon.sweep_down = None
-            cleaned, _ = anon.clean_text(body, True, caps=True)
+            cleaned, _ = anon.clean_text(body, **gate.EVERY_CHECK)
             out["mentions"] += sum(1 for f in before if f in g.names)
             here = Counter(f for f in before if f in g.names)
             # A name that wasn't there before is what is left of a longer one replaced by half: missed too.

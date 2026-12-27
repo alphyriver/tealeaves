@@ -178,18 +178,26 @@ def _combine(rows) -> dict:
     return out
 
 
-def _respond(tool: str, payload, keep: frozenset[str] = frozenset()) -> dict:
-    """keep: fields of the app's own fixed text that go out unchanged (Anonymiser.pseudonymise)."""
+def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool = True) -> dict:
+    """keep: fields of the app's own fixed text that go out unchanged (Anonymiser.pseudonymise). text: whether the
+    answer has any words from your conversations, or written from them. It then gets every check that the measurement
+    behind the privacy gate counts (#453), and False is only for figures, dates and the app's own words."""
     caller = tokens.CURRENT.get()
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        anon = Anonymiser(conn, c, llm=_sweep_llm(c, conn))
-        clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep)
+        llm = _sweep_llm(c, conn, text)
+        anon = Anonymiser(conn, c, llm=llm)
+        anon.before_the_wait = conn.commit  # new stand-ins, which other work would wait for while your model reads
+        try:
+            clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text)
+        finally:
+            if llm is not None:
+                llm.http.close()
         size = len(clean.json().encode())
         if size > MAX_REPLY_CHARS:  # refused before the sent log: it never leaves
             raise TooLong(f"The answer is {size} characters, over the {MAX_REPLY_CHARS} one reply may hold. Ask for "
                           "less: a shorter window, fewer metrics or people, or the next page.")
-        oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None)
+        oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None, text=text)
     state = _CALL.get()
     if state is not None:
         state.update(outbound_id=oid, size=size)
@@ -214,8 +222,8 @@ def _page(items: list, cursor: str | int | None, size: int = PAGE) -> tuple[list
     return page, (str(start + size) if start + size < len(items) else None)
 
 
-def _sweep_llm(c, conn):
-    if not c.get("anonymiser.llm_sweep_mcp"):
+def _sweep_llm(c, conn, text: bool = False):
+    if not text and not c.get("anonymiser.llm_sweep_mcp"):
         return None
     from ..llm import LLM
     return LLM(c, conn)
@@ -371,7 +379,7 @@ def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
             "prompt_version": version, "days_since_made": (now - created).days,
             "evidence_sessions": sessions,
             "note": "Each evidence number is a session; evidence_sessions says when it was and what it was about. "
-                    "Ratings describe how this person writes, with confidence 0-1. Confidence is capped by how "
+                    "Each rating says how this person writes, with confidence 0-1. Confidence is capped by how "
                     "many sessions back a rating (one: 0.5, two: 0.7), and a quote is shown only if it was "
                     "found word for word in their messages."}
 
@@ -469,7 +477,7 @@ def list_people(tracked_only: bool = True, limit: int = 100, cursor: str = "") -
                   for pid, plats, n, g, last, tracked, direct, _total in rows]
         total = rows[0][7] if rows else 0
     people, more = _page(people, cursor)
-    return _respond("list_people", {"people": people, "total": total, "self": "Self", "next_cursor": more})
+    return _respond("list_people", {"people": people, "total": total, "self": "Self", "next_cursor": more}, text=False)
 
 
 @server.tool(description="Profile of one person (token from list_people) over the last window_days: metric "
@@ -481,7 +489,7 @@ def person_profile(person: str, window_days: int = 180) -> dict:
         pid = _resolve(conn, c, person)
         me = db.me_person_id(conn)
         if pid is None or pid == me:
-            return _respond("person_profile", {"error": "unknown person token"})
+            return _respond("person_profile", {"error": "unknown person token"}, text=False)
         since = _since(window_days)
         withheld = _withheld(conn, c)
         last = conn.execute(
@@ -501,7 +509,7 @@ def person_profile(person: str, window_days: int = 180) -> dict:
         }
         if withheld:
             payload["withheld"] = withheld
-    return _respond("person_profile", payload, keep=_WITHHELD_KEEP)
+    return _respond("person_profile", payload, keep=_WITHHELD_KEEP, text=not withheld)
 
 
 @server.tool(description="Profile of Self (the archive owner) over the last window_days: metrics, labels with "
@@ -532,7 +540,7 @@ def self_profile(window_days: int = 180, compare_with: list[str] | None = None) 
         }
         if withheld:
             payload["withheld"] = withheld
-    return _respond("self_profile", payload, keep=_WITHHELD_KEEP)
+    return _respond("self_profile", payload, keep=_WITHHELD_KEEP, text=not withheld)
 
 
 @server.tool(description="Time series from the rollups. metrics: names such as messages.sent, sentiment_mean.received, "
@@ -550,7 +558,7 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
             pid = _resolve(conn, c, person)
             scope = "person"
             if pid is None:
-                return _respond("get_metrics", {"error": "unknown person token"})
+                return _respond("get_metrics", {"error": "unknown person token"}, text=False)
         if period not in ("day", "week", "month", "quarter"):
             period = "week"
         since = _since(window_days)
@@ -565,7 +573,7 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
         series: dict[str, list] = {}
         for metric, start, value in rows:
             series.setdefault(metric, []).append({"days_ago": (today - start).days, "value": round(value, 4)})
-    return _respond("get_metrics", {"person": person, "period": period, "series": series})
+    return _respond("get_metrics", {"person": person, "period": period, "series": series}, text=False)
 
 
 @server.tool(description="Open loops (promises, questions, plans) with who owes them, oldest first. person: token or "
@@ -581,7 +589,7 @@ def open_loops(person: str = "all", owner: str = "any", status: str = "open", cu
         if person != "all":
             pid = _resolve(conn, c, person)
             if pid is None:
-                return _respond("open_loops", {"error": "unknown person token"})
+                return _respond("open_loops", {"error": "unknown person token"}, text=False)
         owner = owner if owner in ("me", "them", "any") else "any"
         status = status if status in ("open", "done", "dropped", "any") else "open"
         withheld = _withheld(conn, c)
@@ -591,7 +599,7 @@ def open_loops(person: str = "all", owner: str = "any", status: str = "open", cu
     payload = {"loops": loops, "total": len(found), "next_cursor": more}
     if withheld:
         payload["withheld"] = withheld
-    return _respond("open_loops", payload, keep=_WITHHELD_KEEP)
+    return _respond("open_loops", payload, keep=_WITHHELD_KEEP, text=not withheld)
 
 
 IMPORT_SOURCES = {"api": "Telegram pull", "desktop_json": "Telegram Desktop export", "backup": "backup"}
@@ -648,7 +656,7 @@ def import_status() -> dict:
         "notes": "Times are hours ago. Job types are tealeaves' own names for its analysis steps. A failed job's "
                  "error isn't given: it can hold text from the chats.",
     }
-    return _respond("import_status", payload, keep=frozenset({"notes"}))
+    return _respond("import_status", payload, keep=frozenset({"notes"}), text=False)
 
 
 # ---- free text with stand-ins (#1): summaries, topics, life events, search ----
@@ -727,7 +735,7 @@ def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> d
         _gate(conn, c)
         pid, error = _who(conn, c, person)
         if error:
-            return _respond("summaries", error)
+            return _respond("summaries", error, text=False)
         now = datetime.now(timezone.utc)
         rows = conn.execute(
             f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary', {SUMMARY_READ}
@@ -751,7 +759,7 @@ def topics(person: str = "all", cursor: str = "") -> dict:
         _gate(conn, c)
         pid, error = _who(conn, c, person)
         if error:
-            return _respond("topics", error)
+            return _respond("topics", error, text=False)
         now = datetime.now(timezone.utc)
         rows = conn.execute(
             f"""SELECT f.person_id, f.payload->>'name', (f.payload->>'count')::int, f.payload->>'last_seen'
@@ -776,7 +784,7 @@ def life_events(person: str = "all", cursor: str = "") -> dict:
         _gate(conn, c)
         pid, error = _who(conn, c, person)
         if error:
-            return _respond("life_events", error)
+            return _respond("life_events", error, text=False)
         now = datetime.now(timezone.utc)
         rows = conn.execute(
             """SELECT a.at, a.text, a.person_id FROM annotations a LEFT JOIN persons p ON p.id = a.person_id
@@ -803,7 +811,7 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
         _gate(conn, c)
         pid, error = _who(conn, c, person)
         if error:
-            return _respond("search", error)
+            return _respond("search", error, text=False)
         from ..llm import LLM, NotOnYourNetwork, PlaceUnknown
         llm = LLM(c, conn)
         try:
@@ -846,9 +854,7 @@ def _replace_select(from_clause: str) -> str:
 
 
 def _check_llm(c, conn):
-    """The local model for the anonymiser's sweep over conversation text, as for anything sent to the reviewing model."""
-    if not c.get("anonymiser.llm_sweep"):
-        return None
+    """The local model for the extra check of conversation text, which every task gets (gate.EVERY_CHECK)."""
     from ..llm import LLM
     return LLM(c, conn)
 
@@ -862,7 +868,7 @@ def check_list(kind: str = "") -> dict:
             batches = check_jobs.listing(conn, cfg.Config.load(conn), check_jobs.kind_for(kind))
         except check_jobs.TaskError as e:
             raise Refused(str(e)) from None
-    return _respond("check_list", {"batches": batches})
+    return _respond("check_list", {"batches": batches}, text=False)
 
 
 @server.tool(description="Up to limit (1 to 5) tasks from the reviewing model's open checks; kind or batch (from check_list) "
@@ -882,9 +888,9 @@ def check_next(kind: str = "", batch: int | None = None, limit: int = 3) -> dict
         except llm_jobs.NoOwner:
             out = {"tasks": [], "notes": ["Nothing to do yet."]}
         finally:
-            if llm is not None:
-                llm.http.close()
-    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS)
+            llm.http.close()
+    # Each task got every check on its own (check_jobs.next_tasks), and the notes are the app's words.
+    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS, text=False)
 
 
 @server.tool(description="Save the answer to one task from check_next. task: its task value. answer: JSON that "
@@ -902,7 +908,7 @@ def check_submit(task: str, answer: dict, model: str = "") -> dict:
             refused = None
     if refused is not None:
         raise Refused(refused)
-    return _respond("check_submit", out)
+    return _respond("check_submit", out, text=False)
 
 
 # The work tools' names, retired in 0.12.0 (#162): each answers as the check tool that replaced it until 0.13.0.
