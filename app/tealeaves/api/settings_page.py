@@ -47,8 +47,7 @@ class Section:
 
 
 ROUTE_ROWS = [("session_summary", "Summaries"), ("person_labels", "How someone comes across"),
-              ("open_loops", "Open loops"), ("topics", "Topics"), ("self_profile", "Your own profile"),
-              ("ask", "Questions you ask")]
+              ("open_loops", "Open loops"), ("topics", "Topics"), ("self_profile", "Your own profile")]
 
 CHECK_ROWS = [("check_labels", "Conversation labels"), ("check_short", "Short conversations"),
              ("check_pairs", "Model comparison pairs"), ("check_traits", "Trait ratings"),
@@ -130,7 +129,8 @@ SECTIONS = [
             [Field("analysis.outside.require_preview", "choice", "Asking before a send",
                    choices=(("per_job_type", "Approve a kind for 30 days"), ("always", "Ask about every request")))],
             outside=True),
-        Row("routes", "Where each job runs", "Your own model or the outside model, job by job.",
+        Row("routes", "Where each job runs", "Your own model or the outside model, job by job. Questions you ask are always answered by "
+            "your own model.",
             [Field(f"analysis.routes.{j}", "choice", words, choices=(("local", "Own model"), ("outside", "Outside model")))
              for j, words in ROUTE_ROWS],
             outside=True),
@@ -311,7 +311,9 @@ def _outside(c: cfg.Config) -> str:
     from ..privacy import gate
     if not gate.reader_outside(c):
         return ""
-    return ("; the gateway sends it to an address outside your network, so it reads stand-ins only, the extra "
+    where = ("the gateway is at an address outside your network" if gate.gateway_outside(c)
+             else "the gateway sends it to an address outside your network")
+    return (f"; {where}, so it reads stand-ins only, the extra "
             "check doesn't run and the reviewing model's label tasks wait")
 
 
@@ -321,8 +323,16 @@ def _regions(c: cfg.Config) -> str:
     return ", ".join(str(r) for r in regions) if regions else "none, only the general ones"
 
 
-def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
-    """Settings the server reads when it starts: (what, now, its config.yaml keys)."""
+NO_EMBEDDING = {"gateway": "; the gateway is at an address outside your network",
+                "gateway_unknown": "; the gateway's own address can't be looked up from here",
+                "outside": "; the gateway sends the embedding model to an address outside your network",
+                "unlisted": "; the gateway doesn't say where the embedding model runs",
+                "unknown": "; the embedding model's address can't be looked up from here"}
+
+
+def server_rows(c: cfg.Config, refused: str | None = None) -> list[tuple[str, str, tuple[str, ...]]]:
+    """Settings the server reads when it starts: (what, now, its config.yaml keys). refused: why nothing is sent to the
+    embedding model (gate.embedding_refused)."""
     ms = c.get("llm.model_server") or {}
     clf = c.get("analysis.classifier") or {}
     return [
@@ -330,7 +340,9 @@ def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
         ("Country patterns the anonymiser runs", _regions(c), ("anonymiser.regions",)),
         ("Summary model", f"{c.get('analysis.models.local')}, through the model gateway" + _outside(c),
          ("analysis.models.local",)),
-        ("Outside and embedding models", f"{c.get('analysis.models.outside')}, {c.get('analysis.models.embed')}",
+        ("Outside and embedding models", f"{c.get('analysis.models.outside')}, {c.get('analysis.models.embed')}"
+         + (f"{NO_EMBEDDING[refused]}, so nothing is sent to it, and questions and search by meaning are off"
+            if refused else ""),
          ("analysis.models.outside", "analysis.models.embed")),
         ("Embeddings", "on" if c.get("analysis.embeddings", True) else "off", ("analysis.embeddings",)),
         ("Mood scoring model", f"{clf.get('sentiment_model') or clf.get('backend')}, device {clf.get('device')}",

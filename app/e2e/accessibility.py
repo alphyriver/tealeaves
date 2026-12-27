@@ -4,7 +4,7 @@
 
 On each page of e2e/screenshots.py, in light and dark, on a desktop and a phone: axe-core's rules for WCAG 2.2 A and AA
 and its best practices, among them contrast, labels and the size of what is pressed. On top of those, that nothing is
-wider than the screen at six widths, that every table has a name, and that Tab reaches every control, each with a ring
+wider than the screen at six widths, also with a wider font than this computer's, that every table has a name, and that Tab reaches every control, each with a ring
 around it and in view. Prints each check, writes accessibility.md, and fails if a check does.
 
 axe.min.js is in the axe-core package on npm; .github/workflows/screenshots.yml says which version, and checks its hash.
@@ -30,6 +30,15 @@ AXE = """async () => (await axe.run(document, {resultTypes: ['violations'], runO
 TOO_WIDE = """() => document.scrollingElement.scrollWidth <= innerWidth ? null : [document.scrollingElement.scrollWidth,
   ...[...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > innerWidth + 1)
     .slice(-3).map((e) => e.outerHTML.slice(0, 80))]"""
+
+# This computer's own font drawn a tenth wider, as the pages use whichever font a system has and some are wider (#407).
+# True once it is in use.
+WIDER = """async () => { const own = ['DejaVu Sans', 'Liberation Sans', 'Noto Sans', 'Ubuntu', 'Arial'];
+  const style = document.createElement('style');
+  style.textContent = `@font-face { font-family: Wider; size-adjust: 110%; src: ${own.map((f) => `local("${f}")`).join(', ')}; }
+    :root { --sans: Wider, system-ui, sans-serif; }`;
+  document.head.append(style);
+  return document.fonts.load('16px Wider').then((found) => found.length > 0, () => false); }"""
 
 NAMELESS = """() => [...document.querySelectorAll('table')].filter((t) => t.checkVisibility() && !t.caption
   && !t.ariaLabel && !t.getAttribute('aria-labelledby')).map((t) => t.outerHTML.slice(0, 80))"""
@@ -97,21 +106,25 @@ class Accessibility(Checks):
 
     def one_page(self, name: str, path: str, setup: dict, session: str | None) -> None:
         self.where = name
-        found, wide, nameless = [], {}, []
+        found, wide, nameless, wider = [], {}, [], {}
         for width in WIDTHS:
             p = self.open(width, path, setup, session)
             found += [f"{width}, {f}" for f in self.rules(p)]
             nameless = nameless or p.evaluate(NAMELESS)
-            for w in NARROW if width == "phone" else (WIDTHS["desktop"][0],):
-                p.set_viewport_size({"width": w, "height": WIDTHS[width][1]})
-                over = p.evaluate(TOO_WIDE)
-                if over:
-                    wide[w] = over
             if width == "desktop":
                 keys = self.tabbing(p)
+            for font, past in (("own", wide), ("wider", wider)):
+                if font == "wider" and not p.evaluate(WIDER):
+                    past["font"] = "none of the fonts WIDER names is on this computer"
+                for w in NARROW if width == "phone" else (WIDTHS["desktop"][0],):
+                    p.set_viewport_size({"width": w, "height": WIDTHS[width][1]})
+                    over = p.evaluate(TOO_WIDE)
+                    if over:
+                        past[w] = over
             p.context.close()
         self.check("axe finds nothing, in light and dark, on a desktop and a phone", found == [], found[:8])
         self.check("nothing is wider than the screen, from 320 px", wide == {}, wide)
+        self.check("nor with a font a tenth wider", wider == {}, wider)
         self.check("every table has a name", nameless == [], nameless[:4])
         self.check("Tab reaches every control, each with a ring and in view", keys == [], keys[:6])
 

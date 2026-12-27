@@ -202,7 +202,10 @@ def test_the_last_check_is_the_day_the_reviewing_model_answered_not_the_day_the_
     from zoneinfo import ZoneInfo
     from psycopg.types.json import Jsonb
     batch = conn.execute("""INSERT INTO check_batches (kind, purpose, title, finished_at)
-                            VALUES ('traits', 'labels', 't', '2026-12-18 20:00+00') RETURNING id""").fetchone()[0]
+                            VALUES ('traits', 'labels', 't', '2026-12-24 20:00+00') RETURNING id""").fetchone()[0]
+    # the batch finished days after its last answer, when a person left unanswered was taken out of it
+    conn.execute("""INSERT INTO check_items (batch_id, position, answer, answered_at)
+                    VALUES (%s, 1, '{}', '2026-12-17 09:00+00'), (%s, 2, '{}', '2026-12-18 20:00+00')""", (batch, batch))
 
     def store(metric, status, **check):
         conn.execute("INSERT INTO metric_status (metric, status, figure, at) VALUES (%s, %s, %s, '2026-12-10 12:00+00')",
@@ -224,7 +227,10 @@ def test_the_last_check_is_the_day_the_reviewing_model_answered_not_the_day_the_
                              RETURNING id""").fetchone()[0]
     conn.execute("""INSERT INTO check_items (batch_id, position, session_id, answer, answered_at)
                     VALUES (%s, 1, %s, '{}', '2026-12-20 09:00+00')""", (labels, sid))
-    assert cs.latest(conn, ZoneInfo("UTC"))["disagreement"]["checked"] == date(2026, 12, 20)
+    day = lambda: cs.latest(conn, ZoneInfo("UTC"))["disagreement"]["checked"]  # noqa: E731
+    assert day() == date(2026, 12, 10)  # the batch is still under way, so its answers aren't in the figure yet
+    conn.execute("UPDATE check_batches SET finished_at = '2026-12-22 09:00+00' WHERE id = %s", (labels,))
+    assert day() == date(2026, 12, 20)
 
 
 def test_the_checks_page_table_gives_each_figure():

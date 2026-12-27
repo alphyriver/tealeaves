@@ -185,8 +185,9 @@ CAPS_WORDS_KEPT = frozenset({"the", "and", "can"})
 # Short words for a day, a month or a chat particle that are also surnames or given names: replaced when capitalised.
 CAPS_NAME_WORDS = frozenset({"sun", "jun", "sia", "ma"})
 TITLES = frozenset({"mr", "ms", "dr", "st"})  # two-letter parts of a display name that aren't names
-# The app's own line headers in conversation text ("[Day 3 Sun 18:00]"), whose day stays as written.
-LINE_HEADER_RE = re.compile(r"^\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
+# The app's own line headers in conversation text ("[Day 3 Sun 18:00]", with "#12 " before it where a job numbers the
+# messages), whose day stays as written.
+LINE_HEADER_RE = re.compile(r"^(?:#\d+ )?\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
 
 
 def structure_kept(raw: str, clean: str) -> bool:

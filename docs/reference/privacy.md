@@ -59,7 +59,18 @@ A job routed to an outside model waits while the gate is shut, even one whose re
 
 The MCP tools go through the same gate. While it is shut, label tasks wait and nothing of them is sent; `summaries`, `topics`, `life_events` and `search` refuse; and `person_profile`, `self_profile` and `open_loops` still answer with scores, counts and dates but leave out quotes, summaries, topic names and the words of open loops, with a `withheld` note that says why (#234).
 
-**Your own model at an outside address.** If the model gateway sends `local-reader` to an address that isn't loopback, private or link-local (a cloud model, say), the app treats it as outside: your own model reads stand-ins only, as if Settings said so, the extra check doesn't run (it would show that model whatever the other passes missed), the gate stays shut, and the Server settings say why. Where the gateway doesn't answer, nothing changes until it does, and the gate stays shut. Carrier-grade NAT addresses (100.64.0.0/10), which some VPNs such as Tailscale use, count as outside too, as they aren't private addresses: point the gateway at the model's address on your own network instead.
+**Your own model at an outside address.** If the model gateway sends `local-reader` to an address that isn't loopback, private or link-local (a cloud model, say), or the gateway itself is at such an address, the app treats it as outside: your own model reads stand-ins only, as if Settings said so, the extra check doesn't run (it would show that model whatever the other passes missed), the gate stays shut, and the Server settings say why. Where the gateway doesn't answer, nothing changes until it does, and the gate stays shut. Carrier-grade NAT addresses (100.64.0.0/10), which some VPNs such as Tailscale use, count as outside too, as they aren't private addresses: point the gateway at the model's address on your own network instead. Conversations are counted in tokens before any name is replaced, so the model server's own counter is asked only at an address on your network; anywhere else the length is estimated here.
+
+**Models that read names, so must be on your network.** Some text is sent as it is, with the names in it, so it goes only to a model at an address on your network. The app asks the model gateway where the model runs before every call, and sends nothing when that address or the gateway's own is outside or can't be looked up from here, or when the gateway doesn't say (#408):
+
+- **The embedding model** (`local-embed`) reads each conversation summary, each question on the Ask page, each search from a connected app, and topic names. Without it, questions and search by meaning are off, topics aren't grouped, and Status, Ask and the Server settings say why. Once the model is on your network, summaries written meanwhile are indexed, and topics are grouped.
+- **`model-bakeoff` and `slots-check`** send conversations as they are, so they stop when a model they would use is outside.
+
+While the gateway itself doesn't answer, nothing is sent either, and the work waits. While the model's address or the gateway's can't be looked up, as when a container is being replaced, questions and the readings that choose conversations by meaning wait too, for an hour at most. Then a question fails and says why, and a reading goes on with an even spread of conversations. Indexing and grouping are done later, and a connected app's search is refused. A gateway that only a proxy can find never counts as on your network, so set an address for it that this machine can look up.
+
+LiteLLM can fall back to another model when one is down. The app only knows where the model it named runs, so every request also says `disable_fallbacks`, which LiteLLM 1.115.1 obeys for chat and embeddings. Any `fallbacks` in its config do nothing for tealeaves. With a gateway other than LiteLLM, make sure that it never passes text on to another model by itself.
+
+The app goes by the addresses in the gateway's config. An `ollama/` or `ollama_chat/` model without an `api_base` counts as on your network, since LiteLLM then asks this machine. If you set LiteLLM's own `OLLAMA_API_BASE`, put that address in `api_base` instead, so that the app can check it.
 
 People become stable tokens (`Person_017`), you are always `Self`, organisations become `Org_004`, places other than countries, the towns of any region you switched on included, become `Place_003`, and numbers become typed placeholders such as `[PHONE]`. Real values are stored encrypted with a key in `secrets/pseudonym.key`, never in Postgres in the clear. Answers that come back are swapped to names only when shown to you locally.
 
@@ -82,8 +93,8 @@ The Telegram pull also fetches profile pictures, over the connection it already 
 - **What is kept:** Telegram's small version (160 pixels), its Telegram photo id and when it was fetched, in the `person_photos` table, or in S3 if you choose (below). Only JPEG and PNG up to 64 KB are accepted. A picture is fetched again only when its id changes or S3 has lost it (below), and deleted at the next pull once Telegram no longer shows one.
 - **Where it shows:** on the web pages, to someone signed in, and nowhere else. The MCP server, the reviewing model's label tasks, the outbound gate and the dashboards have no path to it. The browser may keep its copy for up to a day, also after you forget the person; clear its cache to remove it sooner.
 - **When they are deleted:** a picture is kept only while its person is one of those above.
-  - Forgetting someone or keeping them out, or deleting the only chat they are in, deletes theirs at once.
-  - Once you stop tracking someone, or summaries go back to tracked people only, the next pull deletes theirs.
+    - Forgetting someone or keeping them out, or deleting the only chat they are in, deletes theirs at once.
+    - Once you stop tracking someone, or summaries go back to tracked people only, the next pull deletes theirs.
 - **Turning them off:** Settings, Importing, Profile pictures (`import.platforms.telegram.profile_pictures`). Turning it off there deletes every picture at once; turned off in config.yaml, the next pull does. None are fetched or shown while it is off, and everyone gets their initials.
 
 A Telegram Desktop export holds no profile pictures, so people known only from one get their initials.
@@ -98,27 +109,27 @@ shown, so pages show initials, and none is deleted, so a key file missing for a 
 Status says what is missing.
 
 - **What S3 sees:** an encrypted blob for each picture (Fernet: AES-128 with an HMAC), its size, and when it was
-  written, read and deleted. Each picture has a key of its own, made when it is uploaded and kept only in its row in
-  the database. Each object has a random name. The bucket holds nothing readable, and nothing that says whose a
-  picture is.
+    written, read and deleted. Each picture has a key of its own, made when it is uploaded and kept only in its row in
+    the database. Each object has a random name. The bucket holds nothing readable, and nothing that says whose a
+    picture is.
 - **Who talks to S3:** the importer uploads pictures and deletes them, and the web app reads them. Your browser never
-  does: the picture still comes from tealeaves' own address, after sign-in, with no link to the bucket. Nothing else
-  in tealeaves has the S3 keys.
+    does: the picture still comes from tealeaves' own address, after sign-in, with no link to the bucket. Nothing else
+    in tealeaves has the S3 keys.
 - **Forget and the other deletes still hold.** Deleting a picture deletes its row, and with it the only copy of its
-  key, so the object can't be read from that moment, even if S3 is down or the bucket keeps old versions. The object
-  itself is queued for deletion and tried every minute or so, less often after each failure, until S3 confirms it.
-  Status shows how many are waiting. An upload is queued for deletion before it starts and taken off the queue once
-  it is written down, so a stop in between leaves nothing behind.
+    key, so the object can't be read from that moment, even if S3 is down or the bucket keeps old versions. The object
+    itself is queued for deletion and tried every minute or so, less often after each failure, until S3 confirms it.
+    Status shows how many are waiting. An upload is queued for deletion before it starts and taken off the queue once
+    it is written down, so a stop in between leaves nothing behind.
 - **If the bucket loses a picture:** the web app notices when a page asks for it. It deletes the picture's row, the
-  person gets their initials, and the next pull fetches the picture from Telegram again and uploads it with a new key
-  under a new name. The same goes for one that doesn't open with its key. Only S3 saying that the object doesn't
-  exist counts: while S3 can't be reached or answers with an error, every picture is kept. AWS says so only to a key
-  that may also list the bucket (`s3:ListBucket`); without that it answers 403, and the picture stays missing.
+    person gets their initials, and the next pull fetches the picture from Telegram again and uploads it with a new key
+    under a new name. The same goes for one that doesn't open with its key. Only S3 saying that the object doesn't
+    exist counts: while S3 can't be reached or answers with an error, every picture is kept. AWS says so only to a key
+    that may also list the bucket (`s3:ListBucket`); without that it answers 403, and the picture stays missing.
 - **Changing where they go:** setting `storage.photos` to the other place deletes the pictures kept in the old one
-  within a minute (those in S3 are queued for deletion), and the next pull fetches them into the new one.
+    within a minute (those in S3 are queued for deletion), and the next pull fetches them into the new one.
 - **Backups:** the nightly backup holds the keys, not the pictures. Restoring it without the bucket's objects gives
-  initials, and each picture is fetched again by the first pull after a page asked for it. Turn the bucket's
-  versioning off, or old encrypted copies stay until the bucket expires them.
+    initials, and each picture is fetched again by the first pull after a page asked for it. Turn the bucket's
+    versioning off, or old encrypted copies stay until the bucket expires them.
 
 ## At rest
 
@@ -153,7 +164,7 @@ A trained name model learned from your contacts' names, so it still holds what i
 
 ## Asking about your chats
 
-The Ask page answers a question with your own model, from the conversation summaries closest to it (by their bge-m3 embeddings). The job runs on the local route only and refuses to run if `analysis.routes.ask` is set to anything else, so neither the question nor the summaries leave the server. When your own model reads stand-ins (`analysis.own_model_reads`), the summaries it reads have names replaced as for any other local job. Questions are kept in their own table, which the `grafana_ro` role can't read. What you type is never put in a page's address, so it isn't in the browser's history or an access log. Each answer is a finding, with the conversations it read and which version of each summary it read; the dashboards' role can read neither. When a summary is written again (by another reader model or prompt, or after a message is edited), its embedding is made again from the new text, and an answer that read the earlier version says so and offers to ask again. The answer page shows only the current summaries; Ask keeps no copy of earlier summary text. The MCP server has no tool that returns either. Both stay until you delete them.
+The Ask page answers a question with your own model, from the conversation summaries closest to it (by their bge-m3 embeddings). Only your own model does this job, so neither the question nor the summaries leave the server. `analysis.routes.ask` is read as `local` whatever it is set to, and the log and Status say so when it asks for something else. When your own model reads stand-ins (`analysis.own_model_reads`), the summaries it reads have names replaced as for any other local job. Questions are kept in their own table, which the `grafana_ro` role can't read. What you type is never put in a page's address, so it isn't in the browser's history or an access log. Each answer is a finding, with the conversations it read and which version of each summary it read; the dashboards' role can read neither. When a summary is written again (by another reader model or prompt, or after a message is edited), its embedding is made again from the new text, and an answer that read the earlier version says so and offers to ask again. The answer page shows only the current summaries; Ask keeps no copy of earlier summary text. The MCP server has no tool that returns either. Both stay until you delete them.
 
 Ask leaves out every conversation in a chat you keep out, and every one-to-one conversation with someone you keep out or have forgotten. The page says how many summarised conversations that is. Keeping a chat out deletes nothing, so once you allow it again the summaries it still has can be searched straight away.
 

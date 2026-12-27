@@ -9,7 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import config as cfg, db, jobs, photos, rebuild, telegram_account as tg
 from ...analysis import tiny
-from ...privacy import outbound
+from ...privacy import gate, outbound
 from .. import guard, settings_page, signin
 from .shared import _go, render
 
@@ -22,6 +22,7 @@ def _settings(request: Request, section: str, index: bool):
         c = cfg.Config.load(conn)
         sources = dict(conn.execute("SELECT key, source FROM settings").fetchall())
         telegram = tg.state(tg.DbStore(conn)) == "logged_in"
+        refused = gate.embedding_refused(conn, c) if c.get("analysis.embeddings", True) else None
         signin_ctx = signin.settings_context(request, conn, cfg.tz(c)) if section == "signin" else None
         ctx = {"approved": len(outbound.approved_types(conn)), "used": outbound.month_tokens(conn),
                "short_effect": tiny.effect_words(conn, c) if section == "analysis" else "",
@@ -34,7 +35,8 @@ def _settings(request: Request, section: str, index: bool):
                values={key: settings_page.current(c, f) for key, f in fields.items()}, changed=changed, telegram=telegram,
                summaries={s.id: settings_page.summary(s, c, telegram) for s in settings_page.SECTIONS},
                signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
-               server=settings_page.server_rows(c) if section == "server" else [], tz=cfg.tz_name(c), env=c.env, **ctx)
+               server=settings_page.server_rows(c, refused) if section == "server" else [], tz=cfg.tz_name(c),
+               env=c.env, **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
         r.headers["content-security-policy"] = guard.csp((to,))
@@ -153,6 +155,12 @@ async def reset_settings(request: Request, section: str, key: str = ""):
     """Go back to config.yaml, for one setting or for every one changed in the section: drop what the page stored.
     It asks first where that writes summaries again, as saving the same value would. Going back for every setting never
     switches sending to an outside model on: that takes its own button, or Yes on the page."""
+    if key in cfg.OWN_MODEL_ONLY:  # an old choice Settings no longer offers (#400): Status has the button
+        with db.tx() as conn:
+            conn.execute("DELETE FROM settings WHERE key = %s AND source = 'ui'", (key,))
+            cfg.sync_yaml_to_settings(conn)
+        return RedirectResponse("/status?msg=" + quote_plus("Cleared the old choice. Your own model answers questions, "
+                                                            "as before."), status_code=303)
     sec = settings_page.BY_ID.get(section)
     if sec is None or (key and all(key != f.key for r in sec.rows for f in r.fields)):
         return RedirectResponse("/settings", status_code=303)

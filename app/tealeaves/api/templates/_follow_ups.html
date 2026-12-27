@@ -34,7 +34,7 @@
 {# One follow-up in a list. person=False on that person's own page, where the name is already in the heading. #}
 {% macro follow_up(o, back, tomorrow, today=none, person=True) %}<li class="{{ 'theirs' if not o.mine }}">{{ o.text }} <span class="muted" style="display:block">
 {%- if person %}With <a href="/people/{{ o.pid }}">{{ o.name }}</a>{% if o.at %}, {{ o.at.strftime('%-d %b %Y') }}{% endif %}. {% if o.id %}Next step: {{ 'you' if o.mine else o.name }}.{% else %}Possible follow-up for {{ 'you' if o.mine else o.name }}.{% endif %}
-{%- elif o.at %}{{ 'From' if o.id else 'Possible follow-up, from' }} {{ o.at.strftime('%-d %b %Y') }}{% set age = (today - o.at.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% elif not o.id %}Possible follow-up{% endif %}</span>
+{%- else %}{% set what = '' if o.id else 'A possible plan' if o.plan else 'Possible follow-up' %}{{ what }}{% if o.at %}{{ ', from' if what else 'From' }} {{ o.at.strftime('%-d %b %Y') }}{% set age = (today - o.at.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% endif %}{% endif %}</span>
 {{ about(o) }}{{ loop_read(o.read) }}{{ read_it(o.sid, o.at, o.mid) }}{{ later(o, back) }}{{ choices(o, back, tomorrow) }}</li>{% endmacro %}
 
 {# What the last choice did, at the top of the page it led to. The address ends in #did, so focus moves here. #}

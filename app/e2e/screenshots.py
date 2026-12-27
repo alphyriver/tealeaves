@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,6 +29,21 @@ def _secrets(folder: Path) -> None:
         (folder / name).write_text(Fernet.generate_key().decode())
     (folder / "mcp_token").write_text("demo-server-token")
     (folder / "admin_password").write_text("demo-admin-password")
+
+
+def _stand_in_keys(folder: Path) -> None:
+    """The recovery checklist (#405) names where an install keeps its keys, not this run's own folder."""
+    from tealeaves import recovery
+    real = recovery.items
+    recovery.items = lambda conn, c: [replace(i, command=i.command.replace(str(folder), "/run/secrets/tealeaves"))
+                                      for i in real(conn, c)]
+
+
+def _s3_keys(on: bool) -> None:
+    """Made-up keys for S3, or none: pictures are kept there only once it has both (#405)."""
+    for name in ("s3_access_key", "s3_secret_key"):
+        p = Path(os.environ["SECRETS_DIR"]) / name
+        p.write_text("demo") if on else p.unlink(missing_ok=True)
 
 
 def _stand_in_telegram() -> None:
@@ -90,6 +106,20 @@ def _reader(place: str | None) -> None:
     if not _REAL_READER_PLACE:
         _REAL_READER_PLACE.append(gate.reader_place)
     gate.reader_place = _REAL_READER_PLACE[0] if place is None else (lambda c: place)
+
+
+def _embedding(place: str | None) -> None:
+    """Where the embedding model runs (#408), as the worker records it every minute: at an address outside your
+    network, or no record."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    from tealeaves.privacy import gate
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.EMBED_KEY}",))
+        if place:
+            c = cfg.Config.load(conn)
+            cfg.set_state(conn, gate.EMBED_KEY, {"place": place, "base_url": c.get("llm.base_url"),
+                                                 "alias": c.get("analysis.models.embed"), "at": time.time()})
 
 
 _REAL_RECALL = []
@@ -172,11 +202,20 @@ def _requests(on: bool) -> None:
 
     from tealeaves import db
     from tealeaves.privacy import outbound
-    talk = [{"at": "19:02", "from": "Person_001", "text": "Are you free on Saturday? Place_003 has a table at seven."},
-            {"at": "19:05", "from": "Me", "text": "Yes, see you there."}] * 14
-    waiting = [("topics", "outside", {"summaries": ["They made plans for the weekend."] * 30, "topics_so_far": ["Travel"]}),
-               ("session_summary", "outside", {"messages": talk}),
-               ("check_labels", "mcp", {"conversations": [{"messages": talk[:6]}] * 4})]
+    from e2e import demo_conversations as demo
+    from tealeaves.analysis.llm_jobs import fill, load_prompt
+    from e2e.seed import EXPORT_END
+    talks = [[{"at": f"Day 0 {at:%a %H:%M}", "from": "Self" if who == demo.ME else "Person_001", "text": demo.stand_ins(text)}
+              for who, at, text in demo.timed(talk, EXPORT_END)] for talk in demo.CONVERSATIONS]
+    # The bodies as the jobs make them: a prompt and what it is about, as text, for the outside model
+    waiting = [("topics", "outside", {
+                    "system": fill(load_prompt("topics")[1], owner="Self", other="Person_001"),
+                    "user": "\n".join(f"S{n} ({demo.starts(c, EXPORT_END):%Y-%m}): {demo.stand_ins(c['summary'])} "
+                                      f"[topics: {', '.join(c['topics'])}]" for n, c in enumerate(demo.of("Mei Ling Tan"), start=1))}),
+               ("session_summary", "outside", {
+                    "system": fill(load_prompt("session_summary")[1], owner="Self"),
+                    "user": "\n".join(f"[{line['at']}] {line['from']}: {line['text']}" for line in talks[0])}),
+               ("check_labels", "mcp", {"conversations": [{"messages": lines[:6]} for lines in talks[:4]]})]
     with db.tx() as conn:
         conn.execute("DELETE FROM outbound_pending")
         conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'demo-request-%'")
@@ -195,10 +234,10 @@ def _requests(on: bool) -> None:
         for i in range(60):
             conn.execute("""INSERT INTO outbound_log (at, destination, purpose, payload_hash, token_count, approved_by,
                                                       what, size_bytes, caught)
-                            VALUES (now() - %s * interval '5 hours', 'outside', 'person_labels', 'demo-sent', %s, %s,
+                            VALUES (now() - %s * interval '5 hours', 'outside', 'outside:person_labels', 'demo-sent', %s, %s,
                                     %s, %s, %s)""",
                          (i + 1, 1400 + 130 * (i % 7), "preview" if i % 3 == 0 else "job_type_approval",
-                          f"How someone comes across: {20 + i % 9} messages", 5600, 2 if i % 4 == 1 else 0))
+                          outbound.describe("outside:person_labels", {"system": "", "user": ""}), 5600, 2 if i % 4 == 1 else 0))
 
 
 LONG_NAMES = ("Maximiliana-Konstantina Featherstonehaugh-Cholmondeley van der Westhuizen",
@@ -346,6 +385,17 @@ ENV_SET = {"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "4", "TEALEAVES__ANALYSIS__
            "TEALEAVES__LLM__MODEL_SERVER__KIND": "openai", "TEALEAVES__LLM__MODEL_SERVER__URL": "http://192.168.1.20:8080"}
 ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
 
+S3_ON = {"TEALEAVES__STORAGE__PHOTOS": "s3", "TEALEAVES__STORAGE__S3__ENDPOINT": "https://s3.example.com",
+         "TEALEAVES__STORAGE__S3__BUCKET": "tealeaves-pictures", "TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED": "true"}
+
+
+def _tried(days_ago: int | None) -> None:
+    """The day a restore was last tried (#405), this many days ago, or none recorded."""
+    from tealeaves import db, recovery
+    today = datetime.now(timezone.utc).date()
+    with db.tx() as conn:
+        recovery.record(conn, (today - timedelta(days=days_ago)).isoformat() if days_ago else "", today)
+
 
 def _env(values: dict | None) -> None:
     """Set these TEALEAVES__ variables, and none other, for the next page."""
@@ -372,7 +422,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("status", "/status", {}),
         ("menu-open", "/people", {"menu_open": True}),
         ("status-backup-failed", "/status", {"backup": "failed"}),
+        ("recovery", "/status/recovery", {}),
+        ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
+        ("status-embedding-outside", "/status", {"embedding": "outside"}),
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
@@ -414,6 +467,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-answered-dark", "/ask/1", {"dark": True}),
         ("ask-answered-outdated", "/ask/3", {}),
         ("ask-kept-out", "/ask", {"keep_out": True}),
+        ("ask-embedding-outside", "/ask", {"embedding": "outside"}),
         ("ask-refused", "/ask", {"fill": {"[name=question]": "When did we last talk about moving?",
                                           "[name=date_from]": "2026-06-30", "[name=date_to]": "2026-06-01"},
                                  "press": ".askform button"}),
@@ -482,6 +536,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-server", "/settings/server", {}),
         ("settings-server-dark", "/settings/server", {"dark": True}),
         ("settings-server-outside", "/settings/server", {"reader": "outside"}),
+        ("settings-server-embedding-outside", "/settings/server", {"embedding": "outside", "open": "#config-yaml > summary"}),
         ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
@@ -533,6 +588,7 @@ def start() -> tuple:
     from e2e.seed import seed
     seeded = seed()
     _stand_in_telegram()
+    _stand_in_keys(secrets)
     port = _free_port()
     server = _serve(port)
     return seeded, port, server, _sign_in_setup()
@@ -544,8 +600,10 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _heartbeat(setup.get("heartbeat", 0.2))
     _mcp_url(setup.get("mcp_url"), port)
     _backup(setup.get("backup", "ok"))
+    _tried(setup.get("tried_days_ago"))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
+    _embedding(setup.get("embedding"))
     _read_in_part(seeded, setup.get("read_in_part", False))
     _source_gone(seeded, setup.get("source_gone", False))
     _keep_out(seeded["chat"], setup.get("keep_out", False))
@@ -555,6 +613,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _oidc(setup.get("oidc", False))
     _deploy(setup.get("deploy", False))
     _env(setup.get("env"))
+    _s3_keys(setup.get("s3_keys", False))
     _new_chats(setup.get("new_chats", False))
     _kept_out(setup.get("kept_out", False))
     _uploaded(setup.get("uploaded", False))

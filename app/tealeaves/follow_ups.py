@@ -21,7 +21,7 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 
-from . import eligible
+from . import db, eligible
 
 STATES = {"kept": "Kept", "done": "Done", "elsewhere": "Handled elsewhere", "snoozed": "Snoozed", "dismissed": "Dismissed"}
 KINDS = ("promise", "question", "plan")
@@ -183,20 +183,25 @@ def still_open(conn, follow_up_id: int) -> None:
 
 def match(conn, pid: int) -> int:
     """Link this person's current suggestions to the saved follow-ups they are, so they aren't suggested again.
-    A pair shares a source message, the one to act and a word that carries meaning; each saved one takes at most one
-    suggestion, the closest in words, so two follow-ups from one message stay two. Returns how many were linked."""
+    A pair shares a source message, the one to act and enough of its words (ALIKE), the two people's names aside; each
+    saved one takes at most one suggestion, the closest in words, so two follow-ups from one message stay two. One that
+    names no message counts as from the first of its conversation, as save() has it. Returns how many were linked."""
+    names = {w for (name,) in conn.execute("SELECT display_name FROM persons WHERE id = %s OR id = %s",
+                                           (pid, db.me_person_id(conn))) for w in _words(name)}
     saved = conn.execute(
         """SELECT u.id, u.owner, u.text, array_agg(l.message_id) FROM follow_ups u
            JOIN follow_up_messages l ON l.follow_up_id = u.id AND l.role = 'source'
            WHERE u.person_id = %s GROUP BY u.id ORDER BY u.id""", (pid,)).fetchall()
     found = conn.execute(
-        """SELECT id, payload->>'owner', payload->>'text', payload->'messages' FROM findings
-           WHERE kind = 'open_loop' AND person_id = %s AND superseded_by IS NULL AND follow_up_id IS NULL
-           ORDER BY id""", (pid,)).fetchall()
+        """SELECT f.id, f.payload->>'owner', f.payload->>'text', coalesce(f.payload->'messages', to_jsonb(ARRAY[s.first_message_id]))
+           FROM findings f LEFT JOIN sessions s ON s.id = f.session_id
+           WHERE f.kind = 'open_loop' AND f.person_id = %s AND f.superseded_by IS NULL AND f.follow_up_id IS NULL
+           ORDER BY f.id""", (pid,)).fetchall()
     pairs = []
     for fid, owner, text, messages in found:
         for uid, its_owner, its_text, sources in saved:
-            if owner == its_owner and set(_ids(messages)) & set(sources) and (near := _alike(text, its_text)):
+            if owner == its_owner and set(_ids(messages)) & set(sources) \
+                    and (near := _alike(text, its_text, names)) >= ALIKE:
                 pairs.append((-near, uid, fid))
     taken: set[tuple[str, int]] = set()
     linked = 0
@@ -210,9 +215,12 @@ def match(conn, pid: int) -> int:
 
 
 def to_check(conn, pid: int) -> list[dict]:
-    """The saved follow-ups of a person that are still open, for a run to look for later messages about."""
-    return [{"id": r[0], "text": r[1], "mine": r[2], "from": r[3], "checked_to": r[4]} for r in conn.execute(
-        """SELECT u.id, u.text, u.owner = 'me', max(m.sent_at), u.checked_to FROM follow_ups u
+    """The saved follow-ups of a person that are still open, for a run to look for later messages about, each with the
+    conversations it is from (sids). One from a chat that is kept out isn't read, like the chat itself."""
+    return [{"id": r[0], "text": r[1], "mine": r[2], "from": r[3], "checked_to": r[4], "sids": r[5]} for r in conn.execute(
+        f"""SELECT u.id, u.text, u.owner = 'me', max(m.sent_at), u.checked_to,
+                  array_remove(array_agg(DISTINCT ({_SESSION})), NULL) FROM follow_ups u
+           JOIN chats ch ON ch.id = u.chat_id AND {eligible.CHAT}
            LEFT JOIN follow_up_messages l ON l.follow_up_id = u.id AND l.role = 'source'
            LEFT JOIN messages m ON m.id = l.message_id
            WHERE u.person_id = %s AND u.state IN ('kept', 'snoozed') GROUP BY u.id ORDER BY u.id""", (pid,)).fetchall()]
@@ -263,7 +271,10 @@ def _words(text) -> set[str]:
     return {w for w in found if w not in _SMALL}
 
 
-def _alike(a, b) -> float:
-    """How much two descriptions share, 0 to 1."""
-    x, y = _words(a), _words(b)
+ALIKE = 0.3  # of the words in either: "Book a table for Friday" and "Reserve the table on Friday night" share 0.4
+
+
+def _alike(a, b, names=frozenset()) -> float:
+    """How much two descriptions share, 0 to 1. names: words that say nothing about the matter, as both may hold them."""
+    x, y = _words(a) - names, _words(b) - names
     return len(x & y) / len(x | y) if x and y else 0.0

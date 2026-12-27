@@ -12,7 +12,7 @@ import logging
 import random
 import re
 from collections import Counter
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from importlib import resources
 
 from psycopg.types.json import Jsonb
@@ -20,8 +20,8 @@ from psycopg.types.json import Jsonb
 from .. import config as cfg
 from .. import ask as ask_store
 from .. import db, eligible, follow_ups, jobs
-from ..llm import LLMError, ModelServerDown, ModelTooSlow
-from ..privacy import outbound
+from ..llm import LLMError, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown
+from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser
 from . import budget as tb
 from . import retrieval
@@ -46,13 +46,14 @@ SCHEMAS = {
         "type": "object", "required": ["text", "owner"],
         "properties": {"text": {"type": "string"}, "owner": {"type": "string"}, "kind": {"type": "string"},
                        "session_ref": {"type": "string"}, "status": {"type": "string"},
-                       "messages": {"type": "array", "maxItems": 3, "items": {"type": "integer"}},
-                       "due": {"type": "string"}}}}}},
+                       # loose, as a slip in what it adds to a loop is dropped, not a reason to lose every loop
+                       "messages": {"type": ["array", "null"], "items": {"type": ["integer", "string"]}},
+                       "due": {"type": ["string", "null"]}}}}}},
     # Whether later messages may have settled the follow-ups the owner saved (#289).
     "follow_up_check": {"type": "object", "required": ["found"], "properties": {"found": {"type": "array", "items": {
         "type": "object", "required": ["ref", "says", "session_ref", "message"],
         "properties": {"ref": {"type": "string"}, "says": {"type": "string"}, "session_ref": {"type": "string"},
-                       "message": {"type": "integer"}}}}}},
+                       "message": {"type": ["integer", "string"]}}}}}},
     # Topics are named once and each session lists at most 3 of them by position, so the server's grammar bounds
     # the answer (#59); topics_schema() adds the batch size as the most sessions.
     "topics": {"type": "object", "required": ["topics", "sessions"], "properties": {
@@ -425,7 +426,13 @@ def _pick(ctx: Ctx, job_type: str, sessions: list, newest: int | None) -> tuple[
     """The sessions a job reads: with retrieval on (#87), those closest to what it looks for plus a spread over
     the window; otherwise the newest `newest` (all when None)."""
     if retrieval.on(ctx.c):
-        return retrieval.choose(ctx.conn, ctx.llm, job_type, sessions, retrieval.limit(ctx.c))
+        n = retrieval.limit(ctx.c)
+        try:
+            return retrieval.choose(ctx.conn, ctx.llm, job_type, sessions, n)
+        except PlaceUnknown:  # back in a moment, most often: a reading is worth the wait, but not worth going without
+            if not jobs.waited_for_address(ctx.conn, ctx.job_id):
+                raise
+            return retrieval.choose(ctx.conn, ctx.llm, job_type, sessions, n, match=False)
     return (sessions[-newest:] if newest else sessions), None
 
 
@@ -472,14 +479,32 @@ def _numbered(ctx: Ctx, sessions, start: datetime | None, bud: tb.Budget) -> tup
 
 
 def job_open_loops(ctx: Ctx, scope: dict) -> dict:
-    """What is open with a person, made again from the last days' conversations; then, for the follow-ups the owner
-    saved, whether they are among those found and whether later messages may have settled them (#289)."""
+    """What is open with a person, made again from the last days' conversations, and for the follow-ups the owner saved,
+    whether they are among those found and whether later messages may have settled them (#289). Every call comes before
+    the first write: a row written here is locked until the job ends, and the owner's Keep or Done would wait for it."""
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
         return {"skipped": "not tracked or excluded"}
+    later = _ask_about_saved(ctx, pid)
     out = _find_open_loops(ctx, pid)
     known = follow_ups.match(ctx.conn, pid)
-    return out | ({"known": known} if known else {}) | _check_saved(ctx, pid)
+    return out | ({"known": known} if known else {}) | _note_saved(ctx, later)
+
+
+def _message_no(value) -> int | None:
+    """The number of a message in an answer: 12, "12" or "#12"."""
+    if isinstance(value, bool) or not re.fullmatch(r"#?\d{1,9}", str(value).strip()):
+        return None
+    return int(str(value).strip().lstrip("#"))
+
+
+def _due(ctx: Ctx, value, start: datetime) -> date | None:
+    """The day a loop is due, written as the days in the transcript are: "Day 14" counts from start, the first day the job
+    reads. A date is taken only where the transcript has dates, since a model that saw none can only have made it up."""
+    if ctx.c.get("anonymiser.dates") != "relative":
+        return follow_ups.day(value)
+    m = re.match(r"Day (-?\d{1,4})\b", value) if isinstance(value, str) else None
+    return start.astimezone(ctx.tz).date() + timedelta(days=int(m[1])) if m else None
 
 
 def _find_open_loops(ctx: Ctx, pid: int) -> dict:
@@ -493,7 +518,8 @@ def _find_open_loops(ctx: Ctx, pid: int) -> dict:
                supersede_prefix=f"open_loops|person:{pid}|", rows=[])
         return {"person_id": pid, "loops": 0}
     sessions, chosen = _pick(ctx, "open_loops", sessions, None)
-    system = fill(template, owner=ctx.me_name, other=_name(ctx, pid))
+    system = fill(template, owner=ctx.me_name, other=_name(ctx, pid),
+                  day="Day 14" if ctx.c.get("anonymiser.dates") == "relative" else "2026-05-09")
     bud = ctx.budget("open_loops", system)
     ref_map, blocks, reads, messages = _numbered(ctx, sessions, start, bud)
     shortened = sum(map(in_part, reads.values()))
@@ -512,8 +538,8 @@ def _find_open_loops(ctx: Ctx, pid: int) -> dict:
         if sid is None:
             continue  # no evidence, dropped
         owner = "me" if str(lp.get("owner")).lower() in ("me", "self", ctx.me_name.lower()) else "them"
-        named = [messages[ref][n] for n in lp.get("messages") or [] if isinstance(n, int) and n in messages[ref]]
-        due = follow_ups.day(lp.get("due"))
+        named = [messages[ref][n] for n in map(_message_no, lp.get("messages") or []) if n in messages[ref]][:3]
+        due = _due(ctx, lp.get("due"), start)
         rows.append({"person_id": pid, "session_id": sid, "window_start": start, "window_end": end,
                      "route": route, "model": model, "prompt_version": version,
                      "input_ref": {"session_ids": list(ref_map.values()), "fit": fit, "read": reads[sid]},
@@ -531,33 +557,44 @@ def _find_open_loops(ctx: Ctx, pid: int) -> dict:
 CHECK_BEFORE = 10  # messages read before the first new one of a conversation, for what it answers
 
 
-def _new_messages(ctx: Ctx, sessions, since: datetime, bud: tb.Budget) -> tuple[dict, list, dict]:
+def _sessions_since(ctx: Ctx, pid: int, since: datetime) -> list[tuple]:
+    """This person's one-to-one conversations with a message after then, as _person_sessions gives them, but those without
+    a summary too: a short "done, paid you" may never get one, and it is what settles a follow-up."""
+    return ctx.conn.execute(
+        f"""SELECT s.id, s.started_at, NULL FROM sessions s
+            JOIN chats ch ON ch.id = s.chat_id AND ch.kind = 'direct' AND ch.counterpart_person_id = %s AND {eligible.CHAT}
+            WHERE s.ended_at > %s ORDER BY s.started_at""", (pid, since)).fetchall()
+
+
+def _new_messages(ctx: Ctx, sessions, since: datetime, bud: tb.Budget) -> tuple[dict, list, dict, datetime]:
     """The messages of these conversations since then, all of them: a long conversation is read in pieces, as what settles
-    a follow-up can be anywhere in it. Returns ({S-ref: session id}, the blocks, {S-ref: {number: message id}})."""
+    a follow-up can be anywhere in it. Returns ({S-ref: session id}, the blocks, {S-ref: {number: message id}}, when the
+    newest message in them was sent)."""
     ref_map, lines = _refs(sessions)
-    blocks, messages = [], {}
+    blocks, messages, to = [], {}, since
     for ref, started, _p in lines:
         whole = session_messages(ctx.conn, ref_map[ref])
         new = next((i for i, r in enumerate(whole) if r[1] > since), len(whole) - 1)
         rows = whole[max(0, new - CHECK_BEFORE):]
+        to = max([to, *(r[1] for r in rows)])
+        if not any(r[4] for r in rows):
+            continue  # stickers and photos only: nothing to read
         numbers = {r[0]: n for n, r in enumerate(whole, 1)}
         head = f"=== {ref} ({_fmt_time(started, ctx, sessions[0][1])}) ===\n"
         blocks += [text for _rows, text in tb.pieces(
             rows, lambda rs, head=head, numbers=numbers: head + transcript(ctx, rs, sessions[0][1], numbers), bud,
             OPEN_LOOPS_MESSAGES)]
         messages[ref] = {numbers[r[0]]: r[0] for r in rows}
-    return ref_map, blocks, messages
+    return ref_map, blocks, messages, to
 
 
-def _check_saved(ctx: Ctx, pid: int) -> dict:
-    """Read what was said since each saved follow-up of this person was last looked at, however long ago that is, and link
-    a message that may have settled it. The follow-up itself stays as the owner left it. Returns, for the job's result,
-    how many follow-ups were looked at and how many may be settled. When a call fails, what the run found is kept
-    and nothing is noted as read, so the next run reads the same messages; a model server that is down holds the job."""
+def _ask_about_saved(ctx: Ctx, pid: int) -> dict:
+    """Read what was said since each saved follow-up of this person was last looked at, however long ago that is, for a
+    message that may have settled it. Writes nothing: _note_saved does. When a call fails, what the run found is kept and
+    nothing is noted as read, so the next run reads the same messages; a model server that is down holds the job."""
     saved = follow_ups.to_check(ctx.conn, pid)
     since = min((u["checked_to"] for u in saved), default=None)
-    sessions = [s for s in _person_sessions(ctx, pid, None, None)
-                if since and ctx.conn.execute("SELECT ended_at > %s FROM sessions WHERE id = %s", (since, s[0])).fetchone()[0]]
+    sessions = _sessions_since(ctx, pid, since) if since else []
     if not sessions:
         return {}
     version, template = load_prompt("follow_up_check")
@@ -566,28 +603,38 @@ def _check_saved(ctx: Ctx, pid: int) -> dict:
         for n, u in enumerate(saved, 1)) + "\n\n"
     system = fill(template, owner=ctx.me_name, other=_name(ctx, pid)) + "\n\n" + listing.rstrip()
     bud = ctx.budget("open_loops", system, "follow_up_check")
-    ref_map, blocks, messages = _new_messages(ctx, sessions, since, bud)
+    ref_map, blocks, messages, to = _new_messages(ctx, sessions, since, bud)
+    # The prompt holds the follow-ups' own words too, so it was made from the conversations they are from as well: when one
+    # of those is deleted, a request held from this goes with it.
+    read = sorted({*ref_map.values(), *(sid for u in saved for sid in u["sids"])})
     found: list[tuple] = []
     model = ctx.llm.local_alias
     for idx in tb.pack(blocks, bud):
         try:
             res, _route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i] for i in idx), [pid],
-                                         schema="follow_up_check", session_ids=ref_map.values())
+                                         schema="follow_up_check", session_ids=read)
         except (LLMError, tb.PromptTooLong) as e:
             if isinstance(e, LLMError):
                 ctx.carry_on(e)
             return {"not_checked": len(saved), "check_error": str(e)}
         for f in res.get("found", []):
-            ref, n = str(f.get("ref", "")).strip(), f.get("message")
-            mid = messages.get(str(f.get("session_ref", "")).strip(), {}).get(n) if isinstance(n, int) else None
+            ref = str(f.get("ref", "")).strip()
+            mid = messages.get(str(f.get("session_ref", "")).strip(), {}).get(_message_no(f.get("message")))
             if mid is not None and ref[:1] == "F" and ref[1:].isdigit() and 1 <= int(ref[1:]) <= len(saved):
                 found.append((saved[int(ref[1:]) - 1]["id"], mid, str(f.get("says"))))
-    _still_there(ctx, ref_map.values())
-    settled = {uid for uid, mid, says in found
-               if follow_ups.possibly(ctx.conn, uid, mid, says, model, version, ctx.run_id)}
-    to = ctx.conn.execute("SELECT max(ended_at) FROM sessions WHERE id = ANY(%s)", (list(ref_map.values()),)).fetchone()[0]
-    follow_ups.checked(ctx.conn, [u["id"] for u in saved], to)
-    return {"checked": len(saved), "possibly_settled": len(settled)}
+    return {"asked": [u["id"] for u in saved], "found": found, "read": read, "to": to, "by": (model, version)}
+
+
+def _note_saved(ctx: Ctx, asked: dict) -> dict:
+    """Link the messages that may have settled a saved follow-up, which itself stays as the owner left it. Returns, for the
+    job's result, how many were looked at and how many may be settled, or why the check didn't run."""
+    if "asked" not in asked:
+        return asked
+    _still_there(ctx, asked["read"])
+    settled = {uid for uid, mid, says in asked["found"]
+               if follow_ups.possibly(ctx.conn, uid, mid, says, *asked["by"], ctx.run_id)}
+    follow_ups.checked(ctx.conn, asked["asked"], asked["to"])   # no further than was read: more can have come in since
+    return {"checked": len(asked["asked"]), "possibly_settled": len(settled)}
 
 
 # ---------------------------------------------------------------- topics
@@ -642,6 +689,8 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
         return {"skipped": "not tracked or excluded"}
+    if scope.get("group"):
+        return _group_stored(ctx, pid)
     version, template = load_prompt("topics")
     sessions = _person_sessions(ctx, pid, None, None)  # whole history, from summaries only
     if not sessions:  # nothing left to read (a chat excluded, say): earlier topics are retired (#238)
@@ -695,16 +744,9 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         merged, grouped, not_grouped = _group_topics(ctx, merged, pid)
         fit |= grouped
     started_of = {sid: started for sid, started, _ in sessions}
-    row_version = f"{version}+{grouped['group_prompt']}" if grouped.get("group_prompt") else version
-    rows = []
-    for name, sids in merged.items():
-        times = sorted(started_of[s] for s in sids)
-        rows.append({"person_id": pid, "route": route, "model": model, "prompt_version": row_version,
-                     "window_start": times[0], "window_end": times[-1],
-                     "input_ref": {"session_ids": sorted(sids), "fit": fit},
-                     "payload": {"name": name, "session_ids": sorted(sids), "count": len(sids),
-                                 "first_seen": times[0].isoformat(), "last_seen": times[-1].isoformat()}})
+    rows = _topic_rows(pid, merged, started_of, fit, route=route, model=model, version=version)
     _still_there(ctx, ref_map.values())
+    _one_at_a_time(ctx, pid)
     _store(ctx, kind="topic", job_key=_job_key("topics", f"person:{pid}", "all", model, version),
            supersede_prefix=f"topics|person:{pid}|", rows=rows)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
@@ -717,21 +759,81 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     return out
 
 
-def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict[str, set[int]], dict, str]:
+def _topic_rows(pid: int, topics: dict[str, set[int]], started_of: dict, fit: dict, *, route, model, version) -> list[dict]:
+    if fit.get("group_prompt"):
+        version = f"{version}+{fit['group_prompt']}"
+    rows = []
+    for name, sids in topics.items():
+        times = sorted(started_of[s] for s in sids)
+        rows.append({"person_id": pid, "route": route, "model": model, "prompt_version": version,
+                     "window_start": times[0], "window_end": times[-1],
+                     "input_ref": {"session_ids": sorted(sids), "fit": fit},
+                     "payload": {"name": name, "session_ids": sorted(sids), "count": len(sids),
+                                 "first_seen": times[0].isoformat(), "last_seen": times[-1].isoformat()}})
+    return rows
+
+
+def _group_stored(ctx: Ctx, pid: int) -> dict:
+    """Group topics that were stored ungrouped while their names couldn't be embedded (#408). It reads the stored topics
+    and no summaries, so the model that found them, which may be the outside one, isn't asked for them again."""
+    stored = ctx.conn.execute(
+        """SELECT id, payload->>'name', input_ref->'session_ids', input_ref->'fit', route, model, prompt_version, job_key
+           FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
+             AND input_ref->'fit' ? 'grouping_failed' ORDER BY id""", (pid,)).fetchall()
+    if not stored or stored[0][4] != ctx.route("topics"):
+        return {"person_id": pid, "skipped": "no topics to group: they were made again meanwhile, or are about to be"}
+    _id, _name, _sids, fit, route, model, version, job_key = stored[0]
+    started_of = {sid: started for sid, started, _ in _person_sessions(ctx, pid, None, None)}
+    topics = {name: left for _id, name, sids, *_ in stored if (left := {s for s in sids if s in started_of})}
+    fit = {k: v for k, v in fit.items() if k != "grouping_failed"}
+    out = {"person_id": pid}
+    if len(topics) > topic_groups.max_topics(ctx.c):
+        topics, grouped, not_grouped = _group_topics(ctx, topics, pid, wait=True)
+        if not_grouped:
+            return out | {"skipped": f"{len(topics)} topics left ungrouped: {not_grouped}"}
+        fit |= grouped
+        out["grouped"] = f"{len(stored)} topics grouped into {len(topics)}"
+    else:
+        out["skipped"] = "few enough to need no grouping now"  # so no model was asked
+    _still_there(ctx, set().union(*topics.values()))
+    _one_at_a_time(ctx, pid)
+    if len(ctx.conn.execute("SELECT id FROM findings WHERE id = ANY(%s) AND superseded_by IS NULL",
+                            ([r[0] for r in stored],)).fetchall()) < len(stored):  # another job slot was faster
+        return {"person_id": pid, "skipped": "the topics were made again meanwhile"}
+    _store(ctx, kind="topic", job_key=job_key, supersede_prefix=f"topics|person:{pid}|",
+           rows=_topic_rows(pid, topics, started_of, fit, route=route, model=model, version=version))
+    return out | {"topics": len(topics)}
+
+
+def _one_at_a_time(ctx: Ctx, pid: int) -> None:
+    """Until this commits, no other job slot stores topics for this person: each sees what the one before it stored."""
+    ctx.conn.execute("SELECT pg_advisory_xact_lock(hashtext('topics'), %s)", (pid,))
+
+
+def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = False) -> tuple[dict[str, set[int]], dict, str]:
     """Group a person's topics when there are more than analysis.topics_max (#69): embed the names, cluster them
     (topic_groups.cluster), and name each group of two or more with one call that reads only the group's topic
     names: no one's name is in the prompt. Each conversation keeps at most TOPICS_PER_SESSION groups, the largest.
     Returns the grouped topics and what to record in the fit note: how many topics there were, and how many group
     names the model couldn't give (those groups take their largest topic's name), and why the topics weren't grouped,
     if they weren't: when the names can't be embedded the topics stay as they were, and the fit note says so in
-    counts only."""
+    counts only. When the address of the embedding model can't be looked up, they are stored like that too and grouped
+    later (_group_stored), as a job that waited would have every summary read again; with wait, for a job that read none,
+    the job waits, or is tried again when the embedding call fails."""
     names = sorted(merged, key=lambda n: (-len(merged[n]), n))  # largest first, then by name: the same order each time
     try:
         vectors = []
         for i in range(0, len(names), 32):
             vectors += ctx.llm.embed(names[i:i + 32])
+    except (NotOnYourNetwork, PlaceUnknown) as e:
+        if wait and isinstance(e, PlaceUnknown):
+            raise
+        gate.note_skipped(ctx.conn)  # the worker has them grouped once it may (#408)
+        return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
     except LLMError as e:
         ctx.carry_on(e)
+        if wait:  # tried again like any job
+            raise
         # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
         return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (
             f"the model gateway answered {e.status})" if e.status else "the embedding call failed)")
@@ -740,7 +842,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
     version, system = load_prompt("topic_group")
     bud = ctx.budget("topics", system, "topic_group")
     named: dict[str, set[int]] = {}
-    unnamed = 0
+    unnamed, named_by = 0, ""
     for group in groups:
         members = [names[i] for i in group]  # already largest first
         name = members[0]
@@ -753,14 +855,14 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
                     break
                 listed.append(m)
             try:
-                res, _route, _model = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group",
-                                              session_ids=set().union(*(merged[m] for m in listed)))
+                res, _route, by = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group",
+                                          session_ids=set().union(*(merged[m] for m in listed)))
                 given = str(res.get("name", "")).strip().lower()[:TOPIC_NAME_CHARS]
             except LLMError as e:
                 ctx.carry_on(e)
                 given = ""
             if given:
-                name = given
+                name, named_by = given, by
             else:
                 unnamed += 1
         named.setdefault(name, set()).update(*(merged[m] for m in members))
@@ -774,7 +876,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
     for sid, in_groups in by_session.items():
         for name in sorted(in_groups, key=lambda n: (-size[n], n))[:TOPICS_PER_SESSION]:
             out.setdefault(name, set()).add(sid)
-    note = {"grouped_from": len(merged), "group_prompt": version}
+    note = {"grouped_from": len(merged), "group_prompt": version, **({"group_model": named_by} if named_by else {})}
     if unnamed:
         note["names_failed"] = unnamed
     return out, note, ""
@@ -1127,7 +1229,9 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
 def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
     """Embed each current summary that has no vector made from it (#278): new ones, and those written again since
     their vector was made, by another reader model or prompt. A vector records the summary it was made from, and
-    replaces the conversation's older one; a summary deleted meanwhile gets none."""
+    replaces the conversation's older one; a summary deleted meanwhile gets none. With the embedding model outside your
+    network, or its address not to be looked up, nothing is sent, and the job ends there: the worker queues it again once
+    the model is on your network (#408)."""
     rows = ctx.conn.execute(
         """SELECT f.id, f.session_id, f.payload->>'summary' FROM findings f
            WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
@@ -1137,7 +1241,11 @@ def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
     n = 0
     for i in range(0, len(rows), 32):
         batch = rows[i:i + 32]
-        vecs = ctx.llm.embed([t or "" for _f, _s, t in batch])
+        try:
+            vecs = ctx.llm.embed([t or "" for _f, _s, t in batch])
+        except (NotOnYourNetwork, PlaceUnknown) as e:
+            gate.note_skipped(ctx.conn)
+            return {"embedded": n, "skipped": str(e)}
         for (fid, sid, _t), v in zip(batch, vecs):
             if len(v) != 1024:
                 raise ValueError(f"embedding model returned {len(v)} dimensions; the schema expects 1024 (bge-m3)")
@@ -1204,8 +1312,6 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
                          (scope["question_id"],)).fetchone()
     if q is None:
         return {"skipped": "the question was deleted"}
-    if ctx.route("ask") != "local":
-        raise ValueError("questions are answered by your own model only: set analysis.routes.ask to local")
     question, pid, start, end = q
     version, template = load_prompt("ask")
     system = fill(template, owner=ctx.me_name)

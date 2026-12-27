@@ -25,6 +25,16 @@ def _back(back: str, **said) -> RedirectResponse:
                             status_code=303)
 
 
+def local_days(rows: list[dict], tz) -> list[dict]:
+    """The same follow-ups with their times in the owner's time zone, so every day on a page is one of theirs, as on the
+    conversation's own page; the database answers in its own zone."""
+    for o in rows:
+        for x in (o, o.get("later") or {}):
+            if x.get("at"):
+                x["at"] = x["at"].astimezone(tz)
+    return rows
+
+
 def note(conn, request: Request) -> dict | None:
     """What an action on a follow-up did, for the line at the top of the page it led to: {"says", "undo"}. Worked out from
     the follow-up as it is, so it can't claim something that isn't so."""

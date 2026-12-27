@@ -13,7 +13,7 @@ The dashboards' role can't read them.
 ## Export a run
 
 1. Pin the run: open Findings, then See all runs, and press Pin. A pinned run keeps its figures and can be the baseline that
-   later runs are compared with.
+    later runs are compared with.
 2. Press Export there or on the run's page, or run `docker compose exec worker python -m tealeaves export-run N`.
 
 The files go to a folder named after the day the run started, such as `2026-01-31-run-12`, under `/data/runs`
@@ -39,7 +39,7 @@ ls data/runs                                # or, with app/docker-compose.yml, f
 Two reports come with the app:
 
 - `agreement` sets the local model against the [reviewing
-  model](outside-models-and-mcp.md#checks-by-the-reviewing-model), for each metric a model makes.
+    model](outside-models-and-mcp.md#checks-by-the-reviewing-model), for each metric a model makes.
 - `stability` sets each metric against its own earlier and later halves, and trait ratings and topics against repeat passes.
 
 ```bash
@@ -50,5 +50,5 @@ docker compose exec api python -m tealeaves.notebooks.stability
 Each prints a Markdown report that names the run it is about. They sign in to the database only as `grafana_ro`, the
 dashboards' role, which reads counts, labels and names but no text, and refuse any other connection.
 
-They are percent-format scripts in [`app/tealeaves/notebooks`](../../app/tealeaves/notebooks), so they also open as notebooks
+They are percent-format scripts in [`app/tealeaves/notebooks`](https://github.com/kissahq/tealeaves/tree/main/app/tealeaves/notebooks), so they also open as notebooks
 in Jupyter or VS Code. From another machine, set `TEALEAVES_RO_URL` to that role's address.

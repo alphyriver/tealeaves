@@ -9,7 +9,7 @@ import pytest
 
 pytest.importorskip("psycopg")
 
-from test_cov_llm_jobs import NOW, FakeLLM, _ctx, _summarise  # noqa: E402
+from test_cov_llm_jobs import NOW, FakeLLM, _cfg, _ctx, _summarise  # noqa: E402
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
@@ -105,7 +105,8 @@ def _suggested(conn):
 def ana(conn):
     """Ana's chat with one suggestion found in it: (chat, person, the suggestion's id)."""
     chat, pid = _chat(conn, 77, "Ana", [(5, [TABLE, "great"])])
-    _run(conn, pid, _model([(TABLE, "Book a table for Friday", {"due": "2026-12-25"})]))
+    first = _today(conn) - timedelta(days=90)   # the transcripts count their days from the first one the job reads
+    _run(conn, pid, _model([(TABLE, "Book a table for Friday", {"due": f"Day {(date(2026, 12, 25) - first).days} Fri"})]))
     return chat, pid, conn.execute("SELECT id FROM findings WHERE kind = 'open_loop'").fetchone()[0]
 
 
@@ -201,7 +202,7 @@ def test_a_check_that_fails_keeps_the_new_suggestions_and_reads_the_same_message
         first = _model([(SECOND, "Book a table for the party", {})])
 
         def answer(user):
-            if len(first.calls) > 1:
+            if "Follow-ups:" in first.calls[-1]["messages"][0]["content"]:
                 raise error
             return found(user)
         found = first.answers["open_loops"]
@@ -235,10 +236,166 @@ def test_a_long_conversation_is_read_whole_for_what_settles_a_follow_up(conn, mo
     conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=9) + timedelta(minutes=25),))
     llm = _model(later=[("F1", "done", BOOKED)])
     assert _run(conn, pid, llm)["possibly_settled"] == 1
-    checks = [m["content"] for c in llm.calls[1:] for m in c["messages"] if m["role"] == "user"]
+    checks = [m["content"] for c in llm.calls if "Follow-ups:" in c["messages"][0]["content"] for m in c["messages"] if m["role"] == "user"]
     read = re.findall(r": (line \d+|old \d+|" + BOOKED + ")$", "\n".join(checks), re.M)
     assert read == [f"old {n}" for n in range(14, 30)] + said
     assert follow_ups.listed(conn, "kept", _today(conn))[0]["id"] == fid
+
+
+def _saved(conn, pid, text="Book a table for Friday", said=TABLE, state="kept", **extra):
+    """A suggestion found in the message that says so, with your choice about it."""
+    from tealeaves import follow_ups
+    _run(conn, pid, _model([(said, text, extra)]))
+    return follow_ups.save(conn, conn.execute(
+        "SELECT id FROM findings WHERE kind = 'open_loop' AND superseded_by IS NULL").fetchone()[0], state, _today(conn))["id"]
+
+
+def _checks(llm):
+    return [c for c in llm.calls if "Follow-ups:" in c["messages"][0]["content"]]
+
+
+def test_nothing_is_written_while_the_model_is_asked(conn, ana):
+    """A row written before a call stays locked for as long as the model takes, and your Keep or Done waits for it."""
+    _chat_id, pid, _ = ana
+    _saved(conn, pid)
+    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=60),))
+    conn.commit()
+    llm = _model([(TABLE, "Book a table for Friday", {})])
+    ask, written = llm.complete_json, []
+
+    def asked(*args, **kwargs):
+        # inside the job's own transaction: an id is only given to one that has written
+        written.append(conn.execute("SELECT count(*) FROM pg_locks l JOIN pg_class c ON c.oid = l.relation WHERE l.pid = "
+                                    "pg_backend_pid() AND l.mode = 'RowExclusiveLock' "
+                                    "AND c.relname IN ('findings', 'follow_ups')").fetchone()[0])
+        return ask(*args, **kwargs)
+    llm.complete_json = asked
+    _run(conn, pid, llm)
+    assert _checks(llm) and len(written) == len(llm.calls) >= 2 and not any(written)
+
+
+def test_what_is_in_a_chat_you_keep_out_is_never_read_for_what_settles_it(conn, ana):
+    chat, pid, _ = ana
+    _saved(conn, pid)
+    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=60),))
+    llm = _model()
+    _run(conn, pid, llm)
+    assert _checks(llm)
+    other, _ = _chat(conn, 88, "Ana's work", [(1, ["hello there", "hi"])])
+    conn.execute("UPDATE chats SET counterpart_person_id = %s WHERE id = %s", (pid, other))  # the same person, elsewhere
+    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=60),))
+    conn.execute("UPDATE chats SET excluded = true WHERE id = %s", (chat,))
+    llm = _model()
+    _run(conn, pid, llm)
+    assert not _checks(llm) and not any("Book a table" in str(c["messages"]) for c in llm.calls)
+
+
+def test_a_check_counts_as_made_from_the_conversations_its_follow_ups_are_from(conn, monkeypatch):
+    """So a request held for your approval is deleted with them, as its text holds the follow-up's words."""
+    from tealeaves.analysis import llm_jobs
+    _chat_id, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (2, [BOOKED, "nice"])])
+    _saved(conn, pid)
+    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=5),))
+    of, run = {}, llm_jobs.Ctx.run
+
+    def noted(self, job, *args, **kwargs):
+        of[kwargs.get("schema", job)] = sorted(kwargs["session_ids"])
+        return run(self, job, *args, **kwargs)
+    monkeypatch.setattr(llm_jobs.Ctx, "run", noted)
+    _run(conn, pid, _model())
+    assert of["follow_up_check"] == [r[0] for r in conn.execute("SELECT id FROM sessions ORDER BY id")] and len(of["follow_up_check"]) == 2
+
+
+def test_a_conversation_without_a_summary_can_settle_one_and_only_what_was_read_counts_as_read(conn):
+    from tealeaves import follow_ups
+    _chat_id, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (2, [BOOKED, "nice"])])
+    fid = _saved(conn, pid)
+    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=5),))
+    sid = conn.execute("SELECT id FROM sessions ORDER BY started_at DESC LIMIT 1").fetchone()[0]
+    conn.execute("DELETE FROM findings WHERE kind = 'summary' AND session_id = %s", (sid,))
+    llm = _model(later=[("F1", "done", BOOKED)])
+    ask = llm.complete_json
+
+    def asked(*args, **kwargs):  # a message comes in while the model reads
+        out = ask(*args, **kwargs)
+        conn.execute("UPDATE sessions SET ended_at = %s WHERE id = %s", (NOW, sid))
+        return out
+    llm.complete_json = asked
+    assert _run(conn, pid, llm)["possibly_settled"] == 1
+    assert follow_ups.listed(conn, "kept", _today(conn))[0]["later"]
+    assert conn.execute("SELECT checked_to FROM follow_ups WHERE id = %s", (fid,)).fetchone()[0] == \
+        conn.execute("SELECT sent_at FROM messages WHERE body = 'nice'").fetchone()[0]
+
+
+@pytest.mark.parametrize("dates, given, due", [
+    ("relative", "Day 95 Fri", 95), ("relative", "Day 95", 95), ("relative", "2023-10-06", None), ("relative", "soon", None),
+    ("absolute", "2026-12-25", date(2026, 12, 25)), ("absolute", "Day 95", None), ("absolute", None, None)])
+def test_a_due_day_is_read_as_the_transcript_writes_days(conn, dates, given, due):
+    """With days counted, a model never sees a date: one it gives is made up."""
+    from tealeaves.analysis import llm_jobs
+    chat, pid = _chat(conn, 77, "Ana", [(1, [TABLE, "great"])])
+    ctx = _ctx(conn, llm=_model([(TABLE, "Book a table", {"due": given})]), c=_cfg(anonymiser__dates=dates))
+    llm_jobs.job_open_loops(ctx, {"person_id": pid})
+    system = ctx.llm.calls[0]["messages"][0]["content"]
+    assert ('"due": "Day 14"' in system) == (dates == "relative") and "{day}" not in system
+    line = next(ln for m in ctx.llm.calls[0]["messages"] for ln in m["content"].splitlines() if ln.endswith(TABLE))
+    assert ("[Day " in line) == (dates == "relative")
+    got = conn.execute("SELECT payload->>'due' FROM findings WHERE kind = 'open_loop'").fetchone()[0]
+    if isinstance(due, int):
+        due = NOW.astimezone(ctx.tz).date() - timedelta(days=90) + timedelta(days=due)
+    assert got == (due.isoformat() if due else None)
+
+
+@pytest.mark.parametrize("messages, kept", [(["#1"], 1), (["1"], 1), (None, 0), ([1, 1, 1, 1, 1], 3), ([99, "x", True], 0)])
+def test_a_slip_in_what_a_loop_adds_loses_only_that(conn, messages, kept):
+    from jsonschema import validate
+    from tealeaves.analysis import llm_jobs
+    _chat_id, pid = _chat(conn, 77, "Ana", [(1, [TABLE, "great"])])
+    answer = {"text": "Book a table", "owner": "me", "session_ref": "S1", "messages": messages, "due": None}
+    if messages != [99, "x", True]:
+        validate({"loops": [answer]}, llm_jobs.SCHEMAS["open_loops"])
+    _run(conn, pid, FakeLLM({"open_loops": lambda user: {"loops": [answer]}}))
+    [(text, ids)] = conn.execute("SELECT payload->>'text', coalesce(payload->'messages', '[]') FROM findings WHERE kind = 'open_loop'")
+    assert text == "Book a table" and len(ids) == kept
+
+
+def test_a_follow_up_with_only_a_name_in_common_is_another_one(conn):
+    """Both name Ana, and both are from one message: a decision about one says nothing about the other."""
+    both = "I'll book us a table, and send you the photos"
+    _chat_id, pid = _chat(conn, 77, "Ana", [(1, [both, "great"])])
+    _saved(conn, pid, "Book Ana a table", both, "dismissed")
+    _run(conn, pid, _model([(both, "Send Ana the photos", {})]))
+    assert _suggested(conn) == ["Send Ana the photos"]
+    _run(conn, pid, _model([(both, "Book the table", {})]))
+    assert _suggested(conn) == []
+
+
+def test_a_choice_about_one_that_names_no_message_is_remembered(conn):
+    _chat_id, pid = _chat(conn, 77, "Ana", [(1, [TABLE, "great"])])
+    _saved(conn, pid, state="done", messages=[])
+    _run(conn, pid, _model([(TABLE, "Book the table on Friday", {"messages": []})]))
+    assert _suggested(conn) == []
+
+
+def test_a_numbered_line_keeps_its_own_header_through_the_anonymiser():
+    from tealeaves.privacy.anonymiser import structure_kept
+    raw = "#1 [Day 3 Sun 18:00] Me: see you\n#2 [Day 3 Sun 18:01] Ana: ok"
+    assert structure_kept(raw, raw.replace("Ana:", "Person_001:"))
+    assert not structure_kept(raw, raw.replace("[Day 3 Sun 18:01]", "[Day 4 Sun 18:01]"))
+    assert not structure_kept(raw, raw.replace("Ana:", "Me:"))
+
+
+def test_the_dashboards_count_what_you_decided(conn, ana):
+    from tealeaves import follow_ups
+    _chat_id, pid, finding = ana
+    seen = lambda: [r[0] for r in conn.execute("SELECT status FROM grafana.open_loops WHERE person_id = %s", (pid,))]  # noqa: E731
+    assert seen() == ["open"]
+    for state, shown in (("kept", ["open"]), ("done", ["done"]), ("elsewhere", ["done"]), ("dismissed", [])):
+        follow_ups.save(conn, finding, state, _today(conn))
+        assert seen() == shown, state
+    follow_ups.save(conn, finding, "kept", _today(conn))
+    conn.execute("UPDATE chats SET excluded = true")
+    assert seen() == []
 
 
 @pytest.mark.parametrize("state, open_, any_", [("kept", ["open"], ["open"]), ("snoozed", ["open"], ["open"]),
@@ -279,6 +436,23 @@ def test_a_person_page_says_which_are_yours_and_which_are_suggestions(conn, ana)
     yours = section()
     assert "You kept or wrote these. A later run never changes them." in yours and "A model found them" not in yours
     assert "Model, not checked" in both and "Model, not checked" not in yours.split("How this was made")[0]
+
+
+def test_every_day_of_a_follow_up_is_in_your_time_zone(conn, ana, monkeypatch):
+    """Messages sent late in the evening in UTC are of the next day in Singapore, on every page that lists them."""
+    from tealeaves import follow_ups
+    _chat_id, pid, found = ana
+    fid = follow_ups.save(conn, found, "kept", _today(conn))["id"]
+    follow_ups.set_due(conn, fid, None)
+    follow_ups.possibly(conn, fid, _mid(conn, "great"), "done", "m", "v", None)
+    conn.execute("UPDATE messages SET sent_at = date_trunc('day', sent_at, 'UTC') + interval '23 hours'")
+    conn.commit()
+    utc, here = (conn.execute("SELECT to_char(max(sent_at) AT TIME ZONE %s, 'FMDD Mon YYYY') FROM messages",
+                              (zone,)).fetchone()[0] for zone in ("UTC", "Asia/Singapore"))
+    monkeypatch.setenv("TEALEAVES__TIMEZONE", "Asia/Singapore")
+    for url in (f"/people/{pid}", "/you", "/you/follow-ups?show=kept"):
+        [one] = re.findall(r"<li[^>]*>Book a table for Friday.*?</li>", _client().get(url).text, re.S)
+        assert _flat(one).count(here) >= 2 and utc not in _flat(one), url   # the message it is from, and the later one
 
 
 def test_a_deleted_chat_takes_its_follow_ups_and_another_chat_only_its_link(conn, ana):

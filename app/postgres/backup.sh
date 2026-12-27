@@ -40,7 +40,7 @@ prune() {  # $1 folder, $2 how many to keep
   for f in "${old[@]}"; do rm -f -- "$1/$f"; done
 }
 
-once() {
+once() (  # in a subshell, so the lock goes with it: the service that runs every night would keep it until the next one
   umask 077
   mkdir -p "$BACKUP_DIR/daily" "$BACKUP_DIR/weekly"
   exec 9>"$BACKUP_DIR/.lock"
@@ -78,7 +78,7 @@ once() {
   bytes=$(stat -c %s "$BACKUP_DIR/daily/$name")
   finish_row "$row" done "$name" "$bytes" ""
   say "backed up to $name ($bytes bytes)"
-}
+)
 
 run() {
   [[ "$AT" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { say "BACKUP_AT must be HH:MM, not $AT"; exit 1; }

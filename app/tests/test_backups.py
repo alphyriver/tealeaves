@@ -67,17 +67,21 @@ def test_every_backup_setting_reaches_the_backup_service(compose):
     assert all(f"`{n}`" in docs for n in settings)
 
 
-def _backup_once(tmp_path, **env) -> subprocess.CompletedProcess:
-    """The script's `once` in a folder of its own, with stand-ins for the database and age."""
+def _script(tmp_path, mode: str = "once", **env) -> dict:
+    """How to start the script in a folder of its own, with stand-ins for the database and age."""
     tools = tmp_path / "bin"
     tools.mkdir(exist_ok=True)
     for name, does in (("psql", "exit 0"), ("pg_dump", "echo dump"), ("age", 'cat > "$4"')):  # age -R key -o file
         (tools / name).write_text(f"#!/bin/sh\n{does}\n")
         (tools / name).chmod(0o755)
     (tmp_path / "key").write_text("age1synthetic\n")
-    return subprocess.run(["bash", str(APP / "postgres" / "backup.sh"), "once"], capture_output=True, text=True,
-                          env={"PATH": f"{tools}:{os.environ['PATH']}", "BACKUP_DIR": str(tmp_path / "backups"),
-                               "BACKUP_RECIPIENT_FILE": str(tmp_path / "key"), **env})
+    return {"args": ["bash", str(APP / "postgres" / "backup.sh"), mode], "text": True,
+            "env": {"PATH": f"{tools}:{os.environ['PATH']}", "BACKUP_DIR": str(tmp_path / "backups"),
+                    "BACKUP_RECIPIENT_FILE": str(tmp_path / "key"), **env}}
+
+
+def _backup_once(tmp_path, **env) -> subprocess.CompletedProcess:
+    return subprocess.run(**_script(tmp_path, **env), capture_output=True)
 
 
 def _old_copies(tmp_path, n: int = 9) -> None:
@@ -112,6 +116,36 @@ def test_a_number_of_copies_that_makes_no_sense_stops_before_anything_is_deleted
     r = _backup_once(tmp_path, **{name: value})
     assert r.returncode == 1 and f"{name} must be a whole number" in r.stderr and f"not {value}" in r.stderr
     assert _kept(tmp_path) == (9, 9)
+
+
+@pytest.mark.parametrize("key", ["age1synthetic\n", ""], ids=["a backup", "a failed one"])
+def test_a_backup_by_hand_works_after_the_nightly_one(tmp_path, key):
+    """#468: the service that runs every night kept its lock, so `once` beside it was refused until a restart."""
+    start = _script(tmp_path, "run")
+    (tmp_path / "key").write_text(key)
+    # it waits for its first night no time at all, and then says that it waits for the next
+    (tmp_path / "bin" / "sleep").write_text(
+        f'#!/bin/sh\nif [ -e "{tmp_path}/slept" ]; then echo waiting; read -r _; else : > "{tmp_path}/slept"; fi\n')
+    (tmp_path / "bin" / "sleep").chmod(0o755)
+    with subprocess.Popen(**start, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as service:
+        try:
+            assert service.stdout.readline() == "waiting\n"
+            by_hand = _backup_once(tmp_path)
+        finally:
+            service.kill()
+            service.stdin.close()
+    assert by_hand.returncode == 0 and "backed up to" in by_hand.stderr, by_hand.stderr
+
+
+def test_a_backup_is_refused_while_another_one_runs(tmp_path):
+    start = _script(tmp_path)
+    (tmp_path / "bin" / "pg_dump").write_text("#!/bin/sh\necho dumping >&2\nread -r _\necho dump\n")
+    with subprocess.Popen(**start, stdin=subprocess.PIPE, stderr=subprocess.PIPE) as first:
+        assert first.stderr.readline() == "dumping\n"
+        second = _backup_once(tmp_path)
+        assert second.returncode == 1 and "another backup is running" in second.stderr
+        first.communicate("go on\n", timeout=30)
+    assert first.returncode == 0 and _kept(tmp_path) == (1, 1)
 
 
 def test_a_post_quantum_key_is_named_as_the_reason_and_the_docs_make_the_kind_that_works():
@@ -217,8 +251,8 @@ def test_a_recent_backup_is_one_quiet_line(conn):
     _row(conn, "failed", timedelta(days=3), error="no age public key in /run/secrets/tealeaves/backup_age_recipient")
     _row(conn, "done", timedelta(hours=1), 1288490189)
     page = _status(conn)
-    assert re.search(r"Last backup: (today|yesterday) at \d\d:\d\d, 1\.2 GB, encrypted\.", page)
-    assert "failed" not in page.split("Last backup")[0][-400:]
+    assert re.search(r"Last database backup: (today|yesterday) at \d\d:\d\d, 1\.2 GB, encrypted\.", page)
+    assert "failed" not in page.split("Last database backup")[0][-400:]
 
 
 @needs_db
@@ -228,7 +262,7 @@ def test_a_failed_last_try_is_a_warning_with_the_last_good_one(conn):
     page = _status(conn)
     assert "The last backup failed: pg_dump or age stopped with exit 1." in page
     assert re.search(r"The newest good backup is from (yesterday|\d+ \w+) at \d\d:\d\d, 5\.0 MB\.", page)
-    assert 'data-key="backup" role="alert"' in page and "Last backup:" not in page
+    assert 'data-key="backup" role="alert"' in page and "Last database backup:" not in page
 
 
 @needs_db
@@ -241,7 +275,7 @@ def test_no_good_backup_at_all_and_one_stopped_halfway(conn):
 @needs_db
 def test_the_first_backup_running_and_an_old_one_that_is_stale(conn):
     _row(conn, "running", timedelta(minutes=2), finished=False)
-    assert "The first backup is running now." in _status(conn)
+    assert "The first database backup is running now." in _status(conn)
     conn.execute("DELETE FROM backups")
     _row(conn, "done", timedelta(days=3, hours=2), 2048)
     _row(conn, "running", timedelta(minutes=1), finished=False)   # tonight's, still going: the old one still counts

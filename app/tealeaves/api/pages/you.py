@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse
 
 from ... import config as cfg, db, follow_ups, photos, runs, traits
 from .. import figures
-from .follow_ups import note as decision_note
+from .follow_ups import local_days, note as decision_note
 from .people import _traits
 from .shared import _today, render
 
@@ -40,6 +40,8 @@ def you(request: Request):
         if kept := follow_ups.counts(conn, today)["kept"]:  # what you kept comes before what a model suggests (#289)
             groups.insert(0, {"key": "kept", "name": follow_ups.SHOWS["kept"], "total": kept,
                               "rows": follow_ups.listed(conn, "kept", today, limit=figures.FOLLOW_UP_ROWS)})
+        for g in groups:
+            local_days(g["rows"], tz)
         decision = decision_note(conn, request)
     labels = prof[0] if prof else None
     big_five = [{"name": traits.TRAIT_NAMES[t], "score": v} for t, v in traits.model_big_five(labels).items()]
@@ -79,6 +81,7 @@ def you_follow_ups(request: Request, show: str = "", page: int = 1):
         at = _paged({**counts, **saved}[show] if show else sum(counts.values()), page)
         rows = (follow_ups.listed(conn, show, today, limit=figures.YOU_PAGE, offset=at["first"] - 1) if show in saved
                 else figures.follow_ups(conn, show, figures.YOU_PAGE, at["first"] - 1))
+        local_days(rows, cfg.tz(cfg.Config.load(conn)))
         decision = decision_note(conn, request)
     return render(request, "you_follow_ups.html", rows=rows, show=show, kinds=figures.FOLLOW_UPS, counts=counts,
                   saved=saved, shows=follow_ups.SHOWS, decision=decision, tomorrow=today + timedelta(days=1), **at)

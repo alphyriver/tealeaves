@@ -776,17 +776,21 @@ def open_with(conn, pid: int, name: str, today: date, limit: int = 20) -> list[d
     for mine, title, none in ((True, "Your next step", "Nothing for you to follow up was found."),
                               (False, "What you're waiting on", f"Nothing for {name} to follow up was found.")):
         rows = conn.execute(
-            f"""SELECT f.payload->>'text', s.started_at, f.input_ref->'read', s.id, count(*) OVER (), f.id,
-                       (f.payload->'messages'->>0)::bigint {OPEN_LOOPS} AND f.person_id = %s AND coalesce(f.payload->>'owner' = 'me', false) = %s
+            f"""SELECT f.payload->>'text', s.started_at, f.input_ref->'read', s.id,
+                       coalesce(f.payload->>'kind' = 'plan', false), count(*) OVER (), f.id,
+                       (f.payload->'messages'->>0)::bigint {OPEN_LOOPS}
+                  AND f.person_id = %s AND coalesce(f.payload->>'owner' = 'me', false) = %s
                 ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s""", (pid, mine, limit)).fetchall()
         kept = saved.listed(conn, "kept", today, pid, mine, limit)
         out.append({"name": title, "none": none,
-                    "total": saved.counts(conn, today, pid, mine)["kept"] + (rows[0][4] if rows else 0),
-                    "rows": (kept + [{"finding": fid, "text": t, "mine": mine, "at": at, "read": read, "sid": sid, "mid": mid}
-                                     for t, at, read, sid, _n, fid, mid in rows])[:limit]})
+                    "total": saved.counts(conn, today, pid, mine)["kept"] + (rows[0][5] if rows else 0),
+                    "rows": (kept + [{"finding": fid, "text": t, "mine": mine, "at": at, "read": read, "sid": sid,
+                                      "mid": mid, "plan": plan} for t, at, read, sid, plan, _n, fid, mid in rows])[:limit]})
     return out if any(g["rows"] for g in out) else []
 
 
+# Suggested follow-ups, by what the model says each one is (#288): something you said you would do or were asked,
+# something you wait for, or a plan neither of you has settled. An older one without a kind counts as a promise.
 FOLLOW_UPS = {"offered": "You may have offered", "waiting": "You may be waiting for", "plans": "Possible plans"}
 FOLLOW_UP_GROUP = """CASE WHEN f.payload->>'kind' = 'plan' THEN 'plans' WHEN f.payload->>'owner' = 'me' THEN 'offered'
                           ELSE 'waiting' END"""
