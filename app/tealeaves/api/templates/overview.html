@@ -36,7 +36,7 @@ Telegram, or by uploading an export of one chat.</p>
 <div class="titled"><h2 id="ov-recent">Recent conversations</h2>{% if o.recent|selectattr('summary')|list %}{{ tagged(o.checked.recent.tag) }}{% endif %}</div>
 <p class="key">The newest one-to-one conversation with each person you talked to last.</p>
 {% for r in o.recent %}<div class="ov-who"><a class="name" href="/people/{{ r.pid }}">{{ r.name }}</a>
-<div><p>{% if r.summary %}{{ r.summary }}{% elif r.tracked %}Not summarised yet.{% else %}Not summarised, as you don't track {{ r.name }}.{% endif %}</p><p class="muted">{{ r.at.strftime('%-d %b %Y') }}, {{ '{:,}'.format(r.messages) }} message{{ 's' if r.messages != 1 }}. {% if r.summary %}{{ summary_read(r.read) }}{% endif %} {{ read_it(r.sid, r.at) }}</p></div></div>
+<div><p>{% if r.summary %}{{ r.summary }}{% elif r.left_out %}Not summarised, as you don't track {{ r.name }}.{% elif r.coming %}Not summarised yet.{% else %}Not summarised.{% endif %}</p><p class="muted">{{ r.at.strftime('%-d %b %Y') }}, {{ '{:,}'.format(r.messages) }} message{{ 's' if r.messages != 1 }}. {% if r.summary %}{{ summary_read(r.read) }}{% endif %} {{ read_it(r.sid, r.at) }}</p></div></div>
 {% endfor %}
 </section>
 {% endif %}

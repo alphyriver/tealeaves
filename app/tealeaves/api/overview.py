@@ -12,6 +12,7 @@ from datetime import date, datetime, timedelta
 
 from .. import check_status, db, eligible, follow_ups
 from .. import telegram_account as tg
+from ..analysis import tiny
 from ..analysis.sessions import SUMMARY_READ
 from . import figures
 
@@ -76,19 +77,22 @@ def to_follow_up(conn, today: date) -> dict:
                           "total": sum(figures.follow_up_counts(conn).values())}}
 
 
-def recent(conn) -> list[dict]:
-    """The newest one-to-one conversation with each person you talked to last, summarised or not."""
+def recent(conn, c, tz) -> list[dict]:
+    """The newest one-to-one conversation with each person you talked to last, summarised or not: "coming" when it is
+    still to be, and "left_out" when it won't be because you don't track that person."""
+    only_tracked = bool(c.get("analysis.tracked_only_llm", True))
     rows = conn.execute(
         f"""SELECT * FROM (
                 SELECT DISTINCT ON (p.id) p.id, p.display_name, s.id AS sid, s.started_at, s.message_count,
-                       f.payload->>'summary', {SUMMARY_READ}, p.tracked
+                       f.payload->>'summary', {SUMMARY_READ}, p.tracked OR NOT %s AS read, {tiny.to_read_sql(c)}
                 FROM sessions s JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
                 LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
                 WHERE ch.kind = 'direct' AND {eligible.CONVERSATION}
                 ORDER BY p.id, s.started_at DESC, s.id DESC) newest
-            ORDER BY started_at DESC, sid DESC LIMIT %s""", (RECENT_ROWS,)).fetchall()
-    return [{"pid": pid, "name": name, "sid": sid, "at": at, "messages": n, "summary": summary, "read": read,
-             "tracked": tracked} for pid, name, sid, at, n, summary, read, tracked in rows]
+            ORDER BY started_at DESC, sid DESC LIMIT %s""", (only_tracked, RECENT_ROWS)).fetchall()
+    return [{"pid": pid, "name": name, "sid": sid, "at": at.astimezone(tz), "messages": n, "summary": summary, "read": read,
+             "coming": theirs and to_read, "left_out": not theirs}
+            for pid, name, sid, at, n, summary, read, theirs, to_read in rows]
 
 
 def new_chats(conn, c) -> int:
@@ -273,7 +277,7 @@ def build(conn, c, tz, since: datetime | None, now: datetime) -> dict:
     first = since is None
     since = since or now - FIRST_LOOK
     lines, tracked = since_visit(conn, since, tz)
-    return {"follow_ups": to_follow_up(conn, now.date()), "recent": recent(conn), "tomorrow": now.date() + timedelta(days=1),
+    return {"follow_ups": to_follow_up(conn, now.date()), "recent": recent(conn, c, tz), "tomorrow": now.date() + timedelta(days=1),
             "checked": check_status.person_lines(conn, tz),
             "waiting": waiting(conn, c, now), "new_chats": new_chats(conn, c), "people": by_person(lines),
             "tracked": tracked, "since": since.astimezone(tz), "first": first,
