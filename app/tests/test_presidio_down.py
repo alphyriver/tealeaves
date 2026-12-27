@@ -19,6 +19,11 @@ from tealeaves.privacy import anonymiser as an  # noqa: E402
 from tealeaves.privacy import gate  # noqa: E402
 
 
+@pytest.fixture(autouse=True)
+def _one_process(monkeypatch):
+    monkeypatch.setattr(gate, "PROCESS", "other")
+
+
 class Broken(QuietPresidio):
     def analyze(self, text, language, entities):
         raise MemoryError(text)
