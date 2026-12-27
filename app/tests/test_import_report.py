@@ -329,6 +329,46 @@ def test_a_pull_that_failed_partway_doesnt_say_all_read(conn, telegram):  # noqa
     assert "1 chat found, 1 read: 1 one-to-one chat." in page and "all read" not in page
 
 
+def test_a_chat_read_in_part_isnt_counted_as_read(conn, telegram):  # noqa: F811
+    cfg.set_ui_setting(conn, "import.platforms.telegram.selection", "all_except")
+    conn.commit()
+    e = _entities()
+
+    class Broken(FakeTelegram):
+        def client_class(self):
+            Base = super().client_class()
+
+            class Client(Base):
+                async def iter_messages(self, ent, min_id=0, **kw):
+                    async for m in Base.iter_messages(self, ent, min_id=min_id, **kw):
+                        yield m
+                    if ent.id == 43:
+                        raise RuntimeError("connection lost")
+            return Client
+    telegram(Broken([e["ana"], e["off"]], {42: [_msg(1)], 43: [_msg(i, sid=43) for i in range(1, 101)]}))
+    with pytest.raises(RuntimeError):
+        asyncio.run(ta.pull(conn, cfg.Config.load(conn)))
+    iid = conn.execute("SELECT max(id) FROM imports").fetchone()[0]
+    assert _report(conn, iid)["read"] == {"direct": 1}
+    assert conn.execute("SELECT messages_new FROM imports WHERE id = %s", (iid,)).fetchone()[0] == 101
+
+
+def test_a_pull_calls_a_forgotten_chat_forgotten_and_never_fetches_one_the_config_keeps_out(conn, telegram, monkeypatch):  # noqa: F811
+    from tealeaves.privacy import forget
+    cfg.set_ui_setting(conn, "import.platforms.telegram.selection", "all_except")
+    conn.commit()
+    e = _entities()
+    telegram(FakeTelegram([e["ana"]], {42: [_msg(1, sid=42)]}))
+    asyncio.run(ta.pull(conn, cfg.Config.load(conn)))
+    forget.forget(conn, conn.execute("SELECT counterpart_person_id FROM chats WHERE platform_chat_id = '42'").fetchone()[0])
+    conn.commit()
+    monkeypatch.setenv("TEALEAVES__FILTERS__EXCLUDE__CHATS", "[43]")
+    fake = telegram(FakeTelegram([e["ana"], e["off"]], {43: [_msg(1, sid=43)]}))
+    rep = _report(conn, asyncio.run(ta.pull(conn, cfg.Config.load(conn)))["import_id"])
+    assert rep["not_pulled"] == {"forgotten": 1} and rep["skipped"] == {"excluded": 1} and rep["read"] == {}
+    assert not fake.min_ids
+
+
 def test_what_a_message_carries_has_its_own_name():
     from telethon.tl.types import MessageMediaEmpty, MessageMediaWebPage
     from tealeaves.importers.telegram_api import MEDIA_PARTS, _msg as parsed

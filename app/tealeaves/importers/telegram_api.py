@@ -202,6 +202,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
             "SELECT platform_chat_id FROM chats WHERE platform = 'telegram' AND deleted_at IS NOT NULL")}
         kept_out = {r[0] for r in conn.execute(
             "SELECT platform_chat_id FROM chats WHERE platform = 'telegram' AND excluded AND deleted_at IS NULL")}
+        kept_out |= {str(x) for x in c.get("filters.exclude.chats") or []}  # also those no import has met yet
         suppressed = {r[0] for r in conn.execute(
             "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND platform_user_id LIKE 'forgotten:%'")}
         async with TelegramClient(StringSession(load_session(conn)), api_id, api_hash,
@@ -217,10 +218,10 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
             def _left_alone(ent) -> str | None:
                 """Why this pull doesn't ask for a chat: deleted, forgotten, or not chosen (off)."""
                 pid = _peer_id(ent)
+                if _kind(ent) == "direct" and suppression_key("telegram", f"user{ent.id}") in suppressed:
+                    return "forgotten"  # first: Forget deletes the chat too
                 if pid in deleted:
                     return "deleted"
-                if _kind(ent) == "direct" and suppression_key("telegram", f"user{ent.id}") in suppressed:
-                    return "forgotten"
                 return None if wanted(mode, pid, include, exclude) else "off"
 
             # The whole chat list first, so Status can say how many chats this pull covers.
@@ -435,4 +436,6 @@ def _cancel_on_sigterm():
 
 def _write_page(conn, base: ParsedChat, page, me_id, iid, c, total: ImportStats) -> None:
     pc = ParsedChat(**{**base.__dict__, "messages": page})
-    total.add(write_chats(conn, "telegram", "api", [pc], me_id, iid, c))
+    stats = write_chats(conn, "telegram", "api", [pc], me_id, iid, c)
+    stats.chats.clear()  # a page isn't the whole chat: the pull counts one as read once it is through it
+    total.add(stats)
