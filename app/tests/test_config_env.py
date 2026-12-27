@@ -363,7 +363,7 @@ def test_an_older_file_never_wins_over_the_key_the_environment_gave_last(tmp_pat
     tool's variables, mustn't bring the old ones back: a retired token would work again."""
     dest, src = tmp_path / "keys", tmp_path / "supplied"
     src.mkdir()
-    old = {"s3_access_key": "old-s3", "mcp_token": "old-token", "backup_age_recipient": "age1old", "telegram_api_id": "111"}
+    old = {"s3_access_key": "old-s3", "mcp_token": "old-token", "backup_age_recipient": "age1old", "telegram_api_id": "id-111"}
     for name, value in old.items():
         (src / name).write_text(value)
 
@@ -372,7 +372,7 @@ def test_an_older_file_never_wins_over_the_key_the_environment_gave_last(tmp_pat
     keys.main(str(dest), str(src), env={})
     assert used() == old
     tool = {"S3_ACCESS_KEY": "new-s3", "MCP_TOKEN": "new-token", "BACKUP_AGE_RECIPIENT": "age1new"}
-    new = {"s3_access_key": "new-s3", "mcp_token": "new-token", "backup_age_recipient": "age1new", "telegram_api_id": "111"}
+    new = {"s3_access_key": "new-s3", "mcp_token": "new-token", "backup_age_recipient": "age1new", "telegram_api_id": "id-111"}
     keys.main(str(dest), str(src), env=tool)
     capsys.readouterr()
     assert used() == new and keys.main(str(dest), str(src), env={}) == 0 and used() == new
