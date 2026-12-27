@@ -413,7 +413,7 @@ def test_auth_rate_limits_each_token_on_its_own(conn):
     _b_id, b = tokens.create(conn, "b", ["get_metrics"])
     conn.commit()
     inner = _App()
-    mw = server.TokenAuth(inner, server_token="server-secret", per_minute=2)
+    mw = server.TokenAuth(inner, server_token=lambda: "server-secret", per_minute=2)
     assert [_asgi(mw, auth=f"Bearer {a}") for _ in range(3)] == [None, None, 429]
     assert _asgi(mw, auth=f"bearer {b}") is None  # b has its own allowance; "bearer" in any case
     assert _asgi(mw, auth="Bearer server-secret") is None
@@ -428,7 +428,7 @@ def test_auth_rate_limits_each_token_on_its_own(conn):
 def test_auth_turns_away_missing_and_unknown_tokens_but_not_health_checks(conn):
     from tealeaves.mcp_server import server
     inner = _App()
-    mw = server.TokenAuth(inner, server_token=None, per_minute=5)
+    mw = server.TokenAuth(inner, server_token=lambda: None, per_minute=5)
     assert _asgi(mw) == 401
     assert _asgi(mw, auth="Basic abc") == 401
     assert _asgi(mw, auth="Bearer not-a-tealeaves-token") == 401
@@ -446,7 +446,7 @@ def test_auth_limits_refused_tokens_per_address(conn):
     _a_id, a = tokens.create(conn, "a", ["get_metrics"])
     conn.commit()
     inner = _App()
-    mw = server.TokenAuth(inner, server_token=None, per_minute=1000, trusted=guard.parse_networks("10.20.0.1"))
+    mw = server.TokenAuth(inner, server_token=lambda: None, per_minute=1000, trusted=guard.parse_networks("10.20.0.1"))
     guess = [_asgi(mw, auth="Bearer tl_guess", peer="192.168.1.9") for _ in range(server.FAILED_TOKENS + 1)]
     assert guess == [401] * server.FAILED_TOKENS + [429]
     assert _asgi(mw, auth=f"Bearer {a}", peer="192.168.1.9") == 429  # that address waits, even with a good token
@@ -462,6 +462,17 @@ def test_auth_limits_refused_tokens_per_address(conn):
     mw.failed.update({f"10.9.{i // 256}.{i % 256}": type(mw.failed["192.168.1.9"])([0.0]) for i in range(4100)})
     assert _asgi(mw, auth=f"Bearer {a}", peer="192.168.1.30") is None
     assert len(mw.failed) < 10
+
+
+def test_an_app_with_the_server_token_that_was_turned_off_locks_nobody_out(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.mcp_server import server, tokens
+    _id, good = tokens.create(conn, "a", ["get_metrics"])
+    cfg.set_ui_setting(conn, "mcp.server_token", False)
+    conn.commit()
+    mw = server.TokenAuth(_App(), server_token=lambda: "server-secret", per_minute=1000)
+    assert {_asgi(mw, auth="Bearer server-secret") for _ in range(server.FAILED_TOKENS + 1)} == {401}
+    assert _asgi(mw, auth=f"Bearer {good}") is None   # another app at the same address
 
 
 def test_allowed_hosts_turn_away_other_host_headers(conn, secrets, monkeypatch):

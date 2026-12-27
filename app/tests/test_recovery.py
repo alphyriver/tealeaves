@@ -17,6 +17,7 @@ def secrets(tmp_path, monkeypatch):
     monkeypatch.delenv("TEALEAVES_SECRET_PSEUDONYM_KEY_FILE", raising=False)
     for name in ("TEALEAVES_CONFIG", "LITELLM_CONFIG", "LLM_API_BASE"):
         monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr("tealeaves.photos._warned", set())   # what is said once is still to be said in other tests
     return tmp_path
 
 
@@ -36,7 +37,7 @@ def test_a_plain_install_is_told_what_to_keep(conn, secrets):
     assert [k for k, i in got.items() if i.held] == ["database"]
     assert [k for k, i in got.items() if not i.held] == ["files", "backup_key", "pseudonym.key", "env"]
     assert got["pseudonym.key"].command == f"docker compose exec api cat {secrets / 'pseudonym.key'}"
-    assert got["env"].title == "The .env file"
+    assert got["env"].title == "The .env file" and "in no backup: your keys, which models" in got["env"].text
 
 
 def test_an_older_install_is_told_its_own_files(conn, secrets, monkeypatch):
@@ -47,6 +48,9 @@ def test_an_older_install_is_told_its_own_files(conn, secrets, monkeypatch):
     assert "the model gateway's file, or set LITELLM_CONFIG" in got["env"].text
     assert got["pseudonym.key"].command == "" and "It is the file secrets/pseudonym.key." in got["pseudonym.key"].text
     assert got["env"].title == "The .env file and config.yaml"
+    assert "in no backup: which models" in got["env"].text
+    (secrets / "telegram_api_id").write_text("7")   # its keys are files, by these names
+    assert "This install uses telegram_api_id." in _items(conn)["secrets"].text
 
 
 def test_an_older_install_with_no_config_yaml_is_told_of_its_gateways_file(conn, secrets, monkeypatch):
@@ -58,6 +62,45 @@ def test_an_older_install_with_no_config_yaml_is_told_of_its_gateways_file(conn,
     assert "It is the file secrets/pseudonym.key." in got["pseudonym.key"].text
     monkeypatch.delenv("TEALEAVES_CONFIG")   # moved to docker/docker-compose.yml, with the line still in .env
     assert _items(conn)["pseudonym.key"].command and "LITELLM_CONFIG" not in _items(conn)["env"].text
+
+
+def test_the_server_token_comes_from_no_service(conn, secrets, monkeypatch):
+    """tealeaves made it on installs from before 0.13.0, so nobody can get it again from "the service it is for"."""
+    assert "mcp_token" not in _items(conn)   # a new install has none, or an empty file
+    (secrets / "mcp_token").write_text("7")
+    got = _items(conn)
+    assert "secrets" not in got and got["mcp_token"].title == "The server token" and "Apps page" in got["mcp_token"].text
+    assert got["mcp_token"].command == f"docker compose exec api cat {secrets / 'mcp_token'}"
+    (secrets / "config.yaml").write_text("timezone: UTC\n")
+    with monkeypatch.context() as m:
+        m.setenv("TEALEAVES_CONFIG", str(secrets / "config.yaml"))
+        assert "It is the file secrets/mcp_token." in _items(conn)["mcp_token"].text
+    monkeypatch.setenv("TEALEAVES__MCP__SERVER_TOKEN", "false")   # turned off: nothing to bring back
+    assert "mcp_token" not in _items(conn)
+
+
+def test_status_and_settings_say_where_a_key_goes_on_each_install(conn, secrets, monkeypatch):
+    monkeypatch.setenv("TEALEAVES__STORAGE__PHOTOS", "s3")
+    monkeypatch.setenv("TEALEAVES__STORAGE__S3__BUCKET", "pictures")
+    monkeypatch.setenv("TEALEAVES__STORAGE__S3__ENDPOINT", "https://s3.example.com")
+    (secrets / "config.yaml").write_text("timezone: UTC\n")
+    client = _client()
+
+    def pages():
+        return [re.sub(r"\s+", " ", unescape(re.sub(r"<[^>]+>", "", client.get(p).text)))
+                for p in ("/status", "/settings/server", "/settings/signin")]
+    status, server, signin = pages()
+    assert "its two keys are lines in .env: S3_ACCESS_KEY and S3_SECRET_KEY." in status
+    assert "Passwords and keys are lines of their own in .env and never show here." in server
+    assert "with ADMIN_PASSWORD from the server's .env," in signin and "If you run app/docker-compose.yml or the demo" in signin
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(secrets / "config.yaml"))   # app/docker-compose.yml, where such lines do nothing
+    status, server, signin = pages()
+    assert "its two keys are files: s3_access_key and s3_secret_key in app/secrets. Restart api and importer" in status
+    assert "Passwords and keys are files in app/secrets and never show here." in server
+    assert "with the password in the file app/secrets/admin_password. To set another, write one" in signin
+    door = client.get("/sign-in").text
+    assert "<code>app/secrets/admin_password</code> on the server" in door and ".env" not in door
+    assert "ADMIN_PASSWORD" not in signin and "keys are lines" not in status + server
 
 
 def test_the_file_named_is_the_one_the_key_is_read_from(conn, secrets, monkeypatch):
@@ -105,7 +148,7 @@ def test_each_line_is_there_only_when_this_install_has_it(conn, secrets, monkeyp
     conn.execute("UPDATE person_photos SET bytes = NULL, object_name = 'o', data_key = 'k'")
     got = _items(conn)
     assert "pictures" not in got and not got["pictures_s3"].held
-    assert "This install uses telegram_api_id, s3_access_key, s3_secret_key." in got["secrets"].text
+    assert "This install uses TELEGRAM_API_ID, S3_ACCESS_KEY, S3_SECRET_KEY." in got["secrets"].text
     assert not got["name_model"].held
 
 
@@ -114,14 +157,14 @@ def test_the_keys_the_web_app_cant_read_go_by_the_settings(conn, secrets, monkey
     assert "secrets" not in _items(conn)
     monkeypatch.setenv("TEALEAVES__ANALYSIS__OUTSIDE__ENABLED", "true")
     monkeypatch.setenv("TEALEAVES__LLM__MODEL_SERVER__KIND", "openai")
-    assert "uses outside_model_api_key (if you gave one), model_server_api_key (if you gave one)." in _items(conn)["secrets"].text
+    assert "uses OUTSIDE_MODEL_API_KEY (if you gave one), MODEL_SERVER_API_KEY (if you gave one)." in _items(conn)["secrets"].text
 
 
 @pytest.mark.parametrize("name, value", [("LLM_API_BASE", "http://192.168.1.20:8000/v1"), ("LITELLM_CONFIG", "./mine.yaml"),
                                          ("TEALEAVES__LLM__MODEL_SERVER__KIND", "none")])
 def test_a_model_server_of_your_own_may_have_a_key_whatever_kind_it_is(conn, secrets, monkeypatch, name, value):
     monkeypatch.setenv(name, value)
-    assert "uses model_server_api_key (if you gave one)." in _items(conn)["secrets"].text
+    assert "uses MODEL_SERVER_API_KEY (if you gave one)." in _items(conn)["secrets"].text
 
 
 def test_a_sign_on_secret_in_a_file_needs_no_session_key(conn, secrets):
@@ -138,7 +181,7 @@ def test_a_sign_on_secret_the_server_names_is_listed_and_one_it_doesnt_use_isnt(
     (secrets / "oidc_client_secret").write_text("7")
     assert "secrets" not in _items(conn)
     (secrets / "mine").write_text("7")
-    assert "This install uses oidc_client_secret." in _items(conn)["secrets"].text
+    assert "This install uses OIDC_CLIENT_SECRET." in _items(conn)["secrets"].text
 
 
 def test_a_good_backup_counts_after_many_failed_tries(conn, secrets):
