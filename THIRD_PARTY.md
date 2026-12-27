@@ -1,6 +1,6 @@
 # Third-party work
 
-tealeaves is under the [GNU AGPL, version 3](LICENSE). It includes, installs or downloads the work of others, which keeps its own licence. Checked on 27 December 2026.
+tealeaves is under the [GNU AGPL](LICENSE), version 3 or later. It includes, installs or downloads the work of others, which keeps its own licence. Checked on 27 December 2026.
 
 ## In this repository
 

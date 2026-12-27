@@ -105,7 +105,7 @@ jobs:
           tags: ${{ steps.names.outputs.base-tags }}
           labels: |
             org.opencontainers.image.title=tealeaves
-            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
             org.opencontainers.image.version=${{ inputs.tag }}
             org.opencontainers.image.revision=${{ steps.commit.outputs.sha }}
           provenance: mode=max
@@ -132,7 +132,7 @@ jobs:
           tags: ${{ steps.names.outputs.gpu-tags }}
           labels: |
             org.opencontainers.image.title=tealeaves-gpu
-            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
             org.opencontainers.image.version=${{ inputs.tag }}
             org.opencontainers.image.revision=${{ steps.commit.outputs.sha }}
           provenance: mode=max
@@ -156,7 +156,7 @@ jobs:
           tags: ${{ steps.names.outputs.postgres-tags }}
           labels: |
             org.opencontainers.image.title=tealeaves-postgres
-            org.opencontainers.image.licenses=AGPL-3.0-only
+            org.opencontainers.image.licenses=AGPL-3.0-or-later
             org.opencontainers.image.version=${{ inputs.tag }}
             org.opencontainers.image.revision=${{ steps.commit.outputs.sha }}
           provenance: mode=max

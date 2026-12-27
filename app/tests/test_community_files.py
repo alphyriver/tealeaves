@@ -12,7 +12,7 @@ FORM = "https://github.com/kissahq/tealeaves/security/advisories/new"
 def test_the_licence_is_the_same_everywhere():
     assert "GNU AFFERO GENERAL PUBLIC LICENSE" in (REPO / "LICENSE").read_text()
     spdx = tomllib.loads((REPO / "app/pyproject.toml").read_text())["project"]["license"]
-    assert spdx == "AGPL-3.0-only"
+    assert spdx == "AGPL-3.0-or-later"
     for name in ("release", "prerelease"):
         text = (REPO / f".github/workflows/{name}.yml").read_text()
         images = len(re.findall(r"org\.opencontainers\.image\.title=", text))

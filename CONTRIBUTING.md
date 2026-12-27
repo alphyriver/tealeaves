@@ -22,4 +22,4 @@ Much of tealeaves is written by AI agents, and a change made with one is welcome
 
 ## Licence
 
-tealeaves is under the [GNU AGPL, version 3](LICENSE). By contributing, you agree that your change is under the same licence. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
+tealeaves is under the [GNU AGPL](LICENSE), version 3 or later. By contributing, you agree that your change is under the same licence. Everyone taking part follows the [code of conduct](CODE_OF_CONDUCT.md).
