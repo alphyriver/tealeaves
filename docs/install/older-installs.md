@@ -32,9 +32,10 @@ read it. Two have a dot in the file's name: `PSEUDONYM_KEY` is `pseudonym.key` a
     If `TEALEAVES_IMAGE` is already set to `ghcr.io/alphyriver/tealeaves/app`, change it to the address above when you move
     to 0.13.0. The old address only has the images up to 0.12.0.
 
-The worker needs an NVIDIA GPU with this file. Every secret file has to exist, and an empty one counts as not set. If your
-secrets come from a store that only allows letters, digits and underscores in file names, the app also finds `pseudonym_key`
-and `session_key`.
+The worker needs an NVIDIA graphics card with this file, and the models are downloaded by hand, with
+`docker compose exec ollama ollama pull` and the model's name. Every secret file has to exist, and an empty one
+counts as not set. If your secrets come from a store that only allows letters, digits and underscores in file names, the
+app also finds `pseudonym_key` and `session_key`.
 
 ## Moving it to docker-compose.yml
 

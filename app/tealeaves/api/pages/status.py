@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, health, jobs, logs, photos, recovery, schedules, telegram_account as tg
+from ... import config as cfg, db, health, jobs, logs, model_download, photos, recovery, schedules, telegram_account as tg
 from ...metrics import push
 from ...privacy import gate
 from .. import figures, overview
@@ -37,7 +37,11 @@ def _problems(conn, tz) -> list[dict]:
     if hold:
         out.append(hold)
     ms = health.state(conn)
-    if ms["down_since"]:
+    download = model_download.state(conn)
+    if download:  # in place of the next one: the server is up, and has no model to answer with yet
+        out.append({"kind": "download", "model": download["model"], "next": download["next"], "error": download["error"],
+                    "done": _size(download["done"]) if download["total"] else None, "total": _size(download["total"])})
+    elif ms["down_since"]:
         out.append({"kind": "model", "since": ms["down_since"].astimezone(tz),
                     "last_ok": _since_day(ms["last_ok"].astimezone(tz), now) if ms["last_ok"] else None})
     c = cfg.Config.load(conn)

@@ -2,7 +2,7 @@
 
     DATABASE_URL=... python -m e2e.screenshots --out screenshots     # from the app folder; empties that database
 
-Runs the web app in this process on the demo seed (e2e/seed.py), with Telegram stood in for, so the signed-in and
+Runs the web app in this process on the demo seed (tealeaves/demo.py), with Telegram stood in for, so the signed-in and
 signed-out Telegram states can both be shown. Fails if a page answers with an error or logs a script error. Writes one
 PNG per page and width, and index.md listing them with any page wider than the phone screen.
 """
@@ -202,6 +202,19 @@ def _other_key(on: bool) -> None:
                                            name_detector=None).token_for("person", "Zorbelina", "presidio"))
 
 
+DOWNLOADS = {
+    "running": {"model": "qwen2.5:14b", "next": ["bge-m3"], "done": 3_400_000_000, "total": 9_000_000_000, "error": None},
+    "failed": {"model": "qwen2.5:14b", "next": ["bge-m3"], "done": 0, "total": 0, "error": "no space left on device"},
+}
+
+
+def _download(kind: str | None) -> None:
+    """The bundled Ollama still downloading its models (#369), or a download that failed."""
+    from tealeaves import config as cfg, db, model_download
+    with db.tx() as conn:
+        cfg.set_state(conn, model_download.KEY, {**DOWNLOADS[kind], "at": time.time()} if kind else None)
+
+
 def _gpu_hold(on: bool) -> None:
     """A one-off job holding the GPU queue (#78), as name model training does, or none."""
     from tealeaves import db, jobs
@@ -246,9 +259,9 @@ def _requests(on: bool) -> None:
 
     from tealeaves import db
     from tealeaves.privacy import outbound
-    from e2e import demo_conversations as demo
+    from tealeaves import demo_conversations as demo
     from tealeaves.analysis.llm_jobs import fill, load_prompt
-    from e2e.seed import EXPORT_END
+    from tealeaves.demo import EXPORT_END
     talks = [[{"at": f"Day 0 {at:%a %H:%M}", "from": "Self" if who == demo.ME else "Person_001", "text": demo.stand_ins(text)}
               for who, at, text in demo.timed(talk, EXPORT_END)] for talk in demo.CONVERSATIONS]
     # The bodies as the jobs make them: a prompt and what it is about, as text, for the outside model
@@ -540,6 +553,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("status-backup-no-weekly", "/status", {"backup": "weekly"}),
         ("recovery", "/status/recovery", {}),
         ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
+        ("status-models-downloading", "/status", {"download": "running"}),
+        ("status-model-not-downloaded", "/status", {"download": "failed"}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("status-embedding-outside", "/status", {"embedding": "outside"}),
         ("status-names-unchecked", "/status", {"unchecked": True}),
@@ -730,7 +745,7 @@ def start() -> tuple:
     os.environ["SECRETS_DIR"] = str(secrets)
     os.environ.setdefault("TEALEAVES_CONFIG", str(secrets / "config.yaml"))  # absent: defaults
 
-    from e2e.seed import seed
+    from tealeaves.demo import seed
     seeded = seed()
     _stand_in_telegram()
     _stand_in_keys(secrets)
@@ -749,6 +764,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _server_token(setup.get("server_token", True))
     _other_key(setup.get("other_key", False))
     _tried(setup.get("tried_days_ago"))
+    _download(setup.get("download"))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
     _embedding(setup.get("embedding"))

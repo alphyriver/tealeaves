@@ -53,6 +53,7 @@ precision = 1
 include = ["tealeaves*"]
 
 [tool.setuptools.package-data]
+tealeaves = ["demo_values_synthetic.dic"]
 "tealeaves.migrations" = ["*.sql"]
 "tealeaves.prompts" = ["*.md"]
 "tealeaves.privacy" = ["common_words.txt", "ordinary_words.txt"]

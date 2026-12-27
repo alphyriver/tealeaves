@@ -134,7 +134,7 @@ def test_the_stacks_own_env_lines_never_reach_the_app_as_something_else():
     for name in ("api", "mcp", "importer", "worker", "names", "names-job"):
         assert _services()[name]["env_file"] == [{"path": ".env", "required": False}], name
     env_names = set(re.findall(r"^#? ?([A-Z][A-Z0-9_]+)=", ENV.read_text(), re.M))
-    stray = {n for n in env_names - knobs - PASSED_ON - KEYS
+    stray = {n for n in env_names - knobs - PASSED_ON - KEYS - {"COMPOSE_PROFILES"}   # Compose's own
              if not n.startswith(("TEALEAVES__", "TEALEAVES_OIDC_"))}
     assert not stray, f"example.env names that nothing reads: {sorted(stray)}"
     assert not (env_names & reads) - PASSED_ON - KEYS - set(auth.DEPLOY_KEYS.values())
@@ -142,16 +142,21 @@ def test_the_stacks_own_env_lines_never_reach_the_app_as_something_else():
 
 def test_ollama_and_the_worker_can_run_without_an_nvidia_gpu():
     # WORKER_RUNTIME alone left the bundled Ollama asking for the nvidia runtime, so it couldn't start (#331).
+    # GPU (#369): empty in example.env, so a new install starts on any machine. Missing in an .env from before 0.13.0,
+    # which then keeps the card it has.
     runtimes = {name: s["runtime"] for name, s in _services().items() if "runtime" in s}
-    assert runtimes == {"worker": "${WORKER_RUNTIME:-nvidia}", "names-job": "${WORKER_RUNTIME:-nvidia}",
-                        "ollama": "${OLLAMA_RUNTIME:-nvidia}"}
+    assert runtimes == {"worker": "${WORKER_RUNTIME:-${GPU-nvidia}}", "names-job": "${WORKER_RUNTIME:-${GPU-nvidia}}",
+                        "ollama": "${OLLAMA_RUNTIME:-${GPU-nvidia}}"}
+    assert re.search(r"^GPU=$", ENV.read_text(), re.M)
+    assert {s["environment"]["TEALEAVES_GPU"] for s in _services().values() if s.get("env_file")} == {"${GPU-nvidia}"}
     own = yaml.safe_load((APP / "docker-compose.yml").read_text())["services"]
     assert own["ollama"]["runtime"] == "${OLLAMA_RUNTIME:-nvidia}"
     guide = (ROOT / "docs" / "install" / "local-models.md").read_text()
     assert "## Without an NVIDIA GPU" in guide
-    assert "(local-models.md#without-an-nvidia-gpu)" in (ROOT / "docs" / "install" / "install.md").read_text()
+    assert "(setups.md)" in (ROOT / "docs" / "install" / "requirements.md").read_text()
     for name in ("WORKER_RUNTIME", "OLLAMA_RUNTIME"):
         assert f"`{name}=runc`" in guide and re.search(rf"^# {name}=runc\b", ENV.read_text(), re.M), name
+    assert "`GPU=nvidia`" in guide
 
 
 def test_only_the_keys_service_gets_the_keys_from_env():
@@ -240,7 +245,7 @@ def test_the_example_env_has_each_key_empty_and_marked_and_the_admin_password_ne
             assert lines[m[1]] == "" and note.startswith("# KEY"), m[1]
         else:
             assert not note.startswith("# KEY"), m[1]
-    assert re.findall(r"^[A-Z].*", text, re.M) == ["ADMIN_PASSWORD="]   # never a default password
+    assert re.findall(r"^[A-Z].*", text, re.M) == ["ADMIN_PASSWORD=", "GPU="]   # never a default password
     assert "ADMIN_PASSWORD=" in top and "TEALEAVES_TAG" in rest
 
 
@@ -265,15 +270,16 @@ def test_the_example_env_sets_only_settings_tealeaves_reads():
 def test_every_setting_of_the_stack_is_in_the_install_guide_and_the_example_env():
     """#323: each ${NAME:-default} in the compose file has a row in the guide's table, with that default, and a line in
     example.env."""
-    knobs = dict(re.findall(r"\$\{([A-Z][A-Z0-9_]*):-([^}]*)\}", COMPOSE.read_text()))
-    knobs = {k: v for k, v in knobs.items() if k not in KEYS}
+    knobs = dict(re.findall(r"\$\{([A-Z][A-Z0-9_]*):-((?:\$\{[^}]*\}|[^}$])*)\}", COMPOSE.read_text()))
+    knobs = {k: "as GPU" if v == "${GPU-nvidia}" else v for k, v in knobs.items() if k not in KEYS}
+    knobs |= {"GPU": "", "COMPOSE_PROFILES": ""}   # in example.env, GPU is empty; the second is Compose's own
     guide = (ROOT / "docs" / "install" / "settings.md").read_text().split("### The stack's own settings")[1].split("\n## ")[0]
     rows = {name: default.strip("`") for name, default in re.findall(r"^\| `([A-Z0-9_]+)` \| ([^|]+) \|", guide, re.M)}
     assert set(rows) == set(knobs)
     for name, default in knobs.items():
         if name != "TEALEAVES_TAG":  # its default is each release's own
             assert rows[name] == (default or "empty"), name
-    assert not set(knobs) - set(re.findall(r"^# ([A-Z0-9_]+)=", ENV.read_text(), re.M))
+    assert not set(knobs) - set(re.findall(r"^(?:# )?([A-Z0-9_]+)=", ENV.read_text(), re.M))
 
 
 def test_the_gateway_config_offers_the_aliases_the_app_asks_for():
@@ -301,7 +307,7 @@ def test_the_install_guide_downloads_what_each_release_carries():
     assert upload < publish  # a published release can't change
     run = steps[upload]["run"]
     assert "file docker/docker-compose.yml > docker-compose.yml" in run and "file docker/example.env > example.env" in run
-    assert 'gh release upload "$TAG" docker-compose.yml compose.yaml example.env' in run
+    assert 'gh release upload "$TAG" docker-compose.yml compose.yaml example.env docker-compose.demo.yml' in run
 
 
 def test_ci_runs_the_download_commands_as_they_are_written():
@@ -314,10 +320,10 @@ def test_ci_runs_the_download_commands_as_they_are_written():
 def test_every_file_in_the_folder_says_who_it_is_for_and_where_to_get_it():
     """What someone new sees first (#369)."""
     names = {p.name for p in DOCKER.iterdir() if p.name not in {".env", "secrets", "backups"}}
-    assert names == {"docker-compose.yml", "docker-compose.build.yml", "docker-compose.demo.yml", "example.env", "demo-init.sh"}
+    assert names == {"docker-compose.yml", "docker-compose.build.yml", "docker-compose.demo.yml", "example.env"}
     for name, words in {"docker-compose.yml": ["for anyone who wants to run it", "from the latest release, not from main"],
                         "docker-compose.build.yml": ["For changing tealeaves", "builds its images from this checkout"],
-                        "docker-compose.demo.yml": ["demo", "to look around", "No real chats"],
+                        "docker-compose.demo.yml": ["demo", "to look around", "No real chats", "not from main"],
                         "example.env": ["Settings and keys for docker-compose.yml", "from the latest release, not from main"]}.items():
         head = " ".join(line.lstrip("# ") for line in (DOCKER / name).read_text().splitlines()[:8])
         assert all(w in head for w in words), name
@@ -357,8 +363,23 @@ def test_the_demo_shares_no_service_or_volume_with_an_install():
     assert not set(demo["services"]) & set(base["services"])
     assert not set(demo["volumes"]) & set(base["volumes"])
     assert all(v["name"].startswith("tealeaves-demo-") for v in demo["volumes"].values())
-    text = (ROOT / "docs/install/demo.md").read_text()
-    assert "docker-compose.demo.yml exec demo cat /data/secrets/admin_password" in text
+    password = demo["services"]["demo-init"]["environment"]["ADMIN_PASSWORD"]
+    assert f"`{password}`" in (ROOT / "docs/install/demo.md").read_text() and len(password) >= auth.MIN_CHARACTERS
+
+
+def test_the_demo_needs_only_its_one_file():
+    """#369: released images, no build and no other file, and each release carries it."""
+    text = (DOCKER / "docker-compose.demo.yml").read_text()
+    demo = yaml.safe_load(text)
+    for name, s in demo["services"].items():
+        assert "build" not in s and "ghcr.io/kissahq/tealeaves/" in s["image"], name
+        assert not any(str(v).startswith((".", "/")) for v in s.get("volumes") or []), name
+    version = re.search(r'^__version__ = "([^"]+)"', (APP / "tealeaves" / "__init__.py").read_text(), re.M)[1]
+    lines = [line for line in text.splitlines() if "image:" in line]
+    assert lines and all(f"${{TEALEAVES_DEMO_TAG:-{version}}}" in x and "x-release-please-version" in x for x in lines)
+    assert "docker/docker-compose.demo.yml" in (ROOT / "release-please-config.json").read_text()
+    for page in ("README.md", "docs/install/demo.md"):
+        assert "releases/latest/download/docker-compose.demo.yml" in (ROOT / page).read_text(), page
 
 
 def test_images_from_elsewhere_are_the_same_in_every_compose_file():
@@ -370,3 +391,19 @@ def test_images_from_elsewhere_are_the_same_in_every_compose_file():
     assert released and released == {name: developed[name] for name in released}
     built = images(DOCKER / "docker-compose.build.yml")
     assert built and built == {name: developed[name] for name in built}
+
+
+def test_each_way_to_set_up_is_all_in_one_place():
+    """#369: three ways, chosen before the first command, each with what it needs, does, downloads and how it ends."""
+    install = (ROOT / "docs/install/install.md").read_text()
+    assert install.index("(setups.md)") < install.index("```bash")
+    page = (ROOT / "docs/install/setups.md").read_text()
+    ways = dict(re.findall(r"^## (.+?)\n(.*?)(?=^## |\Z)", page, re.M | re.S))
+    assert list(ways) == ["Counts only", "Your own model server", "The bundled Ollama"]
+    example = ENV.read_text()
+    for name, text in ways.items():
+        for part in ("**Hardware:**", "**What works:**", "**In `.env`", "**Start:** `docker compose up -d`",
+                     "**Downloads:**", "**It is ready when**"):
+            assert part in text, (name, part)
+        for line in re.findall(r"^([A-Z_]+)=", text, re.M):  # every line it asks for is one example.env explains
+            assert re.search(rf"^(# )?{line}=", example, re.M), (name, line)

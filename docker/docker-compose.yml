@@ -2,13 +2,13 @@
 #
 # Take this file and example.env from the latest release, not from main: main can be ahead of the released images.
 #   https://github.com/kissahq/tealeaves/releases/latest
-# Put both in an empty folder, rename example.env to .env, look through it, then start with one of these.
-# docs/install/install.md goes through it step by step.
+# Put both in an empty folder, rename example.env to .env, look through it, and start:
 #
-#   docker compose --profile ollama up -d      with the bundled Ollama, on an NVIDIA GPU
-#   docker compose up -d                       with a model server of your own (LLM_* in .env)
-#   add --profile obs                          to also start a VictoriaMetrics of its own for the metrics, and set
-#                                              TEALEAVES__METRICS__VICTORIAMETRICS_URL in .env, which sends them
+#   docker compose up -d
+#
+# docs/install/install.md goes through it step by step. A graphics card (GPU), the bundled Ollama and a VictoriaMetrics for
+# the dashboards (COMPOSE_PROFILES) are a line each in .env. The dashboards also need
+# TEALEAVES__METRICS__VICTORIAMETRICS_URL there, which sends the figures.
 #
 # Settings and keys: every one can be a line in .env, or come from the environment that runs Compose, which wins. That
 # suits a deploy tool that keeps the files in git and fills in the keys from a secret store. Any config key is set as
@@ -192,6 +192,7 @@ x-app: &app
     API_PORT: "8080"
     MCP_PORT: "8081"
     NAMES_PORT: "8082"
+    TEALEAVES_GPU: ${GPU-nvidia}   # empty: mood comes from a word list, not a model
   depends_on: &appdeps
     keys: { condition: service_completed_successfully }
     postgres: { condition: service_healthy }
@@ -294,7 +295,7 @@ services:
     <<: *app
     image: ghcr.io/kissahq/tealeaves/app-gpu:${TEALEAVES_TAG:-0.12.0}  # x-release-please-version
     command: ["python", "-m", "tealeaves", "worker"]
-    runtime: ${WORKER_RUNTIME:-nvidia}   # the GPU through the NVIDIA runtime; runc on a machine without one
+    runtime: ${WORKER_RUNTIME:-${GPU-nvidia}}   # empty: the processor. An .env from before 0.13.0 has no GPU line: nvidia
     environment:
       <<: *appenv
       NVIDIA_VISIBLE_DEVICES: all
@@ -334,7 +335,7 @@ services:
     entrypoint: ["python", "-m", "tealeaves"]
     command: ["names-train"]
     mem_limit: ${NAMES_JOB_MEMORY:-10g}
-    runtime: ${WORKER_RUNTIME:-nvidia}
+    runtime: ${WORKER_RUNTIME:-${GPU-nvidia}}
     environment:
       <<: *appenv
       NVIDIA_VISIBLE_DEVICES: all
@@ -382,8 +383,8 @@ services:
       - { <<: *key, target: /run/secrets/tealeaves/litellm_master_key, volume: { subpath: litellm_master_key } }
       - { <<: *key, target: /run/secrets/tealeaves/mcp_token, volume: { subpath: mcp_token } }
 
-  # The bundled model server, only with --profile ollama. Pull the models once it runs:
-  #   docker compose exec ollama ollama pull qwen2.5:14b    (and bge-m3)
+  # The bundled model server, only with COMPOSE_PROFILES=ollama. The worker has it download the models the LLM_* lines
+  # name, and Status shows how far they are.
   ollama:
     profiles: [ollama]
     image: ollama/ollama:0.40.25
@@ -396,8 +397,8 @@ services:
       OLLAMA_CONTEXT_LENGTH: "16384"
       NVIDIA_VISIBLE_DEVICES: all
       NVIDIA_DRIVER_CAPABILITIES: compute,utility
-    # The GPU, or runc for the processor. Not deploy.resources.reservations.devices: app/docker-compose.yml says why.
-    runtime: ${OLLAMA_RUNTIME:-nvidia}
+    # As the worker. Not deploy.resources.reservations.devices: app/docker-compose.yml says why.
+    runtime: ${OLLAMA_RUNTIME:-${GPU-nvidia}}
 
   # The model gateway. The app asks it for the aliases below, never for a provider's model; the LLM_* lines in .env
   # say where each one runs. Defaults: the bundled Ollama. It reads its keys once, so it starts again when one changes.

@@ -5,8 +5,9 @@
 
 # Installing with Docker Compose
 
-Four steps to a running app, from the released images. Check the [requirements](requirements.md) first. To look around on
-invented data before that, run the [demo](demo.md).
+Four steps to a running app, from the released images. Check the [requirements](requirements.md) and
+[choose a setup](setups.md) first: counts only, a model server you have, or the bundled Ollama. To look around on invented
+data before that, run the [demo](demo.md).
 
 1. **Make a folder and download two files** of the [latest release on GitHub](https://github.com/kissahq/tealeaves/releases/latest):
 
@@ -16,32 +17,31 @@ invented data before that, run the [demo](demo.md).
     curl -fsSLo .env https://github.com/kissahq/tealeaves/releases/latest/download/example.env
     ```
 
-    You should see both with `ls -A`: `.env` and `docker-compose.yml`.
+    You should see both with `ls -A`: `.env` and `docker-compose.yml`. These steps are for release 0.13.0 and later.
 
 2. **Set two things in `.env`.** `ADMIN_PASSWORD` is the password you will sign in with, at least 12 characters. `TZ` and
-    `TEALEAVES__TIMEZONE` are your time zone, such as `America/New_York`: remove the `#` in front of both. Every other line
-    can stay as it is. `docker compose config --quiet` should print nothing. Later, **Settings > Schedules** shows the time
-    zone and when each part runs next.
+    `TEALEAVES__TIMEZONE` are your time zone, such as `America/New_York`: remove the `#` in front of both. If you chose a
+    setup with a model, add [its lines](setups.md). Every other line can stay as it is. `docker compose config --quiet`
+    should print nothing. Later, **Settings > Schedules** shows the time zone and when each part runs next.
 
 3. **Start it:**
 
     ```bash
-    docker compose --profile ollama up -d
+    docker compose up -d
     ```
 
-    The first start downloads the images. `docker compose ps` should then list every service as `Up`. Without an NVIDIA
-    graphics card, first set the two lines in [local models](local-models.md#without-an-nvidia-gpu), and leave out
-    `--profile ollama`.
+    The first start downloads the images. `docker compose ps` should then list every service as `Up`. No graphics card is
+    needed.
 
 4. **Sign in.** Open <http://127.0.0.1:8080> and sign in as `admin` with your `ADMIN_PASSWORD`. You should see the Overview,
     saying that nothing has been read yet.
 
-**Next:** download the [language models](local-models.md#the-bundled-ollama), then the [first steps](first-steps.md) import your
-chats.
+**Next:** the [first steps](first-steps.md) import your chats. Everything that is counted works from here. Your
+[setup](setups.md) says how you know that the rest is ready too.
 
 ## If you need it
 
-- [Use a model server you already have](local-models.md#your-own-model-server) instead of the bundled Ollama
+- [Add a language model later](setups.md), or a graphics card
 - [Open it from other devices](../guides/reverse-proxy.md), behind an HTTPS reverse proxy: it listens on this machine only
 - [Sign in with your own provider](../guides/signing-in.md#single-sign-on)
 - [Chart the numbers in Grafana](../guides/dashboards.md)

@@ -88,6 +88,8 @@ def _unreachable(status: int, text: str) -> bool:
     return status in (502, 503, 504) or (status == 500 and any(w.lower() in text.lower() for w in _UNREACHABLE))
 
 
+_NO_MODEL = re.compile(r"model .{1,200}? not found")  # Ollama's answer for a model it hasn't downloaded
+
 SLOW_SECONDS = 10  # a gateway that reports a timeout sooner than this didn't wait for a slow model
 
 
@@ -405,6 +407,12 @@ class LLM:
         return ModelTooSlow(f"the model took longer than {self.timeout:g} seconds to answer (Model timeout in Settings)",
                             server_up=bool(up))
 
+    def _not_downloaded(self, text: str) -> bool:
+        """Whether the bundled Ollama said it doesn't have the model: the worker then downloads it (model_download),
+        and the job waits. On a model server of your own that never ends by itself, so there the job fails."""
+        from .runs import BUNDLED_OLLAMA, model_server
+        return model_server(self.c) == ("ollama", BUNDLED_OLLAMA) and bool(_NO_MODEL.search(text))
+
     def _check_gave_up(self, r: httpx.Response, seconds: float) -> None:
         """Raise ModelTooSlow when the gateway stopped waiting for a model server that is up."""
         if seconds >= SLOW_SECONDS and _gave_up(r.status_code, r.text) and self._server_up():
@@ -456,6 +464,8 @@ class LLM:
             if r.status_code != 200:
                 if local and _unreachable(r.status_code, r.text):
                     raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
+                if local and self._not_downloaded(r.text):
+                    raise ModelServerDown("the model server doesn't have this model yet")
                 raise LLMError(f"LiteLLM {r.status_code}: {logs.clean_addresses(r.text)[:500]}")
             data = r.json()
             self.last_finish_reason = data["choices"][0].get("finish_reason")
@@ -555,6 +565,8 @@ class LLM:
         self._check_gave_up(r, time.monotonic() - t0)
         if r.status_code != 200 and _unreachable(r.status_code, r.text):
             raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
+        if r.status_code != 200 and self._not_downloaded(r.text):
+            raise ModelServerDown("the model server doesn't have this model yet")
         if r.status_code != 200:
             raise LLMError(f"embeddings {r.status_code}: {logs.clean_addresses(r.text)[:300]}", status=r.status_code)
         data = r.json()

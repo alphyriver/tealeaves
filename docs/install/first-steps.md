@@ -20,9 +20,10 @@ should see.
     pull.
 4. **Choose who to track.** On the People page, select 10 to 20 people and press Track. Everyone is counted, but only the
     people you track, and you, get summaries and a profile. The menu then shows how many you track beside People.
-5. **Wait for the readings.** Counts and activity show within minutes of the import. Summaries, topics and open loops
-    follow one conversation at a time as the local model reads them, which can take hours on a long history. Under Reading
-    through your chats, Status shows how many are done. Ratings of a person need about 2,000 words from them.
+5. **Wait for the readings.** Counts and activity show within minutes of the import. Summaries, topics and open loops need a
+    [language model](local-models.md). They follow one conversation at a time as it reads them, which can take hours on a
+    long history. Under Reading through your chats, Status shows how many are done. Ratings of a person need about 2,000
+    words from them.
 6. **Turn on backups.** Each night's backup is recorded as failed until it has a public key to encrypt to:
     [backups](../guides/backups.md#setting-it-up) makes one and takes the first copy. Status then shows when the last backup was
     made.

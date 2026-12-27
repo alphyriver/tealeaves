@@ -15,7 +15,7 @@ import time
 import traceback
 
 from . import config as cfg
-from . import check_jobs, check_status, db, embedding, health, jobs, logs, rebuild, runs
+from . import check_jobs, check_status, db, embedding, health, jobs, logs, model_download, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, embed_alias
 from .metrics import push
@@ -281,7 +281,8 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         embedding.check(conn, c)  # another model behind the embedding alias: its index starts now (#390)
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
-    leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
+    ready = not health.waiting(conn) and not model_download.waiting(conn)  # or while a model is downloaded (#369)
+    leave = () if rebuild.in_llm_hours(c) and ready else tuple(jobs.MODEL_TYPES)
     if queue == "gpu" and gate.unchecked(conn) and time.time() - state.get("names_checked", 0) > health.RETRY_SECONDS:
         state["names_checked"] = time.time()  # not on the other queue, which an import can hold for hours
         gate.clear_unchecked(conn, c)
@@ -426,6 +427,7 @@ def main(once: bool = False) -> None:
         _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,
                                  name=f"worker-gpu-{n}") for n in range(2, slots + 1)]
+    threads.append(threading.Thread(target=model_download.watch, args=(stop,), daemon=True, name="worker-models"))
     if slots > 1:
         log.info("%s model jobs at once (analysis.model_slots)", slots)
     for t in threads:

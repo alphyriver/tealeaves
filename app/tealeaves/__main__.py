@@ -434,7 +434,7 @@ def cmd_model_bakeoff(a):
     the reviewing model's conversation labels aren't finished, and hands the new comparison's pairs to the reviewing model to judge."""
     from . import agreement, check_jobs, checks
     from . import config as cfg
-    from . import db
+    from . import db, model_download
     from .analysis import budget as tb
     from .analysis import llm_jobs
     from .analysis.sessions import session_messages
@@ -443,6 +443,12 @@ def cmd_model_bakeoff(a):
 
     with db.connect() as conn:
         c = cfg.Config.load(conn)
+        for name in model_download.missing(c, [a.model_a, a.model_b]):  # the second reader isn't there until now (#369)
+            print(f"downloading {name}...", flush=True)
+            try:
+                model_download.pull(name, lambda done, total: None)
+            except model_download.DownloadFailed as e:
+                sys.exit(f"model-bakeoff: {name} couldn't be downloaded: {e}")
         llm = LLM(c, None)
         try:
             ctx = llm_jobs.Ctx(conn, c, llm, job_id=0)
@@ -844,6 +850,24 @@ def cmd_keys(a):
     raise SystemExit(keys.main(a.dir, a.source, a.group, a.writable, os.environ if a.env else None))
 
 
+def cmd_demo(a):
+    """Make the keys that are missing, then fill an empty database with the demo data (#369), for
+    docker/docker-compose.demo.yml. The seed empties the database first, so it never runs on one that holds anything."""
+    from . import db, keys
+
+    if keys.main(str(_secrets_dir()), env=os.environ):
+        raise SystemExit(1)
+    db.wait_for_db()
+    db.migrate()
+    with db.tx() as conn:
+        if conn.execute("SELECT EXISTS (SELECT 1 FROM persons) OR EXISTS (SELECT 1 FROM chats)").fetchone()[0]:
+            print("the database already holds chats or people, so it was left as it is")
+            return
+    from . import demo
+    demo.seed()
+    print("loaded the demo data: everyone in it is invented")
+
+
 def cmd_config_env(a):
     """Print TEALEAVES__* lines for the settings in effect that differ from their defaults (#271): config.yaml, the
     Settings page's values (when the database answers) and the environment, to move them into a compose file."""
@@ -965,6 +989,8 @@ def main(argv=None):
     s.add_argument("--writable", action="append", default=[], metavar="DIR",
                    help="a folder the group may also write in, such as the backups folder; may be given again")
     s.set_defaults(fn=lambda a: cmd_keys(argparse.Namespace(**{**vars(a), "dir": a.dir or str(_secrets_dir())})))
+    s = sub.add_parser("demo", help="make the keys and fill an empty database with invented chats, for the demo (#369)")
+    s.set_defaults(fn=cmd_demo)
     s = sub.add_parser("config", help="config env: print TEALEAVES__* lines for the settings in effect (#271)")
     s.add_argument("action", choices=["env"])
     s.set_defaults(fn=cmd_config_env)

@@ -432,7 +432,15 @@ def load_yaml() -> dict:
         _warned_unknown = True
         log.warning("config.yaml has keys tealeaves doesn't read: %s. Check their spelling against "
                     "config.example.yaml.", ", ".join(unknown))
-    return _deep_merge(DEFAULTS, data or {})
+    return _deep_merge(_defaults_here(), data or {})
+
+
+def _defaults_here() -> dict:
+    """DEFAULTS, with the word list in place of the mood model where the compose file says there is no graphics card
+    (GPU in .env, #369): on a processor the model would take days for a long history. A backend you set wins."""
+    if os.environ.get("TEALEAVES_GPU", "nvidia"):
+        return DEFAULTS
+    return _deep_merge(DEFAULTS, {"analysis": {"classifier": {"backend": "lexicon"}}})
 
 
 # --------------------------------------------------------------------------------------------------- environment

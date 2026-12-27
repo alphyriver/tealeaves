@@ -16,10 +16,10 @@ TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://victoriametrics:8428
 ```
 
 An install built from source, with `docker-compose.build.yml`, then starts a VictoriaMetrics and a Grafana of its own with
-`--profile obs`. Open <http://127.0.0.1:3000> and sign in as `admin` with the password that
+`COMPOSE_PROFILES=obs` in `.env`. Open <http://127.0.0.1:3000> and sign in as `admin` with the password that
 `docker compose exec grafana cat /run/secrets/tealeaves/grafana_admin_password` prints.
 
-With the released images, `--profile obs` starts only VictoriaMetrics, because the dashboards are files in the repository.
+With the released images, `COMPOSE_PROFILES=obs` starts only VictoriaMetrics, because the dashboards are files in the repository.
 Use a Grafana of your own with it, as below.
 
 ## Your own VictoriaMetrics

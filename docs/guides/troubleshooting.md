@@ -14,7 +14,7 @@ can hold addresses and host names. Never attach a chat export to a bug report.
 ## Starting
 
 **"unknown or invalid runtime name: nvidia".** The worker or Ollama asks for an NVIDIA GPU, and Docker has no `nvidia`
-runtime. [Register it](../install/local-models.md#the-bundled-ollama), or
+runtime. [Register it](../install/local-models.md#the-graphics-card), or
 [run without a GPU](../install/local-models.md#without-an-nvidia-gpu).
 
 **Compose says the file isn't valid, or doesn't know `subpath` or `content`.** It is too old for the file. `docker compose
@@ -36,14 +36,12 @@ header ([why](reverse-proxy.md#if-the-proxy-signs-people-in)).
 
 ## Summaries and other model jobs
 
-**Model jobs fail at once, and the `litellm` or `ollama` log says a model wasn't found.** The bundled Ollama starts empty.
-Run the three `ollama pull` commands from
-[local models](../install/local-models.md#the-bundled-ollama), then press Try again on Status.
-`docker compose exec ollama ollama list` shows which models it has. With your own model server, check that the `LLM_*` lines
-use the ids it lists at `/v1/models`.
+**Status says a language model couldn't be downloaded.** It gives Ollama's reason. The disk may be full (the models need about
+10 GB), or the server can't reach the internet. It is tried again every minute. Only the bundled Ollama downloads by itself:
+on a model server of your own, load the models the `LLM_*` lines name there.
 
 **"Summaries are paused: the model server isn't answering."** Nothing is lost, and they carry on by themselves once it
-answers. Check that Ollama runs (it starts only with `--profile ollama`), or that the server in `LLM_API_BASE` can be reached
+answers. Check that Ollama runs (it starts only with `ollama` in `COMPOSE_PROFILES`), or that the server in `LLM_API_BASE` can be reached
 from a container. `127.0.0.1` there means the container itself: use the machine's own address.
 
 **A job fails after three slow tries.** The model took over 10 minutes for one answer, which happens to long conversations
@@ -104,8 +102,7 @@ in use. To set another, change `ADMIN_PASSWORD` in `.env` (at least 12 character
 
 - **With `app/docker-compose.yml`**, it is the file `app/secrets/admin_password`. Write another there, then run
     `docker compose restart api` in `app/`.
-- **The demo** makes its own. In the `docker` folder, `docker compose -f docker-compose.demo.yml exec demo cat
-    /data/secrets/admin_password` prints it.
+- **In the demo**, it is `tealeaves-demo`.
 
 **No admin can sign in**, for example because single sign-on is broken and the built-in admin is off. From the server, bring the
 built-in admin back:

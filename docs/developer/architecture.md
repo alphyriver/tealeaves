@@ -28,13 +28,13 @@ A short map of how tealeaves fits together, kept in step with the code. The firs
 | postgres | The one store: messages, sessions, scores, rollups, model results, pseudonyms (encrypted), settings, the job queue and the reviewing model's answers |
 | importer | Watches `data/inbox` for exports; optional nightly Telegram pull, which also fetches changed profile pictures (`photos.py`, `person_photos`). They are kept in the database, or encrypted in an S3 bucket with `storage.photos: s3` (`s3.py`); between rounds the importer runs the queued S3 deletes |
 | worker | Sessions, sentiment, stats, rollups, local LLM jobs, metric push. Uses the GPU for mood scoring |
-| ollama | Local models and `bge-m3` embeddings. Optional (`--profile ollama`): any OpenAI-compatible model server, such as llama-server, can take its place |
+| ollama | Local models and `bge-m3` embeddings. Optional (`ollama` in `COMPOSE_PROFILES`), and the worker has it download its models: any OpenAI-compatible model server, such as llama-server, can take its place |
 | litellm | One endpoint for local models and, only if you opt in, an outside model |
 | api | FastAPI and HTMX web UI, including the Ask page, where your own model answers questions about your chats from the conversation summaries (`ask.py`, the `ask` job) |
-| names | The name-detection model the anonymiser asks (offsets back, never text). Optional (`--profile names`); its one-off training job is `names-job` (`--profile train`) |
+| names | The name-detection model the anonymiser asks (offsets back, never text). Optional (`names` in `COMPOSE_PROFILES`); its one-off training job is `names-job` (`--profile train`) |
 | mcp | MCP server for AI clients: ten read tools, four of which return free text and answer only while the privacy checks pass, and three check tools that read conversations with stand-ins and save the reviewing model's labels ([the list](../reference/stability.md#mcp-tools)). Each token, made on the Apps page, may call only the tools in its scope |
 | backup | An encrypted copy of the database every night (`pg_dump` through age to your public key), kept 7 nightly and 4 weekly; Status shows the last one ([backups](../guides/backups.md)) |
-| victoriametrics, grafana | Optional (`--profile obs`) if you don't already run them |
+| victoriametrics, grafana | Optional (`obs` in `COMPOSE_PROFILES`) if you don't already run them |
 
 Ports bind to `127.0.0.1` by default. In `docker/docker-compose.yml`, a one-off `keys` service also runs first and makes the secrets. Setup is in [installing](../install/install.md).
 

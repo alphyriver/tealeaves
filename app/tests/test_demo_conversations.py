@@ -7,7 +7,7 @@ import re
 
 import pytest
 
-from e2e import demo_conversations as demo
+from tealeaves import demo_conversations as demo
 
 needs_db = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL")
 
@@ -62,7 +62,7 @@ def seeded(conn, tmp_path, monkeypatch):
     from cryptography.fernet import Fernet
     (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
-    from e2e.seed import seed
+    from tealeaves.demo import seed
     return seed()
 
 

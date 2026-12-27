@@ -28,12 +28,12 @@ downloads PyTorch for CUDA 13.2, about 3 GB.
 3. Build and start:
     ```bash
     TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build   # records the commit on every analysis run
-    docker compose --profile ollama up -d
+    docker compose up -d
     ```
-    `--profile obs` starts a VictoriaMetrics and also a Grafana with the [dashboards](../guides/dashboards.md), which are
-    in the checkout. To send them the figures, set `TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://victoriametrics:8428`
-    in `.env`.
+    `obs` in `COMPOSE_PROFILES` starts a VictoriaMetrics and also a Grafana with the [dashboards](../guides/dashboards.md),
+    which are in the checkout. To send them the figures, set
+    `TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://victoriametrics:8428` in `.env`.
 4. Sign in, as in the last step of [installing](../install/install.md).
 
-After changing the code, run step 3 again. To look at a page on invented data, the [demo](../install/demo.md)
-is quicker, and [development](development.md) has the tests.
+After changing the code, run step 3 again. [Development](development.md) has the tests, and how to run the web app on the
+demo data.

@@ -25,8 +25,17 @@ and the `LLM_*` lines in `.env` say which model that is.
 
 ## The bundled Ollama
 
-With no `LLM_*` lines set, the models run in the bundled Ollama, started with `--profile ollama`. It and the worker use
-an NVIDIA GPU through Docker's `nvidia` runtime, which comes with the
+Set `COMPOSE_PROFILES=ollama` in `.env`, leave the `LLM_*` lines out, and run `docker compose up -d`. The reading
+model and the search model then download by themselves, about 10 GB. Status shows how far they are, and summaries start once they are
+there. If a download stops, it is tried again every minute and carries on from where it was.
+
+To use another model from Ollama's library, set `LLM_READER`, for example `LLM_READER=ollama_chat/qwen3:14b`, and run
+`docker compose up -d`. It is downloaded the same way.
+
+## The graphics card
+
+`GPU=nvidia` in `.env` lets the bundled Ollama and the worker use an NVIDIA graphics card. They reach it through Docker's
+`nvidia` runtime, which comes with the
 [NVIDIA container toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html).
 
 The worker's PyTorch needs a card from the GTX 16 or RTX 20 series or newer, and NVIDIA driver 580 or later. `nvidia-smi`
@@ -44,19 +53,10 @@ Then this should list the card:
 docker run --rm --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi
 ```
 
-Once the stack runs, download the reading model and the search model, about 10 GB together:
-
-```bash
-docker compose exec ollama ollama pull qwen2.5:14b
-docker compose exec ollama ollama pull bge-m3
-```
-
-`docker compose exec ollama ollama list` should then show both.
-
 ## Your own model server
 
 Any server with an OpenAI-compatible API works, such as llama.cpp's llama-server or vLLM, on this machine or another.
-Leave the `ollama` profile off and set these in `.env`:
+Leave `ollama` out of `COMPOSE_PROFILES` and set these in `.env`:
 
 ```bash
 LLM_API_BASE=http://192.168.1.20:8080/v1
@@ -100,15 +100,19 @@ About these lines:
         kind: openai
         url: http://192.168.1.20:8080
     ```
-4. `docker compose up -d`, without `--profile ollama`.
+4. `docker compose up -d`, without `ollama` in `COMPOSE_PROFILES`.
 
 A LiteLLM file of your own isn't covered by the commit a run records, so each model job also records which model every
 alias led to.
 
 ## Without an NVIDIA GPU
 
-Set `WORKER_RUNTIME=runc` and `TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=lexicon` in `.env`. The worker then starts
-without a GPU and scores mood with a small word list.
+Leave `GPU` empty in `.env`, as it is in a new one. Everything then runs on the processor, and the worker scores mood with a
+small word list instead of a model.
+
+If you add a card later, set `GPU=nvidia`, run `docker compose up -d`, and then score everything again with the mood model:
+`docker compose exec worker python -m tealeaves rescore`. To have only the worker or only Ollama use the processor, set
+`WORKER_RUNTIME=runc` or `OLLAMA_RUNTIME=runc`.
 
 What works then:
 
@@ -118,7 +122,7 @@ What works then:
 
 For the last column, the best choice is [a model server](#your-own-model-server) on another machine that has a GPU.
 
-The bundled Ollama can also run on the processor: set `OLLAMA_RUNTIME=runc`. Expect it to be slow. Models of the
+The bundled Ollama can also run on the processor. Expect it to be slow. Models of the
 default size (14B) were [measured](https://github.com/geerlingguy/ai-benchmarks) writing 1 to 11 tokens a second on
 processors, depending on the machine, so one summary can take minutes, and reading a long conversation takes more. A
 request that takes over 10 minutes is stopped. A job that this happens to three times fails and the others go on, so a
@@ -141,7 +145,8 @@ Then compare them:
 docker compose exec worker python -m tealeaves model-bakeoff -n 20 --model-a local-reader --model-b local-reader-alt
 ```
 
-It summarises the same 20 conversations with both models and shows them on the Checks page as a blind comparison. The
+The bundled Ollama downloads the second model first, about 9 GB. The command summarises the same 20 conversations with both
+models and shows them on the Checks page as a blind comparison. The
 reviewing model judges each pair without knowing which model wrote which, and its labels of 50 conversations are the main
 measure: the local model whose counts and disagreements match them best is the better one, and the blind comparison only
 breaks a tie. The command also prints seconds per summary and how many answers weren't valid. You rate nothing yourself.

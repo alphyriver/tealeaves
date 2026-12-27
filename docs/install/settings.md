@@ -46,8 +46,10 @@ These lines in `.env` set up the containers. Their names never clash with what t
 | `MCP_TRUSTED_PROXIES` | empty | The addresses the proxy in front of the MCP server connects from |
 | `POSTGRES_BIND` | `127.0.0.1` | The address Postgres listens on, for a Grafana outside this stack |
 | `POSTGRES_PUBLISH_PORT` | `5433` | Postgres' port |
-| `WORKER_RUNTIME` | `nvidia` | `runc` on a machine without an NVIDIA GPU |
-| `OLLAMA_RUNTIME` | `nvidia` | `runc` runs the bundled Ollama on the processor, slowly |
+| `GPU` | empty | `nvidia` to use an NVIDIA graphics card. If an older `.env` has no such line, `nvidia` is used |
+| `COMPOSE_PROFILES` | empty | What else to run, with commas between: `ollama`, `obs`, and `names` for the [name-detection model](../guides/name-model.md) |
+| `WORKER_RUNTIME` | as GPU | `runc` runs the worker alone on the processor |
+| `OLLAMA_RUNTIME` | as GPU | `runc` runs the bundled Ollama alone on the processor, slowly |
 | `OLLAMA_NUM_PARALLEL` | `1` | Requests the bundled Ollama answers at once, to match `analysis.model_slots` |
 | `NAMES_JOB_MEMORY` | `10g` | The memory limit of the job that trains the [name-detection model](../guides/name-model.md) |
 | `LLM_API_BASE` | `http://ollama:11434` | Your own model server's address, ending in `/v1` |

@@ -15,12 +15,15 @@
     Releases before 0.13.0 called the file `compose.yaml`. If yours has that name, delete it once the new one is there, or
     Docker Compose keeps using it. Nothing else changes: the containers, volumes and `.env` stay the same.
 
-4. **Pull and start**, with the profiles you use:
+4. **Pull and start:**
 
     ```bash
-    docker compose --profile ollama pull
-    docker compose --profile ollama up -d
+    docker compose pull
+    docker compose up -d
     ```
+
+    If `.env` has no `COMPOSE_PROFILES` line, add the profiles you use to both, such as `docker compose --profile ollama up -d`,
+    or add the line.
 
 5. **Open Status.** It says when a setting needs a look and shows the worker carrying on.
 6. **Remove the old images** once all is well. `docker image ls` lists them; `docker image rm` with the old tag removes
