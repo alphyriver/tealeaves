@@ -1,0 +1,56 @@
+/* The docs website in the app's colours and heading font (app/tealeaves/api/static/tealeaves.css). Only Zensical reads
+   this file. */
+@font-face { font-family: "Newsreader"; src: url("fonts/newsreader-latin-opsz-normal.woff2") format("woff2");
+  font-weight: 400 600; font-style: normal; font-display: swap; }
+
+:root, [data-md-color-scheme="default"] {
+  --paper: #ecebdb; --paper-deep: #e3e1cd; --ink: #2a2a1f; --ink-soft: #5c5b4a; --vein: #c9c6b0;
+  --sencha: #4f6b2e; --hojicha: #8a5a2b; --mark: #d9cf9c; --leaf: #5d8432;
+}
+[data-md-color-scheme="slate"] {
+  --paper: #1b1d16; --paper-deep: #23261c; --ink: #e4e1cf; --ink-soft: #a7a58f; --vein: #3a3c30;
+  --sencha: #9db86a; --hojicha: #d19a5e; --mark: #4a4526;
+}
+[data-md-color-scheme][data-md-color-primary="custom"] {
+  --md-default-bg-color: var(--paper);
+  --md-default-bg-color--light: color-mix(in srgb, var(--paper) 85%, transparent);
+  --md-default-bg-color--lighter: color-mix(in srgb, var(--paper) 50%, transparent);
+  --md-default-bg-color--lightest: color-mix(in srgb, var(--paper) 15%, transparent);
+  --md-default-fg-color: var(--ink);
+  --md-default-fg-color--light: var(--ink-soft);
+  --md-default-fg-color--lighter: color-mix(in srgb, var(--ink) 40%, transparent);
+  --md-default-fg-color--lightest: var(--vein);
+  --md-primary-fg-color: var(--sencha);
+  --md-primary-fg-color--light: var(--sencha);
+  --md-primary-fg-color--dark: var(--sencha);
+  --md-primary-bg-color: var(--paper);
+  --md-accent-fg-color: var(--hojicha);
+  --md-accent-fg-color--transparent: var(--paper-deep);
+  --md-accent-bg-color: var(--paper);
+  --md-typeset-a-color: var(--sencha);
+  --md-typeset-mark-color: var(--mark);
+  --md-typeset-table-color: var(--vein);
+  --md-typeset-table-color--light: var(--paper-deep);
+  --md-code-bg-color: var(--paper-deep);
+  --md-code-bg-color--light: var(--paper-deep);
+  --md-code-fg-color: var(--ink);
+}
+
+/* Zensical's own colours for code are too pale on this paper: these keep 4.5 to 1. */
+[data-md-color-scheme="default"][data-md-color-primary="custom"] {
+  --md-code-hl-number-color: #a3271f; --md-code-hl-special-color: #a8123f; --md-code-hl-function-color: #82328f;
+  --md-code-hl-constant-color: #5140b0; --md-code-hl-keyword-color: #2c5299; --md-code-hl-string-color: #15603a;
+}
+
+.md-typeset h1, .md-typeset h2, .md-typeset h3, .md-header__title {
+  font-family: "Newsreader", "Iowan Old Style", "Palatino Linotype", Palatino, Georgia, serif;
+  font-weight: 400; color: var(--ink);
+}
+.md-typeset h1 { font-size: 2em; }
+.md-typeset a:not(.headerlink) { text-decoration: underline; text-underline-offset: 0.15em; }
+
+.logo-them { fill: var(--hojicha); stroke: var(--hojicha); }
+.logo-you { fill: var(--leaf); stroke: var(--leaf); }
+.logo-line { fill: var(--ink); }
+/* The picture at the top of the install page is for GitHub: here the name is already in the header. */
+.md-content picture { display: none; }

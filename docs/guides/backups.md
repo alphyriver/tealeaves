@@ -92,13 +92,13 @@ A backup holds one database: its tables, and what each role may read in them. It
 3. Before the first start, put your copies of `pseudonym.key` and `session.key` in `secrets/` (see [Keeping the keys](#keeping-the-keys)). Also copy `grafana_db_password` if your Grafana should keep the password it has. The other secrets can be new: the backup doesn't hold the database passwords. With `docker-compose.yml`, let the `keys` service read the copies through its group: `sudo chgrp 10001 secrets/* && sudo chmod 640 secrets/*`. With `app/docker-compose.yml`, run `sudo bash tools/make_secrets.sh` after copying them in; it keeps them.
 4. Start only the database, make the roles, and restore into the empty `tealeaves` database:
 
-   ```bash
-   docker compose up -d --wait postgres
-   docker compose exec -T postgres psql -U tealeaves -d postgres -v ON_ERROR_STOP=1 -f /usr/local/share/tealeaves/roles.sql
-   docker compose exec -T postgres pg_restore -U tealeaves -d tealeaves --single-transaction < tealeaves.dump
-   ```
+    ```bash
+    docker compose up -d --wait postgres
+    docker compose exec -T postgres psql -U tealeaves -d postgres -v ON_ERROR_STOP=1 -f /usr/local/share/tealeaves/roles.sql
+    docker compose exec -T postgres pg_restore -U tealeaves -d tealeaves --single-transaction < tealeaves.dump
+    ```
 
-   If the restore stops, it leaves the database empty, so it can be run again. Images before 0.12.0 don't have `roles.sql`. With one of those, run `-c "CREATE ROLE grafana_ro LOGIN"` in place of `-f ...` once.
+    If the restore stops, it leaves the database empty, so it can be run again. Images before 0.12.0 don't have `roles.sql`. With one of those, run `-c "CREATE ROLE grafana_ro LOGIN"` in place of `-f ...` once.
 
 5. Start the rest the way the setup guide's first start does, with the profiles you use and the model downloads: for example `docker compose --profile ollama up -d` and the `ollama pull` lines with the bundled Ollama, or `docker compose up -d` with your own model server. If the backup is from an older release, the app applies the migrations since then. It sets the dashboards' password from `secrets/grafana_db_password` and points the role at its views.
 6. Sign in. The Chats page should show the chats and messages you had. Then delete `tealeaves.dump`, which isn't encrypted, here and on the computer that decrypted it.

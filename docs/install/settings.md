@@ -8,14 +8,14 @@ Everything you can set in an install: the lines in `.env`, and the files in `sec
 Every config key can be set in `.env`:
 
 - The name is `TEALEAVES__` followed by the key in capitals, with a double underscore for each dot.
-  `storage.photos` becomes `TEALEAVES__STORAGE__PHOTOS`, and `analysis.session_gap_hours` becomes
-  `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS`. A single underscore stays part of the name.
+    `storage.photos` becomes `TEALEAVES__STORAGE__PHOTOS`, and `analysis.session_gap_hours` becomes
+    `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS`. A single underscore stays part of the name.
 - Values are read as YAML: `true`, `4`, `[Alex, Al]`, `{local-reader: my-reader}`. A key whose value is text keeps
-  exactly what you wrote, so `TEALEAVES__IMPORT__SCHEDULE=0 3 * * *` needs no quotes.
+    exactly what you wrote, so `TEALEAVES__IMPORT__SCHEDULE=0 3 * * *` needs no quotes.
 - A key set in the environment wins over the Settings page and over `config.yaml`. The Settings page shows it as
-  set in the server's environment and can't change it.
+    set in the server's environment and can't change it.
 - Every key and its name are listed in [What 1.x keeps stable](../reference/stability.md#config-keys), and what each one
-  does is in [`config.example.yaml`](../../app/config/config.example.yaml).
+    does is in [`config.example.yaml`](https://github.com/alphyriver/tealeaves/blob/main/app/config/config.example.yaml).
 - If a name matches no key, is retired, or has a value the key can't take, the log and the Status page say so.
 
 Single sign-on keeps the names it already had: `TEALEAVES_OIDC_ISSUER`, `TEALEAVES_OIDC_CLIENT_ID` and the
@@ -76,7 +76,7 @@ To remove a secret, empty its file; deleting the file leaves the copy already ma
 On every `docker compose up`, the one-off `keys` service runs first. It does two things:
 
 - It makes each secret tealeaves can make itself, if it doesn't exist yet: the database and gateway passwords, the
-  MCP token, `pseudonym.key`, `session.key` and the admin password. A secret that exists is never changed.
+    MCP token, `pseudonym.key`, `session.key` and the admin password. A secret that exists is never changed.
 - It copies the secrets you put in `secrets/` into the `keys` volume.
 
 Then it exits. Each service mounts only the secret files it reads, one read-only file at a time. The MCP server,
