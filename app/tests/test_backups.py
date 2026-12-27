@@ -217,8 +217,8 @@ def test_a_recent_backup_is_one_quiet_line(conn):
     _row(conn, "failed", timedelta(days=3), error="no age public key in /run/secrets/tealeaves/backup_age_recipient")
     _row(conn, "done", timedelta(hours=1), 1288490189)
     page = _status(conn)
-    assert re.search(r"Last backup: (today|yesterday) at \d\d:\d\d, 1\.2 GB, encrypted\.", page)
-    assert "failed" not in page.split("Last backup")[0][-400:]
+    assert re.search(r"Last database backup: (today|yesterday) at \d\d:\d\d, 1\.2 GB, encrypted\.", page)
+    assert "failed" not in page.split("Last database backup")[0][-400:]
 
 
 @needs_db
@@ -228,7 +228,7 @@ def test_a_failed_last_try_is_a_warning_with_the_last_good_one(conn):
     page = _status(conn)
     assert "The last backup failed: pg_dump or age stopped with exit 1." in page
     assert re.search(r"The newest good backup is from (yesterday|\d+ \w+) at \d\d:\d\d, 5\.0 MB\.", page)
-    assert 'data-key="backup" role="alert"' in page and "Last backup:" not in page
+    assert 'data-key="backup" role="alert"' in page and "Last database backup:" not in page
 
 
 @needs_db
@@ -241,7 +241,7 @@ def test_no_good_backup_at_all_and_one_stopped_halfway(conn):
 @needs_db
 def test_the_first_backup_running_and_an_old_one_that_is_stale(conn):
     _row(conn, "running", timedelta(minutes=2), finished=False)
-    assert "The first backup is running now." in _status(conn)
+    assert "The first database backup is running now." in _status(conn)
     conn.execute("DELETE FROM backups")
     _row(conn, "done", timedelta(days=3, hours=2), 2048)
     _row(conn, "running", timedelta(minutes=1), finished=False)   # tonight's, still going: the old one still counts
