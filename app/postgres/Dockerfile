@@ -3,6 +3,8 @@
 # service runs it with tealeaves-backup.sh (docs/guides/backups.md). CI, the screenshots and the demo use the
 # same pgvector version (tests/test_postgres_image.py).
 FROM pgvector/pgvector:1.0.0-pg19
+# Copies of the files at the top of the repository (tests/test_licence_in_images.py).
+COPY LICENSE THIRD_PARTY.md /usr/share/licenses/tealeaves/
 COPY entrypoint.sh /usr/local/bin/tealeaves-postgres-entrypoint.sh
 # The backup service (#4) runs this image too, for a pg_dump that matches the server, and encrypts with age.
 # apt-get upgrade takes Debian's security fixes released since the base image was built (the image scan, #159, fails on

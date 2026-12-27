@@ -33,9 +33,12 @@ RUN pip install --require-hashes -r /tmp/req/image.txt \
  && pip install --require-hashes -r /tmp/req/gpu.txt \
  && pip install --require-hashes -r /tmp/req/models.txt
 
-# The app's code and the commit last: these are the only layers a code change touches.
+# The app's code and the commit last: these are the only layers a code change touches. The licence and the notices go
+# just before them, so a change to their text never moves PyTorch or the dependencies. LICENSE and THIRD_PARTY.md here
+# and in postgres/ are copies of the ones at the top of the repository (tests/test_licence_in_images.py).
 FROM deps AS base
 ARG SOURCE_DATE_EPOCH
+COPY LICENSE THIRD_PARTY.md /usr/share/licenses/tealeaves/
 COPY pyproject.toml ./
 COPY tests/anonymiser_testset.jsonl ./tests/
 COPY tealeaves ./tealeaves
@@ -48,6 +51,7 @@ USER app
 
 FROM gpu-deps AS gpu
 ARG SOURCE_DATE_EPOCH
+COPY LICENSE THIRD_PARTY.md /usr/share/licenses/tealeaves/
 COPY pyproject.toml ./
 COPY tests/anonymiser_testset.jsonl ./tests/
 COPY tealeaves ./tealeaves
