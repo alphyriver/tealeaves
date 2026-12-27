@@ -17,6 +17,7 @@ import threading
 import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote_plus
 
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
 TELEGRAM = {"state": "logged_in"}  # what the stood-in Telegram account says, changed between pages
@@ -362,6 +363,7 @@ def _oidc(on: bool) -> None:
 
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
+    from tealeaves.metrics import push
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
     tracked = list(seeded["people"].values())
     edit_event = f"/events?edit={seeded['event']}"
@@ -381,6 +383,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people-selected-dark", "/people", {"select": 2, "dark": True}),
         ("people-tracked-selected", "/people?tracked=all#tracked", {"select": 1}),
         ("people-done", f"/people?done=track&ids={tracked[0]}.{tracked[1]}#done", {}),
+        ("people-figures-left", "/people?msg=" + quote_plus(  # after forgetting someone (#430)
+            "Forgotten. 212 messages and everything made from them are deleted, and later imports leave this person out."
+            + push._still_there([17], "http://192.168.1.10:8428 didn't answer or refused", "that VictoriaMetrics")), {}),
         ("people-merge", f"/people/merge?id={tracked[0]}&id={tracked[1]}&id={tracked[2]}", {}),
         ("person", f"/people/{mei}", {}),
         ("person-dark", f"/people/{mei}", {"dark": True}),
