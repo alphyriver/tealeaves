@@ -202,7 +202,7 @@ def test_the_person_page_shows_it_beside_the_models_closeness(conn):
     _read_closeness(conn, pid, 5)
     conn.commit()
     html = _client().get(f"/people/{pid}").text
-    assert "<b>5 of 7</b> by the local model, 60% confident." in html
+    assert "<b>5 of 7</b> by the local model." in html
     assert "<th scope=\"row\">Words exchanged, last 90 days</th>" in html
     assert "1 so far" in html
 

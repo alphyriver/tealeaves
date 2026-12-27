@@ -282,10 +282,10 @@ def config_path() -> Path:
 
 
 def older_install() -> bool:
-    """Whether this runs from app/docker-compose.yml, where a key is a file and never a line in .env, so that pages can
-    say where one goes. That file names a config.yaml. So does the demo, but it has none, nor a model gateway file."""
-    return "TEALEAVES_CONFIG" in os.environ and (
-        config_path().exists() or bool((os.environ.get("LITELLM_CONFIG") or "").strip()))
+    """Whether this runs from app/docker-compose.yml, where a key is a file and never a line in .env, and the model
+    gateway's models are in a file of its own, so that pages can say where one goes. That file names a config.yaml,
+    whether or not there is one. So does the run that takes CI's screenshots, which says that it shows the demo."""
+    return "TEALEAVES_CONFIG" in os.environ and not os.environ.get("TEALEAVES_DEMO")
 
 
 def secrets_dir() -> Path:
@@ -515,7 +515,7 @@ def take_compose_settings(environ=None) -> None:
     one variable (#369): each one that is set, also to nothing, takes the place of the same name from .env. Compose can't
     do both itself: a name listed without a value also hides the one in .env when Compose was given another --env-file."""
     environ = os.environ if environ is None else environ
-    for m in re.finditer(r"^(TEALEAVES_[A-Z0-9_]+)=(.*(?:\n(?!TEALEAVES_[A-Z0-9_]+=).*)*)",
+    for m in re.finditer(r"^((?:TEALEAVES|LLM)_[A-Z0-9_]+)=(.*(?:\n(?!(?:TEALEAVES|LLM)_[A-Z0-9_]+=).*)*)",
                          environ.get(COMPOSE_SETTINGS) or "", re.M):
         environ[m[1]] = m[2].strip()
 

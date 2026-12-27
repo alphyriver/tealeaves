@@ -562,7 +562,8 @@ def test_a_contact_named_like_a_town_part_town_or_app_word_is_caught_everywhere(
     tok = a.person_token(_person(conn, "Claude Seah", nicknames=["Payoh"]))
     lay = a.person_token(_person(conn, "Wei Jie Ong", nicknames=["Boon Lay"]))
     out, _ = _anon(conn, keyring).clean_text("claude and payoh went to toa payoh, then boon lay came", False)
-    assert out == f"{tok} and {tok} went to toa {tok}, then {lay} came"
+    # the rest of the town's name is replaced as well (#455)
+    assert out == f"{tok} and {tok} went to {a.token_for('place', 'toa payoh', 'town')} {tok}, then {lay} came"
 
 
 def test_the_sweep_saves_no_stopword_and_nothing_seen_only_inside_a_town(conn, keyring):

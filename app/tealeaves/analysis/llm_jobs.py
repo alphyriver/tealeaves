@@ -212,7 +212,7 @@ class Ctx:
             # Same replacements as for the reviewing model, but with no preview, log or extra check.
             try:
                 clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
-                                               sweep=False)
+                                               sweep=False, numbered=True)
             except NameModelUnavailable as e:  # only for one outside your network
                 if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
                     # Slow, as the service may still be busy with it: a job of many texts then stops after two.
@@ -228,7 +228,7 @@ class Ctx:
         res = self.llm.complete_json(job_type, [{"role": "system", "content": system},
                                                 {"role": "user", "content": user}], schema, route="local")
         if self.stand_ins:
-            res = _map_strings(res, self.anon.detokenise)
+            res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
         return res, route, self.model_for(route)
 
 
@@ -1131,9 +1131,10 @@ def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool
             out["humour_styles"].update({"evidence": ev, "support": "experimental"})
     ch = res.get("conflict_handling")
     if min_disagreements_ok and isinstance(ch, dict) and str(ch.get("style", "")).strip().lower() in CONFLICT_STYLES:
-        ev = [ref_map[e] for e in ch.get("evidence", []) if e in ref_map]
+        ev = list(dict.fromkeys(ref_map[e] for e in ch.get("evidence", []) if e in ref_map))
         conf = _share(ch.get("confidence", 0.3))
         if ev and conf is not None:
+            conf = min(conf, CONF_CAP_BY_EVIDENCE.get(len(ev), CONF_CAP_MAX))
             out["conflict_handling"] = {"style": str(ch["style"]).strip().lower(), "confidence": round(conf, 2),
                                         "evidence": ev, "support": "weak"}
     raw = res.get("interests")

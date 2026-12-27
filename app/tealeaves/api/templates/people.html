@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager, pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_runs.html" import tagged %}{% from "_people_actions.html" import bar, box, said %}
+{% extends "base.html" %}{% from "_finder.html" import finder %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager, pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_runs.html" import tagged %}{% from "_people_actions.html" import bar, box, said %}
 {% block title %}People{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg and not note %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
@@ -77,15 +77,8 @@ Anyone much quieter than their own past year comes first, then whoever is furthe
 <h2 id="everyone">Everyone else</h2>
 <p class="key">{{ "{:,}".format(counts.all) }} {{ 'person' if counts.all == 1 else 'people' }}, from one-to-one chats and groups. Messages count theirs in every chat that is analysed and yours one to one.
 Bars are scaled to the busiest person in the list: your share in green, theirs in brown. Circle says whether they are in your closest 5, 15, 50 or 150 by the words you sent them one to one in the last 12 months. People you keep out are left out of this list unless you pick Kept out.</p>
-<form class="find wide" method="get" action="/people#everyone">
-<span class="labelled"><label for="people-q">Search names</label> <input type="search" id="people-q" name="q" value="{{ q }}" size="20"></span>
-<span class="labelled"><label for="people-who">Who</label> <select id="people-who" name="who">
-{% for key, label in whos.items() %}{% if key == 'all' or counts[key] or who == key %}<option value="{{ key }}"{{ ' selected' if who == key }}>{{ label }} ({{ counts[key] }})</option>{% endif %}{% endfor %}
-</select></span>
-<span class="labelled"><label for="people-sort">Sort by</label> <select id="people-sort" name="sort">
-{% for key, label in sorts.items() %}<option value="{{ key }}"{{ ' selected' if sort == key }}>{{ label }}</option>{% endfor %}
-</select></span> <button>Show</button>
-</form>
+{% set held = {'q': q, 'who': who if who != 'all' else '', 'sort': sort if sort != 'messages' else ''} %}
+{{ finder('/people', held, 'person', whos, who, 'who', counts, sorts, sort, '#everyone', 'people') }}
 {{ said(note, back, can_edit) }}
 {% if people %}
 <div class="picking wide">
@@ -103,7 +96,7 @@ Bars are scaled to the busiest person in the list: your share in green, theirs i
 </tr>{% endfor %}
 </table>
 </div>
-{{ pager('/people', page, pages, first, last, total, {'q': q, 'who': who if who != 'all' else '', 'sort': sort if sort != 'messages' else ''}) }}
+{{ pager('/people', page, pages, first, last, total, held) }}
 {% elif q %}<p class="muted">Nobody matches "{{ q }}". <a href="/people#everyone">Show everyone</a></p>
 {% else %}<p class="muted">Nobody in this list.</p>{% endif %}
 {% endif %}

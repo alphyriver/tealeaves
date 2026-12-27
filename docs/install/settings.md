@@ -25,7 +25,8 @@ others in [Signing in](../guides/signing-in.md#set-up-in-the-deploy-config). Its
 
 ### The stack's own settings
 
-These lines in `.env` set up the containers. Their names never clash with what the app reads.
+These lines in `.env` set up the containers. None has the name of a setting of the app. The `LLM_*` ones are the model
+gateway's, and the app only shows them, under **Settings > Models**.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
@@ -56,6 +57,7 @@ These lines in `.env` set up the containers. Their names never clash with what t
 | `LLM_READER` | `ollama_chat/qwen2.5:14b` | The model that writes summaries and ratings |
 | `LLM_READER_ALT` | `ollama_chat/qwen3:14b` | The second model, for comparing two |
 | `LLM_EMBED` | `ollama/bge-m3` | The embedding model, with 1024 dimensions |
+| `LLM_REQUEST_TIMEOUT` | `600` | Seconds the model gateway waits for one answer. The app has its own limit in Settings, Server, and the lower of the two applies |
 | `LLM_OUTSIDE` | `anthropic/claude-sonnet-5-5` | The outside model, used only by jobs you route to it. Any model LiteLLM supports, as `provider/model` |
 
 ## Keys

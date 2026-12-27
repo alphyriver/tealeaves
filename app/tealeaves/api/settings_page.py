@@ -1,4 +1,4 @@
-"""The settings page: six sections of settings in plain words, each with what it is set to now (#224).
+"""The settings page: seven sections of settings in plain words, each with what it is set to now (#224).
 
 Every control writes one key in UI_KEYS (config.py). A value changed here wins over config.yaml from then on: the
 row says "Changed here", and one line per section counts them and offers to go back to config.yaml. A key set in the
@@ -162,10 +162,12 @@ SECTIONS = [
             "kind waits for your OK.",
             [Field(f"analysis.routes.{j}", "choice", words, choices=CHECK_CHOICES) for j, words in CHECK_ROWS]),
     ]),
+    Section("models", "Models", "Which model does what, where it runs, and the line that changes it. Models are set on "
+            "the server, in files or by the tool that deploys it, so nothing changes on this page.", []),
     Section("server", "Server", "How the server runs. Most of it is set in config.yaml and read at start-up.", [
         Row("timeout", "Model timeout",
             "How long to wait for one answer. A job that runs out of time three times fails, and the others go on. The "
-            "model gateway's own limit (request_timeout in its config, 600 seconds) applies too.",
+            "model gateway has a limit of its own, and the lower of the two applies.",
             [Field("llm.timeout_seconds", "int", "Model timeout", "seconds", low=10, high=7200)]),
         Row("series", "Smallest chat on the dashboards", "Smaller chats get no series of their own in Grafana.",
             [Field("metrics.min_messages_for_series", "int", "Smallest chat on the dashboards", "messages",
@@ -314,8 +316,11 @@ def parse(f: Field, raw: str | None, now: Any) -> Any:
     return raw
 
 
-def summary(section: Section, c: cfg.Config, telegram: bool) -> str:
-    """What a section is set to now, in a few words, for the list of sections. telegram: whether it is connected."""
+def summary(section: Section, c: cfg.Config, telegram: bool, reader: str = "") -> str:
+    """What a section is set to now, in a few words, for the list of sections. telegram: whether it is connected.
+    reader: which model writes the summaries (models.reader_words)."""
+    if section.id == "models":
+        return reader
     if section.id == "account":
         n = len(c.get("me.names") or [])
         return f"{n or 'No'} name{'s' if n != 1 else ''}, Telegram {'' if telegram else 'not '}connected"
@@ -352,48 +357,23 @@ def _sampling(c: cfg.Config) -> str:
             f", thinking {'off' if thinking else 'as the model does'}")
 
 
-def _outside(c: cfg.Config) -> str:
-    """Why your own model is treated as outside, when the model gateway sends it to an outside address (#3) or
-    doesn't list it or doesn't show its address (#467)."""
-    from ..privacy import gate
-    if not gate.reader_outside(c):
-        return ""
-    where = ("the gateway is at an address outside your network" if gate.gateway_outside(c)
-             else "the gateway sends it to an address outside your network, doesn't list it or doesn't show its address")
-    return (f"; {where}, so it reads stand-ins only, the extra "
-            "check doesn't run and the reviewing model's label tasks wait")
-
-
 def _regions(c: cfg.Config) -> str:
     regions = c.get("anonymiser.regions") or []
     regions = [regions] if isinstance(regions, str) else regions
     return ", ".join(str(r) for r in regions) if regions else "none, only the general ones"
 
 
-NO_EMBEDDING = {"gateway": "; the gateway is at an address outside your network",
-                "gateway_unknown": "; the gateway's own address can't be looked up from here",
-                "outside": "; the gateway sends the embedding model to an address outside your network",
-                "unlisted": "; the gateway doesn't say where the embedding model runs",
-                "unknown": "; the embedding model's address can't be looked up from here"}
-
-
-def server_rows(c: cfg.Config, refused: str | None = None) -> list[tuple[str, str, tuple[str, ...]]]:
-    """Settings the server reads when it starts: (what, now, its config.yaml keys). refused: why nothing is sent to the
-    embedding model (gate.embedding_refused)."""
+def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
+    """Settings the server reads when it starts: (what, now, its config.yaml keys)."""
     ms = c.get("llm.model_server") or {}
     clf = c.get("analysis.classifier") or {}
+    names = ("local", "outside", "embed")
     return [
         ("Time zone for every figure", cfg.tz_name(c), ("timezone",)),
         ("Country patterns the anonymiser runs", _regions(c), ("anonymiser.regions",)),
-        ("Summary model", f"{c.get('analysis.models.local')}, through the model gateway" + _outside(c),
-         ("analysis.models.local",)),
-        ("Outside and embedding models", f"{c.get('analysis.models.outside')}, {c.get('analysis.models.embed')}"
-         + (f"{NO_EMBEDDING[refused]}, so nothing is sent to it, and questions and search by meaning are off"
-            if refused else ""),
-         ("analysis.models.outside", "analysis.models.embed")),
-        ("Embeddings", "on" if c.get("analysis.embeddings", True) else "off", ("analysis.embeddings",)),
-        ("Mood scoring model", f"{clf.get('sentiment_model') or clf.get('backend')}, device {clf.get('device')}",
-         ("analysis.classifier",)),
+        ("Names asked of the model gateway", ", ".join(str(c.get(f"analysis.models.{k}")) for k in names),
+         tuple(f"analysis.models.{k}" for k in names)),
+        ("Mood scoring", f"{clf.get('backend')}, device {clf.get('device')}", ("analysis.classifier",)),
         ("Model gateway", c.get("llm.base_url") or "", ("llm.base_url",)),
         ("Model server", f"{ms.get('kind')}" + (f", {ms.get('url')}" if ms.get("url") else ""), ("llm.model_server",)),
         ("How the model answers", _sampling(c),

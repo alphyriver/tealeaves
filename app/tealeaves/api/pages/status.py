@@ -11,6 +11,7 @@ from ... import config as cfg, db, health, jobs, logs, model_download, photos, r
 from ...metrics import push
 from ...privacy import gate
 from .. import figures, overview
+from .follow_ups import local_days, note as decision_note
 from .shared import render, TRACKED_PEOPLE
 
 router = APIRouter()
@@ -134,8 +135,11 @@ def home(request: Request):
         now = datetime.now(tz)
         since = None if live else overview.visit(conn, account and account.get("id"), now)
         view = overview.build(conn, c, tz, since, now)
+        for group in view["follow_ups"].values():
+            local_days(group["rows"], tz)
         paused = _problems(conn, tz)
-    return render(request, "overview.html", o=view, paused=paused)
+        decision = decision_note(conn, request)
+    return render(request, "overview.html", o=view, paused=paused, decision=decision)
 
 
 @router.get("/status", response_class=HTMLResponse)

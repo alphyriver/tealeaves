@@ -455,6 +455,15 @@ def _source_gone(seeded: dict, on: bool) -> None:
                      (on, seeded["people"]["Mei Ling Tan"], on))
 
 
+def _nothing_open(seeded: dict, on: bool) -> None:
+    """Every follow-up settled, as when nothing is left to do (#287), or open again."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("""UPDATE findings SET payload = payload || jsonb_build_object('status', %s::text)
+                        WHERE kind = 'open_loop' AND payload->>'status' <> %s""", (("done", "done") if on else ("open", "open")))
+        conn.execute("UPDATE follow_ups SET state = %s WHERE id = ANY(%s)", ("done" if on else "kept", seeded["follow_ups"]["kept"]))
+
+
 def _keep_out(chat_id: int, out: bool) -> None:
     """One chat kept out, as choosing Keep out does it, or let in again."""
     from tealeaves import db
@@ -531,6 +540,43 @@ def _env(values: dict | None) -> None:
     os.environ.update(values or {})
 
 
+def _models(state: str | None) -> None:
+    """What the worker read from the model gateway, for the Models page (#391), on an install with one .env: "ready",
+    "outside", where two of them have moved out of your network, or "wrong", where the reader isn't on the model server,
+    another embedding model waits for a restart, and the app waits longer than the gateway, or "downloading", where the
+    bundled Ollama has neither model yet. None: no record, as the seed left it."""
+    from tealeaves import config as cfg
+    from tealeaves import db, models
+    for name in ("LLM_READER", "LLM_EMBED"):
+        os.environ.pop(name, None)
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key IN (%s, 'llm.timeout_seconds') AND source <> 'yaml'",
+                     (f"state.{models.KEY}",))
+        conn.execute("DELETE FROM llm_usage WHERE job_type = 'embed'")
+        if state is None:
+            return
+        os.environ["LLM_READER"] = "ollama_chat/qwen2.5:14b"
+        routes = [{"alias": a, "model": model, "place": "outside" if a == "outside-reader" else "lan",
+                   "has": None if a == "outside-reader" else True} for a, (_line, model) in models.LINES.items()]
+        for alias, kind in (("local-reader", "session_summary"), ("local-embed", "embed")):
+            conn.execute("""INSERT INTO llm_usage (route, model, job_type, valid)
+                            VALUES ('local', %s, %s, true)""", (alias, kind))
+        if state == "outside":
+            for r in routes:
+                if r["alias"] in ("local-reader", "local-embed"):
+                    r |= {"place": "outside", "has": None}
+        if state == "wrong":
+            routes[0]["has"] = False
+            os.environ["LLM_EMBED"] = "ollama/another-embedder"
+            cfg.set_ui_setting(conn, "llm.timeout_seconds", 900)
+        if state == "downloading":
+            for r in routes[:3]:
+                r["has"] = False
+            conn.execute("DELETE FROM llm_usage WHERE job_type = 'embed'")
+        cfg.set_state(conn, models.KEY, {"routes": routes, "server": models.BUNDLED if state == "downloading" else "ollama",
+                                         "at": time.time()})
+
+
 def _oidc(on: bool) -> None:
     from tealeaves import db
     with db.tx() as conn:
@@ -545,6 +591,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     edit_event = f"/events?edit={seeded['event']}"
     return [
         ("overview", "/", {}),
+        ("overview-dark", "/", {"dark": True}),
+        ("overview-nothing-open", "/", {"nothing_open": True}),
         ("overview-jobs-waiting", "/", {"held": (("person_labels", "waiting_budget", 9000), ("topics", "waiting_budget", 9000),
                                                  ("open_loops", "waiting_gate", None))}),
         ("status", "/status", {}),
@@ -572,6 +620,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people-merge", f"/people/merge?id={tracked[0]}&id={tracked[1]}&id={tracked[2]}", {}),
         ("person", f"/people/{mei}", {}),
         ("person-dark", f"/people/{mei}", {"dark": True}),
+        ("person-how-made", f"/people/{mei}", {"open": ".closeness .howmade summary"}),  # the model's own number (#402)
+        ("you-how-made", "/you", {"open": ".howmade summary"}),
         ("person-long-names", f"/people/{mei}", {"long_names": True}),
         ("people-long-names", "/people", {"long_names": True}),
         ("you", "/you", {}),
@@ -692,10 +742,17 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-sharing-yes", "/settings/sharing", {"choose": 'input[name="analysis.outside.enabled"][value=True]'}),
         ("settings-sharing-yes-dark", "/settings/sharing",
          {"dark": True, "choose": 'input[name="analysis.outside.enabled"][value=True]'}),
+        ("settings-models", "/settings/models", {"models": "ready"}),
+        ("settings-models-dark", "/settings/models", {"models": "ready", "dark": True}),
+        ("settings-models-wrong", "/settings/models", {"models": "wrong"}),
+        ("settings-models-new", "/settings/models", {}),
+        ("settings-models-downloading", "/settings/models", {"models": "downloading", "download": "running"}),
+        ("settings-models-word-list", "/settings/models",
+         {"models": "ready", "open": "#sentiment summary", "env": {"TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND": "lexicon",
+          "TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED": "true", "TEALEAVES__ANONYMISER__NAME_MODEL__KIND": "gliner"}}),
         ("settings-server", "/settings/server", {}),
         ("settings-server-dark", "/settings/server", {"dark": True}),
-        ("settings-server-outside", "/settings/server", {"reader": "outside", "open": "#config-yaml > summary"}),
-        ("settings-server-embedding-outside", "/settings/server", {"embedding": "outside", "open": "#config-yaml > summary"}),
+        ("settings-models-outside", "/settings/models", {"models": "outside", "reader": "outside", "embedding": "outside"}),
         ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
@@ -744,6 +801,7 @@ def start() -> tuple:
     _secrets(secrets)
     os.environ["SECRETS_DIR"] = str(secrets)
     os.environ.setdefault("TEALEAVES_CONFIG", str(secrets / "config.yaml"))  # absent: defaults
+    os.environ.setdefault("TEALEAVES_DEMO", "1")  # so the pages show what an install with one .env sees
 
     from tealeaves.demo import seed
     seeded = seed()
@@ -772,6 +830,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _read_in_part(seeded, setup.get("read_in_part", False))
     _indexing_again(setup.get("indexing_again", False))
     _source_gone(seeded, setup.get("source_gone", False))
+    _nothing_open(seeded, setup.get("nothing_open", False))
     _keep_out(seeded["chat"], setup.get("keep_out", False))
     _skip_group(setup.get("skip_group"))
     _held(setup.get("held", ()))
@@ -780,6 +839,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _deploy(setup.get("deploy", False))
     _env(setup.get("env"))
     _s3_keys(setup.get("s3_keys", False))
+    _models(setup.get("models"))
     _new_chats(setup.get("new_chats", False))
     _kept_out(setup.get("kept_out", False))
     _uploaded(setup.get("uploaded", False))

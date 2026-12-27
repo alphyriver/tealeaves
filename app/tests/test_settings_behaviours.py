@@ -50,9 +50,10 @@ def test_own_model_on_stand_ins_reads_and_records_them():
     from tealeaves.analysis import llm_jobs
 
     class Anon:
-        def pseudonymise(self, payload, purpose, sweep=None):
+        def pseudonymise(self, payload, purpose, sweep=None, numbered=False):
             self.call = (purpose, sweep)
-            return SimpleNamespace(payload={k: v.replace("Ana", "Person_001") for k, v in payload.items()})
+            return SimpleNamespace(payload={k: v.replace("Ana", "Person_001") for k, v in payload.items()},
+                                   put_back=lambda text: text)
 
         def detokenise(self, text):
             return text.replace("Person_001", "Ana")

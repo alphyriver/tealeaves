@@ -218,10 +218,12 @@ def test_your_own_model_reads_stand_ins_behind_a_gateway_outside_your_network(co
     worker._pass("cpu", conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})
     assert gate.embedding_refused(conn, _cfg()) == "gateway"
     assert cfg.get_state(conn, gate.PLACE_KEY)["place"] == "outside"
-    from tealeaves.api import settings_page
-    rows = dict((what, now) for what, now, _keys in settings_page.server_rows(_cfg(), "gateway"))
-    assert "the gateway is at an address outside your network, so it reads stand-ins only" in rows["Summary model"]
-    assert "the gateway is at an address outside your network, so nothing is sent" in rows["Outside and embedding models"]
+    from tealeaves import models
+    roles = {r.id: r for r in models.roles(conn, _cfg())}
+    assert "The model gateway is at an address outside your network. It reads stand-ins only" in roles["reader"].note
+    assert "The model gateway is at an address outside your network, so nothing is sent" in roles["embeddings"].note
+    assert roles["embeddings"].state == "failing" and roles["embeddings"].where == roles["reader"].where == \
+        "Outside your network, through the model gateway"
 
 
 @needs_db
@@ -1224,12 +1226,12 @@ def test_status_ask_and_settings_say_why(conn, monkeypatch, rec, says):
     assert refused.status_code == 422 and "this one wasn&#39;t saved" in refused.text
     assert "When did we plan lunch?" in refused.text  # what was typed is kept in the form
     assert conn.execute("SELECT count(*) FROM questions").fetchone()[0] == 0
-    server = client.get("/settings/server").text
-    assert "nothing is sent to it, and questions and search by meaning are off" in server
+    page = client.get("/settings/models").text
+    assert "nothing is sent to it, and questions and search by meaning are off" in page
     monkeypatch.setenv("TEALEAVES__ANALYSIS__EMBEDDINGS", "false")  # switched off: nothing is missing, so no notice
-    assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/server").text
+    assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/models").text
     monkeypatch.delenv("TEALEAVES__ANALYSIS__EMBEDDINGS")
     _place(conn)
-    assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/server").text
+    assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/models").text
     page = client.get("/ask").text
     assert '<button class="primary">Ask</button>' in page and "once the worker has indexed them" in page

@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_pager.html" import pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_chat_pull.html" import bar, box, pull_cell %}{% block title %}Chats{% endblock %}
+{% extends "base.html" %}{% from "_finder.html" import finder %}{% from "_pager.html" import pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_chat_pull.html" import bar, box, pull_cell %}{% block title %}Chats{% endblock %}
 {% block actions %}<a class="button-link" href="/import">Import chats</a>{% endblock %}
 {% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
@@ -29,12 +29,10 @@
 
 <div id="chatlist" class="wide">
 {% if said_many %}<p class="said" id="done" tabindex="-1" data-acted>{{ said_many }}</p>{% endif %}
-<div class="showfind">
 {# Changes saved side by side can each come back with a count from before the other: page.js then asks for them again. #}
-<nav class="picker" aria-label="Show" id="chats-shows" hx-get="/chats{{ '?' ~ {'q': q, 'show': show if show != 'all' else ''}|dictsort|selectattr(1)|list|urlencode if q or show != 'all' }}" hx-trigger="recount" hx-select="#chats-shows" hx-swap="outerHTML" hx-select-oob="#chats-lede,#change-all">{% for key, label in shows.items() %}{% set args = {'q': q, 'show': key if key != 'all' else ''}|dictsort|selectattr(1)|list|urlencode %}<a href="/chats{{ '?' ~ args if args }}"{% if show == key %} aria-current="page"{% endif %}>{{ label }} {{ "{:,}".format(counts[key]) }}</a>{% endfor %}
-{%- if show == 'left' %}<a href="/chats?show=left" aria-current="page">Left out {{ "{:,}".format(counts.left) }}</a>{% endif %}</nav>
-<form class="find" method="get" action="/chats"><label for="chat-q">Find a chat</label> <input type="search" id="chat-q" name="q" value="{{ q }}">{% if show != 'all' %}<input type="hidden" name="show" value="{{ show }}">{% endif %} <button>Find</button></form>
-</div>
+{% set held = {'q': q, 'show': show if show != 'all' else ''} %}
+{% set live %}hx-get="/chats{{ '?' ~ held|dictsort|selectattr(1)|list|urlencode if q or show != 'all' }}" hx-trigger="recount" hx-select="#chats-shows" hx-swap="outerHTML" hx-select-oob="#chats-lede,#change-all"{% endset %}
+{{ finder('/chats', held, 'chat', dict(shows, left='Left out') if show == 'left' else shows, show, counts=counts, id='chats', live=live) }}
 {% if show == 'out' %}<p class="key">No pull or upload adds to these chats. One you kept out still has its messages, left out of analysis; a deleted chat has nothing left, not even its name, only what lets an import recognise it.</p>
 {% elif show == 'left' %}<p class="key">Channels, bots, Saved Messages and groups of more than {{ limit }} people are never pulled or analysed. <a href="/settings/importing">Change the size limit</a></p>{% endif %}
 
