@@ -283,9 +283,13 @@ def _batches(texts: list[str]) -> list[list[str]]:
     return out
 
 
+# NameModelUnavailable's message when the service took the text and then didn't answer: it was too slow, or it stopped.
+NO_ANSWER_RE = re.compile(r"didn't answer \((?:ReadTimeout|ReadError|RemoteProtocolError)\)")
+
+
 class RemoteDetector:
-    """The names service, asked over HTTP. Raises NameModelUnavailable when it doesn't answer properly; the error
-    never holds any of the text."""
+    """The names service, asked over HTTP. Raises NameModelUnavailable when it doesn't answer properly, or is outside
+    your network, where no text goes; the error never holds any of the text."""
 
     kind = "service"
 
@@ -298,21 +302,39 @@ class RemoteDetector:
         """The service's /health answer ({"ok": ..., **identity}), or {"ok": False} when it doesn't answer."""
         import httpx
 
+        from .gate import way_to
+
         try:
-            r = httpx.get(self.url + "/health", timeout=min(self.timeout, 3.0))
+            r = httpx.get(self.url + "/health", timeout=min(self.timeout, 3.0), **way_to(self.url))
             r.raise_for_status()
             got = r.json()
             return got if isinstance(got, dict) else {"ok": False}
         except Exception:
             return {"ok": False}
 
+    def reads(self) -> bool:
+        """Whether it can read a text now, asked with an invented one. /health says ok as soon as a model is loaded, also
+        when that model fails, or is still busy with a text that takes too long."""
+        try:
+            RemoteDetector(self.url, min(self.timeout, 10.0)).find(["Hello there."])
+            return True
+        except NameModelUnavailable:
+            return False
+
     def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
         import httpx
 
+        from .gate import address_place, straight
+
+        way = straight()
         out: list[list[tuple[int, int, float]]] = []
         for group in _batches(texts):
+            if (place := address_place(self.url)) != "lan":  # the texts hold every name there is to find (#467)
+                raise NameModelUnavailable(f"the names service at {self.url} " + (
+                    "is outside your network, so nothing is sent to it" if place == "outside"
+                    else "isn't answering: its address can't be looked up"))
             try:
-                r = httpx.post(self.url + "/find", json={"texts": group}, timeout=self.timeout)
+                r = httpx.post(self.url + "/find", json={"texts": group}, timeout=self.timeout, **way)
                 r.raise_for_status()
                 spans = r.json()["spans"]
                 if len(spans) != len(group):

@@ -11,6 +11,9 @@ COPY entrypoint.sh /usr/local/bin/tealeaves-postgres-entrypoint.sh
 # a HIGH or CRITICAL finding that has a fix).
 RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends age \
  && rm -rf /var/lib/apt/lists/*
+# Group 10001 may read the password file (docker/docker-compose.yml). A container's group_add doesn't outlive the step from
+# root to postgres, which takes its groups from this image, so postgres is in the group here too (#501).
+RUN groupadd -g 10001 tealeaves && usermod -aG tealeaves postgres
 COPY backup.sh /usr/local/bin/tealeaves-backup.sh
 # The roles the database grants to, which a one-database dump doesn't carry (#276): made on the first start with an
 # empty data folder, and kept at a fixed path to run before restoring into a server made any other way.

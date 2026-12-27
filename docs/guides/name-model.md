@@ -22,7 +22,7 @@ A string counts as caught only if neither it nor any word of it of three or more
 [Singapore patterns](../reference/privacy.md#patterns-for-a-country), whatever your own setting.
 
 The invented lines can't show how it does on your chats. For that, write a file in the same format as
-[`anonymiser_testset.jsonl`](https://github.com/kissahq/tealeaves/blob/main/app/tests/anonymiser_testset.jsonl), keep it on the server and add its path to the
+[`anonymiser_testset.jsonl` on GitHub](https://github.com/kissahq/tealeaves/blob/main/app/tests/anonymiser_testset.jsonl), keep it on the server and add its path to the
 command, or measure on your own archive as below. To see what one line looks like after pseudonymising, open **Test
 the checks** on the Requests page.
 

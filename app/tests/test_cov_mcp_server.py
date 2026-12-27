@@ -278,9 +278,11 @@ def test_model_sweep_catches_a_name_the_other_passes_missed(archive, conn, monke
              archive["ana"])
     conn.commit()
 
+    closed = []
+
     class Sweep:
         def __init__(self, c, conn=None):
-            pass
+            self.http = type("Http", (), {"close": lambda self: closed.append(1)})()
 
         def complete_json(self, job_type, messages, schema=None, route=None):
             text = messages[-1]["content"]
@@ -288,7 +290,7 @@ def test_model_sweep_catches_a_name_the_other_passes_missed(archive, conn, monke
 
     monkeypatch.setattr(tealeaves.llm, "LLM", Sweep)
     text = json.dumps(open_loops())
-    assert "Zorvath" not in text and "will call" in text
+    assert "Zorvath" not in text and "will call" in text and closed == [1]
 
 
 def test_weighted_median_and_combine_edge_cases():
@@ -473,6 +475,43 @@ def test_an_app_with_the_server_token_that_was_turned_off_locks_nobody_out(conn,
     mw = server.TokenAuth(_App(), server_token=lambda: "server-secret", per_minute=1000)
     assert {_asgi(mw, auth="Bearer server-secret") for _ in range(server.FAILED_TOKENS + 1)} == {401}
     assert _asgi(mw, auth=f"Bearer {good}") is None   # another app at the same address
+
+
+@pytest.mark.parametrize("how", ["revoked", "expired", "rotated"])
+def test_an_app_whose_token_stopped_locks_nobody_out(conn, how):
+    """Its token is refused each time, but only a token that never existed counts as a guess (#462)."""
+    from tealeaves.mcp_server import server, tokens
+    _id, good = tokens.create(conn, "a", ["get_metrics"])
+    old_id, old = tokens.create(conn, "b", ["get_metrics"], days=30)
+    if how == "revoked":
+        tokens.revoke(conn, old_id)
+    elif how == "expired":
+        conn.execute("UPDATE mcp_tokens SET expires_at = now() - interval '1 second' WHERE id = %s", (old_id,))
+    else:
+        tokens.rotate(conn, old_id)
+        conn.execute("UPDATE mcp_tokens SET prev_valid_until = now() - interval '1 second' WHERE id = %s", (old_id,))
+    conn.commit()
+    inner = _App()
+    mw = server.TokenAuth(inner, server_token=lambda: None, per_minute=1000)
+    assert [_asgi(mw, auth=f"Bearer {old}") for _ in range(server.FAILED_TOKENS + 1)] == [401] * (server.FAILED_TOKENS + 1)
+    assert inner.seen == []
+    assert _asgi(mw, auth=f"Bearer {good}") is None   # another app at the same address
+    # guessing is limited as before, and a stopped token neither helps nor clears it
+    for n in range(server.FAILED_TOKENS):
+        assert _asgi(mw, auth=f"Bearer tl_guess{n}") == 401
+    assert _asgi(mw, auth=f"Bearer {old}") == 429
+    assert _asgi(mw, auth=f"Bearer {good}") == 429
+
+
+def test_a_rotated_out_token_that_was_then_revoked_locks_nobody_out(conn):
+    from tealeaves.mcp_server import server, tokens
+    tid, old = tokens.create(conn, "a", ["get_metrics"])
+    new = tokens.rotate(conn, tid)
+    tokens.revoke(conn, tid)
+    conn.commit()
+    mw = server.TokenAuth(_App(), server_token=lambda: None, per_minute=1000)
+    assert [_asgi(mw, auth=f"Bearer {v}") for v in (old, new)] == [401, 401]
+    assert not any(mw.failed.values())
 
 
 def test_allowed_hosts_turn_away_other_host_headers(conn, secrets, monkeypatch):
@@ -818,6 +857,9 @@ def _fake_embedder(monkeypatch, vector=None, fail=False):
             if fail:
                 raise tealeaves.llm.ModelServerDown("down")
             return [vector or [1.0] + [0.0] * 1023 for _ in texts]
+
+        def complete_json(self, *_args, **_kw):  # the extra check, which finds nothing more
+            return {"items": []}
 
     monkeypatch.setattr(tealeaves.llm, "LLM", Embedder)
 

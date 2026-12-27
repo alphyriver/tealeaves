@@ -157,7 +157,7 @@ def test_nothing_runs_before_the_owner_is_known(conn, monkeypatch, capsys):
 def test_a_declined_payload_stays_declined_after_its_kind_is_approved_or_previews_go_off(conn, gate_open):
     from tealeaves.privacy import outbound
     from tealeaves.privacy.outbound import CleanPayload
-    clean = CleanPayload({"messages": ["Person_001: hi"]}, [], "session_summary", _minted=True)
+    clean = CleanPayload({"messages": ["Person_001: hi"]}, [], "session_summary", every_check=True, _minted=True)
     job = conn.execute("INSERT INTO jobs (queue, type, dedupe_key) VALUES ('gpu', 'session_summary', 'k') "
                        "RETURNING id").fetchone()[0]
 
