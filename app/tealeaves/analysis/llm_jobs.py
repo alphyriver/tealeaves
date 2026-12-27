@@ -7,6 +7,7 @@ through privacy.outbound.send_to_outside, and the answer is turned back into rea
 """
 from __future__ import annotations
 
+import functools
 import json
 import logging
 import random
@@ -76,6 +77,16 @@ def load_prompt(name: str) -> tuple[str, str]:
     head, body = text.split("---", 1)
     version = head.split(":", 1)[1].strip()
     return f"{name}.v{version}", body.strip()
+
+
+@functools.lru_cache(maxsize=None)
+def _prompt_words() -> frozenset[str]:
+    """Capitalised words of the app's own prompts that could be a name ("Mark each loop ..."): they stay as they are in
+    the instructions to an outside model, where the only names are known ones, yours and the contact's."""
+    from ..privacy.anonymiser import caps_spans
+
+    texts = [p.read_text() for p in resources.files("tealeaves.prompts").iterdir() if p.name.endswith(".md")]
+    return frozenset(t[s:e] for t in texts for s, e, *_ in caps_spans(t))
 
 
 def fill(template: str, **kw) -> str:
@@ -174,12 +185,13 @@ class Ctx:
         schema = answer_schema or SCHEMAS[schema or job_type]
         if route == "outside":
             outbound.check_gate(self.conn, self.c)  # before the work of replacing names; send_to_outside checks again
-            clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"outside:{job_type}")
+            clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"outside:{job_type}",
+                                           every_check=True, own={"system": _prompt_words()}, numbered=True)
             msgs = [{"role": "system", "content": clean.payload["system"]},
                     {"role": "user", "content": clean.payload["user"]}]
             res = outbound.send_to_outside(self.conn, self.c, self.llm, self.job_id, job_type, clean, msgs, schema,
                                           person_ids, session_ids)
-            res = _map_strings(res, self.anon.detokenise)
+            res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
             return res, route, self.llm.outside_alias
         if self.stand_ins:
             # Same replacements as for the reviewing model, but with no preview, log or extra check.
