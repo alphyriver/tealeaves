@@ -17,7 +17,7 @@ import traceback
 from . import config as cfg
 from . import check_jobs, check_status, db, embedding, health, jobs, logs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
-from .llm import LLM, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown, embed_alias
+from .llm import LLM, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, embed_alias
 from .metrics import push
 from .privacy import gate, outbound
 
@@ -279,6 +279,8 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
     leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
+    if gate.unchecked(conn, health.RETRY_SECONDS):  # one try a minute for all of them, not for each (#467)
+        leave = tuple(set(leave) | {t for t in jobs.CHAT_TYPES if cfg.route(c, t) == "local"})
     if models_only:
         leave = tuple(set(leave) | (jobs.GPU_TYPES - jobs.CHAT_TYPES))
     held = queue == "gpu" and jobs.gpu_hold(conn) is not None  # a one-off job has the GPU (#78)
@@ -329,6 +331,13 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         jobs.hold(conn, job_id, "waiting_gate", str(e))
         conn.commit()
         log.info("[%s] %s %s", queue, job_type, e)
+    except NamesUnchecked as e:  # your own model is outside, and the text couldn't be read for names first (#467)
+        conn.rollback()
+        finish_run(conn, run_id, "held", {"reason": str(e)})
+        jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
+        gate.note_unchecked(conn)
+        conn.commit()
+        log.warning("[%s] %s job %s waits for the name checks", queue, job_type, job_id)
     except PlaceUnknown as e:  # the gateway answered, and other models may too: only this job waits, for a while (#408)
         conn.rollback()
         over = jobs.waited_for_address(conn, job_id)

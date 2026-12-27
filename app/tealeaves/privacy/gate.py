@@ -48,6 +48,8 @@ PLACE_RULES = 2  # which rules a record was made by: before #467, more addresses
 WAS_OUTSIDE_KEY = "models_were_outside"  # when one of the two was first known to have read at an outside address (#403)
 OUTSIDE = ("outside", "gateway")  # the places in either record that are outside your network
 SKIPPED_KEY = "embedding_skipped"  # when summaries or topic names last went without the embedding model (#408)
+UNCHECKED_KEY = "own_model_unchecked"  # when your own model last wasn't sent a text, for want of the name checks (#467)
+UNCHECKED_SHOWN = 300  # the pages say so this long after the last time: the worker tries once a minute
 RECORD_REFRESH_SECONDS = 600  # the worker rewrites an unchanged record this often, so readers can tell it's current
 RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the worker has stopped or can't see it
 _PLACE: dict = {}
@@ -151,7 +153,7 @@ def _reader_from_routes(routes: list[dict], alias: str) -> str:
     if any(r.get("alias") == alias for r in routes):
         return _place_from_routes(routes, alias)
     taken = [route_place(r) for r in routes if "*" in str(r.get("alias")) and fnmatchcase(alias, str(r["alias"]))]
-    return "outside" if "outside" in taken else "unlisted"
+    return "outside" if "outside" in taken or (taken and CLOUD_TAG.search(alias)) else "unlisted"
 
 
 def _reader_by_gateway(c, alias: str) -> str | None:
@@ -199,7 +201,8 @@ def _keep(conn, key: str, place: str, base: str, alias: str, sure: bool = True) 
     from .. import config as cfg
 
     old = cfg.get_state(conn, key) or {}
-    before = _surely_outside(old) and (sure or old.get("rules") == PLACE_RULES)  # earlier rules said it of these too
+    # Earlier rules said outside of one whose address isn't shown too, so while it still isn't, that isn't known
+    before = _surely_outside(old) or (old.get("place") in OUTSIDE and old.get("rules") != PLACE_RULES and sure)
     if (before or (sure and place in OUTSIDE)) and not cfg.get_state(conn, WAS_OUTSIDE_KEY) \
             and (key != EMBED_KEY or _embedded_before(conn, old)):
         cfg.set_state(conn, WAS_OUTSIDE_KEY, {"at": time.time()})  # kept: what was read there can't be called back
@@ -209,7 +212,7 @@ def _keep(conn, key: str, place: str, base: str, alias: str, sure: bool = True) 
 
 
 def _surely_outside(record: dict) -> bool:
-    return record.get("place") in OUTSIDE and bool(record.get("sure", True))
+    return record.get("place") in OUTSIDE and record.get("rules") == PLACE_RULES and bool(record.get("sure"))
 
 
 def _embedded_before(conn, old: dict) -> bool:
@@ -242,8 +245,6 @@ def record_place(conn, c) -> str | None:
     """The worker's part (#102): read the gateway's routes and record where your own model runs, for the web app and
     the MCP server, which hold no key for the gateway. None, and nothing written, when the gateway doesn't answer here
     either: the last record then ages out to unknown, unless it says outside."""
-    from .. import config as cfg
-
     base, alias = _whose(c)
     if gateway_outside(c):
         place = "outside"
@@ -251,10 +252,9 @@ def record_place(conn, c) -> str | None:
         return None
     elif place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
         place = "unknown"
-    sure = place != "unlisted"
     if place == "unknown" and _kept(conn, PLACE_KEY, base, alias) == "outside":
-        # it can't be told now, so it stays outside until the gateway says otherwise (#467)
-        place, sure = "outside", bool(cfg.get_state(conn, PLACE_KEY).get("sure", True))
+        return "outside"  # it can't be told now: the record stays as it is until the gateway says otherwise (#467)
+    sure = place != "unlisted"
     place = place if sure else "outside"
     _keep(conn, PLACE_KEY, place, base, alias, sure)
     return place
@@ -310,9 +310,24 @@ def were_outside(conn, c) -> str | None:
     may while your own model is only treated as outside, because the gateway doesn't say where it runs. Or None."""
     from .. import config as cfg
 
-    if cfg.get_state(conn, WAS_OUTSIDE_KEY) or _surely_outside(cfg.get_state(conn, PLACE_KEY) or {}) or gateway_outside(c):
+    rec = cfg.get_state(conn, PLACE_KEY) or {}
+    if cfg.get_state(conn, WAS_OUTSIDE_KEY) or _surely_outside(rec) or gateway_outside(c):
         return "did"
-    return "may" if reader_outside(c) else None
+    return "may" if rec.get("place") in OUTSIDE or reader_outside(c) else None
+
+
+def note_unchecked(conn) -> None:
+    """A text for your own model, which is outside your network, couldn't be read for names first (#467)."""
+    from .. import config as cfg
+
+    cfg.set_state(conn, UNCHECKED_KEY, time.time())
+
+
+def unchecked(conn, seconds: float) -> bool:
+    """Whether that last happened less than seconds ago."""
+    from .. import config as cfg
+
+    return 0 <= time.time() - float(cfg.get_state(conn, UNCHECKED_KEY) or 0) < seconds
 
 
 # ---------------------------------------------------------------- models that read names (#408)

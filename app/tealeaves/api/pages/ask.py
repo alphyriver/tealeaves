@@ -94,6 +94,7 @@ def ask_question(request: Request, qid: int):
         convs = ask_store.conversations(conn, q["read"])
         ahead = ask_store.jobs_ahead(conn, q["job_id"]) if q["state"] == "waiting" else 0
         hold = _gpu_paused(conn, tz) if q["state"] == "waiting" else None
+        unchecked = gate.unchecked(conn, gate.UNCHECKED_SHOWN)
         c = cfg.Config.load(conn)
         hours = schedules.analysis(c, datetime.now(tz)) if q["state"] == "waiting" else None
         indexing, refused = c.get("analysis.embeddings", True), gate.embedding_refused(conn, c)
@@ -106,7 +107,7 @@ def ask_question(request: Request, qid: int):
     others = sorted((c for s, c in convs.items() if s not in q["cited"]), key=lambda c: c["started"])
     return render(request, "ask_question.html", q=q, cited=cited, others=others,
                   missing=len(q["read"]) - len(convs), ahead=ahead, hold=hold, hours=hours, tz=str(tz), indexing=indexing,
-                  refused=refused)
+                  refused=refused, unchecked=unchecked)
 
 
 @router.post("/ask/{qid}/delete")

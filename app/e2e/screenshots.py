@@ -126,6 +126,16 @@ def _embedding(place: str | None) -> None:
                                                  "alias": c.get("analysis.models.embed"), "at": time.time()})
 
 
+def _unchecked(on: bool) -> None:
+    """Text for your own model, at an outside address, that waits for the name checks (#467)."""
+    from tealeaves import db
+    from tealeaves.privacy import gate
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.UNCHECKED_KEY}",))
+        if on:
+            gate.note_unchecked(conn)
+
+
 _REAL_RECALL = []
 
 
@@ -479,6 +489,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("status-embedding-outside", "/status", {"embedding": "outside"}),
+        ("status-names-unchecked", "/status", {"unchecked": True}),
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
@@ -673,6 +684,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
     _embedding(setup.get("embedding"))
+    _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))
     _indexing_again(setup.get("indexing_again", False))
     _source_gone(seeded, setup.get("source_gone", False))

@@ -47,8 +47,8 @@ class PlaceUnknown(ModelServerDown):
 
 
 class NamesUnchecked(PlaceUnknown):
-    """Text for your own model was not sent, because that model is outside your network and the name-detection model
-    couldn't read the text for names first (#467). The job waits until it can."""
+    """Text for your own model was not sent, because that model is outside your network and the text couldn't be read
+    for names first: by the name-detection model, or with saved finds that this key can't read (#467). The job waits."""
 
 
 class ModelTooSlow(LLMError):
