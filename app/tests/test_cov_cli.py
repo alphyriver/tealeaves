@@ -128,6 +128,7 @@ def test_push_metrics_prints_what_was_sent(conn, monkeypatch, capsys):
             return httpx.Response(204, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(push.httpx, "Client", FakeHTTP)
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://victoriametrics:8428")
     _run("push-metrics")
     res = _last_json(capsys.readouterr().out)
     assert res["samples"] >= 2  # at least the two jobs-pending gauges
@@ -211,11 +212,13 @@ def test_anonymiser_eval_on_the_archive_counts_misses_of_names_treated_as_unknow
     assert out.splitlines() == [
         "3 mentions of 2 contacts' first names and nicknames in 2 messages, treated as unknown names",
         "  Presidio and the sweep: 0 caught (0.0%), 3 missed (2 of them capitalised)",
-        "  with the capitalised-word pass (the reviewing model's label tasks): 2 caught (66.7%), 1 missed"]
+        "  with the capitalised-word pass: 3 caught (100.0%), 0 missed"]   # "espie" too, beside "Espie"
     assert "sperant" not in out.lower() and "espie" not in out.lower()
     state = cfg.get_state(conn, "anonymiser_archive_recall")
-    assert (state["mentions"], state["missed"], state["missed_with_caps"], state["sweep"]) == (3, 3, 1, False)
+    assert (state["mentions"], state["missed"], state["missed_with_caps"], state["sweep"]) == (3, 3, 0, False)
     assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0
+    conn.execute("UPDATE messages SET body = 'see you later, espie' WHERE body LIKE 'see you later%'")   # in lower case alone
+    conn.commit()
     with pytest.raises(SystemExit) as e:
         _run("anonymiser-eval", "--archive", "--no-sweep", "--min", "0.9")
     assert e.value.code == 1
@@ -304,7 +307,7 @@ def test_anonymiser_eval_on_the_archive_measures_a_name_model(conn, secrets, mon
     assert out.splitlines()[3:] == [
         "  the name model alone (gliner, test/gliner): 2 caught (66.7%); written in lower case 1 of 1 (100.0%)",
         "  with the name model, Presidio and the sweep: 2 caught (66.7%), 1 missed (1 of them capitalised)",
-        "  with the name model and the capitalised-word pass (the reviewing model's label tasks): 3 caught (100.0%); written in "
+        "  with the name model and the capitalised-word pass, as everything that leaves with text in it: 3 caught (100.0%); written in "
         "lower case 1 of 1 (100.0%)",
         f"  people a trained model never saw: {'3 of 3 (100.0%)' if held else 'none'} mentions caught by everything "
         f"together",
@@ -379,8 +382,9 @@ def test_anonymiser_eval_stops_without_saving_when_the_name_model_fails_once(con
 def test_anonymiser_eval_says_when_the_extra_check_didnt_answer(conn, secrets, no_presidio, monkeypatch, capsys, model):
     import tealeaves.llm
     from tealeaves import config as cfg
-    from tealeaves.privacy import anonymiser, names
+    from tealeaves.privacy import anonymiser, gate, names
     _archive_with_names(conn)
+    monkeypatch.setattr(gate, "reader_model", lambda c: {"model": "ollama/reader", "revision": None})
 
     class Sweep:
         def __init__(self, c, conn=None):
@@ -518,6 +522,43 @@ def test_the_measurement_reads_what_training_reads_and_keeps_the_other_passes(co
         _run("anonymiser-eval", "--archive", "--no-sweep", "--name-model", "gliner")
     state = cfg.get_state(conn, "anonymiser_archive_recall")
     assert state["mentions"] == 3 and state["passes"] == gate.passes(cfg.Config.load(conn))
+
+
+def test_a_measurement_is_dropped_when_another_model_was_put_behind_the_name_meanwhile(conn, secrets, monkeypatch, capsys):
+    """#457: half of the figure would be the old model's."""
+    from tealeaves import config as cfg
+    from tealeaves import llm
+    from tealeaves.privacy import gate, names
+
+    class Quiet:
+        def complete_json(self, *a, **k):
+            return {"items": []}
+
+    _archive_with_names(conn)
+    model = _NameModel(["espie"])
+    model.kind, model.name = "gliner", "test/gliner"
+    monkeypatch.setattr(names, "load", lambda c, kind: model)
+    monkeypatch.setattr(llm, "LLM", lambda c, conn=None: Quiet())
+    behind = {"now": iter([])}
+    monkeypatch.setattr(gate, "reader_model", lambda c: next(behind["now"], None))
+
+    def measure(*models):
+        behind["now"] = iter([m and {"model": m, "revision": None} for m in models])
+        with pytest.raises(SystemExit) as e:
+            _run("anonymiser-eval", "--archive", "--name-model", "gliner")
+        return e.value.code
+
+    assert "another model was put behind" in measure("a", "b")
+    assert cfg.get_state(conn, "anonymiser_archive_recall") is None
+    assert "another model was put behind" in measure("a", None)
+    assert cfg.get_state(conn, "anonymiser_archive_recall") is None
+    measure("a", "a")
+    assert cfg.get_state(conn, "anonymiser_archive_recall")["made_with"]["reader"] == {"model": "a", "revision": None}
+    assert gate.UNKNOWN_READER not in capsys.readouterr().out
+    measure(None, None)   # the counts are still worth reading
+    assert gate.UNKNOWN_READER in capsys.readouterr().out
+    conn.rollback()
+    assert cfg.get_state(conn, "anonymiser_archive_recall")["made_with"]["reader"] is None
 
 
 def test_a_hyphenated_name_half_replaced_counts_as_missed_on_the_archive(conn, secrets):
@@ -750,6 +791,7 @@ def _seed_sessions(conn, n_sessions=2, per_session=6):
     return sids
 
 
+@pytest.mark.usefixtures("models_here")
 def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkeypatch, capsys):
     import tealeaves.llm
     from tealeaves import checks
@@ -791,6 +833,7 @@ def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkey
     assert seen[0][1][1]["content"].count("Ana Example") == 3
 
 
+@pytest.mark.usefixtures("models_here")
 def test_model_bakeoff_with_nothing_valid_says_so(conn, secrets, monkeypatch):
     import tealeaves.llm
     _seed_sessions(conn)
@@ -820,6 +863,7 @@ def test_python_dash_m_runs_main(tmp_path, monkeypatch, capsys):
     assert _last_json(capsys.readouterr().out)["chats"] == 18
 
 
+@pytest.mark.usefixtures("models_here")
 def test_slots_check_compares_one_at_a_time_with_several_at_once(conn, secrets, monkeypatch, capsys):
     import tealeaves.__main__ as cli
     import tealeaves.llm
@@ -855,6 +899,7 @@ def test_slots_check_compares_one_at_a_time_with_several_at_once(conn, secrets, 
     assert e.value.code == 1 and "Some answers changed: keep analysis.model_slots at 1." in capsys.readouterr().out
 
 
+@pytest.mark.usefixtures("models_here")
 def test_slots_check_needs_conversations_and_reads_no_gpu_quietly(conn, secrets, monkeypatch):
     import subprocess
     import tealeaves.__main__ as cli

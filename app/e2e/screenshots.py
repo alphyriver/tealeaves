@@ -15,11 +15,14 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import quote_plus
 
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
-TELEGRAM = {"state": "logged_in"}  # what the stood-in Telegram account says, changed between pages
+TELEGRAM = {"state": "logged_in", "keys": None}  # what the stood-in Telegram account says, changed between pages
+OTHER_KEY: list[str] = []  # the stand-in of the find that _other_key saved
 
 
 def _secrets(folder: Path) -> None:
@@ -30,9 +33,26 @@ def _secrets(folder: Path) -> None:
     (folder / "admin_password").write_text("demo-admin-password")
 
 
+def _stand_in_keys(folder: Path) -> None:
+    """The recovery checklist (#405) names where an install keeps its keys, not this run's own folder."""
+    from tealeaves import recovery
+    real = recovery.items
+    recovery.items = lambda conn, c: [replace(i, command=i.command.replace(str(folder), "/run/secrets/tealeaves"))
+                                      for i in real(conn, c)]
+
+
+def _s3_keys(on: bool) -> None:
+    """Made-up keys for S3, or none: pictures are kept there only once it has both (#405)."""
+    for name in ("s3_access_key", "s3_secret_key"):
+        p = Path(os.environ["SECRETS_DIR"]) / name
+        p.write_text("demo") if on else p.unlink(missing_ok=True)
+
+
 def _stand_in_telegram() -> None:
     from tealeaves import telegram_account as tg
-    tg.api_credentials = lambda: (1, "demo")
+    real_keys = tg.api_keys
+    tg.api_keys = lambda: TELEGRAM["keys"] or real_keys()
+    tg.api_credentials = lambda: None if TELEGRAM["keys"] else (1, "demo")
     tg.state = lambda store: TELEGRAM["state"]
     real_load = tg.DbStore.load
 
@@ -92,6 +112,30 @@ def _reader(place: str | None) -> None:
     gate.reader_place = _REAL_READER_PLACE[0] if place is None else (lambda c: place)
 
 
+def _embedding(place: str | None) -> None:
+    """Where the embedding model runs (#408), as the worker records it every minute: at an address outside your
+    network, or no record."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    from tealeaves.privacy import gate
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.EMBED_KEY}",))
+        if place:
+            c = cfg.Config.load(conn)
+            cfg.set_state(conn, gate.EMBED_KEY, {"place": place, "base_url": c.get("llm.base_url"),
+                                                 "alias": c.get("analysis.models.embed"), "at": time.time()})
+
+
+def _unchecked(on: bool) -> None:
+    """Text for your own model, at an outside address, that waits for the names service (#467)."""
+    from tealeaves import db
+    from tealeaves.privacy import gate
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.UNCHECKED_KEY}",))
+        if on:
+            gate.note_unchecked(conn)
+
+
 _REAL_RECALL = []
 
 
@@ -100,6 +144,7 @@ def _measured_in_groups(on: bool) -> None:
     from tealeaves import config as cfg
     from tealeaves import db
     from tealeaves.privacy import gate
+    gate.reader_model = lambda c: {"model": "openai/qwen2.5-14b-instruct", "route": "demo", "revision": "demo"}
     key = "anonymiser_archive_recall"
     with db.tx() as conn:
         if not _REAL_RECALL:
@@ -113,19 +158,48 @@ def _measured_in_groups(on: bool) -> None:
                      "trained_at": "2026-01-01T00:00:00+00:00", "archive_id": cfg.archive_id(conn)}
             both = {"sweep": True, "model": model, "at": time.time()}
             cfg.set_state(conn, key, both)
+            c = cfg.Config.load(conn)
             cfg.set_state(conn, gate.GROUPS_KEY, {**both, "held_out_mentions": 214, "held_out_missed": 5,
-                                                  "passes": gate.passes(cfg.Config.load(conn))})
+                                                  "passes": gate.passes(c), "made_with": gate.made_with(c)})
 
 
 def _backup(state: str) -> None:
-    """The newest backup try: "ok" (last night's, from the seed) or "failed" (a try after it that failed, #4)."""
+    """The newest backup try: "ok" (last night's, from the seed) or "failed" (a try after it that failed, #4), or "weekly"
+    (one whose weekly copy went wrong, #470); or "quiet", a backup service that hasn't said a word for five days (#396)."""
     from tealeaves import db
     with db.tx() as conn:
         conn.execute("DELETE FROM backups WHERE status = 'failed'")
+        conn.execute("UPDATE settings SET updated_at = now() - make_interval(days => %s) WHERE key = 'state.backup_schedule'",
+                     (5 if state == "quiet" else 0,))
         if state == "failed":
             conn.execute("""INSERT INTO backups (status, started_at, finished_at, error)
                             VALUES ('failed', now() - interval '20 minutes', now() - interval '19 minutes',
                                     'pg_dump or age stopped with exit 1')""")
+        elif state == "weekly":
+            conn.execute("""INSERT INTO backups (status, started_at, finished_at, file, bytes, error)
+                            SELECT 'failed', now() - interval '20 minutes', now() - interval '19 minutes', file, bytes,
+                                   'the daily copy is good, but the weekly copy couldn''t be put in /backups/weekly'
+                            FROM backups WHERE status = 'done' ORDER BY id DESC LIMIT 1""")
+
+
+def _server_token(on: bool) -> None:
+    """Whether the server token works, as its button on the Apps page sets it (#372)."""
+    from tealeaves import config as cfg, db
+    with db.tx() as conn:
+        cfg.set_ui_setting(conn, "mcp.server_token", on)
+
+
+def _other_key(on: bool) -> None:
+    """A saved find that another pseudonym.key encrypted, as after a restore without the key (#251), or none."""
+    from cryptography.fernet import Fernet
+    from tealeaves import config as cfg, db
+    from tealeaves.privacy import anonymiser as an
+    with db.tx() as conn:
+        if OTHER_KEY:
+            conn.execute("DELETE FROM pseudonyms WHERE token = %s", (OTHER_KEY.pop(),))
+        if on:
+            OTHER_KEY.append(an.Anonymiser(conn, cfg.Config.load(conn), keyring=an.Keyring(Fernet.generate_key().decode()),
+                                           name_detector=None).token_for("person", "Zorbelina", "presidio"))
 
 
 def _gpu_hold(on: bool) -> None:
@@ -172,11 +246,22 @@ def _requests(on: bool) -> None:
 
     from tealeaves import db
     from tealeaves.privacy import outbound
-    talk = [{"at": "19:02", "from": "Person_001", "text": "Are you free on Saturday? Place_003 has a table at seven."},
-            {"at": "19:05", "from": "Me", "text": "Yes, see you there."}] * 14
-    waiting = [("topics", "outside", {"summaries": ["They made plans for the weekend."] * 30, "topics_so_far": ["Travel"]}),
-               ("session_summary", "outside", {"messages": talk}),
-               ("check_labels", "mcp", {"conversations": [{"messages": talk[:6]}] * 4})]
+    from e2e import demo_conversations as demo
+    from tealeaves.analysis.llm_jobs import fill, load_prompt
+    from e2e.seed import EXPORT_END
+    talks = [[{"at": f"Day 0 {at:%a %H:%M}", "from": "Self" if who == demo.ME else "Person_001", "text": demo.stand_ins(text)}
+              for who, at, text in demo.timed(talk, EXPORT_END)] for talk in demo.CONVERSATIONS]
+    # The bodies as the jobs make them: a prompt and what it is about, as text, for the outside model
+    waiting = [("topics", "outside", {
+                    "system": fill(load_prompt("topics")[1], owner="Self", other="Person_001"),
+                    "user": "\n".join(f"S{n} ({demo.starts(c, EXPORT_END):%Y-%m}): {demo.stand_ins(c['summary'])} "
+                                      f"[topics: {', '.join(c['topics'])}]" for n, c in enumerate(demo.of("Mei Ling Tan"), start=1))},
+                {"summaries": len(demo.of("Mei Ling Tan"))}),
+               ("session_summary", "outside", {
+                    "system": fill(load_prompt("session_summary")[1], owner="Self"),
+                    "user": "\n".join(f"[{line['at']}] {line['from']}: {line['text']}" for line in talks[0])},
+                {"messages": len(talks[0])}),
+               ("check_labels", "mcp", {"conversations": [{"messages": lines[:6]} for lines in talks[:4]]}, None)]
     with db.tx() as conn:
         conn.execute("DELETE FROM outbound_pending")
         conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'demo-request-%'")
@@ -184,21 +269,69 @@ def _requests(on: bool) -> None:
         outbound.revoke_type(conn, "person_labels")
         if not on:
             return
-        for i, (kind, to, body) in enumerate(waiting):
+        for i, (kind, to, body, holds) in enumerate(waiting):
             job = conn.execute("""INSERT INTO jobs (queue, type, scope, dedupe_key, status) VALUES
                                   ('gpu', %s, '{}', %s, 'awaiting_approval') RETURNING id""",
                                (kind, f"demo-request-{i}")).fetchone()[0]
             conn.execute("""INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, created_at)
                             VALUES (%s, %s, %s, %s, %s, now() - interval '40 minutes')""",
-                         (job, kind, to, Jsonb({"hash": f"demo-{i}", "body": body}), Jsonb([{"token": "Person_001"}])))
+                         (job, kind, to, Jsonb({"hash": f"demo-{i}", "body": body, **({"holds": holds} if holds else {})}),
+                          Jsonb([{"token": "Person_001"}])))
         outbound.approve_type(conn, "person_labels")
         for i in range(60):
             conn.execute("""INSERT INTO outbound_log (at, destination, purpose, payload_hash, token_count, approved_by,
                                                       what, size_bytes, caught)
-                            VALUES (now() - %s * interval '5 hours', 'outside', 'person_labels', 'demo-sent', %s, %s,
+                            VALUES (now() - %s * interval '5 hours', 'outside', 'outside:person_labels', 'demo-sent', %s, %s,
                                     %s, %s, %s)""",
                          (i + 1, 1400 + 130 * (i % 7), "preview" if i % 3 == 0 else "job_type_approval",
-                          f"How someone comes across: {20 + i % 9} messages", 5600, 2 if i % 4 == 1 else 0))
+                          outbound.describe("outside:person_labels", None, {"summaries": 40 + 9 * (i % 5), "messages": 150}), 5600, 2 if i % 4 == 1 else 0))
+
+
+def _imported(seeded: dict, how: str | None) -> None:
+    """The import a page is about (#404): the seed's own as one from before reasons were kept ("older"), or a first
+    Telegram pull with every kind of thing to say ("pull"), an upload that is still being read ("running"), or neither."""
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM imports WHERE file_name IN ('demo-report', 'demo-export.json')")
+        for pid, own in _REPORT.pop("renamed", {}).items():
+            conn.execute("UPDATE persons SET display_name = %s WHERE id = %s", (own, pid))
+        first = conn.execute("SELECT min(id) FROM imports").fetchone()[0]
+        kept = _REPORT.setdefault("seed", conn.execute("SELECT report FROM imports WHERE id = %s", (first,)).fetchone()[0])
+        conn.execute("UPDATE imports SET report = %s WHERE id = %s", (None if how == "older" else Jsonb(kept), first))
+        _REPORT["shown"] = first
+        if how == "running":
+            _REPORT["shown"] = conn.execute(
+                """INSERT INTO imports (platform, source, file_name, status, started_at) VALUES
+                   ('telegram', 'desktop_json', 'demo-export.json', 'running', now() - interval '4 minutes')
+                   RETURNING id""").fetchone()[0]
+        if how != "pull":
+            return
+        # Four people from the groups, as if they were two names that came in twice
+        four = conn.execute("""SELECT p.id, p.display_name FROM persons p JOIN messages m ON m.sender_person_id = p.id
+                               WHERE NOT m.is_me AND NOT p.tracked GROUP BY p.id ORDER BY count(*), p.id
+                               LIMIT 4""").fetchall()
+        _REPORT["renamed"] = dict(four)
+        twice = [[four[0][0], four[1][0]], [four[2][0], four[3][0]]]
+        for keeps, takes in twice:
+            conn.execute("""UPDATE persons SET display_name = (SELECT display_name FROM persons WHERE id = %s)
+                            WHERE id = %s""", (keeps, takes))
+        _REPORT["shown"] = conn.execute(
+            """INSERT INTO imports (platform, source, file_name, status, started_by, chats_total, chats_done, messages_new,
+                                    messages_updated, messages_seen, chats_skipped, started_at, finished_at, report)
+               VALUES ('telegram', 'api', 'demo-report', 'done', 'pull_now', 55, 55, 18412, 6, 18950, 14,
+                       now() - interval '26 hours', now() - interval '25 hours 18 minutes', %s) RETURNING id""",
+            (Jsonb({"read": {"direct": 32, "group": 9}, "first": "2019-03-02T09:00:00+00:00",
+                    "last": "2026-12-01T13:00:00+00:00", "group_limit": 50,
+                    "skipped": {"channel": 8, "group_size": 3, "bot": 1, "saved_messages": 1, "excluded": 1},
+                    "not_pulled": {"off": 23, "deleted": 1}, "history_from": "2019-01-01",
+                    "left_out": {"before": 240, "forgotten": 12},
+                    "unread": {"photo": 1204, "sticker": 610, "voice_message": 87, "video_file": 45, "file": 12, "poll": 2},
+                    "same_name": twice}),)).fetchone()[0]
+
+
+_REPORT = {}
 
 
 LONG_NAMES = ("Maximiliana-Konstantina Featherstonehaugh-Cholmondeley van der Westhuizen",
@@ -218,10 +351,11 @@ def _long_names(seeded: dict, on: bool) -> None:
                 conn.execute(f"UPDATE {table} SET {column} = %s WHERE {key} = %s", (name if on else own, pid))
 
 
-def _first_waiting() -> int:
+def _waiting(n: int) -> int:
     from tealeaves import db
     with db.tx() as conn:
-        return (conn.execute("SELECT min(id) FROM outbound_pending").fetchone()[0] or 0)
+        row = conn.execute("SELECT id FROM outbound_pending ORDER BY id OFFSET %s LIMIT 1", (n,)).fetchone()
+        return row[0] if row else 0
 
 
 def _kept_out(on: bool) -> None:
@@ -248,6 +382,24 @@ def _uploaded(on: bool) -> None:
                             SELECT platform_chat_id, 'direct', title, (SELECT max(sent_at) FROM messages WHERE chat_id = chats.id),
                                    true, now() - interval '30 days'
                             FROM chats WHERE title = 'Siew Hua Ong' ON CONFLICT DO NOTHING""")
+
+
+def _indexing_again(on: bool) -> None:
+    """Another embedding model in place (#390), with a third of the conversations indexed by it so far and a question
+    answered meanwhile. Or everything indexed by the model in place, as the seed left it."""
+    from tealeaves import db
+    with db.tx() as conn:
+        seeded = conn.execute("SELECT min(id) FROM embedding_models").fetchone()[0]
+        conn.execute("UPDATE embeddings SET embedding_model_id = %s", (seeded,))
+        conn.execute("DELETE FROM embedding_models WHERE id <> %s", (seeded,))
+        conn.execute("""UPDATE findings SET input_ref = input_ref #- '{fit,not_indexed}'
+                        WHERE id = (SELECT finding_id FROM questions WHERE id = 1)""")
+        if on:
+            new = conn.execute("""INSERT INTO embedding_models (name, current_since, alias)
+                                  VALUES ('openai/another-embedder', now(), 'local-embed') RETURNING id""").fetchone()[0]
+            conn.execute("UPDATE embeddings SET embedding_model_id = %s WHERE id %% 3 = 0", (new,))
+            conn.execute("""UPDATE findings SET input_ref = jsonb_set(input_ref, '{fit,not_indexed}', '3')
+                            WHERE id = (SELECT finding_id FROM questions WHERE id = 1)""")
 
 
 def _read_in_part(seeded: dict, on: bool) -> None:
@@ -344,7 +496,19 @@ def _deploy(on: bool) -> None:
 ENV_SET = {"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "4", "TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM": "false",
            "TEALEAVES__FILTERS__INCLUDE_CHANNELS": "true",
            "TEALEAVES__LLM__MODEL_SERVER__KIND": "openai", "TEALEAVES__LLM__MODEL_SERVER__URL": "http://192.168.1.20:8080"}
+ENV_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ANALYSIS__LLM_HOURS": "22:00-06:00"}
 ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
+
+S3_ON = {"TEALEAVES__STORAGE__PHOTOS": "s3", "TEALEAVES__STORAGE__S3__ENDPOINT": "https://s3.example.com",
+         "TEALEAVES__STORAGE__S3__BUCKET": "tealeaves-pictures", "TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED": "true"}
+
+
+def _tried(days_ago: int | None) -> None:
+    """The day a restore was last tried (#405), this many days ago, or none recorded."""
+    from tealeaves import db, recovery
+    today = datetime.now(timezone.utc).date()
+    with db.tx() as conn:
+        recovery.record(conn, (today - timedelta(days=days_ago)).isoformat() if days_ago else "", today)
 
 
 def _env(values: dict | None) -> None:
@@ -362,6 +526,7 @@ def _oidc(on: bool) -> None:
 
 def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     """(name, path, setup): every page, plus the states 0.6.1 changed."""
+    from tealeaves.metrics import push
     mei, chat = seeded["people"]["Mei Ling Tan"], seeded["chat"]
     tracked = list(seeded["people"].values())
     edit_event = f"/events?edit={seeded['event']}"
@@ -372,7 +537,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("status", "/status", {}),
         ("menu-open", "/people", {"menu_open": True}),
         ("status-backup-failed", "/status", {"backup": "failed"}),
+        ("status-backup-no-weekly", "/status", {"backup": "weekly"}),
+        ("recovery", "/status/recovery", {}),
+        ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
+        ("status-embedding-outside", "/status", {"embedding": "outside"}),
+        ("status-names-unchecked", "/status", {"unchecked": True}),
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
@@ -381,6 +551,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people-selected-dark", "/people", {"select": 2, "dark": True}),
         ("people-tracked-selected", "/people?tracked=all#tracked", {"select": 1}),
         ("people-done", f"/people?done=track&ids={tracked[0]}.{tracked[1]}#done", {}),
+        ("people-figures-left", "/people?msg=" + quote_plus(  # after forgetting someone (#430)
+            "Forgotten. 212 messages and everything made from them are deleted, and later imports leave this person out."
+            + push._still_there("their figures", [17], "http://192.168.1.10:8428 didn't answer or refused", "that VictoriaMetrics")), {}),
         ("people-merge", f"/people/merge?id={tracked[0]}&id={tracked[1]}&id={tracked[2]}", {}),
         ("person", f"/people/{mei}", {}),
         ("person-dark", f"/people/{mei}", {"dark": True}),
@@ -414,12 +587,16 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-answered-dark", "/ask/1", {"dark": True}),
         ("ask-answered-outdated", "/ask/3", {}),
         ("ask-kept-out", "/ask", {"keep_out": True}),
+        ("ask-indexing-again", "/ask", {"indexing_again": True}),
+        ("ask-answered-indexing-again", "/ask/1", {"indexing_again": True}),
+        ("ask-embedding-outside", "/ask", {"embedding": "outside"}),
         ("ask-refused", "/ask", {"fill": {"[name=question]": "When did we last talk about moving?",
                                           "[name=date_from]": "2026-06-30", "[name=date_to]": "2026-06-01"},
                                  "press": ".askform button"}),
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
+        ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         ("chats", "/chats", {}),
@@ -438,13 +615,25 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chats-read-only", "/chats", {"session": "user", "deploy": True}),
         ("chat", f"/chats/{chat}", {}),
         ("chat-dark", f"/chats/{chat}", {"dark": True}),
+        ("chat-older", f"/chats/{chat}?page=2", {}),  # the second page of its conversations (#450)
         ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
         ("chat-delete", f"/chats/{chat}/delete", {}),
+        ("person-forget", f"/people/{mei}", {"open": "#forget > summary"}),
         ("import-history", "/import/history", {}),
+        ("import-one", "/import/history/shown", {}),
+        ("import-one-pull", "/import/history/shown", {"imported": "pull"}),
+        ("import-one-pull-dark", "/import/history/shown", {"imported": "pull", "dark": True}),
+        ("import-one-running", "/import/history/shown", {"imported": "running"}),
+        ("import-names", "/import/history/shown/names", {"imported": "pull"}),
+        ("import-one-older", "/import/history/shown", {"imported": "older"}),
         ("import", "/import", {"telegram": "logged_in"}),
         ("import-dark", "/import", {"telegram": "logged_in", "dark": True}),
         ("import-nightly", "/import", {"telegram": "logged_in", "new_chats": True}),
         ("import-not-connected", "/import", {"telegram": "logged_out"}),
+        ("import-no-keys", "/import", {"telegram": "logged_out", "telegram_keys": {
+            "TELEGRAM_API_ID": "missing", "TELEGRAM_API_HASH": "missing"}}),
+        ("import-one-key", "/import", {"telegram": "logged_out", "telegram_keys": {
+            "TELEGRAM_API_ID": "found", "TELEGRAM_API_HASH": "missing"}}),
         ("import-wrong-file", "/import?upload_error=not_export", {"telegram": "logged_in"}),
         ("requests", "/requests", {}),
         ("requests-dark", "/requests", {"dark": True}),
@@ -458,20 +647,29 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
                                              "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
                                                      "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
         ("requests-preview", "/requests/waiting/first", {"requests": True}),
+        ("requests-preview-conversation", "/requests/waiting/second", {"requests": True}),
         ("requests-preview-dark", "/requests/waiting/first", {"requests": True, "dark": True}),
         ("requests-sent", "/requests/sent", {"requests": True}),
         ("requests-sent-dark", "/requests/sent", {"requests": True, "dark": True}),
         ("requests-checks", "/requests/checks", {}),
         ("requests-checks-dark", "/requests/checks", {"dark": True}),
+        ("requests-checks-outside", "/requests/checks", {"reader": "outside"}),
         ("requests-checks-text", "/requests/checks?text=Lunch+with+Mei+Ling+Tan+at+noon%3F", {}),
         ("requests-names", "/requests/names", {}),
         ("requests-names-dark", "/requests/names", {"dark": True}),
+        ("requests-names-other-key", "/requests/names", {"other_key": True, "open": ".folded > summary"}),
         ("settings", "/settings", {}),
         ("settings-dark", "/settings", {"dark": True}),
         ("settings-account", "/settings/account", {}),
         ("settings-account-dark", "/settings/account", {"dark": True}),
         ("settings-importing", "/settings/importing", {}),
         ("settings-importing-dark", "/settings/importing", {"dark": True}),
+        ("settings-schedules", "/settings/schedules", {}),
+        ("settings-schedules-dark", "/settings/schedules", {"dark": True}),
+        ("settings-schedules-hours", "/settings/schedules", {"choose": 'input[name="analysis.llm_hours"][value=between]'}),
+        ("settings-schedules-zones", "/settings/schedules", {"env": ENV_ZONE}),  # the backup's clock is another one (#396)
+        ("settings-schedules-waiting", "/settings/schedules", {"backup": "quiet", "telegram": "logged_out", "new_chats": True}),
+        ("settings-schedules-zones-dark", "/settings/schedules", {"dark": True, "env": ENV_ZONE}),
         ("settings-analysis", "/settings/analysis", {}),
         ("settings-analysis-dark", "/settings/analysis", {"dark": True}),
         ("settings-sharing", "/settings/sharing", {}),
@@ -481,7 +679,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
          {"dark": True, "choose": 'input[name="analysis.outside.enabled"][value=True]'}),
         ("settings-server", "/settings/server", {}),
         ("settings-server-dark", "/settings/server", {"dark": True}),
-        ("settings-server-outside", "/settings/server", {"reader": "outside"}),
+        ("settings-server-outside", "/settings/server", {"reader": "outside", "open": "#config-yaml > summary"}),
+        ("settings-server-embedding-outside", "/settings/server", {"embedding": "outside", "open": "#config-yaml > summary"}),
         ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
@@ -489,6 +688,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("apps", "/apps", {"heartbeat": 0.2}),
         ("apps-dark", "/apps", {"dark": True}),
         ("apps-revoke", "/apps", {"open": ".revoke > summary"}),
+        ("apps-server-token-off", "/apps", {"server_token": False}),
         ("apps-not-answering", "/apps", {"heartbeat": 10}),
         # the live check (#17): pointed at this web app's own /healthz, which answers like the MCP server's; and at a
         # port nothing listens on
@@ -533,6 +733,7 @@ def start() -> tuple:
     from e2e.seed import seed
     seeded = seed()
     _stand_in_telegram()
+    _stand_in_keys(secrets)
     port = _free_port()
     server = _serve(port)
     return seeded, port, server, _sign_in_setup()
@@ -541,12 +742,19 @@ def start() -> tuple:
 def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     """The database and settings as this page's setup asks, and the page's path."""
     TELEGRAM["state"] = setup.get("telegram", "logged_in")
+    TELEGRAM["keys"] = setup.get("telegram_keys")
     _heartbeat(setup.get("heartbeat", 0.2))
     _mcp_url(setup.get("mcp_url"), port)
     _backup(setup.get("backup", "ok"))
+    _server_token(setup.get("server_token", True))
+    _other_key(setup.get("other_key", False))
+    _tried(setup.get("tried_days_ago"))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
+    _embedding(setup.get("embedding"))
+    _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))
+    _indexing_again(setup.get("indexing_again", False))
     _source_gone(seeded, setup.get("source_gone", False))
     _keep_out(seeded["chat"], setup.get("keep_out", False))
     _skip_group(setup.get("skip_group"))
@@ -555,12 +763,16 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _oidc(setup.get("oidc", False))
     _deploy(setup.get("deploy", False))
     _env(setup.get("env"))
+    _s3_keys(setup.get("s3_keys", False))
     _new_chats(setup.get("new_chats", False))
     _kept_out(setup.get("kept_out", False))
     _uploaded(setup.get("uploaded", False))
     _requests(setup.get("requests", False))
     _long_names(seeded, setup.get("long_names", False))
-    return path.replace("/waiting/first", f"/waiting/{_first_waiting()}")
+    _imported(seeded, setup.get("imported"))
+    for n, which in enumerate(("first", "second")):
+        path = path.replace(f"/waiting/{which}", f"/waiting/{_waiting(n)}")
+    return path.replace("/history/shown", f"/history/{_REPORT['shown']}")
 
 
 def arrange(page, setup: dict) -> None:

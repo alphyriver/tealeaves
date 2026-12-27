@@ -16,14 +16,13 @@ Free text, such as a conversation or a summary, goes out only while every privac
 ## Send a job to an outside model
 
 1. Choose the model with `LLM_OUTSIDE` in `.env`. Any model LiteLLM supports works, written as its
-   [provider and model](https://docs.litellm.ai/docs/providers), such as `openai/<model>`, `anthropic/<model>` or
-   `mistral/<model>`. With `app/docker-compose.yml`, change the `outside-reader` lines in LiteLLM's file instead.
-2. Put that provider's API key in `secrets/outside_model_api_key`, then run `docker compose up -d` and
-   `docker compose up -d --force-recreate litellm`, so the model gateway reads both.
+    [provider and model](https://docs.litellm.ai/docs/providers), such as `openai/<model>`, `anthropic/<model>` or
+    `mistral/<model>`. With `app/docker-compose.yml`, change the `outside-reader` lines in LiteLLM's file instead.
+2. Set that provider's API key as `OUTSIDE_MODEL_API_KEY` in `.env`, then run `docker compose up -d`.
 3. In Settings, Sharing, set Sending to an outside model to Yes, then choose which jobs it does under Where each job runs.
-   A monthly budget limits the tokens.
+    A monthly budget limits the tokens.
 4. The first request of each kind waits on the Requests page. Preview shows exactly what would be sent. Approve sends it,
-   and can let that kind go without asking for 30 days.
+    and can let that kind go without asking for 30 days.
 
 Answers come back with the stand-ins turned into names again on your server.
 
@@ -32,27 +31,28 @@ Answers come back with the stand-ins turned into names again on your server.
 Any client that speaks MCP over HTTP with a bearer token can ask about people, metrics and open loops.
 
 1. On the Apps page, make a token for each app. It shows the value once and keeps only a fingerprint. Choose what the token
-   may use:
+    may use:
 
-   | Can use | What it gives |
-   | --- | --- |
-   | All read tools | People, profiles, open loops, metrics and import status |
-   | Summaries and search | Conversation summaries, topics and life events, and search over the summaries |
-   | Checks by the reviewing model | The conversations the reviewing model labels, and saving its answers |
-   | Metrics only | Figures over time |
+    | Can use | What it gives |
+    | --- | --- |
+    | All read tools | People, profiles, open loops, metrics and import status |
+    | Summaries and search | Conversation summaries, topics and life events, and search over the summaries |
+    | Checks by the reviewing model | The conversations the reviewing model labels, and saving its answers |
+    | Metrics only | Figures over time |
 
 2. Give the client three things: the name `tealeaves`, the address the Apps page shows
-   (`http://127.0.0.1:8081/mcp` on the server itself), and the header `Authorization: Bearer <token>`. The page also has them
-   as a config to paste.
+    (`http://127.0.0.1:8081/mcp` on the server itself), and the header `Authorization: Bearer <token>`. The page also has them
+    as a config to paste.
 
 From another device, put the MCP server [behind your reverse proxy](reverse-proxy.md#the-mcp-server).
 
 - Every answer uses stand-ins, for every token, and every call is listed under Apps, with what it returned under Requests.
 - Rotate gives a token a new value; the old one works for 10 more minutes. Revoke stops it at once.
 - To have the Apps page ask the server whether it is up each time it opens, set
-  `TEALEAVES__MCP__INTERNAL_URL=http://mcp:8081`.
-- tealeaves also makes one token by itself, the `mcp_token` secret, which the Apps page calls "the server token". It has the
-  read tools that existed before tokens were made on the page. You don't need to hand it out: use tokens from the page.
+    `TEALEAVES__MCP__INTERNAL_URL=http://mcp:8081`.
+- An install made before 0.13.0 also has one token that every app can share, which the Apps page calls "the server token". It
+    has the read tools that existed before tokens were made on the page. Once each app has a token of its own, press **Turn
+    off** beside it. A new install has none, unless you set `MCP_TOKEN` in `.env`.
 
 The tools and their parameters are listed in [what 1.x keeps stable](../reference/stability.md#mcp-tools).
 

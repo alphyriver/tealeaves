@@ -297,19 +297,21 @@ def compute(conn) -> dict[str, dict]:
 
 def latest(conn, tz=None) -> dict[str, dict]:
     """{metric key: {"status", "figure", "run_id", "batch_id", "at", "checked"}}: the newest stored row of each metric.
-    "checked" is the day of the last check it rests on, in tz when given: when the reviewing model finished the batch
-    behind the figure, or last labelled a conversation; None with nothing compared. "at" is only when the row changed,
+    "checked" is the day of the last check it rests on, in tz when given: when the reviewing model gave its last answer in
+    the batch behind the figure, or in a finished batch of conversation labels; None with nothing compared. A batch's own
+    finish is no measure: it also finishes when what was left unanswered is taken out. "at" is only when the row changed,
     so a later check that gave the same figure leaves it behind."""
     rows = conn.execute(
         """SELECT DISTINCT ON (metric) metric, status, figure, run_id, batch_id, at FROM metric_status
            ORDER BY metric, id DESC""").fetchall()
-    finished = dict(conn.execute("SELECT id, finished_at FROM check_batches WHERE finished_at IS NOT NULL").fetchall())
+    answered = dict(conn.execute("""SELECT batch_id, max(answered_at) FROM check_items WHERE answered_at IS NOT NULL
+                                    GROUP BY batch_id""").fetchall())
     labelled = agreement.last_labelled(conn)
     out = {}
     for metric, status, figure, run_id, batch_id, at in rows:
         when = None
         if (figure or {}).get("rater"):
-            when = max((finished.get(c["batch"]) if "batch" in c else labelled) or at for c in figure["checks"])
+            when = max((answered.get(c["batch"]) if "batch" in c else labelled) or at for c in figure["checks"])
             when = (when.astimezone(tz) if tz else when).date()
         out[metric] = {"status": status, "figure": figure, "run_id": run_id, "batch_id": batch_id, "at": at,
                        "checked": when}
@@ -464,7 +466,7 @@ STYLE = ["directness", "warmth", "formality", "verbosity", "humour_frequency", "
          "politeness", "self_disclosure"]
 PERSON_SECTIONS = {  # the metrics each section of a person's page shows
     "together": ["messages", "rhythm"], "clock": ["messages"], "give": ["messages", "questions"],
-    "topics": ["topics"], "loops": ["open_loops"], "five": BIG_FIVE, "traits": STYLE + ["interests", "values"],
+    "topics": ["topics"], "loops": ["open_loops"], "five": BIG_FIVE, "traits": STYLE, "leanings": ["interests", "values"],
     "politeness": ["politeness_words"], "words": ["values_words", "word_categories"], "emotions": ["emotions"],
     "recent": ["summaries"], "closeness": ["closeness"], "tie": ["tie_strength"],
 }
@@ -480,6 +482,9 @@ def person_lines(conn, tz=None) -> dict[str, dict]:
         said = line(statuses, keys)
         assert said is not None  # every section names metrics of the registry
         status = said["status"]
+        if status == "agree" and any(not BY_KEY[k].descriptive and (statuses.get(k) or {}).get("status")
+                                     in (None, "unchecked") for k in keys):
+            status = "unchecked"  # one the models agreed on doesn't speak for the rest; the line names each
         rests = basis(statuses, keys) if status in ("agree", "disagree") else ""
         out[section] = {**said, "tag": (STATUSES[status], TAG_CLASS[status], rests)}
     return out

@@ -1,6 +1,7 @@
-"""The demo seed for screenshots: the synthetic export (invented people only), three tracked people with summaries,
-topics, open loops and the app's ratings, four more people the local model described, the analysis runs that made them (one pinned, with a regression check against it), life events, the Telegram chat list, a connected-app token and a
-few sends, and drawn profile pictures. Nothing here is real.
+"""The demo seed for screenshots: the synthetic export (invented people only) with ten written conversations in it
+(demo_conversations.py), three tracked people with their summaries, topics, open loops and the app's ratings, four more
+people the local model described, the analysis runs that made them (one pinned, with a regression check against it), life
+events, the Telegram chat list, a connected-app token and a few sends, and drawn profile pictures. Nothing here is real.
 
     DATABASE_URL=... python -m e2e.seed        # from the app folder; empties the database first
 """
@@ -13,13 +14,15 @@ import zlib
 from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
+from e2e import demo_conversations as demo
 from tealeaves import config as cfg
-from tealeaves import db, follow_ups, runs, synth
+from tealeaves import db, follow_ups, runs, schedules, synth
 from tealeaves.analysis.sessions import build_sessions
 from tealeaves.analysis.stats import STATS_VERSION, rebuild_rollups
 from tealeaves.importers import telegram_desktop
 from tealeaves.mcp_server import tokens
 
+EXPORT_END = datetime(2026, 12, 1, 22, 0, tzinfo=synth.SGT)
 TRACKED = ("Mei Ling Tan", "Darren Koh", "Priya Nair")
 # The app's Big Five per person (1-5). Invented, varied enough that the ranks differ.
 MODEL_BIG_FIVE = {
@@ -54,10 +57,10 @@ def demo_picture(sky, hill, sun, size: int = 160) -> bytes:
             + chunk(b"IDAT", zlib.compress(rows, 9)) + chunk(b"IEND", b""))
 
 
-def _big_five(name, rating) -> dict:
+def _big_five(name, rating, quote=None) -> dict:
     o, c, e, a, s = MODEL_BIG_FIVE[name]
     return {"openness": rating(o), "conscientiousness": rating(c), "extraversion": rating(e),
-            "agreeableness": rating(a, "happy to help anytime"), "emotional_stability": rating(s)}
+            "agreeableness": rating(a, quote), "emotional_stability": rating(s)}
 
 
 # Emotions for the demo (#19): a few words of the synthetic lines stand in for the emotion model, which the demo
@@ -97,21 +100,22 @@ def _demo_scores(conn) -> None:
 def _saved_follow_ups(conn, people: dict, today: date) -> dict:
     """What the owner decided about some follow-ups (#289): one kept that a later message may have settled, one snoozed,
     one done, and one written from a message with a date. Returns that message and the later one."""
-    def suggested(name, owner):
+    def suggested(name, text):
         return conn.execute("""SELECT id FROM findings WHERE kind = 'open_loop' AND person_id = %s
-                               AND payload->>'owner' = %s""", (people[name][0], owner)).fetchone()[0]
+                               AND payload->>'text' = %s""", (people[name][0], text)).fetchone()[0]
 
     def newest(name, words):
         return conn.execute("SELECT id FROM messages WHERE chat_id = %s AND body = %s ORDER BY sent_at DESC LIMIT 1",
                             (people[name][1], words)).fetchone()[0]
 
-    kept = follow_ups.save(conn, suggested("Darren Koh", "them"), "kept", today)["id"]
-    later = newest("Darren Koh", "noted")
-    follow_ups.possibly(conn, kept, later, "done", "local-reader", "v1", None)
-    follow_ups.save(conn, suggested("Priya Nair", "me"), "snoozed", today, today + timedelta(days=14))
-    follow_ups.save(conn, suggested("Priya Nair", "them"), "done", today)
-    message = newest("Mei Ling Tan", "yes let's do it")
-    follow_ups.write(conn, message, "Book the table for Mei's birthday", "me", "promise", today + timedelta(days=9))
+    kept = follow_ups.save(conn, suggested("Darren Koh", "Send Darren the name of the bicycle shop"), "kept", today)["id"]
+    later = newest("Darren Koh", "Your bicycle shop was good by the way. Chain is fixed")
+    if not follow_ups.possibly(conn, kept, later, "done", "local-reader", "v1", None):
+        raise RuntimeError("the demo has no follow-up that a later message may have settled")
+    follow_ups.save(conn, suggested("Priya Nair", "Tell Priya how the lentil curry turned out"), "snoozed", today, today + timedelta(days=14))
+    follow_ups.save(conn, suggested("Priya Nair", "Send you the lemon cake recipe"), "done", today)
+    message = newest("Mei Ling Tan", "A small one. He'll complain and then eat two slices")
+    follow_ups.write(conn, message, "Order a small cake for the birthday dinner", "me", "promise", today + timedelta(days=9))
     return {"message": message, "later": later}
 
 
@@ -133,7 +137,7 @@ def seed(today: date | None = None) -> dict:
         db.ensure_me(conn, c)
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "synthetic.json"
-            synth.write(path)
+            path.write_text(json.dumps(demo.add_to(synth.build(end=EXPORT_END), EXPORT_END)), encoding="utf-8")
             telegram_desktop.import_file(conn, path, c)
         me = db.me_person_id(conn)
 
@@ -184,42 +188,49 @@ def seed(today: date | None = None) -> dict:
                    VALUES (%s, %s, %s, %s, %s, 'local', 'local-reader', 'v1', %s::jsonb, %s)""",
                 (kind, f"{kind}|{pid}|{session_id}", pid, chat_id, session_id, json.dumps(payload), run))
 
-        topics = {"Mei Ling Tan": ["weekend plans", "the new flat"], "Darren Koh": ["badminton"],
-                  "Priya Nair": ["work trips", "recipes"]}
+        talks = {}  # each written conversation with its id, newest first for each person
         for name, (pid, chat_id) in people.items():
-            sids = [r[0] for r in conn.execute(
-                "SELECT id FROM sessions WHERE chat_id = %s ORDER BY started_at DESC", (chat_id,))]
+            sessions = conn.execute("SELECT id, started_at FROM sessions WHERE chat_id = %s ORDER BY started_at DESC",
+                                    (chat_id,)).fetchall()
+            sids = [sid for sid, _ in sessions]
+            talks[name] = [(sid, talk) for sid, talk in zip(sids, demo.of(name))]
             run = llm_run("session_summary", {"chat_id": chat_id})
-            for sid in sids[:5]:
-                finding("summary", pid, chat_id, {"summary": f"Catching up on {topics[name][0]}.", "mood": "light",
-                                                  "topics": topics[name]}, sid, run)
+            for sid, talk in talks[name]:
+                finding("summary", pid, chat_id, {"summary": talk.get("first_summary", talk["summary"]),
+                                                  "mood": talk["mood"], "topics": talk["topics"],
+                                                  "disagreement": talk.get("disagreement", False)}, sid, run)
             end_run(run)
             run = llm_run("topics", {"person_id": pid})
-            for t in topics[name]:
-                finding("topic", pid, chat_id, {"name": t, "session_ids": sids[:8], "count": min(8, len(sids)),
-                                                "first_seen": "2026-01-10", "last_seen": "2026-12-01"}, run=run)
+            for topic, count in demo.TOPICS[name].items():
+                own = [sid for sid, talk in talks[name] if topic in talk["topics"]]
+                found = (own + [sid for sid in sids[len(talks[name]):] if sid not in own])[:count]
+                when = [at for sid, at in sessions if sid in found]
+                finding("topic", pid, chat_id, {"name": topic, "session_ids": found, "count": len(found),
+                                                "first_seen": min(when).date().isoformat(),
+                                                "last_seen": max(when).date().isoformat()}, run=run)
             end_run(run)
             run = llm_run("open_loops", {"person_id": pid})
-            finding("open_loop", pid, chat_id, {"text": "Send the photos from Saturday", "owner": "me",
-                                                "status": "open"}, sids[0] if sids else None, run)
-            finding("open_loop", pid, chat_id, {"text": "Share the restaurant name", "owner": "them",
-                                                "status": "open"}, sids[1] if len(sids) > 1 else None, run)
+            for sid, talk in talks[name]:
+                for loop in talk["loops"]:
+                    finding("open_loop", pid, chat_id, {"status": "open", **loop}, sid, run)
             end_run(run)
+            reading = demo.READINGS[name]
             rating = lambda s, q=None: {"score": s, "confidence": 0.8, **({"quote": q} if q else {})}  # noqa: E731
             run = llm_run("person_labels", {"person_id": pid})
             finding("label", pid, chat_id, {
-                "big_five": _big_five(name, rating),
-                "communication_style": {"directness": rating(3), "warmth": rating(4, "see you soon!"),
+                "big_five": _big_five(name, rating, reading["agreeableness"]),
+                "communication_style": {"directness": rating(3, reading["directness"]),
+                                        "warmth": rating(4, reading["warmth"]),
                                         "verbosity": rating(2), "humour_frequency": rating(3)},
-                "responsiveness": rating(4), "closeness": rating(2 + len(name) % 5), "interests": ["food", "travel"],
-                "values": [{"value": "family"}, {"value": "reliability"}], "words_in_window": 4200,
+                "responsiveness": rating(4), "closeness": rating(2 + len(name) % 5), "interests": reading["interests"],
+                "values": [{"value": v} for v in reading["values"]], "words_in_window": 4200,
                 "conflict_handling": {"style": checks.CONFLICT_STYLES[len(name) % 5], "confidence": 0.5,
                                       "evidence": sids[:1], "support": "weak"},
                 "confidence": 0.72}, run=run)
             end_run(run)
             conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', %s)",
-                         (datetime.combine(today - timedelta(days=150), datetime.min.time(), timezone.utc), pid,
-                          f"{name.split()[0]} starts a new job"))
+                         (EXPORT_END.replace(hour=0) - timedelta(days=150), pid,
+                          demo.LIFE_EVENTS[name]))
         # Four more people with the local model's reading
         for name in DESCRIBED:
             if name in people:
@@ -243,10 +254,10 @@ def seed(today: date | None = None) -> dict:
                VALUES ('self_profile', 'self_profile|self|180d', %s, 'local', 'local-reader', 'v3', %s::jsonb, 0.68, %s)""",
             (me, json.dumps({
                 "big_five": {"openness": rating(4), "conscientiousness": rating(3.5), "extraversion": rating(3),
-                             "agreeableness": rating(4, "no worries, take your time"), "emotional_stability": rating(3.5)},
-                "communication_style": {"directness": rating(3, "can we do saturday instead"),
-                                        "warmth": rating(4, "miss you guys"), "verbosity": rating(2),
-                                        "humour_frequency": rating(3, "haha that's so you")},
+                             "agreeableness": rating(4, demo.OWN_READING["agreeableness"]), "emotional_stability": rating(3.5)},
+                "communication_style": {"directness": rating(3, demo.OWN_READING["directness"]),
+                                        "warmth": rating(4, demo.OWN_READING["warmth"]), "verbosity": rating(2),
+                                        "humour_frequency": rating(3, demo.OWN_READING["humour_frequency"])},
                 "responsiveness": rating(4), "interests": ["food", "badminton", "travel"],
                 "values": [{"value": "friendship"}, {"value": "reliability"}], "words_in_window": 9100,
                 "style_by_contact": [{"person": "Mei Ling Tan", "note": "Longer messages and more questions."},
@@ -300,11 +311,20 @@ def seed(today: date | None = None) -> dict:
             checks.record_reviewer(conn, bid, first_open(bid), {"pick": pick, "orders": orders},
                                  "example-reviewer-1", "check_pairs.v1", None)
 
+        def subject(talk, weeks=0):
+            at = demo.starts(talk, EXPORT_END) - timedelta(weeks=weeks)
+            return f"a conversation with {talk['person']}, {at.day} {at:%b %Y}"
+
+        def life_event_pair(i):  # the ten conversations in turn, told in three lengths
+            talk = demo.CONVERSATIONS[i % 10]
+            text = demo.told(talk, i // 10)
+            return {"subject": subject(talk, 4 * (i // 10)), "text_a": text,
+                    "text_b": f"{text} {demo.WITH_EVENT[talk['person']]}"}
+
         events = checks.create_pairs(
             conn, "life_events", "Life events in summaries", "Which reads truer to what happened?",
             {"a": {"label": "Without life events"}, "b": {"label": "With life events"}},
-            [{"subject": f"a conversation with Mei Ling Tan, {i + 1} Nov 2026", "text_a": "They planned the weekend.",
-              "text_b": "After the new job started, they planned the weekend."} for i in range(23)],
+            [life_event_pair(i) for i in range(23)],
             {"side": "b", "share": 0.74, "min_decided": 15, "max_ties": 8,
              "text": "Summaries start using life events only if the version with events is preferred in at least "
                      "74% of the pairs the reviewing model could tell apart (17 of 23 when there are no ties), with at least 15 "
@@ -316,11 +336,10 @@ def seed(today: date | None = None) -> dict:
             conn, "model", "Model comparison: 6 conversations", "Which summary reads truer to the conversation?",
             {"a": {"label": "local-reader", "notes": "74 s in all, 0 failed"},
              "b": {"label": "local-reader-alt", "notes": "51 s in all, 1 failed"}},
-            [{"subject": f"a conversation with {name}, {d} Dec 2026", "person_ids": [people[name][0]],
-              "text_a": f"Catching up with {name.split()[0]} about the weekend. Mood: light. Topics: plans.",
-              "text_b": f"{name.split()[0]} and you settle on Saturday lunch and who books. Mood: warm. Topics: lunch."}
-             for name, d in (("Mei Ling Tan", 3), ("Darren Koh", 5), ("Priya Nair", 8), ("Mei Ling Tan", 11),
-                             ("Darren Koh", 14), ("Priya Nair", 16))],
+            [{"subject": subject(talk), "person_ids": [people[talk["person"]][0]],
+              "text_a": f"{talk['brief']} Mood: neutral. Topics: chat.",
+              "text_b": f"{talk['summary']} Mood: {talk['mood']}. Topics: {', '.join(talk['topics'])}."}
+             for talk in (demo.of(name)[n] for n in (0, 1) for name in TRACKED)],
             {"note": "The model is picked by how well it agrees with the reviewing model's labels; this only breaks "
                      "a tie."}, seed=2)
         for pick in ("b", "same"):
@@ -404,34 +423,37 @@ def seed(today: date | None = None) -> dict:
             return answer, sids, asked
 
         mei = people["Mei Ling Tan"][0]
-        mei_answer = answered(1, mei, summaries_of(mei, 4), "You last talked about the weekend plans in your two most recent "
-                         "conversations: a walk on Saturday morning, then lunch nearby.", "3 minutes")
+        mei_answer = answered(1, mei, summaries_of(mei, 4), "The shelves need to be up before the sofa comes on Saturday, and "
+                         "you are bringing the drill on Friday evening. Mei Ling still has to measure the kitchen wall. "
+                         "The birthday dinner isn't booked yet.", "3 minutes")
         priya, priya_chat = people["Priya Nair"]
         priya_read = summaries_of(priya, 2)
-        priya_answer = answered(3, priya, priya_read, "Priya Nair talked about recipes in both of your two most recent "
-                         "conversations, and shared one for a weeknight curry.", "2 days")
+        priya_answer = answered(3, priya, priya_read, "Priya shared a lentil curry for weeknights in your most recent "
+                         "conversation. In the one before, Priya promised you a lemon cake recipe.", "2 days")
         # The newest of those summaries is written again by the next prompt version, after the answer was written.
         newer = conn.execute(
             """INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version, payload)
                VALUES ('summary', %s, %s, %s, %s, 'local', 'local-reader', 'v2', %s::jsonb) RETURNING id""",
             (f"summary|{priya}|{priya_read[0][0]}|v2", priya, priya_chat, priya_read[0][0],
-             json.dumps({"summary": "Swapping recipes for the work trip.", "mood": "light",
-                         "topics": ["recipes", "work trips"]}))).fetchone()[0]
+             json.dumps({key: demo.of("Priya Nair")[0][key] for key in ("summary", "mood", "topics")}))).fetchone()[0]
         conn.execute("UPDATE findings SET superseded_by = %s WHERE id = %s", (newer, priya_read[0][1]))
         # Every current summary is indexed for search, as the worker's embedding job leaves them (made-up vectors).
+        embedder = conn.execute("""INSERT INTO embedding_models (name, revision, current_since, alias)
+                                   VALUES ('ollama/bge-m3', '790764642607', now(), 'local-embed') RETURNING id""").fetchone()[0]
         for i, (sid, fid) in enumerate(conn.execute(
                 "SELECT session_id, id FROM findings WHERE kind = 'summary' AND superseded_by IS NULL ORDER BY id")):
             vector = [0.0] * 1024
             vector[i % 1024] = 1.0
-            conn.execute("""INSERT INTO embeddings (scope, ref_id, model, vector, finding_id)
-                            VALUES ('session', %s, 'local-embed', %s, %s)""", (sid, json.dumps(vector), fid))
+            conn.execute("""INSERT INTO embeddings (scope, ref_id, model, vector, finding_id, embedding_model_id)
+                            VALUES ('session', %s, 'local-embed', %s, %s, %s)""",
+                         (sid, json.dumps(vector), fid, embedder))
         waiting = conn.execute(
             """INSERT INTO jobs (queue, type, scope, dedupe_key, priority) VALUES ('gpu', 'ask', '{"question_id": 2}',
                'ask|{"question_id": 2}', 25) RETURNING id""").fetchone()[0]
         for question, pid, (answer, sids, asked), job in (
-                ("When did we last make weekend plans?", mei, mei_answer, None),
-                ("Who recommended a recipe this year?", None, (None, [], "0 minutes"), waiting),
-                ("What recipes did Priya Nair share?", priya, priya_answer, None)):
+                ("What is left to do for Mei Ling's flat and the dinner?", mei, mei_answer, None),
+                ("Who did I say I would lend something to?", None, (None, [], "0 minutes"), waiting),
+                ("Which recipes did Priya share with me?", priya, priya_answer, None)):
             conn.execute(
                 """INSERT INTO questions (question, person_id, finding_id, read_session_ids, job_id, asked_at)
                    VALUES (%s, %s, %s, %s, %s, now() - %s::interval)""", (question, pid, answer, sids, job, asked))
@@ -440,6 +462,11 @@ def seed(today: date | None = None) -> dict:
         conn.execute("""INSERT INTO backups (status, started_at, finished_at, file, bytes)
                         VALUES ('done', now() - interval '6 hours 4 minutes', now() - interval '6 hours',
                                 'tealeaves-demo.dump.age', 1288490189)""")
+
+        tonight = datetime.now(timezone.utc).replace(hour=2, minute=30, second=0, microsecond=0)
+        tonight += timedelta(days=tonight <= datetime.now(timezone.utc))
+        cfg.set_state(conn, schedules.BACKUP, {"at": "02:30", "tz": "UTC", "known": True, "next": int(tonight.timestamp()),
+                                               "offsets": ["+0000", "+0000"]})
 
         # Saved finds (#132, #138): two ordinary words a check took for names, and a made-up name it got right.
         from tealeaves.privacy.anonymiser import Anonymiser

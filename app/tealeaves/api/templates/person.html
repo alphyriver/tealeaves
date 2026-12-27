@@ -3,13 +3,14 @@
 {% block actions %}<div class="actions">{% with pid=p.id, tracked=p.tracked, excluded=p.excluded %}{% include "_person_flags.html" %}{% endwith %}</div>{% endblock %}
 {% block body %}
 {# One conversation: when, how it splits, its summary and the way to read it. #}
-{% macro conversation(c) %}{% set started, n, s, sid, read = c %}{% set sp = p.split.get(sid) %}<div class="day">
+{% macro conversation(c) %}{% set started, n, s, sid, read = c[:5] %}{% set sp = p.split.get(sid) %}<div class="day">
 <div class="when">{{ started.strftime('%-d %b %Y') }}{% if sp and (sp[0] + sp[1]) %}{% set tot = sp[0] + sp[1] %}<div class="split" aria-hidden="true"><i class="me" style="width:{{ (sp[0] / tot * 64)|round(1) }}px"></i><i class="them" style="width:{{ (sp[1] / tot * 64)|round(1) }}px"></i></div>{% endif %}</div>
-<div><p class="what">{% if s %}{{ s.summary }}{% else %}<span class="muted">Not summarised yet.</span>{% endif %}</p>
+<div><p class="what">{% if s %}{{ s.summary }}{% else %}<span class="muted">{{ 'Not summarised yet.' if c[5] else 'Not summarised.' }}</span>{% endif %}</p>
 <p class="topics">{{ n }} message{{ 's' if n != 1 }}{% if s and s.mood %}, {{ s.mood }}{% endif %}{% if s and s.topics %}. {{ s.topics|join(', ') }}{% endif %}. {% if s %}{{ summary_read(read) }}{% endif %} {{ read_it(sid, started) }}</p></div>
 </div>{% endmacro %}
+{% macro every() %}{% for id, title, last in p.lists %}<p><a href="/chats/{{ id }}#conversations">See every conversation{% if p.lists|length > 1 %} in the chat {{ title or '(no name)' }}, last on {{ last.strftime('%-d %b %Y') }}{% endif %}</a></p>{% endfor %}{% endmacro %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
-{% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+{% if msg and not note %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 {{ said(note, p.id) }}{{ decided(decision, '/people/' ~ p.id) }}
 {% set m = p.monthly %}
 <article class="profile">
@@ -51,7 +52,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <div class="timeline">
 {{ conversation(p.left_off) }}
 </div>
-{% if not p.recent %}<p class="key">The small bar under the date splits the conversation between you and {{ p.name }}.</p>
+{% if not p.recent %}{{ every() }}<p class="key">The small bar under the date splits the conversation between you and {{ p.name }}.</p>
 {{ how_made('Where you left off', p.made.summaries, p.checked.recent) if p.left_off[2] }}{% endif %}
 </section>
 {% endif %}
@@ -89,6 +90,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <div class="timeline">
 {% for c in p.recent %}{{ conversation(c) }}
 {% endfor %}</div>
+{{ every() }}
 <p class="key">The small bar under each date splits that conversation between you and {{ p.name }}.</p>
 {{ how_made('Recent conversations', p.made.summaries, p.checked.recent) }}
 </section>
@@ -205,7 +207,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% if not p.excluded and (p.readings or p.tie or p.traits or p.emotions) %}{% set rd = p.readings %}{% set cl = rd.closeness if rd else none %}
 <section class="wide" id="readings">
 <h2>How the models read them</h2>
-<p class="key">How {{ p.name }} writes to you, as the models read it from the summaries of your conversations, not who they are. The local model reads every person you track{% if rd and rd.reviewer %}; the reviewing model read the same summaries through the MCP server, with stand-ins in place of every name ({{ rd.reviewer_model }}, as it reported itself){% endif %}.</p>
+<p class="key">How {{ p.name }} writes to you, as the models read it, not who they are.{% if rd or p.tie %} Closeness and the five traits are read from the summaries of your conversations. The local model reads every person you track{% if rd and rd.reviewer %}; the reviewing model read the same summaries through the MCP server, with stand-ins in place of every name ({{ rd.reviewer_model }}, as it reported itself){% endif %}.{% endif %}</p>
 {% if p.readings or p.tie %}<div class="ratings">
 <div class="closeness">
 {{ titled('h3', 'Closeness', p.checked.closeness if cl and (cl.local is not none or cl.reviewer is not none)) }}
@@ -241,14 +243,14 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% endfor %}</div>
 <p class="key">Each line is a 1 to 5 scale. The ring is the local model{% if rd.reviewer %} and the diamond is the reviewing model{% endif %}. Personality read from text agrees only modestly with what people say of themselves: GPT-4, given 200 posts each, averaged 0.29 with self-reports (Peters and Matz 2024).</p>
 </details>
-{{ how_made('Five traits', p.made.label, p.checked.five) }}
+{{ how_made('Five traits', p.made.label if rd.five|rejectattr('local', 'none')|list, p.checked.five) }}
 {% else %}<p class="key">The local model hasn't described {{ p.name }} yet.</p>{% endif %}
 </div>
 </div>{% endif %}
 {% if p.traits %}
 <div id="across">
 {{ titled('h3', 'How they come across', p.checked.traits) }}
-<p class="key">How {{ p.name }} writes to you, not who they are. Each line is a 1 to 5 scale{% if p.traits|selectattr('quote')|list %}, with a line they wrote that shows it{% endif %}.</p>
+<p class="key">Each line is a 1 to 5 scale{% if p.traits|selectattr('quote')|list %}, with a line they wrote that shows it{% endif %}.</p>
 <details class="folded" data-fold="across"><summary>Show all {{ p.traits|length }}: {{ p.traits_span }}</summary>
 <div class="traitgrid">
 {% for t in p.traits %}<div>
@@ -258,10 +260,12 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 </div>
 {% endfor %}</div>
 </details>
-{% if p.labels.interests %}<p class="prose" style="margin-top: 1rem">Interests: {{ p.labels.interests|join(', ') }}.</p>{% endif %}
-{% if p.labels.get('values') %}<p class="prose">What seems to matter to them, as the local model read it: {{ p.labels.get('values')|map(attribute='value')|join(', ') }}.</p>{% endif %}
 <p class="muted">Read from {{ '{:,}'.format(p.labels.words_in_window or 0) }} words they wrote{% if p.label_made and not p.made.label %}, on {{ p.label_made.strftime('%-d %B %Y') }}{% endif %}{% if p.label_confidence is not none %}; overall confidence {{ (p.label_confidence * 100)|round|int }}%{% endif %}.</p>
 {{ how_made('How they come across', p.made.label, p.checked.traits) }}
+{% if p.labels.interests or p.labels.get('values') %}{{ titled('h4', 'Interests and values', p.checked.leanings) }}
+{% if p.labels.interests %}<p class="prose">Interests: {{ p.labels.interests|join(', ') }}.</p>{% endif %}
+{% if p.labels.get('values') %}<p class="prose">What seems to matter to them, as the local model read it: {{ p.labels.get('values')|map(attribute='value')|join(', ') }}.</p>{% endif %}
+{{ how_made('Interests and values', p.made.label, p.checked.leanings) }}{% endif %}
 </div>
 {% endif %}
 {% if p.emotions %}{% set e = p.emotions %}
@@ -270,7 +274,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <p class="key">Each message, in English, Chinese or a mix, gets the emotion a model reads in it most strongly, or none if no emotion is clear. {% if e.them %}{{ p.name }}: {{ '{:,}'.format(e.them) }} message{{ 's' if e.them != 1 }}, {{ '%d%%'|format((e.neutral.them * 100)|round) }} with no clear emotion.{% endif %}{% if e.you %} You: {{ '{:,}'.format(e.you) }}, {{ '%d%%'|format((e.neutral.you * 100)|round) }} with none.{% endif %}</p>
 {% if e.rows %}
 {% macro emotion_rows(rows) %}{% for r in rows %}<tr><th scope="row">{{ r.name }}</th><td>{{ '%d%%'|format((r.them * 100)|round) if r.them is not none else '' }}</td><td>{{ '%d%%'|format((r.you * 100)|round) if r.you is not none else '' }}</td></tr>{% endfor %}{% endmacro %}
-{% set top = e.rows[0] %}<details class="folded" data-fold="emotions"><summary>Show all {{ e.rows|length }}: {{ top.name|lower }} is the most common, in {% if top.them is not none %}{{ '%d%%'|format((top.them * 100)|round) }} of {{ p.name }}'s messages{% endif %}{% if top.you is not none %}{{ ' and ' if top.them is not none }}{{ '%d%%'|format((top.you * 100)|round) }} of yours{% endif %}</summary>
+{% set top = e.rows[0] %}<details class="folded" data-fold="emotions"><summary>Show all {{ e.rows|length }}: {{ top.name|lower }} is the most common{{ ' across the two of you' if top.them is not none and top.you is not none }}, in {% if top.them is not none %}{{ '%d%%'|format((top.them * 100)|round) }} of {{ p.name }}'s messages{% endif %}{% if top.you is not none %}{{ ' and ' if top.them is not none }}{{ '%d%%'|format((top.you * 100)|round) }} of yours{% endif %}</summary>
 <table class="wording" aria-label="Emotions">
 <thead><tr><th scope="col">Share of messages</th><th scope="col">{{ p.name }}</th><th scope="col">You</th></tr></thead>
 <tbody>{{ emotion_rows(e.rows) }}</tbody>
@@ -299,10 +303,21 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <p class="key">What each entry held before the merge.</p>
 <ul class="prose">{% for m in p.merges %}<li>{{ m.at.strftime('%-d %b %Y at %H:%M') }}: {% for e in m.entries %}{{ e.name }}, {{ '{:,}'.format(e.messages) }} message{{ 's' if e.messages != 1 }} in {{ e.chats }} chat{{ 's' if e.chats != 1 }}{{ ' (kept)' if e.kept }}{{ '; ' if not loop.last else '.' }}{% endfor %}</li>
 {% endfor %}</ul></details>{% endif %}
+<details class="folded" id="forget"{% if request.query_params.get('error') %} open{% endif %}><summary>Forget {{ p.name }}</summary>
+<h3>This removes</h3>
+<ul data-key="removes">
+<li>Your chats with them, both sides</li>
+<li>Their messages in group chats</li>
+<li>Every summary, label and figure about them, their picture, and your questions about them</li>
+{% if p.saved %}<li>{{ "{:,}".format(p.saved) }} follow-up{{ 's' if p.saved != 1 }} saved from your chats with them</li>{% endif %}
+</ul>
+{% with heading='h3' %}{% include "_can_stay.html" %}{% endwith %}
+<p>An entry with no name stays, so that later imports leave them out.</p>
 <form method="post" action="/people/{{ p.id }}/forget" class="stack" data-confirm="Delete everything about this person and keep them out of later imports? This can&#39;t be undone.">
-<label for="confirm-forget">Forget {{ p.name }}: delete your chats with them (both sides), their messages in group chats, and every summary, label and metric about them. Later imports leave them out. This can't be undone. Type <i>forget</i> to confirm.</label>
+<label for="confirm-forget">This can't be undone. Type <i>forget</i> to confirm.</label>
 <div><input id="confirm-forget" name="confirm" size="10" autocomplete="off" required> <button class="danger">Forget {{ p.name }}</button></div>
 </form>
+</details>
 </section>
 <p><a href="/people">Back to People</a></p>
 {% endblock %}

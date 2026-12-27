@@ -99,6 +99,25 @@ def test_the_name_they_went_by_becomes_your_nickname_but_a_placeholder_does_not(
     assert "Unknown 42" not in conn.execute("SELECT nicknames FROM persons WHERE id = %s", (me,)).fetchone()[0]
 
 
+def test_follow_ups_you_saved_with_them_are_kept_and_shown(conn):
+    from fastapi.testclient import TestClient
+    from tealeaves import follow_ups, people_merge
+    from tealeaves.api.app import app
+    other, _direct_chat, sid = _seed_before_id_known(conn)
+    finding = conn.execute(
+        """INSERT INTO findings (kind, job_key, person_id, session_id, route, model, prompt_version, payload)
+           VALUES ('open_loop', 'k', %s, %s, 'local', 'm', 'v1', '{"text": "Book a table", "owner": "me"}') RETURNING id""",
+        (other, sid)).fetchone()[0]
+    fid = follow_ups.save(conn, finding, "kept", T0.date())["id"]
+    conn.commit()
+    me = _me(conn)
+    people_merge.claim_own_handle(conn, "telegram", "user1", me)
+    conn.commit()
+    assert conn.execute("SELECT id, person_id, state FROM follow_ups").fetchall() == [(fid, me, "kept")]
+    page = TestClient(app).get("/you/follow-ups?show=kept")
+    assert page.status_code == 200 and "Book a table" in page.text
+
+
 def test_a_session_started_by_them_is_now_started_by_you(conn):
     from tealeaves import people_merge
     from tealeaves.analysis.sessions import build_sessions

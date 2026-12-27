@@ -21,13 +21,18 @@ from __future__ import annotations
 import re
 from datetime import date, datetime
 
-from . import eligible
+from . import db, eligible
 
 STATES = {"kept": "Kept", "done": "Done", "elsewhere": "Handled elsewhere", "snoozed": "Snoozed", "dismissed": "Dismissed"}
 KINDS = ("promise", "question", "plan")
 SAYS = {"done": "Possibly done", "moved": "Possibly moved to another time", "dropped": "Possibly called off"}
 SHOWS = {"kept": "Kept by you", "snoozed": "Snoozed", "closed": "Closed"}
 TEXT_MOST = 300
+
+
+class Changed(ValueError):
+    """An Undo for a choice that isn't the last thing said about the follow-up any more."""
+
 
 # What each list holds; a snooze that has ended counts as kept again without anything having to run.
 _SHOW = {"kept": "(u.state = 'kept' OR (u.state = 'snoozed' AND u.snoozed_until <= %(today)s))",
@@ -46,6 +51,13 @@ def counts(conn, today: date, pid: int | None = None, mine: bool | None = None) 
     row = conn.execute("SELECT " + ", ".join(f"count(*) FILTER (WHERE {_SHOW[k]})" for k in SHOWS) + f" {_FROM}",
                        {"today": today, "pid": pid, "mine": mine}).fetchone()
     return dict(zip(SHOWS, row))
+
+
+def kept_with(conn, today: date) -> dict[int, tuple[int, int]]:
+    """{person: (how many you keep where the next step is yours, and where it is theirs)}."""
+    return {pid: (mine, n - mine) for pid, mine, n in conn.execute(
+        f"SELECT u.person_id, count(*) FILTER (WHERE u.owner = 'me'), count(*) {_FROM} AND {_SHOW['kept']} GROUP BY 1",
+        {"today": today, "pid": None, "mine": None})}
 
 
 def listed(conn, show: str, today: date, pid: int | None = None, mine: bool | None = None, limit: int = 50, offset: int = 0) -> list[dict]:
@@ -102,7 +114,7 @@ def save(conn, finding_id: int, state: str, today: date, until: date | None = No
         """SELECT f.follow_up_id, f.person_id, f.payload, s.chat_id, s.first_message_id, s.started_at, s.ended_at,
                   f.model, f.prompt_version, f.run_id
            FROM findings f JOIN sessions s ON s.id = f.session_id
-           WHERE f.id = %s AND f.kind = 'open_loop' FOR UPDATE OF f""", (finding_id,)).fetchone()
+           WHERE f.id = %s AND f.kind = 'open_loop' AND f.superseded_by IS NULL FOR UPDATE OF f""", (finding_id,)).fetchone()
     if row is None:
         raise LookupError(finding_id)
     saved, pid, payload, chat_id, first, started, ended, model, version, run_id = row
@@ -112,17 +124,17 @@ def save(conn, finding_id: int, state: str, today: date, until: date | None = No
         """SELECT id FROM messages WHERE id = ANY(%s) AND chat_id = %s AND sent_at BETWEEN %s AND %s""",
         (_ids(payload.get("messages")), chat_id, started, ended))]
     due = day(payload.get("due"))
-    fid = conn.execute(
+    fid, at = conn.execute(
         """INSERT INTO follow_ups (person_id, chat_id, text, owner, kind, state, snoozed_until, due, due_by, found_by,
-                                   model, prompt_version, run_id, checked_to)
-           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'model', %s, %s, %s,
-                   coalesce((SELECT max(sent_at) FROM messages WHERE id = ANY(%s)), %s)) RETURNING id""",
+                                   model, prompt_version, run_id, named, checked_to)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, 'model', %s, %s, %s, %s,
+                   coalesce((SELECT max(sent_at) FROM messages WHERE id = ANY(%s)), %s)) RETURNING id, changed_at""",
         (pid, chat_id, str(payload.get("text") or "").strip()[:TEXT_MOST] or "Follow-up", payload.get("owner") or "them",
          payload.get("kind") if payload.get("kind") in KINDS else "promise", state, until, due,
-         "model" if due else None, model, version, run_id, named, started)).fetchone()[0]
+         "model" if due else None, model, version, run_id, bool(named), named, started)).fetchone()
     _link(conn, fid, named or [first])
     conn.execute("UPDATE findings SET follow_up_id = %s WHERE id = %s", (fid, finding_id))
-    return {"id": fid, "was": None, "until": None, "state": state}
+    return {"id": fid, "was": None, "until": None, "state": state, "at": at}
 
 
 def write(conn, message_id: int, text: str, owner: str, kind: str, due: date | None = None) -> int:
@@ -147,48 +159,60 @@ def write(conn, message_id: int, text: str, owner: str, kind: str, due: date | N
 
 
 def change(conn, follow_up_id: int, state: str, today: date, until: date | None = None) -> dict:
-    """Another choice about a saved one. Returns what it was, for Undo."""
+    """Another choice about a saved one. Returns what it was and when it was changed (at), for Undo."""
     state, until = _state(state, until, today)
     was = conn.execute("SELECT state, snoozed_until FROM follow_ups WHERE id = %s FOR UPDATE", (follow_up_id,)).fetchone()
     if was is None:
         raise LookupError(follow_up_id)
-    conn.execute("UPDATE follow_ups SET state = %s, snoozed_until = %s, changed_at = now() WHERE id = %s",
-                 (state, until, follow_up_id))
-    return {"id": follow_up_id, "was": was[0], "until": was[1], "state": state}
+    return {"id": follow_up_id, "was": was[0], "until": was[1], "state": state, "at": _set(conn, follow_up_id, state, until)}
 
 
-def undo(conn, follow_up_id: int, was: str, until: date | None) -> None:
-    """Take the last choice back: a saved one gets its state again, and one that was only a suggestion is one again."""
-    if not was:
-        conn.execute("DELETE FROM follow_ups WHERE id = %s AND found_by = 'model'", (follow_up_id,))
-        return
-    if was not in STATES or (was == "snoozed") != (until is not None):
+def _set(conn, follow_up_id: int, state: str, until: date | None) -> datetime:
+    return conn.execute("UPDATE follow_ups SET state = %s, snoozed_until = %s, changed_at = clock_timestamp() WHERE id = %s "
+                        "RETURNING changed_at", (state, until, follow_up_id)).fetchone()[0]
+
+
+def undo(conn, follow_up_id: int, was: str, until: date | None, at: datetime | None) -> None:
+    """Take the choice made at that time back: a saved one gets its state again, and one that was only a suggestion is one
+    again. Changed when the owner has done anything to it since, as an Undo from an older page would take that away too."""
+    if was and (was not in STATES or (was == "snoozed") != (until is not None)):
         raise ValueError("no such choice")
-    conn.execute("UPDATE follow_ups SET state = %s, snoozed_until = %s, changed_at = now() WHERE id = %s",
-                 (was, until, follow_up_id))
+    row = conn.execute("SELECT changed_at, found_by FROM follow_ups WHERE id = %s FOR UPDATE", (follow_up_id,)).fetchone()
+    if row is None or row[0] != at or (not was and row[1] != "model"):
+        raise Changed("this follow-up has changed since")
+    if was:
+        _set(conn, follow_up_id, was, until)
+    else:
+        conn.execute("DELETE FROM follow_ups WHERE id = %s", (follow_up_id,))
 
 
 def set_due(conn, follow_up_id: int, due: date | None) -> None:
     """The owner's own date, or none; from then on it isn't the model's guess."""
-    conn.execute("UPDATE follow_ups SET due = %s, due_by = %s, changed_at = now() WHERE id = %s",
+    conn.execute("UPDATE follow_ups SET due = %s, due_by = %s, changed_at = clock_timestamp() WHERE id = %s",
                  (due, "you" if due else None, follow_up_id))
 
 
-def still_open(conn, follow_up_id: int) -> None:
-    """The later messages didn't settle it: their links go. They were read already, so they aren't brought up again."""
-    conn.execute("DELETE FROM follow_up_messages WHERE follow_up_id = %s AND role = 'later'", (follow_up_id,))
+def still_open(conn, follow_up_id: int, message_id: int) -> None:
+    """This later message didn't settle it: its link goes. It was read already, so it isn't brought up again. Another one
+    that may have shows in its place."""
+    conn.execute("DELETE FROM follow_up_messages WHERE follow_up_id = %s AND message_id = %s AND role = 'later'",
+                 (follow_up_id, message_id))
 
 
 # ---------------------------------------------------------------- what a run does with them
 
 def match(conn, pid: int) -> int:
     """Link this person's current suggestions to the saved follow-ups they are, so they aren't suggested again.
-    A pair shares a source message, the one to act and a word that carries meaning; each saved one takes at most one
-    suggestion of a conversation, the closest in words, so two follow-ups from one message stay two, and one whose chat is
-    here twice (link_copies) is known in both. Returns how many were linked."""
+    A pair shares a source message and the one to act, and says the same thing (_alike), the two people's names aside;
+    each saved one takes at most one suggestion of a conversation, the closest in words, so two follow-ups from one message
+    stay two, and one whose chat is here twice (link_copies) is known in both. Where a model
+    named no message for one of the two, as before the prompt asked for it, the same conversation is enough.
+    Returns how many were linked."""
+    names = {w for (name,) in conn.execute("SELECT display_name FROM persons WHERE id = %s OR id = %s",
+                                           (pid, db.me_person_id(conn))) for w in _words(name)}
     saved = conn.execute(
-        """SELECT u.id, u.owner, u.text, array_agg(l.message_id) FROM follow_ups u
-           JOIN follow_up_messages l ON l.follow_up_id = u.id AND l.role = 'source'
+        f"""SELECT u.id, u.owner, u.text, u.named, array_agg(l.message_id), array_agg(({_SESSION})) FROM follow_ups u
+           JOIN follow_up_messages l ON l.follow_up_id = u.id AND l.role = 'source' JOIN messages m ON m.id = l.message_id
            WHERE u.person_id = %s GROUP BY u.id ORDER BY u.id""", (pid,)).fetchall()
     found = conn.execute(
         """SELECT id, payload->>'owner', payload->>'text', payload->'messages', session_id FROM findings
@@ -196,8 +220,9 @@ def match(conn, pid: int) -> int:
            ORDER BY id""", (pid,)).fetchall()
     pairs = []
     for fid, owner, text, messages, sid in found:
-        for uid, its_owner, its_text, sources in saved:
-            if owner == its_owner and set(_ids(messages)) & set(sources) and (near := _alike(text, its_text)):
+        for uid, its_owner, its_text, named, sources, sids in saved:
+            together = set(_ids(messages)) & set(sources) if named and _ids(messages) else sid is not None and sid in sids
+            if owner == its_owner and together and (near := _alike(text, its_text, names)):
                 pairs.append((-near, uid, fid, sid))
     taken: set[tuple] = set()
     linked = 0
@@ -237,9 +262,12 @@ def link_copies(conn, pid: int) -> int:
 
 
 def to_check(conn, pid: int) -> list[dict]:
-    """The saved follow-ups of a person that are still open, for a run to look for later messages about."""
-    return [{"id": r[0], "text": r[1], "mine": r[2], "from": r[3], "checked_to": r[4]} for r in conn.execute(
-        """SELECT u.id, u.text, u.owner = 'me', max(m.sent_at), u.checked_to FROM follow_ups u
+    """The saved follow-ups of a person that are still open, for a run to look for later messages about, each with the
+    conversations it is from (sids). One from a chat that is kept out isn't read, like the chat itself."""
+    return [{"id": r[0], "text": r[1], "mine": r[2], "from": r[3], "checked_to": r[4], "sids": r[5]} for r in conn.execute(
+        f"""SELECT u.id, u.text, u.owner = 'me', max(m.sent_at), u.checked_to,
+                  array_remove(array_agg(DISTINCT ({_SESSION})), NULL) FROM follow_ups u
+           JOIN chats ch ON ch.id = u.chat_id AND {eligible.CHAT}
            LEFT JOIN follow_up_messages l ON l.follow_up_id = u.id AND l.role = 'source'
            LEFT JOIN messages m ON m.id = l.message_id
            WHERE u.person_id = %s AND u.state IN ('kept', 'snoozed') GROUP BY u.id ORDER BY u.id""", (pid,)).fetchall()]
@@ -281,16 +309,43 @@ def day(value) -> date | None:
 
 
 _SMALL = frozenset("a an and are as at be by for from has have he her him his i in is it its me my of on or our she so "
-                   "that the their them they this to up us was we were will with would you your".split())
+                   "that the their them they this to up us was we were will with would you your s t d m ll re ve 一 个 的 了".split())
+# Words for one step, put in other words by another run. Two first words that aren't in one line are two steps.
+_STEPS = [frozenset(line.split()) for line in (
+    "book reserve", "send share forward email mail", "pay repay transfer settle", "call phone ring", "buy get pick order",
+    "reply answer respond", "ask check confirm", "tell inform message text write", "meet see visit", "give bring",
+    "plan arrange organise organize schedule")]
+# Words that say when, or how many, as numbers do: one run may say them and another not, but where both say them and they
+# differ, it is about another time or amount. "next" isn't one: "this month" and "next month" are two times.
+_WHICH = frozenset("today tomorrow tonight morning noon afternoon evening night week weekend month soon monday tuesday wednesday thursday friday saturday sunday january february march april may june july "
+                   "august september october november december one two three four five six seven eight nine ten eleven "
+                   "twelve".split())
+
+
+def _said(text) -> list[str]:
+    """The words that carry meaning, in order and without a plural s; each Chinese character counts as one, as it has no
+    spaces between words."""
+    found = re.findall(r"[\u3400-\u9fff]|[^\W_\u3400-\u9fff]+", str(text or "").casefold())
+    return [w[:-1] if len(w) > 3 and w.endswith("s") else w for w in found if w not in _SMALL]
 
 
 def _words(text) -> set[str]:
-    """The words that carry meaning; each Chinese character counts as one, as it has no spaces between words."""
-    found = re.findall(r"[\u3400-\u9fff]|[^\W_\u3400-\u9fff]+", str(text or "").casefold())
-    return {w for w in found if w not in _SMALL}
+    return set(_said(text))
 
 
-def _alike(a, b) -> float:
-    """How much two descriptions share, 0 to 1."""
-    x, y = _words(a), _words(b)
-    return len(x & y) / len(x | y) if x and y else 0.0
+def _alike(a, b, names=frozenset()) -> float:
+    """How much of two descriptions is the same, 0 to 1, and 0 as soon as they may be about two things: "Book a table for
+    Friday" and "Book a cab for Friday" share most words and are two follow-ups. The first word is taken as the step, which
+    has to be the same or a word for it (_STEPS). The words after it have to be the same ones, except for when it is.
+    names: words that say nothing about the matter, as both may hold them."""
+    if str(a or "").casefold().split() == str(b or "").casefold().split():
+        return 1.0   # also when all of it is small words and names
+    x, y = ([w for w in _said(t) if w not in names] for t in (a, b))
+    if not x or not y or not (x[0] == y[0] or any(x[0] in step and y[0] in step for step in _STEPS)):
+        return 0.0
+    (which_x, what_x), (which_y, what_y) = (
+        ({w for w in rest if w in _WHICH or w[0].isdigit()}, {w for w in rest if not (w in _WHICH or w[0].isdigit())})
+        for rest in (x[1:], y[1:]))
+    if what_x != what_y or not (which_x <= which_y or which_y <= which_x):
+        return 0.0
+    return max(len(set(x) & set(y)) / len(set(x) | set(y)), 0.01)

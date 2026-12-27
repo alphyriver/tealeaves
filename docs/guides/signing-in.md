@@ -5,11 +5,16 @@ the built-in admin, with single sign-on, or keep both.
 
 ## The built-in admin
 
-The account `admin` signs in with the password in the `admin_password` secret, which tealeaves makes on the first start.
-The last step of [installing](../install/install.md) shows how to read it.
+The account `admin` signs in with `ADMIN_PASSWORD` from `.env`, which needs at least 12 characters. To change it, change the line
+and run `docker compose up -d`. A shorter one isn't used: the one from before still works, and `docker compose logs keys` says so.
 
-- To choose your own (at least 12 characters), put it in `secrets/admin_password`. With `docker-compose.yml`, do this before the
-  first start: a password already made is kept.
+- If the line is empty, a password is made on the first start. This prints the one in use:
+
+    ```bash
+    docker compose exec api cat /run/secrets/tealeaves/admin_password
+    ```
+
+- Changing it doesn't sign anyone out. To do that too, use Sign out on other devices under Settings, Account, Sign-in.
 - Nobody types a password into a setup page, and none is stored in the database.
 
 ## Single sign-on
@@ -17,17 +22,17 @@ The last step of [installing](../install/install.md) shows how to read it.
 Any OpenID Connect provider works.
 
 1. In the provider, make a client for tealeaves: confidential or public, with the scopes `openid profile email` and the
-   redirect URI that Settings, Account, Sign-in shows.
+    redirect URI that Settings, Account, Sign-in shows.
 2. In Settings, Account, Sign-in, fill in the issuer URL, the client ID, the client secret (empty for a public client),
-   and the group or user that may sign in. Save, then press Test sign-in.
+    and the group or user that may sign in. Save, then press Test sign-in.
 3. Sign in through the provider. A new account waits until an admin lets it in: sign in as `admin`, open Settings,
-   Account, Sign-in, and choose Make admin, Make user or Turn away. A user reads every page but the admin ones and changes
-   nothing.
+    Account, Sign-in, and choose Make admin, Make user or Turn away. A user reads every page but the admin ones and changes
+    nothing.
 4. If you like, turn the built-in admin off on the same page. That is allowed only while a single sign-on account is an
-   admin, so you can't lock yourself out.
+    admin, so you can't lock yourself out.
 
-The client secret is stored encrypted with `session.key`. A `secrets/oidc_client_secret` file, if there is one, is used
-instead. The sign-in uses the authorization code flow with PKCE, and checks the ID token's signature, issuer, audience,
+The client secret is stored encrypted with `session.key`. If `OIDC_CLIENT_SECRET` is set in `.env`, that one
+is used instead. The sign-in uses the authorization code flow with PKCE, and checks the ID token's signature, issuer, audience,
 expiry and nonce. A public client needs a provider that signs with a key pair (RS256 or ES256), because HS256 tokens are
 checked with the secret.
 
@@ -40,7 +45,8 @@ it and can't change it.
 | --- | --- |
 | `TEALEAVES_OIDC_ISSUER` | The provider's issuer URL. Setting it turns single sign-on on |
 | `TEALEAVES_OIDC_CLIENT_ID` | The client ID |
-| `TEALEAVES_OIDC_CLIENT_SECRET_FILE` | A file with the client secret, if not `secrets/oidc_client_secret` |
+| `OIDC_CLIENT_SECRET` | The client secret, if the provider gives one |
+| `TEALEAVES_OIDC_CLIENT_SECRET_FILE` | A file with the client secret, instead of the line above |
 | `TEALEAVES_OIDC_ADMIN_GROUPS` | Groups whose members are admins, with commas between them |
 | `TEALEAVES_OIDC_USER_GROUPS` | Groups whose members are users, who read and change nothing |
 | `TEALEAVES_OIDC_GROUPS_CLAIM` | The claim in the ID token that lists the groups (`groups`) |
@@ -63,11 +69,11 @@ docker compose exec api python -m tealeaves auth admin on          # bring the b
 ## How long a sign-in lasts
 
 - A session ends after 7 days without use (`auth.session_days`), and never lasts longer than 30 days
-  (`auth.session_max_days`), so the provider checks the account and its groups again.
+    (`auth.session_max_days`), so the provider checks the account and its groups again.
 - Turning single sign-on off ends its sessions. A page left open after its session ends stops refreshing and says so, with
-  a link back to it after signing in.
+    a link back to it after signing in.
 - Signing out ends the session in tealeaves only. The provider's own session stays, so single sign-on comes straight back
-  in.
+    in.
 - Connected apps keep their own tokens and don't sign in.
 
 ## Limits on wrong tries
