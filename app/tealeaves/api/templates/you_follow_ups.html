@@ -1,0 +1,13 @@
+{% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_coverage.html" import loop_read %}{% from "_conversation.html" import read_it %}{% from "_follow_ups.html" import how_found %}
+{% block title %}Your follow-ups{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/you">You</a> / Your follow-ups</p>{% endblock %}
+{% block body %}
+<p class="key">{{ how_found() }}</p>
+<nav class="picker wide" aria-label="Show"><a href="/you/follow-ups"{% if not show %} aria-current="page"{% endif %}>All {{ '{:,}'.format(counts.values()|sum) }}</a>{% for key, name in kinds.items() %}<a href="/you/follow-ups?show={{ key }}"{% if show == key %} aria-current="page"{% endif %}>{{ name }} {{ '{:,}'.format(counts[key]) }}</a>{% endfor %}</nav>
+<table class="phone-rows" aria-label="{{ kinds[show] if show else 'Your follow-ups' }}">
+<thead><tr><th scope="col">What</th><th scope="col">With</th><th scope="col">Next step</th><th scope="col">Conversation</th></tr></thead>
+<tbody>{% for o in rows %}<tr><td class="lead">{{ o.text }}{{ loop_read(o.read) }}<br>{{ read_it(o.sid, o.at) }}</td><td class="name" data-label="With"><a href="/people/{{ o.pid }}">{{ o.name }}</a></td><td data-label="Next step">{{ 'You' if o.mine else o.name }}</td><td class="when" data-label="Conversation">{{ o.at.strftime('%-d %b %Y') if o.at else '' }}</td></tr>
+{% else %}<tr><td colspan=4 class="muted">Nothing is left open here.</td></tr>{% endfor %}</tbody>
+</table>
+{% if total %}{{ pager('/you/follow-ups', page, pages, first, last, total, {'show': show}) }}{% endif %}
+{% endblock %}

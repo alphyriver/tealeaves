@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager, pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_people_actions.html" import bar, box, said %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager, pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_runs.html" import tagged %}{% from "_people_actions.html" import bar, box, said %}
 {% block title %}People{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
@@ -63,7 +63,7 @@ Anyone much quieter than their own past year comes first, then whoever is furthe
 <tr><th>Person</th><th>Lately</th><th style="text-align:right">Conversations</th><th>Last talked</th></tr>
 {% for p in tracked_rows %}<tr>
 <td class="name">{{ avatar(p.id, p.name, pictures.get(p.id)) }}<a href="/people/{{ p.id }}">{{ p.name }}</a></td>
-<td class="lately">{{ p.lately.text }}{% if p.lately.tag and p.lately.tag[0] != 'Counted' %} <span class="tag {{ p.lately.tag[1] }}">{{ p.lately.tag[0] }}</span>{% endif %}</td>
+<td class="lately">{{ p.lately.text }}{% if p.lately.tag and p.lately.tag[1] != 'count' %} {{ tagged(p.lately.tag) }}{% endif %}</td>
 <td class="talks">{{ "{:,}".format(p.talks) }}<span class="narrow"> conversation{{ 's' if p.talks != 1 }}.{% if p.when %} Last talked: {{ p.when }}.{% endif %}</span></td>
 <td class="when">{{ p.when or 'Not yet' }}</td>
 </tr>{% endfor %}

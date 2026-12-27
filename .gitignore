@@ -13,14 +13,18 @@ result.json
 *.session
 *.session.enc
 bakeoff.md
-# Local page screenshots (python -m e2e.screenshots --out screenshots); CI keeps them on the screenshots branch
+# Local page screenshots (python -m e2e.screenshots --out screenshots); CI keeps them in kissahq/tealeaves-screenshots
 **/screenshots/
 __pycache__/
 *.pyc
 .venv/
+/.venv-docs/
 
 # Left behind by pip install . in the test container
 app/build/
+# The docs website as built (zensical.toml); a release publishes it
+/site/
+/.cache/
 *.egg-info/
 .coverage
 coverage.xml

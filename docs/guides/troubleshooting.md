@@ -3,10 +3,10 @@
 ## Where to look
 
 1. **The Status page.** It says what is paused, which jobs failed and why, how the last backup went, and which settings need a
-   look.
+    look.
 2. **`docker compose ps -a`.** Every service should be running, except `keys`, which exits with 0 when it is done.
 3. **The log of the service that has the problem:** `docker compose logs --tail 100 worker`. The others are `api` (the web
-   app), `importer`, `mcp`, `litellm`, `ollama`, `postgres` and `backup`.
+    app), `importer`, `mcp`, `litellm`, `ollama`, `postgres` and `backup`.
 
 Before you share a log, read it through. tealeaves leaves names and messages out of its own logs, but other programs' logs
 can hold addresses and host names. Never attach a chat export to a bug report.
@@ -120,5 +120,5 @@ has to wait up to 15 minutes.
 
 ## Something else
 
-Look through the [open issues](https://github.com/alphyriver/tealeaves/issues), or open one with the version from
+Look through the [open issues](https://github.com/kissahq/tealeaves/issues), or open one with the version from
 `docker compose exec api python -c "import tealeaves; print(tealeaves.__version__)"` and what the log says.

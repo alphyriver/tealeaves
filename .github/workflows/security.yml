@@ -46,7 +46,7 @@ jobs:
       - name: Exceptions have a reason and a review date ahead
         run: python app/tools/security_exceptions.py check
 
-      - name: Audit the locked packages (the images' and the tests')
+      - name: Audit the locked packages (the images', the tests' and the docs website's)
         # Every package is pinned with its hashes, so nothing is resolved: the lock files are audited as they are.
         # Any known vulnerability fails, whatever its severity (PyPI advisories often carry none).
         run: |
@@ -54,6 +54,7 @@ jobs:
           # shellcheck disable=SC2046 # the ignore flags are separate words on purpose
           python -m pip_audit --progress-spinner off --require-hashes --disable-pip --desc on --format markdown \
             -r app/requirements/image.txt -r app/requirements/test.txt -r app/requirements/audit.txt \
+            -r app/requirements/docs.txt \
             $(python app/tools/security_exceptions.py pip-audit-args) | tee -a "$GITHUB_STEP_SUMMARY"
 
   images:
