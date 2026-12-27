@@ -8,9 +8,9 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, config as cfg, db, embedding, llm as llm_client, schedules
+from ... import ask as ask_store, config as cfg, db, eligible, embedding, llm as llm_client, schedules
 from ...privacy import gate
-from .shared import render, _tz_name
+from .shared import _int_or_none, render, _tz_name
 from .status import _gpu_paused
 
 router = APIRouter()
@@ -41,12 +41,13 @@ def _ask_form(request: Request, error: str | None = None, deleted: str | None = 
         replaced = reachable < summarised and embedding.being_replaced(conn, alias)
         # questions run on the GPU queue: while a one-off job holds it, say so where a question waits
         hold = _gpu_paused(conn, tz) if any(r["state"] == "waiting" for r in rows) else None
+        unchecked = gate.unchecked(conn)
         refused = gate.embedding_refused(conn, c)  # nothing is sent to the embedding model (#408)
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
     page = render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
                   summarised=summarised, kept_out=kept_out, replaced=replaced, indexing=indexing, refused=refused, error=error,
-                  deleted=deleted, hold=hold,
+                  deleted=deleted, hold=hold, unchecked=unchecked,
                   form=draft or {"q": "", "person": "", "date_from": "", "date_to": ""})
     page.status_code = status
     return page
@@ -94,6 +95,7 @@ def ask_question(request: Request, qid: int):
         convs = ask_store.conversations(conn, q["read"])
         ahead = ask_store.jobs_ahead(conn, q["job_id"]) if q["state"] == "waiting" else 0
         hold = _gpu_paused(conn, tz) if q["state"] == "waiting" else None
+        unchecked = gate.unchecked(conn)
         c = cfg.Config.load(conn)
         hours = schedules.analysis(c, datetime.now(tz)) if q["state"] == "waiting" else None
         indexing, refused = c.get("analysis.embeddings", True), gate.embedding_refused(conn, c)
@@ -106,7 +108,7 @@ def ask_question(request: Request, qid: int):
     others = sorted((c for s, c in convs.items() if s not in q["cited"]), key=lambda c: c["started"])
     return render(request, "ask_question.html", q=q, cited=cited, others=others,
                   missing=len(q["read"]) - len(convs), ahead=ahead, hold=hold, hours=hours, tz=str(tz), indexing=indexing,
-                  refused=refused)
+                  refused=refused, unchecked=unchecked)
 
 
 @router.post("/ask/{qid}/delete")
@@ -124,10 +126,11 @@ def ask_delete_all():
 
 
 @router.get("/conversations/{sid}", response_class=HTMLResponse)
-def conversation_page(request: Request, sid: int, page: int = 1):
+def conversation_page(request: Request, sid: int, page: int = 1, message: str = ""):
     with db.tx() as conn:
         tz = ZoneInfo(_tz_name(conn))
-        conv = ask_store.conversation(conn, sid, page)
+        conv = ask_store.conversation(conn, sid, page, message=_int_or_none(message))
+        analysed = not conn.execute(f"SELECT {eligible.read_left_out('%s::bigint[]')}", ([sid],)).fetchone()[0]
     if conv is None:
         gone = render(request, "conversation_gone.html")  # from a page still open, or an old address (#285)
         gone.status_code = 404
@@ -135,4 +138,4 @@ def conversation_page(request: Request, sid: int, page: int = 1):
     conv["started"] = conv["started"].astimezone(tz)
     for line in conv["lines"]:
         line["at"] = line["at"].astimezone(tz)
-    return render(request, "conversation.html", conv=conv)
+    return render(request, "conversation.html", conv=conv, analysed=analysed)

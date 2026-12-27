@@ -132,7 +132,7 @@ def test_your_own_models_at_an_outside_address_have_a_line_also_after_they_moved
     monkeypatch.setattr(gate, "gateway_outside", lambda c: False)
     monkeypatch.setattr(gate, "network_place", lambda c, alias: places["embedding"])
     monkeypatch.setattr(gate, "_place_from_routes", lambda routes, alias: places["reader"])
-    monkeypatch.setattr("tealeaves.runs.litellm_routes", lambda c: [])
+    monkeypatch.setattr("tealeaves.runs.read_routes", lambda c: [{"alias": "local-reader"}])
 
     def listed(reader, embedding):
         places.update(reader=reader, embedding=embedding)
@@ -234,6 +234,28 @@ def test_the_chat_page_says_that_messages_about_the_people_it_deletes_stay(conn,
     conn.commit()
     page = _client().get(f"/chats/{chat}/delete").text
     assert "1 person who appears in no other chat" in page and about in _lists(page)[1]
+
+
+def test_both_pages_say_that_the_follow_ups_you_saved_go(conn, ana):
+    """#289: open and closed ones alike. What the page says is what the delete does."""
+    from datetime import date
+
+    from tealeaves import follow_ups
+    pid, chat = ana
+    client, message = _client(), conn.execute("SELECT min(id) FROM messages WHERE chat_id = %s", (chat,)).fetchone()[0]
+
+    def said():
+        return [[x for x in _lists(client.get(page).text)[0] if "follow-up" in x] for page in (f"/chats/{chat}/delete", f"/people/{pid}")]
+    assert said() == [[], []]
+    fid = follow_ups.write(conn, message, "Book a table", "me", "promise")
+    conn.commit()
+    assert said() == [["1 follow-up saved from the chat"], ["1 follow-up saved from your chats with them"]]
+    follow_ups.write(conn, message, "Bring the umbrella", "them", "promise")
+    follow_ups.change(conn, fid, "done", date(2026, 12, 1))
+    conn.commit()
+    assert said() == [["2 follow-ups saved from the chat"], ["2 follow-ups saved from your chats with them"]]
+    client.post(f"/chats/{chat}/delete", data={"confirm": "Ana", "keep_out": "1"})
+    assert conn.execute("SELECT count(*) FROM follow_ups").fetchone()[0] == 0
 
 
 def test_forgetting_says_both_and_opens_again_on_a_wrong_word(conn, ana, tmp_path):
