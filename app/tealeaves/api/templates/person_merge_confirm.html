@@ -2,20 +2,23 @@
 {% block crumb %}<p class="crumb">{% if pick %}<a href="{{ pick }}">Pick someone else</a>{% else %}<a href="{{ cancel }}">People</a>{% endif %}</p>{% endblock %}
 {% block body %}
 {% macro who(p) %}<b>{{ p.name }}</b>: {{ "{:,}".format(p.messages) }} message{{ 's' if p.messages != 1 }} in {{ p.chats }} chat{{ 's' if p.chats != 1 }},
-{{ 'known to Telegram by id' if p.by_id else 'known only by the name shown in an HTML export' }}{% if p.tracked %}, tracked{% endif %}{% if p.excluded %}, kept out{% endif %}{% endmacro %}
+{{ 'known to Telegram by id' if p.by_id else 'known only by the name shown in an HTML export' }}{% if p.tracked %}, tracked{% endif %}{% if p.excluded %}, kept out{% endif %}.
+{%- if p.first %}<br><span class="muted">From {{ p.first.strftime('%-d %b %Y') }} to {{ p.last.strftime('%-d %b %Y') }}, {{ 'one to one' if p.one_to_one }}{{ ' and ' if p.one_to_one and p.groups }}{% if p.groups %}in {{ p.groups|join(', ') }}{% if p.more %} and {{ p.more }} more group{{ 's' if p.more != 1 }}{% endif %}{% endif %}.</span>{% endif %}{% endmacro %}
 {% set n = m.gone|length + 1 %}{% set two = n == 2 %}
 {% if changed %}<p class="bad" role="alert">Nothing was merged: something about these people changed after you opened this page. Check them again first.</p>{% endif %}
 {% if missing %}<p class="bad">{{ missing }} of the people you selected {{ 'is' if missing == 1 else 'are' }} no longer here, so {{ 'that one is' if missing == 1 else 'they are' }} left out.</p>{% endif %}
-<p class="lede">The {{ 'two' if two else n }} become one person. Later imports from {{ 'either source' if two else 'any of their sources' }} land on that person. This can't be undone.</p>
+<p class="lede">The {{ 'two' if two else n }} become one person. Later imports from {{ 'either source' if two else 'any of their sources' }} land on that person. This can't be undone: the way back is a backup from before.</p>
 <ul class="prose">
-<li>Kept: {{ who(m.keep) }}.</li>
-{% for p in m.gone %}<li>Merged in and then deleted: {{ who(p) }}.</li>
+<li>Kept: {{ who(m.keep) }}</li>
+{% for p in m.gone %}<li>Merged in and then deleted: {{ who(p) }}</li>
 {% endfor %}</ul>
 <p>Their messages, chats, group memberships, conversation summaries and life events move to the kept person, and
 nicknames are combined. {{ 'Both' if two else 'All' }} names stay known to the anonymiser.
-{% if m.rebuild %}Topics, suggested follow-ups and how they come across are worked out again from the combined summaries, and follow-ups you decided about move to the kept person.{% endif %}
+{% if m.rebuild %}Topics, suggested follow-ups and how they come across are worked out again from the combined summaries.{% endif %}
 Message counts and figures are counted again.{% if m.excluded %} The merged person stays kept out,
 because {{ 'one of the two is' if two else 'at least one of them is' }}.{% elif m.rebuild %} The merged person is tracked.{% endif %}</p>
+{% if m.decided.total %}<p>What you decided about follow-ups moves too: {{ '{:,}'.format(m.decided.total) }} kept, snoozed or closed.
+{%- if m.decided.lost %} The message{{ 's' if m.decided.lost != 1 }} {{ '{:,}'.format(m.decided.lost) }} of them came from {{ 'are' if m.decided.lost != 1 else 'is' }} gone, so a later run may suggest {{ 'those' if m.decided.lost != 1 else 'that one' }} again.{% endif %}</p>{% endif %}
 <form method="post" action="{{ action }}" class="stack" data-once>
 {% if not pick %}{% for p in [m.keep] + m.gone %}<input type="hidden" name="id" value="{{ p.id }}">{% endfor %}
 <input type="hidden" name="keep" value="{{ m.keep.id }}"><input type="hidden" name="back" value="{{ back }}">{% endif %}

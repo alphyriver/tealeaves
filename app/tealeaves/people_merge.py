@@ -8,15 +8,18 @@ What moves: their handles (so later imports from either source land on the kept 
 group memberships, conversation summaries, life events, saved follow-ups and pseudonyms (both names stay anonymised), and their
 profile picture when the kept person has none (an excluded person keeps none).
 What is rebuilt: the profile made from summaries (topics, labels, open loops) and the counted figures, since
-both were worked out for each person separately. The other person's VictoriaMetrics series are the caller's
+both were worked out for each person separately. What the owner decided about a follow-up (#289) holds: it moves, and is
+linked to the same message in the other copy of a chat too, so that a run doesn't suggest it again from there.
+Each merge is recorded with what every entry held before (#406). It can't be undone. The other person's VictoriaMetrics series are the caller's
 to delete, after commit.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 
-from . import db, jobs, photos
+from . import config as cfg, db, follow_ups, jobs, photos
 
 log = logging.getLogger(__name__)
 
@@ -59,20 +62,41 @@ def preview(conn, *pids: int) -> dict | None:
     rows = {pid: _person(conn, pid) for pid in ids}
     if any(r is None or r[7] is not None for r in rows.values()):
         return None
-    keep = keeper(conn, ids)
+    keep, tz = keeper(conn, ids), cfg.tz(cfg.Config.load(conn))
 
     def about(pid):
-        msgs, chats = conn.execute(
-            """SELECT count(*), count(DISTINCT chat_id) FROM messages
-               WHERE sender_person_id = %(p)s OR chat_id IN (SELECT id FROM chats WHERE counterpart_person_id = %(p)s)""",
-            {"p": pid}).fetchone()
-        r = rows[pid]
-        return {"id": pid, "name": r[1], "messages": msgs, "chats": chats, "tracked": r[5], "excluded": r[6],
+        held, r = _held(conn, pid), rows[pid]
+        return {"id": pid, "name": r[1], **held,
+                **{k: held[k] and held[k].astimezone(tz) for k in ("first", "last")}, "tracked": r[5], "excluded": r[6],
                 "nicknames": r[2] or [], "by_id": has_platform_id(conn, pid)}
 
     return {"keep": about(keep), "gone": [about(p) for p in ids if p != keep],
             "names": list(dict.fromkeys(rows[p][1] for p in (keep, *ids))),
+            "decided": follow_ups.decided(conn, [p for p in ids if p != keep]),
             "rebuild": any(r[5] for r in rows.values()), "excluded": any(r[6] for r in rows.values())}
+
+
+CHATS_NAMED = 3  # of each entry, on the confirmation page
+
+
+def _held(conn, pid: int) -> dict:
+    """What one entry holds: {"messages", "chats", "first", "last" (its messages' times), "one_to_one" (whether it has
+    such a chat), "groups" (names, most messages first), "more" (groups not named)}."""
+    rows = conn.execute(
+        """SELECT ch.kind = 'direct', coalesce(ch.title, 'a group without a name'), count(*), min(m.sent_at), max(m.sent_at)
+           FROM messages m JOIN chats ch ON ch.id = m.chat_id
+           WHERE m.sender_person_id = %(p)s OR ch.counterpart_person_id = %(p)s
+           GROUP BY ch.id ORDER BY count(*) DESC, ch.id""", {"p": pid}).fetchall()
+    groups = [r[1] for r in rows if not r[0]]
+    return {"messages": sum(r[2] for r in rows), "chats": len(rows), "first": min((r[3] for r in rows), default=None),
+            "last": max((r[4] for r in rows), default=None), "one_to_one": len(groups) < len(rows),
+            "groups": groups[:CHATS_NAMED], "more": len(groups[CHATS_NAMED:])}
+
+
+def merges(conn, pid: int) -> list[dict]:
+    """The merges this person came out of, the latest first: {"at", "entries": what each held before, the kept one first}."""
+    return [{"at": at, "entries": entries} for at, entries in conn.execute(
+        "SELECT merged_at, entries FROM person_merges WHERE person_id = %s ORDER BY merged_at DESC, id DESC", (pid,))]
 
 
 def merge_all(conn, pids, keep: int, name: str | None = None) -> dict:
@@ -90,7 +114,12 @@ def merge_all(conn, pids, keep: int, name: str | None = None) -> dict:
     names = {p: _person(conn, p)[1] for p in ids}
     if name not in (None, *names.values()):
         raise ValueError("the name must be one of theirs")
+    entries = [{"name": names[p], "kept": p == keep, "by_id": has_platform_id(conn, p),
+                **{k: v for k, v in _held(conn, p).items() if k in ("messages", "chats")}}
+               for p in sorted(ids, key=lambda p: (p != keep, p))]
     out = [merge(conn, keep, p, name if name == names[p] else None) for p in ids if p != keep]
+    follow_ups.link_copies(conn, keep)
+    conn.execute("INSERT INTO person_merges (person_id, entries) VALUES (%s, %s)", (keep, json.dumps(entries)))
     return {"kept": keep, "gone": [r["gone"] for r in out], "messages": sum(r["messages"] for r in out),
             "name": out[-1]["name"], "rebuild": out[-1]["rebuild"]}
 
@@ -125,6 +154,7 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
                 "UPDATE reactions SET person_id = %(k)s WHERE person_id = %(g)s",
                 "UPDATE annotations SET person_id = %(k)s WHERE person_id = %(g)s",
                 "UPDATE follow_ups SET person_id = %(k)s WHERE person_id = %(g)s",
+                "UPDATE person_merges SET person_id = %(k)s WHERE person_id = %(g)s",
                 "UPDATE pseudonyms SET person_id = %(k)s WHERE person_id = %(g)s",
                 "DELETE FROM metric_rollups WHERE person_id IN (%(k)s, %(g)s)",
                 "DELETE FROM metric_rollups_history WHERE person_id = %(g)s",

@@ -9,6 +9,7 @@ PNG per page and width, and index.md listing them with any page wider than the p
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import socket
 import sys
@@ -432,6 +433,18 @@ def _read_in_part(seeded: dict, on: bool) -> None:
                      (on, Jsonb({"person_id": mei, "read": {"conversations": 8, "in_part": 1}}), str(mei)))
 
 
+def _merged(seeded: dict, on: bool) -> None:
+    """The record of a merge of two entries into Mei (#406), or none."""
+    from tealeaves import db
+    entries = [{"name": "Mei Ling Tan", "kept": True, "by_id": True, "messages": 1240, "chats": 3},
+               {"name": "Mei Ling", "kept": False, "by_id": False, "messages": 318, "chats": 1}]
+    with db.tx() as conn:
+        conn.execute("DELETE FROM person_merges")
+        if on:
+            conn.execute("INSERT INTO person_merges (person_id, merged_at, entries) VALUES (%s, now() - interval '9 days', %s)",
+                         (seeded["people"]["Mei Ling Tan"], json.dumps(entries)))
+
+
 def _source_gone(seeded: dict, on: bool) -> None:
     """What Mei's chat left open for you, with the conversation it is from gone (#285), or there."""
     from tealeaves import db
@@ -663,6 +676,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chat-older", f"/chats/{chat}?page=2", {}),  # the second page of its conversations (#450)
         ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
         ("chat-delete", f"/chats/{chat}/delete", {}),
+        ("person-merged", f"/people/{mei}", {"merged": True, "open": "[data-key=merges] > summary"}),
         ("person-forget", f"/people/{mei}", {"open": "#forget > summary"}),
         ("import-history", "/import/history", {}),
         ("import-one", "/import/history/shown", {}),
@@ -808,6 +822,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _read_in_part(seeded, setup.get("read_in_part", False))
     _indexing_again(setup.get("indexing_again", False))
     _source_gone(seeded, setup.get("source_gone", False))
+    _merged(seeded, setup.get("merged", False))
     _nothing_open(seeded, setup.get("nothing_open", False))
     _keep_out(seeded["chat"], setup.get("keep_out", False))
     _skip_group(setup.get("skip_group"))
