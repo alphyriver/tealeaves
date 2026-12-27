@@ -122,7 +122,7 @@ def note(conn, c: cfg.Config, done: str, ids, tracked=(), same: int = 0, out: in
     if done == "merge":
         row = conn.execute("SELECT id, display_name FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL",
                            (list(ids),)).fetchone()
-        behind = push.left_behind(conn, "old figures of merged people")
+        behind = push.left_behind(conn)
         return row and {"says": "Merged into", "people": [{"id": row[0], "name": row[1]}], "more": 0,
                         "next": "Figures are counted again.", "left": [behind] if behind else [], "undo": None, "acted": True}
     if done not in SETS:

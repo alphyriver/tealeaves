@@ -130,10 +130,12 @@ def address(conn, c) -> str:
 
 def _sent_to(conn, c, url: str) -> list[str]:
     """Every address that figures were sent to. An install from before they were noted may have sent some to the stack's
-    own too: that counts whenever it answers, and when nothing says where else they went."""
+    own too: that counts whenever it answers, and also when it doesn't if some were surely sent and nothing says that
+    they went elsewhere."""
     known = cfg.get_state(conn, SENT_TO)
-    maybe = _sent_before(conn, jobs_count=bool(url) or not cfg.is_set(c, ADDRESS)) if known is None else cfg.get_state(conn, MAYBE_BUNDLED)
-    if maybe and BUNDLED not in (known or []) and ((known is None and url in ("", BUNDLED)) or _bundled_answers()):
+    maybe = _sent_before(conn) if known is None else cfg.get_state(conn, MAYBE_BUNDLED)
+    surely = known is None and url in ("", BUNDLED) and _sent_before(conn, jobs_count=not cfg.is_set(c, ADDRESS))
+    if maybe and BUNDLED not in (known or []) and (surely or _bundled_answers()):
         return [BUNDLED, *(known or [])]
     return known or []
 
@@ -269,7 +271,10 @@ def push(conn, c, rollups: bool = True, force: bool = False) -> dict:
             if not force and cfg.get_state(conn, ROLLUPS_SENT) == sent:
                 res["rollups"] = "unchanged"
             else:
-                http.post(f"{url}/api/v1/admin/tsdb/delete_series", params={"match[]": '{job="tealeaves_rollup"}'})
+                r = http.post(f"{url}/api/v1/admin/tsdb/delete_series", params={"match[]": '{job="tealeaves_rollup"}'})
+                if r.is_success:  # everyone's, so also those of people whose own couldn't be deleted before
+                    _keep_left(conn, _plain(url), (cfg.get_state(conn, LEFT) or {}).get(_plain(url), []), [])
+                    conn.commit()  # nobody waits for the note while the figures go out
                 lines = build_lines(conn, c, series)
                 for i in range(0, len(lines), 50_000):
                     _send(conn, http, url, lines[i:i + 50_000])
@@ -323,12 +328,14 @@ def forget_people(c, person_ids: list[int], whose: str = "their figures") -> str
     nothing: the people are forgotten by then, and the page has to say so."""
     if not person_ids:
         return ""
+    deleted: dict[str, list[int]] = {}
     left: dict[str, list[int]] = {}
     try:
         with db.tx() as conn:
             url = address(conn, c)
             sent_to = ([url] if url else []) + [at for at in _sent_to(conn, c, url) if at != _plain(url)]
             behind = cfg.get_state(conn, LEFT) or {}
+            sent_to += [at for at in behind if at not in {_plain(a) for a in sent_to}]
     except Exception as e:
         log.warning("could not look up where the figures were sent, to delete the series %s: %s", forget_selector(person_ids),
                     logs.what(e))
@@ -340,40 +347,56 @@ def forget_people(c, person_ids: list[int], whose: str = "their figures") -> str
             with httpx.Client(timeout=httpx.Timeout(60, connect=5)) as http:
                 http.post(f"{at}/api/v1/admin/tsdb/delete_series", params={"match[]": selector}).raise_for_status()
                 _refresh(http, at)
+            deleted[_plain(at)] = ids
         except Exception as e:  # a wrong address raises more than httpx's own
             log.warning("could not delete the series %s at %s: %s", selector, _plain(at), type(e).__name__)
             left[_plain(at)] = ids
-    _keep_left(sent_to, left)
-    return _left_at(left, whose)
-
-
-def _left_at(left: dict[str, list[int]], whose: str) -> str:
-    if not left:
-        return ""
-    return _still_there(whose, sorted(set().union(*left.values())), f"{' and '.join(left)} didn't answer or refused",
-                        "that VictoriaMetrics")
-
-
-def left_behind(conn, whose: str) -> str:
-    """What forget_people said last, while it still holds."""
-    return _left_at(cfg.get_state(conn, LEFT) or {}, whose).strip()
-
-
-def _keep_left(asked: list[str], left: dict[str, list[int]]) -> None:
-    """Remember whose series are left at which address, for the next time someone is forgotten: ids only."""
     try:
         with db.tx() as conn:
-            before = cfg.get_state(conn, LEFT) or {}
-            now = {at: ids for at, ids in before.items() if at not in {_plain(a) for a in asked}} | left
-            if now != before:
-                cfg.set_state(conn, LEFT, now)
+            for at in {**deleted, **left}:
+                _keep_left(conn, at, deleted.get(at, []), left.get(at, []))
     except Exception as e:
         log.warning("could not note which series are left: %s", logs.what(e))
+    if not left:
+        return ""
+    others = len(set().union(*left.values()) - set(person_ids))
+    return _left_at(left, whose + (f" and those of {others} {'person' if others == 1 else 'people'} from before"
+                                   if others else ""), person_ids)
 
 
-def _still_there(whose: str, person_ids: list[int], why: str, where: str) -> str:
+def _left_at(left: dict[str, list[int]], whose: str, first: list[int]) -> str:
+    """first: whose series to name when there are too many to name all."""
+    if not left:
+        return ""
+    everyone = sorted(set().union(*left.values()))
+    return _still_there(whose, everyone if len(everyone) <= MOST_NAMED else first,
+                        f"{' and '.join(left)} didn't answer or refused", "that VictoriaMetrics", len(everyone) > MOST_NAMED)
+
+
+def left_behind(conn) -> str:
+    """What forget_people couldn't delete, for as long as that holds."""
+    return _left_at(cfg.get_state(conn, LEFT) or {}, "old figures of people who are gone", []).strip()
+
+
+def _keep_left(conn, at: str, deleted: list[int], left: list[int]) -> None:
+    """Remember whose series are left at an address, for the next time someone is forgotten: ids only. By difference
+    and one at a time, so two at once lose none."""
+    if not deleted and not left:
+        return
+    conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (LEFT,))
+    before = cfg.get_state(conn, LEFT) or {}
+    ids = sorted(({*before.get(at, [])} - set(deleted)) | set(left))
+    now = {**before, at: ids} if ids else {a: i for a, i in before.items() if a != at}
+    if now != before:
+        cfg.set_state(conn, LEFT, now)
+
+
+def _still_there(whose: str, person_ids: list[int], why: str, where: str, more: bool = False) -> str:
+    """more: there are others, whom only the log names."""
     # The message travels in the page's address, which has room for a few people only.
-    few = len(person_ids) <= MOST_NAMED
-    series = f"the series {forget_selector(person_ids)}" if few else "the series that the api container's log names"
+    logged = "the series that the api container's log names"
+    series = f"the series {forget_selector(person_ids)}" if 0 < len(person_ids) <= MOST_NAMED else logged
+    if more and series != logged:
+        series += f" and {logged}"
     return (f" Still there: {whose} for the Grafana dashboards, because {why}. If you still have {where}, delete "
             f"{series} in it, as the dashboards guide shows.")

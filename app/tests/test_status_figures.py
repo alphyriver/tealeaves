@@ -312,7 +312,42 @@ def test_figures_left_after_a_merge_are_said_and_asked_for_again(conn, monkeypat
     servers.up.add("first:8428")
     ben, said = _forget(conn, "Ben Example")
     assert f'person=~"p{gone:03d}|p{ben:03d}"' in servers.forgotten()[-1][1] and "Still there" not in said
-    assert cfg.get_state(conn, push.LEFT) == {} and push.left_behind(conn, "theirs") == ""
+    assert cfg.get_state(conn, push.LEFT) == {} and push.left_behind(conn) == ""
+
+
+def test_figures_left_are_asked_for_again_wherever_they_are(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    servers = Servers(monkeypatch)
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://first:8428")
+    c = cfg.Config.load(conn)
+    said = push.forget_people(c, list(range(100, 121)))
+    assert "the series that the api container's log names" in said and "p100" not in said
+    said = push.forget_people(c, [7])  # its own series are still named, with 21 more
+    assert "their figures and those of 21 people from before" in said
+    assert 'person="p007"} and the series that the api container\'s log names' in said
+    push.forget_people(c, [8])  # by difference: another one at the same time doesn't take 7 away
+    assert cfg.get_state(conn, push.LEFT) == {"http://first:8428": [7, 8, *range(100, 121)]}
+    conn.rollback()
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://second:8428")  # and nothing ever got to the first
+    servers.up |= {"first:8428", "second:8428"}
+    assert push.forget_people(cfg.Config.load(conn), [9]) == ""
+    assert [at for at, _ in servers.forgotten()] == ["second:8428", "first:8428"]
+    assert "p007" in servers.forgotten()[1][1] and "p007" not in servers.forgotten()[0][1]
+    assert cfg.get_state(conn, push.LEFT) == {}
+
+
+def test_a_push_that_replaces_the_figures_ends_what_was_left_there(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    servers = Servers(monkeypatch)
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://first:8428")
+    c = cfg.Config.load(conn)
+    push.forget_people(c, [7])
+    assert push.left_behind(conn).startswith("Still there: old figures of people who are gone")
+    servers.up.add("first:8428")
+    push.push(conn, c)
+    assert cfg.get_state(conn, push.LEFT) == {} and push.left_behind(conn) == ""
 
 
 @pytest.mark.parametrize("proof, said", [("a finished push", False), ("a fingerprint", True)])
@@ -320,12 +355,15 @@ def test_a_finished_push_is_no_proof_where_the_address_is_set_to_nothing(conn, m
     """Up to 0.12.0 a push with nowhere to go finished too, so such an install may never have sent anything."""
     from tealeaves import config as cfg, jobs
     from tealeaves.metrics import push
-    Servers(monkeypatch)
+    servers = Servers(monkeypatch)
     jobs.finish(conn, jobs.enqueue(conn, "metrics_push", {}), "done")
     if proof == "a fingerprint":
         cfg.set_state(conn, push.ROLLUPS_SENT, proof)
     monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "")
     assert ("Still there" in _forget(conn, "Ana Example")[1]) is said
+    servers.up.add(STACK)  # when it answers it is asked all the same
+    _forget(conn, "Ben Example")
+    assert [at for at, _ in servers.forgotten()] == [STACK]
 
 
 def test_a_push_that_stops_on_the_way_is_remembered_too(conn, monkeypatch):
