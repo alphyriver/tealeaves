@@ -7,6 +7,7 @@ the app container has. Either way the session is read-only and the role is check
 from __future__ import annotations
 
 import os
+from urllib.parse import quote
 
 ROLE = "grafana_ro"
 
@@ -29,7 +30,7 @@ def dsn() -> str:
     host = os.environ.get("POSTGRES_HOST", "postgres")
     port = os.environ.get("POSTGRES_PORT", "5432")
     db = os.environ.get("POSTGRES_DB", "tealeaves")
-    return f"postgresql://{ROLE}:{password}@{host}:{port}/{db}"
+    return f"postgresql://{ROLE}:{quote(password, safe='')}@{host}:{port}/{db}"
 
 
 def connect():

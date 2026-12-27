@@ -29,6 +29,7 @@ def asset(path: str) -> str:
 
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals["asset"] = asset
+templates.env.globals["older_install"] = cfg.older_install   # where a key goes: a file there, a line in .env elsewhere
 
 
 def highlight(text: str) -> Markup:
