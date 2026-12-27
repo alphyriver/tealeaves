@@ -109,6 +109,20 @@ def _reader(place: str | None) -> None:
     gate.reader_place = _REAL_READER_PLACE[0] if place is None else (lambda c: place)
 
 
+def _embedding(place: str | None) -> None:
+    """Where the embedding model runs (#408), as the worker records it every minute: at an address outside your
+    network, or no record."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    from tealeaves.privacy import gate
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.EMBED_KEY}",))
+        if place:
+            c = cfg.Config.load(conn)
+            cfg.set_state(conn, gate.EMBED_KEY, {"place": place, "base_url": c.get("llm.base_url"),
+                                                 "alias": c.get("analysis.models.embed"), "at": time.time()})
+
+
 _REAL_RECALL = []
 
 
@@ -413,6 +427,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("recovery", "/status/recovery", {}),
         ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
+        ("status-embedding-outside", "/status", {"embedding": "outside"}),
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
@@ -451,6 +466,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-answered-dark", "/ask/1", {"dark": True}),
         ("ask-answered-outdated", "/ask/3", {}),
         ("ask-kept-out", "/ask", {"keep_out": True}),
+        ("ask-embedding-outside", "/ask", {"embedding": "outside"}),
         ("ask-refused", "/ask", {"fill": {"[name=question]": "When did we last talk about moving?",
                                           "[name=date_from]": "2026-06-30", "[name=date_to]": "2026-06-01"},
                                  "press": ".askform button"}),
@@ -519,6 +535,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-server", "/settings/server", {}),
         ("settings-server-dark", "/settings/server", {"dark": True}),
         ("settings-server-outside", "/settings/server", {"reader": "outside"}),
+        ("settings-server-embedding-outside", "/settings/server", {"embedding": "outside", "open": "#config-yaml > summary"}),
         ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
@@ -585,6 +602,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _tried(setup.get("tried_days_ago"))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
+    _embedding(setup.get("embedding"))
     _read_in_part(seeded, setup.get("read_in_part", False))
     _source_gone(seeded, setup.get("source_gone", False))
     _keep_out(seeded["chat"], setup.get("keep_out", False))
