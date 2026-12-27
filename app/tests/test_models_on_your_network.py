@@ -220,7 +220,7 @@ def test_your_own_model_reads_stand_ins_behind_a_gateway_outside_your_network(co
     assert cfg.get_state(conn, gate.PLACE_KEY)["place"] == "outside"
     from tealeaves import models
     roles = {r.id: r for r in models.roles(conn, _cfg())}
-    assert "The model gateway is at an address outside your network, so it reads stand-ins only" in roles["reader"].note
+    assert "The model gateway is at an address outside your network. It reads stand-ins only" in roles["reader"].note
     assert "The model gateway is at an address outside your network, so nothing is sent" in roles["embeddings"].note
     assert roles["embeddings"].state == "failing" and roles["embeddings"].where == roles["reader"].where == \
         "Outside your network, through the model gateway"

@@ -493,7 +493,7 @@ def test_where_a_model_runs_goes_by_the_rules_of_the_privacy_checks(conn, one_en
     """#467: a stored credential or a fallback can send text elsewhere, and one of Ollama's cloud models always does."""
     from tealeaves import config as cfg
     from tealeaves.privacy import gate
-    _known(conn, monkeypatch)
+    _known(conn, monkeypatch, served=("reader:14b", "reader:cloud", "reader:120b-cloud"))
     here = ROUTES[0]
     for route, place in ((here, "lan"), ({**here, "credential": True}, "unlisted"), ({**here, "also": True}, "unlisted"),
                          ({**here, "model": "ollama_chat/reader:120b-cloud"}, "outside"),
