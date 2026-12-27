@@ -48,7 +48,8 @@ To run tealeaves on your own chats, follow [installing](install.md).
 docker compose -f docker-compose.demo.yml down
 ```
 
-The demo's database is kept, with what you changed in it, and `up -d` starts it again.
+The demo's database is kept, with what you changed in it, and `up -d` starts it again. If you chose another
+port, put `TEALEAVES_DEMO_PORT=` and that port in front of the command again.
 
 ## Remove it
 
