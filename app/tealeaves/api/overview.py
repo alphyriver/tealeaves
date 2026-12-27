@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import date, datetime, timedelta
 
-from .. import check_status, db, eligible, follow_ups
+from .. import check_status, db, eligible, follow_ups, readiness
 from .. import telegram_account as tg
 from ..analysis.sessions import SUMMARY_READ
 from . import figures
@@ -272,11 +272,11 @@ def _worker_line(conn) -> dict:
     return {"ok": True, "busy": False, "text": "Every job is done and the worker is idle."}
 
 
-def build(conn, c, tz, since: datetime | None, now: datetime) -> dict:
+def build(conn, c, tz, since: datetime | None, now: datetime, backup: dict) -> dict:
     first = since is None
     since = since or now - FIRST_LOOK
     lines, tracked = since_visit(conn, since, tz)
-    return {"follow_ups": to_follow_up(conn, now.date()), "recent": recent(conn), "tomorrow": now.date() + timedelta(days=1),
+    return {"setup": readiness.setup(conn, c, lambda: readiness.parts(conn, c, backup)), "follow_ups": to_follow_up(conn, now.date()), "recent": recent(conn), "tomorrow": now.date() + timedelta(days=1),
             "checked": check_status.person_lines(conn, tz),
             "waiting": waiting(conn, c, now), "new_chats": new_chats(conn, c), "people": by_person(lines),
             "tracked": tracked, "since": since.astimezone(tz), "first": first,

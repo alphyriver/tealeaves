@@ -50,6 +50,15 @@ Nothing has been read yet. The first import is listed below as it runs.
 </section>
 {% endif %}
 
+<section class="wide" id="ready" data-key="ready">
+<h2>What is ready</h2>
+{% if demo %}<p class="key">This is the demo, so the services that read new chats and call a model are left out on purpose.</p>{% endif %}
+<table class="phone-rows" aria-label="What is ready">
+<thead><tr><th scope="col">Part</th><th scope="col">State</th><th scope="col">What it means</th></tr></thead>
+<tbody>{% for r in ready %}<tr data-part="{{ r.key }}" data-state="{{ r.state }}"><td class="lead">{{ r.name }}</td><td><span class="tag{{ ' agree' if r.state == 'ready' }}{{ ' failed' if r.state == 'failed' }}">{{ r.word }}</span></td><td>{{ r.text }}{% if r.href %} <a href="{{ r.href }}">{{ r.action }}</a>{% endif %}</td></tr>
+{% endfor %}</tbody></table>
+</section>
+
 {% if counts[0] %}
 <section class="wide" data-key="steps">
 <h2>Reading through your chats</h2>

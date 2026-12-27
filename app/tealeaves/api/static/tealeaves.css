@@ -884,6 +884,15 @@ body.read-only main form[method="post"], body.read-only main [hx-post] { display
 .tag.model { border-color: var(--hojicha); color: var(--hojicha); }
 .tag.agree { border-color: var(--sencha); color: var(--sencha-deep); background: color-mix(in srgb, var(--sencha) 14%, var(--paper)); }
 
+/* What is ready (#394): the setup list of a new install on the Overview, and the same words in a table on Status. */
+.tag.failed { border-color: var(--ume); color: var(--ume); }
+.setup { max-width: 56rem; margin-bottom: 2.75rem; }
+.setup ol { margin: 0 0 1rem; padding: 0 0 0 1.75rem; }
+.setup li { padding: 0.6rem 0 0.6rem 0.25rem; border-bottom: 1px solid var(--vein); }
+.setup li p { margin: 0; }
+.setup li .name { font: 1.15rem/1.4 var(--serif); }
+.setup li.done, .setup li.done .name { color: var(--ink-soft); }
+
 /* Overview, the home page (#222): rows with one action each, and one line per change with its tag. */
 .overview { max-width: 56rem; }
 .overview section + section { margin-top: 2.75rem; }

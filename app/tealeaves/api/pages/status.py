@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, health, jobs, photos, telegram_account as tg
+from ... import config as cfg, db, health, jobs, photos, readiness, telegram_account as tg
 from .. import figures, overview
 from .follow_ups import note as decision_note
 from .shared import render, TRACKED_PEOPLE
@@ -117,10 +117,18 @@ def home(request: Request):
         tz = cfg.tz(c)
         now = datetime.now(tz)
         since = None if live else overview.visit(conn, account and account.get("id"), now)
-        view = overview.build(conn, c, tz, since, now)
+        view = overview.build(conn, c, tz, since, now, _backup(conn, tz))
         paused = _problems(conn, tz)
         decision = decision_note(conn, request)
     return render(request, "overview.html", o=view, paused=paused, decision=decision)
+
+
+@router.post("/setup/close")
+def close_setup():
+    """Put the setup list away for good. Status keeps saying what is ready."""
+    with db.tx() as conn:
+        readiness.close(conn)
+    return RedirectResponse("/?msg=" + quote_plus("The setup list is closed. Status shows what is ready."), status_code=303)
 
 
 @router.get("/status", response_class=HTMLResponse)
@@ -151,12 +159,13 @@ def status_page(request: Request):
         paused = _problems(conn, tz)
         creds = tg.api_credentials() is not None
         backup = _backup(conn, tz)
+        ready = readiness.parts(conn, c, backup)
         collation = [f"{n}: set up with {old}, the server has {new}" for n, old, new in db.collation_mismatches(conn)]
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
                  "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, backup=backup, collation=collation, imports_any=imports_any,
-                  pictures=pictures, env=cfg.from_env())
+                  pictures=pictures, env=cfg.from_env(), ready=ready, demo=readiness.demo())
 
 
 JOB_WHAT = {

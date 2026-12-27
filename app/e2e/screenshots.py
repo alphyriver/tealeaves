@@ -118,10 +118,15 @@ def _measured_in_groups(on: bool) -> None:
 
 
 def _backup(state: str) -> None:
-    """The newest backup try: "ok" (last night's, from the seed) or "failed" (a try after it that failed, #4)."""
+    """The newest backup try: "ok" (last night's, from the seed), "failed" (a try after it that failed, #4) or "none"."""
     from tealeaves import db
     with db.tx() as conn:
         conn.execute("DELETE FROM backups WHERE status = 'failed'")
+        if state == "none":  # as on a new install (#394)
+            conn.execute("DELETE FROM backups")
+        elif not conn.execute("SELECT EXISTS (SELECT 1 FROM backups)").fetchone()[0]:
+            conn.execute("""INSERT INTO backups (status, started_at, finished_at, bytes)
+                            VALUES ('done', now() - interval '6 hours', now() - interval '6 hours', 48000000)""")
         if state == "failed":
             conn.execute("""INSERT INTO backups (status, started_at, finished_at, error)
                             VALUES ('failed', now() - interval '20 minutes', now() - interval '19 minutes',
@@ -299,6 +304,14 @@ def _nothing_open(seeded: dict, on: bool) -> None:
         conn.execute("UPDATE follow_ups SET state = %s WHERE id = ANY(%s)", ("done" if on else "kept", seeded["follow_ups"]["kept"]))
 
 
+def _setup_list(on: bool) -> None:
+    """The setup list of a new install (#394), or an install that was set up before there was one."""
+    from tealeaves import config as cfg
+    from tealeaves import db, readiness
+    with db.tx() as conn:
+        cfg.set_state(conn, readiness.LIST, "open" if on else "closed")
+
+
 def _keep_out(chat_id: int, out: bool) -> None:
     """One chat kept out, as choosing Keep out does it, or let in again."""
     from tealeaves import db
@@ -378,6 +391,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("overview", "/", {}),
         ("overview-dark", "/", {"dark": True}),
         ("overview-nothing-open", "/", {"nothing_open": True}),
+        ("overview-setting-up", "/", {"setup_list": True, "backup": "none"}),
+        ("overview-setting-up-dark", "/", {"setup_list": True, "backup": "none", "dark": True}),
         ("overview-jobs-waiting", "/", {"held": (("person_labels", "waiting_budget", 9000), ("topics", "waiting_budget", 9000),
                                                  ("open_loops", "waiting_gate", None))}),
         ("status", "/status", {}),
@@ -559,6 +574,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _reader(setup.get("reader"))
     _read_in_part(seeded, setup.get("read_in_part", False))
     _source_gone(seeded, setup.get("source_gone", False))
+    _setup_list(setup.get("setup_list", False))
     _nothing_open(seeded, setup.get("nothing_open", False))
     _keep_out(seeded["chat"], setup.get("keep_out", False))
     _skip_group(setup.get("skip_group"))
