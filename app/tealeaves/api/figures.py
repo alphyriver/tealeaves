@@ -354,12 +354,29 @@ def everyone_quieter(conn, today: date, tz: str, weeks: int = 52) -> str | None:
             "While that lasts, nobody is marked quieter than usual on their own.")
 
 
+PACE_SUMMARIES = 30  # the time left goes by the pace of this many of the newest summaries
+
+
+def _pace(conn) -> float:
+    """Summaries an hour now: the newest PACE_SUMMARIES of the last hour, over the time since the first of them. An
+    average of the whole hour would keep an earlier, slower stretch in the time left long after it ended (#430)."""
+    n, seconds = conn.execute(
+        """SELECT count(*), extract(epoch FROM now() - min(created_at)) FROM (
+               SELECT created_at FROM findings WHERE kind = 'summary' AND created_at > now() - interval '1 hour'
+               ORDER BY created_at DESC LIMIT %s) newest""", (PACE_SUMMARIES,)).fetchone()
+    return n * 3600 / max(float(seconds), 1.0) if n > 1 else 0.0
+
+
 def pipeline(conn) -> dict:
     """The steps every import goes through, with how far each has got."""
-    msgs, scored, sess = conn.execute(
-        """SELECT (SELECT count(*) FROM messages),
-                  (SELECT count(DISTINCT message_id) FROM message_scores),
-                  (SELECT count(*) FROM sessions)""").fetchone()
+    msgs, sess = conn.execute("SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM sessions)").fetchone()
+    # Moods are scored for messages with text, in the chats you analyse (classifier.classify_pending), so only those
+    # count here: a photo or a voice message would leave the step short of its total for good (#430).
+    texts, scored = conn.execute(
+        """SELECT count(*), count(s.message_id) FROM messages m
+           JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_reason IS NULL AND NOT ch.excluded
+           LEFT JOIN (SELECT DISTINCT message_id FROM message_scores) s ON s.message_id = m.id
+           WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'""").fetchone()
     from ..analysis.llm_jobs import current_model
 
     c = cfg.Config.load(conn)
@@ -396,8 +413,7 @@ def pipeline(conn) -> dict:
         arrived = conn.execute("SELECT count(*) FROM messages WHERE import_id = %s", (row[0],)).fetchone()[0]
         importing = {"id": row[0], "what": "Telegram pull" if row[1] == "api" else (row[2] or "upload"),
                      "new": arrived, "chats_total": row[3], "chats_done": row[4]}
-    per_hour = conn.execute(
-        """SELECT count(*) FROM findings WHERE kind = 'summary' AND created_at > now() - interval '1 hour'""").fetchone()[0]
+    per_hour = _pace(conn)
 
     def pct(a, b):
         return 100 if not b else min(100, round(a / b * 100))
@@ -410,8 +426,8 @@ def pipeline(conn) -> dict:
          "busy": bool(pending.get("post_import")) or importing is not None},
         {"name": "Split into conversations", "pct": 100 if sess or not msgs else 0, "note": f"{sess:,} conversations",
          "busy": bool(pending.get("post_import"))},
-        {"name": "Moods scored", "pct": pct(scored, msgs),
-         "note": ("All messages" if scored >= msgs else f"{scored:,} of {msgs:,}"
+        {"name": "Moods scored", "pct": pct(scored, texts),
+         "note": ("Every message with text" if scored >= texts else f"{scored:,} of {texts:,} messages with text"
                   + ("; the rest once the import ends" if importing else "")),
          "busy": bool(pending.get("classify"))},
         {"name": "Summarised", "pct": pct(done, want),

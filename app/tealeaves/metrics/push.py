@@ -72,6 +72,18 @@ def _line(name: str, labels: dict, value: float, ts_ms: int) -> str:
 ROLLUPS_SENT = "metrics_rollups_sent"  # state: the fingerprint of the rollup series last sent (#124)
 
 
+BUNDLED = "http://victoriametrics:8428"  # the stack's own (--profile obs): the address up to 0.12.0 when none was set
+
+
+def address(conn, c) -> str:
+    """Where the figures go: metrics.victoriametrics_url, or "" when none is set and nothing is sent (#430). An install
+    that has sent figures and never set an address used the stack's own VictoriaMetrics, so it keeps it."""
+    url = (c.get("metrics.victoriametrics_url") or "").rstrip("/")
+    if not url and cfg.get_state(conn, ROLLUPS_SENT) and not cfg.is_set(c, "metrics.victoriametrics_url"):
+        return BUNDLED
+    return url
+
+
 def _tz(c) -> ZoneInfo:
     return cfg.tz(c)
 
@@ -159,7 +171,7 @@ def push(conn, c, rollups: bool = True, force: bool = False) -> dict:
     """Send the pipeline metrics, and the rollups when they differ from the last ones sent or force is set. The
     fingerprint is kept only after VictoriaMetrics took every batch, and with the caller's commit, so a push that
     fails is sent again next time."""
-    url = (c.get("metrics.victoriametrics_url") or "").rstrip("/")
+    url = address(conn, c)
     if not url:
         return {"skipped": "no victoriametrics_url"}
     res = {}
@@ -217,7 +229,8 @@ def forget_selector(person_id: int) -> str:
 
 
 def forget_person(c, person_id: int) -> None:
-    url = (c.get("metrics.victoriametrics_url") or "").rstrip("/")
+    with db.tx() as conn:
+        url = address(conn, c)
     if url:
         with httpx.Client(timeout=60) as http:
             http.post(f"{url}/api/v1/admin/tsdb/delete_series", params={"match[]": forget_selector(person_id)})

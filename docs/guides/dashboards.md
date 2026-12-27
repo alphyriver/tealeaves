@@ -9,7 +9,13 @@ People appear by name, so decide who can open Grafana.
 
 ## With everything in the stack
 
-An install built from source, with `docker-compose.build.yml`, starts a VictoriaMetrics and a Grafana of its own with
+Nothing is sent until an address is set, and Status says so. For the stack's own VictoriaMetrics, set this in `.env`:
+
+```bash
+TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://victoriametrics:8428
+```
+
+An install built from source, with `docker-compose.build.yml`, then starts a VictoriaMetrics and a Grafana of its own with
 `--profile obs`. Open <http://127.0.0.1:3000> and sign in as `admin` with the password that
 `docker compose exec grafana cat /run/secrets/tealeaves/grafana_admin_password` prints.
 
@@ -26,6 +32,8 @@ TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://192.168.1.10:8428
 
 - The dashboards go back years, so it needs a long retention, for example `-retentionPeriod=100y`. Metrics older than the
     retention are dropped on import.
+- An install that sent figures with 0.12.0 or earlier and set no address goes on using the stack's own. To
+    stop it, set the address to nothing: `TEALEAVES__METRICS__VICTORIAMETRICS_URL=`.
 - The worker sends the figures again only when they change. After pointing tealeaves at a new or emptied VictoriaMetrics,
     send them all once with `docker compose exec worker python -m tealeaves push-metrics`.
 

@@ -132,7 +132,7 @@ DEFAULTS: dict[str, Any] = {
             "temperature": 0.2, "rating_temperature": 0.0, "json_schema": False, "cache_prompt": False,
             "thinking": None},
     "metrics": {
-        "victoriametrics_url": "http://victoriametrics:8428",
+        "victoriametrics_url": "",  # where the figures for the dashboards go (metrics.push.address); empty = nowhere
         "push_after_import": True,
         "min_messages_for_series": 20,
     },
@@ -383,6 +383,13 @@ def unknown_keys(data: dict) -> list[str]:
 
     walk(data or {}, "")
     return sorted(out)
+
+
+def is_set(c: "Config", dotted: str) -> bool:
+    """Whether the environment or config.yaml sets a key, to its default too: what tells a choice from a default."""
+    p = config_path()
+    data = yaml.safe_load(p.read_text()) if p.exists() else None
+    return dotted in c.env or get_path(data or {}, dotted, _ABSENT) is not _ABSENT
 
 
 def load_yaml() -> dict:

@@ -7,7 +7,8 @@
 #
 #   docker compose --profile ollama up -d      with the bundled Ollama, on an NVIDIA GPU
 #   docker compose up -d                       with a model server of your own (LLM_* in .env)
-#   add --profile obs                          to also start a VictoriaMetrics of its own for the metrics
+#   add --profile obs                          to also start a VictoriaMetrics of its own for the metrics, and set
+#                                              TEALEAVES__METRICS__VICTORIAMETRICS_URL in .env, which sends them
 #
 # Settings: every config key can be set in .env as TEALEAVES__<KEY>, with a double underscore for each dot
 # (storage.photos is TEALEAVES__STORAGE__PHOTOS). The environment wins over the Settings page and config.yaml, and

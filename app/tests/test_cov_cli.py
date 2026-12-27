@@ -128,6 +128,7 @@ def test_push_metrics_prints_what_was_sent(conn, monkeypatch, capsys):
             return httpx.Response(204, request=httpx.Request("POST", url))
 
     monkeypatch.setattr(push.httpx, "Client", FakeHTTP)
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://victoriametrics:8428")
     _run("push-metrics")
     res = _last_json(capsys.readouterr().out)
     assert res["samples"] >= 2  # at least the two jobs-pending gauges

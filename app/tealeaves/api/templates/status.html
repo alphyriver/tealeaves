@@ -39,6 +39,8 @@ Nothing has been read yet. The first import is listed below as it runs.
 {% if backup.kind == 'ok' %}<p class="key" data-key="backup">Last backup: {{ backup.last_ok }}, {{ backup.size }}, encrypted.</p>
 {% elif backup.kind == 'running' %}<p class="key" data-key="backup">The first backup is running now.</p>
 {% elif backup.kind == 'none' and not fresh %}<p class="key" data-key="backup">No backup has run yet. The backup service makes an encrypted copy of the database every night once it has a public key to encrypt with.</p>{% endif %}
+{% if not zone_set %}<p class="key" data-key="zone">Every date and time is in UTC, because no time zone is set. To use your own, set <code>TEALEAVES__TIMEZONE</code> in <code>.env</code> or <code>timezone</code> in <code>config.yaml</code>, such as <code>Europe/Berlin</code>, and restart tealeaves.</p>{% endif %}
+{% if not sends_figures and not fresh %}<p class="key" data-key="figures-off">Sending figures to Grafana is off, because no address is set for them. The pages here don't need it.</p>{% endif %}
 
 {% if failed %}
 <section class="wide" data-key="attention">

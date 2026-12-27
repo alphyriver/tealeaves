@@ -70,7 +70,7 @@ def h_classify(conn, c, job_id, scope):
 def h_rollups(conn, c, job_id, scope, run_id=None):
     me = db.ensure_me(conn, c)
     res = stats.rebuild_rollups(conn, c, me, run_id=run_id)
-    if c.get("metrics.push_after_import", True):
+    if c.get("metrics.push_after_import", True) and push.address(conn, c):
         jobs.enqueue(conn, "metrics_push", {}, priority=35)
     return res
 
@@ -89,6 +89,13 @@ def _queue_indexing(conn, c) -> None:
                  SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
                    AND e.finding_id = f.id) LIMIT 1""", (embed_alias(c),)).fetchone():
         jobs.enqueue(conn, "embed_sessions", {}, priority=95)
+
+
+def _drop_pushes(conn, c) -> None:
+    """With nowhere to send the figures, the pushes that failed or still wait for an address go, so Status and the
+    Overview don't ask you to look at them (#430)."""
+    if not push.address(conn, c):
+        conn.execute("DELETE FROM jobs WHERE type = 'metrics_push' AND status IN ('failed', 'pending')")
 
 
 def _queue_check_start(conn, c) -> None:
@@ -341,6 +348,7 @@ def main(once: bool = False) -> None:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         slots = model_slots(c)
+        _drop_pushes(conn, c)
         _queue_indexing(conn, c)
         _queue_check_start(conn, c)  # The reviewing model's labels start without a new import once its route is on
     threads += [threading.Thread(target=loop, args=("gpu", stop), kwargs={"models_only": True}, daemon=True,
