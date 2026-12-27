@@ -187,8 +187,8 @@ class Ctx:
                 clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
                                                sweep=False)
             except NameModelUnavailable as e:  # only for one outside your network
-                if gate.names_ready(self.conn, self.c):
-                    raise  # the service is fine, so it is this text: the try counts
+                if gate.names_ready(self.conn, self.c):  # so it is this text: it fails as one the model can't answer does
+                    raise LLMError(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
                 raise NamesUnchecked(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
             system, user = clean.payload["system"], clean.payload["user"]
         res = self.llm.complete_json(job_type, [{"role": "system", "content": system},

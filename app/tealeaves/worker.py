@@ -263,7 +263,6 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         if time.time() - state.get("started", 0) < SETTLE_FOR and not push.settled(conn, c):
             _settle_figures(conn, c)
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
-        gate.clear_unchecked(conn, c)
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
         # What went without the embedding model while nothing was sent to it (#408). The note goes only if it is still
@@ -280,6 +279,9 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
     leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
+    if queue == "gpu" and gate.unchecked(conn) and time.time() - state.get("names_checked", 0) > health.RETRY_SECONDS:
+        state["names_checked"] = time.time()  # not on the other queue, which an import can hold for hours
+        gate.clear_unchecked(conn, c)
     if gate.unchecked(conn):  # they would only be refused, one after another (#467)
         leave = tuple(set(leave) | {t for t in jobs.CHAT_TYPES if cfg.route(c, t) == "local"})
     if models_only:

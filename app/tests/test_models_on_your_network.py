@@ -516,7 +516,6 @@ def test_your_own_model_outside_waits_for_a_names_service_that_cant_read_first(c
     def run():
         gate._forget_place()
         conn.execute("UPDATE jobs SET run_after = now()")
-        worker._pass("cpu", conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})  # its minute check
         conn.commit()
         worker.loop("gpu", threading.Event(), once=True)
         return conn.execute("SELECT status, last_error FROM jobs WHERE type = 'session_summary' ORDER BY id").fetchone()
@@ -541,7 +540,7 @@ def test_your_own_model_outside_waits_for_a_names_service_that_cant_read_first(c
     wire.at["local-reader"] = AWAY  # and the service is back, but fails on one text: only that job fails, after its tries
     conn.execute("UPDATE settings SET value = %s WHERE key = 'anonymiser.name_model.url'", ('"http://192.168.1.21:8082"',))
     conn.execute("DELETE FROM findings WHERE kind = 'summary'")
-    conn.execute("UPDATE jobs SET status = 'pending', attempts = 2 WHERE type = 'session_summary'")
+    conn.execute("UPDATE jobs SET status = 'pending', attempts = 2 WHERE type = 'session_summary' AND NOT scope ? 'again'")
     monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": True})
     status, why = run()
     assert status == "failed" and "the name model at" in why and not gate.unchecked(conn)
