@@ -13,6 +13,7 @@ to call the outside model's alias.
 from __future__ import annotations
 
 import logging
+import re
 from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb
@@ -66,8 +67,12 @@ PURPOSES = {
 }
 
 
+# In front of the purpose of a request to the outside model in the log, as it is now and as it was up to 0.10.1.
+LOGGED_FOR = r"^(outside|claude):"
+
+
 def purpose_label(purpose: str | None) -> str:
-    purpose = (purpose or "").removeprefix("outside:")  # as a request to the outside model is logged
+    purpose = re.sub(LOGGED_FOR, "", purpose or "")
     if purpose.startswith("mcp:"):
         return "MCP " + purpose[4:].replace("_", " ")
     return PURPOSES.get(purpose, purpose.replace("_", " ").capitalize() or "Request")

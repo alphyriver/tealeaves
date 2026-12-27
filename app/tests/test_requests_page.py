@@ -283,6 +283,8 @@ def test_a_request_to_the_outside_model_has_the_name_its_kind_has_everywhere(con
     from tealeaves.privacy import outbound
     for purpose, what in (("outside:session_summary", "Outside:session summary"),
                           ("outside:topics", "Outside:topics: 2 messages"),
+                          ("claude:open_loops", "Claude:open loops"),  # as logged up to 0.10.1
+                          ("claude:self_profile", None),
                           ("outside:person_labels", outbound.describe("outside:person_labels", {"system": "s"}))):
         conn.execute("""INSERT INTO outbound_log (destination, purpose, payload_hash, token_count, what, size_bytes)
                         VALUES ('outside', %s, 'h', 10, %s, 40)""", (purpose, what))
@@ -290,4 +292,5 @@ def test_a_request_to_the_outside_model_has_the_name_its_kind_has_everywhere(con
     for path in ("/requests", "/requests/sent"):
         page = _flat(_client().get(path).text)
         assert "Conversation summary" in page and "Topics: 2 messages" in page and "How someone comes across" in page
-        assert "Outside:" not in page
+        assert "Open loops" in page and "Your own profile" in page
+        assert "Outside:" not in page and "Claude:" not in page
