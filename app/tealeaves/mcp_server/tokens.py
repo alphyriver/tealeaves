@@ -12,7 +12,8 @@ own ("Checks by the reviewing model"), and the server token doesn't get them: yo
 They were the work tools from migration 022 until 0.12.0 (#162); tokens given those keep them under the check names
 (migration 040), and the old names still answer, with a warning, until 0.13.0 (RETIRED_TOOLS).
 
-The token in secrets/mcp_token (TEALEAVES_MCP_TOKEN) still works, as "the server token", until it is removed.
+The mcp_token secret, which every install had before 0.13.0, still works as "the server token" until the Apps page turns
+it off (mcp.server_token, #372). New installs have none, unless MCP_TOKEN in .env gives one.
 """
 from __future__ import annotations
 

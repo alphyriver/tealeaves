@@ -12,7 +12,6 @@ mk postgres_password "$(rand)"
 mk grafana_db_password "$(rand)"
 mk grafana_admin_password "$(rand)"
 mk litellm_master_key "sk-$(rand)"
-mk mcp_token "$(rand)"
 mk pseudonym.key "$(fernet)"
 mk session.key "$(fernet)"
 mk admin_password "$(rand)"   # the built-in admin's password for the web pages (#6)
@@ -26,6 +25,7 @@ empty telegram_api_hash
 empty oidc_client_secret   # single sign-on, if your provider gives the client a secret
 empty s3_access_key        # profile pictures in S3 (docs/reference/privacy.md), only if you choose it
 empty s3_secret_key
+empty mcp_token            # the MCP server token; apps use tokens of their own from the Apps page (#372)
 # Before 0.10.2 the outside model's key was secrets/anthropic_api_key: carried over once, then no longer read.
 if [ -s secrets/anthropic_api_key ] && [ ! -s secrets/outside_model_api_key ]; then
   cp secrets/anthropic_api_key secrets/outside_model_api_key && echo "copied secrets/anthropic_api_key to secrets/outside_model_api_key"

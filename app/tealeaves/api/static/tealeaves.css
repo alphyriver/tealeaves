@@ -427,8 +427,10 @@ p.aside { margin: 0.5rem 0 0; }
 /* Import (#223): a row a fact, with its action at the right, then the three steps of an export. */
 .addrow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem 1.5rem; max-width: 48rem; padding: 0.85rem 0; border-bottom: 1px solid var(--vein); }
 .addrow p { margin: 0; flex: 1 1 20rem; }
-.addrow + .folded, #pulls + .folded, .numbered + .key { margin-top: 1rem; }
+.addrow + .folded, #pulls + .folded, .numbered + .key, .numbered + p { margin-top: 1rem; }
 .folded + .muted { margin-top: 0.6rem; }
+.numbered + .folded { margin-top: 0.7rem; }
+.named-tag { white-space: nowrap; }  /* a name and its tag stay on one line */
 .addrow .tag { margin-right: 0.6rem; vertical-align: 1px; }
 .numbered { list-style: none; counter-reset: step; margin: 1rem 0 0; padding: 0; max-width: 48rem; border-top: 1px solid var(--vein); }
 .numbered li { counter-increment: step; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); padding: 0.9rem 0; border-bottom: 1px solid var(--vein); }
@@ -441,6 +443,10 @@ p.aside { margin: 0.5rem 0 0; }
 .danger-zone { margin-top: 3.5rem; padding-top: 1rem; border-top: 1px solid var(--ume); max-width: 48rem; }
 .danger-zone h2 { margin: 0 0 0.25rem; font-size: 1.5rem; }
 .confirm .stack label b { font-weight: 600; }
+#forget { margin-bottom: 1rem; }  /* room between it and the link below, to press either */
+.confirm h2, #forget h3 { margin: 1.25rem 0 0.25rem; font: 1.2rem/1.3 var(--serif); font-style: normal; }
+.confirm ul, #forget ul { margin: 0 0 1rem; max-width: var(--measure); }
+.confirm li, #forget li { overflow-wrap: anywhere; }
 
 p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); font: 1.05rem/1.5 var(--serif); color: var(--ink); max-width: var(--measure); }
 .everyone-table .msgs { min-width: 12rem; }
@@ -569,9 +575,12 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .settings .set .how p.default { font-size: 0.82rem; color: var(--ink-soft); }
 .settings .set .what p.default { font-size: 0.82rem; }
 .settings .set .what p.warn { color: var(--hojicha); }
+.settings .set .how p.warn { color: var(--ink); border-left-color: var(--hojicha); }  /* on the darker paper, brown words are too faint */
 .settings .tick { display: flex; gap: 0.5rem; align-items: center; min-height: 2.5rem; }
 .settings .tick.off { color: var(--ink-soft); }
 .settings .radios { border: 0; padding: 0; margin: 0; min-width: 0; }
+.settings .between { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding-left: 1.7rem; font-size: 0.93rem; }
+.settings .radios:has(input[value=any]:checked) .between { display: none; }  /* times count only with Only between */
 .settings .kv { display: grid; grid-template-columns: minmax(0, 1fr) 9rem; gap: 0.4rem 0.75rem; align-items: center; }
 .settings .kv label { font-size: 0.93rem; }
 .settings .kv .whole { grid-column: 1 / -1; }
@@ -718,6 +727,7 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   label:has(> input:is([type=checkbox], [type=radio])):not(.box) { padding-block: 0.7rem; }
   .revoke > summary { min-height: 44px; }
   summary { padding-block: 0.7rem; }
+  .numbered + .folded { margin-top: 0; }
   .revoke > summary, .menu summary { padding-block: 0; }
   .ask { grid-template-columns: minmax(0, 1fr); }
   .revoke form { margin-left: 0; }
@@ -834,6 +844,8 @@ main.door .lede { font-size: 1.15rem; }
 .door-form button, .door-form a.button-link { min-height: 2.75rem; width: 100%; justify-content: center; margin-top: 0.9rem; }
 .door-form a.button-link.primary { background: var(--sencha); border-color: var(--sencha); color: var(--paper); }
 .door-form .key { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--ink-soft); }
+.door-form .folded { font-size: 0.85rem; color: var(--ink-soft); }
+.door-form .folded code { overflow-wrap: anywhere; }
 .door-form .or { display: flex; align-items: center; gap: 0.75rem; margin: 1.25rem 0 0; color: var(--ink-soft); font-size: 0.9rem; }
 .door-form .or::before, .door-form .or::after { content: ""; flex: 1; border-top: 1px solid var(--vein); }
 .menu .who { margin-top: 0.9rem; padding-top: 0.9rem; border-top: 1px solid var(--vein); font-size: 0.85rem; color: var(--ink-soft); }
@@ -869,6 +881,16 @@ body.read-only main form[method="post"], body.read-only main [hx-post] { display
 .basis { font: 400 0.8rem/1.35 var(--sans); color: var(--ink-soft); text-wrap: balance; }
 .tag.model { border-color: var(--hojicha); color: var(--hojicha); }
 .tag.agree { border-color: var(--sencha); color: var(--sencha-deep); background: color-mix(in srgb, var(--sencha) 14%, var(--paper)); }
+
+/* The recovery checklist (#405): what the backup has, and what it doesn't. */
+.recover { list-style: none; margin: 0; padding: 0; max-width: 48rem; }
+.recover li { padding: 0.9rem 0; border-bottom: 1px solid var(--vein); }
+.recover h3 { margin: 0; font: 1.2rem/1.3 var(--serif); }
+.recover p { margin: 0.2rem 0 0; font-size: 0.93rem; color: var(--ink-soft); }
+.recover pre { margin: 0.5rem 0 0; padding: 0.6rem 0.75rem; overflow-wrap: anywhere; }
+.recover pre code { padding: 0; }
+.recover-tried { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: end; }
+.recover-tried .field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
 
 /* Overview, the home page (#222): rows with one action each, and one line per change with its tag. */
 .overview { max-width: 56rem; }

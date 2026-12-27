@@ -138,7 +138,7 @@ def test_the_answer_reads_the_closest_summaries_and_keeps_only_real_citations(co
     assert q["state"] == "answered" and q["read"] == [sids[0], sids[2]]
     assert q["answer"] == "You planned lunch at the market." and q["cited"] == [sids[0], sids[2]]
     assert (q["model"], q["prompt_version"]) == ("local-reader", llm_jobs.load_prompt("ask")[0])
-    assert q["fit"] == {"closest": 2, "read": 2}
+    assert q["fit"] == {"closest": 2, "read": 2, "not_indexed": 0}
     payload, route, kind = conn.execute("SELECT payload, route, kind FROM findings WHERE kind = 'answer'").fetchone()
     assert payload["made_up_refs"] == 1 and route == "local"   # S99: not a conversation it read
     call = llm.calls[-1]
@@ -418,7 +418,7 @@ def test_a_waiting_question_says_where_it_is_in_line_and_keeps_itself_current(co
     cfg.set_ui_setting(conn, "analysis.llm_hours", "01:00-07:00")
     conn.commit()
     page = _client().get(f"/ask/{qid}").text
-    assert "Next in line for the model." in page and "Model jobs run only between 01:00-07:00." in page
+    assert "Next in line for the model." in page and "Questions are answered between 01:00 and 07:00, UTC time." in page
     conn.execute("UPDATE jobs SET status = 'running' WHERE type = 'ask'")
     conn.commit()
     assert "reading the closest conversation summaries now" in _client().get(f"/ask/{qid}").text
@@ -569,7 +569,8 @@ def test_a_narrowed_question_reads_its_full_share_even_when_the_index_is_used(co
         conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'other', %s)",
                      (other_session + 1000 + i, json.dumps(_axis(10, lean=0.001 * i))))
     conn.execute("UPDATE embeddings SET model = 'local-embed' WHERE model = 'other'")
-    conn.execute("SET LOCAL enable_seqscan = off")
+    conn.commit()
+    conn.execute("SET enable_seqscan = off")   # for the session: the job commits on its way
     qid = ask.ask(conn, "about 5", pid)
     llm_jobs.job_ask(_ctx(conn, llm=AskLLM(), c=_cfg(analysis__ask_sessions=3)), {"question_id": qid})
     assert len(ask.get(conn, qid)["read"]) == 3 and set(ask.get(conn, qid)["read"]) <= set(sids)
