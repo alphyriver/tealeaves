@@ -10,6 +10,8 @@ be used together. WhatsApp and Instagram exports are planned.
     videos and files unticked to keep it small. Tick "Account information" too, so the export says which messages are yours.
 3. On the Import page, upload `result.json`, or the export's folder as a `.zip`. The importer picks it up within a minute.
 
+If an upload breaks off, upload the export again. The half that was saved is deleted by itself within a quarter of an hour.
+
 Importing the same export again does nothing, and a newer one adds only new and edited messages. From a zip, only the chat
 data is read, never the media, and at most 2 GiB of it (`import.max_extract_bytes`).
 
@@ -56,6 +58,11 @@ Import page ends it there too. `python -m tealeaves telegram-login` in the api c
 
 Channels, bots, Saved Messages and groups of more than 50 people are skipped. Settings, Importing changes this. For a group
 close to the limit, the Chats page asks how many people are in it.
+
+Each import has a page of its own: select it under **Recent imports** on the Chats page, or in the import history. It says
+which chats were read and which were skipped, with a link to the setting that decides it, what came with the messages that
+isn't text, and who has the same name as someone already there. The counts are kept with the import, so changing a setting
+later doesn't change them.
 
 ## Choose who to track
 

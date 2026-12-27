@@ -1,0 +1,66 @@
+{% extends "base.html" %}{% from "_same_name.html" import person %}
+{% set pull = i.source == 'api' %}
+{% set what = ('Nightly pull' if i.started_by == 'schedule' else 'Telegram pull') if pull else 'Uploaded export' %}
+{% block title %}{{ what }}, {{ i.started_at.strftime('%-d %b %Y') }}{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/import">Import</a> / <a href="/import/history">Import history</a> / {{ i.started_at.strftime('%-d %b %Y, %H:%M') }}</p>{% endblock %}
+{% macro n(v, one, many=none) %}{{ "{:,}".format(v) }} {{ one if v == 1 else (many or one ~ 's') }}{% endmacro %}
+{% block body %}
+<p class="lede" data-key="lede" data-import="{{ i.id }}" data-status="{{ i.status }}">{% if i.status == 'running' %}Started {{ i.started_at.strftime('%-d %B %Y at %H:%M') }} and still running, with {{ n(i.arrived, 'new message') }} so far.
+{%- elif i.status == 'duplicate' %}The same export was imported before, so nothing was read on {{ i.started_at.strftime('%-d %B %Y at %H:%M') }}.
+{%- elif i.status == 'failed' %}{{ 'Stopped for a restart' if stopped else 'Failed' }} on {{ (i.finished_at or i.started_at).strftime('%-d %B %Y at %H:%M') }}.
+{%- if i.arrived %} The {{ n(i.arrived, 'message') }} it had added {{ 'stays' if i.arrived == 1 else 'stay' }}.{% endif %}
+{%- else %}Done on {{ i.finished_at.strftime('%-d %B %Y at %H:%M') if i.finished_at }}{% if took %}, after {{ took }}{% endif %}.
+{%- if i.status == 'emptied' %} Every chat it added messages to was deleted since. {{ 'A later pull' if pull else 'Uploading the same file again' }} can bring back only those you didn't keep out.{% endif %}{% endif %}</p>
+<p class="visually-hidden" aria-live="polite" data-key="live-say" data-live-skip></p>
+{% if i.status == 'running' %}<p class="key live-note" data-key="live-note" data-live-every="10">What it read and skipped shows here once it ends. This page keeps itself up to date while it is open.</p>
+{% else %}<p class="key live-note" data-key="live-note" data-live-every="off" hidden></p>{% endif %}
+{% if i.file_name and not pull %}<p class="key" data-key="file">From {{ i.file_name }}.</p>{% endif %}
+{% if i.status == 'failed' and not stopped and i.error %}<p class="bad" data-key="why">{{ i.error[:300] }}</p>{% endif %}
+
+{% if i.status not in ('running', 'duplicate') %}
+{% if r and (r.found or r.off or r.gone) %}<section data-key="chats">
+<h2>Chats</h2>
+<p class="prose">{% if i.status == 'failed' %}It ended{% if i.chats_total %} after {{ i.chats_done }} of the {{ n(i.chats_total, 'chat') }} it was asked for{% endif %}, so this counts only what it got to.
+{% endif %}{% if r.found %}{{ n(r.found, 'chat') }} found{{ ' in this export' if not pull }}, {{ 'none read' if not r.read else 'all read' if not r.out and i.status != 'failed' else "{:,} read".format(r.read) }}{% if r.kinds %}: {{ r.kinds }}{% endif %}.
+{% if r.dates %}The messages are from {{ r.dates }}.{% endif %}{% endif %}
+{% if r.gone %}{{ r.gone }} {{ 'was' if r.gone[:2] == '1 ' and ' and ' not in r.gone else 'were' }} left alone.{% endif %}
+{% if r.off %}{{ n(r.off, 'more chat') if r.found else n(r.off, 'chat') }} in your Telegram list {{ "isn't" if r.off == 1 else "aren't" }} switched on, so nothing was asked for. <a href="/chats?show=no">Choose what to pull</a>{% endif %}</p>
+</section>{% endif %}
+
+<section data-key="messages">
+<h2>Messages</h2>
+<table class="facts" aria-label="What happened to the messages">
+<tr><th scope="row">Added</th><td>{{ "{:,}".format(i.messages_new) }}</td></tr>
+{% if r or i.messages_seen or i.status != 'failed' %}<tr><th scope="row">Edited</th><td>{{ "{:,}".format(i.messages_updated) }}</td></tr>
+<tr><th scope="row">Already there</th><td>{{ "{:,}".format(already) }}</td></tr>{% endif %}
+{% if r and r.before %}<tr><th scope="row">Too old</th><td>{{ "{:,}".format(r.before) }} from before {{ r.since }}. <a href="/settings/importing#history_from">Change the start date</a></td></tr>{% endif %}
+{% if r and r.forgotten %}<tr><th scope="row">Not stored</th><td>{{ "{:,}".format(r.forgotten) }} in groups, from people you asked to forget.</td></tr>{% endif %}
+</table>
+</section>
+
+{% if not r %}<p class="key" data-key="no-report">{% if i.chats_skipped %}{{ n(i.chats_skipped, 'chat was', 'chats were') }} skipped. {% endif %}{% if i.status == 'failed' and not i.chats_skipped %}It ended before it could count its chats, or say why it skipped any.
+{%- else %}This import is from before the reasons were recorded, so they can't be shown.{% endif %}</p>
+{% else %}
+{% if r.skipped %}<section class="wide" id="skipped" data-key="skipped">
+<h2>Skipped chats</h2>
+<p class="key">Counted when this import ended. A setting you change now holds for the next one.</p>
+<table class="phone-rows" aria-label="Skipped chats, by reason"><thead><tr><th scope="col">Skipped</th><th scope="col">Why</th><th scope="col">What decides it</th></tr></thead>
+<tbody>{% for s in r.skipped %}<tr data-why="{{ s.why }}"><td class="lead">{{ s.what }}</td><td>{{ s.because }}</td><td>{% if s.href %}<a href="{{ s.href }}">{{ s.link }}</a>{% endif %}</td></tr>{% endfor %}</tbody></table>
+</section>{% endif %}
+
+{% if r.unread %}<section data-key="unread">
+<h2>What isn't read</h2>
+<p class="key">tealeaves reads text only. These came with the added messages. Each is kept as a mark in the conversation, and words written with one are read.</p>
+<ul>{% for u in r.unread %}<li>{{ u }}</li>{% endfor %}</ul>
+</section>{% endif %}
+
+{% if r.same_name %}<section data-key="same-name">
+<h2>People with the same name</h2>
+<p class="key">This import added someone with a name that another person here has. They may be two people, or one who came in twice.</p>
+<ul>{% for p in r.same_name[:rows] %}<li>{{ person(p) }}</li>{% endfor %}</ul>
+{% if r.same_name|length > rows %}<p><a href="/import/history/{{ i.id }}/names">All {{ "{:,}".format(r.same_name|length) }} names</a></p>{% endif %}
+</section>{% endif %}
+{% endif %}
+{% endif %}
+<script src="{{ asset('live.js') }}" defer data-key="live-script"></script>
+{% endblock %}
