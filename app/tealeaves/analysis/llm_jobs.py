@@ -725,9 +725,10 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
         return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
     except LLMError as e:
         ctx.carry_on(e)
-        if wait and not _last_try(ctx):  # tried again like any job
+        may_pass = isinstance(e, (ModelTooSlow, ModelChanged)) or e.status and (e.status in (408, 429) or e.status >= 500)
+        if wait and not (may_pass and _last_try(ctx)):  # tried again like any job
             raise
-        if isinstance(e, (ModelTooSlow, ModelChanged)) or e.status and (e.status in (408, 429) or e.status >= 500):  # it may pass
+        if may_pass:
             gate.note_skipped(ctx.conn)
         # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
         return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (

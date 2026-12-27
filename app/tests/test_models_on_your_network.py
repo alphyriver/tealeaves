@@ -464,7 +464,11 @@ def test_topics_are_grouped_later_when_the_embedding_call_fails_for_now(conn, wi
     with pytest.raises(llm_mod.LLMError):
         _topics_run(conn, pid, group=True)
     monkeypatch.setattr(llm_jobs, "_last_try", lambda ctx: True)
-    assert "left ungrouped" in _topics_run(conn, pid, group=True)[0]["skipped"]
+    if passes:
+        assert "left ungrouped" in _topics_run(conn, pid, group=True)[0]["skipped"]
+    else:
+        with pytest.raises(llm_mod.LLMError):
+            _topics_run(conn, pid, group=True)
     assert bool(cfg.get_state(conn, gate.SKIPPED_KEY)) is passes
 
 
@@ -565,6 +569,7 @@ def test_grouping_later_is_tried_again_when_the_names_cant_be_embedded(conn, wir
     def broken(self, texts):
         raise llm_mod.LLMError("the model is still loading", status=500)
     monkeypatch.setattr(llm_mod.LLM, "embed", broken)
+    monkeypatch.setattr("tealeaves.analysis.llm_jobs._last_try", lambda ctx: False)
     with pytest.raises(llm_mod.LLMError):
         _topics_run(conn, pid, group=True)
 
