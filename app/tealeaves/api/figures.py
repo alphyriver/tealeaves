@@ -12,7 +12,6 @@ import math
 import statistics
 from collections import defaultdict
 from datetime import date, datetime, timedelta
-from itertools import takewhile
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
@@ -359,29 +358,29 @@ PACE_SUMMARIES = 30  # the time left goes by the pace of at most this many of th
 PAUSE_SECONDS = 600  # no summary being written for longer than this was a pause
 
 
-def _pace(conn) -> float:
-    """Summaries an hour while the model works, by the newest ones of the last three hours that the model in use wrote
-    (#430), and 0 without any.
+def _pace(conn, model: str) -> float:
+    """Summaries an hour while the model works, by the newest ones of the last three hours that this model wrote (#430),
+    and 0 until there are two.
 
     Each has the time it was being written: from when its job started, or saved the summary before it, until it was saved
     itself. Those side by side count once. A pause is time when none was being written, because the model was down, had
     other work or had nothing to do, so nothing is guessed from how far apart they are. A short one counts, as it belongs
     to the work. One being written now slows the pace once it takes longer than they usually do, until it is stuck."""
-    rows = conn.execute(
-        """SELECT model, extract(epoch FROM now() - began)::float, extract(epoch FROM now() - saved)::float FROM (
+    written = conn.execute(
+        """SELECT extract(epoch FROM now() - began)::float, extract(epoch FROM now() - saved)::float FROM (
                SELECT f.model, f.created_at AS saved, coalesce(
                           lag(f.created_at) OVER (PARTITION BY f.run_id ORDER BY f.created_at, f.id), r.started_at) AS began
                FROM findings f JOIN analysis_runs r ON r.id = f.run_id
                WHERE f.kind = 'summary' AND f.run_id IN (
                    SELECT run_id FROM findings WHERE kind = 'summary' AND created_at > now() - interval '3 hours')) w
-           WHERE saved > now() - interval '3 hours' ORDER BY saved DESC LIMIT %s""", (PACE_SUMMARIES + 1,)).fetchall()
-    written = [(began, saved) for model, began, saved in takewhile(lambda r: r[0] == rows[0][0], rows)]
+           WHERE model = %s AND saved > now() - interval '3 hours' ORDER BY saved DESC LIMIT %s""",
+        (model, PACE_SUMMARIES + 1)).fetchall()
     if len(written) > PACE_SUMMARIES:  # there are earlier ones: count from when the oldest of these was saved
         start = written.pop()[1]
         written = [(min(began, start), saved) for began, saved in written]
-    if not written:
-        return 0.0
     n = len(written)
+    if n < 2:
+        return 0.0
     usual = sum(began - saved for began, saved in written) / n
     seconds, upto = 0.0, None  # upto: how long ago the time counted so far ends
     for began, saved in sorted(written, reverse=True):  # the earliest first
@@ -413,7 +412,7 @@ def pipeline(conn) -> dict:
     from ..analysis.llm_jobs import current_model
 
     c = cfg.Config.load(conn)
-    skipped_sql = tiny.skipped_sql(c)
+    skipped_sql, model = tiny.skipped_sql(c), current_model(c, "session_summary")
     # done: conversations whose summary is by the model in use now. older: those still showing a summary by an
     # earlier model (after a model change), which stays on the page until it is written again.
     want, done, older, tiny_n = conn.execute(
@@ -428,7 +427,7 @@ def pipeline(conn) -> dict:
                   count(*) FILTER (WHERE {skipped_sql})
            FROM sessions s JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
            WHERE ch.kind = 'direct' AND NOT ch.excluded AND ch.skipped_reason IS NULL
-             AND p.tracked AND NOT p.excluded""", {"model": current_model(c, "session_summary")}).fetchone()
+             AND p.tracked AND NOT p.excluded""", {"model": model}).fetchone()
     tracked, profiled = conn.execute(
         """SELECT count(DISTINCT p.id), count(DISTINCT f.person_id) FROM persons p
            JOIN chats ch ON ch.counterpart_person_id = p.id AND ch.kind = 'direct'
@@ -446,7 +445,7 @@ def pipeline(conn) -> dict:
         arrived = conn.execute("SELECT count(*) FROM messages WHERE import_id = %s", (row[0],)).fetchone()[0]
         importing = {"id": row[0], "what": "Telegram pull" if row[1] == "api" else (row[2] or "upload"),
                      "new": arrived, "chats_total": row[3], "chats_done": row[4]}
-    per_hour = _pace(conn)
+    per_hour = _pace(conn, model)
 
     def pct(a, b):
         return 100 if not b else min(100, round(a / b * 100))
