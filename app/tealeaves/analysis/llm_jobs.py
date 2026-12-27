@@ -464,7 +464,7 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
     bud = ctx.budget("open_loops", system)
     # Chunk the transcripts by tokens so each call fits the model's context (#81); a session too long for one
     # call alone keeps its first and last messages.
-    blocks, reads = [], {}
+    blocks, reads, sent = [], {}, []
     for ref, started, _p in lines:
         whole = session_messages(ctx.conn, ref_map[ref])
         rows = ends(whole, OPEN_LOOPS_MESSAGES)
@@ -472,8 +472,8 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
         kept, block = tb.keep_ends(rows, lambda rs, head=head: head + transcript(ctx, rs, start), bud)
         blocks.append(tb.shorten(block, bud))
         reads[ref_map[ref]] = read_counts(len(whole), len(rows), len(kept), cut=blocks[-1] != block)
+        sent.append(len(kept))
     shortened = sum(map(in_part, reads.values()))
-    sent = [read["sent"] for read in reads.values()]
     chunks = tb.pack(blocks, bud)
     loops, route, model = [], "local", ctx.llm.local_alias
     for idx in chunks:
@@ -1030,7 +1030,8 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
         ref_map.values())
     if chosen:
         fit["chosen"] = chosen
-    res, route, model = ctx.run("self_profile", system, body, [], session_ids=ref_map.values(), holds=_fit_holds(fit))
+    res, route, model = ctx.run("self_profile", system, body, [], session_ids=ref_map.values(),
+                                holds={**_fit_holds(fit), "style_measures": len(style)})
     labels, conf = _clean_labels(res, ref_map, disagreements >= 5, sample)
     labels["words_in_window"] = words
     _still_there(ctx, ref_map.values())

@@ -322,15 +322,44 @@ def test_a_request_to_the_outside_model_says_how_much_it_holds(conn, key, gate_o
     assert len(parts) > 1 and tuple(map(sum, zip(*parts))) == (4, 16)
 
 
-def test_a_profile_made_from_notes_and_a_group_of_topics_say_what_they_hold():
+def test_a_long_history_and_a_group_of_topics_say_what_each_call_holds(conn, monkeypatch):
+    """The calls that aren't a job's main one: what they say they hold is what their prompt lists."""
+    from test_cov_llm_jobs import _cfg, _ctx
+    from test_token_budget import NotesLLM, _long_history
+    from test_topic_groups import GroupingLLM
+    from tealeaves.analysis import llm_jobs
+    pid = _long_history(conn, sessions=60)
+    conn.execute("""INSERT INTO metric_rollups (scope, person_id, period, period_start, metric, value)
+                    VALUES ('self_by_person', %s, 'all', '1970-01-01', 'msg_length_diff', 2.345)""", (pid,))
+    calls, run = [], llm_jobs.Ctx.run
+
+    def spy(self, job_type, system, user, *a, holds=None, **kw):
+        calls.append((job_type, kw.get("schema"), user, holds))
+        return run(self, job_type, system, user, *a, holds=holds, **kw)
+    monkeypatch.setattr(llm_jobs.Ctx, "run", spy)
+    c = _cfg(analysis__label_window_days=1000)
+    llm_jobs.job_self_profile(_ctx(conn, NotesLLM(9_000), c), {})
+    *notes, profile = calls
+    assert len(notes) > 1 and {n[1] for n in notes} == {"period_notes"}
+    assert [n[3] for n in notes] == [{"summaries": len(re.findall(r"(?m)^S\d+ \(with ", n[2]))} for n in notes]
+    assert sum(n[3]["summaries"] for n in notes) == 60
+    assert profile[3] == {"notes": profile[2].count("\n- "), "style_measures": 1,
+                          "sample_messages": len(re.findall(r"(?m)^\(S\d+\) ", profile[2]))}
+    calls.clear()
+    llm_jobs.job_topics(_ctx(conn, GroupingLLM(), _cfg(analysis__topics_max=3)), {"person_id": pid})
+    grouped = [call for call in calls if call[1] == "topic_group"]
+    assert grouped and all(g[3] == {"topics": len(g[2].split("\n"))} for g in grouped)
+
+
+def test_counts_leave_out_what_a_request_has_none_of():
     from tealeaves.analysis import llm_jobs
     from tealeaves.privacy import outbound
     assert llm_jobs._fit_holds({"summaries": [200, 200], "samples": [0, 150], "period_notes": 9, "notes_kept": 7}) == {
         "notes": 7, "sample_messages": 0}
     assert outbound.describe("outside:self_profile", {"system": "s", "user": "u"}, {"notes": 7, "sample_messages": 0}) == \
         "Your own profile: 7 notes"
-    assert outbound.counts({}, {"topics": 1, "sample_messages": 1, "summaries": 1200}) == \
-        "1 topic, 1 sample message, 1,200 summaries"
+    assert outbound.counts({}, {"topics": 1, "sample_messages": 1, "style_measures": 1, "summaries": 1200}) == \
+        "1 topic, 1 sample message, 1 style measure, 1,200 summaries"
 
 
 def test_the_preview_of_a_request_to_the_outside_model_reads_line_by_line(conn, key, gate_open):
