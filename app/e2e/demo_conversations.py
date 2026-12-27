@@ -7,7 +7,7 @@ newest conversation, which screenshots.py relies on.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 
 QUIET_DAYS = 24  # the made-up export's own lines stop this long before its end, so these are the newest
 
@@ -233,9 +233,9 @@ def told(conversation: dict, length: int = 0) -> str:
 
 
 def starts(conversation: dict, end: datetime) -> datetime:
-    """When a conversation starts, in the export's own time zone."""
+    """When a conversation starts. In UTC, which the demo's pages show, so an evening reads as one."""
     hour, minute = map(int, conversation["at"].split(":"))
-    return (end - timedelta(days=conversation["days"])).replace(hour=hour, minute=minute, second=0, microsecond=0)
+    return (end.astimezone(timezone.utc) - timedelta(days=conversation["days"])).replace(hour=hour, minute=minute, second=0, microsecond=0)
 
 
 def add_to(export: dict, end: datetime) -> dict:

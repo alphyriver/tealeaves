@@ -80,6 +80,7 @@ def test_the_demo_shows_each_conversation_with_its_own_summary_and_messages(seed
             for person in sorted(demo.READINGS) for talk in demo.of(person)]
     assert [(name, summary, count) for name, summary, _, count in rows] == want
     page = c.get(f"/conversations/{seeded['conversation']}").text
+    assert "starting Monday 30 Nov 2026 at 20:12" in " ".join(page.split())
     assert "I got the keys today!!" in page and "Mei Ling collected the keys to the new flat" in page
     assert page.count('<li class="') == len(demo.CONVERSATIONS[0]["lines"])
 
