@@ -127,7 +127,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
         since = overview.last_visit(conn, account and account.get("id"), now)
         changed = {} if tracked == "all" or not followed else {m["pid"]: m for m in overview.changed_most(
             conn, since or now - overview.FIRST_LOOK, {i: st["drift"] for i, st in strips.items() if st["drift"]},
-            {r["id"]: r["last"] for r in followed}, TRACKED_FIRST_ROWS)}
+            {r["id"]: r["last"] for r in followed}, TRACKED_FIRST_ROWS, tz)}
         talks = dict(conn.execute(
             f"""SELECT ch.counterpart_person_id, count(*) FROM sessions s JOIN chats ch ON ch.id = s.chat_id
                WHERE ch.kind = 'direct' AND {eligible.CHAT}
@@ -366,7 +366,7 @@ def person(request: Request, pid: int):
         tie = figures.tie_strength(conn, pid)
         words = figures.wording(conn, pid)
         emotions = figures.emotions(conn, pid)
-        checked = check_status.person_lines(conn)
+        checked = check_status.person_lines(conn, tz)
         note = _people_note(conn, c, request)
     now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
     total, theirs, first, last = stats
