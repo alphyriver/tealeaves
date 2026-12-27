@@ -44,7 +44,8 @@ class Wire:
                                                       for i in range(n)]})
         if path == "/v1/chat/completions":
             return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(
-                {"summary": "they talked", "mood": "warm"})}}]})
+                {"summary": "they talked", "mood": "warm", "topics": [], "disagreement": False,
+                 "counts": {f"{k}_{who}": 0 for k in ("self_disclosure", "follow_up_questions") for who in ("me", "them")}})}}]})
         if path == "/tokenize":
             return httpx.Response(200, json={"tokens": [1, 2, 3]})
         return httpx.Response(404)
@@ -109,6 +110,35 @@ def test_an_alias_with_two_places_counts_as_outside(wire):
     with pytest.raises(llm_mod.NotOnYourNetwork, match="outside your network"):
         llm_mod.LLM(_cfg()).embed([SECRET])
     assert SECRET not in wire.bodies()
+
+
+def test_a_gateway_outside_your_network_makes_every_model_outside(wire, monkeypatch):
+    """What a model reads goes through the gateway first, wherever it sends it on to."""
+    monkeypatch.setenv("LLM_BASE_URL", AWAY)
+    with pytest.raises(llm_mod.NotOnYourNetwork, match="the model gateway, which passes text on to the model local-embed, "
+                                                       "is at an address outside your network"):
+        llm_mod.LLM(_cfg()).embed([SECRET])
+    assert gate.reader_outside(_cfg()) and wire.sent == []  # not even asked
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:4000/v1")
+    gate._forget_place()
+    assert gate.reader_place(_cfg()) == "lan"
+
+
+@needs_db
+def test_your_own_model_reads_stand_ins_behind_a_gateway_outside_your_network(conn, wire, monkeypatch):
+    from tealeaves import worker
+    from tealeaves.analysis import llm_jobs
+    monkeypatch.setenv("LLM_BASE_URL", AWAY)
+    chat_id, pid = _seed(conn, name=SECRET, body_me=f"hi {SECRET}")
+    llm_jobs.job_session_summary(_llm_ctx(conn), {"chat_id": chat_id})
+    assert "/v1/chat/completions" in wire.paths() and "Person_" in wire.bodies() and SECRET not in wire.bodies()
+    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+    assert gate.embedding_refused(conn, _cfg()) == "gateway"
+    assert cfg.get_state(conn, gate.PLACE_KEY)["place"] == "outside"
+    from tealeaves.api import settings_page
+    rows = dict((what, now) for what, now, _keys in settings_page.server_rows(_cfg(), "gateway"))
+    assert "the gateway is at an address outside your network, so it reads stand-ins only" in rows["Summary model"]
+    assert "the gateway is at an address outside your network, so nothing is sent" in rows["Outside and embedding models"]
 
 
 def _served_at(url):
@@ -331,7 +361,8 @@ def test_the_worker_records_where_the_embedding_model_runs_and_indexes_once_it_i
 @needs_db
 @pytest.mark.parametrize("rec, says", [({"place": "outside"}, "runs at an address outside your network"),
                                        ({"place": "unlisted"}, "say where the embedding model"),
-                                       ({"place": "unknown"}, "be looked up from here")])
+                                       ({"place": "unknown"}, "be looked up from here"),
+                                       ({"place": "gateway"}, "The model gateway, which passes text on")])
 def test_status_ask_and_settings_say_why(conn, monkeypatch, rec, says):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app

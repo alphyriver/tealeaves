@@ -12,8 +12,9 @@ measurement on your own chats (`anonymiser-eval --archive`).
 - name_model: the name-detection model is switched on and answering.
 - extra_check: the extra check (the local model's sweep) is on and the model server is answering.
 - reader: your own model is on this network. If the model gateway sends local-reader to an address that isn't
-  loopback, private or link-local, the app treats it as outside: your own model reads stand-ins only, the extra
-  check doesn't run (it would show that model what the other passes missed), and the gate stays shut.
+  loopback, private or link-local, or the gateway itself is at such an address, the app treats it as outside: your own
+  model reads stand-ins only, the extra check doesn't run (it would show that model what the other passes missed), and
+  the gate stays shut.
 
 The embedding model reads summaries, questions and topic names with the names in them, and stand-ins would not find
 what you ask about, so nothing is sent to one outside your network at all (#408): require_on_network.
@@ -85,6 +86,13 @@ def _place_from_routes(routes: list[dict], alias: str) -> str:
     return "outside" if "outside" in places else "lan" if places and all(p == "lan" for p in places) else "unknown"
 
 
+def gateway_outside(c) -> bool:
+    """Whether the model gateway itself is at an address outside your network. Everything a model reads goes through it,
+    so every model behind it then counts as outside, wherever it sends them on to (#408)."""
+    base = os.environ.get("LLM_BASE_URL") or c.get("llm.base_url") or ""
+    return bool(base) and address_place(str(base)) == "outside"
+
+
 def _whose(c) -> tuple[str, str]:
     """(gateway, model alias) that a place is about."""
     return str(c.get("llm.base_url") or ""), str(c.get("analysis.models.local") or "local-reader")
@@ -118,11 +126,13 @@ def record_place(conn, c) -> str | None:
     either: the last record then ages out to unknown."""
     from .. import runs
 
-    routes = runs.litellm_routes(c)
-    if routes is None:
-        return None
     base, alias = _whose(c)
-    place = _place_from_routes(routes, alias)
+    if gateway_outside(c):
+        place = "outside"
+    elif (routes := runs.litellm_routes(c)) is None:
+        return None
+    else:
+        place = _place_from_routes(routes, alias)
     _keep(conn, PLACE_KEY, place, base, alias)
     return place
 
@@ -153,8 +163,11 @@ def reader_place(c) -> str:
             return hit[0]
     # Without the gateway's key (the web app and the MCP server) the gateway would only answer 401, once a minute in
     # its log, so go straight to the worker's record. The worker asks with the key, or the default one without it.
-    routes = runs.litellm_routes(c) if cfg.read_secret("litellm_master_key", required=False) else None
-    place = _recorded_place(c) if routes is None else _place_from_routes(routes, key[1])
+    if gateway_outside(c):
+        place = "outside"
+    else:
+        routes = runs.litellm_routes(c) if cfg.read_secret("litellm_master_key", required=False) else None
+        place = _recorded_place(c) if routes is None else _place_from_routes(routes, key[1])
     with _PLACE_LOCK:
         _PLACE[key] = (place, time.monotonic())
     return place
@@ -166,20 +179,23 @@ def reader_outside(c) -> bool:
 
 # ---------------------------------------------------------------- models that read names (#408)
 
-WHY = {"outside": "the model {} runs at an address outside your network",
+WHY = {"gateway": "the model gateway, which passes text on to the model {}, is at an address outside your network",
+       "outside": "the model {} runs at an address outside your network",
        "unlisted": "the model gateway doesn't say where the model {} runs",
        "unknown": "the address of the model {} can't be looked up from here, so it may be outside your network"}
 
 
 def network_place(c, alias: str) -> str:
-    """Where a model that would read names runs, asked of the gateway now: lan, outside, unlisted (the gateway answers
-    and doesn't say) or unknown (it gives an address that can't be looked up here). ModelServerDown when the gateway
-    doesn't answer."""
+    """Where a model that would read names runs, asked of the gateway now: lan, outside, gateway (the gateway itself is
+    outside), unlisted (the gateway answers and doesn't say) or unknown (it gives an address that can't be looked up
+    here). ModelServerDown when the gateway doesn't answer."""
     import httpx
 
     from .. import runs
     from ..llm import ModelServerDown
 
+    if gateway_outside(c):
+        return "gateway"
     try:
         routes = runs.read_routes(c)
     except httpx.HTTPStatusError as e:
@@ -220,8 +236,8 @@ def record_embedding(conn, c) -> str | None:
 
 
 def embedding_refused(conn, c) -> str | None:
-    """Why the pages say that nothing is sent to the embedding model, from the worker's record: outside, unlisted or
-    unknown, as network_place says it, or None. None too without a current record, as before the worker has looked: each
+    """Why the pages say that nothing is sent to the embedding model, from the worker's record: gateway, outside,
+    unlisted or unknown, as network_place says it, or None. None too without a current record, as before the worker has looked: each
     call looks for itself."""
     from ..llm import embed_alias
 

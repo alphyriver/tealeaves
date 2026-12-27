@@ -311,7 +311,9 @@ def _outside(c: cfg.Config) -> str:
     from ..privacy import gate
     if not gate.reader_outside(c):
         return ""
-    return ("; the gateway sends it to an address outside your network, so it reads stand-ins only, the extra "
+    where = ("the gateway is at an address outside your network" if gate.gateway_outside(c)
+             else "the gateway sends it to an address outside your network")
+    return (f"; {where}, so it reads stand-ins only, the extra "
             "check doesn't run and the reviewing model's label tasks wait")
 
 
@@ -321,7 +323,8 @@ def _regions(c: cfg.Config) -> str:
     return ", ".join(str(r) for r in regions) if regions else "none, only the general ones"
 
 
-NO_EMBEDDING = {"outside": "; the gateway sends the embedding model to an address outside your network",
+NO_EMBEDDING = {"gateway": "; the gateway is at an address outside your network",
+                "outside": "; the gateway sends the embedding model to an address outside your network",
                 "unlisted": "; the gateway doesn't say where the embedding model runs",
                 "unknown": "; the embedding model's address can't be looked up from here"}
 
