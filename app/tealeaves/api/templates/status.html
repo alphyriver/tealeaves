@@ -40,7 +40,7 @@ Nothing has been read yet. The first import is listed below as it runs.
 {%- if backup.kind == 'ok' %}Last database backup: {{ backup.last_ok }}, {{ backup.size }}, encrypted. 
 {%- elif backup.kind == 'running' %}The first database backup is running now. 
 {%- elif backup.kind == 'none' %}No backup has run yet. The backup service makes an encrypted copy of the database every night once it has a public key to encrypt with. 
-{%- endif %} A backup holds the database only. <a href="/status/recovery">See what else a recovery needs</a></p>{% endif %}
+{%- endif %} A backup holds the database only.{% if not (request.state.account and request.state.account.access == 'user') %} <a href="/status/recovery">See what else a recovery needs</a>{% endif %}</p>{% endif %}
 
 {% if failed %}
 <section class="wide" data-key="attention">

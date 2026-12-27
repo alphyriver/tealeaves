@@ -15,6 +15,7 @@ import sys
 import tempfile
 import threading
 import time
+from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -28,6 +29,21 @@ def _secrets(folder: Path) -> None:
         (folder / name).write_text(Fernet.generate_key().decode())
     (folder / "mcp_token").write_text("demo-server-token")
     (folder / "admin_password").write_text("demo-admin-password")
+
+
+def _stand_in_keys(folder: Path) -> None:
+    """The recovery checklist (#405) names where an install keeps its keys, not this run's own folder."""
+    from tealeaves import recovery
+    real = recovery.items
+    recovery.items = lambda conn, c: [replace(i, command=i.command.replace(str(folder), "/run/secrets/tealeaves"))
+                                      for i in real(conn, c)]
+
+
+def _s3_keys(on: bool) -> None:
+    """Made-up keys for S3, or none: pictures are kept there only once it has both (#405)."""
+    for name in ("s3_access_key", "s3_secret_key"):
+        p = Path(os.environ["SECRETS_DIR"]) / name
+        p.write_text("demo") if on else p.unlink(missing_ok=True)
 
 
 def _stand_in_telegram() -> None:
@@ -384,7 +400,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("menu-open", "/people", {"menu_open": True}),
         ("status-backup-failed", "/status", {"backup": "failed"}),
         ("recovery", "/status/recovery", {}),
-        ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "tried_days_ago": 230}),
+        ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
@@ -540,6 +556,7 @@ def start() -> tuple:
     from e2e.seed import seed
     seeded = seed()
     _stand_in_telegram()
+    _stand_in_keys(secrets)
     port = _free_port()
     server = _serve(port)
     return seeded, port, server, _sign_in_setup()
@@ -563,6 +580,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _oidc(setup.get("oidc", False))
     _deploy(setup.get("deploy", False))
     _env(setup.get("env"))
+    _s3_keys(setup.get("s3_keys", False))
     _new_chats(setup.get("new_chats", False))
     _kept_out(setup.get("kept_out", False))
     _uploaded(setup.get("uploaded", False))

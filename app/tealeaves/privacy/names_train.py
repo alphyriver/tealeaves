@@ -655,6 +655,20 @@ def load_unseen(conn, trained_at) -> Callable[[str], bool] | None:
     return lambda name: form_hash(key, name).hex() in hashes
 
 
+# ---------- whether a name model learned from these chats ----------
+
+def in_use(c) -> bool:
+    """Whether the anonymiser asks a model that was trained here: while it doesn't answer, no free text is sent."""
+    return bool(c.get("anonymiser.name_model.enabled")
+                and (c.get("anonymiser.name_model.kind") or "trained") == "trained")
+
+
+def trained_here(conn, c) -> bool:
+    """Whether a name model was trained on these chats: a training run left its record, alone or in groups (#316), or
+    one is in use."""
+    return bool(in_use(c) or cfg.get_state(conn, UNSEEN_KEY) or cfg.get_state(conn, gate.GROUPS_KEY))
+
+
 # ---------- measuring in groups (#316) ----------
 
 GROUP_MESSAGES = 300  # messages read to measure, all groups together, as anonymiser-eval --archive reads

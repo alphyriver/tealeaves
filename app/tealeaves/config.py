@@ -284,18 +284,21 @@ def secret_env_name(name: str) -> str:
     return "TEALEAVES_SECRET_" + re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_FILE"
 
 
+def secret_file(name: str) -> Path:
+    """The file read_secret reads for a name, whether or not it is there."""
+    if elsewhere := (os.environ.get(secret_env_name(name)) or "").strip():
+        return Path(elsewhere)
+    p, alt = secrets_dir() / name, secrets_dir() / name.replace(".", "_")
+    return alt if not p.exists() and alt.exists() else p
+
+
 def read_secret(name: str, required: bool = True) -> str | None:
     """The secret in SECRETS_DIR/<name>, or in the file TEALEAVES_SECRET_<NAME>_FILE names (secret_env_name), for a
     secret kept elsewhere. A secret's value never comes from the environment itself, which docker inspect and logs can
     show. A name with dots (pseudonym.key) is also found with underscores (pseudonym_key), for secret stores that only
     allow letters, digits and underscores in file names. The name as given wins when both exist. An empty file counts
     as not set."""
-    elsewhere = (os.environ.get(secret_env_name(name)) or "").strip()
-    p = Path(elsewhere) if elsewhere else secrets_dir() / name
-    if not elsewhere and not p.exists() and "." in name:
-        alt = secrets_dir() / name.replace(".", "_")
-        if alt.exists():
-            p = alt
+    p = secret_file(name)
     value = p.read_text().strip() if p.is_file() else ""
     if not value:  # missing, or empty: tools/make_secrets.sh creates unused secrets as empty files (#208)
         if required:

@@ -14,6 +14,7 @@ pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="need
 def secrets(tmp_path, monkeypatch):
     """A new install (docker/docker-compose.yml) whose keys are the ones made on its first start."""
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    monkeypatch.delenv("TEALEAVES_SECRET_PSEUDONYM_KEY_FILE", raising=False)
     monkeypatch.delenv("TEALEAVES_CONFIG", raising=False)
     return tmp_path
 
@@ -33,15 +34,32 @@ def test_a_plain_install_is_told_what_to_keep(conn, secrets):
     got = _items(conn)
     assert [k for k, i in got.items() if i.held] == ["database"]
     assert [k for k, i in got.items() if not i.held] == ["files", "backup_key", "pseudonym.key", "env"]
-    assert got["pseudonym.key"].command == "docker compose exec api cat /run/secrets/tealeaves/pseudonym.key"
+    assert got["pseudonym.key"].command == f"docker compose exec api cat {secrets / 'pseudonym.key'}"
     assert got["env"].title == "The .env file"
 
 
 def test_an_older_install_is_told_its_own_files(conn, secrets, monkeypatch):
     monkeypatch.setenv("TEALEAVES_CONFIG", str(secrets / "config.yaml"))
+    assert _items(conn)["env"].title == "The .env file"   # the demo names a file it doesn't have
+    (secrets / "config.yaml").write_text("timezone: UTC\n")
     got = _items(conn)
+    assert "the model gateway's file, or set LITELLM_CONFIG" in got["env"].text
     assert got["pseudonym.key"].command == "" and "It is the file secrets/pseudonym.key." in got["pseudonym.key"].text
     assert got["env"].title == "The .env file and config.yaml"
+
+
+def test_the_file_named_is_the_one_the_key_is_read_from(conn, secrets, monkeypatch):
+    (secrets / "pseudonym_key").write_text("7")   # a secret store that takes no dots
+    assert _items(conn)["pseudonym.key"].command == f"docker compose exec api cat {secrets / 'pseudonym_key'}"
+    (secrets / "config.yaml").write_text("timezone: UTC\n")
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(secrets / "config.yaml"))
+    assert "It is the file secrets/pseudonym_key." in _items(conn)["pseudonym.key"].text
+    monkeypatch.setenv("TEALEAVES_SECRET_PSEUDONYM_KEY_FILE", "/vault/stand-ins")
+    for older in (True, False):
+        if not older:
+            monkeypatch.delenv("TEALEAVES_CONFIG")
+        key = _items(conn)["pseudonym.key"]
+        assert "It is kept where TEALEAVES_SECRET_PSEUDONYM_KEY_FILE points: /vault/stand-ins." in key.text and not key.command
 
 
 def test_each_line_is_there_only_when_this_install_has_it(conn, secrets, monkeypatch):
@@ -64,19 +82,52 @@ def test_each_line_is_there_only_when_this_install_has_it(conn, secrets, monkeyp
         (secrets / name).write_text("7")
     monkeypatch.setenv("TEALEAVES__STORAGE__PHOTOS", "s3")
     monkeypatch.setenv("TEALEAVES__STORAGE__S3__BUCKET", "pictures")
+    monkeypatch.setenv("TEALEAVES__STORAGE__S3__ENDPOINT", "https://s3.example.com")
     got = _items(conn)
     assert "the Telegram login and the single sign-on secret" in got["session.key"].text
     assert "set them up again" in got["session.key"].text
-    assert not got["pictures"].held and "in the bucket pictures," in got["pictures"].text
-    assert "This install has telegram_api_id, s3_access_key." in got["secrets"].text
+    assert got["pictures"].held and "pictures_s3" not in got   # asked for, but a key is missing: still in the database
+    (secrets / "s3_secret_key").write_text("7")
+    got = _items(conn)
+    assert got["pictures"].held and "in the bucket pictures," in got["pictures_s3"].text   # until the next pull moves it
+    conn.execute("UPDATE person_photos SET bytes = NULL, object_name = 'o', data_key = 'k'")
+    got = _items(conn)
+    assert "pictures" not in got and not got["pictures_s3"].held
+    assert "This install uses telegram_api_id, s3_access_key, s3_secret_key." in got["secrets"].text
     assert not got["name_model"].held
+
+
+def test_the_keys_the_web_app_cant_read_go_by_the_settings(conn, secrets, monkeypatch):
+    """The compose files give the models' two keys to the services that use them, never to the web app."""
+    assert "secrets" not in _items(conn)
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__OUTSIDE__ENABLED", "true")
+    monkeypatch.setenv("TEALEAVES__LLM__MODEL_SERVER__KIND", "openai")
+    assert "uses outside_model_api_key (if you gave one), model_server_api_key (if you gave one)." in _items(conn)["secrets"].text
+
+
+def test_a_sign_on_secret_in_a_file_needs_no_session_key(conn, secrets):
+    conn.execute("INSERT INTO auth_config (id, client_secret_enc) VALUES (1, 'x') "
+                 "ON CONFLICT (id) DO UPDATE SET client_secret_enc = 'x'")
+    assert "session.key" in _items(conn)
+    (secrets / "oidc_client_secret").write_text("7")
+    assert "session.key" not in _items(conn)
+
+
+def test_the_private_key_is_said_to_exist_only_once_a_backup_was_made(conn, secrets):
+    assert "No backup is made until there is a key pair" in _items(conn)["backup_key"].text
+    conn.execute("INSERT INTO backups (status, finished_at) VALUES ('done', now())")
+    assert _items(conn)["backup_key"].text.startswith("You made it when you set up backups.")
 
 
 def test_a_name_model_in_use_counts_and_one_trained_on_no_chats_doesnt(conn, secrets, monkeypatch):
     monkeypatch.setenv("TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED", "true")
-    assert "name_model" in _items(conn)
+    assert "nothing with free text leaves" in _items(conn)["name_model"].text
     monkeypatch.setenv("TEALEAVES__ANONYMISER__NAME_MODEL__KIND", "gliner")
     assert "name_model" not in _items(conn)
+    from tealeaves import config as cfg
+    from tealeaves.privacy import gate
+    cfg.set_state(conn, gate.GROUPS_KEY, {"model": {"trained_at": "2026-12-01"}})
+    assert "nothing with free text leaves" not in _items(conn)["name_model"].text   # trained once, but not in use
 
 
 def test_whole_months_since_the_last_try(conn):
@@ -121,3 +172,18 @@ def test_status_links_to_the_checklist_whatever_the_last_backup_did(conn):
         conn.execute("INSERT INTO backups (status, finished_at) VALUES (%s, now())", (status,))
         conn.commit()
         assert client.get("/status").text.count(link) == 1, status
+
+
+def test_only_an_admin_sees_the_checklist_and_its_link(conn, monkeypatch):
+    from conftest import SIGNED_IN
+    from tealeaves.api import signin
+    conn.execute("INSERT INTO imports (platform, source, status) VALUES ('telegram', 'desktop_json', 'done')")
+    conn.commit()
+    client = _client()
+    assert client.get("/status/recovery").status_code == 200 and "/status/recovery" in client.get("/status").text
+    monkeypatch.setattr(signin, "lookup", lambda token: ({**SIGNED_IN, "access": "user"}, False))
+    refused = client.get("/status/recovery", follow_redirects=False)
+    assert refused.status_code == 303 and refused.headers["location"].startswith("/?msg=Only%20an%20admin")
+    assert client.post("/status/recovery/tried").status_code == 403
+    page = client.get("/status").text
+    assert "A backup holds the database only." in page and "/status/recovery" not in page

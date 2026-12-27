@@ -29,20 +29,24 @@ class Item:
 
 def items(conn, c) -> list[Item]:
     """What this install needs, in the order the checklist shows it: what the backup has first."""
-    older = "TEALEAVES_CONFIG" in os.environ  # app/docker-compose.yml, whose settings are in config.yaml too
+    # app/docker-compose.yml, whose settings are in config.yaml too. The demo names one, but has none.
+    older = "TEALEAVES_CONFIG" in os.environ and cfg.config_path().exists()
     out = [Item("database", "Your chats, and what was made from them",
                 "Messages, people, conversations, summaries, follow-ups, accounts and the settings changed in the app, "
                 "as they were when the backup was made.", held=True)]
-    where, _problem = photos.place(c)
-    asked = c.get(photos.STORAGE) or "database"
-    if asked == "database" and conn.execute("SELECT EXISTS (SELECT 1 FROM person_photos)").fetchone()[0]:
+    # Where the pictures are, not where they should be: those kept before a change of place move with a later pull.
+    here, in_s3 = conn.execute("SELECT count(bytes) > 0, count(object_name) > 0 FROM person_photos").fetchone()
+    if here:
         out.append(Item("pictures", "Profile pictures", "They are kept in the database.", held=True))
     out += [
         Item("files", "The backup files",
              "They are written to a folder on this server, so they can be lost with it. Copy the newest to another "
              "place, or set BACKUP_DIR in .env to a disk that is itself backed up elsewhere."),
         Item("backup_key", "The private key that opens the backups",
-             "You made it when you set up backups. It isn't on this server, and no backup can be opened without it."),
+             "You made it when you set up backups. It isn't on this server, and no backup can be opened without it."
+             if conn.execute("SELECT EXISTS (SELECT 1 FROM backups WHERE status = 'done')").fetchone()[0] else
+             "No backup is made until there is a key pair: docs/guides/backups.md has the steps under Setting it up. Keep "
+             "the private key off this server, as no backup can be opened without it."),
         _key("pseudonym.key", "The key to the stand-ins", older,
              "It turns the stand-ins used so far, such as Person_001, back into names. Without it your chats still "
              "read as before, but those stand-ins can't be turned back.")]
@@ -53,42 +57,53 @@ def items(conn, c) -> list[Item]:
                         f"The backup has {' and '.join(saved)}, encrypted with this key. Without it, set "
                         f"{'them' if len(saved) > 1 else 'it'} up again."))
     out.append(Item("env", "The .env file" + (" and config.yaml" if older else ""),
-                    f"{'They are' if older else 'It is'} in the install folder. What is set there is in no backup: "
-                    "which models are used, the address of the app and the time zone, for example."))
-    if given := [n for n in keys.OUTSIDE if n != "backup_age_recipient" and cfg.read_secret(n, required=False)]:
+                    ("They are in the install folder, config.yaml in its config folder" if older else "It is in the install folder")
+                    + ". What is set there is in no backup: which models are used, the address of the app and the time "
+                    "zone, for example." + (" If you changed the model gateway's file, or set LITELLM_CONFIG in .env to "
+                                            "one of your own, keep that too: it says where each model runs. It is in "
+                                            "the litellm folder unless you moved it." if older else "")))
+    if given := _keys_from_others(c):
         out.append(Item("secrets", "Keys from other services",
-                        f"This install has {', '.join(given)}. Keep a copy, or get each one again from the service "
+                        f"This install uses {', '.join(given)}. Keep a copy, or get each one again from the service "
                         "it is for."))
-    if where == "s3" or asked == "s3":
-        out.append(Item("pictures", "Profile pictures in S3",
+    if in_s3 or photos.place(c)[0] == "s3":
+        out.append(Item("pictures_s3", "Profile pictures in S3",
                         "The backup has the key that opens each picture, not the picture. The pictures are in the "
                         f"bucket{' ' + c.get('storage.s3.bucket') if c.get('storage.s3.bucket') else ''}, so they are "
                         "as safe as that bucket."))
-    if _trained(conn, c):
+    if names_train.trained_here(conn, c):
         out.append(Item("name_model", "The name model",
                         "It was trained on your chats and is on this server only. Copy the models volume, or train it "
-                        "again after a restore. Until then, nothing with free text leaves the server."))
+                        "again after a restore." + (" Until then, nothing with free text leaves the server."
+                                                    if names_train.in_use(c) else "")))
     return out
 
 
 def _key(name: str, title: str, older: bool, text: str) -> Item:
-    """A key tealeaves made itself: a file on an older install, and one in the keys volume on the others."""
+    """A key tealeaves made itself: a file on an older install, and one in the keys volume on the others. The file that
+    is named is the one that is read, which a secret store can have put elsewhere or given another name."""
+    file, variable = cfg.secret_file(name), cfg.secret_env_name(name)
+    if (os.environ.get(variable) or "").strip():
+        return Item(name, title, f"{text} It is kept where {variable} points: {file}.")
     if older:
-        return Item(name, title, f"{text} It is the file secrets/{name}.")
+        return Item(name, title, f"{text} It is the file secrets/{file.name}.")
     return Item(name, title, f"{text} This prints it, to keep in a password manager:",
-                command=f"docker compose exec api cat /run/secrets/tealeaves/{name}")
+                command=f"docker compose exec api cat {file}")
+
+
+def _keys_from_others(c) -> list[str]:
+    """The keys that came from a service. The web app isn't given the two for models, so those go by the settings, which
+    can't tell whether there is a key."""
+    models = {"outside_model_api_key": cfg.outside_enabled(c),
+              "model_server_api_key": c.get("llm.model_server.kind") == "openai"}
+    seen = [n for n in keys.OUTSIDE if n != "backup_age_recipient" and (models.get(n) or cfg.read_secret(n, required=False))]
+    return [f"{n} (if you gave one)" if n in models and not cfg.read_secret(n, required=False) else n for n in seen]
 
 
 def _saved_sign_on(conn) -> bool:
     """Whether a client secret typed in Settings is what single sign-on uses."""
     row = conn.execute("SELECT client_secret_enc IS NOT NULL FROM auth_config WHERE id = 1").fetchone()
-    return bool(row and row[0]) and not auth.deploy_oidc()
-
-
-def _trained(conn, c) -> bool:
-    """Whether a name model was trained on these chats, or is in use."""
-    in_use = c.get("anonymiser.name_model.enabled") and (c.get("anonymiser.name_model.kind") or "trained") == "trained"
-    return bool(in_use or cfg.get_state(conn, names_train.UNSEEN_KEY))
+    return bool(row and row[0]) and not auth.deploy_oidc() and not cfg.read_secret("oidc_client_secret", required=False)
 
 
 # ---------------------------------------------------------------- the last time a restore was tried
