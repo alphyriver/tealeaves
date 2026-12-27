@@ -86,6 +86,12 @@ def test_a_route_without_an_address_is_local_only_for_ollama():
     assert gate.route_place({"model": "ollama/qwen3:14b"}) == "lan"
     assert gate.route_place({"model": "ollama_chat/qwen3:14b"}) == "lan"
     assert gate.route_place({"model": "openai/gpt-x"}) == "outside"
+    for tag in ("gpt-oss:120b-cloud", "glm-4.6:cloud", "x:Cloud"):  # Ollama passes these on to its own servers (#467)
+        assert gate.route_place({"model": f"ollama_chat/{tag}"}) == "outside"
+        assert gate.route_place({"model": f"openai/{tag}", "api_base": "http://192.168.1.20:11434/v1"}) == "outside"
+        assert gate.route_place({"model": tag, "provider": "ollama"}) == "outside"
+    for name in ("cloud", "x-cloud:8b", "my-cloud", "x:cloudy", "x:8b"):
+        assert gate.route_place({"model": f"ollama/{name}"}) == "lan"
     # a provider set apart from the name goes before it in LiteLLM (#467)
     assert gate.route_place({"model": "ollama/x", "provider": "openai"}) == "outside"
     assert gate.route_place({"model": "ollama/x", "provider": "litellm_proxy"}) == "outside"
@@ -647,7 +653,7 @@ def test_without_the_gateways_key_the_place_comes_from_the_workers_record(conn, 
 
     def recorded(**rec):
         gate._forget_place()
-        cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": base, "alias": "local-reader",
+        cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": base, "alias": "local-reader", "rules": gate.PLACE_RULES,
                                              "at": time.time(), **rec})
         conn.commit()
         return gate.reader_place(c)
@@ -680,7 +686,7 @@ def test_without_the_gateways_key_the_gateway_isnt_asked(conn, monkeypatch):
     calls = _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen"}], key=False)
     c = _cfg()
     cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": c.get("llm.base_url"), "alias": "local-reader",
-                                         "at": time.time()})
+                                         "at": time.time(), "rules": gate.PLACE_RULES})
     conn.commit()
     assert gate.reader_place(c) == "lan" and calls == []
     gate._forget_place()

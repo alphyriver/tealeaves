@@ -4,6 +4,7 @@ each test can say what left: with a model at an outside address, or one the gate
 a word of the chats. Invented names only. The database tests need DATABASE_URL (see conftest.py).
 """
 import json
+import threading
 import time
 
 import httpx
@@ -341,71 +342,176 @@ def test_a_names_service_outside_your_network_is_sent_nothing(conn, proxied, mon
     assert "/find" not in way["straight"] + way["by proxy"]
 
 
-@needs_db
-@pytest.mark.parametrize("said, place, read", [
-    ({}, "unknown", False), ({"data": None}, "unknown", False), ({"data": {"local-reader": {}}}, "unknown", False),
-    (["local-reader"], "unknown", False), ({"data": ["local-reader"]}, "unknown", False), (None, "unknown", False),
-    ({"data": [{"litellm_params": "ollama/x"}]}, "unknown", False), ("<html>", "unknown", False), (404, "unknown", False),
-    ({"data": []}, "outside", False), ({"data": [{"model_name": "another"}]}, "outside", False),
-    ({"data": [{"model_name": "*", "litellm_params": {"model": "ollama/*"}}]}, "outside", False),
-    ({"data": [{"model_name": "anthropic/*", "litellm_params": {"model": "anthropic/*"}}]}, "outside", False),
-    ({"data": [{"model_name": "*", "litellm_params": {"model": "openai/*"}}]}, "outside", True)])
-def test_an_older_record_doesnt_outlive_an_answer(conn, monkeypatch, said, place, read):
-    """The gateway answered without a list, or doesn't list your own model: "on your network" ends at once (#467). Only
-    a route that takes any name can have let the model read something at an outside address."""
-    answer = {"text": said} if said == "<html>" else {"json": said}
-    monkeypatch.setattr(httpx, "get", lambda url, **kw: httpx.Response(
-        said if isinstance(said, int) else 200, request=httpx.Request("GET", url), **answer))
-    c = _cfg()
-    cfg.set_state(conn, gate.PLACE_KEY, {"place": "lan", "base_url": c.get("llm.base_url"), "alias": "local-reader",
-                                         "at": time.time()})
-    conn.commit()
-    assert gate.record_place(conn, c) == gate.record_place(conn, c) == place
-    assert cfg.get_state(conn, gate.PLACE_KEY)["place"] == place
-    assert bool(cfg.get_state(conn, gate.WAS_OUTSIDE_KEY)) == gate.were_outside(conn, c) == read
-    conn.commit()
-    gate._forget_place()
-    monkeypatch.setattr(cfg, "read_secret", lambda name, required=True: "sk-test")
-    assert gate.reader_place(c) == place
+# What LiteLLM 1.115.1 answers on /model/info when its only route is named "*" and takes any OpenAI model, or any Ollama
+# model: a row for each one it knows of that provider, and none for the route. Of a provider without such a list, such as
+# hosted_vllm, it gives the route itself.
+EXPANDED = {"data": [{"model_name": m, "litellm_params": {"use_in_pass_through": False, "model": f"openai/{m}"}}
+                     for m in ("gpt-4o", "gpt-4o-mini-tts", "o3-deep-research-2025-06-26")]}
+EXPANDED_OLLAMA = {"data": [{"model_name": "llama2", "litellm_params": {"model": "ollama/llama2"}}]}
 
 
-@needs_db
-def test_a_model_that_isnt_listed_read_nothing_whatever_the_gateway_says_next(conn, monkeypatch):
-    says = [httpx.Response(200, json={"data": []})]
-
-    def get(url, **kw):
-        says[0].request = httpx.Request("GET", url)
-        return says[0]
-    monkeypatch.setattr(httpx, "get", get)
-    c = _cfg()
-    assert gate.record_place(conn, c) == "outside" and not gate.were_outside(conn, c)
-    says[0] = httpx.Response(403)
-    assert gate.record_place(conn, c) == "outside" and not gate.were_outside(conn, c)
-    monkeypatch.setattr(gate, "reader_outside", lambda c: True)
-    assert gate.were_outside(conn, _cfg(analysis={"models": {"local": "another"}}))  # the record isn't about this one
+def _route(name, model, **params):
+    return {"data": [{"model_name": name, "litellm_params": {"model": model, **params}}]}
 
 
-@needs_db
-@pytest.mark.parametrize("answer", [httpx.Response(403), httpx.Response(200, json={}), None])
-def test_a_model_outside_stays_outside_until_the_gateway_says_otherwise(conn, monkeypatch, answer):
-    """Not knowing where it runs mustn't let it read names again."""
-    c, listed = _cfg(), {"data": [{"model_name": "local-reader", "litellm_params": {"model": "openai/x", "api_base": AWAY}}]}
-    says = [httpx.Response(200, json=listed)]
+def _gateway(monkeypatch, *answers):
+    """A gateway whose first answer to /model/info is answers[0]; the list that it goes by is returned, to change."""
+    says = list(answers)
 
     def get(url, **kw):
         if says[0] is None:
             raise httpx.ConnectError("refused")
-        says[0].request = httpx.Request("GET", url)
-        return says[0]
+        if isinstance(says[0], int):
+            return httpx.Response(says[0], request=httpx.Request("GET", url))
+        kind = {"text": says[0]} if isinstance(says[0], str) else {"json": says[0]}
+        return httpx.Response(200, request=httpx.Request("GET", url), **kind)
     monkeypatch.setattr(httpx, "get", get)
     monkeypatch.setattr(cfg, "read_secret", lambda name, required=True: "sk-test")
+    monkeypatch.setenv("LLM_BASE_URL", "http://192.168.1.10:4000/v1")
+    return says
+
+
+def _reader_now(c) -> str:
+    gate._forget_place()
+    return gate.reader_place(c)
+
+
+@needs_db
+@pytest.mark.parametrize("said, place, been", [
+    ({}, "unknown", None), ({"data": None}, "unknown", None), ({"data": {"local-reader": {}}}, "unknown", None),
+    (["local-reader"], "unknown", None), ({"data": ["local-reader"]}, "unknown", None),
+    ({"data": [{"litellm_params": "ollama/x"}]}, "unknown", None), ("<html>", "unknown", None), (404, "unknown", None),
+    ({"data": []}, "outside", "may"), (_route("another", "ollama/x"), "outside", "may"),
+    (EXPANDED, "outside", "may"), (EXPANDED_OLLAMA, "outside", "may"),
+    (_route("local-reader", "openai/x", litellm_credential_name="mine"), "outside", "may"),
+    (_route("*", "hosted_vllm/*", api_base=HOME), "outside", "may"),
+    (_route("*", "hosted_vllm/*", api_base=AWAY), "outside", "did"), (_route("local-reader", "openai/x"), "outside", "did")])
+def test_an_older_record_doesnt_outlive_an_answer(conn, monkeypatch, said, place, been):
+    """The gateway answered without a list, or doesn't say where your own model runs: "on your network" ends at once
+    (#467). That it may have read something outside is said while it lasts, and that it did is kept."""
+    says = _gateway(monkeypatch, _route("local-reader", "openai/x", api_base=HOME))
+    c = _cfg()
+    assert gate.record_place(conn, c) == "lan" and gate.were_outside(conn, c) is None
+    says[0] = said
+    assert gate.record_place(conn, c) == gate.record_place(conn, c) == place
+    conn.commit()
+    assert _reader_now(c) == place and gate.were_outside(conn, c) == been
+    says[0] = 403  # it doesn't say any more
+    assert gate.record_place(conn, c) == place
+    conn.commit()
+    assert _reader_now(c) == place and gate.were_outside(conn, c) == been
+    says[0] = _route("local-reader", "openai/x", api_base=HOME)
+    assert gate.record_place(conn, c) == "lan"
+    conn.commit()
+    assert _reader_now(c) == "lan" and gate.were_outside(conn, c) == ("did" if been == "did" else None)
+
+
+@needs_db
+def test_the_delete_pages_say_may_have_only_while_it_isnt_known(conn, monkeypatch):
+    from tealeaves import leftovers
+    says = _gateway(monkeypatch, _route("local-reader", "openai/x", litellm_credential_name="mine"))
+    c = _cfg()
+
+    def line():
+        gate.record_place(conn, c)
+        conn.commit()
+        gate._forget_place()
+        return [x.text for x in leftovers.can_stay(conn, c) if x.key == "own_outside"]
+    assert "may have read at an outside address" in line()[0]
+    says[0] = _route("local-reader", "openai/x", api_base=HOME)
+    assert line() == []
+    says[0] = _route("local-reader", "openai/x", api_base=AWAY)
+    [did] = line()
+    assert "may have" not in did
+    says[0] = _route("local-reader", "openai/x", api_base=HOME)
+    assert line() == [did]
+
+
+@needs_db
+@pytest.mark.parametrize("answer", [403, {}, None])
+@pytest.mark.parametrize("age", [0, gate.RECORD_MAX_SECONDS + 60, 30 * 86400])
+def test_a_model_outside_stays_outside_until_the_gateway_says_otherwise(conn, monkeypatch, answer, age):
+    """Not knowing where it runs mustn't let it read names again, however long nobody could ask."""
+    c = _cfg()
+    says = _gateway(monkeypatch, _route("local-reader", "openai/x", api_base=AWAY))
     assert gate.record_place(conn, c) == "outside"
+    cfg.set_state(conn, gate.PLACE_KEY, {**cfg.get_state(conn, gate.PLACE_KEY), "at": time.time() - age})
     conn.commit()
     says[0] = answer
+    assert _reader_now(c) == "outside"
     assert gate.record_place(conn, c) == (None if answer is None else "outside")
     conn.commit()
+    monkeypatch.setattr(cfg, "read_secret", lambda name, required=True: None)  # the web app and the MCP server
+    assert _reader_now(c) == "outside" and _reader_now(_cfg(analysis__models__local="another")) == "unknown"
+    says[0] = _route("local-reader", "openai/x", api_base=HOME)
+    assert gate.record_place(conn, c) == "lan"
+    conn.commit()
+    assert _reader_now(c) == "lan"
+
+
+@needs_db
+def test_on_your_network_by_the_earlier_rules_isnt_trusted(conn, monkeypatch):
+    """Before #467 a proxy tool's stand-in address counted as on your network, for the search model too."""
+    c = _cfg()
+    old = {"place": "lan", "base_url": c.get("llm.base_url"), "at": time.time(), "was_lan": True}
+    cfg.set_state(conn, gate.PLACE_KEY, {**old, "alias": "local-reader"})
+    cfg.set_state(conn, gate.EMBED_KEY, {**old, "alias": "local-embed"})
+    conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('message', 1, 'm', %s)", (str([0.0] * 1024),))
+    conn.commit()
+    says = _gateway(monkeypatch, None)
+    assert _reader_now(c) == "unknown"
+    says[0] = {"data": _route("local-reader", "openai/x", api_base=HOME)["data"]
+               + _route("local-embed", "openai/y", api_base="http://198.18.0.7:8080/v1")["data"]}
+    assert (gate.record_place(conn, c), gate.were_outside(conn, c)) == ("lan", None)
+    assert (gate.record_embedding(conn, c), gate.were_outside(conn, c)) == ("outside", "did")
+
+
+@needs_db
+@pytest.mark.parametrize("said, been", [
+    (_route("local-reader", "openai/x", litellm_credential_name="mine"), "may"), ({"data": []}, "may"),
+    (_route("local-reader", "openai/x", api_base=HOME), "did")])
+def test_outside_by_the_earlier_rules_is_kept_unless_the_address_was_only_not_shown(conn, monkeypatch, said, been):
+    """They also said it of a model at home with its address and key in a stored credential."""
+    c = _cfg()
+    cfg.set_state(conn, gate.PLACE_KEY, {"place": "outside", "base_url": c.get("llm.base_url"), "alias": "local-reader",
+                                         "at": time.time()})
+    _gateway(monkeypatch, said)
+    gate.record_place(conn, c)
+    conn.commit()
     gate._forget_place()
-    assert gate.reader_place(c) == "outside"
+    assert gate.were_outside(conn, c) == been
+
+
+@needs_db
+def test_your_own_model_outside_waits_for_a_names_service_that_cant_read_first(conn, wire, proxied, monkeypatch):
+    """A names service outside your network is sent nothing, so what your own model reads would keep the names that only
+    it finds. At home your own model goes on without it, as before (#467)."""
+    from tealeaves import jobs, worker
+    way, _find = proxied
+    real = cfg.read_secret
+    monkeypatch.setattr(cfg, "read_secret", lambda name, required=True: "sk-test" if name == "litellm_master_key" else real(name, required))
+    chat_id, _pid = _seed(conn)
+    for key, value in (("anonymiser.name_model.enabled", "true"), ("anonymiser.name_model.url", '"http://100.100.1.1:8082"'),
+                       ("analysis.own_model_reads", '"stand_ins"')):
+        conn.execute("INSERT INTO settings (key, value, source) VALUES (%s, %s, 'ui')", (key, value))
+    conn.execute("DELETE FROM jobs")
+    jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    conn.commit()
+    asked = lambda: way["straight"].count("/v1/chat/completions") + way["by proxy"].count("/v1/chat/completions")  # noqa: E731
+
+    def run():
+        gate._forget_place()
+        conn.execute("UPDATE jobs SET run_after = now()")
+        conn.commit()
+        worker.loop("gpu", threading.Event(), once=True)
+        return conn.execute("SELECT status, last_error FROM jobs WHERE type = 'session_summary'").fetchone()
+    wire.at["local-reader"] = AWAY
+    for _ in range(4):  # no try counts, so it is there once the service is
+        status, why = run()
+        assert status == "pending" and "nothing was sent to your own model" in why and "is outside your network" in why
+    assert asked() == 0 and "/find" not in way["straight"] + way["by proxy"]
+    wire.at["local-reader"] = HOME
+    assert run()[0] == "done" and asked() > 0
 
 
 def test_certificates_from_the_environment_still_count(monkeypatch, tmp_path):

@@ -46,6 +46,11 @@ class PlaceUnknown(ModelServerDown):
     now, as while its container is being replaced (#408). The job waits, though nothing is known to be down."""
 
 
+class NamesUnchecked(PlaceUnknown):
+    """Text for your own model was not sent, because that model is outside your network and the name-detection model
+    couldn't read the text for names first (#467). The job waits until it can."""
+
+
 class ModelTooSlow(LLMError):
     """The model didn't answer in time, though its server is up as far as is known. The try counts, so a job that is
     always too slow fails instead of being asked for ever (#334). server_up: the server answered when asked."""

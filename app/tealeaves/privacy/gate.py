@@ -21,14 +21,16 @@ what you ask about, so nothing is sent to one outside your network at all (#408)
 
 Reading the gateway's routes takes its admin key, which only the worker holds. So the worker records where your own
 model and the embedding model run (record_place, record_embedding, once a minute), and the web app and the MCP server,
-which can't ask the gateway, read those records (#102). A record older than RECORD_MAX_SECONDS, or made for another
-gateway or model, counts as unknown.
+which can't ask the gateway, read those records (#102). A record older than RECORD_MAX_SECONDS counts as unknown, unless
+it says outside: only the gateway saying otherwise ends that (#467). One made for another gateway or model, or that says
+"on your network" by an earlier version's rules (PLACE_RULES), counts as unknown too.
 """
 from __future__ import annotations
 
 import ipaddress
 import logging
 import os
+import re
 import socket
 import ssl
 import threading
@@ -42,6 +44,7 @@ log = logging.getLogger(__name__)
 PLACE_SECONDS = 60  # how long where local-reader runs is remembered, so the gateway isn't asked on every payload
 PLACE_KEY = "reader_place"  # the worker's record, in app state
 EMBED_KEY = "embedding_place"  # the worker's record for the embedding model (#408)
+PLACE_RULES = 2  # which rules a record was made by: before #467, more addresses than a home network's counted as one
 WAS_OUTSIDE_KEY = "models_were_outside"  # when one of the two was first known to have read at an outside address (#403)
 OUTSIDE = ("outside", "gateway")  # the places in either record that are outside your network
 SKIPPED_KEY = "embedding_skipped"  # when summaries or topic names last went without the embedding model (#408)
@@ -51,6 +54,7 @@ _PLACE: dict = {}
 _PLACE_LOCK = threading.Lock()
 GROUPS_KEY = "name_model_groups"  # in app state: what names-train --groups measured (#316)
 LOCAL_PROVIDERS = ("ollama", "ollama_chat")  # LiteLLM sends these to localhost when no address is given
+CLOUD_TAG = re.compile(r":([^:/]*-)?cloud$", re.I)  # Ollama passes a model with such a tag on to its own servers
 
 
 # What a home network uses (#467), and nothing else: Python's is_private is also true of ranges kept for tests and
@@ -90,11 +94,14 @@ def route_place(route: dict | None) -> str:
     """Where one LiteLLM route sends requests: lan, outside, unknown (no route, or an address that can't be looked up)
     or unlisted. It is unlisted when it has a stored credential: that can hold an address too, which /model/info doesn't
     show and LiteLLM can use before the route's own (#467). And when it has fallbacks of its own, which LiteLLM follows for
-    chat even when a request says disable_fallbacks, or a silent model, which gets a copy of each chat. A base_url can only make it stricter: LiteLLM goes by it for
-    chat, before api_base, and leaves it out for embeddings."""
+    chat even when a request says disable_fallbacks, or a silent model, which gets a copy of each chat. A base_url can only
+    make it stricter: LiteLLM goes by it for chat, before api_base, and leaves it out for embeddings. One of Ollama's
+    cloud models is outside whatever the address."""
     if not route:
         return "unknown"
     places = [address_place(route[k]) for k in ("api_base", "base_url") if route.get(k)]
+    if CLOUD_TAG.search(str(route.get("model") or "").strip()):
+        places.append("outside")
     if route.get("credential") or route.get("also"):
         places.append("unlisted")
     elif not route.get("api_base"):
@@ -138,14 +145,13 @@ def _place_from_routes(routes: list[dict], alias: str) -> str:
 
 
 def _reader_from_routes(routes: list[dict], alias: str) -> str:
-    """_place_from_routes for your own model, which still reads when it is outside, only never a name: so one whose
-    address the gateway doesn't show, or that it doesn't list, counts as outside (#467). absent when it isn't listed and
-    no route such as "*" takes it outside either: that counts as outside too, but nothing was read there."""
-    if not any(r.get("alias") == alias for r in routes):
-        taken = [route_place(r) for r in routes if "*" in str(r.get("alias")) and fnmatchcase(alias, str(r["alias"]))]
-        return "absent" if _strictest(taken or ["lan"]) == "lan" else "outside"
-    place = _place_from_routes(routes, alias)
-    return "outside" if place == "unlisted" else place
+    """_place_from_routes for your own model, with unlisted also for one that the gateway doesn't list: a route such as
+    "*" may still take it anywhere. LiteLLM shows such a route by its own name only when it knows no models of that
+    provider, and otherwise as a row for each one it knows (#467)."""
+    if any(r.get("alias") == alias for r in routes):
+        return _place_from_routes(routes, alias)
+    taken = [route_place(r) for r in routes if "*" in str(r.get("alias")) and fnmatchcase(alias, str(r["alias"]))]
+    return "outside" if "outside" in taken else "unlisted"
 
 
 def _reader_by_gateway(c, alias: str) -> str | None:
@@ -186,20 +192,24 @@ def _whose(c) -> tuple[str, str]:
     return str(c.get("llm.base_url") or ""), str(c.get("analysis.models.local") or "local-reader")
 
 
-def _keep(conn, key: str, place: str, base: str, alias: str, read: bool = True) -> None:
+def _keep(conn, key: str, place: str, base: str, alias: str, sure: bool = True) -> None:
     """Write a record of where a model runs, only when it changes or is RECORD_REFRESH_SECONDS old, so the database
-    isn't written every minute. read: whether the model can have read anything at that place."""
+    isn't written every minute. sure: False when it is only treated as outside, because the gateway doesn't say where it
+    runs. What it read is then not said to have left, which would be kept for good."""
     from .. import config as cfg
 
     old = cfg.get_state(conn, key) or {}
-    been = {place if read else None, old.get("place") if old.get("read", True) else None}
-    if been & set(OUTSIDE) and not cfg.get_state(conn, WAS_OUTSIDE_KEY) \
+    before = _surely_outside(old) and (sure or old.get("rules") == PLACE_RULES)  # earlier rules said it of these too
+    if (before or (sure and place in OUTSIDE)) and not cfg.get_state(conn, WAS_OUTSIDE_KEY) \
             and (key != EMBED_KEY or _embedded_before(conn, old)):
         cfg.set_state(conn, WAS_OUTSIDE_KEY, {"at": time.time()})  # kept: what was read there can't be called back
-    changed = (old.get("place"), old.get("base_url"), old.get("alias"), old.get("read", True)) != (place, base, alias, read)
-    if changed or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
-        cfg.set_state(conn, key, {"place": place, "base_url": base, "alias": alias, "at": time.time(), "read": read,
-                                  "was_lan": place == "lan" or _was_lan(old)})
+    new = {"place": place, "base_url": base, "alias": alias, "sure": sure, "rules": PLACE_RULES}
+    if any(old.get(k) != v for k, v in new.items()) or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
+        cfg.set_state(conn, key, {**new, "at": time.time(), "was_lan": place == "lan" or _was_lan(old)})
+
+
+def _surely_outside(record: dict) -> bool:
+    return record.get("place") in OUTSIDE and bool(record.get("sure", True))
 
 
 def _embedded_before(conn, old: dict) -> bool:
@@ -209,24 +219,29 @@ def _embedded_before(conn, old: dict) -> bool:
 
 
 def _was_lan(record: dict) -> bool:
-    return bool(record.get("was_lan") or record.get("place") == "lan")
+    return record.get("rules") == PLACE_RULES and bool(record.get("was_lan") or record.get("place") == "lan")
 
 
 def _kept(conn, key: str, base: str, alias: str) -> str | None:
-    """The place in a record, when it is current and about this gateway and model."""
+    """The place in a record about this gateway and model, when it is current. For your own model, outside
+    holds however old it is, since it says what that model may not read."""
     from .. import config as cfg
 
     rec = cfg.get_state(conn, key) or {}
-    if (rec.get("base_url"), rec.get("alias")) != (base, alias) \
-            or not 0 <= time.time() - float(rec.get("at") or 0) <= RECORD_MAX_SECONDS:
+    place = rec.get("place")
+    if (rec.get("base_url"), rec.get("alias")) != (base, alias):
         return None
-    return rec.get("place")
+    if key == PLACE_KEY and place in OUTSIDE:
+        return place
+    if place == "lan" and rec.get("rules") != PLACE_RULES:
+        return None
+    return place if 0 <= time.time() - float(rec.get("at") or 0) <= RECORD_MAX_SECONDS else None
 
 
 def record_place(conn, c) -> str | None:
     """The worker's part (#102): read the gateway's routes and record where your own model runs, for the web app and
     the MCP server, which hold no key for the gateway. None, and nothing written, when the gateway doesn't answer here
-    either: the last record then ages out to unknown."""
+    either: the last record then ages out to unknown, unless it says outside."""
     from .. import config as cfg
 
     base, alias = _whose(c)
@@ -236,11 +251,12 @@ def record_place(conn, c) -> str | None:
         return None
     elif place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
         place = "unknown"
-    read, place = place != "absent", "outside" if place == "absent" else place
+    sure = place != "unlisted"
     if place == "unknown" and _kept(conn, PLACE_KEY, base, alias) == "outside":
         # it can't be told now, so it stays outside until the gateway says otherwise (#467)
-        place, read = "outside", cfg.get_state(conn, PLACE_KEY).get("read", True)
-    _keep(conn, PLACE_KEY, place, base, alias, read)
+        place, sure = "outside", bool(cfg.get_state(conn, PLACE_KEY).get("sure", True))
+    place = place if sure else "outside"
+    _keep(conn, PLACE_KEY, place, base, alias, sure)
     return place
 
 
@@ -275,7 +291,7 @@ def reader_place(c) -> str:
         said = _reader_by_gateway(c, key[1]) if cfg.read_secret("litellm_master_key", required=False) else None
         if said == "lan" and gateway_place(c) != "lan":
             said = "unknown"
-        place = "outside" if said == "absent" else said
+        place = "outside" if said == "unlisted" else said
         if place in (None, "unknown"):  # as record_place has it
             before = _recorded_place(c)
             place = before if place is None or before == "outside" else place
@@ -289,17 +305,14 @@ def reader_outside(c) -> bool:
     return reader_place(c) == "outside"
 
 
-def were_outside(conn, c) -> bool:
-    """Whether your own model runs at an outside address or did once, or the embedding model read text at one (#403)."""
+def were_outside(conn, c) -> str | None:
+    """did when your own model runs at an outside address or did once, or the embedding model read text at one (#403).
+    may while your own model is only treated as outside, because the gateway doesn't say where it runs. Or None."""
     from .. import config as cfg
 
-    if cfg.get_state(conn, WAS_OUTSIDE_KEY):
-        return True
-    rec = cfg.get_state(conn, PLACE_KEY) or {}
-    if rec.get("place") in OUTSIDE and rec.get("read", True):
-        return True
-    # A current record that says it read nothing there holds: the worker asks once a minute
-    return not (_kept(conn, PLACE_KEY, *_whose(c)) and not rec.get("read", True)) and reader_outside(c)
+    if cfg.get_state(conn, WAS_OUTSIDE_KEY) or _surely_outside(cfg.get_state(conn, PLACE_KEY) or {}) or gateway_outside(c):
+        return "did"
+    return "may" if reader_outside(c) else None
 
 
 # ---------------------------------------------------------------- models that read names (#408)
