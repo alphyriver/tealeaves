@@ -466,17 +466,28 @@ STYLE = ["directness", "warmth", "formality", "verbosity", "humour_frequency", "
          "politeness", "self_disclosure"]
 PERSON_SECTIONS = {  # the metrics each section of a person's page shows
     "together": ["messages", "rhythm"], "clock": ["messages"], "give": ["messages", "questions"],
-    "topics": ["topics"], "loops": ["open_loops"], "five": BIG_FIVE, "traits": STYLE + ["interests", "values"],
-    "wording": ["politeness_words", "values_words", "word_categories"], "emotions": ["emotions"],
+    "topics": ["topics"], "loops": ["open_loops"], "five": BIG_FIVE, "traits": STYLE, "leanings": ["interests", "values"],
+    "politeness": ["politeness_words"], "words": ["values_words", "word_categories"], "emotions": ["emotions"],
     "recent": ["summaries"], "closeness": ["closeness"], "tie": ["tie_strength"],
 }
 
 
-def person_lines(conn, tz=None) -> dict[str, dict | None]:
-    """{section: line} for a person's page. The statuses are the same for everyone: they say how far a metric is
-    checked across the people compared, not for one person."""
+def person_lines(conn, tz=None) -> dict[str, dict]:
+    """{section: line} for a person's page, each with the "tag" its heading wears (#286), as tag() gives one. The
+    statuses are the same for everyone: they say how far a metric is checked across the people compared, not for one
+    person."""
     statuses = latest(conn, tz)
-    return {section: line(statuses, keys) for section, keys in PERSON_SECTIONS.items()}
+    out = {}
+    for section, keys in PERSON_SECTIONS.items():
+        said = line(statuses, keys)
+        assert said is not None  # every section names metrics of the registry
+        status = said["status"]
+        if status == "agree" and any(not BY_KEY[k].descriptive and (statuses.get(k) or {}).get("status")
+                                     in (None, "unchecked") for k in keys):
+            status = "unchecked"  # one the models agreed on doesn't speak for the rest; the line names each
+        rests = basis(statuses, keys) if status in ("agree", "disagree") else ""
+        out[section] = {**said, "tag": (STATUSES[status], TAG_CLASS[status], rests)}
+    return out
 
 
 def table(statuses: dict) -> list[dict]:

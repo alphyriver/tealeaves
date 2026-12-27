@@ -337,7 +337,7 @@ def oidc_config(conn) -> dict:
                                  builtin_enabled, last_test FROM auth_config WHERE id = 1""").fetchone() \
         or (False, "", "", None, "group", "", True, None)
     d = deploy_oidc()
-    from_file = bool(_secret_from_file(d))
+    from_file = bool(file_secret(d))
     out = {"enabled": row[0], "issuer": row[1], "client_id": row[2], "has_secret": from_file or bool(row[3]),
            "secret_from_file": from_file, "secret_hint": _hint(conn) if (from_file or row[3]) else "",
            "allow_kind": row[4], "allow_value": row[5], "builtin_enabled": row[6], "last_test": row[7],
@@ -352,7 +352,7 @@ def oidc_config(conn) -> dict:
     return out
 
 
-def _secret_from_file(d: dict | None) -> str | None:
+def file_secret(d: dict | None) -> str | None:
     """The client secret from a file: the deploy config's TEALEAVES_OIDC_CLIENT_SECRET_FILE, else
     secrets/oidc_client_secret."""
     if d and d["client_secret_file"]:
@@ -364,10 +364,10 @@ def _secret_from_file(d: dict | None) -> str | None:
 
 
 def client_secret(conn) -> str | None:
-    """The secret from a file (see _secret_from_file), else the one entered in Settings. A deploy config with no
+    """The secret from a file (see file_secret), else the one entered in Settings. A deploy config with no
     file means a public client, so a secret saved in Settings earlier isn't used with it."""
     d = deploy_oidc()
-    s = _secret_from_file(d)
+    s = file_secret(d)
     if s or d:
         return s
     row = conn.execute("SELECT client_secret_enc FROM auth_config WHERE id = 1").fetchone()
