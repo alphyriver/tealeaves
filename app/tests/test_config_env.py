@@ -325,6 +325,48 @@ def test_only_an_empty_line_removes_a_key_and_a_missing_one_leaves_it(tmp_path, 
     assert (dest / "s3_access_key").read_text() == "from the folder"
 
 
+def test_an_older_file_never_wins_over_the_key_the_environment_gave_last(tmp_path, capsys):
+    """An upgraded install still has its files, and a deploy tool gives newer keys. A command run by hand, without the
+    tool's variables, mustn't bring the old ones back: a retired token would work again."""
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    old = {"s3_access_key": "old-s3", "mcp_token": "old-token", "backup_age_recipient": "age1old", "telegram_api_id": "111"}
+    for name, value in old.items():
+        (src / name).write_text(value)
+
+    def used():
+        return {n: (dest / n).read_text() for n in old}
+    keys.main(str(dest), str(src), env={})
+    assert used() == old
+    tool = {"S3_ACCESS_KEY": "new-s3", "MCP_TOKEN": "new-token", "BACKUP_AGE_RECIPIENT": "age1new"}
+    new = {"s3_access_key": "new-s3", "mcp_token": "new-token", "backup_age_recipient": "age1new", "telegram_api_id": "111"}
+    keys.main(str(dest), str(src), env=tool)
+    capsys.readouterr()
+    assert used() == new and keys.main(str(dest), str(src), env={}) == 0 and used() == new
+    assert "nothing changed" in capsys.readouterr().out
+    kept = (dest / keys.FROM_ENV).read_text()
+    assert "s3_access_key" in kept and not any(v in kept for v in (*old.values(), *new.values()))
+    assert stat.S_IMODE((dest / keys.FROM_ENV).stat().st_mode) == 0o640
+
+    # an empty line removes the key, and the old file doesn't come back after it either
+    keys.main(str(dest), str(src), env={**tool, "MCP_TOKEN": ""})
+    keys.main(str(dest), str(src), env={})
+    assert used() == new | {"mcp_token": ""}
+    # a file that is changed counts again, and from then on as files do
+    (src / "s3_access_key").write_text("newest-s3")
+    (src / "mcp_token").write_text("file-token")
+    keys.main(str(dest), str(src), env={})
+    assert used() == new | {"s3_access_key": "newest-s3", "mcp_token": "file-token"}
+    (src / "s3_access_key").write_text("old-s3")
+    keys.main(str(dest), str(src), env={})
+    assert used()["s3_access_key"] == "old-s3" and used()["backup_age_recipient"] == "age1new"
+    # a record that can't be read is made again
+    (dest / keys.FROM_ENV).write_text("{half")
+    keys.main(str(dest), str(src), env=tool)
+    keys.main(str(dest), str(src), env={})
+    assert used()["s3_access_key"] == "new-s3"
+
+
 def test_a_value_that_cant_be_meant_is_refused_by_name_before_anything_is_written(tmp_path, capsys):
     """A made key is kept for good, so a comment or half a key from the first start would stay."""
     dest, src = tmp_path / "keys", tmp_path / "supplied"

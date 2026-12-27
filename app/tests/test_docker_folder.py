@@ -185,7 +185,9 @@ def test_every_setting_can_come_from_the_environment_that_runs_compose():
     """#369: env_file passes on .env only, and a deploy tool may use the environment instead. So one variable holds a line
     for each setting. A name listed without a value would hide the one in .env when Compose gets another --env-file. A
     new config key needs its line here."""
-    want = {cfg.env_name(k) for k in cfg.public_keys()} | set(auth.DEPLOY_KEYS.values())
+    elsewhere = {"grafana_admin_password", "outside_model_api_key", "backup_age_recipient"}   # read by other services
+    files = {cfg.secret_env_name(k) for k in {*keys.GENERATED, *keys.OUTSIDE} - elsewhere}
+    want = {cfg.env_name(k) for k in cfg.public_keys()} | set(auth.DEPLOY_KEYS.values()) | files
     for name in ("api", "mcp", "importer", "worker", "names", "names-job"):
         env = _services()[name]["environment"]
         assert not [k for k, v in env.items() if v is None], name

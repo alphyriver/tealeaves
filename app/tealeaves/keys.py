@@ -12,7 +12,8 @@ admin_password, PSEUDONYM_KEY for pseudonym.key), or else from a file in S. The 
 - A secret that comes from outside (OUTSIDE: the Telegram app's id and hash, single sign-on, S3, model keys, the MCP
   server token) is copied each time, so a changed value reaches D on the next start. One that is set but empty in the
   environment is removed. One that isn't set at all stays: a command run by hand, without a deploy tool's variables,
-  mustn't erase the keys. A file taken out of S leaves D as it is too. A key never given is an empty file in D: every
+  mustn't erase the keys. Nor does an older file in S come back then: a key that last came from the environment stays
+  until its file changes (FROM_ENV). A file taken out of S leaves D as it is too. A key never given is an empty file in D: every
   service mounts its secret files one by one (#208), so each has to exist, and an empty one counts as not set
   (config.read_secret).
 
@@ -28,6 +29,8 @@ tools/make_secrets.sh does the same on the host for app/docker-compose.yml; a te
 from __future__ import annotations
 
 import base64
+import hashlib
+import json
 import os
 import re
 import secrets
@@ -76,6 +79,9 @@ def env_name(name: str) -> str:
     return re.sub(r"[^A-Z0-9]", "_", name.upper())
 
 
+FROM_ENV = ".from-env"  # in D: the OUTSIDE keys that last came from the environment, never their values
+
+
 @dataclass
 class Prepared:
     made: list[str] = field(default_factory=list)
@@ -119,6 +125,27 @@ def _supplied(source: Path | None, name: str) -> str | None:
     if source is None:
         return None
     return _read(source / name) or _read(source / name.replace(".", "_"))
+
+
+def _fingerprint(value: str | None, salt: str) -> str:
+    """Tells whether a file in S still says the same, without what it says. "" for no file."""
+    return "" if value is None else hashlib.sha256(f"{salt}:{value}".encode()).hexdigest()
+
+
+def _from_env(dest: Path, source: Path | None, set_here: Mapping[str, str], group: int | None) -> set[str]:
+    """The OUTSIDE keys whose file in S doesn't count: the environment gives them now, or gave them last and the file
+    hasn't changed since. Kept in D before any key is written, so a run that is cut short is only carried on with."""
+    try:
+        old = json.loads(_read(dest / FROM_ENV) or "{}")
+    except ValueError:
+        old = {}
+    salt = old.get("salt") or secrets.token_hex(16)
+    files = {n: _fingerprint(_supplied(source, n), salt) for n in OUTSIDE}
+    had = old.get("files") or {}
+    now = {n: files[n] for n in OUTSIDE if set_here.get(n) or had.get(n) == files[n]}
+    if now != had:
+        _write(dest / FROM_ENV, json.dumps({"salt": salt, "files": now}), group)
+    return set(now)
 
 
 def _is_fernet(value: str) -> bool:
@@ -172,8 +199,9 @@ def prepare(dest: Path, source: Path | None = None, group: int | None = None,
         given = value or _supplied(source, name)
         _write(dest / name, given or make(), group)
         (out.given if value else out.copied if given else out.made).append(name)
+    ours = _from_env(dest, source, set_here, group)
     for name in OUTSIDE:
-        given, have = set_here.get(name) or _supplied(source, name), _read(dest / name)
+        given, have = set_here.get(name) or (None if name in ours else _supplied(source, name)), _read(dest / name)
         if given is None and (have is None or name in set_here):
             given = ""
         if given is not None and given != have:

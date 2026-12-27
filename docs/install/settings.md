@@ -89,11 +89,14 @@ of them, as the [threat model](../reference/threat-model.md) explains.
 
 **Keys as files.** Before 0.13.0, each key was a file in a `secrets` folder next to the compose file, named as in the table but
 in lower case (`secrets/s3_access_key`), except `secrets/pseudonym.key` and `secrets/session.key`. Those files still work. The `keys`
-service reads them through its group, so after adding one run `sudo chgrp -R 10001 secrets && sudo chmod -R g+rX secrets`. A line in `.env` with a value wins
-over the file. To remove a key kept that way, empty its file: deleting the file leaves the copy in the volume.
+service reads them through its group, so after adding one run `sudo chgrp -R 10001 secrets && sudo chmod -R g+rX secrets`. A line in `.env`, or a variable
+in the environment, with a value wins over the file. It keeps winning when a later command runs without it, until you change the
+file. To remove a key kept as a file, empty the file: deleting it leaves the copy in the volume.
 
 To read a key from a file somewhere else, set `TEALEAVES_SECRET_<NAME>_FILE` to its path, with the name from the table: for
 example, `TEALEAVES_SECRET_PSEUDONYM_KEY_FILE`. The file must be mounted into the services that read it.
+This works for every key that tealeaves itself reads, so not for `OUTSIDE_MODEL_API_KEY`, `BACKUP_AGE_RECIPIENT` and
+`GRAFANA_ADMIN_PASSWORD`, which belong to other services.
 
 ## Keeping the install in git
 
