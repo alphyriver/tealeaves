@@ -191,9 +191,12 @@ def _people_note(conn, c: cfg.Config, request: Request) -> dict | None:
     address."""
     q = request.query_params
     count = lambda key: next(iter(_ids([q.get(key, "")])), 0)  # noqa: E731
-    return people_actions.note(conn, c, q.get("done", ""), _ids(q.get("ids", "").split(".")),
+    note = people_actions.note(conn, c, q.get("done", ""), _ids(q.get("ids", "").split(".")),
                                _ids(q.get("tracked_before", "").split(".")), count("same"), count("out"),
                                count("missing"))
+    if note and (msg := q.get("msg")):  # said there and not at the top, as the browser goes to the note (#430)
+        note["left"] = [*note["left"], msg]
+    return note
 
 
 def _people_back(back: str, **said) -> str:

@@ -371,7 +371,7 @@ def test_three_people_become_one(conn, people, monkeypatch):
     conn.commit()
     _, data = _merge_form(_confirm(client, *three, back="sort=name").text)
     res = client.post("/people/merge", data={**data, "name": "Ben Example"})
-    assert _said(res.text) == "Merged into Ben Example. Figures are counted again." and "data-acted" in res.text
+    assert _said(res.text) == "Merged into Ben Example. Figures are counted again. Still there." and "data-acted" in res.text
     assert res.url.path == "/people" and "sort=name" in str(res.url)
     rows = conn.execute("SELECT id, display_name, nicknames, tracked FROM persons WHERE id = ANY(%s)", (three,)).fetchall()
     assert rows == [(people["Ann"], "Ben Example", ["Ann Example", "Cat Example"], True)]

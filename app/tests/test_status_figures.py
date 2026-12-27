@@ -418,6 +418,8 @@ def test_figures_left_after_a_merge_are_said_once_and_asked_for_again(conn, monk
     page = html.unescape(page)
     assert "Merged into" in page and "Still there: " in page and "http://first:8428 didn't answer or refused" in page
     assert f'person="p{gone:03d}"' in page
+    if selected:  # in the note that the browser goes to, and not above it as well
+        assert page.count("Still there: ") == 1 and "Still there: " in page.split('id="done"', 1)[1].split("</div>", 1)[0]
     assert _left(conn) == {"http://first:8428": [gone]}
     conn.rollback()
     # the third one never had figures there: nothing is asked or said again
