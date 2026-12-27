@@ -59,8 +59,9 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 {% set partly = p.loops_read if p.tracked and p.loops_read and p.loops_read.in_part %}
 {% if p.follow_ups or partly %}
 <section class="wide" id="follow-ups">
-{{ titled('h2', 'Follow-ups', p.checked.loops) }}
-{% if p.follow_ups %}<p class="key">{{ how_found() }}</p>
+{% set rows = p.follow_ups|map(attribute='rows')|sum(start=[]) %}
+{{ titled('h2', 'Follow-ups', p.checked.loops if rows|rejectattr('id')|list or not rows) }}
+{% if p.follow_ups %}<p class="key">{{ how_found(rows) }}</p>
 <div class="pair">
 {% for g in p.follow_ups %}<div>
 <h3>{{ g.name }}</h3>

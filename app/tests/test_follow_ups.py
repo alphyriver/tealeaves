@@ -190,6 +190,97 @@ def test_a_later_message_may_have_settled_it_and_the_choice_stays_yours(conn):
     assert follow_ups.listed(conn, "kept", _today(conn))[0]["sid"] is not None
 
 
+def test_a_check_that_fails_keeps_the_new_suggestions_and_reads_the_same_messages_next_time(conn):
+    from tealeaves import follow_ups, llm
+    _chat_id, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"]), (2, [BOOKED, SECOND])])
+    _run(conn, pid, _model([(TABLE, "Book a table for Friday", {})]))
+    follow_ups.save(conn, conn.execute("SELECT id FROM findings WHERE kind = 'open_loop'").fetchone()[0], "kept", _today(conn))
+    conn.commit()
+
+    def fails(error):
+        first = _model([(SECOND, "Book a table for the party", {})])
+
+        def answer(user):
+            if len(first.calls) > 1:
+                raise error
+            return found(user)
+        found = first.answers["open_loops"]
+        first.answers["open_loops"] = answer
+        return first
+
+    before = conn.execute("SELECT checked_to FROM follow_ups").fetchone()
+    with pytest.raises(llm.ModelServerDown):  # holds the job, which runs again whole
+        _run(conn, pid, fails(llm.ModelServerDown("the model server is down")))
+    conn.rollback()
+    assert _suggested(conn) == []
+    for error in (llm.LLMError("not JSON"), llm.ModelTooSlow("too slow", server_up=True)):
+        res = _run(conn, pid, fails(error))
+        assert (res["loops"], res["not_checked"], res["check_error"]) == (1, 1, str(error)) and "checked" not in res
+        assert _suggested(conn) == ["Book a table for the party"]
+        assert conn.execute("SELECT checked_to FROM follow_ups").fetchone() == before
+    assert _run(conn, pid, _model(later=[("F1", "done", BOOKED)]))["possibly_settled"] == 1
+
+
+def test_a_long_conversation_is_read_whole_for_what_settles_a_follow_up(conn, monkeypatch):
+    from tealeaves import follow_ups
+    from tealeaves.analysis import llm_jobs
+    monkeypatch.setattr(llm_jobs, "OPEN_LOOPS_MESSAGES", 6)
+    said = [f"line {n}" for n in range(40)]
+    said[20] = BOOKED  # in the middle, which a search for new follow-ups leaves out
+    _chat_id, pid = _chat(conn, 77, "Ana", [(9, [TABLE, "great"] + [f"old {n}" for n in range(30)]), (2, said)])
+    _run(conn, pid, _model([(TABLE, "Book a table for Friday", {})]))
+    fid = follow_ups.save(conn, conn.execute("SELECT id FROM findings WHERE kind = 'open_loop'").fetchone()[0],
+                          "kept", _today(conn))["id"]
+    # read up to the end of the first conversation: what came after is read whole, and what came before isn't read again
+    conn.execute("UPDATE follow_ups SET checked_to = %s", (NOW - timedelta(days=9) + timedelta(minutes=25),))
+    llm = _model(later=[("F1", "done", BOOKED)])
+    assert _run(conn, pid, llm)["possibly_settled"] == 1
+    checks = [m["content"] for c in llm.calls[1:] for m in c["messages"] if m["role"] == "user"]
+    read = re.findall(r": (line \d+|old \d+|" + BOOKED + ")$", "\n".join(checks), re.M)
+    assert read == [f"old {n}" for n in range(14, 30)] + said
+    assert follow_ups.listed(conn, "kept", _today(conn))[0]["id"] == fid
+
+
+@pytest.mark.parametrize("state, open_, any_", [("kept", ["open"], ["open"]), ("snoozed", ["open"], ["open"]),
+                                                ("done", [], ["done"]), ("elsewhere", [], ["done"]), ("dismissed", [], [])])
+def test_an_ai_client_is_told_what_you_decided(conn, ana, tmp_path, monkeypatch, state, open_, any_):
+    from cryptography.fernet import Fernet
+    from tealeaves import follow_ups
+    from tealeaves.mcp_server import server
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    _chat_id, _pid, found = ana
+    assert [x["status"] for x in server.open_loops()["loops"]] == ["open"]
+    follow_ups.save(conn, found, state, _today(conn), _today(conn) + timedelta(days=3) if state == "snoozed" else None)
+    conn.commit()
+    listed = server.open_loops()
+    assert [x["status"] for x in listed["loops"]] == open_ and listed["total"] == len(open_)
+    assert [x["status"] for x in server.open_loops(status="any")["loops"]] == any_
+    token = server.list_people()["people"][0]["person"]
+    assert len(server.person_profile(token)["open_loops"]) == len(open_)
+
+
+def test_a_person_page_says_which_are_yours_and_which_are_suggestions(conn, ana):
+    from tealeaves import follow_ups
+    _chat_id, pid, found = ana
+    c = _client()
+
+    def section():
+        return _flat(c.get(f"/people/{pid}").text.split('id="follow-ups">')[1].split("</section>")[0])
+
+    assert "Suggestions, newest conversation first. A model found them" in section() and "yours" not in section()
+    follow_ups.write(conn, _mid(conn, "great"), "Ask for the menu", "me", "question")
+    conn.commit()
+    both = section()
+    assert "Marked Kept or Written by you: yours, and a later run never changes them. The others are suggestions" in both
+    assert "Written by you" in both.split("Ask for the menu")[1]
+    follow_ups.save(conn, found, "kept", _today(conn))
+    conn.commit()
+    yours = section()
+    assert "You kept or wrote these. A later run never changes them." in yours and "A model found them" not in yours
+    assert "Model, not checked" in both and "Model, not checked" not in yours.split("How this was made")[0]
+
+
 def test_a_deleted_chat_takes_its_follow_ups_and_another_chat_only_its_link(conn, ana):
     from tealeaves import chats, follow_ups
     chat, _pid, finding = ana

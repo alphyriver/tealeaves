@@ -479,8 +479,7 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
         return {"skipped": "not tracked or excluded"}
     out = _find_open_loops(ctx, pid)
     known = follow_ups.match(ctx.conn, pid)
-    looked, settled = _check_saved(ctx, pid)
-    return out | ({"known": known} if known else {}) | ({"checked": looked, "possibly_settled": settled} if looked else {})
+    return out | ({"known": known} if known else {}) | _check_saved(ctx, pid)
 
 
 def _find_open_loops(ctx: Ctx, pid: int) -> dict:
@@ -529,28 +528,55 @@ def _find_open_loops(ctx: Ctx, pid: int) -> dict:
             + (f", {shortened} long conversation{'s' if shortened != 1 else ''} read in part" if shortened else "")}
 
 
-def _check_saved(ctx: Ctx, pid: int) -> tuple[int, int]:
+CHECK_BEFORE = 10  # messages read before the first new one of a conversation, for what it answers
+
+
+def _new_messages(ctx: Ctx, sessions, since: datetime, bud: tb.Budget) -> tuple[dict, list, dict]:
+    """The messages of these conversations since then, all of them: a long conversation is read in pieces, as what settles
+    a follow-up can be anywhere in it. Returns ({S-ref: session id}, the blocks, {S-ref: {number: message id}})."""
+    ref_map, lines = _refs(sessions)
+    blocks, messages = [], {}
+    for ref, started, _p in lines:
+        whole = session_messages(ctx.conn, ref_map[ref])
+        new = next((i for i, r in enumerate(whole) if r[1] > since), len(whole) - 1)
+        rows = whole[max(0, new - CHECK_BEFORE):]
+        numbers = {r[0]: n for n, r in enumerate(whole, 1)}
+        head = f"=== {ref} ({_fmt_time(started, ctx, sessions[0][1])}) ===\n"
+        blocks += [text for _rows, text in tb.pieces(
+            rows, lambda rs, head=head, numbers=numbers: head + transcript(ctx, rs, sessions[0][1], numbers), bud,
+            OPEN_LOOPS_MESSAGES)]
+        messages[ref] = {numbers[r[0]]: r[0] for r in rows}
+    return ref_map, blocks, messages
+
+
+def _check_saved(ctx: Ctx, pid: int) -> dict:
     """Read what was said since each saved follow-up of this person was last looked at, however long ago that is, and link
-    a message that may have settled it. The follow-up itself stays as the owner left it. Returns (how many follow-ups
-    were looked at, how many may be settled)."""
+    a message that may have settled it. The follow-up itself stays as the owner left it. Returns, for the job's result,
+    how many follow-ups were looked at and how many may be settled. When a call fails, what the run found is kept
+    and nothing is noted as read, so the next run reads the same messages; a model server that is down holds the job."""
     saved = follow_ups.to_check(ctx.conn, pid)
     since = min((u["checked_to"] for u in saved), default=None)
     sessions = [s for s in _person_sessions(ctx, pid, None, None)
                 if since and ctx.conn.execute("SELECT ended_at > %s FROM sessions WHERE id = %s", (since, s[0])).fetchone()[0]]
     if not sessions:
-        return 0, 0
+        return {}
     version, template = load_prompt("follow_up_check")
     listing = "Follow-ups:\n" + "\n".join(
         f"F{n} ({'me' if u['mine'] else 'them'}, {_fmt_time(u['from'] or u['checked_to'], ctx, sessions[0][1])}): {u['text']}"
         for n, u in enumerate(saved, 1)) + "\n\n"
     system = fill(template, owner=ctx.me_name, other=_name(ctx, pid)) + "\n\n" + listing.rstrip()
     bud = ctx.budget("open_loops", system, "follow_up_check")
-    ref_map, blocks, _reads, messages = _numbered(ctx, sessions, sessions[0][1], bud)
+    ref_map, blocks, messages = _new_messages(ctx, sessions, since, bud)
     found: list[tuple] = []
     model = ctx.llm.local_alias
     for idx in tb.pack(blocks, bud):
-        res, _route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i] for i in idx), [pid],
-                                     schema="follow_up_check", session_ids=ref_map.values())
+        try:
+            res, _route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i] for i in idx), [pid],
+                                         schema="follow_up_check", session_ids=ref_map.values())
+        except (LLMError, tb.PromptTooLong) as e:
+            if isinstance(e, LLMError):
+                ctx.carry_on(e)
+            return {"not_checked": len(saved), "check_error": str(e)}
         for f in res.get("found", []):
             ref, n = str(f.get("ref", "")).strip(), f.get("message")
             mid = messages.get(str(f.get("session_ref", "")).strip(), {}).get(n) if isinstance(n, int) else None
@@ -561,7 +587,7 @@ def _check_saved(ctx: Ctx, pid: int) -> tuple[int, int]:
                if follow_ups.possibly(ctx.conn, uid, mid, says, model, version, ctx.run_id)}
     to = ctx.conn.execute("SELECT max(ended_at) FROM sessions WHERE id = ANY(%s)", (list(ref_map.values()),)).fetchone()[0]
     follow_ups.checked(ctx.conn, [u["id"] for u in saved], to)
-    return len(saved), len(settled)
+    return {"checked": len(saved), "possibly_settled": len(settled)}
 
 
 # ---------------------------------------------------------------- topics

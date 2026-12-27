@@ -17,7 +17,7 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 {% if follow_ups %}
 <section class="wide" id="follow-ups">
 <h2>Your follow-ups</h2>
-<p class="key">{{ how_found() }}</p>
+<p class="key">{{ how_found(follow_ups|map(attribute='rows')|sum(start=[])) }}</p>
 {% for g in follow_ups %}<h3>{{ g.name }}</h3>
 <ul class="loops">
 {% for o in g.rows %}{{ follow_up(o, '/you', tomorrow) }}
