@@ -1,8 +1,9 @@
-> **No longer current.** Kept as a record of how tealeaves was planned, with the names and paths of that time. For today's app, see the [release notes](../../../CHANGELOG.md).
+> **No longer current.** Kept as a record of how tealeaves was planned, with the names and paths of that time. For today's app, see the [release notes](https://github.com/alphyriver/tealeaves/blob/main/CHANGELOG.md).
 
 # tealeaves docs: changelog
 
 Live docs (working copies):
+
 - Draft architecture: https://claude.ai/artifact/Ep3ByMw92BoajnckD32pyG
 - Design doc: https://claude.ai/artifact/HDt5CsVKganpsYFEq3nk2t
 

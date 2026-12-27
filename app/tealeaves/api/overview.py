@@ -15,7 +15,7 @@ from . import figures
 
 VISIT_GAP = timedelta(hours=1)   # a page opened again within this is the same visit: no write
 FIRST_LOOK = timedelta(days=7)   # with no earlier visit to go by, "since" is this long ago
-OLD_LOOP = timedelta(days=14)    # your own open loops older than this wait for you
+OLD_LOOP = timedelta(days=14)    # something you offered longer ago than this waits for you
 USUAL_WEEKS = 12                 # a person's usual conversations a week, from the weeks before "since"
 PEOPLE_ROWS = 12
 
@@ -60,12 +60,12 @@ def waiting(conn, c, now: datetime) -> list[dict]:
                      f"{'is' if pending == 1 else 'are'} waiting for your OK.",
                      "href": "/requests#waiting", "action": "Review requests", "primary": True})
     old = conn.execute(
-        f"""SELECT count(*) {figures.OPEN_LOOPS} AND f.payload->>'owner' = 'me'
+        f"""SELECT count(*) {figures.OPEN_LOOPS} AND {figures.FOLLOW_UP_GROUP} = 'offered'
              AND coalesce(s.started_at, f.created_at) < %s""", (now - OLD_LOOP,)).fetchone()[0]
     if old:
-        rows.append({"key": "loops", "text": f"{_plural(old, 'thing')} you said you would do "
-                     f"{'is' if old == 1 else 'are'} older than two weeks.",
-                     "href": "/you/owed", "action": "See what's left open", "primary": False})
+        rows.append({"key": "loops", "text": f"{_plural(old, 'thing')} you may have offered to do "
+                     f"{'is' if old == 1 else 'are'} more than two weeks old.",
+                     "href": "/you/follow-ups?show=offered", "action": "See your follow-ups", "primary": False})
     return rows
 
 

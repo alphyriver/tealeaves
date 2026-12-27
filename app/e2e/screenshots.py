@@ -280,6 +280,16 @@ def _read_in_part(seeded: dict, on: bool) -> None:
                      (on, Jsonb({"person_id": mei, "read": {"conversations": 8, "in_part": 1}}), str(mei)))
 
 
+def _source_gone(seeded: dict, on: bool) -> None:
+    """What Mei's chat left open for you, with the conversation it is from gone (#285), or there."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("""UPDATE findings SET session_id = CASE WHEN %s THEN NULL ELSE (
+                            SELECT max(id) FROM sessions WHERE chat_id = findings.chat_id) END
+                        WHERE kind = 'open_loop' AND person_id = %s AND payload->>'owner' = 'me' AND (%s OR session_id IS NULL)""",
+                     (on, seeded["people"]["Mei Ling Tan"], on))
+
+
 def _keep_out(chat_id: int, out: bool) -> None:
     """One chat kept out, as choosing Keep out does it, or let in again."""
     from tealeaves import db
@@ -377,9 +387,15 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("person-long-names", f"/people/{mei}", {"long_names": True}),
         ("people-long-names", "/people", {"long_names": True}),
         ("you", "/you", {}),
+        ("you-dark", "/you", {"dark": True}),
+        ("you-follow-ups", "/you/follow-ups", {}),
+        ("you-follow-ups-dark", "/you/follow-ups?show=waiting", {"dark": True}),
         ("you-style", "/you/style", {}),
         ("person-read-in-part", f"/people/{mei}", {"read_in_part": True}),
-        ("you-owed-read-in-part", "/you/owed", {"read_in_part": True}),
+        ("person-source-gone", f"/people/{mei}", {"source_gone": True}),
+        ("you-follow-ups-source-gone", "/you/follow-ups", {"source_gone": True}),
+        ("conversation-gone", "/conversations/999999", {"answers": 404}),
+        ("you-follow-ups-read-in-part", "/you/follow-ups", {"read_in_part": True}),
         ("conversation-read-in-part", f"/conversations/{seeded['conversation']}", {"read_in_part": True}),
         ("ask-read-in-part", "/ask/1", {"read_in_part": True}),
         ("person-merge", f"/people/{mei}/merge", {}),
@@ -525,6 +541,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
     _read_in_part(seeded, setup.get("read_in_part", False))
+    _source_gone(seeded, setup.get("source_gone", False))
     _keep_out(seeded["chat"], setup.get("keep_out", False))
     _skip_group(setup.get("skip_group"))
     _held(setup.get("held", ()))

@@ -84,9 +84,41 @@ jobs:
             docker compose -f docker-compose.demo.yml config --quiet
           done
 
+      - name: The install's download commands work with the newest release
+        # Exactly as the pages say them, in an empty folder: main can name a file that no release has yet.
+        run: |
+          for page in README.md docs/install/install.md; do
+            folder=$(mktemp -d)
+            sed -n '/^ *mkdir tealeaves && cd tealeaves$/,/^ *```$/p' "../$page" | grep -v '```' > "$folder/commands.sh"
+            grep -q 'curl .*docker-compose.yml' "$folder/commands.sh"
+            (cd "$folder" && bash -e commands.sh && cd tealeaves && docker compose --profile '*' config --quiet)
+          done
+
       - name: Lock files match pyproject.toml
         # Last, since it installs pip-tools into the same Python as the tests (#33).
         run: bash tools/lock.sh --check
+
+  docs-site:
+    name: Docs website builds
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install Zensical, at the versions and hashes in its lock file
+        run: python -m pip install --require-hashes -r app/requirements/docs.txt
+
+      - name: Build the site, and fail on a broken link or any other warning
+        # Only built here. A release publishes it, from its own tag (release.yml).
+        run: zensical build --strict
 
   backup:
     name: Backup and restore

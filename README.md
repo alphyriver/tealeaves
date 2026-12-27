@@ -17,11 +17,9 @@ You need Docker with Compose. For the summaries and ratings you also need a plac
 
    ```bash
    mkdir tealeaves && cd tealeaves
-   curl -fsSLO https://github.com/alphyriver/tealeaves/releases/latest/download/docker-compose.yml
+   curl -fsSLo docker-compose.yml https://github.com/alphyriver/tealeaves/releases/latest/download/compose.yaml
    curl -fsSLo .env https://github.com/alphyriver/tealeaves/releases/latest/download/example.env
    ```
-
-   Release 0.12.0 calls the first file `compose.yaml`.
 
 2. **Look through `.env`.** Every line is optional and explained there. Most people set their time zone, and where the models run if that isn't the bundled Ollama. [Local models](docs/install/local-models.md) also has the two lines for a machine without an NVIDIA GPU.
 
@@ -51,7 +49,7 @@ The demo shows what is already in its database: the worker, the local model and 
 
 ## Docs
 
-All the docs are listed in [`docs/README.md`](docs/README.md):
+**[tealeaves.pages.dev](https://tealeaves.pages.dev/)** has all the docs for the newest release, with menus and a search. The same pages are here on GitHub:
 
 - [Install](docs/README.md#install): requirements, the first start, settings, local models, updating
 - [Guides](docs/README.md#guides): importing, signing in, a reverse proxy, backups, AI clients, troubleshooting
