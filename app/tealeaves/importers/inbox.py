@@ -47,6 +47,7 @@ def written(f: BinaryIO) -> None:
     """The upload is complete: from here its lock is shared, so that the check can read it on a disk where a lock keeps
     others out. Between the two locks its age protects it, as it was changed just now."""
     f.flush()
+    _lock(f, fcntl.LOCK_UN)  # some network disks add the second lock to the first
     _lock(f, fcntl.LOCK_SH)
 
 

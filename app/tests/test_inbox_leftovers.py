@@ -201,7 +201,7 @@ def test_a_disk_whose_locks_keep_others_out_is_no_trouble(web, tmp_path, monkeyp
         return copy(*a, **k)
     monkeypatch.setattr(box.shutil, "copyfileobj", copied)
     web[1]()
-    assert held[:2] == [box.fcntl.LOCK_EX, box.fcntl.LOCK_SH]
+    assert held[:3] == [box.fcntl.LOCK_EX, box.fcntl.LOCK_UN, box.fcntl.LOCK_SH]
 
     def refused(f, how):
         raise PermissionError(13, "Permission denied")
