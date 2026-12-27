@@ -24,10 +24,12 @@ CHINESE = "我们星期六去市场然后一起吃午饭好吗那里真的很不
 @pytest.mark.parametrize("sample", json.loads((Path(__file__).parent / "token_samples.json").read_text())["samples"],
                          ids=lambda s: s["name"])
 def test_the_estimate_is_never_below_the_real_number_and_not_far_above(sample):
-    """The samples are transcripts as a model reads them, with their numbers of tokens by two real tokenizers (#485)."""
+    """The samples are transcripts as a model reads them, with their numbers of tokens by two real tokenizers, which can
+    differ a lot themselves: never below the first, and at most a budget's margin below the second (#485)."""
+    from tealeaves.analysis.budget import MARGIN
     from tealeaves.llm import estimate_tokens
-    n = estimate_tokens("\n".join(sample["lines"]))
-    assert all(real <= n <= 1.3 * real for real in sample["tokens"])
+    n, (first, second) = estimate_tokens("\n".join(sample["lines"])), sample["tokens"]
+    assert first <= n <= 1.3 * first and n >= (1 - MARGIN) * second
 
 
 def test_the_samples_are_written_as_transcripts_are():
@@ -45,6 +47,7 @@ def test_estimate_counts_digits_signs_and_chinese_each_and_letters_by_three():
     from tealeaves.llm import estimate_tokens
     assert estimate_tokens("") == 0
     assert estimate_tokens("abcdef") == 2 and estimate_tokens("abcdefg") == 3
+    assert estimate_tokens("wrk tmr") == 4 and estimate_tokens("你 好 吗") == 5 and estimate_tokens("მე") == 4
     assert estimate_tokens("你好吗") == 3 and estimate_tokens("한국어") == 3
     assert estimate_tokens("a\nb") == 3  # the line's end is one too
     assert estimate_tokens("#12 [Day 14 Tue 10:00] ") == 16 and estimate_tokens("Ana: ok") == 3
@@ -154,7 +157,7 @@ def test_tokens_from_the_servers_tokenizer_else_the_estimate(monkeypatch, tmp_pa
     assert llm.count_tokens("hello there") == 5
     assert llm.server_calls[-1] == ("POST", "http://gpu:8080/tokenize",
                                     {"content": "hello there", "model": "local-reader"})
-    assert llm.count_tokens("x" * 300, "outside") == 100  # the outside model: estimated
+    assert llm.count_tokens("a" * 300, "outside") == 100  # the outside model: estimated
     down = _llm(monkeypatch, tmp_path, routes={"/tokenize": httpx.ConnectError("no")})
     assert down.count_tokens("abcdef") == 2 and down.count_tokens("abcdef") == 2
     assert len([c for c in down.server_calls if c[1].endswith("/tokenize")]) == 1  # then estimated for a while
@@ -189,8 +192,8 @@ def _router(monkeypatch, tmp_path, answers):
 @pytest.mark.usefixtures("server_here")
 def test_a_router_counts_with_the_jobs_own_model(monkeypatch, tmp_path):
     llm, asked = _router(monkeypatch, tmp_path, [])
-    assert llm.count_tokens("x" * 30) == 30  # the reader's tokenizer, not the estimate of 10
-    assert llm.count_tokens("x" * 30, model="local-reader-alt") == 15
+    assert llm.count_tokens("a" * 30) == 30  # the reader's tokenizer, not the estimate of 10
+    assert llm.count_tokens("a" * 30, model="local-reader-alt") == 15
     assert [a["model"] for a in asked] == ["tealeaves-reader", "tealeaves-reader-alt"]
     from tealeaves.analysis import budget as tb
     both = tb.Budget(llm, "local", "session_summary", "s" * 40, models=("local-reader-alt", "local-reader"))
@@ -204,10 +207,10 @@ def test_a_failed_count_is_estimated_for_a_while_then_asked_again(monkeypatch, t
     monkeypatch.setattr(llm_mod.time, "monotonic", lambda: now[0])
     bad = httpx.Response(500, json={}, request=httpx.Request("POST", "http://gpu:8080/tokenize"))
     llm, asked = _router(monkeypatch, tmp_path, [bad])
-    assert llm.count_tokens("x" * 30) == 10 and len(asked) == 1  # the server failed: the estimate
-    assert llm.count_tokens("x" * 30) == 10 and len(asked) == 1  # still estimating, not asked again
+    assert llm.count_tokens("a" * 30) == 10 and len(asked) == 1  # the server failed: the estimate
+    assert llm.count_tokens("a" * 30) == 10 and len(asked) == 1  # still estimating, not asked again
     now[0] += llm_mod.TOKENIZE_RETRY_SECONDS
-    assert llm.count_tokens("x" * 30) == 30 and len(asked) == 2  # a minute on: exact again
+    assert llm.count_tokens("a" * 30) == 30 and len(asked) == 2  # a minute on: exact again
     assert llm._tokenize is True
 
 
@@ -216,6 +219,7 @@ def _sleeping(monkeypatch, tmp_path, wakes, says=None):
     is answered at once with what it says. Returns the client, the clock, and how long each count was given."""
     from tealeaves import llm as llm_mod
     llm, _ = _router(monkeypatch, tmp_path, [])
+    monkeypatch.setattr(llm_mod, "_NEVER_WOKE", set())
     now, given = [1000.0], []
     monkeypatch.setattr(llm_mod.time, "monotonic", lambda: now[0])
     monkeypatch.setattr(llm_mod.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
@@ -239,8 +243,23 @@ def _sleeping(monkeypatch, tmp_path, wakes, says=None):
 @pytest.mark.parametrize("says", [None, 503])
 def test_a_server_that_wakes_its_model_gets_the_time_for_it(monkeypatch, tmp_path, says):
     llm, now, given = _sleeping(monkeypatch, tmp_path, 23, says)
-    assert llm.count_tokens("x" * 30) == 30 and 1023 <= now[0] < 1026   # counted, not estimated at 10
+    assert llm.count_tokens("a" * 30) == 30 and 1023 <= now[0] < 1026   # counted, not estimated at 10
     assert given[0] == (10, 120)   # a server that is down takes no connection, and is noticed as soon as before
+
+
+@pytest.mark.usefixtures("server_here")
+def test_a_server_that_was_down_still_gets_the_time_to_load(monkeypatch, tmp_path):
+    from tealeaves import llm as llm_mod
+    llm, now, given = _sleeping(monkeypatch, tmp_path, 83)
+    slow = llm_mod.httpx.post
+
+    def down(address, **kw):
+        raise httpx.ConnectError("refused", request=httpx.Request("POST", address))
+    monkeypatch.setattr(llm_mod.httpx, "post", down)
+    assert llm.count_tokens("a" * 30) == 10 and now[0] == 1000
+    monkeypatch.setattr(llm_mod.httpx, "post", slow)
+    now[0] += llm_mod.TOKENIZE_RETRY_SECONDS
+    assert llm.count_tokens("a" * 30) == 30 and now[0] == 1083 and given == [(10, 120)]
 
 
 @pytest.mark.usefixtures("server_here")
@@ -248,13 +267,16 @@ def test_a_server_that_wakes_its_model_gets_the_time_for_it(monkeypatch, tmp_pat
 def test_a_server_that_doesnt_wake_is_waited_for_only_once(monkeypatch, tmp_path, says):
     from tealeaves import llm as llm_mod
     llm, now, given = _sleeping(monkeypatch, tmp_path, 300, says)
-    assert llm.count_tokens("x" * 30) == 10 and 1115 <= now[0] <= 1121
+    assert llm.count_tokens("a" * 30) == 10 and 1115 <= now[0] <= 1121
+    given.clear()
+    other = llm_mod.LLM(llm.c)   # the next job's own client doesn't wait as long either
+    assert other.count_tokens("a" * 30) == 10 and given[0] == (10, 10)
     given.clear()
     now[0] += llm_mod.TOKENIZE_RETRY_SECONDS
     before = now[0]
-    assert llm.count_tokens("x" * 30) == 10 and now[0] <= before + 10 and given[0] == (10, 10)
+    assert llm.count_tokens("a" * 30) == 10 and now[0] <= before + 10 and given[0] == (10, 10)
     now[0] = 1400.0
-    assert llm.count_tokens("x" * 30) == 30 and llm.count_tokens("x" * 40) == 40   # awake
+    assert llm.count_tokens("a" * 30) == 30 and llm.count_tokens("a" * 40) == 40   # awake
     assert given[-1] == (10, 120)   # and the next time it falls asleep, it is waited for again
 
 

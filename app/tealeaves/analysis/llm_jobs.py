@@ -592,7 +592,8 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         except LLMError as e:
             ctx.carry_on(e)
             # The batches that worked are kept (#59); this one is counted and said why, in counts only.
-            failed.append(f"call {n} of {len(batches)}: {e}{_answer_shape(ctx.llm)}")
+            shape = "" if isinstance(e, tb.PromptTooLong) else _answer_shape(ctx.llm)  # else the last answer is another call's
+            failed.append(f"call {n} of {len(batches)}: {e}{shape}")
             continue
         names = [str(t).strip().lower() for t in res.get("topics", [])][:MAX_TOPICS]
         for entry in res.get("sessions", []):

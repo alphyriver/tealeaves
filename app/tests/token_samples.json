@@ -2,6 +2,75 @@
  "how": "Tokens counted with the Qwen (qwen.tiktoken, 151,643 tokens) and Mistral (tekken 240911) tokenizers, without special tokens. Everything said is made up.",
  "samples": [
   {
+   "name": "Cantonese",
+   "tokens": [
+    290,
+    318
+   ],
+   "lines": [
+    "[Day 14 Tue 10:00] Mei Ling Tan: 我今日攞到鎖匙喇！",
+    "[Day 14 Tue 10:01] Alex: 恭喜晒！感覺點樣呀？",
+    "[Day 14 Tue 10:02] Mei Ling Tan: 好空呀哈哈，我哋坐喺地下食麵",
+    "[Day 14 Tue 10:03] Alex: 梳化係咪星期六到？",
+    "[Day 14 Tue 10:04] Mei Ling Tan: 係呀，所以我想裝咗個架先",
+    "[Day 14 Tue 10:05] Alex: 我有電鑽，使唔使帶過嚟？",
+    "[Day 14 Tue 10:06] Mei Ling Tan: 好嘢！你最好嘅",
+    "[Day 14 Tue 10:07] Alex: 嗰幅牆係乜嘢嚟㗎？",
+    "[Day 14 Tue 10:08] Mei Ling Tan: 唔知喎，我聽日度吓先話你知",
+    "[Day 14 Tue 10:09] Alex: 冇問題，禮拜五夜晚得閒"
+   ]
+  },
+  {
+   "name": "Chinese with spaces",
+   "tokens": [
+    193,
+    189
+   ],
+   "lines": [
+    "[Day 14 Tue 10:00] Mei Ling Tan: 我 今天 拿到 钥匙 了 。",
+    "[Day 14 Tue 10:01] Alex: 太 好 了 , 恭喜 你 !",
+    "[Day 14 Tue 10:02] Mei Ling Tan: 我们 坐在 地板 上 吃 面",
+    "[Day 14 Tue 10:03] Mei Ling Tan: 我 今天 拿到 钥匙 了 。",
+    "[Day 14 Tue 10:04] Alex: 太 好 了 , 恭喜 你 !",
+    "[Day 14 Tue 10:05] Mei Ling Tan: 我们 坐在 地板 上 吃 面"
+   ]
+  },
+  {
+   "name": "short forms",
+   "tokens": [
+    205,
+    221
+   ],
+   "lines": [
+    "[Day 14 Tue 10:00] Mei Ling Tan: hbu r u gng tmr",
+    "[Day 14 Tue 10:01] Alex: nt sure if i cn mk it bc wrk is hectic rn",
+    "[Day 14 Tue 10:02] Mei Ling Tan: omg ngl tht ws so fun lol",
+    "[Day 14 Tue 10:03] Alex: ttyl brb",
+    "[Day 14 Tue 10:04] Mei Ling Tan: hbu r u gng tmr",
+    "[Day 14 Tue 10:05] Alex: nt sure if i cn mk it bc wrk is hectic rn",
+    "[Day 14 Tue 10:06] Mei Ling Tan: omg ngl tht ws so fun lol",
+    "[Day 14 Tue 10:07] Alex: ttyl brb"
+   ]
+  },
+  {
+   "name": "more alphabets",
+   "tokens": [
+    359,
+    288
+   ],
+   "lines": [
+    "[Day 14 Tue 10:00] Mei Ling Tan: Γεια σου, τι κάνεις σήμερα;",
+    "[Day 14 Tue 10:01] Alex: Θα τα πούμε την Παρασκευή στις επτά",
+    "[Day 14 Tue 10:02] Mei Ling Tan: Ευχαριστώ πολύ, καλό βράδυ",
+    "[Day 14 Tue 10:03] Alex: မင်္ဂလာပါ နေကောင်းလား",
+    "[Day 14 Tue 10:04] Mei Ling Tan: မနက်ဖြန် တွေ့မယ်နော်",
+    "[Day 14 Tue 10:05] Alex: ሰላም እንዴት ነህ",
+    "[Day 14 Tue 10:06] Mei Ling Tan: ነገ እንገናኝ",
+    "[Day 14 Tue 10:07] Alex: გამარჯობა, როგორ ხარ",
+    "[Day 14 Tue 10:08] Mei Ling Tan: ხვალ შევხვდებით"
+   ]
+  },
+  {
    "name": "English",
    "tokens": [
     1130,

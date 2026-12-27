@@ -22,6 +22,7 @@ TOKENIZE_RETRY_SECONDS = 60  # after a failed /tokenize, estimate this long befo
 TOKENIZE_SECONDS = 10       # how long a count may take
 TOKENIZE_WAKE_SECONDS = 120  # and a first one: a server that is up may have to load its idle model again (#485)
 TOKENIZE_AGAIN_SECONDS = 2  # between tries while the server says that it is still loading
+_NEVER_WOKE: set[str] = set()  # model servers a count waited for in vain: until one counts again, no job waits as long
 ROUTES_TIMEOUT = 15        # for the gateway's list of models, which can be slow while it embeds or starts (#390)
 ROUTES_AGAIN_TIMEOUT = 3   # and once it was slower than that: the same client doesn't wait as long again
 
@@ -95,6 +96,9 @@ def _too_long(status: int, text: str) -> str | None:
     if status not in (400, 413, 500) or not any(w in text.lower() for w in _TOO_LONG):
         return None
     prompt, window = (re.search(rf"{name}\W+(\d+)", text) for name in ("n_prompt_tokens", "n_ctx"))
+    if status == 500 and not (prompt and window and int(prompt[1]) >= int(window[1])) \
+            and "contextwindowexceeded" not in text.lower():
+        return None  # it may have run out of room while it answered, as with several answers at once: worth another try
     sizes = f" ({int(prompt[1]):,} tokens for a window of {int(window[1]):,})" if prompt and window else ""
     return f"the prompt is longer than the model's window{sizes}, so the model server refused it"
 
@@ -102,15 +106,17 @@ def _too_long(status: int, text: str) -> str | None:
 DEFAULT_CONTEXT_TOKENS = 16_384
 OUTSIDE_CONTEXT_TOKENS = 200_000
 # Pieces that are a token each in the estimate: up to three small letters, a capital with up to two after it at the start of
-# a word, any other capital, two letters of an alphabet such as Greek, Cyrillic or Arabic, any other character (a digit, a
-# sign, a Chinese character), a line's end, the space before a number, and a run of spaces.
-_PIECES = re.compile(r"(?<![A-Za-z0-9])[A-Z][a-z]{0,2}|[a-z]{1,3}|[A-Z]"
-                     r"|(?<![\u0080-\u07ff\u1e00-\u1eff])[\u0080-\u07ff\u1e00-\u1eff]|[\u0080-\u07ff\u1e00-\u1eff]{1,2}"
-                     r"|[^\sA-Za-z\u0080-\u07ff\u1e00-\u1eff]|\n| (?=[0-9])|[^\S\n]{2,}")
-# And what is often more than one: letters of India's scripts, emoji and rare Chinese characters.
-_MORE_PIECES = re.compile(r"[\u0900-\u0dff]{1,3}|[\u2300-\u2bff\ufe00-\ufe0f\u200d\u3400-\u4dbf\U00010000-\U0010ffff]")
-
-
+# a word, any other capital, two letters of an alphabet such as Cyrillic, Arabic or Vietnamese and the first one of a word,
+# any other character (a digit, a sign, a Chinese or Greek one), a line's end, the space before a digit or a Chinese
+# character, and a run of spaces.
+_TWO = r"\u0080-\u036f\u0400-\u052f\u0590-\u07ff\u1e00-\u1eff"
+_PIECES = re.compile(rf"(?<![A-Za-z0-9])[A-Z][a-z]{{0,2}}|[a-z]{{1,3}}|[A-Z]|(?<![{_TWO}])[{_TWO}]|[{_TWO}]{{1,2}}"
+                     rf"|[^\sA-Za-z{_TWO}]|\n| (?=[0-9\u2e80-\u9fff])|[^\S\n]{{2,}}")
+# And what is often more than one: letters of India's scripts and of others that few texts are in, emoji, rare Chinese
+# characters, and small letters without a vowel, as in "tmr", "wrk" or a link.
+_MORE_PIECES = re.compile(r"[\u0900-\u0dff]{1,3}|[\u0e80-\u10ff\u1200-\u139f\u1780-\u17ff\u2300-\u2bff\ufe00-\ufe0f\u200d"
+                          r"\u3400-\u4dbf\U00010000-\U0010ffff]|(?<![A-Za-z])[b-df-hj-np-tv-xz]{2,3}(?![A-Za-z])"
+                          r"|[b-df-hj-np-tv-xz]{4}")
 def embed_alias(c: cfg.Config) -> str:
     """The LiteLLM alias of the embedding model (analysis.models.embed). The embeddings are stored under it, with the
     model behind it (embedding.py), and every reader of the embeddings table asks for both."""
@@ -119,8 +125,9 @@ def embed_alias(c: cfg.Config) -> str:
 
 def estimate_tokens(text: str) -> int:
     """A token count without a tokenizer, made not to be too low for what is sent: chats, with a time and often a number at
-    the start of each line, where nearly every digit and sign is a token. Measured against two real tokenizers on
-    transcripts in English, Chinese and a mix, it is 0 to 30% too high (tests/token_samples.json, #485)."""
+    the start of each line, where nearly every digit and sign is a token. On made-up chats in English, Chinese, a mix and
+    other scripts it is 0 to 30% above the number of a real tokenizer (tests/token_samples.json, #485); prose comes out
+    higher."""
     return len(_PIECES.findall(text)) + len(_MORE_PIECES.findall(text))
 
 
@@ -149,7 +156,6 @@ class LLM:
         self._routes_timeout = ROUTES_TIMEOUT
         self._tokenize: bool | None = None  # None: not tried yet; False: the server has no /tokenize
         self._tokenize_after = 0.0          # after a failed count, estimate until then (#186)
-        self._tokenize_waited = False       # the last count waited for a model to wake, and got none
         self._counts_here: bool | None = None  # whether the model server is on your network, once looked up (#408)
 
     # ---------------------------------------------------------------- context size and token counts (#81)
@@ -273,7 +279,8 @@ class LLM:
         default): its server id goes with the request, which a router-mode llama-server needs to pick the tokenizer
         (#186). A server without /tokenize (404) is estimated from then on; any other failure is estimated for a
         minute, then asked again, so one bad answer doesn't turn exact counts off for good. A server that answers but has
-        to load its model first gets TOKENIZE_WAKE_SECONDS for it, once until it has counted again (#485)."""
+        to load its model first gets TOKENIZE_WAKE_SECONDS for it, or TOKENIZE_SECONDS while the last wait was in vain
+        (#485)."""
         if route == "local" and self._tokenize is not False and time.monotonic() >= self._tokenize_after:
             root = self._server_root()
             if root and self._counts_on_your_network(root):
@@ -290,7 +297,8 @@ class LLM:
                         return estimate_tokens(text)
                     r.raise_for_status()
                     n = len(r.json()["tokens"])
-                    self._tokenize, self._tokenize_waited = True, False
+                    self._tokenize = True
+                    _NEVER_WOKE.discard(root)
                     return n
                 except Exception as e:
                     self._tokenize_after = time.monotonic() + TOKENIZE_RETRY_SECONDS
@@ -301,13 +309,19 @@ class LLM:
     def _ask_tokenize(self, root: str, body: dict, headers: dict) -> httpx.Response:
         """The model server's answer to a count. One that is down is noticed at once, as it takes no connection; one that
         took it, or says 503 while it loads, is waited for."""
-        until = time.monotonic() + (TOKENIZE_SECONDS if self._tokenize_waited else TOKENIZE_WAKE_SECONDS)
-        self._tokenize_waited = True
+        until = time.monotonic() + (TOKENIZE_SECONDS if root in _NEVER_WOKE else TOKENIZE_WAKE_SECONDS)
         while True:
             left = max(until - time.monotonic(), 1.0)
-            r = httpx.post(root + "/tokenize", json=body, headers=headers,
-                           timeout=httpx.Timeout(left, connect=min(left, TOKENIZE_SECONDS)))
-            if r.status_code != 503 or time.monotonic() + TOKENIZE_AGAIN_SECONDS >= until:
+            try:
+                r = httpx.post(root + "/tokenize", json=body, headers=headers,
+                               timeout=httpx.Timeout(left, connect=min(left, TOKENIZE_SECONDS)))
+            except httpx.ReadTimeout:
+                _NEVER_WOKE.add(root)
+                raise
+            if r.status_code != 503:
+                return r
+            if time.monotonic() + TOKENIZE_AGAIN_SECONDS >= until:
+                _NEVER_WOKE.add(root)
                 return r
             time.sleep(TOKENIZE_AGAIN_SECONDS)
 
@@ -433,8 +447,13 @@ class LLM:
         last_err = None
         for attempt in range(2):  # validate, retry once with the error
             t0 = time.monotonic()
-            text, usage = self.chat(alias, msgs, schema=schema, max_tokens=cap,
-                                    temperature=self.rating_temperature if job_type in RATING_JOBS else None)
+            try:
+                text, usage = self.chat(alias, msgs, schema=schema, max_tokens=cap,
+                                        temperature=self.rating_temperature if job_type in RATING_JOBS else None)
+            except PromptTooLong:
+                if attempt:  # the prompt fitted: only with the wrong answer added is it too long
+                    break
+                raise
             seconds = time.monotonic() - t0
             cut_off = getattr(self, "last_finish_reason", None) == "length"
             try:
