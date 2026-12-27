@@ -20,6 +20,7 @@ from .privacy import gate
 
 KEY = "models"             # the worker's record, in app state
 BUNDLED = "bundled"        # the record's word for the Ollama of the compose files, which a command here can reach
+DOWN = "down"              # the record's word for a model whose server didn't answer
 SERVER_SECONDS = 300       # how often the worker asks the model server which models it has
 GATEWAY_TIMEOUT = 600      # seconds the gateway waits for an answer as shipped (request_timeout in its config)
 TIMEOUT_LINE = "LLM_REQUEST_TIMEOUT"
@@ -52,6 +53,9 @@ class Role:
     last: datetime | None = None
     never: str = "Not used yet"
     source: str = ""
+    lead: str = "To change it, put"
+    choose: bool = True   # whether the line takes a model of your choice
+    more: tuple[str, str] | None = None   # another line, and the words before it
     file: str = ""
     line: str = ""
     commands: list[str] = field(default_factory=list)
@@ -80,15 +84,17 @@ def record(conn, c, routes: list[dict] | None) -> None:
     age = time.time() - float(old.get("at") or 0)
     known = old.get("routes") or []
     if ([{k: v for k, v in r.items() if k != "has"} for r in known] == mine and age < SERVER_SECONDS
-            and all(r.get("has") is not False for r in known)):  # one that is missing may be there by now
+            and all(r.get("has") in (True, None) for r in known)):  # one that is missing may be there by now
         return
     try:
-        served, (kind, url) = runs.model_server_models(c), runs.model_server(c)
+        kind, url = runs.model_server(c)
     except ValueError:  # llm.model_server.kind isn't one: what it has isn't known, and the worker's pass goes on
-        served, kind, url = None, "", ""
-    ids = c.get("llm.model_server.ids") or {}
+        kind, url = "none", ""
+    ids, served = c.get("llm.model_server.ids") or {}, _served(c) if url else None
+    before = {(r.get("alias"), r.get("model"), r.get("place")): r.get("has") for r in known}
     for r, route in zip(mine, routes):
-        r["has"] = _has(served, url, route, ids.get(route.get("alias")))
+        r["has"] = (before.get((r["alias"], r["model"], r["place"])) if served == BUSY
+                    else _has(served, url, route, ids.get(route.get("alias"))))
     if kind == "ollama" and url == runs.BUNDLED_OLLAMA:
         kind = BUNDLED
     if known != mine or age >= gate.RECORD_REFRESH_SECONDS:
@@ -102,15 +108,40 @@ def _place(route: dict, gateway: str) -> str:
     return place if gateway == "lan" else "outside" if "outside" in (gateway, place) else "unknown"
 
 
-def _has(served: dict | None, url: str, route: dict, own_id: str | None = None) -> bool | None:
+BUSY = "busy"
+
+
+def _served(c) -> dict | str | None:
+    """The models of the model server: DOWN when nothing answers there, BUSY when it took too long to say, as one that
+    does one thing at a time may while it writes, and None when it won't say, as one that wants a key."""
+    import httpx
+
+    from . import runs
+    try:
+        return runs.read_model_server(c)
+    except httpx.HTTPStatusError as e:
+        return DOWN if e.response.status_code >= 500 else None
+    except httpx.ConnectTimeout:
+        return DOWN
+    except httpx.TimeoutException:
+        return BUSY
+    except httpx.NetworkError:
+        return DOWN
+    except Exception:
+        return None
+
+
+def _has(served: dict | str | None, url: str, route: dict, own_id: str | None = None) -> bool | str | None:
     """Whether the model server lists the model a route goes to, under own_id (llm.model_server.ids) where that is set.
-    None when it isn't that server's, or it didn't say: one with a single model may list it under a name of its own and
-    answer to any."""
+    DOWN when it didn't answer, and None when it isn't that server's, or it didn't say: one with a single model may list
+    it under a name of its own and answer to any."""
     try:
         if served is None or urlparse(str(route.get("api_base") or "")).netloc != urlparse(url).netloc:
             return None
     except ValueError:  # not an address, such as an IPv6 one with a bracket missing: the worker's pass goes on
         return None
+    if served == DOWN:
+        return DOWN
     name, there = str(own_id or str(route.get("model") or "").split("/", 1)[-1]), served["models"]
     if name in there or f"{name}:latest" in there:
         return True
@@ -129,7 +160,7 @@ def _routes(conn) -> tuple[dict[str, dict], str, bool]:
             continue
         one["model"] = " and ".join(sorted({*str(one["model"]).split(" and "), str(r["model"])}))
         one["place"] = next((p for p in ("outside", "unlisted", "unknown") if p in (one["place"], r["place"])), "lan")
-        one["has"] = False if False in (one["has"], r["has"]) else one["has"] and r["has"]
+        one["has"] = next((h for h in (DOWN, False, None) if h in (one["has"], r["has"])), True)
     return out, rec.get("server") or "", fresh
 
 
@@ -201,6 +232,9 @@ def _worked_today(role: Role) -> bool:
     return role.last is not None and (datetime.now(timezone.utc) - role.last).total_seconds() < 86400
 
 
+SERVER_DOWN = "The model server isn't answering. Its jobs wait, and carry on once it does."
+
+
 def _through_gateway(role: Role, conn, c, alias: str, routes: dict, server: str, fresh: bool) -> Role:
     """Fill in what is common to the models behind the gateway: the model, where it runs, and what is wrong with it."""
     route = routes.get(alias) or {}
@@ -221,8 +255,8 @@ def _through_gateway(role: Role, conn, c, alias: str, routes: dict, server: str,
     elif given and given != model:
         role.state = "restart"
         role.note = f"{LINES[alias][0]} says {given}, but the model gateway still runs {model}. Run the command under Change it."
-    elif alias in _local(c) and health.state(conn)["down_since"]:
-        role.state, role.note = "failing", "The model server isn't answering. Its jobs wait, and carry on once it does."
+    elif route.get("has") == DOWN or alias in _local(c) and health.state(conn)["down_since"]:
+        role.state, role.note = "failing", SERVER_DOWN
     elif route.get("has") is False and not (server not in (BUNDLED, "ollama") and _worked_today(role)):
         role.state = "failing"
         role.note = "The model server doesn't have this model. " + (
@@ -263,7 +297,7 @@ def _reader(conn, c, routes, server, fresh) -> Role:
     down = health.state(conn)["down_since"]
     mine = [j for j in (*cfg.JOB_TYPES_WITH_ROUTE, *cfg.OWN_MODEL_ONLY.values()) if cfg.route(c, j) == "local"]
     if role.state == "unknown" and down:
-        role.state, role.note = "failing", "The model server isn't answering. Its jobs wait, and carry on once it does."
+        role.state, role.note = "failing", SERVER_DOWN
     elif role.state == "ready" and (why := _failed(conn, mine, role.last, unlike=_search_failed(c))):
         role.state, role.note = "failing", why
     if gate.reader_outside(c):
@@ -308,7 +342,9 @@ def _comparison(conn, c, routes, server, fresh) -> Role:
         """SELECT max(created_at) FROM check_batches WHERE purpose = 'model'
              AND EXISTS (SELECT 1 FROM jsonb_each(sides) s WHERE s.value->>'label' = %s)""", (COMPARISON,)).fetchone()[0]
     _through_gateway(role, conn, c, COMPARISON, routes, server, fresh)
-    if role.state == "failing":  # nothing waits for it
+    if role.note == SERVER_DOWN:  # nothing waits for it
+        role.state, role.note = "unknown", "The model server isn't answering, so whether it has this model isn't known."
+    elif role.state == "failing":
         role.state = "unset"
     return role
 
@@ -356,11 +392,13 @@ def _scoring(conn, c) -> list[Role]:
         role.set_in(_config_line(c, full, value or example))
         role.commands = role.commands + [SCORE_AGAIN]
         if lists:
+            role.source, role.lead = "", "To use a model instead, put"
+            role.more = ("And this one, as the word list is used without it:",
+                         _config_line(c, "analysis.classifier.backend", "transformers")["line"])
             role.model = "A short word list" if id_ == "sentiment" else ""
             role.state = "ready" if id_ == "sentiment" else "off"
             role.last = role.last if id_ == "sentiment" else None
-            role.note = f"The worker uses a word list, which needs no GPU, because {_backend_source(c)}. The model set " \
-                        "here isn't used."
+            role.note = f"The worker uses a word list, which needs no GPU, because {_backend_source(c)}."
         elif not value:
             role.state, role.last = "unset", None
             role.note = "Optional. A model that works is under Set one up."
@@ -390,7 +428,13 @@ def _names(c) -> Role:
         role.note = "Optional, and needed only to send something out."
         role.set_in(_config_line(c, "anonymiser.name_model.enabled", True, command))
         return role
-    role.set_in(_config_line(c, "anonymiser.name_model.kind", "trained" if trained else "gliner", command))
+    other = _config_line(c, "anonymiser.name_model.kind", "gliner" if trained else "trained", command)
+    if trained:
+        role.set_in(other)
+        role.lead, role.choose = "To use GLiNER instead, a ready-made model that needs no training, put", False
+    else:
+        role.set_in(_config_line(c, "anonymiser.name_model.gliner_model", c.get("anonymiser.name_model.gliner_model"), command))
+        role.more = ("Or, to use one that you train on your own chats instead, only this line:", other["line"])
     said = detector.health()
     if not said.get("ok"):
         role.state, role.never = "failing", ""
@@ -418,17 +462,28 @@ def _reviewer(conn, c) -> Role:
 
 def timeouts(c) -> dict:
     """Seconds one request to a model may take: the app's limit, the gateway's, and the lower of the two, which is
-    the one that applies. The gateway's is read from the .env line that sets it, or taken as shipped."""
-    app, older = int(float(c.get("llm.timeout_seconds") or GATEWAY_TIMEOUT)), cfg.older_install()
-    try:  # the gateway of an older install reads its own file, never this line
-        gateway = int(not older and os.environ.get(TIMEOUT_LINE) or GATEWAY_TIMEOUT)
+    the one that applies. The gateway's is read from the .env line that sets it, or taken as shipped. On an older install
+    its own file sets it, which can't be read from here: gateway and applies are None then."""
+    app = int(float(c.get("llm.timeout_seconds") or GATEWAY_TIMEOUT))
+    if cfg.older_install():
+        return {"app": app, "gateway": None, "applies": None, "over": False, "shipped": False,
+                "file": os.environ.get("LITELLM_CONFIG") or "./litellm/config.yaml", "line": f"request_timeout: {app}",
+                "command": "docker compose restart litellm"}
+    try:
+        gateway = int(os.environ.get(TIMEOUT_LINE) or GATEWAY_TIMEOUT)
     except ValueError:
         gateway = GATEWAY_TIMEOUT
     return {"app": app, "gateway": gateway, "applies": min(app, gateway), "over": app > gateway,
-            "shipped": older or not os.environ.get(TIMEOUT_LINE),
-            "file": (os.environ.get("LITELLM_CONFIG") or "./litellm/config.yaml") if older else ".env",
-            "line": f"request_timeout: {app}" if older else f"{TIMEOUT_LINE}={app}",
-            "command": "docker compose restart litellm" if older else COMMAND}
+            "shipped": not os.environ.get(TIMEOUT_LINE), "file": ".env", "line": f"{TIMEOUT_LINE}={app}", "command": COMMAND}
+
+
+def needs_a_look(roles: list[Role]) -> str:
+    """The sentence for the box at the top: which models something is wrong with. "" when nothing is."""
+    wrong = [f"the {r.title[0].lower()}{r.title[1:]}" for r in roles if r.state in ("failing", "restart")]
+    if not wrong:
+        return ""
+    names = " and ".join([", ".join(wrong[:-1]), wrong[-1]] if wrong[1:] else wrong)
+    return f"{names[0].upper()}{names[1:]} {'need' if wrong[1:] else 'needs'} a look."
 
 
 def reader_words(conn, c) -> str:

@@ -634,6 +634,11 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .settings .back a::before { content: ""; width: 0.5rem; height: 0.5rem; border: solid; border-width: 0 0 1.5px 1.5px; transform: rotate(45deg); }
   .settings .set .how input:not([type=checkbox], [type=radio]), .settings .set .how select, .settings .tick { min-height: 44px; }
   .settings .set { grid-template-columns: minmax(0, 1fr); }
+  /* A model's state comes straight under its name here, before the steps, which are open when something is wrong. */
+  .settings .role .what { display: contents; }
+  .settings .role h3 { order: -2; }
+  .settings .role .how { order: -1; }
+  .settings .role .what > * { margin-top: 0; }
   .server-table thead { display: none; }
   .server-table tr { display: grid; padding: 0.5rem 0; border-bottom: 1px solid var(--vein); }
   .server-table th, .server-table td { border: 0; padding: 0.1rem 0; }

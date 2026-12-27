@@ -68,7 +68,7 @@
 {%- if r.id == 'asking' %} <a href="/requests#approved">See or stop {{ approved ~ ' approval' ~ ('s' if approved != 1) if approved else 'approvals' }}</a>
 {%- elif r.id == 'budget' %} Used this month: {{ '{:,}'.format(used) }} tokens.
 {%- elif r.id == 'length' and short_effect %} {{ short_effect }}
-{%- elif r.id == 'timeout' %} <a href="/settings/models#timeout">See which limit applies</a>{% endif %}</p>
+{%- elif r.id == 'timeout' %} <a href="/settings/models#timeout">See both limits</a>{% endif %}</p>
 {% if r.id == 'pull_time' and sp.daily_time(values[r.fields[0].key]) is none %}<p>config.yaml runs it on the schedule <code>{{ values[r.fields[0].key] }}</code>. Pick a time to run it once a day instead.</p>{% endif %}
 {% for f in r.fields if f.key in env %}<p>{% if not one %}{{ f.label }}: set{% else %}Set{% endif %} in the server's environment (<code>{{ env[f.key] }}</code>), so it can't be changed here.</p>{% endfor %}
 </div>

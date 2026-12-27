@@ -31,6 +31,7 @@ def _settings(request: Request, section: str, index: bool):
                "roles": models.roles(conn, c) if section == "models" else [],
                "timeouts": models.timeouts(c) if section == "models" else None}
         reader = models.reader_words(conn, c)
+    ctx["wrong"] = models.needs_a_look(ctx["roles"])
     now = datetime.now(cfg.tz(c))
     for role in ctx["roles"]:
         role.last = _day_and_time(role.last.astimezone(now.tzinfo), now) if role.last else None

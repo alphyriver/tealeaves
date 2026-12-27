@@ -36,7 +36,7 @@ def _known(conn, monkeypatch, served=("reader:14b", "second:14b", "embedder:late
     """The worker's record, as it makes it from what the gateway and the model server say."""
     from tealeaves import models, runs
     from tealeaves.privacy import gate
-    monkeypatch.setattr(runs, "model_server_models",
+    monkeypatch.setattr(runs, "read_model_server",
                         lambda c: None if served is None else {"kind": kind, "models": dict.fromkeys(served, "d")})
     monkeypatch.setattr(gate, "_host_place", lambda host: "lan")
     models.record(conn, _cfg(), routes)
@@ -105,7 +105,7 @@ def test_what_isnt_ready_is_said_with_what_fixes_it(conn, one_env, monkeypatch):
     assert got["emotion"].note == "Optional. A model that works is under Set one up."
     conn.commit()
     page = TestClient(app).get("/settings/models").text
-    assert "Reading model needs a look." in page
+    assert "The reading model needs a look." in page
     # .env already names another model: the gateway still runs the one it was made with.
     _known(conn, monkeypatch)
     monkeypatch.setenv("LLM_EMBED", "ollama/new-embedder")
@@ -189,7 +189,7 @@ def test_a_failure_is_shown_beside_the_model_that_failed(conn, one_env, monkeypa
 def test_where_a_model_runs_is_said_as_the_privacy_checks_say_it(conn, one_env, monkeypatch):
     from tealeaves import config as cfg, models, runs
     from tealeaves.privacy import gate
-    monkeypatch.setattr(runs, "model_server_models", lambda c: {"kind": "openai", "models": {"reader:14b": "", "x": ""}})
+    monkeypatch.setattr(runs, "read_model_server", lambda c: {"kind": "openai", "models": {"reader:14b": "", "x": ""}})
     monkeypatch.setattr(runs, "model_server", lambda c: ("openai", "http://192.168.1.20:8080"))
     here = {"alias": "local-reader", "model": "openai/reader:14b", "api_base": "http://192.168.1.20:8080/v1"}
     away = {**here, "model": "openai/away", "api_base": "http://93.184.216.34/v1"}
@@ -238,7 +238,7 @@ def test_a_model_that_the_server_has_under_another_name_isnt_missing(conn, one_e
     routes = [{**r, "api_base": f"{at}/v1"} for r in ROUTES[:3]]
     listed = {"kind": "openai", "models": {"/models/reader.gguf": {}}}
     monkeypatch.setattr(runs, "model_server", lambda c: ("openai", at))
-    monkeypatch.setattr(runs, "model_server_models", lambda c: listed)
+    monkeypatch.setattr(runs, "read_model_server", lambda c: listed)
 
     def has(**over):
         conn.execute("DELETE FROM settings")
@@ -305,6 +305,10 @@ def test_the_word_list_and_the_names_service(conn, monkeypatch, one_env):
     got = _roles(conn, analysis__classifier__backend="lexicon")
     assert got["sentiment"].model == "A short word list" and got["sentiment"].state == "ready"
     assert "analysis.classifier.backend is lexicon" in got["sentiment"].note and got["emotion"].state == "off"
+    for id_ in ("sentiment", "emotion", "formality"):   # a model of its own needs the word list off as well
+        assert got[id_].line.startswith("TEALEAVES__ANALYSIS__CLASSIFIER__") and got[id_].lead == "To use a model instead, put"
+        assert got[id_].more[1] == "TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=transformers"
+    assert _roles(conn)["sentiment"].more is None
     _job(conn, "classify", "done")
     got = _roles(conn, analysis__classifier__backend="lexicon")
     assert got["sentiment"].last is not None and got["emotion"].last is None
@@ -315,15 +319,94 @@ def test_the_word_list_and_the_names_service(conn, monkeypatch, one_env):
     said = {"ok": True, "kind": "trained"}
     got = _roles(conn, **on)["names"]
     assert (got.state, got.model, got.never) == ("ready", "Trained on your own chats", "Answering now")
+    assert got.line == "TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner" and not got.choose and got.more is None
     got = _roles(conn, **on, anonymiser__name_model__kind="gliner")["names"]
-    assert got.model == "gliner_multi-v2.1" and got.line == "TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner"
+    assert got.model == "gliner_multi-v2.1" and got.choose
+    assert got.line == "TEALEAVES__ANONYMISER__NAME_MODEL__GLINER_MODEL=urchade/gliner_multi-v2.1"
+    assert got.more[1] == "TEALEAVES__ANONYMISER__NAME_MODEL__KIND=trained"
+
+
+@needs_db
+def test_the_steps_on_the_page_name_every_line(conn, monkeypatch, one_env):
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    from tealeaves.privacy import names
+    monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": True})
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND", "lexicon")
+    monkeypatch.setenv("TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED", "true")
+
+    def words():
+        return " ".join(re.sub(r"<[^>]+>", " ", unescape(TestClient(app).get("/settings/models").text)).split())
+    page = words()
+    assert "To use a model instead, put this line in .env , with the model you want: TEALEAVES__ANALYSIS__CLASSIFIER__" in page
+    assert "as the word list is used without it: TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=transformers Then run" in page
+    assert "put this line in .env : TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner Then run" in page
+    monkeypatch.setenv("TEALEAVES__ANONYMISER__NAME_MODEL__KIND", "gliner")
+    page = words()
+    assert "with the model you want: TEALEAVES__ANONYMISER__NAME_MODEL__GLINER_MODEL=urchade/" in page
+    assert "only this line: TEALEAVES__ANONYMISER__NAME_MODEL__KIND=trained Then run" in page
+
+
+@needs_db
+def test_a_model_server_that_is_off_is_never_ready(conn, monkeypatch, one_env):
+    """The worker finds out by itself, with no job queued, and one that is only slow or wants a key isn't off."""
+    import httpx
+    from tealeaves import config as cfg, models, runs
+    says: list = [None]
+
+    def ask(c):
+        if isinstance(says[0], Exception):
+            raise says[0]
+        return says[0]
+
+    def look(answer, *routes):
+        says[0] = answer
+        cfg.set_state(conn, models.KEY, {**(cfg.get_state(conn, models.KEY) or {}), "at": 0})   # it is time to ask again
+        models.record(conn, _cfg(), list(routes or ROUTES))
+        return [r["has"] for r in cfg.get_state(conn, models.KEY)["routes"]]
+
+    def status(code):
+        return httpx.HTTPStatusError("no", request=httpx.Request("GET", "http://x"), response=httpx.Response(code))
+    monkeypatch.setattr(runs, "read_model_server", ask)
+    here = {"kind": "ollama", "models": {"reader:14b": "", "embedder:latest": ""}}
+    assert look(here) == [True, False, True, None]
+    assert look(httpx.ReadTimeout("slow")) == [True, False, True, None]   # what it said last still holds
+    for off in (httpx.ConnectError("refused"), httpx.ConnectTimeout("no route"), httpx.ReadError("cut"), status(503)):
+        assert look(off) == ["down", "down", "down", None], off
+    assert look(httpx.ReadTimeout("slow")) == ["down", "down", "down", None]
+    got = _roles(conn)
+    for id_ in ("reader", "embeddings"):
+        assert (got[id_].state, got[id_].note) == ("failing", models.SERVER_DOWN)
+    assert got["comparison"].state == "unknown" and "isn't answering" in got["comparison"].note
+    for unsaid in (status(401), ValueError("not JSON"), None):
+        assert look(unsaid) == [None, None, None, None], unsaid
+    assert look(httpx.ConnectError("refused"), ROUTES[0], {**ROUTES[0], "api_base": "http://192.168.1.9:1"}) == ["down", None]
+    assert _roles(conn)["reader"].note == models.SERVER_DOWN   # one of two places that the name goes to is off
+    asked = []
+    monkeypatch.setattr(runs, "read_model_server", lambda c: asked.append(1) or here)
+    models.record(conn, _cfg(), ROUTES[:1])
+    models.record(conn, _cfg(), ROUTES[:1])
+    assert asked == [1] and _roles(conn)["reader"].state == "ready"   # and it is asked at once when it was off
+
+
+def test_what_needs_a_look_is_a_sentence():
+    from tealeaves.models import Role, needs_a_look
+
+    def said(*wrong):
+        return needs_a_look([Role("x", t, "", state="failing" if t in wrong else "ready")
+                             for t in ("Reading model", "Search model", "Name model")])
+    assert said() == ""
+    assert said("Search model") == "The search model needs a look."
+    assert said("Reading model", "Search model") == "The reading model and the search model need a look."
+    assert said("Reading model", "Search model", "Name model") == (
+        "The reading model, the search model and the name model need a look.")
 
 
 @needs_db
 def test_the_worker_keeps_what_the_gateway_said_and_writes_it_only_when_it_changes(conn, monkeypatch, one_env):
     from tealeaves import config as cfg, models, runs
     asked = []
-    monkeypatch.setattr(runs, "model_server_models", lambda c: asked.append(1) or {"kind": "ollama", "models": {}})
+    monkeypatch.setattr(runs, "read_model_server", lambda c: asked.append(1) or {"kind": "ollama", "models": {}})
     models.record(conn, _cfg(), None)
     assert cfg.get_state(conn, models.KEY) is None
     models.record(conn, _cfg(), ROUTES)
@@ -332,7 +415,7 @@ def test_the_worker_keeps_what_the_gateway_said_and_writes_it_only_when_it_chang
     assert "api_base" not in str(first)
     models.record(conn, _cfg(), ROUTES)
     assert len(asked) == 2 and cfg.get_state(conn, models.KEY) == first   # a missing model is looked for again
-    monkeypatch.setattr(runs, "model_server_models", lambda c: asked.append(1) or {
+    monkeypatch.setattr(runs, "read_model_server", lambda c: asked.append(1) or {
         "kind": "ollama", "models": {"reader:14b": "", "second:14b": "", "embedder:latest": ""}})
     models.record(conn, _cfg(), ROUTES)
     first = cfg.get_state(conn, models.KEY)
@@ -368,10 +451,14 @@ def test_the_lower_time_limit_is_shown_and_a_higher_one_in_the_app_is_warned_abo
     monkeypatch.setenv("LLM_REQUEST_TIMEOUT", "long")
     assert models.timeouts(_cfg())["gateway"] == 600
     monkeypatch.setenv("TEALEAVES_CONFIG", "/nowhere/config.yaml")
-    assert models.timeouts(_cfg())["line"] == "request_timeout: 600"
     monkeypatch.setenv("LLM_REQUEST_TIMEOUT", "300")
     monkeypatch.setenv("LLM_READER", "ollama_chat/unused")   # its gateway reads a file of its own
-    assert models.timeouts(_cfg())["gateway"] == 600 and "unused" not in models.reader_words(conn, _cfg())
+    got = models.timeouts(_cfg(llm__timeout_seconds=900))
+    assert (got["line"], got["gateway"], got["applies"], got["over"]) == ("request_timeout: 900", None, None, False)
+    assert "unused" not in models.reader_words(conn, _cfg())
+    page = " ".join(re.sub(r"<[^>]+>", " ", unescape(TestClient(app).get("/settings/models").text)).split())
+    assert "600 seconds in the app" in page and "in ./litellm/config.yaml , which can't be read from here." in page
+    assert "model gateway 600" not in page and "stops a long answer first" not in page
     monkeypatch.delenv("LLM_READER")
     monkeypatch.delenv("TEALEAVES_CONFIG", raising=False)
     page = " ".join(re.sub(r"<[^>]+>", " ", TestClient(app).get("/settings/models").text).split())

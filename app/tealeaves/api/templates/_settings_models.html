@@ -1,7 +1,6 @@
 {# The Models section of Settings (#391): one row for each thing a model does. Read-only, so it has no form. #}
 {% from "_notice.html" import notice %}
-{% set wrong = roles|selectattr('state', 'in', ['failing', 'restart'])|list %}
-{% if wrong %}{{ notice(wrong|map(attribute='title')|join(', ') ~ (' needs' if wrong|length == 1 else ' need') ~ " a look.", "What is wrong is said beside " ~ ('it' if wrong|length == 1 else 'each') ~ " below.", 'bad', 'models-wrong') }}{% endif %}
+{% if wrong %}{{ notice(wrong, "The reason is given below.", 'bad', 'models-wrong') }}{% endif %}
 {% for r in roles %}
 <div class="set role" id="{{ r.id }}">
 <div class="what">
@@ -9,9 +8,11 @@
 <p>{{ r.purpose }}</p>
 {% if r.id == 'reviewing' %}<p>{{ r.source }} {{ r.effect }}</p>
 {% elif r.line %}<details class="change"{% if r.id == 'reader' or r.state in ('failing', 'restart') %} open{% endif %}><summary>{{ 'Set one up' if r.state == 'unset' else 'Change it' }}</summary>
-<p>{% if r.state != 'unset' %}{{ r.source }} To change it, put{% else %}Put{% endif %} this line in <code>{{ r.file }}</code>{% if r.state != 'unset' %}, with the model you want{% endif %}:</p>
+<p>{% if r.state != 'unset' %}{{ r.source }} {{ r.lead }}{% else %}Put{% endif %} this line in <code>{{ r.file }}</code>{% if r.state != 'unset' and r.choose %}, with the model you want{% endif %}:</p>
 <pre><code>{{ r.line }}</code></pre>
-<p>Then run{% if r.commands|length > 1 %}, one after the other{% endif %}:</p>
+{% if r.more %}<p>{{ r.more[0] }}</p>
+<pre><code>{{ r.more[1] }}</code></pre>
+{% endif %}<p>Then run{% if r.commands|length > 1 %}, one after the other{% endif %}:</p>
 <pre><code>{{ r.commands|join('\n') }}</code></pre>
 <p>{{ r.effect }}</p></details>
 {% endif %}
@@ -36,8 +37,13 @@
 <pre><code>{{ timeouts.command }}</code></pre></details>
 </div>
 <div class="how">
+{% if timeouts.gateway is none %}
+<p class="which">{{ '{:,}'.format(timeouts.app) }} seconds in the app</p>
+<p class="default">The model gateway's limit is <code>request_timeout</code> in <code>{{ timeouts.file }}</code>, which can't be read from here.</p>
+{% else %}
 <p class="which">{{ '{:,}'.format(timeouts.applies) }} seconds</p>
 <p class="default">The app waits {{ '{:,}'.format(timeouts.app) }} seconds, the model gateway {{ '{:,}'.format(timeouts.gateway) }}{{ ' as shipped' if timeouts.shipped }}.</p>
 {% if timeouts.over %}<p class="warn">The app's limit is higher than the gateway's, so the gateway stops a long answer first.</p>{% endif %}
+{% endif %}
 </div>
 </div>

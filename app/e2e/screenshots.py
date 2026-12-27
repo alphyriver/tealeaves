@@ -449,12 +449,11 @@ def _env(values: dict | None) -> None:
     os.environ.update(values or {})
 
 
-
-
 def _models(state: str | None) -> None:
     """What the worker read from the model gateway, for the Models page (#391), on an install with one .env: "ready",
-    "outside", where two of them have moved out of your network, or "wrong", where the reader isn't on the model server, another embedding model waits for a restart, and the app
-    waits longer than the gateway. None: no record, as the seed left it."""
+    "outside", where two of them have moved out of your network, or "wrong", where the reader isn't on the model server,
+    another embedding model waits for a restart, and the app waits longer than the gateway. None: no record, as the seed
+    left it."""
     from tealeaves import config as cfg
     from tealeaves import db, models
     for name in ("LLM_READER", "LLM_EMBED"):
@@ -623,6 +622,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-models-dark", "/settings/models", {"models": "ready", "dark": True}),
         ("settings-models-wrong", "/settings/models", {"models": "wrong"}),
         ("settings-models-new", "/settings/models", {}),
+        ("settings-models-word-list", "/settings/models",
+         {"models": "ready", "open": "#sentiment summary", "env": {"TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND": "lexicon",
+          "TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED": "true", "TEALEAVES__ANONYMISER__NAME_MODEL__KIND": "gliner"}}),
         ("settings-server", "/settings/server", {}),
         ("settings-server-dark", "/settings/server", {"dark": True}),
         ("settings-models-outside", "/settings/models", {"models": "outside", "reader": "outside", "embedding": "outside"}),
