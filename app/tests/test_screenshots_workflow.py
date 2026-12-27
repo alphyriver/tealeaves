@@ -1,4 +1,6 @@
-"""The key that writes to the screenshots repository stays away from the packages the pages are taken with (#436)."""
+"""The browser checks run in parts, side by side, and one required check speaks for all of them (#461). The key that writes
+to the screenshots repository stays away from the packages the pages are taken with (#436)."""
+import re
 from pathlib import Path
 
 import yaml
@@ -10,6 +12,26 @@ def test_only_a_job_that_installs_nothing_gets_the_key():
     jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
     assert [name for name, job in jobs.items() if "SCREENSHOTS_DEPLOY_KEY" in str(job)] == ["save"]
     save = jobs["save"]
-    assert save["permissions"] == {} and save["needs"] == "screenshots"
+    assert save["permissions"] == {} and save["needs"] == "parts"
     assert [step["uses"].split("@")[0] for step in save["steps"] if "uses" in step] == ["actions/download-artifact"]
     assert not any(word in str(save) for word in ("pip ", "npm ", "setup-python", "actions/checkout"))
+
+
+def test_the_required_check_passes_only_when_every_part_did():
+    jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
+    whole = jobs["screenshots"]
+    assert whole["name"] == "Page screenshots" and whole["needs"] == "parts" and whole["if"] == "always()"
+    [step] = whole["steps"]
+    assert step["env"]["RESULT"] == "${{ needs.parts.result }}" and step["run"].rstrip().endswith('[ "$RESULT" = success ]')
+
+
+def test_every_browser_check_runs_in_a_part_that_exists():
+    part = yaml.safe_load(WORKFLOW.read_text())["jobs"]["parts"]
+    assert part["strategy"]["fail-fast"] is False
+    names, run = set(part["strategy"]["matrix"]["part"]), {}
+    for step in part["steps"]:
+        for check in re.findall(r"python -m e2e\.(\w+)", str(step.get("run"))):
+            run[check] = re.findall(r"matrix\.part == '(\w+)'", step["if"])
+    checks = {p.stem for p in (WORKFLOW.parents[2] / "app" / "e2e").glob("*.py")} - {"__init__", "seed"}
+    assert set(run) == checks and all(len(p) == 1 and p[0] in names for p in run.values())
+    assert {p[0] for p in run.values()} == names
