@@ -20,7 +20,7 @@ invented data before that, run the [demo](https://github.com/kissahq/tealeaves/b
 
 2. **Set your time zone in `.env`.** Remove the `#` in front of `TZ` and `TEALEAVES__TIMEZONE`, and write a name such as
     `America/New_York` or `Europe/Berlin`. Every other line can stay as it is. `docker compose config --quiet` should print
-    nothing.
+    nothing. Later, **Settings > Schedules** shows the time zone and when each part runs next.
 
 3. **Start it:**
 

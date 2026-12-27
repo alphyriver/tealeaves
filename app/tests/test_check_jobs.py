@@ -761,6 +761,7 @@ def test_worker_queues_check_start_where_outside_labels(conn, keys):
 
 
 @needs_db
+@pytest.mark.usefixtures("models_here")
 def test_bakeoff_starts_reviewers_labels_says_they_are_unfinished_and_hands_over_the_pairs(conn, keys, monkeypatch,
                                                                                         capsys):
     import tealeaves.llm

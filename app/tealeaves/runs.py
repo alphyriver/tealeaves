@@ -156,25 +156,33 @@ def litellm_routes(c) -> list[dict[str, Any]] | None:
     """Which model each alias (local-reader, ...) goes to, read from LiteLLM. litellm/config.yaml is covered
     by code_version, but a config of your own (LITELLM_CONFIG) is not, so the run records the routes.
     Only the alias, model and server address are kept; keys are never read back. None if LiteLLM is down."""
+    try:
+        return read_routes(c)
+    except Exception:
+        return None
+
+
+def read_routes(c) -> list[dict[str, Any]] | None:
+    """litellm_routes, with the failure raised (httpx's, or ValueError for an answer that isn't LiteLLM's)."""
     base = (os.environ.get("LLM_BASE_URL") or c.get("llm.base_url") or "").rstrip("/")
     if not base:
         return None
     root = base[: -len("/v1")] if base.endswith("/v1") else base
     key = cfg.read_secret("litellm_master_key", required=False) or "sk-local"
-    try:
-        import httpx
+    import httpx
 
-        r = httpx.get(f"{root}/model/info", headers={"Authorization": f"Bearer {key}"}, timeout=3)
-        r.raise_for_status()
-        routes = []
-        for d in r.json().get("data", []):
-            params = d.get("litellm_params") or {}
-            route = {"alias": d.get("model_name"), "model": params.get("model")}
-            if params.get("api_base"):
-                route["api_base"] = params["api_base"]
-            routes.append(route)
-    except Exception:
-        return None
+    r = httpx.get(f"{root}/model/info", headers={"Authorization": f"Bearer {key}"}, timeout=3)
+    r.raise_for_status()
+    said = r.json()
+    if not isinstance(said, dict):
+        raise ValueError("not a list of models")
+    routes = []
+    for d in said.get("data", []):
+        params = d.get("litellm_params") or {}
+        route = {"alias": d.get("model_name"), "model": params.get("model")}
+        if params.get("api_base"):
+            route["api_base"] = params["api_base"]
+        routes.append(route)
     return sorted(routes, key=lambda x: (str(x["alias"]), str(x["model"])))
 
 
