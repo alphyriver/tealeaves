@@ -89,7 +89,7 @@ def import_names(request: Request, iid: int, page: int = 1):
         found = _imports(conn, 1, iid=iid)
         r = import_report.view(conn, found[0]["report"], cfg.tz(cfg.Config.load(conn))) if found else None
     if not r or not r["same_name"]:
-        return RedirectResponse(f"/import/history/{iid}" if found else "/import/history", status_code=303)
+        return RedirectResponse(f"/import/history/{found[0]['id']}" if found else "/import/history", status_code=303)
     return render(request, "import_names.html", i=found[0], p=_page_of(r["same_name"], page))
 
 
