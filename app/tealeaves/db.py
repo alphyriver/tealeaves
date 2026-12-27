@@ -85,6 +85,7 @@ def migrate() -> list[str]:
             grafana_search_path(conn)
             cfg.sync_yaml_to_settings(conn)
             cfg.archive_id(conn)  # made at the first start, so every backup from then on carries it (#231)
+            note_first_start(conn)
             conn.commit()
             for name, recorded, actual in collation_mismatches(conn):
                 log.warning("database %s records collation version %s, but the server's system library has %s: "
@@ -93,6 +94,16 @@ def migrate() -> list[str]:
         finally:
             conn.execute("SELECT pg_advisory_unlock(424242)")
     return applied
+
+
+SETUP_LIST = "setup_list"  # in app state: open or closed (readiness.py)
+
+
+def note_first_start(conn) -> None:
+    """Whether this install starts with the setup list (#394): decided once, before anything has come in."""
+    if cfg.get_state(conn, SETUP_LIST) is None:
+        started = conn.execute("SELECT EXISTS (SELECT 1 FROM messages) OR EXISTS (SELECT 1 FROM imports)").fetchone()[0]
+        cfg.set_state(conn, SETUP_LIST, "closed" if started else "open")
 
 
 def grafana_search_path(conn) -> bool:

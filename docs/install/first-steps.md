@@ -3,6 +3,9 @@
 You have signed in after [installing](install.md). These steps get your chats in and read, and each says what you
 should see.
 
+The Overview of a new install has a list of the same steps, which ticks each one once it has happened. Status says at any
+time which parts are ready, and what the others wait for.
+
 1. **Copy the key that can't be made again.** `pseudonym.key` is made on the first start. Without it, the stand-ins
     saved in the database can't be turned back into names. This prints it:
 

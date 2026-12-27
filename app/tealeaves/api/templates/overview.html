@@ -12,6 +12,17 @@ Telegram, or by uploading an export of one chat.</p>
 {% endif %}
 {{ problems(paused) }}
 
+{% if o.setup %}{% set st = o.setup %}
+<section class="setup" aria-labelledby="ov-setup" data-key="setup">
+<h2 id="ov-setup">Setting up</h2>
+<p class="key">{{ st.done }} of {{ st.steps|length }} steps done. A step is ticked once it has happened.{% if st.demo %} This is the demo, so the services that read new chats are left out on purpose.{% endif %}</p>
+<ol>
+{% for s in st.steps %}<li class="{{ 'done' if s.done else s.state }}"><p class="name">{{ s.name }} <span class="tag{{ ' failed' if s.state == 'failed' }}">{{ 'Done' if s.done else s.word }}</span></p>
+<p>{{ s.text }}{% if s.href %} <a href="{{ s.href }}">{{ s.action }}</a>{% endif %}{% if s.key == 'summary' and s.done %} <a href="/people/{{ st.first }}">Read the first one</a>{% endif %}</p></li>
+{% endfor %}</ol>
+<form method="post" action="/setup/close" data-once><button>Close this list</button></form>
+</section>
+{% endif %}
 {{ decided(decision, '/') }}
 <div class="overview">
 {% if o.messages %}
