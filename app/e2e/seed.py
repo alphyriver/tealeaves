@@ -111,8 +111,8 @@ def _saved_follow_ups(conn, people: dict, today: date) -> dict:
     follow_ups.save(conn, suggested("Priya Nair", "me"), "snoozed", today, today + timedelta(days=14))
     follow_ups.save(conn, suggested("Priya Nair", "them"), "done", today)
     message = newest("Mei Ling Tan", "yes let's do it")
-    follow_ups.write(conn, message, "Book the table for Mei's birthday", "me", "promise", today + timedelta(days=9))
-    return {"message": message, "later": later}
+    own = follow_ups.write(conn, message, "Book the table for Mei's birthday", "me", "promise", today + timedelta(days=9))
+    return {"message": message, "later": later, "kept": [kept, own]}
 
 
 def _empty(conn) -> None:

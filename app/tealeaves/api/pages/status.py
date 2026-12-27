@@ -9,6 +9,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import config as cfg, db, health, jobs, photos, telegram_account as tg
 from .. import figures, overview
+from .follow_ups import note as decision_note
 from .shared import render, TRACKED_PEOPLE
 
 router = APIRouter()
@@ -118,7 +119,8 @@ def home(request: Request):
         since = None if live else overview.visit(conn, account and account.get("id"), now)
         view = overview.build(conn, c, tz, since, now)
         paused = _problems(conn, tz)
-    return render(request, "overview.html", o=view, paused=paused)
+        decision = decision_note(conn, request)
+    return render(request, "overview.html", o=view, paused=paused, decision=decision)
 
 
 @router.get("/status", response_class=HTMLResponse)
