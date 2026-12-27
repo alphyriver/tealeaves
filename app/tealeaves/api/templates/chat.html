@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_avatar.html" import avatar %}{% from "_chat_pull.html" import pull_switch, which %}{% block title %}{{ c.title or '(no name)' }}{% endblock %}
+{% extends "base.html" %}{% from "_avatar.html" import avatar %}{% from "_chat_pull.html" import pull_switch, which %}{% from "_pager.html" import pager_of %}{% block title %}{{ c.title or '(no name)' }}{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/chats">Chats</a></p>{% endblock %}
 {% block body %}
 {% set can_edit = not (request.state.account and request.state.account.access == 'user') %}
@@ -6,6 +6,19 @@
 <p class="lede">{{ c.kind }}{{ ' chat' if c.kind == 'Direct' }}{% if c.pull == 'left' %}, left out of analysis{% elif c.pull == 'out' %}, kept out{% endif %}.
 {% if c.messages %}{{ "{:,}".format(c.messages) }} message{{ 's' if c.messages != 1 }} stored, {% if first.date() == c.last_stored.date() %}all from {{ first.strftime('%-d %B %Y') }}{% else %}from {{ first.strftime('%-d %B %Y') }} to {{ c.last_stored.strftime('%-d %B %Y') }}{% endif %}{% if sessions %}, in {{ "{:,}".format(sessions) }} conversation{{ 's' if sessions != 1 }}{% endif %}.{% else %}Nothing is stored from it.{% endif %}</p>
 {% if c.person %}<p><a href="/people/{{ c.person }}">Read about {{ c.title or 'this person' }}</a></p>{% endif %}
+
+{% if talks.rows %}
+<section class="wide" id="conversations">
+<h2>Conversations</h2>
+<table class="register privacy-table phone-rows" aria-label="Conversations">
+<thead><tr><th scope="col">Started</th><th scope="col" class="wide">What it was about</th><th scope="col" class="size">Messages</th></tr></thead>
+<tbody>{% for r in talks.rows %}{% set at = r.started.strftime('%-d %b %Y %H:%M') %}
+<tr><td class="when">{{ at }}</td><td class="wide lead"><a href="/conversations/{{ r.id }}">{{ r.summary or 'No summary' }}{% if not r.summary %}<span class="visually-hidden">, the conversation of {{ at }}</span>{% endif %}</a></td>
+<td class="size" data-label="Messages">{{ "{:,}".format(r.messages) }}</td></tr>{% endfor %}</tbody>
+</table>
+{{ pager_of('/chats/' ~ c.id, talks, anchor='#conversations') }}
+</section>
+{% endif %}
 
 <h2>Pulling</h2>
 <p class="key" id="chat-state">{{ c.word }}.{% if c.note %} {{ c.note }}{% endif %}</p>
