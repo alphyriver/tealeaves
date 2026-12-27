@@ -45,8 +45,8 @@ from . import tokens
 log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """Access to the owner's personal chat analysis. People appear as stable tokens such as Person_017;
-the owner is Self. Tokens are stable across conversations. Ratings are model guesses from text with evidence and
-confidence, not measurements; compare a person with their own past rather than with others. With the check tools,
+the owner is Self. Tokens are stable across conversations. Ratings are model guesses from text with evidence, not
+measurements, and a confidence is the number the model gave itself, not a measured chance of being right; compare a person with their own past rather than with others. With the check tools,
 check the local model's work: check_list, then check_next for tasks and check_submit for each answer, following
 each task's instructions and answer_schema, until check_next has nothing left."""
 
@@ -370,7 +370,8 @@ def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
             "prompt_version": version, "days_since_made": (now - created).days,
             "evidence_sessions": sessions,
             "note": "Each evidence number is a session; evidence_sessions says when it was and what it was about. "
-                    "Ratings describe how this person writes, with confidence 0-1. Confidence is capped by how "
+                    "Ratings describe how this person writes. A confidence (0-1) is the number the model gave itself, "
+                    "not a measured chance of being right. It is capped by how "
                     "many sessions back a rating (one: 0.5, two: 0.7), and a quote is shown only if it was "
                     "found word for word in their messages."}
 
@@ -472,7 +473,7 @@ def list_people(tracked_only: bool = True, limit: int = 100, cursor: str = "") -
 
 
 @server.tool(description="Profile of one person (token from list_people) over the last window_days: metric "
-                         "summary, labels with evidence and confidence, top topics and open loops. Quotes, summaries, topic "
+                         "summary, labels with evidence and the model's own confidence, top topics and open loops. Quotes, summaries, topic "
                          "names and loop texts come only while every privacy check passes; else withheld says why.")
 def person_profile(person: str, window_days: int = 180) -> dict:
     with db.tx() as conn:

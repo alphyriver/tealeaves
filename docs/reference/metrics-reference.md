@@ -119,7 +119,7 @@ Every rating of a person in tealeaves is read from chats by a model, and checked
 
 ## Ratings from the local LLM
 
-All of these come from `prompts/person_labels.md` and `prompts/self_profile.md`: the local model reads session summaries and a sample of messages and returns a 1 to 5 score with evidence and a confidence. None of the model's numbers has been checked against anything yet.
+All of these come from `prompts/person_labels.md` and `prompts/self_profile.md`: the local model reads session summaries and a sample of messages and returns a 1 to 5 score with evidence and a confidence. The confidence is the number the model gives itself, held down where few conversations back the rating (one: 0.5 at most, two: 0.7). It isn't a measured chance of being right, so pages show it only under How this was made, never as a percentage. None of the model's numbers has been checked against anything yet.
 
 Since #37 a second model can rate the same people. When the `check_traits` route is set to `mcp`, the reviewing model reads the same summaries (pseudonymised, through the MCP server) and returns the five traits, the six style ratings, responsiveness, politeness, self-disclosure and closeness for each person. The checks page compares the two raters per rating: Spearman rank agreement across people, the average gap on the rating's own scale, and agree (rank agreement of at least 0.5) or disagree once at least five people have both ratings. Two models agreeing shows the rating is consistent between readers, not that it is right about the person.
 

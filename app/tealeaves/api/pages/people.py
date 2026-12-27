@@ -350,7 +350,7 @@ def person(request: Request, pid: int):
                ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
         follow_ups = figures.open_with(conn, pid, row[1])
         label = conn.execute(
-            """SELECT payload, confidence, created_at FROM findings
+            """SELECT payload, confidence, created_at, jsonb_array_length(input_ref->'session_ids') FROM findings
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
                ORDER BY created_at DESC LIMIT 1""", (pid,)).fetchone()
         recent = conn.execute(
@@ -400,7 +400,7 @@ def person(request: Request, pid: int):
         "topics": topics, "follow_ups": follow_ups, "loops_read": loops_read,
         "left_off": left_off, "recent": recent,
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
-        "label_made": label[2] if label else None,
+        "label_made": label[2] if label else None, "label_read": label[3] if label else None,
         "traits": traits, "traits_span": _span([(t["name"], t["score"]) for t in traits]), "five_span": _span(five),
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
         "split": split, "today": today, "made": made, "readings": readings, "tie": tie, "wording": words,

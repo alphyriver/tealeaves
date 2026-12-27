@@ -210,9 +210,9 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <div class="closeness">
 {{ titled('h3', 'Closeness', p.checked.closeness if cl and (cl.local is not none or cl.reviewer is not none)) }}
 {% if cl and (cl.local is not none or cl.reviewer is not none) %}{% set shown = cl.local if cl.local is not none else cl.reviewer %}
-<div class="ios-picked">{{ fig.ios(shown|round|int, 'large') }}<p>{% if cl.local is not none %}<b>{{ '%g'|format(cl.local|round(1)) }} of 7</b> by the local model{% if cl.confidence is not none %}, {{ (cl.confidence * 100)|round|int }}% confident{% endif %}.{% if cl.reviewer is not none %} The reviewing model: {{ '%g'|format(cl.reviewer|round(1)) }} of 7.{% endif %}{% else %}<b>{{ '%g'|format(cl.reviewer|round(1)) }} of 7</b> by the reviewing model. The local model hasn't read closeness yet.{% endif %}</p></div>
+<div class="ios-picked">{{ fig.ios(shown|round|int, 'large') }}<p>{% if cl.local is not none %}<b>{{ '%g'|format(cl.local|round(1)) }} of 7</b> by the local model{% if cl.cites %}, based on {{ cl.cites }} conversation{{ 's' if cl.cites != 1 }}{% endif %}.{% if cl.reviewer is not none %} The reviewing model: {{ '%g'|format(cl.reviewer|round(1)) }} of 7.{% endif %}{% else %}<b>{{ '%g'|format(cl.reviewer|round(1)) }} of 7</b> by the reviewing model. The local model hasn't read closeness yet.{% endif %}</p></div>
 <p class="key">The circles run from apart (1) to almost one (7), as on the Inclusion of Other in the Self scale (Aron, Aron and Smollan 1992); the green circle is you and the brown one {{ p.name }}. The models judge it from personal talk, sharing, reliance and plans in the summaries, not from how many messages there are.</p>
-{{ how_made('Closeness', p.made.label if cl.local is not none, p.checked.closeness) }}
+{{ how_made('Closeness', p.made.label if cl.local is not none, p.checked.closeness, cl.confidence if cl.local is not none else none) }}
 {% else %}<p class="key">The local model hasn't read how close you and {{ p.name }} are yet. It does the next time it describes them.</p>{% endif %}
 {% if p.tie %}{% set t = p.tie %}
 <div class="tie">
@@ -260,8 +260,8 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 </details>
 {% if p.labels.interests %}<p class="prose" style="margin-top: 1rem">Interests: {{ p.labels.interests|join(', ') }}.</p>{% endif %}
 {% if p.labels.get('values') %}<p class="prose">What seems to matter to them, as the local model read it: {{ p.labels.get('values')|map(attribute='value')|join(', ') }}.</p>{% endif %}
-<p class="muted">Read from {{ '{:,}'.format(p.labels.words_in_window or 0) }} words they wrote{% if p.label_made and not p.made.label %}, on {{ p.label_made.strftime('%-d %B %Y') }}{% endif %}{% if p.label_confidence is not none %}; overall confidence {{ (p.label_confidence * 100)|round|int }}%{% endif %}.</p>
-{{ how_made('How they come across', p.made.label, p.checked.traits) }}
+<p class="muted">Read from {{ '{:,}'.format(p.labels.words_in_window or 0) }} words they wrote{% if p.label_read %} and the summaries of {{ '{:,}'.format(p.label_read) }} conversation{{ 's' if p.label_read != 1 }}{% endif %}{% if p.label_made and not p.made.label %}, on {{ p.label_made.strftime('%-d %B %Y') }}{% endif %}.</p>
+{{ how_made('How they come across', p.made.label, p.checked.traits, p.label_confidence) }}
 </div>
 {% endif %}
 {% if p.emotions %}{% set e = p.emotions %}

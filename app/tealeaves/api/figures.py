@@ -649,7 +649,7 @@ def model_readings(conn, pid: int, labels: dict | None) -> dict | None:
             for k, name in BIG_FIVE_NAMES.items()]
     five = [t for t in five if t["local"] is not None or t["reviewer"] is not None]
     close = labels.get("closeness") if isinstance(labels.get("closeness"), dict) else {}
-    closeness = {"local": _score(close, 7), "confidence": close.get("confidence"),
+    closeness = {"local": _score(close, 7), "confidence": close.get("confidence"), "cites": len(set(close.get("evidence") or [])),
                  "reviewer": _score(reviewer.get("closeness"), 7)}
     if not five and closeness["local"] is None and closeness["reviewer"] is None:
         return None

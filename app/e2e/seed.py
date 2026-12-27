@@ -156,12 +156,13 @@ def seed(today: date | None = None) -> dict:
             runs.finish(conn, run, "done", {"written": conn.execute(
                 "SELECT count(*) FROM findings WHERE run_id = %s", (run,)).fetchone()[0]}, models, versions)
 
-        def finding(kind, pid, chat_id, payload, session_id=None, run=None):
+        def finding(kind, pid, chat_id, payload, session_id=None, run=None, read=None):
             conn.execute(
                 """INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version,
-                                         payload, run_id)
-                   VALUES (%s, %s, %s, %s, %s, 'local', 'local-reader', 'v1', %s::jsonb, %s)""",
-                (kind, f"{kind}|{pid}|{session_id}", pid, chat_id, session_id, json.dumps(payload), run))
+                                         payload, run_id, input_ref)
+                   VALUES (%s, %s, %s, %s, %s, 'local', 'local-reader', 'v1', %s::jsonb, %s, %s::jsonb)""",
+                (kind, f"{kind}|{pid}|{session_id}", pid, chat_id, session_id, json.dumps(payload), run,
+                 json.dumps({"session_ids": read}) if read else None))
 
         topics = {"Mei Ling Tan": ["weekend plans", "the new flat"], "Darren Koh": ["badminton"],
                   "Priya Nair": ["work trips", "recipes"]}
@@ -190,11 +191,11 @@ def seed(today: date | None = None) -> dict:
                 "big_five": _big_five(name, rating),
                 "communication_style": {"directness": rating(3), "warmth": rating(4, "see you soon!"),
                                         "verbosity": rating(2), "humour_frequency": rating(3)},
-                "responsiveness": rating(4), "closeness": rating(2 + len(name) % 5), "interests": ["food", "travel"],
+                "responsiveness": rating(4), "closeness": {**rating(2 + len(name) % 5), "evidence": sids[:3]}, "interests": ["food", "travel"],
                 "values": [{"value": "family"}, {"value": "reliability"}], "words_in_window": 4200,
                 "conflict_handling": {"style": checks.CONFLICT_STYLES[len(name) % 5], "confidence": 0.5,
                                       "evidence": sids[:1], "support": "weak"},
-                "confidence": 0.72}, run=run)
+                "confidence": 0.72}, run=run, read=sids[:12])
             end_run(run)
             conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', %s)",
                          (datetime.combine(today - timedelta(days=150), datetime.min.time(), timezone.utc), pid,

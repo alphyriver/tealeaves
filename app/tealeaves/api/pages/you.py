@@ -26,7 +26,7 @@ def you(request: Request):
         self_ = {"id": me, "name": name[0], "picture": photos.shown(conn, c, [me]).get(me)} if name else None
         today = datetime.now(tz).date()
         prof = conn.execute(
-            """SELECT payload, confidence, created_at FROM findings
+            """SELECT payload, confidence, created_at, jsonb_array_length(input_ref->'session_ids') FROM findings
                WHERE kind = 'self_profile' AND superseded_by IS NULL ORDER BY created_at DESC LIMIT 1""").fetchone()
         made = runs._made(conn, """WHERE f.id = (SELECT id FROM findings WHERE kind = 'self_profile'
                                     AND superseded_by IS NULL ORDER BY created_at DESC LIMIT 1)""", (), tz)
@@ -39,7 +39,7 @@ def you(request: Request):
     labels = prof[0] if prof else None
     big_five = [{"name": traits.TRAIT_NAMES[t], "score": v} for t, v in traits.model_big_five(labels).items()]
     return render(request, "you.html", self_=self_, labels=labels, confidence=prof[1] if prof else None,
-                  made_at=prof[2] if prof else None, made=made, summary=summary,
+                  made_at=prof[2] if prof else None, read=prof[3] if prof else None, made=made, summary=summary,
                   traits=_traits(labels) if labels else [], big_five=big_five,
                   by_contact=[x for x in (labels or {}).get("style_by_contact") or [] if isinstance(x, dict)][:8],
                   style=style, style_total=style_total, follow_ups=groups)
