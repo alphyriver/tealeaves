@@ -107,6 +107,7 @@ def test_the_sweep_cache_knows_a_model_by_its_gateway_and_alias_and_stays_bounde
     from types import SimpleNamespace
 
     from tealeaves.privacy import anonymiser as an
+    from tealeaves.privacy import gate
     an._sweep_cache_clear()
     calls = []
 
@@ -118,6 +119,18 @@ def test_the_sweep_cache_knows_a_model_by_its_gateway_and_alias_and_stays_bounde
     an._sweep_cached(model("a"), "same text")  # a new client for the same model: answered from the cache
     an._sweep_cached(model("b"), "same text")  # another model: asked again
     assert calls == ["a", "b"]
+    # the model behind the name (#457): another one is asked again, and nothing is kept or read while it can't be told
+    behind = {}
+    monkeypatch.setattr(gate, "reader_model", lambda c: behind["now"])
+    for now, asked in (({"model": "x", "revision": "1"}, 1), ({"model": "x", "revision": "1"}, 0),
+                       ({"model": "x", "revision": "2"}, 1), ({"model": "y", "revision": "1"}, 1), (None, 1), (None, 1),
+                       ({"model": "x", "revision": "1"}, 0)):
+        behind["now"] = now
+        calls.clear()
+        client = model("a")
+        client.c = object()
+        an._sweep_cached(client, "same text")
+        assert len(calls) == asked, now
     monkeypatch.setattr(an, "SWEEP_CACHE_SIZE", 2)
     for n in range(5):
         an._sweep_cached(model("a"), f"text {n}")
