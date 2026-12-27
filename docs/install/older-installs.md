@@ -6,7 +6,7 @@ removed in a later release, whose notes will say so.
 
 ## Updating it
 
-1. Read the [release notes](https://github.com/alphyriver/tealeaves/blob/main/CHANGELOG.md), take a [backup](../guides/backups.md), and check out the new version's tag.
+1. Read the [release notes](https://github.com/kissahq/tealeaves/blob/main/CHANGELOG.md), take a [backup](../guides/backups.md), and check out the new version's tag.
 2. From the `app` folder, add the secret files a new version mounts. The script keeps the files you have. Without it,
     `docker compose up` can stop with "bind source path does not exist":
 
@@ -21,7 +21,7 @@ removed in a later release, whose notes will say so.
     docker compose --profile ollama up -d
     ```
 
-    To run the released images instead of building, set `TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves/app` and
+    To run the released images instead of building, set `TEALEAVES_IMAGE=ghcr.io/kissahq/tealeaves/app` and
     `TEALEAVES_TAG` to the version in `app/.env`, and run `docker compose pull` and
     `docker compose --profile ollama up -d --no-build` here.
 

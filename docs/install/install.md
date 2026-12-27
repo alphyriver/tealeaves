@@ -6,14 +6,14 @@
 # Installing with Docker Compose
 
 Four steps to a running app, from the released images. Check the [requirements](requirements.md) first. To look around on
-invented data before that, run the [demo](https://github.com/alphyriver/tealeaves/blob/main/README.md#try-it-with-demo-data).
+invented data before that, run the [demo](https://github.com/kissahq/tealeaves/blob/main/README.md#try-it-with-demo-data).
 
-1. **Make a folder and download two files** of the [latest release](https://github.com/alphyriver/tealeaves/releases/latest):
+1. **Make a folder and download two files** of the [latest release](https://github.com/kissahq/tealeaves/releases/latest):
 
     ```bash
     mkdir tealeaves && cd tealeaves
-    curl -fsSLo docker-compose.yml https://github.com/alphyriver/tealeaves/releases/latest/download/compose.yaml
-    curl -fsSLo .env https://github.com/alphyriver/tealeaves/releases/latest/download/example.env
+    curl -fsSLo docker-compose.yml https://github.com/kissahq/tealeaves/releases/latest/download/compose.yaml
+    curl -fsSLo .env https://github.com/kissahq/tealeaves/releases/latest/download/example.env
     ```
 
     You should see both with `ls -A`: `.env` and `docker-compose.yml`.
