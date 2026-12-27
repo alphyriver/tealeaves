@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import time
 from datetime import date, datetime, time as dtime
 from zoneinfo import ZoneInfo
@@ -82,9 +83,9 @@ ADDRESS = "metrics.victoriametrics_url"
 
 
 def _plain(url: str) -> str:
-    """The address without a name and password in it, to keep and to show."""
+    """The address without a name and password in it, to keep and to show, also where the http:// was forgotten."""
     head, sep, rest = url.rpartition("@")
-    return head.split("//")[0] + "//" + rest if sep and "//" in head else url
+    return (re.match(r"(https?://)?", head, re.I)[0] + rest) if sep else url
 
 
 def _sent_before(conn, jobs_count: bool = True) -> bool:

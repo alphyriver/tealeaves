@@ -58,11 +58,15 @@ def test_the_time_left_goes_by_the_pace_now_not_an_hours_average(conn):
     _summaries(conn, 10)
     assert figures._pace(conn) == 0  # one says nothing about pace yet
     conn.execute("DELETE FROM findings")
-    _summaries(conn, 1, 1201)
-    assert 2.9 <= figures._pace(conn) <= 3  # the second took 20 minutes
+    _summaries(conn, 1, 31)
+    assert 119 <= figures._pace(conn) <= 121  # nor two, where the model runs two jobs at once: they finished together
+    assert figures._pace(conn, slots=2) == 0
     conn.execute("DELETE FROM findings")
-    _summaries(conn, 1200, 3700, 3 * 3600 + 60)
-    assert 1.4 <= figures._pace(conn) <= 1.5  # a slow model: 2,500 seconds for one, and the next isn't late yet
+    _summaries(conn, 1, 1201)
+    assert figures._pace(conn) == 0  # a slow model or one that was down: one long wait doesn't tell
+    conn.execute("DELETE FROM findings")
+    _summaries(conn, 1200, 3700, 6200, 3 * 3600 + 60)
+    assert 1.4 <= figures._pace(conn) <= 1.5  # a slow model: 2,500 seconds for each, and the next isn't late yet
     conn.execute("DELETE FROM findings")
     # ten in the slow first part of the hour, then one every four seconds
     _summaries(conn, *range(3500, 500, -300), *range(4, 164, 4))
@@ -89,6 +93,33 @@ def test_the_time_left_leaves_a_pause_out(conn):
     conn.execute("DELETE FROM findings")
     _summaries(conn, *range(700, 4200, 700), *range(3504, 3604, 4))  # nor is one that just got much slower
     assert figures._pace(conn) < 40  # 900 an hour before
+
+
+def test_the_time_left_knows_a_slow_pair_from_a_pause(conn):
+    """Two summaries written side by side finish together: 5 seconds, 15 minutes, 5 seconds (#430)."""
+    from tealeaves.api import figures
+
+    def pairs(first, n):
+        return [first + 905 * i + late for i in range(n) for late in (0, 5)]
+    for last in (3, 400, 890):  # the next pair is due 15 minutes after the last one
+        _summaries(conn, *pairs(last, 6))
+        assert 7 <= figures._pace(conn, slots=2) <= 10  # two every 15 minutes
+        conn.execute("DELETE FROM findings")
+    _summaries(conn, *pairs(3, 1))
+    assert figures._pace(conn, slots=2) == 0  # one pair says nothing yet
+    conn.execute("DELETE FROM findings")
+    _summaries(conn, *pairs(3, 1), *pairs(6003, 5))  # the first pair after an outage: go by those before it
+    assert 7 <= figures._pace(conn, slots=2) <= 10
+
+
+def test_no_time_left_right_after_an_outage(conn):
+    from tealeaves.api import figures
+    for ages in ((5, 7000), (5, 9, 7000), (5, 7000, 7004), (5, 9, 13, 7000, 7004)):
+        _summaries(conn, *ages)
+        assert figures._pace(conn) == 0, ages  # too few on either side of it
+        conn.execute("DELETE FROM findings")
+    _summaries(conn, 4, 8, 12, 16, 20, 7000)
+    assert 890 <= figures._pace(conn) <= 901
 
 
 def test_the_pace_counts_the_time_the_model_takes(conn):
@@ -637,3 +668,22 @@ def test_status_says_that_times_are_in_utc_until_a_zone_is_set(conn, monkeypatch
     assert "TEALEAVES__TIMEZONE=UTC" in cfg.env_lines(cfg.Config.load(conn))  # and kept on a move to .env
     monkeypatch.setenv("TEALEAVES__TIMEZONE", "")
     assert said in _status()
+
+
+@pytest.mark.parametrize("address, kept", [
+    ("http://user:pw@vm:8428", "http://vm:8428"), ("HTTPS://user:p@w@vm", "HTTPS://vm"),
+    ("user:pw@vm:8428", "vm:8428"), ("user:p//w@vm:8428", "vm:8428"), ("htp://user:pw@vm", "vm"),
+    ("vm:8428", "vm:8428"), ("http://vm:8428", "http://vm:8428")])
+def test_an_address_is_kept_and_shown_without_its_password(address, kept):
+    from tealeaves.metrics import push
+    assert push._plain(address) == kept
+
+
+def test_a_failed_delete_shows_no_password_of_an_address_without_http(conn, monkeypatch, caplog):
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "user:hush@vm:8428")
+    cfg.set_state(conn, push.SENT_TO, {"vm:8428": [7]})
+    conn.commit()
+    note = push.forget_people(cfg.Config.load(conn), [7])
+    assert "vm:8428" in note and "vm:8428" in caplog.text and "hush" not in f"{note}{caplog.text}{cfg.get_state(conn, push.LEFT)}"

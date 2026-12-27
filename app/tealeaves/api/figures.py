@@ -355,35 +355,44 @@ def everyone_quieter(conn, today: date, tz: str, weeks: int = 52) -> str | None:
 
 
 PACE_SUMMARIES = 30  # the time left goes by the pace of at most this many of the newest summaries
-PAUSE_SECONDS = 600  # no summary for longer than this, and than five times what they took since, was a pause
+PAUSE_SECONDS = 600  # no summary for longer than this, and than five times the longest wait near it, was a pause
+A_FULL_TURN = 4  # model jobs run at most four at once (worker.model_slots), so this many waits in a row hold a whole one
 
 
-def _pace(conn) -> float:
-    """Summaries an hour while the model works, from the time between the newest summaries of the last three hours
-    (#430). A pause isn't work, so it is left out, and what came before it doesn't count: the model was down, had other
-    work, or had nothing to do. An average of the whole hour would keep an earlier, slower stretch in the time left
-    long after it ended. A summary that is taking longer than they usually do slows the pace, until it is a pause too."""
+def _pace(conn, slots: int = 1) -> float:
+    """Summaries an hour while the model works, from the waits between the newest summaries of the last three hours
+    (#430). 0 when that can't be told yet. A pause isn't work, so it is left out, and what came before it doesn't count:
+    the model was down, had other work, or had nothing to do. An average of the whole hour would keep an earlier, slower
+    stretch in the time left long after it ended. A summary that is taking longer than they usually do slows the pace,
+    until it is a pause too.
+
+    Summaries written side by side finish together, so the waits go 5 seconds, 15 minutes, 5 seconds. A pause is therefore
+    one that is far longer than the longest wait near it, not than the usual one."""
     ages = [float(a) for (a,) in conn.execute(
         """SELECT extract(epoch FROM now() - created_at) FROM findings
            WHERE kind = 'summary' AND created_at > now() - interval '3 hours' ORDER BY created_at DESC LIMIT %s""",
         (PACE_SUMMARIES,))]
-    gaps = [older - newer for newer, older in zip(ages, ages[1:])]  # newest first
-    if not gaps:
+    waits = [older - newer for newer, older in zip(ages, ages[1:])]  # newest first
+
+    def pause(wait: float, near: list[float]) -> bool:
+        return wait > max(PAUSE_SECONDS, 5 * max(near, default=0))
+
+    work: list[list[float]] = [[]]  # the waits between two pauses, newest first
+    for i, wait in enumerate(waits):
+        since = work[-1][-A_FULL_TURN:]
+        if pause(wait, since if len(since) == A_FULL_TURN else work[-1] + waits[i + 1:i + 1 + A_FULL_TURN]):
+            work.append([])
+        else:
+            work[-1].append(wait)
+    # Too few summaries since a pause say nothing yet: go by those before it. With no pause, the first few have to do.
+    enough = slots if len(work) == 1 else A_FULL_TURN
+    counted = next((w for w in work if len(w) >= enough), None)
+    if not counted:
         return 0.0
-
-    def pause(gap: float, others: list[float]) -> bool:
-        return gap > max(PAUSE_SECONDS, 5 * statistics.median(others or [gap]))
-
-    just_back = pause(gaps[0], gaps[1:2])  # one summary since the pause says nothing yet: go by those before it
-    work = [gaps[just_back]]
-    for gap in gaps[just_back + 1:]:
-        if pause(gap, work):
-            break
-        work.append(gap)
-    seconds = sum(work)
-    if not just_back and not pause(ages[0], work):
-        seconds += max(0.0, ages[0] - seconds / len(work))
-    return len(work) * 3600 / max(seconds, 0.001)
+    seconds = sum(counted)
+    if counted is work[0] and not pause(ages[0], counted[:A_FULL_TURN]):
+        seconds += max(0.0, ages[0] - seconds / len(counted))
+    return len(counted) * 3600 / max(seconds, 0.001)
 
 
 def pipeline(conn) -> dict:
@@ -397,6 +406,7 @@ def pipeline(conn) -> dict:
            LEFT JOIN (SELECT DISTINCT message_id FROM message_scores) s ON s.message_id = m.id
            WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'""").fetchone()
     from ..analysis.llm_jobs import current_model
+    from ..worker import model_slots
 
     c = cfg.Config.load(conn)
     skipped_sql = tiny.skipped_sql(c)
@@ -432,7 +442,7 @@ def pipeline(conn) -> dict:
         arrived = conn.execute("SELECT count(*) FROM messages WHERE import_id = %s", (row[0],)).fetchone()[0]
         importing = {"id": row[0], "what": "Telegram pull" if row[1] == "api" else (row[2] or "upload"),
                      "new": arrived, "chats_total": row[3], "chats_done": row[4]}
-    per_hour = _pace(conn)
+    per_hour = _pace(conn, model_slots(c))
 
     def pct(a, b):
         return 100 if not b else min(100, round(a / b * 100))
