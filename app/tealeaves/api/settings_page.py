@@ -47,8 +47,7 @@ class Section:
 
 
 ROUTE_ROWS = [("session_summary", "Summaries"), ("person_labels", "How someone comes across"),
-              ("open_loops", "Open loops"), ("topics", "Topics"), ("self_profile", "Your own profile"),
-              ("ask", "Questions you ask")]
+              ("open_loops", "Open loops"), ("topics", "Topics"), ("self_profile", "Your own profile")]
 
 CHECK_ROWS = [("check_labels", "Conversation labels"), ("check_short", "Short conversations"),
              ("check_pairs", "Model comparison pairs"), ("check_traits", "Trait ratings"),
@@ -130,7 +129,8 @@ SECTIONS = [
             [Field("analysis.outside.require_preview", "choice", "Asking before a send",
                    choices=(("per_job_type", "Approve a kind for 30 days"), ("always", "Ask about every request")))],
             outside=True),
-        Row("routes", "Where each job runs", "Your own model or the outside model, job by job.",
+        Row("routes", "Where each job runs", "Your own model or the outside model, job by job. Questions you ask are always answered by "
+            "your own model.",
             [Field(f"analysis.routes.{j}", "choice", words, choices=(("local", "Own model"), ("outside", "Outside model")))
              for j, words in ROUTE_ROWS],
             outside=True),

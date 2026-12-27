@@ -195,10 +195,10 @@ def _requests(on: bool) -> None:
         for i in range(60):
             conn.execute("""INSERT INTO outbound_log (at, destination, purpose, payload_hash, token_count, approved_by,
                                                       what, size_bytes, caught)
-                            VALUES (now() - %s * interval '5 hours', 'outside', 'person_labels', 'demo-sent', %s, %s,
+                            VALUES (now() - %s * interval '5 hours', 'outside', 'outside:person_labels', 'demo-sent', %s, %s,
                                     %s, %s, %s)""",
                          (i + 1, 1400 + 130 * (i % 7), "preview" if i % 3 == 0 else "job_type_approval",
-                          f"How someone comes across: {20 + i % 9} messages", 5600, 2 if i % 4 == 1 else 0))
+                          outbound.describe("outside:person_labels", {"system": "", "user": ""}), 5600, 2 if i % 4 == 1 else 0))
 
 
 LONG_NAMES = ("Maximiliana-Konstantina Featherstonehaugh-Cholmondeley van der Westhuizen",
