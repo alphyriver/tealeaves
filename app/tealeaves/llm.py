@@ -101,7 +101,9 @@ class LLM:
         key = cfg.read_secret("litellm_master_key", required=False) or "sk-local"
         self.timeout = float(c.get("llm.timeout_seconds") or 600)
         self._key = key
-        self.http = self._gateway(direct=self._gateway_here())
+        self._direct = self._straight(names=True)
+        self.http = self._gateway(self._direct)
+        self._other: httpx.Client | None = None  # the other way, once a call needs it
         self.local_alias = c.get("analysis.models.local") or "local-reader"
         self.outside_alias = c.get("analysis.models.outside") or "outside-reader"
         self.embed_alias = embed_alias(c)
@@ -121,23 +123,24 @@ class LLM:
 
     # ---------------------------------------------------------------- the way to the gateway
 
-    def _gateway_here(self) -> bool:
+    def _straight(self, names: bool) -> bool:
+        """Whether a request goes past any proxy that the environment names. names: whether its text may hold some."""
         from .privacy import gate
-        return gate.gateway_place(self.c) == "lan"
+        place = gate.gateway_place(self.c)
+        return place != "outside" if names else place == "lan"
 
     def _gateway(self, direct: bool) -> httpx.Client:
-        self._direct = direct
-        return httpx.Client(base_url=self.base, timeout=self.timeout, trust_env=not direct,
-                            headers={"Authorization": f"Bearer {self._key}"})
+        from .privacy import gate
+        return httpx.Client(base_url=self.base, timeout=self.timeout, headers={"Authorization": f"Bearer {self._key}"},
+                            **(gate.straight() if direct else {}))
 
     def _post(self, path: str, body: dict, direct: bool) -> httpx.Response:
-        """direct: past any proxy that HTTP_PROXY or ALL_PROXY names, for a gateway on your network: a proxy elsewhere
-        would read the names in the text (#467). It can change while this runs, as when a name can't be looked up at
-        first."""
-        if direct != self._direct:
-            self.http.close()
-            self.http = self._gateway(direct)
-        return self.http.post(path, json=body)
+        """direct: past any proxy that HTTP_PROXY or ALL_PROXY names (gate.straight). It can change while this runs, as when
+        a name can't be looked up at first, and slots-check sends from several threads: so both ways stay open."""
+        if direct == self._direct:
+            return self.http.post(path, json=body)
+        self._other = self._other or self._gateway(direct)
+        return self._other.post(path, json=body)
 
     # ---------------------------------------------------------------- context size and token counts (#81)
 
@@ -160,7 +163,7 @@ class LLM:
             return None
         key = cfg_mod.read_secret("model_server_api_key", required=False)
         try:
-            r = httpx.get(root + path, timeout=5, trust_env=gate.by_proxy(root), headers={"Authorization": f"Bearer {key}"} if key else {})
+            r = httpx.get(root + path, timeout=5, **gate.way_to(root), headers={"Authorization": f"Bearer {key}"} if key else {})
             r.raise_for_status()
             return r.json()
         except Exception:
@@ -178,6 +181,7 @@ class LLM:
         the next model has the GPU to itself (#175). Returns the models asked to unload. Best-effort: Ollama, other
         servers and a server that refuses are left alone."""
         from . import config as cfg_mod
+        from .privacy import gate
         root = self._server_root()
         names = self.loaded_models() if root else []
         if not names:
@@ -186,7 +190,8 @@ class LLM:
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         for name in names:
             try:
-                httpx.post(root + "/models/unload", json={"model": name}, timeout=30, headers=headers).raise_for_status()
+                httpx.post(root + "/models/unload", json={"model": name}, timeout=30, headers=headers,
+                           **gate.way_to(root)).raise_for_status()
             except Exception:
                 log.warning("the model server didn't unload %s", name)
         deadline = time.monotonic() + wait
@@ -265,13 +270,14 @@ class LLM:
             root = self._server_root()
             if root and self._counts_on_your_network(root):
                 from . import config as cfg_mod
+                from .privacy import gate
                 key = cfg_mod.read_secret("model_server_api_key", required=False)
                 body = {"content": text}
                 server_model = self.server_id(model or self.local_alias)
                 if server_model:
                     body["model"] = server_model
                 try:
-                    r = httpx.post(root + "/tokenize", json=body, timeout=10, trust_env=False,  # on your network
+                    r = httpx.post(root + "/tokenize", json=body, timeout=10, **gate.straight(),
                                    headers={"Authorization": f"Bearer {key}"} if key else {})
                     if r.status_code == 404:
                         self._tokenize = False  # not this server: estimate from here on
@@ -361,7 +367,7 @@ class LLM:
         for attempt in range(3):
             t0 = time.monotonic()
             try:
-                r = self._post("/chat/completions", body, direct=self._gateway_here())
+                r = self._post("/chat/completions", body, direct=self._straight(names=local))
             except httpx.ReadTimeout as e:  # asked once: another wait as long would hold up the jobs behind this one
                 raise self._no_answer(e, local) from e
             except httpx.HTTPError as e:

@@ -386,7 +386,7 @@ def test_remote_detector_asks_the_service_in_batches(monkeypatch):
     import httpx
     sent = []
 
-    def post(url, json, timeout, trust_env):
+    def post(url, json, timeout, **way):
         sent.append((url, len(json["texts"]), timeout))
         return _Resp({"spans": [[[0, 3, 0.9]] for _ in json["texts"]]})
 
@@ -407,7 +407,7 @@ def test_remote_detector_asks_the_service_in_batches(monkeypatch):
 def test_remote_detector_raises_without_the_text_when_the_service_fails(monkeypatch, answer):
     import httpx
 
-    def post(url, json, timeout, trust_env):
+    def post(url, json, timeout, **way):
         if isinstance(answer, Exception):
             raise answer
         return answer

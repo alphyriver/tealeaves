@@ -299,17 +299,30 @@ def test_a_gateway_outside_your_network_may_need_the_proxy(proxied, monkeypatch)
     assert way == {"straight": [], "by proxy": ["/v1/chat/completions"]}
 
 
-def test_a_gateway_that_can_be_looked_up_later_is_asked_past_the_proxy_from_then_on(proxied, monkeypatch):
+def test_text_with_names_waits_when_only_the_proxy_could_find_the_gateway(proxied, monkeypatch):
+    """Also for a moment, as while its container is replaced: the text would hold names by then."""
     way, _find = proxied
     monkeypatch.setenv("LLM_BASE_URL", "http://gateway.internal:4000/v1")
     client = llm_mod.LLM(_cfg())
-    client.chat(client.local_alias, [{"role": "user", "content": "Person_001"}])
-    assert way["straight"] == []
-    monkeypatch.setattr(gate.socket, "getaddrinfo", lambda host, *a, **kw: [(2, 1, 6, "", ("172.18.0.4", 0))])
-    way["by proxy"].clear()
-    client.embed([SECRET])
     client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
-    assert way["by proxy"] == []
+    assert way == {"straight": ["/v1/chat/completions"], "by proxy": []}  # a real one isn't found that way
+    client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}])
+    assert way["by proxy"] == ["/v1/chat/completions"]
+    client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
+    assert way["by proxy"] == ["/v1/chat/completions"]
+
+
+def test_certificates_from_the_environment_still_count(monkeypatch, tmp_path):
+    import certifi
+    monkeypatch.delenv("SSL_CERT_DIR", raising=False)
+    monkeypatch.delenv("SSL_CERT_FILE", raising=False)
+    assert gate.straight() == {"trust_env": False}
+    monkeypatch.setenv("SSL_CERT_FILE", certifi.where())
+    assert gate.straight()["verify"].cert_store_stats()["x509_ca"] > 1
+    monkeypatch.delenv("SSL_CERT_FILE")
+    monkeypatch.setenv("SSL_CERT_DIR", str(tmp_path))
+    assert gate.way_to("http://192.168.1.20")["verify"].cert_store_stats()["x509_ca"] == 0
+    assert gate.way_to("http://8.8.8.8") == {}
 
 
 # ---------------------------------------------------------------- the jobs

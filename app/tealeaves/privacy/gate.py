@@ -30,6 +30,7 @@ import ipaddress
 import logging
 import os
 import socket
+import ssl
 import threading
 import time
 from datetime import datetime, timezone
@@ -85,13 +86,13 @@ def _host_place(host: str | None) -> str:
 def route_place(route: dict | None) -> str:
     """Where one LiteLLM route sends requests: lan, outside, unknown (no route, or an address that can't be looked up)
     or unlisted. It is unlisted when it has a stored credential: that can hold an address too, which /model/info doesn't
-    show and LiteLLM can use before the route's own (#467). And when it has fallbacks of its own: LiteLLM follows those for
-    chat even when a request says disable_fallbacks. A base_url can only make it stricter: LiteLLM goes by it for
+    show and LiteLLM can use before the route's own (#467). And when it has fallbacks of its own, which LiteLLM follows for
+    chat even when a request says disable_fallbacks, or a silent model, which gets a copy of each chat. A base_url can only make it stricter: LiteLLM goes by it for
     chat, before api_base, and leaves it out for embeddings."""
     if not route:
         return "unknown"
     places = [address_place(route[k]) for k in ("api_base", "base_url") if route.get(k)]
-    if route.get("credential") or route.get("fallbacks"):
+    if route.get("credential") or route.get("also"):
         places.append("unlisted")
     elif not route.get("api_base"):
         provider = route.get("provider") or str(route.get("model") or "").partition("/")[0]
@@ -109,10 +110,25 @@ def address_place(url: str) -> str:
     return _host_place(host)
 
 
-def by_proxy(url: str) -> bool:
-    """httpx's trust_env for a request to url: whether it may go through a proxy that the environment names. Never to an
-    address on your network, as the proxy may be elsewhere and would read what is sent (#467)."""
-    return address_place(url) != "lan"
+def straight() -> dict:
+    """httpx options for a request that no proxy may see, whatever HTTP_PROXY and ALL_PROXY name: it may be elsewhere,
+    and would read the names in the text (#467). The certificates that the environment names still count."""
+    file, folder = os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR")
+    if not file and not folder:
+        return {"trust_env": False}
+    return {"trust_env": False, "verify": ssl.create_default_context(cafile=file or None, capath=None if file else folder)}
+
+
+def way_to(url: str) -> dict:
+    """httpx options for a request without anyone's words in it: straight to an address on your network, and as the
+    environment says to any other."""
+    return straight() if address_place(url) == "lan" else {}
+
+
+def way_with_names(url: str) -> dict:
+    """The same for text with names in it: a proxy is only for an address that is surely outside, and one that can't be
+    looked up from here doesn't answer then."""
+    return {} if address_place(url) == "outside" else straight()
 
 
 def _strictest(places: list[str]) -> str:
@@ -236,7 +252,8 @@ WHY = {"gateway": "the model gateway, which passes text on to the model {}, is a
        "outside": "the model {} runs at an address outside your network",
        "gateway_unknown": "the address of the model gateway, which passes text on to the model {}, can't be looked up "
                           "from here, so it may be outside your network",
-       "unlisted": "the model gateway doesn't say where the model {} runs",
+       "unlisted": "the model gateway doesn't say where the model {} runs, or has a stored credential or fallbacks for it "
+                   "that can send text elsewhere",
        "unknown": "the address of the model {} can't be looked up from here, so it may be outside your network"}
 
 

@@ -138,12 +138,14 @@ def model_server_models(c) -> dict[str, Any] | None:
     try:
         import httpx
 
+        from .privacy.gate import way_to
+
         if kind == "ollama":
-            tags = httpx.get(f"{url}/api/tags", timeout=3).json().get("models", [])
+            tags = httpx.get(f"{url}/api/tags", timeout=3, **way_to(url)).json().get("models", [])
             models: dict[str, Any] = {m["name"]: (m.get("digest") or "")[:12] for m in tags if m.get("name")}
         else:
             key = cfg.read_secret("model_server_api_key", required=False)
-            r = httpx.get(f"{url if url.endswith('/v1') else url + '/v1'}/models", timeout=3,
+            r = httpx.get(f"{url if url.endswith('/v1') else url + '/v1'}/models", timeout=3, **way_to(url),
                           headers={"Authorization": f"Bearer {key}"} if key else {})
             r.raise_for_status()
             models = {m["id"]: _openai_model(m) for m in r.json().get("data", []) if m.get("id")}
@@ -155,8 +157,8 @@ def model_server_models(c) -> dict[str, Any] | None:
 def litellm_routes(c) -> list[dict[str, Any]] | None:
     """Which model each alias (local-reader, ...) goes to, read from LiteLLM. litellm/config.yaml is covered
     by code_version, but a config of your own (LITELLM_CONFIG) is not, so the run records the routes.
-    Only the alias, model, provider, server address, and whether a stored credential (never its name) and fallbacks of its
-    own are set are kept; keys are never read back. None if LiteLLM is down."""
+    Only the alias, model, provider, server address, and whether a stored credential (never its name) and models that
+    may get its text too are set are kept; keys are never read back. None if LiteLLM is down."""
     try:
         return read_routes(c)
     except Exception:
@@ -173,7 +175,7 @@ def read_routes(c) -> list[dict[str, Any]] | None:
     import httpx
 
     from .privacy import gate
-    r = httpx.get(f"{root}/model/info", headers={"Authorization": f"Bearer {key}"}, timeout=3, trust_env=gate.by_proxy(root))
+    r = httpx.get(f"{root}/model/info", headers={"Authorization": f"Bearer {key}"}, timeout=3, **gate.way_to(root))
     r.raise_for_status()
     said = r.json()
     if not isinstance(said, dict):
@@ -190,8 +192,9 @@ def read_routes(c) -> list[dict[str, Any]] | None:
             route["provider"] = provider
         if params.get("litellm_credential_name"):  # that there is one, which may hold an address; not its name
             route["credential"] = True
-        if any("fallback" in k and v and isinstance(v, (list, dict)) for k, v in params.items()):
-            route["fallbacks"] = True
+        if params.get("silent_model") or any("fallback" in k and v and isinstance(v, (list, dict))
+                                             for k, v in params.items()):
+            route["also"] = True
         routes.append(route)
     return sorted(routes, key=lambda x: (str(x["alias"]), str(x["model"])))
 

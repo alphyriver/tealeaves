@@ -43,7 +43,7 @@ def make_calls(monkeypatch) -> Seen:
     seen = Seen()
     seen.routes = {}
 
-    def fake_get(url, headers=None, timeout=None, trust_env=True):
+    def fake_get(url, headers=None, timeout=None, **way):
         seen.append((url, headers or {}))
         if url not in seen.routes:
             raise httpx.ConnectError("unreachable")
@@ -144,6 +144,7 @@ def test_litellm_routes_keep_alias_model_and_base_only(monkeypatch, secrets):
         {"model_name": "sent-on", "litellm_params": {"model": "ollama/x", "use_litellm_proxy": True}},
         {"model_name": "with-a-spare", "litellm_params": {
             "model": "ollama/x", "fallbacks": [{"model": "openai/y", "api_base": "https://spare.example"}]}},
+        {"model_name": "with-an-echo", "litellm_params": {"model": "ollama/x", "silent_model": "outside-reader"}},
         {"model_name": "with-none", "litellm_params": {"model": "ollama/x", "fallbacks": [], "fallback_on_x": True}},
     ]}
     out = runs.litellm_routes(Config(DEFAULTS))
@@ -153,7 +154,8 @@ def test_litellm_routes_keep_alias_model_and_base_only(monkeypatch, secrets):
         {"alias": "outside-reader", "model": "anthropic/claude-sonnet-5-5", "credential": True},
         {"alias": "renamed", "model": "ollama/x", "provider": "openai"},
         {"alias": "sent-on", "model": "ollama/x", "provider": "litellm_proxy"},
-        {"alias": "with-a-spare", "model": "ollama/x", "fallbacks": True},
+        {"alias": "with-a-spare", "model": "ollama/x", "also": True},
+        {"alias": "with-an-echo", "model": "ollama/x", "also": True},
         {"alias": "with-none", "model": "ollama/x"},
     ]
     assert "my-account" not in repr(out)
