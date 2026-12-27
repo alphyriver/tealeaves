@@ -24,7 +24,7 @@ from pathlib import Path
 from croniter import croniter
 
 from . import config as cfg
-from . import db, logs, photos
+from . import db, logs, photos, schedules
 from .importers import export_archive, telegram_desktop, telegram_html
 from .importers.common import recover_interrupted
 
@@ -195,7 +195,7 @@ def main() -> None:
     with db.tx() as conn:
         c = cfg.Config.load(conn)
     tz = cfg.tz(c)
-    schedule = c.get("import.schedule") or "0 3 * * *"
+    schedule = c.get("import.schedule") or schedules.PULL
     it = croniter(schedule, datetime.now(tz))
     next_pull = it.get_next(datetime)
     log.info("importer up; inbox %s; API pull %s (next %s)", c.get("import.inbox_dir"),
@@ -203,8 +203,8 @@ def main() -> None:
     while True:
         with db.tx() as conn:
             c = cfg.Config.load(conn)
-        if (c.get("import.schedule") or "0 3 * * *") != schedule:  # changed on the settings page
-            schedule = c.get("import.schedule") or "0 3 * * *"
+        if (c.get("import.schedule") or schedules.PULL) != schedule:  # changed on the settings page
+            schedule = c.get("import.schedule") or schedules.PULL
             next_pull = croniter(schedule, datetime.now(tz)).get_next(datetime)
             log.info("pull schedule is now %s (next %s)", schedule, next_pull)
         try:

@@ -416,7 +416,7 @@ def test_a_waiting_question_says_where_it_is_in_line_and_keeps_itself_current(co
     cfg.set_ui_setting(conn, "analysis.llm_hours", "01:00-07:00")
     conn.commit()
     page = _client().get(f"/ask/{qid}").text
-    assert "Next in line for the model." in page and "Model jobs run only between 01:00-07:00." in page
+    assert "Next in line for the model." in page and "Questions are answered between 01:00 and 07:00, UTC time." in page
     conn.execute("UPDATE jobs SET status = 'running' WHERE type = 'ask'")
     conn.commit()
     assert "reading the closest conversation summaries now" in _client().get(f"/ask/{qid}").text

@@ -80,9 +80,21 @@ once() {
   say "backed up to $name ($bytes bytes)"
 }
 
+# When this service runs, for Settings: its clock is TZ, which can differ from the app's. Tried again until it is kept,
+# since on a first start the app may still be making the tables.
+record_schedule() {
+  until sql -v at="$AT" -v tz="${TZ:-UTC}" 2>/dev/null <<'SQL'
+INSERT INTO settings (key, value, source)
+VALUES ('state.backup_schedule', jsonb_build_object('at', :'at', 'tz', :'tz'), 'state')
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE settings.value IS DISTINCT FROM EXCLUDED.value;
+SQL
+  do sleep 30; done
+}
+
 run() {
   [[ "$AT" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { say "BACKUP_AT must be HH:MM, not $AT"; exit 1; }
   say "backing up every night at $AT ($(date +%Z))"
+  record_schedule &
   while true; do
     local now next
     now=$(date +%s)

@@ -12,6 +12,8 @@ At `BACKUP_AT` (02:30 by default, in `TZ`, which is UTC unless `.env` sets it, f
 4. deletes all but the newest 7 daily and 4 weekly copies. `BACKUP_KEEP_DAILY` (at least 1) and `BACKUP_KEEP_WEEKLY` (0 for none) in `.env` change how many; run `docker compose up -d backup` after changing them;
 5. records the backup's start, end and size, or why it failed, in the `backups` table.
 
+**Settings > Schedules** shows when the next one runs and in which time zone, and says so when that isn't the one the rest of tealeaves uses.
+
 The Status page shows when the last backup finished and how large it was. It warns when the last try failed, or when the newest good backup is 2 days old or more. A backup still marked as running after 6 hours counts as failed.
 
 Only the public key is on the server. A backup can be written there but not read there, so someone with the server's disk can't open the backups either.

@@ -344,6 +344,7 @@ def _deploy(on: bool) -> None:
 ENV_SET = {"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "4", "TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM": "false",
            "TEALEAVES__FILTERS__INCLUDE_CHANNELS": "true",
            "TEALEAVES__LLM__MODEL_SERVER__KIND": "openai", "TEALEAVES__LLM__MODEL_SERVER__URL": "http://192.168.1.20:8080"}
+ENV_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ANALYSIS__LLM_HOURS": "22:00-06:00"}
 ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
 
 
@@ -466,6 +467,11 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-account-dark", "/settings/account", {"dark": True}),
         ("settings-importing", "/settings/importing", {}),
         ("settings-importing-dark", "/settings/importing", {"dark": True}),
+        ("settings-schedules", "/settings/schedules", {}),
+        ("settings-schedules-dark", "/settings/schedules", {"dark": True}),
+        ("settings-schedules-hours", "/settings/schedules", {"choose": 'input[name="analysis.llm_hours"][value=between]'}),
+        ("settings-schedules-zones", "/settings/schedules", {"env": ENV_ZONE}),  # the backup's clock is another one (#396)
+        ("settings-schedules-zones-dark", "/settings/schedules", {"dark": True, "env": ENV_ZONE}),
         ("settings-analysis", "/settings/analysis", {}),
         ("settings-analysis-dark", "/settings/analysis", {"dark": True}),
         ("settings-sharing", "/settings/sharing", {}),

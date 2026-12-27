@@ -14,7 +14,7 @@ WORK=$(mktemp -d)
 PORT=${PORT:-55433}
 PORT2=${PORT2:-$((PORT + 1))}   # the second, empty server
 cleanup() {
-  docker rm -fv "$RUN-db" "$RUN-new" >/dev/null 2>&1 || true
+  docker rm -fv "$RUN-db" "$RUN-new" "$RUN-nightly" >/dev/null 2>&1 || true
   docker network rm "$RUN" >/dev/null 2>&1 || true
   docker run --rm -v "$WORK:/work" --entrypoint rm "$PG_IMAGE" -rf /work/backups /work/key.txt >/dev/null 2>&1 || true
   rm -rf "$WORK"
@@ -151,6 +151,18 @@ DATABASE_URL=$NEW_URL python3 -m tealeaves import-file "$WORK/later.json" >/dev/
 [ "$(psql_new tealeaves "SELECT count(*) FROM messages")" -gt "$(cut -d'|' -f3 <<<"$NEW")" ] \
   || { echo "an import on the new server added no messages"; exit 1; }
 docker rm -fv "$RUN-new" >/dev/null
+
+echo "== The service says when it runs"
+docker run -d --name "$RUN-nightly" --network "$RUN" --user 999:999 --group-add 10001 -e PGHOST=postgres \
+  -e TZ=Europe/Berlin -e BACKUP_AT=04:15 -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
+  -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" \
+  -v "$WORK/backups:/backups" --entrypoint tealeaves-backup.sh "$PG_IMAGE" run >/dev/null
+for _ in $(seq 1 30); do
+  SAID=$(psql_db tealeaves "SELECT value->>'at' || ' ' || (value->>'tz') FROM settings WHERE key = 'state.backup_schedule'")
+  [ -n "$SAID" ] && break; sleep 1
+done
+docker rm -f "$RUN-nightly" >/dev/null
+[ "$SAID" = "04:15 Europe/Berlin" ] || { echo "the backup service didn't record when it runs: $SAID"; exit 1; }
 
 echo "== Only the newest 7 daily and 4 weekly copies stay"
 in_backups '

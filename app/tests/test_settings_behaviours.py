@@ -91,10 +91,7 @@ def test_outside_the_hours_model_jobs_wait_and_the_rest_run(conn):
 @needs_db
 def test_the_rows_show_on_their_sections(conn):
     client = _client()
-    page = client.get("/settings/analysis").text
-    assert re.search(r'<option value="None" selected>Whenever there&#39;s work</option>', page)
-    client.post("/settings/analysis", data={"analysis.llm_hours": "01:00-07:00"})
-    assert 'value="01:00-07:00" selected>Only 01:00 to 07:00' in client.get("/settings/analysis").text
+    assert "Hours for analysis" in _text(client.get("/settings/schedules").text)
     assert "What your own model reads" in _text(client.get("/settings/sharing").text)
 
 

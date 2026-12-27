@@ -14,7 +14,7 @@ next to <code>session.key</code>, and restart the app. Until then, chats come in
 <div class="addrow"><p><span class="tag agree">Connected</span>
 {%- if running %} Pulling {{ running.chat or 'the chat list' }}{% if running.chats_total %}, {{ running.chats_done }} of {{ running.chats_total }} chats done{% endif %}. {{ "{:,}".format(running.arrived) }} new message{{ 's' if running.arrived != 1 }} so far.
 {%- elif pull_waiting %} A pull is starting. The importer picks it up within a minute.
-{%- else %} {% if next_pull %}Pulls run each night at {{ next_pull.strftime('%H:%M') }}.{% else %}Pulls run only when you ask.{% endif %}
+{%- else %} {% if next_pull %}Pulls run every day at {{ next_pull.strftime('%H:%M') }}, {{ tz }} time.{% else %}Pulls run only when you ask.{% endif %}
 {%- if pulled %} The last one, {{ pulled.when }}, brought {{ "{:,}".format(pulled.new) }} message{{ 's' if pulled.new != 1 }}{% if pulled.chats %} from {{ "{:,}".format(pulled.chats) }} chat{{ 's' if pulled.chats != 1 }}{% endif %}.{% else %} None has finished yet.{% endif %}
 {%- endif %}</p>
 {% if running or pull_waiting %}<a class="button-link" href="/chats#imports">Follow the pull</a>

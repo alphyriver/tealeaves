@@ -80,6 +80,19 @@ def _backup_once(tmp_path, **env) -> subprocess.CompletedProcess:
                                "BACKUP_RECIPIENT_FILE": str(tmp_path / "key"), **env})
 
 
+@needs_db
+def test_the_service_says_when_it_runs_once_the_tables_are_there(tmp_path, conn):
+    """#396: its clock is TZ, not the app's time zone, so Settings shows what this service says of itself."""
+    script = (APP / "postgres" / "backup.sh").read_text()
+    statement = re.search(r"record_schedule\(\) \{.*?<<'SQL'\n(.*?)SQL\n", script, re.S)[1]
+    from tealeaves import config as cfg
+    for at, tz in (("02:30", "Etc/UTC"), ("04:00", "Europe/Berlin"), ("04:00", "Europe/Berlin")):
+        conn.execute(statement.replace(":'at'", "%(at)s::text").replace(":'tz'", "%(tz)s::text"), {"at": at, "tz": tz})
+        assert cfg.get_state(conn, "backup_schedule") == {"at": at, "tz": tz}
+    # it doesn't hold up the nights: the first try can come before the app has made the tables
+    assert re.search(r"record_schedule &\n  while true", script)
+
+
 def _old_copies(tmp_path, n: int = 9) -> None:
     for folder in ("daily", "weekly"):
         (tmp_path / "backups" / folder).mkdir(parents=True)

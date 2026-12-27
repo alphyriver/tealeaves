@@ -12,7 +12,7 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import auth, config as cfg, db, logs, telegram_account as tg
+from ... import auth, config as cfg, db, logs, schedules, telegram_account as tg
 from .. import overview
 from .shared import render
 from .status import _day_and_time, _problems
@@ -88,8 +88,7 @@ def import_page(request: Request, msg: str | None = None, error: str | None = No
     nightly = bool(c.get("import.platforms.telegram.api_pull"))
     next_pull = None
     if nightly:
-        from croniter import croniter
-        next_pull = croniter(c.get("import.schedule") or "0 3 * * *", now).get_next(datetime)
+        next_pull = schedules.next_pull(c, now)
     return render(request, "import.html", creds=tg.api_credentials() is not None, step=step, account=account,
                   running=running, pulled=pulled, next_pull=next_pull, picked=picked, listed=listed, paused=paused,
                   new_chats=new_chats, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)

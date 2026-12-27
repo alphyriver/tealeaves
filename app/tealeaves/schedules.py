@@ -1,0 +1,70 @@
+"""When each part of tealeaves runs, and in which time zone (#396): the daily pull and the hours for analysis, in the app's
+time zone, and the backup service's nightly run, in its own.
+
+The backup service is a container of its own that reads BACKUP_AT and TZ, not config.yaml. It writes both to the
+database when it starts (postgres/backup.sh), so the page shows what that service does and not what it should do.
+"""
+from __future__ import annotations
+
+from datetime import datetime, time, timedelta
+from zoneinfo import ZoneInfo
+
+from croniter import croniter
+
+from . import config as cfg, rebuild
+
+BACKUP = "backup_schedule"  # in app state: {"at": "02:30", "tz": "UTC"}, written by postgres/backup.sh
+PULL = "0 3 * * *"
+
+
+def next_pull(c, now: datetime) -> datetime:
+    """When the next daily pull is due, whether or not nightly pulls are on."""
+    return croniter(c.get("import.schedule") or PULL, now).get_next(datetime)
+
+
+def analysis(c, now: datetime) -> dict | None:
+    """The hours for analysis: {"start", "end", "over" (past midnight), "open" (now), "next" (the next change)}; None when
+    analysis runs whenever there is work."""
+    hours = rebuild.parse_hours(c.get("analysis.llm_hours"))
+    if hours is None:
+        return None
+    is_open = rebuild.in_llm_hours(c, now)
+    return {"start": f"{hours[0]:%H:%M}", "end": f"{hours[1]:%H:%M}", "over": hours[1] < hours[0], "open": is_open,
+            "next": _next(hours[1] if is_open else hours[0], now)}
+
+
+def backup(conn, c, now: datetime) -> dict | None:
+    """The backup service's own schedule: {"at", "tz", "next" (in the app's zone), "differs" (its clock isn't the app's)}.
+    None until a backup service has said it. A zone it can't know is UTC to it, and "unknown" is its name."""
+    said = cfg.get_state(conn, BACKUP)
+    if not isinstance(said, dict) or not (at := _time(said.get("at"))):
+        return None
+    name, unknown = str(said.get("tz") or "UTC"), ""
+    try:
+        zone = ZoneInfo(name)
+    except (KeyError, ValueError, OSError):  # no such zone, or a name that isn't one
+        name, unknown, zone = "UTC", name, ZoneInfo("UTC")
+    # Two names can be one clock (UTC and Etc/UTC); half a year on finds those that part in summer.
+    differs = any(day.utcoffset() != day.astimezone(zone).utcoffset() for day in (now, _later(now, 182)))
+    return {"at": f"{at:%H:%M}", "tz": name, "unknown": unknown, "differs": differs,
+            "next": _next(at, now.astimezone(zone)).astimezone(now.tzinfo)}
+
+
+def when(then: datetime, now: datetime) -> str:
+    """today at 22:00, tomorrow at 03:00, or 3 Jan at 03:00."""
+    days = (then.date() - now.date()).days
+    return f"{('today', 'tomorrow')[days] if days in (0, 1) else f'{then:%-d %b}'} at {then:%H:%M}"
+
+
+def _next(at: time, now: datetime) -> datetime:
+    then = datetime.combine(now.date(), at, now.tzinfo)
+    return then if then > now else datetime.combine(now.date() + timedelta(days=1), at, now.tzinfo)
+
+
+def _later(now: datetime, days: int) -> datetime:
+    return datetime.combine(now.date() + timedelta(days=days), now.time(), now.tzinfo)
+
+
+def _time(value) -> time | None:
+    hours = rebuild.parse_hours(f"{value}-00:00")
+    return hours and hours[0]
