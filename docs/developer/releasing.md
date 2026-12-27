@@ -59,7 +59,7 @@ release-please reads the messages of the commits on main. Squash merging uses th
 
 Use **feat** for new features, new metrics, a database migration, or anything that changes results or needs a config change on the server, and **fix** or **docs** for changes that leave results and setup as they were. A scope is optional (`feat(import): ...`). A metric definition change also bumps its own version (for example `STATS_VERSION`), which run records keep separately.
 
-Until 1.0.0 there are minor releases only, one for each milestone. release-please works out the number, so don't use its `Release-As` footer to choose another, and don't edit its files by hand. A milestone with one `feat` in it is a minor release; if the release pull request shows a patch number, nothing merged since the last release was a feature, and the owner decides whether to wait for one.
+Until 1.0.0 there are minor releases only, one for each milestone. release-please works out the number, so don't use its `Release-As` footer to choose another, and leave its files alone in other pull requests. 1.0.0 is the exception, because release-please stays below it whatever the commits are: when the owner decides to release it, `Release-As: 1.0.0` goes in the body of a commit on main. A milestone with one `feat` in it is a minor release; if the release pull request shows a patch number, nothing merged since the last release was a feature, and the owner decides whether to wait for one.
 
 To reword the notes, edit them in the release pull request's description just before you merge it, and in `CHANGELOG.md` on its branch to match. The GitHub release takes its notes from the description, and release-please rewrites both whenever another merge updates the pull request.
 
