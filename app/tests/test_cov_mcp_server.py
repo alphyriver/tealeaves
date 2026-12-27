@@ -278,9 +278,11 @@ def test_model_sweep_catches_a_name_the_other_passes_missed(archive, conn, monke
              archive["ana"])
     conn.commit()
 
+    closed = []
+
     class Sweep:
         def __init__(self, c, conn=None):
-            pass
+            self.http = type("Http", (), {"close": lambda self: closed.append(1)})()
 
         def complete_json(self, job_type, messages, schema=None, route=None):
             text = messages[-1]["content"]
@@ -288,7 +290,7 @@ def test_model_sweep_catches_a_name_the_other_passes_missed(archive, conn, monke
 
     monkeypatch.setattr(tealeaves.llm, "LLM", Sweep)
     text = json.dumps(open_loops())
-    assert "Zorvath" not in text and "will call" in text
+    assert "Zorvath" not in text and "will call" in text and closed == [1]
 
 
 def test_weighted_median_and_combine_edge_cases():
@@ -413,7 +415,7 @@ def test_auth_rate_limits_each_token_on_its_own(conn):
     _b_id, b = tokens.create(conn, "b", ["get_metrics"])
     conn.commit()
     inner = _App()
-    mw = server.TokenAuth(inner, server_token="server-secret", per_minute=2)
+    mw = server.TokenAuth(inner, server_token=lambda: "server-secret", per_minute=2)
     assert [_asgi(mw, auth=f"Bearer {a}") for _ in range(3)] == [None, None, 429]
     assert _asgi(mw, auth=f"bearer {b}") is None  # b has its own allowance; "bearer" in any case
     assert _asgi(mw, auth="Bearer server-secret") is None
@@ -428,7 +430,7 @@ def test_auth_rate_limits_each_token_on_its_own(conn):
 def test_auth_turns_away_missing_and_unknown_tokens_but_not_health_checks(conn):
     from tealeaves.mcp_server import server
     inner = _App()
-    mw = server.TokenAuth(inner, server_token=None, per_minute=5)
+    mw = server.TokenAuth(inner, server_token=lambda: None, per_minute=5)
     assert _asgi(mw) == 401
     assert _asgi(mw, auth="Basic abc") == 401
     assert _asgi(mw, auth="Bearer not-a-tealeaves-token") == 401
@@ -446,7 +448,7 @@ def test_auth_limits_refused_tokens_per_address(conn):
     _a_id, a = tokens.create(conn, "a", ["get_metrics"])
     conn.commit()
     inner = _App()
-    mw = server.TokenAuth(inner, server_token=None, per_minute=1000, trusted=guard.parse_networks("10.20.0.1"))
+    mw = server.TokenAuth(inner, server_token=lambda: None, per_minute=1000, trusted=guard.parse_networks("10.20.0.1"))
     guess = [_asgi(mw, auth="Bearer tl_guess", peer="192.168.1.9") for _ in range(server.FAILED_TOKENS + 1)]
     assert guess == [401] * server.FAILED_TOKENS + [429]
     assert _asgi(mw, auth=f"Bearer {a}", peer="192.168.1.9") == 429  # that address waits, even with a good token
@@ -462,6 +464,54 @@ def test_auth_limits_refused_tokens_per_address(conn):
     mw.failed.update({f"10.9.{i // 256}.{i % 256}": type(mw.failed["192.168.1.9"])([0.0]) for i in range(4100)})
     assert _asgi(mw, auth=f"Bearer {a}", peer="192.168.1.30") is None
     assert len(mw.failed) < 10
+
+
+def test_an_app_with_the_server_token_that_was_turned_off_locks_nobody_out(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.mcp_server import server, tokens
+    _id, good = tokens.create(conn, "a", ["get_metrics"])
+    cfg.set_ui_setting(conn, "mcp.server_token", False)
+    conn.commit()
+    mw = server.TokenAuth(_App(), server_token=lambda: "server-secret", per_minute=1000)
+    assert {_asgi(mw, auth="Bearer server-secret") for _ in range(server.FAILED_TOKENS + 1)} == {401}
+    assert _asgi(mw, auth=f"Bearer {good}") is None   # another app at the same address
+
+
+@pytest.mark.parametrize("how", ["revoked", "expired", "rotated"])
+def test_an_app_whose_token_stopped_locks_nobody_out(conn, how):
+    """Its token is refused each time, but only a token that never existed counts as a guess (#462)."""
+    from tealeaves.mcp_server import server, tokens
+    _id, good = tokens.create(conn, "a", ["get_metrics"])
+    old_id, old = tokens.create(conn, "b", ["get_metrics"], days=30)
+    if how == "revoked":
+        tokens.revoke(conn, old_id)
+    elif how == "expired":
+        conn.execute("UPDATE mcp_tokens SET expires_at = now() - interval '1 second' WHERE id = %s", (old_id,))
+    else:
+        tokens.rotate(conn, old_id)
+        conn.execute("UPDATE mcp_tokens SET prev_valid_until = now() - interval '1 second' WHERE id = %s", (old_id,))
+    conn.commit()
+    inner = _App()
+    mw = server.TokenAuth(inner, server_token=lambda: None, per_minute=1000)
+    assert [_asgi(mw, auth=f"Bearer {old}") for _ in range(server.FAILED_TOKENS + 1)] == [401] * (server.FAILED_TOKENS + 1)
+    assert inner.seen == []
+    assert _asgi(mw, auth=f"Bearer {good}") is None   # another app at the same address
+    # guessing is limited as before, and a stopped token neither helps nor clears it
+    for n in range(server.FAILED_TOKENS):
+        assert _asgi(mw, auth=f"Bearer tl_guess{n}") == 401
+    assert _asgi(mw, auth=f"Bearer {old}") == 429
+    assert _asgi(mw, auth=f"Bearer {good}") == 429
+
+
+def test_a_rotated_out_token_that_was_then_revoked_locks_nobody_out(conn):
+    from tealeaves.mcp_server import server, tokens
+    tid, old = tokens.create(conn, "a", ["get_metrics"])
+    new = tokens.rotate(conn, tid)
+    tokens.revoke(conn, tid)
+    conn.commit()
+    mw = server.TokenAuth(_App(), server_token=lambda: None, per_minute=1000)
+    assert [_asgi(mw, auth=f"Bearer {v}") for v in (old, new)] == [401, 401]
+    assert not any(mw.failed.values())
 
 
 def test_allowed_hosts_turn_away_other_host_headers(conn, secrets, monkeypatch):
@@ -797,16 +847,26 @@ def _fake_embedder(monkeypatch, vector=None, fail=False):
         def __init__(self, c, conn=None):
             self.http = Http()
 
+        def embed_identity(self):
+            return "ollama/bge-m3", "aaaa"
+
+        def embed_on_your_network(self):
+            pass
+
         def embed(self, texts):
             if fail:
                 raise tealeaves.llm.ModelServerDown("down")
             return [vector or [1.0] + [0.0] * 1023 for _ in texts]
+
+        def complete_json(self, *_args, **_kw):  # the extra check, which finds nothing more
+            return {"items": []}
 
     monkeypatch.setattr(tealeaves.llm, "LLM", Embedder)
 
 
 def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, gate_open, monkeypatch):
     from mcp.server.mcpserver.exceptions import ToolError
+    import tealeaves.llm
     from tealeaves.mcp_server import server, tokens
     far = _session(conn, conn.execute("SELECT chat_id FROM sessions").fetchone()[0])
     _finding(conn, "summary", {"summary": "talked about work"}, archive["ana"], far)
@@ -818,6 +878,7 @@ def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, 
                  (far, json.dumps([1.0] + [0.0] * 1023)))  # another model's vectors are never compared
     conn.commit()
     _fake_embedder(monkeypatch)
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__MODELS__EMBED", "bge-m3")
     out = server.search(query="  a dinner   plan ")
     _no_names(out)
     assert out["query"] == "a dinner plan" and out["total"] == 2
@@ -827,6 +888,15 @@ def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, 
     conn.execute("UPDATE embeddings SET finding_id = NULL WHERE ref_id = %s AND model = 'bge-m3'", (far,))
     conn.commit()
     assert server.search(query="a dinner plan")["total"] == 1
+    assert "embedding model changed" not in str(server.search(query="a dinner plan"))
+    # Another model behind the same name: none of the earlier one's vectors is compared with the query's (#390).
+    monkeypatch.setattr(tealeaves.llm.LLM, "embed_identity", lambda self: ("openai/another", None))
+    out = server.search(query="a dinner plan")
+    assert out["total"] == 0 and "embedding model changed, so conversations are being indexed again" in out["notes"]
+    with monkeypatch.context() as m:
+        m.setenv("TEALEAVES__ANALYSIS__EMBEDDINGS", "false")
+        assert "embedding model changed and indexing is off" in server.search(query="a dinner plan")["notes"]
+    monkeypatch.setattr(tealeaves.llm.LLM, "embed_identity", lambda self: ("ollama/bge-m3", "aaaa"))
     tid, _v = tokens.create(conn, "text", ["search"])
     conn.commit()
     caller = tokens.Caller(tid, "text", ("search",))

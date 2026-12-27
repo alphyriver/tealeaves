@@ -15,6 +15,7 @@ text is kept or logged here, and the service answers with offsets only.
 """
 from __future__ import annotations
 
+import hashlib
 import json
 import logging
 import math
@@ -24,6 +25,8 @@ import threading
 from pathlib import Path
 
 from pydantic import BaseModel
+
+from .. import logs
 
 log = logging.getLogger(__name__)
 
@@ -56,8 +59,9 @@ def _merge(spans: list[tuple[int, int, float]]) -> list[tuple[int, int, float]]:
 
 
 def windows(text: str, size: int = WINDOW_CHARS, overlap: int = OVERLAP_CHARS) -> list[tuple[int, str]]:
-    """(offset, piece) covering text in pieces of at most about size characters that overlap by about overlap, cut
-    at a space where there is one, so a name at a cut is read whole in at least one piece."""
+    """(offset, piece) covering text in pieces of at most size characters that overlap by overlap, or by half of it at
+    least so that the next piece starts after a space. Chinese has no spaces, and overlaps as much (#456). So a name of up
+    to half of overlap is whole in at least one piece, wherever the cut is."""
     if len(text) <= size:
         return [(0, text)]
     out, start = [], 0
@@ -69,8 +73,9 @@ def windows(text: str, size: int = WINDOW_CHARS, overlap: int = OVERLAP_CHARS) -
         out.append((start, text[start:end]))
         if end >= len(text):
             break
-        back = text.find(" ", max(end - overlap, start + 1), end)
-        start = back + 1 if back > start else end
+        start = max(end - overlap, start + 1)
+        space = text.find(" ", start - 1, end - overlap // 2)
+        start = space + 1 if space >= 0 else start
     return out
 
 
@@ -145,14 +150,51 @@ def _threads(torch, device: str) -> None:
 
 
 # What tells one serving model from another.
-IDENTITY_KEYS = ("kind", "model", "threshold", "trained_at", "archive_id", "groups")
+IDENTITY_KEYS = ("kind", "model", "threshold", "trained_at", "archive_id", "groups", "weights", "library")
+
+
+def version(package: str) -> str | None:
+    """The installed version of a package, or None."""
+    from importlib import metadata
+
+    try:
+        return metadata.version(package)
+    except metadata.PackageNotFoundError:
+        return None
+
+
+def _library(package: str) -> str | None:
+    return f"{package} {v}" if (v := version(package)) else None
+
+
+def _weights_of(model: str) -> str | None:
+    """A short hash of the weights that GLiNER loads for a name or a folder, or None when they can't be found. The download
+    cache names a large file by its hash, so it is read only where it doesn't."""
+    for name in ("model.safetensors", "pytorch_model.bin"):  # in GLiNER's own order
+        if Path(model).is_dir():
+            found = Path(model) / name
+        else:
+            try:
+                from huggingface_hub import try_to_load_from_cache
+            except ImportError:
+                return None
+            found = try_to_load_from_cache(model, name)
+        if isinstance(found, (str, Path)) and Path(found).is_file():
+            stored = Path(os.path.realpath(found)).name
+            if not re.fullmatch(r"[0-9a-f]{64}", stored):
+                with open(found, "rb") as f:
+                    stored = hashlib.file_digest(f, "sha256").hexdigest()
+            return stored[:12]
+    return None
 
 
 def identity(detector) -> dict:
     """What a detector is, so a measurement can be tied to the model it measured: its kind, model and threshold, and
     for a trained model when it was trained, on which archive (cfg.archive_id, None when its weights don't say) and
-    which people it held out (seed and test share), or in how many groups it was measured instead (#316)."""
+    which people it held out (seed and test share), or in how many groups it was measured instead (#316). Also the
+    weights behind GLiNER's name, and the version of the library that runs either (#457)."""
     out = {"kind": detector.kind, "model": detector.name, "threshold": getattr(detector, "threshold", None)}
+    out |= {k: v for k in ("weights", "library") if (v := getattr(detector, k, None))}
     meta = getattr(detector, "meta", None)
     if meta:
         out.update(_training(meta))
@@ -168,7 +210,9 @@ def _training(meta: dict) -> dict:
 
 def trained_identity(meta: dict, threshold: float) -> dict:
     """identity() of the weights meta describes, once a service loads them with this threshold."""
-    return {"kind": TrainedDetector.kind, "model": meta["name"], "threshold": threshold, **_training(meta)}
+    library = _library("transformers")
+    return {"kind": TrainedDetector.kind, "model": meta["name"], "threshold": threshold,
+            **({"library": library} if library else {}), **_training(meta)}
 
 
 def read_meta(path) -> dict:
@@ -193,6 +237,7 @@ class GlinerDetector:
         self.threshold = threshold
         self.batch_size = batch_size
         self.model = GLiNER.from_pretrained(model)
+        self.weights, self.library = _weights_of(model), _library("gliner")
         self.device = _device(torch, device)
         _threads(torch, self.device)
         self.model.to(self.device)
@@ -244,6 +289,7 @@ class TrainedDetector:
         self.max_length, self.stride, self.batch_size = max_length, stride, batch_size
         self.tokenizer, self.model = tokenizer, model
         self.outside = int(self.model.config.label2id.get("O", 0))
+        self.library = _library("transformers")
         self.device = _device(torch, device)
         _threads(torch, self.device)
         self.model.to(self.device)
@@ -283,43 +329,65 @@ def _batches(texts: list[str]) -> list[list[str]]:
     return out
 
 
+# NameModelUnavailable's message when the service took the text and then didn't answer: it was too slow, or it stopped.
+NO_ANSWER_RE = re.compile(r"didn't answer \((?:ReadTimeout|ReadError|RemoteProtocolError)\)")
+
+
 class RemoteDetector:
-    """The names service, asked over HTTP. Raises NameModelUnavailable when it doesn't answer properly; the error
-    never holds any of the text."""
+    """The names service, asked over HTTP. Raises NameModelUnavailable when it doesn't answer properly, or is outside
+    your network, where no text goes; the error never holds any of the text."""
 
     kind = "service"
 
     def __init__(self, url: str, timeout: float = 60.0):
         self.url = url.rstrip("/")
-        self.name = self.url
+        self.name = logs.plain_address(self.url)
         self.timeout = timeout
 
     def health(self) -> dict:
         """The service's /health answer ({"ok": ..., **identity}), or {"ok": False} when it doesn't answer."""
         import httpx
 
+        from .gate import way_to
+
         try:
-            r = httpx.get(self.url + "/health", timeout=min(self.timeout, 3.0))
+            r = httpx.get(self.url + "/health", timeout=min(self.timeout, 3.0), **way_to(self.url))
             r.raise_for_status()
             got = r.json()
             return got if isinstance(got, dict) else {"ok": False}
         except Exception:
             return {"ok": False}
 
+    def reads(self) -> bool:
+        """Whether it can read a text now, asked with an invented one. /health says ok as soon as a model is loaded, also
+        when that model fails, or is still busy with a text that takes too long."""
+        try:
+            RemoteDetector(self.url, min(self.timeout, 10.0)).find(["Hello there."])
+            return True
+        except NameModelUnavailable:
+            return False
+
     def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
         import httpx
 
+        from .gate import address_place, straight
+
+        way = straight()
         out: list[list[tuple[int, int, float]]] = []
         for group in _batches(texts):
+            if (place := address_place(self.url)) != "lan":  # the texts hold every name there is to find (#467)
+                raise NameModelUnavailable(f"the names service at {self.url} " + (
+                    "is outside your network, so nothing is sent to it" if place == "outside"
+                    else "isn't answering: its address can't be looked up"))
             try:
-                r = httpx.post(self.url + "/find", json={"texts": group}, timeout=self.timeout)
+                r = httpx.post(self.url + "/find", json={"texts": group}, timeout=self.timeout, **way)
                 r.raise_for_status()
                 spans = r.json()["spans"]
                 if len(spans) != len(group):
                     raise ValueError("an answer for each text was expected")
                 got = [[(int(s), int(e), float(p)) for s, e, p in row] for row in spans]
             except Exception as e:
-                raise NameModelUnavailable(f"the name model at {self.url} didn't answer ({type(e).__name__})") from None
+                raise NameModelUnavailable(f"the name model at {self.name} didn't answer ({type(e).__name__})") from None
             out += got
         return out
 

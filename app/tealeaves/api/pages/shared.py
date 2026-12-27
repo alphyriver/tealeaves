@@ -4,6 +4,8 @@ from __future__ import annotations
 import functools
 import hashlib
 import json
+import os
+import re
 from datetime import datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
@@ -13,7 +15,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.templating import Jinja2Templates
 from markupsafe import escape, Markup
 
-from ... import config as cfg, db, photos
+from ... import __version__, config as cfg, db, photos
 from ...privacy.anonymiser import TOKEN_RE
 from .. import guard, overview
 
@@ -29,6 +31,22 @@ def asset(path: str) -> str:
 
 templates = Jinja2Templates(directory=HERE / "templates")
 templates.env.globals["asset"] = asset
+templates.env.globals["older_install"] = cfg.older_install   # where a key goes: a file there, a line in .env elsewhere
+
+
+# Where the source is. The licence (AGPL) asks whoever runs a changed version for others to offer them its source, so
+# point this at yours.
+SOURCE_URL = "https://github.com/kissahq/tealeaves"
+
+
+def source() -> dict:
+    """The running version and the address of its source: at the commit the image was built from, when it says."""
+    commit = os.environ.get("TEALEAVES_COMMIT", "").strip()
+    known = re.fullmatch(r"[0-9a-f]{7,40}", commit)
+    return {"version": __version__, "url": f"{SOURCE_URL}/tree/{commit}" if known else SOURCE_URL}
+
+
+templates.env.globals["source"] = source
 
 
 def highlight(text: str) -> Markup:

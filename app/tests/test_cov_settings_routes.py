@@ -127,8 +127,12 @@ def test_each_section_sums_itself_up_in_a_few_words():
     assert s("account", {"me": {"names": ["Alex"]}}, True) == "1 name, Telegram connected"
     pulls = {"platforms": {"telegram": {"api_pull": True}}}
     assert s("importing", {}) == "Pulled when you ask"
-    assert s("importing", {"import": {**pulls, "schedule": "0 3 * * *"}}) == "Daily at 03:00"
-    assert s("importing", {"import": {**pulls, "schedule": "0 */6 * * *"}}) == "On the schedule 0 */6 * * *"
+    assert s("importing", {"import": pulls}, True) == "Pulled every day"
+    assert s("importing", {"import": pulls}) == "Pulls wait for Telegram"
+    weekly = s("importing", {"import": {**pulls, "schedule": "0 3 * * 1"}}, True)
+    assert weekly.startswith("Next pull ") and weekly.endswith(" at 03:00")
+    assert s("importing", {"import": {**pulls, "schedule": "0 3 31 2 *"}}) == "No pull by itself: its schedule can't be read"
+    assert s("schedules", {}) == "UTC time" and s("schedules", {"timezone": "Asia/Tokyo"}) == "Asia/Tokyo time"
     assert s("analysis", {}) == "Tracked people" and s("analysis", {"analysis": {"tracked_only_llm": False}}) == "Everyone"
     assert s("sharing", {"analysis": {"outside": {"enabled": False}}}) == "Outside model off"
     assert s("sharing", {"analysis": {"outside": {"enabled": True}}}) == "Outside model, no job chosen"
@@ -152,7 +156,7 @@ def test_saving_an_unknown_section_or_resetting_an_unknown_key_changes_nothing(c
         res = client.post(url, data={"me.names": "Alex"}, follow_redirects=False)
         assert (res.status_code, res.headers["location"]) == (303, "/settings"), url
     res = client.post("/settings/schedule", data={"import.schedule": "05:00"}, follow_redirects=False)  # opened before 0.12.0
-    assert res.headers["location"].startswith("/settings/importing?error=") and "nothing+was+saved" in res.headers["location"]
+    assert res.headers["location"].startswith("/settings/schedules?error=") and "nothing+was+saved" in res.headers["location"]
     assert _ui(conn) == {}
 
 
@@ -177,13 +181,13 @@ def test_your_names_and_telegram_id_are_saved_and_checked(conn):
 
 
 @needs_db
-def test_a_new_gap_with_set_hours_says_how_many_nights_it_takes(conn):
+def test_a_new_gap_with_set_hours_says_how_many_days_it_takes(conn):
     from tealeaves import config as cfg
     cfg.set_ui_setting(conn, "analysis.llm_hours", "01:00-07:00")
     conn.commit()
     form = {"analysis.tracked_only_llm": "True", "analysis.session_gap_hours": "8"}
     page = _text(_client().post("/settings/analysis", data=form).text)
     assert "Conversation gap: 3 hours to 8 hours" in page
-    assert "Summaries run only 01:00 to 07:00, so this takes about 1 night." in page
+    assert "Summaries run only 01:00 to 07:00, UTC time, so this takes about 1 day." in page
     assert "There are too few recent summaries to time" in page
     assert "analysis.session_gap_hours" not in _ui(conn)  # waits for the confirm

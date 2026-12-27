@@ -60,14 +60,54 @@ def gate_open(monkeypatch):
     what happens once tasks may go out."""
     from tealeaves.privacy import gate
     monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True, "checks": []})
+    checks_that_run(monkeypatch)
+
+
+class FindsNothing:
+    """A names service that answers and finds no name."""
+    kind, name, url = "trained", "test", "http://names"
+
+    def find(self, texts):
+        return [[] for _ in texts]
+
+    def health(self):
+        return {"ok": True}
+
+
+def checks_that_run(monkeypatch):
+    """The name model and the extra check of a server where the gate is open: every text that leaves gets them (#453).
+    They find nothing, unless a test switches the name model on or puts a model client of its own in place."""
+    from tealeaves import llm
+    from tealeaves.privacy import anonymiser, names
+    serves, reads, asks = names.for_anonymiser, anonymiser._sweep_piece, llm.LLM.complete_json
+    monkeypatch.setattr(names, "for_anonymiser", lambda c: serves(c) or FindsNothing())
+    monkeypatch.setattr(anonymiser, "_sweep_piece", lambda model, text: (
+        [] if getattr(type(model), "complete_json", None) in (asks, None) and "complete_json" not in vars(model) else reads(model, text)))
 
 
 @pytest.fixture()
 def no_presidio(monkeypatch):
-    """Presidio missing, whether or not it is installed here: for tests that count what the other checks find, or miss.
-    CI doesn't install it (#352)."""
+    """Presidio finding nothing, whether or not it is installed here: for tests that count what the other checks find, or
+    miss."""
     from tealeaves.privacy import anonymiser
-    monkeypatch.setattr(anonymiser, "_PRESIDIO", {"engine": None})
+    monkeypatch.setattr(anonymiser, "_PRESIDIO", {"engine": QuietPresidio()})
+
+
+class QuietPresidio:
+    """A Presidio that works and finds nothing."""
+    supported_languages = ["en"]
+
+    def analyze(self, text, language, entities):
+        return []
+
+
+@pytest.fixture(autouse=True)
+def _presidio_as_on_a_server(monkeypatch):
+    """CI doesn't install Presidio (#352), and text that leaves needs it to work (#454): there it finds nothing."""
+    import importlib.util
+    if importlib.util.find_spec("presidio_analyzer") is None:
+        from tealeaves.privacy import anonymiser
+        monkeypatch.setattr(anonymiser, "_PRESIDIO", {"engine": QuietPresidio()})
 
 
 @pytest.fixture(autouse=True)
@@ -77,6 +117,22 @@ def _fresh_reader_place():
     gate._forget_place()
     yield
     gate._forget_place()
+
+
+@pytest.fixture()
+def server_here(monkeypatch):
+    """The model server's address is on your network (#408), though its made-up name can't be looked up in a test."""
+    from tealeaves.privacy import gate
+    monkeypatch.setattr(gate, "address_place", lambda url: "lan")
+
+
+@pytest.fixture()
+def models_here(server_here, monkeypatch):
+    """Every model the gateway routes to is on your network (#408): for tests of what is sent to it."""
+    from tealeaves import runs
+    names = ("local-reader", "local-reader-alt", "local-embed", "model-a", "model-b")
+    monkeypatch.setattr(runs, "read_routes", lambda c: [
+        {"alias": n, "model": f"openai/{n}", "api_base": "http://models:8080/v1"} for n in names])
 
 
 SIGNED_IN = {"id": 0, "provider": "builtin", "username": "admin", "access": "admin", "session_id": 0}

@@ -7,9 +7,10 @@ Find open loops: promises, plans, and questions that someone owes the other a re
 For each, say who owes it: "me" when {owner} owes it, "them" when {other} owes it.
 Give the numbers of the messages in that session that say it, at most three.
 Mark status "done" when a later message shows it happened, "dropped" when it was called off, otherwise "open".
-When the messages give a day for it, add that day as "due" (YYYY-MM-DD). Leave "due" out when they don't.
+When the messages give a day for it, add that day as "due", written as the days in the messages' own lines are, such as
+"{day}". Leave "due" out when they don't.
 
 Return JSON only:
 {"loops": [{"text": "short description, max 20 words", "owner": "me|them", "kind": "promise|question|plan",
-            "session_ref": "S3", "messages": [12], "status": "open|done|dropped", "due": "2026-05-09"}]}
+            "session_ref": "S3", "messages": [12], "status": "open|done|dropped", "due": "{day}"}]}
 Return {"loops": []} if there are none. Only list things clearly stated in the text.

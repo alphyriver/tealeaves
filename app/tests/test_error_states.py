@@ -53,8 +53,9 @@ def test_a_new_install_says_how_to_start(conn, secrets):
     c = _client()
     status = _flat(c.get("/").text)
     assert "Nothing has been read yet." in status and "Upload an export" in status
-    assert "Connect Telegram" not in status  # no API access set up: the README way in is said instead
+    assert "Connect Telegram" not in status  # no API access set up: the page says so and links to how
     assert "needs API access set up on the server first" in status
+    assert '<a href="/import#telegram">Set up API access</a>' in c.get("/").text
     (secrets / "telegram_api_id").write_text("1")
     (secrets / "telegram_api_hash").write_text("x")
     assert 'href="/import#telegram">Connect Telegram' in c.get("/").text
@@ -74,6 +75,7 @@ def _llm(handler, outside=False):
     from tealeaves.llm import LLM
     llm = LLM(cfg.Config(cfg.DEFAULTS))
     llm.http = httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(handler))
+    llm._gateway = lambda direct: httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(handler))
     return llm, (llm.outside_alias if outside else llm.local_alias)
 
 

@@ -9,16 +9,16 @@ deliberate one.
 ## The deprecation rule
 
 - **Nothing covered here is removed or renamed without being retired first.** A retired config key or MCP tool keeps
-  working, read as its new name, with a warning in the log.
+    working, read as its new name, with a warning in the log.
 - **From 1.0.0, a retired name works until the next major release.** One retired in any 1.x release works in every
-  later 1.x release and may be removed in 2.0.0 at the earliest. The release notes say when a name is retired and when
-  it is removed.
+    later 1.x release and may be removed in 2.0.0 at the earliest. The release notes say when a name is retired and when
+    it is removed.
 - **Before 1.0.0, a retired name may be removed one minor release later.** One that still works in 1.0.0 is covered
-  from then on, so it works until 2.0.0 too.
+    from then on, so it works until 2.0.0 too.
 - **Additions are free.** A new config key, MCP tool, optional tool parameter or answer field may come in any minor
-  release.
+    release.
 - **A default may change** in a minor release when the old value was a mistake. The release notes say so, and the old
-  value can still be set.
+    value can still be set.
 - Before 0.12.0, names changed without these rules. Those still read are listed under [Retired config keys](#retired-config-keys).
 
 ## Config keys
@@ -29,7 +29,7 @@ about a key tealeaves doesn't read, such as a misspelling.
 
 Every key can also be set in the server's environment, under a name that follows the key: `TEALEAVES__`, then the
 key in capitals with each dot written as a double underscore, so `storage.photos` is `TEALEAVES__STORAGE__PHOTOS`
-and `analysis.session_gap_hours` is `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS` ([installing](../install/settings.md#settings)). These names are kept
+and `analysis.session_gap_hours` is `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS` ([settings](../install/settings.md#settings)). These names are kept
 with the keys: when a key is retired, its old name keeps working in the environment too, for as long as in
 `config.yaml`. The environment wins over the Settings page and `config.yaml`; the log and Status say when it uses a
 retired name, a name tealeaves doesn't read, or a value a key can't take.
@@ -44,7 +44,7 @@ Some keys take a map or list of your own: `llm.model_server.ids` (any alias), `f
 - filters: `filters.exclude`, `filters.group_size_limit`, `filters.history_from`, `filters.include_bots`, `filters.include_channels`, `filters.include_saved_messages`
 - import: `import.edit_recheck_days`, `import.inbox_dir`, `import.inbox_poll_seconds`, `import.max_extract_bytes`, `import.platforms.telegram.api_pull`, `import.platforms.telegram.profile_pictures`, `import.platforms.telegram.selection`, `import.schedule`
 - llm: `llm.base_url`, `llm.cache_prompt`, `llm.json_schema`, `llm.model_server.ids`, `llm.model_server.kind`, `llm.model_server.url`, `llm.rating_temperature`, `llm.temperature`, `llm.thinking`, `llm.timeout_seconds`
-- mcp: `mcp.calls_keep_days`, `mcp.enabled`, `mcp.internal_url`, `mcp.public_url`, `mcp.rate_limit_per_minute`
+- mcp: `mcp.calls_keep_days`, `mcp.enabled`, `mcp.internal_url`, `mcp.public_url`, `mcp.rate_limit_per_minute`, `mcp.server_token`
 - me: `me.display_name`, `me.names`, `me.telegram_user_id`
 - metrics: `metrics.min_messages_for_series`, `metrics.push_after_import`, `metrics.victoriametrics_url`
 - storage: `storage.photos`, `storage.s3.bucket`, `storage.s3.endpoint`, `storage.s3.prefix`, `storage.s3.region`
@@ -63,12 +63,12 @@ The route value `claude` (now `outside`) was retired with `analysis.claude`.
 ## Database migrations
 
 - Migrations are forward-only. They are applied in name order, each once, and recorded in `schema_migrations`.
-  A database from any earlier release holds a leading part of them, so an upgrade applies the rest in order. Data from
-  0.6.0 or older is still on Postgres 16 and goes through 0.11.0 first ([Postgres](../install/postgres.md)).
+    A database from any earlier release holds a leading part of them, so an upgrade applies the rest in order. Data from
+    0.6.0 or older is still on Postgres 16 and goes through 0.11.0 first ([Postgres](../install/postgres.md)).
 - **A released migration never changes.** `app/tests/stability/migrations.txt` holds each file's SHA-256. A new
-  migration is added to it, and its name must sort after every released one.
+    migration is added to it, and its name must sort after every released one.
 - **A migration that deletes data** (`DROP TABLE`, `DROP COLUMN`, `DELETE FROM`, `TRUNCATE`) is listed below with
-  what it removes, and the release that ships it says so in its notes.
+    what it removes, and the release that ships it says so in its notes.
 
 | Migration | What it removes |
 | --- | --- |

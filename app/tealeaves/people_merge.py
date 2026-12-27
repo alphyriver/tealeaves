@@ -159,7 +159,7 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
 def claim_own_handle(conn, platform: str, platform_user_id: str, me: int) -> dict | None:
     """Your own account id, once known, belongs to you. If an earlier import made it someone else (an export
     without the owner's id, before me.telegram_user_id was set), that person was you all along: their messages
-    become yours (is_me), their handles, names and life events move to you, and the person is deleted.
+    become yours (is_me), their handles, names, life events and the follow-ups you saved move to you, and the person is deleted.
 
     The conversations those messages sit in had you as someone else, so their summaries are deleted and the
     chats are queued to be grouped and summarised again; the counted figures are rebuilt. Returns what moved,
@@ -202,6 +202,7 @@ def claim_own_handle(conn, platform: str, platform_user_id: str, me: int) -> dic
                 "UPDATE findings SET person_id = %(me)s WHERE person_id = %(g)s",
                 "UPDATE reactions SET person_id = %(me)s WHERE person_id = %(g)s",
                 "UPDATE annotations SET person_id = NULL WHERE person_id = %(g)s",  # no person: your own events
+                "UPDATE follow_ups SET person_id = %(me)s WHERE person_id = %(g)s",  # yours, so never deleted here
                 "DELETE FROM pseudonyms WHERE person_id = %(g)s",  # you are Self, not their stand-in
                 "DELETE FROM metric_rollups WHERE person_id = %(g)s",
                 "DELETE FROM metric_rollups_history WHERE person_id = %(g)s",

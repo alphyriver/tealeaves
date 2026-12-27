@@ -131,10 +131,7 @@ def _changes(conn, since: datetime, tz=None) -> list[dict]:
            LEFT JOIN persons p ON p.id = ch.counterpart_person_id
            WHERE ch.kind = 'direct' AND {eligible.CONVERSATION} AND ch.counterpart_person_id = ANY(%(ids)s)
            GROUP BY 1""", {"since": since, "back": since - timedelta(weeks=USUAL_WEEKS), "ids": ids})}
-    loops = {pid: (mine, theirs) for pid, mine, theirs in conn.execute(
-        f"""SELECT f.person_id, count(*) FILTER (WHERE f.payload->>'owner' = 'me'),
-                   count(*) FILTER (WHERE f.payload->>'owner' = 'them')
-            {figures.OPEN_LOOPS} AND f.person_id = ANY(%s) GROUP BY 1""", (ids,))}
+    loops = figures.open_totals(conn, datetime.now(tz or since.tzinfo).date(), ids)
     reread = {r[0] for r in conn.execute(
         """SELECT DISTINCT person_id FROM findings WHERE kind = 'label' AND superseded_by IS NULL
              AND created_at >= %s AND person_id = ANY(%s)""", (since, ids))}

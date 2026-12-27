@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_coverage.html" import part_of %}
 {% block title %}{{ 'In ' if conv.group else 'With ' }}{{ conv.who }}, {{ conv.started.strftime('%-d %b %Y') }}{% endblock %}
-{% block crumb %}<p class="crumb">{% if conv.person_id %}<a href="/people/{{ conv.person_id }}">{{ conv.who }}</a>{% else %}<a href="/chats">Chats</a>{% endif %}</p>{% endblock %}
+{% block crumb %}<p class="crumb">{% if conv.person_id %}<a href="/people/{{ conv.person_id }}">{{ conv.who }}</a>{% else %}<a href="/chats/{{ conv.chat_id }}#conversations">{{ conv.who }}</a>{% endif %}</p>{% endblock %}
 {% block body %}
 <p class="lede">{{ conv.summary or 'This conversation has no summary yet.' }}</p>
 <p class="key">{{ conv.messages }} message{{ 's' if conv.messages != 1 }}, starting {{ conv.started.strftime('%A %-d %b %Y at %H:%M') }}.{% if conv.summary %} The summary above was written by your own model{% set part = part_of(conv.read) %}{% if part %}, from {{ part }}{% endif %}.{% endif %}</p>
@@ -9,7 +9,7 @@
 <ol class="transcript">
 {% for m in conv.lines %}<li id="m{{ m.id }}" class="{{ 'me' if m.me }}"><span class="at">{{ m.at.strftime('%H:%M') }}</span>
 <span class="who">{{ 'You' if m.me else (m.who or 'Unknown') }}</span>
-<span class="text">{% if m.text %}{{ m.text }}{% else %}<span class="muted">{{ m.media or 'media' }}</span>{% endif %}</span>{% if conv.person_id and not conv.group %}<a class="fu-new" href="/follow-ups/new?message={{ m.id }}">Follow up<span class="visually-hidden"> on the message of {{ m.at.strftime('%H:%M') }}</span></a>{% endif %}</li>{% endfor %}
+<span class="text">{% if m.text %}{{ m.text }}{% else %}<span class="muted">{{ m.media or 'media' }}</span>{% endif %}</span>{% if conv.person_id and not conv.group and analysed %}<a class="fu-new" href="/follow-ups/new?message={{ m.id }}">Follow up<span class="visually-hidden"> on the message of {{ m.at.strftime('%H:%M') }}</span></a>{% endif %}</li>{% endfor %}
 </ol>
 {{ pager(request.url.path, conv.page, conv.pages, conv.first, conv.last, conv.total) }}
 {% else %}
