@@ -229,8 +229,9 @@ def seed(today: date | None = None) -> dict:
         run = llm_run("self_profile", {})
         rating = lambda sc, q=None: {"score": sc, "confidence": 0.7, **({"quote": q} if q else {})}  # noqa: E731
         conn.execute(
-            """INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload, confidence, run_id)
-               VALUES ('self_profile', 'self_profile|self|180d', %s, 'local', 'local-reader', 'v3', %s::jsonb, 0.68, %s)""",
+            """INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload, confidence, run_id,
+                                     input_ref)
+               VALUES ('self_profile', 'self_profile|self|180d', %s, 'local', 'local-reader', 'v3', %s::jsonb, 0.68, %s, %s::jsonb)""",
             (me, json.dumps({
                 "big_five": {"openness": rating(4), "conscientiousness": rating(3.5), "extraversion": rating(3),
                              "agreeableness": rating(4, demo.OWN_READING["agreeableness"]), "emotional_stability": rating(3.5)},
@@ -240,7 +241,8 @@ def seed(today: date | None = None) -> dict:
                 "responsiveness": rating(4), "interests": ["food", "badminton", "travel"],
                 "values": [{"value": "friendship"}, {"value": "reliability"}], "words_in_window": 9100,
                 "style_by_contact": [{"person": "Mei Ling Tan", "note": "Longer messages and more questions."},
-                                     {"person": "Darren Koh", "note": "Short replies, mostly about plans."}]}), run))
+                                     {"person": "Darren Koh", "note": "Short replies, mostly about plans."}]}), run,
+             json.dumps({"session_ids": [sid for own in talks.values() for sid, _ in own]})))
         end_run(run)
         conn.execute("INSERT INTO annotations (at, kind, text) VALUES (%s, 'life_event', 'Moved to Tampines')",
                      (datetime.combine(today - timedelta(days=300), datetime.min.time(), timezone.utc),))
