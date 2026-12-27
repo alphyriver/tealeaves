@@ -14,7 +14,7 @@ Bug reports, ideas and pull requests are welcome.
 4. **Give the pull request a conventional title**, such as `fix: the import page says why a file was refused`. It becomes the commit message and the line in the release notes. [Releasing](docs/developer/releasing.md) lists the types.
 5. **Fill in the template.** A change to a page needs pictures from before and after. The Screenshots workflow can't save them for a pull request from a fork, but its run has them as a download.
 
-A maintainer reviews and merges. [`CLAUDE.md`](CLAUDE.md) has the rules on wording, privacy and planning. It is written for the AI agents that work here, but the rules are the same for everyone.
+A maintainer reviews and merges. [`AGENTS.md`](AGENTS.md) has the rules on wording, privacy and planning. It is written for the AI agents that work here, but the rules are the same for everyone.
 
 ## AI-assisted changes
 
