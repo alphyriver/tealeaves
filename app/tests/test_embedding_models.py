@@ -112,7 +112,7 @@ def test_a_slow_list_of_models_is_waited_for_and_then_not_as_long_again(monkeypa
     from tealeaves import llm
     waited = []
 
-    def slow(url, headers, timeout):
+    def slow(url, headers, timeout, **way):
         waited.append(timeout)
         raise httpx.ReadTimeout("slow")
     monkeypatch.setattr(httpx, "get", slow)
@@ -318,7 +318,7 @@ def _real(monkeypatch, answer, ids=None):
     from tealeaves.llm import LLM
     request = httpx.Request("GET", "http://gateway/model/info")
 
-    def get(url, headers=None, timeout=None):
+    def get(url, headers=None, timeout=None, **way):
         if isinstance(answer, Exception):
             raise answer
         status, body = answer

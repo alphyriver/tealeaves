@@ -46,6 +46,11 @@ class PlaceUnknown(ModelServerDown):
     now, as while its container is being replaced (#408). The job waits, though nothing is known to be down."""
 
 
+class NamesUnchecked(PlaceUnknown):
+    """Text for your own model was not sent, because that model is outside your network and the names service can't
+    read text for names now (#467). The job waits until it can."""
+
+
 class ModelTooSlow(LLMError):
     """The model didn't answer in time, though its server is up as far as is known. The try counts, so a job that is
     always too slow fails instead of being asked for ever (#334). server_up: the server answered when asked."""
@@ -102,8 +107,10 @@ class LLM:
         self.base = os.environ.get("LLM_BASE_URL") or c.get("llm.base_url")
         key = cfg.read_secret("litellm_master_key", required=False) or "sk-local"
         self.timeout = float(c.get("llm.timeout_seconds") or 600)
-        self.http = httpx.Client(base_url=self.base, timeout=self.timeout,
-                                 headers={"Authorization": f"Bearer {key}"})
+        self._key = key
+        self._direct = self._straight()
+        self.http = self._gateway(self._direct)
+        self._other: httpx.Client | None = None  # the other way, once a call needs it
         self.local_alias = c.get("analysis.models.local") or "local-reader"
         self.outside_alias = c.get("analysis.models.outside") or "outside-reader"
         self.embed_alias = embed_alias(c)
@@ -122,6 +129,27 @@ class LLM:
         self._tokenize_after = 0.0          # after a failed count, estimate until then (#186)
         self._counts_here: bool | None = None  # whether the model server is on your network, once looked up (#408)
 
+    # ---------------------------------------------------------------- the way to the gateway
+
+    def _straight(self) -> bool:
+        """Whether a request goes past any proxy that the environment names, as gate.way_to says it: the text may hold
+        names, and the request holds the gateway's key."""
+        from .privacy import gate
+        return gate.gateway_place(self.c) != "outside"
+
+    def _gateway(self, direct: bool) -> httpx.Client:
+        from .privacy import gate
+        return httpx.Client(base_url=self.base, timeout=self.timeout, headers={"Authorization": f"Bearer {self._key}"},
+                            **(gate.straight() if direct else {}))
+
+    def _post(self, path: str, body: dict, direct: bool) -> httpx.Response:
+        """direct: past any proxy that HTTP_PROXY or ALL_PROXY names (gate.straight). It can change while this runs, as when
+        a name can't be looked up at first, and slots-check sends from several threads: so both ways stay open."""
+        if direct == self._direct:
+            return self.http.post(path, json=body)
+        self._other = self._other or self._gateway(direct)
+        return self._other.post(path, json=body)
+
     # ---------------------------------------------------------------- context size and token counts (#81)
 
     def _server_root(self) -> str | None:
@@ -137,12 +165,13 @@ class LLM:
 
     def _server_get(self, path: str):
         from . import config as cfg_mod
+        from .privacy import gate
         root = self._server_root()
         if not root:
             return None
         key = cfg_mod.read_secret("model_server_api_key", required=False)
         try:
-            r = httpx.get(root + path, timeout=5, headers={"Authorization": f"Bearer {key}"} if key else {})
+            r = httpx.get(root + path, timeout=5, **gate.way_to(root), headers={"Authorization": f"Bearer {key}"} if key else {})
             r.raise_for_status()
             return r.json()
         except Exception:
@@ -160,6 +189,7 @@ class LLM:
         the next model has the GPU to itself (#175). Returns the models asked to unload. Best-effort: Ollama, other
         servers and a server that refuses are left alone."""
         from . import config as cfg_mod
+        from .privacy import gate
         root = self._server_root()
         names = self.loaded_models() if root else []
         if not names:
@@ -168,7 +198,8 @@ class LLM:
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         for name in names:
             try:
-                httpx.post(root + "/models/unload", json={"model": name}, timeout=30, headers=headers).raise_for_status()
+                httpx.post(root + "/models/unload", json={"model": name}, timeout=30, headers=headers,
+                           **gate.way_to(root)).raise_for_status()
             except Exception:
                 log.warning("the model server didn't unload %s", name)
         deadline = time.monotonic() + wait
@@ -247,13 +278,14 @@ class LLM:
             root = self._server_root()
             if root and self._counts_on_your_network(root):
                 from . import config as cfg_mod
+                from .privacy import gate
                 key = cfg_mod.read_secret("model_server_api_key", required=False)
                 body = {"content": text}
                 server_model = self.server_id(model or self.local_alias)
                 if server_model:
                     body["model"] = server_model
                 try:
-                    r = httpx.post(root + "/tokenize", json=body, timeout=10,
+                    r = httpx.post(root + "/tokenize", json=body, timeout=10, **gate.straight(),
                                    headers={"Authorization": f"Bearer {key}"} if key else {})
                     if r.status_code == 404:
                         self._tokenize = False  # not this server: estimate from here on
@@ -343,7 +375,7 @@ class LLM:
         for attempt in range(3):
             t0 = time.monotonic()
             try:
-                r = self.http.post("/chat/completions", json=body)
+                r = self._post("/chat/completions", body, direct=self._straight())
             except httpx.ReadTimeout as e:  # asked once: another wait as long would hold up the jobs behind this one
                 raise self._no_answer(e, local) from e
             except httpx.HTTPError as e:
@@ -444,7 +476,8 @@ class LLM:
         self.embed_on_your_network()
         t0 = time.monotonic()
         try:
-            r = self.http.post("/embeddings", json={"model": self.embed_alias, "input": texts, "disable_fallbacks": True})
+            r = self._post("/embeddings", {"model": self.embed_alias, "input": texts, "disable_fallbacks": True},
+                           direct=True)
         except httpx.ReadTimeout as e:
             raise self._no_answer(e) from e
         except httpx.HTTPError as e:
