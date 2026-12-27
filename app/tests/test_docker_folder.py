@@ -173,11 +173,13 @@ def test_only_the_keys_service_gets_the_keys_from_env():
 
 def test_no_page_sends_you_to_a_secrets_folder():
     """#369: a new install has none. A key is a line in .env, and only the folded parts for
-    app/docker-compose.yml, on Import and beside the admin password, name files, by their paths."""
+    app/docker-compose.yml, on Import and beside the admin password, name files, by their paths. Status and Settings say
+    on such an install where its files are (config.older_install)."""
     pages = [*(APP / "tealeaves" / "api").rglob("*.html"), *(APP / "tealeaves" / "api").rglob("*.py"), APP / "tealeaves" / "photos.py"]
     assert len(pages) > 40
     assert not [p.name for p in pages if "secrets folder" in p.read_text() or "secret file s3" in p.read_text()]
-    named = {p.name for p in pages if p.suffix == ".html" and re.search(r"(?<!run/)secrets/", p.read_text())}
+    older = re.compile(r"(\{% if older_install\(\) %\}).*?(?=\{% else %\})", re.S)
+    named = {p.name for p in pages if p.suffix == ".html" and re.search(r"(?<!run/)secrets/", older.sub("", p.read_text()))}
     assert named == {"import.html", "_password_elsewhere.html", "requests_names.html"}   # for the older install, folded
 
 

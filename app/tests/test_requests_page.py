@@ -262,13 +262,37 @@ def test_saved_finds_another_key_saved_are_counted_with_the_way_out(conn, key):
     conn.commit()
     page = _client().get("/requests/names").text
     assert 'data-key="unreadable-finds"' in page and "1 saved find is encrypted with a different pseudonym.key" in page
-    assert "retire it below from the day it was saved" in page
+    assert "or, if it is gone, retire it." in page and "Retire the find that can't be read" in html.unescape(page)
     docs = (Path(__file__).parents[2] / "docs" / "reference" / "threat-model.md").read_text()
     commands = [c for pre in re.findall(r"<pre>(.*?)</pre>", page, re.S) for c in html.unescape(pre).splitlines()]
     assert len(commands) == 3 and "docs/" not in page  # the steps are on the page itself, and the docs have the same ones
     assert all(c in docs.split("### Putting an earlier pseudonym.key back\n")[1] for c in commands), commands
     page = _flat(_client().get("/requests").text)
     assert "1 can't be read with this pseudonym.key" in page and "Fix the names found" in page
+
+
+def test_only_the_finds_that_cant_be_read_are_retired(conn, key):
+    """#251: after the earlier key is put back, those saved with the newer one are in the way. Another saved the same day
+    can be read, so it is still replaced everywhere."""
+    from cryptography.fernet import Fernet
+    from tealeaves import config as cfg
+    from tealeaves.privacy import anonymiser as an
+
+    def save(name, keyring=None):
+        a = an.Anonymiser(conn, cfg.Config.load(conn), name_detector=None, **({"keyring": keyring} if keyring else {}))
+        a.token_for("person", name, "presidio")
+        conn.commit()
+        return a
+    save("Quillenby")
+    save("Zorbelina", an.Keyring(Fernet.generate_key().decode()))
+    client = _client()
+    page = html.unescape(client.post("/requests/names/unreadable").text)
+    assert "Retired 1 saved find that can't be read." in page and 'data-key="unreadable-finds"' not in page
+    a = an.Anonymiser(conn, cfg.Config.load(conn), name_detector=None)
+    assert a.unreadable_finds == 0 and a.known_left("Quillenby was here") and not a.known_left("Zorbelina was here")
+    assert save("Zorbelina").unreadable_finds == 0   # a check found it again: saved with the key in use
+    assert an.Anonymiser(conn, cfg.Config.load(conn), name_detector=None).known_left("Zorbelina was here")
+    assert "none was retired" in client.post("/requests/names/unreadable").text
 
 
 def test_a_visit_runs_no_anonymiser_until_an_example_is_asked_for(conn, key, monkeypatch):

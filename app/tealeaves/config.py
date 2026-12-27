@@ -281,6 +281,13 @@ def config_path() -> Path:
     return Path(os.environ.get("TEALEAVES_CONFIG", "/config/config.yaml"))
 
 
+def older_install() -> bool:
+    """Whether this runs from app/docker-compose.yml, where a key is a file and never a line in .env, so that pages can
+    say where one goes. That file names a config.yaml. So does the demo, but it has none, nor a model gateway file."""
+    return "TEALEAVES_CONFIG" in os.environ and (
+        config_path().exists() or bool((os.environ.get("LITELLM_CONFIG") or "").strip()))
+
+
 def secrets_dir() -> Path:
     return Path(os.environ.get("SECRETS_DIR", "/run/secrets/tealeaves"))
 

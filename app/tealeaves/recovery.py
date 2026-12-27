@@ -29,11 +29,8 @@ class Item:
 
 def items(conn, c) -> list[Item]:
     """What this install needs, in the order the checklist shows it: what the backup has first."""
-    # app/docker-compose.yml, whose settings can be in config.yaml too. The demo names one, but has none.
-    named = "TEALEAVES_CONFIG" in os.environ
-    own_yaml = named and cfg.config_path().exists()
-    own_routes = named and bool((os.environ.get("LITELLM_CONFIG") or "").strip())  # a new install may still have the line
-    older = own_yaml or own_routes
+    older = cfg.older_install()
+    own_yaml = older and cfg.config_path().exists()   # its settings can be there too
     out = [Item("database", "Your chats, and what was made from them",
                 "Messages, people, conversations, summaries, follow-ups, accounts and the settings changed in the app, "
                 "as they were when the backup was made.", held=True)]
@@ -60,6 +57,11 @@ def items(conn, c) -> list[Item]:
         out.append(_key("session.key", "The key to saved logins", older,
                         f"The backup has {' and '.join(saved)}, encrypted with this key. Without it, set "
                         f"{'them' if len(saved) > 1 else 'it'} up again."))
+    if c.get("mcp.server_token", True) and cfg.read_secret("mcp_token", required=False):
+        # tealeaves made it on installs from before 0.13.0 (#372), so no service can give it again
+        out.append(_key("mcp_token", "The server token", older,
+                        "Apps that use it can't connect after a restore without it. You can also give each a token of its own on "
+                        "the Apps page: the backup has what those need."))
     out.append(Item("env", "The .env file" + (" and config.yaml" if own_yaml else ""),
                     ("They are in the install folder, config.yaml in its config folder" if own_yaml else "It is in the install folder")
                     + f". What is set there is in no backup: {'' if older else 'your keys, '}which models are used, the address of the app and the time "
@@ -106,7 +108,7 @@ def _keys_from_others(c, older: bool) -> list[str]:
     def there(name):   # single sign-on's setup can name a file of its own for its secret
         return auth.file_secret(auth.deploy_oidc()) if name == "oidc_client_secret" else cfg.read_secret(name, required=False)
     return [(n if older else keys.env_name(n)) + ("" if there(n) else " (if you gave one)") for n in keys.OUTSIDE
-            if n != "backup_age_recipient" and (there(n) or models.get(n))]
+            if n not in ("backup_age_recipient", "mcp_token") and (there(n) or models.get(n))]
 
 
 def _saved_sign_on(conn) -> bool:

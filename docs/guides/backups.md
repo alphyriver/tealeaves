@@ -89,7 +89,7 @@ A backup holds one database: its tables, and what each role may read in them. It
 
 1. If the old server still runs, stop tealeaves there: Telegram can sign out a login that is used from two places.
 2. Set up the install as [installing](../install/install.md) describes, up to but not including the first start. Bring over your `.env`, and `config/config.yaml` if you have one: a backup holds neither. If this computer also runs your real install, set another `COMPOSE_PROJECT_NAME` in `.env` now: with `docker-compose.yml`, every folder otherwise shares the same containers and volumes.
-3. Before the first start, set your copies of `pseudonym.key` and `session.key` as `PSEUDONYM_KEY` and `SESSION_KEY` in `.env` (see [Keeping the keys](#keeping-the-keys)). Also set `GRAFANA_DB_PASSWORD` if your Grafana should keep the password it has. The other keys can be new: the backup doesn't hold the database passwords. With `app/docker-compose.yml`, copy them into `app/secrets/` as files instead and run `sudo bash tools/make_secrets.sh`; it keeps them.
+3. Before the first start, set your copies of `pseudonym.key` and `session.key` as `PSEUDONYM_KEY` and `SESSION_KEY` in `.env` (see [Keeping the keys](#keeping-the-keys)). Also set `GRAFANA_DB_PASSWORD` if your Grafana should keep the password it has, and `MCP_TOKEN` if apps still use the server token. The other keys can be new: the backup doesn't hold the database passwords. With `app/docker-compose.yml`, copy them into `app/secrets/` as files instead and run `sudo bash tools/make_secrets.sh`; it keeps them.
 4. Start only the database, make the roles, and restore into the empty `tealeaves` database:
 
     ```bash

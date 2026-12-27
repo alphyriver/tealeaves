@@ -311,6 +311,20 @@ def requests_ordinary_names(action: str = Form(...)):
     return RedirectResponse("/requests/names?msg=" + quote_plus(msg), status_code=303)
 
 
+@router.post("/requests/names/unreadable")
+def requests_unreadable_names():
+    """Retire just the saved finds that the key in use can't decrypt. Going by the day they were saved would also retire
+    names that can be read (#251)."""
+    with db.tx() as conn:
+        ids = Anonymiser(conn, cfg.Config.load(conn)).unreadable_ids()
+        conn.execute("UPDATE pseudonyms SET retired_at = now() WHERE id = ANY(%s)", (ids,))
+    n = len(ids)
+    msg = (f"Retired {n:,} saved find{'s' if n != 1 else ''} that can't be read. A check that finds "
+           f"{'one of those names' if n != 1 else 'that name'} again saves it with the key in use."
+           if n else "Every saved find can be read, so none was retired.")
+    return RedirectResponse("/requests/names?msg=" + quote_plus(msg), status_code=303)
+
+
 @router.post("/requests/names")
 def requests_retire_names(source: str = Form(...), since: str = Form(""), action: str = Form(...)):
     """Retire, or restore, one detector's finds saved on or after a day: a bad batch stops being replaced everywhere."""

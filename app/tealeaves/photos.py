@@ -109,7 +109,7 @@ def place(c: cfg.Config) -> tuple[str | None, str | None]:
         return "database", None
     else:
         missing = [f"storage.s3.{k}" for k in ("endpoint", "bucket") if not c.get(f"storage.s3.{k}")]
-        missing += [f"the key {n.upper()}" for n in S3_SECRETS if not cfg.read_secret(n, required=False)]
+        missing += [f"the key {n if cfg.older_install() else n.upper()}" for n in S3_SECRETS if not cfg.read_secret(n, required=False)]
         if not missing:
             return "s3", None
         problem = "S3 is asked for (storage.photos: s3), but " + _and(missing) + \

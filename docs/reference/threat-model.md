@@ -107,7 +107,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 
 Replace the secret, then do what the table says:
 
-- **With `app/docker-compose.yml`**, replace the file in `app/secrets/`, and keep group 10001 and mode 640.
+- **With `app/docker-compose.yml`**, replace the file in `app/secrets/`, and keep group 10001 and mode 640. Then always restart the services that read it. Each file is mounted by itself, so a running service goes on reading the old one, and a leaked key keeps working.
 - **With `docker-compose.yml`**, change its line in `.env` and run `docker compose up -d`. That covers `ADMIN_PASSWORD` and every key that comes from elsewhere, and nothing needs a restart. The ones tealeaves made on its first start are never replaced that way, because the database was set up with them. Write the new value where they are kept:
 
     ```bash
@@ -118,22 +118,22 @@ Replace the secret, then do what the table says:
 
 A new `ADMIN_PASSWORD` under 12 characters isn't used: the one from before still works, and `docker compose logs keys` says so.
 
-For the ones made on the first start, and with `app/docker-compose.yml`, a file the app reads at each use takes effect at once; one read at start needs that service restarted.
+For the ones made on the first start, a file the app reads at each use takes effect at once; one read at start needs that service restarted. Where the table names no restart, that is for `docker-compose.yml`.
 
 | Secret | After replacing it |
 |---|---|
-| `admin_password` | Takes effect at the next sign-in. Sessions already open stay open; end them with Sign out on other devices, under Settings, Account, Sign-in. |
+| `admin_password` | Takes effect at the next sign-in; with `app/docker-compose.yml`, once `api` is restarted. Sessions already open stay open; end them with Sign out on other devices, under Settings, Account, Sign-in. |
 | `grafana_db_password` | Restart `api`; it sets the role's password at start. Give Grafana the new one. |
 | `grafana_admin_password` | Grafana reads it only when it sets up its own database. Change the password in Grafana, under your profile, and write the new one here too, so that the two agree. |
 | `postgres_password` | Change the role's password in Postgres first (`ALTER ROLE`), then replace the file and restart every service that reads it. |
-| `mcp_token` | Takes effect at the next call. Tokens made on the Apps page rotate there instead; the old value works for 10 more minutes. |
+| `mcp_token` | Takes effect at the next call. With `app/docker-compose.yml`, restart `mcp` and `api`: the old token works until then. Tokens made on the Apps page rotate there instead; the old value works for 10 more minutes. |
 | `litellm_master_key`, `model_server_api_key`, `outside_model_api_key` | Restart `litellm`, then the services that read them. |
 | `telegram_api_id`, `telegram_api_hash` | Restart `importer` and `api`; log in to Telegram again if Telegram ends the session. |
 | `oidc_client_secret` | Replace it at the provider and here, or enter it again in Settings, Account, Sign-in. |
 | `session.key` | The stored Telegram login and the stored single sign-on secret can't be read with a new key. Replace it only if it leaked, then log in to Telegram again and enter the client secret again. |
 | `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. |
 | `backup_age_recipient` | The next backup uses the new public key. Keep the old private key for the backups made before. |
-| `s3_access_key`, `s3_secret_key` | Make the new key at the S3 server, replace both files, then remove the old key there. Read at each use, so no restart is needed. The pictures' own keys are in the database and don't change. |
+| `s3_access_key`, `s3_secret_key` | Make the new key at the S3 server and replace both here. They are read at each use, so no restart is needed; with `app/docker-compose.yml`, restart `api` and `importer`. Then remove the old key there. The pictures' own keys are in the database and don't change. |
 
 ### Putting an earlier pseudonym.key back
 
@@ -159,4 +159,7 @@ until they can. If you have a copy of the earlier key, put it back:
     value, change it too, so that the two agree. With `app/docker-compose.yml`, replace the file `app/secrets/pseudonym.key`
     instead.
 
-3. Open Names found again. The message about finds that can't be read should be gone.
+3. Open Names found again. If the message about finds that can't be read is gone, you are done.
+4. If it is still there, it counts what was saved with the newer key, which can't be read now, and nothing goes out until that is
+    retired. Press **Retire the finds that can't be read** there. Those names are replaced in every text again once a check
+    finds them.
