@@ -264,6 +264,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         if time.time() - state.get("started", 0) < SETTLE_FOR and not push.settled(conn, c):
             _settle_figures(conn, c)
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
+        gate.record_reader(conn, c)  # and which model it is (#457)
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
         # What went without the embedding model while nothing was sent to it (#408). The note goes only if it is still
@@ -381,8 +382,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         if conn.broken:  # the database went away mid-job: loop() reconnects and puts the job back
             raise
         conn.rollback()
-        finish_run(conn, run_id, "failed", {"error": str(e)[:500]})
-        jobs.fail(conn, job_id, attempts, f"{e}\n{traceback.format_exc()[-1500:]}")
+        finish_run(conn, run_id, "failed", {"error": logs.clean_addresses(str(e))[:500]})
+        jobs.fail(conn, job_id, attempts, f"{e}\n{logs.clean_addresses(traceback.format_exc())[-1500:]}")
         if isinstance(e, ModelTooSlow) and e.server_up:  # slow, not down: Status mustn't say it isn't answering (#334)
             health.mark_ok(conn)
         conn.commit()

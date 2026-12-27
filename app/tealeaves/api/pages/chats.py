@@ -7,7 +7,7 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import chats as chat_store, config as cfg, db, jobs, leftovers, photos, telegram_account as tg
+from ... import ask as ask_store, chats as chat_store, config as cfg, db, jobs, leftovers, photos, telegram_account as tg
 from ...metrics import push
 from .. import chats_page
 from .imports import CHATS_IMPORTS, _imports, _last_pull, _pull_waiting
@@ -217,21 +217,24 @@ def include_deleted_chat(chat_id: int):
 
 
 @router.get("/chats/{chat_id}", response_class=HTMLResponse)
-def chat_page(request: Request, chat_id: int, done: str = ""):
-    """One chat's own page (#223): what is stored from it, whether it is pulled, and Delete."""
+def chat_page(request: Request, chat_id: int, done: str = "", page: int = 1):
+    """One chat's own page (#223): what is stored from it, its conversations (#450), whether it is pulled, and Delete."""
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         tz = cfg.tz(c)
-        row = next((r for r in chats_page.rows(conn, c, tz) if r["id"] == chat_id), None)
+        row = chats_page.one(conn, c, tz, chat_id)
         if row is None or row["deleted"]:
             return _chats_back(error="That chat no longer exists." if row is None else
                                "That chat is deleted, so it has no page. Allow it again to let imports bring it back.")
         first, sessions = conn.execute("""SELECT (SELECT min(sent_at) FROM messages WHERE chat_id = %(c)s),
                                                  (SELECT count(*) FROM sessions WHERE chat_id = %(c)s)""",
                                        {"c": chat_id}).fetchone()
+        talks = ask_store.in_chat(conn, chat_id, page)
+        for r in talks["rows"]:
+            r["started"] = r["started"].astimezone(tz)
         pictures = photos.shown(conn, c, [row["person"]]) if row["person"] else {}
         nightly = bool(c.get("import.platforms.telegram.api_pull"))
-    return render(request, "chat.html", c=row, first=first.astimezone(tz) if first else None, sessions=sessions,
+    return render(request, "chat.html", c=row, first=first.astimezone(tz) if first else None, sessions=sessions, talks=talks,
                   pulled_when=chats_page.pulled_when(nightly), pictures=pictures, said=chats_page.said(row, done, nightly))
 
 

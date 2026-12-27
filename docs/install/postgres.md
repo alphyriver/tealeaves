@@ -6,7 +6,7 @@ tealeaves keeps everything in one Postgres 19 database. The postgres service run
 
 tealeaves 0.6.0 and older kept its data in Postgres 16, which Postgres 19 can't read. 0.11.0 is the last version that upgrades that data, so such an install takes two steps: first to 0.11.0, then to a newer version. An install that has run 0.6.1 or later was upgraded then, and needs nothing.
 
-1. Move to 0.11.0 and upgrade the data, as [its instructions](https://github.com/kissahq/tealeaves/blob/v0.11.0/docs/upgrading-postgres.md) describe. They also cover rolling back.
+1. Move to 0.11.0 and upgrade the data, as [its instructions on GitHub](https://github.com/kissahq/tealeaves/blob/v0.11.0/docs/upgrading-postgres.md) describe. They also cover rolling back.
 2. Open tealeaves 0.11.0 and check that your chats are there.
 3. Update to the newer version as usual.
 

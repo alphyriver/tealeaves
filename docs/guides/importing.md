@@ -10,6 +10,8 @@ be used together. WhatsApp and Instagram exports are planned.
     videos and files unticked to keep it small. Tick "Account information" too, so the export says which messages are yours.
 3. On the Import page, upload `result.json`, or the export's folder as a `.zip`. The importer picks it up within a minute.
 
+If an upload breaks off, upload the export again. The half that was saved is deleted by itself within a quarter of an hour.
+
 Importing the same export again does nothing, and a newer one adds only new and edited messages. From a zip, only the chat
 data is read, never the media, and at most 2 GiB of it (`import.max_extract_bytes`).
 
@@ -41,7 +43,7 @@ are only read, never sent or marked as read.
 3. On the Import page, enter your phone number, the code Telegram sends to your app, and your two-step verification
     password if you have one. It goes straight to Telegram and isn't stored.
 4. Press **Get my chat list**, then switch on each chat to pull on the Chats page. A switch saves as you press it. To
-    keep a chat out, select it there or open its own page. A chat kept out keeps what is stored, but is left out of the
+    keep a chat out, select it there or open its own page, which also lists every conversation in it. A chat kept out keeps what is stored, but is left out of the
     analysis, and no import adds to it. You also choose there what happens when a new chat appears.
 5. Press **Pull now**, or **Pull each night** for a run at 03:00. **Settings > Schedules** changes the time (`import.schedule`).
 

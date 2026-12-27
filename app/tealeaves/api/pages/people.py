@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs, quote_plus, urlencode
 from zoneinfo import ZoneInfo
 
@@ -16,7 +16,8 @@ from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
 from ...privacy import forget as forget_store
 from .. import figures, overview
-from .shared import _go, _int_or_none, _page_of, render, TRACKED_PEOPLE
+from .follow_ups import local_days, note as decision_note
+from .shared import _go, _int_or_none, _page_of, _today, render, TRACKED_PEOPLE
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -344,7 +345,8 @@ def person(request: Request, pid: int):
         topics = [p for (p,) in conn.execute(
             """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
                ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
-        follow_ups = figures.open_with(conn, pid, row[1])
+        saved = conn.execute("SELECT count(*) FROM follow_ups WHERE person_id = %s", (pid,)).fetchone()[0]
+        follow_ups = figures.open_with(conn, pid, row[1], _today(conn))
         label = conn.execute(
             """SELECT payload, confidence, created_at FROM findings
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
@@ -369,13 +371,20 @@ def person(request: Request, pid: int):
                WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.CHAT}
                ORDER BY s.started_at DESC, s.id DESC LIMIT 1""", (to_read, pid)).fetchone()
         recent = [r for r in recent if not left_off or r[3] != left_off[3]][:RECENT_ROWS]
+        # the lists of every conversation (#450): one for each one-to-one chat, as two of them can belong to one person after a merge
+        lists = conn.execute(
+            f"""SELECT ch.id, ch.title, max(s.started_at) FROM chats ch JOIN persons p ON p.id = ch.counterpart_person_id
+                JOIN sessions s ON s.chat_id = ch.id
+                WHERE p.id = %s AND ch.kind = 'direct' AND {eligible.CONVERSATION}
+                GROUP BY ch.id ORDER BY 3 DESC, 1""", (pid,)).fetchall()
         shown = [r[3] for r in ([left_off] if left_off else []) + recent]
         tz = cfg.tz(c)
         # every day on the page is one of yours, as on the conversation's own page; the database answers in its own zone
         left_off = left_off and (left_off[0].astimezone(tz), *left_off[1:])
         recent = [(r[0].astimezone(tz), *r[1:]) for r in recent]
-        for o in (o for g in follow_ups for o in g["rows"]):
-            o["at"] = o["at"] and o["at"].astimezone(tz)
+        lists = [(cid, title, at.astimezone(tz)) for cid, title, at in lists]
+        for g in follow_ups:
+            local_days(g["rows"], tz)
         picture = photos.shown(conn, c, [pid]).get(pid)
         today = datetime.now(tz).date()
         monthly = figures.person_monthly(conn, pid, today)
@@ -393,6 +402,7 @@ def person(request: Request, pid: int):
         emotions = figures.emotions(conn, pid)
         checked = check_status.person_lines(conn, tz)
         note = _people_note(conn, c, request)
+        decision = decision_note(conn, request)
     traits = _traits(label[0]) if label else []
     five = [(t["name"], round(t["local"] if t["local"] is not None else t["reviewer"], 1))
             for t in (readings or {}).get("five", [])]
@@ -402,16 +412,16 @@ def person(request: Request, pid: int):
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
         "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
         "sessions": sess[0], "i_started": sess[1],
-        "topics": topics, "follow_ups": follow_ups, "loops_read": loops_read,
-        "left_off": left_off, "recent": recent,
+        "topics": topics, "follow_ups": follow_ups, "saved": saved, "loops_read": loops_read,
+        "left_off": left_off, "recent": recent, "lists": lists,
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
         "label_made": label[2] if label else None,
         "traits": traits, "traits_span": _span([(t["name"], t["score"]) for t in traits]), "five_span": _span(five),
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
-        "split": split, "today": today, "made": made, "readings": readings, "tie": tie, "wording": words,
+        "split": split, "today": today, "tomorrow": today + timedelta(days=1), "made": made, "readings": readings, "tie": tie, "wording": words,
         "emotions": emotions, "checked": checked,
     }
-    return render(request, "person.html", p=profile, note=note, left=left)
+    return render(request, "person.html", p=profile, note=note, decision=decision, left=left)
 
 
 @router.get("/people/{pid}/photo")

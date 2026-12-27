@@ -43,6 +43,17 @@ def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
     return out
 
 
+# A job's request to the outside model is two texts (llm_jobs.Ctx.run), each shown under what it is.
+TEXTS = {"system": "Instructions", "user": "What the model reads"}
+
+
+def _texts(body) -> list[tuple[str, str]]:
+    """(heading, text) for each text of a request to the outside model; none for a body of any other shape."""
+    if not isinstance(body, dict) or set(body) != set(TEXTS) or not all(isinstance(v, str) for v in body.values()):
+        return []
+    return [(heading, body[key]) for key, heading in TEXTS.items()]
+
+
 def _waiting(conn, tz, pid: int | None = None) -> list[dict]:
     """The requests waiting for your OK, the oldest first, or just one of them."""
     rows = conn.execute(
@@ -51,10 +62,12 @@ def _waiting(conn, tz, pid: int | None = None) -> list[dict]:
     out = []
     for pid, job_type, dest, payload, reps, created in rows:
         body = payload.get("body", payload) if isinstance(payload, dict) else payload
-        out.append({"id": pid, "title": outbound.purpose_label(job_type), "what": outbound.counts(body),
+        holds = payload.get("holds") if isinstance(payload, dict) else None
+        out.append({"id": pid, "title": outbound.purpose_label(job_type), "what": outbound.counts(body, holds),
                     "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
                     "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
-                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body})
+                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body,
+                    "texts": _texts(body)})
     return out
 
 
@@ -132,9 +145,22 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                          " of people the name model never saw in training" if ch.get("held_out") else "")
                 detail = (f"{ch['recall']:.1%} of {ch['mentions']:,} names{whose}{lower}, measured {when} with "
                           f"{ch['measured']}. Needs {ch['need']:.0%}.")
+                if ch.get("no_revision"):
+                    detail += (" Your model server doesn't say which weights it runs, so other weights under the same name "
+                               "aren't noticed.")
+                other = {"unknown_models": " It was measured before this version of tealeaves, or while your own model "
+                                           "changed, so it isn't known which models it was measured with.",
+                         "other_reader": " Your own model, which makes the extra check, is another one now.",
+                         "other_versions": " Presidio, spaCy or one of its models is another version now."}.get(state)
+                if state == "unknown_reader":
+                    detail += (" Which model is behind your own model's name couldn't be checked: the model gateway or "
+                               "the model server didn't say. This is checked again every minute.")
+                elif other and not ch.get("groups"):
+                    detail += other + " On the server, run anonymiser-eval --archive again."
                 if ch.get("groups"):
+                    detail += other + again if other else ""
                     detail += " This measures the way the model is trained, not these exact weights."
-                    detail += {"other_model": " The names service runs another model, threshold or training now. If you "
+                    detail += {"other_model": " The names service runs another model, version, threshold or training now. If you "
                                               "have just trained it again, restart the names service; if not, train "
                                               "it again on the server with names-train --replace --groups.",
                                "other_settings": " The Presidio or regions setting, or the model that makes the "
@@ -144,7 +170,7 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                                           "anonymiser.name_model.kind: gliner in config.yaml.",
                                "old": f" It is older than {ch.get('days')} days." + again}.get(state, "")
                 elif state == "other_model":
-                    detail += (" The names service runs another model, threshold or training now; run "
+                    detail += (" The names service runs another model, version, threshold or training now; run "
                                "anonymiser-eval --archive again.")
                 elif state == "other_settings":
                     detail += (" It was measured before this version of tealeaves, or the Presidio or regions setting, or "
@@ -386,11 +412,11 @@ def _decide(pid: int, action: str) -> str:
     """Approve, approve the kind for 30 days, or decline one waiting request. Returns what to say."""
     with db.tx() as conn:
         # Locked: a Forget deleting this request right now (#275) finishes first, and then there is nothing to approve.
-        row = conn.execute("""SELECT job_id, job_type FROM outbound_pending WHERE id = %s AND status = 'pending'
+        row = conn.execute("""SELECT job_id, job_type, coalesce((payload->>'optional')::boolean, false) FROM outbound_pending WHERE id = %s AND status = 'pending'
                               FOR UPDATE""", (pid,)).fetchone()
         if not row:  # decided already, or deleted with what it was made from
             return "That request is no longer waiting."
-        job_id, job_type = row
+        job_id, job_type, optional = row
         label = outbound.purpose_label(job_type)
         if action in ("approve", "approve_type"):
             conn.execute("UPDATE outbound_pending SET status = 'approved', decided_at = now() WHERE id = %s", (pid,))
@@ -407,6 +433,10 @@ def _decide(pid: int, action: str) -> str:
             return (f"Approved. {label} requests go without asking for {outbound.APPROVAL_DAYS} days."
                     if action == "approve_type" else "Approved. It goes out once, exactly as previewed.")
         conn.execute("UPDATE outbound_pending SET status = 'rejected', decided_at = now() WHERE id = %s", (pid,))
+        if optional:  # the rest of its job goes on without it
+            row = conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0 WHERE id = %s
+                                  RETURNING scope ? 'check'""", (job_id,)).fetchone()
+            return "Declined. Nothing was sent." + ("" if row and row[0] else " The rest of the job goes on without it.")
         conn.execute("UPDATE jobs SET status = 'failed', last_error = 'payload rejected by you' WHERE id = %s",
                      (job_id,))
         return "Declined. Nothing was sent."

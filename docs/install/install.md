@@ -6,9 +6,9 @@
 # Installing with Docker Compose
 
 Four steps to a running app, from the released images. Check the [requirements](requirements.md) first. To look around on
-invented data before that, run the [demo](https://github.com/kissahq/tealeaves/blob/main/README.md#try-it-with-demo-data).
+invented data before that, run the [demo](demo.md).
 
-1. **Make a folder and download two files** of the [latest release](https://github.com/kissahq/tealeaves/releases/latest):
+1. **Make a folder and download two files** of the [latest release on GitHub](https://github.com/kissahq/tealeaves/releases/latest):
 
     ```bash
     mkdir tealeaves && cd tealeaves

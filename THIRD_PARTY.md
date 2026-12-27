@@ -6,14 +6,14 @@ tealeaves is under the [GNU AGPL](LICENSE), version 3 or later. It includes, ins
 
 | What | Used for | Licence |
 |---|---|---|
-| [Empath](https://github.com/Ejhfast/empath-client)'s word lists | Word categories | MIT, [notice](app/tealeaves/analysis/lexicons/EMPATH-LICENSE.txt) |
-| [SCOWL](http://wordlist.aspell.net/)'s word lists | Common words that the anonymiser never takes for a name | SCOWL's own, with the notice at the top of [each](app/tealeaves/privacy/common_words.txt) [list](app/tealeaves/privacy/ordinary_words.txt) |
-| [Newsreader](https://github.com/productiontype/Newsreader) | The font of the app, the docs and the logo | SIL Open Font License 1.1, [notice](app/tealeaves/api/static/fonts/OFL.txt) |
+| [Empath](https://github.com/Ejhfast/empath-client)'s word lists | Word categories | MIT, [notice](https://github.com/kissahq/tealeaves/blob/main/app/tealeaves/analysis/lexicons/EMPATH-LICENSE.txt) |
+| [SCOWL](http://wordlist.aspell.net/)'s word lists | Common words that the anonymiser never takes for a name | SCOWL's own, with the notice at the top of [each](https://github.com/kissahq/tealeaves/blob/main/app/tealeaves/privacy/common_words.txt) [list](https://github.com/kissahq/tealeaves/blob/main/app/tealeaves/privacy/ordinary_words.txt) |
+| [Newsreader](https://github.com/productiontype/Newsreader) | The font of the app, the docs and the logo | SIL Open Font License 1.1, [notice](https://github.com/kissahq/tealeaves/blob/main/app/tealeaves/api/static/fonts/OFL.txt) |
 | [htmx](https://github.com/bigskysoftware/htmx) 2.0.4 | Updating parts of a page | Zero-Clause BSD |
 
 ## In the images
 
-The Python packages in [`app/requirements/`](app/requirements/), and these language models:
+The Python packages in [`app/requirements/`](https://github.com/kissahq/tealeaves/tree/main/app/requirements), and these language models:
 
 | Model | Used for | Licence |
 |---|---|---|

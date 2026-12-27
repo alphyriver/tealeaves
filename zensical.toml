@@ -20,6 +20,7 @@ nav = [
   { "Home" = "README.md" },
   { "Install" = [
     "install/requirements.md",
+    "install/demo.md",
     "install/install.md",
     "install/first-steps.md",
     "install/settings.md",

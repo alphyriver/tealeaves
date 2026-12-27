@@ -197,8 +197,9 @@ rich root rush sale sang sharp shell short small sterling strong summer target t
 weeks wise
 """.split())
 TITLES = frozenset({"mr", "ms", "dr", "st"})  # two-letter parts of a display name that aren't names
-# The app's own line headers in conversation text ("[Day 3 Sun 18:00]"), whose day stays as written.
-LINE_HEADER_RE = re.compile(r"^\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
+# The app's own line headers in conversation text ("[Day 3 Sun 18:00]", with "#12 " before it where a job numbers the
+# messages), whose day stays as written.
+LINE_HEADER_RE = re.compile(r"^(?:#\d+ )?\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
 # What comes before the first word of a line or a sentence: nothing but signs, a reference ("[S3]", "S3 (with Self):"), or the app's
 # header and speaker; or the end of the sentence before, which the dot of a title isn't.
 _STARTS_RE = re.compile(r"(?:^(?:\W*S\d+\b(?: \([^)]*\):)?)?|" + LINE_HEADER_RE.pattern + r" [^:]+:|(?<!\bmr)(?<!\bms)(?<!\bdr)(?<!\bst)(?<!\bmrs)"
@@ -408,6 +409,16 @@ def _build_presidio():
     except Exception as e:  # not installed in this image or model missing
         log.warning("Presidio not available (%s): text that would leave the server is refused, and local text is read without it", e)
         return None
+
+
+# What Presidio's finds depend on beside its settings (#457).
+_DETECTORS = ("presidio-analyzer", "spacy", "en-core-web-sm", "zh-core-web-sm")
+
+
+@functools.lru_cache(maxsize=1)
+def detector_versions() -> dict[str, str | None]:
+    """{package: version} of what finds names here beside the models; None for one that isn't installed."""
+    return {name: name_model.version(name) for name in _DETECTORS}
 
 
 def shared_presidio():
@@ -1108,14 +1119,29 @@ SWEEP_OVERLAP = 500
 SWEEP_CACHE_SIZE = 4096
 _SWEEP_CACHE: OrderedDict[tuple, str] = OrderedDict()
 _SWEEP_LOCK = threading.Lock()
+_SWEEP_BEHIND: dict = {}  # {gateway and name: the model last seen behind it}
 
 
-def _sweep_key(llm, text: str) -> tuple:
-    """The same text read by the same model gives the same answer. A real client is known by its gateway and model;
-    any other object by itself (the key holds it, so its id can't be reused while the answer is cached)."""
+def _sweep_key(llm, text: str) -> tuple | None:
+    """The same text read by the same model gives the same answer. A real client is known by its gateway, its model's name
+    and the model behind that name (#457); any other object by itself (the key holds it, so its id can't be reused while
+    the answer is cached). None when the model behind the name can't be told now: an answer could be another model's."""
     alias = getattr(llm, "local_alias", None)
-    who = ("model", getattr(llm, "base", None), alias) if alias else ("object", llm)
-    return who, text
+    if not alias:
+        return ("object", llm), text
+    behind = ()
+    if (c := getattr(llm, "c", None)) is not None:
+        from . import gate
+        now = gate.reader_model(c)
+        if now is None:
+            return None
+        behind = tuple(now.values())
+    who = ("model", getattr(llm, "base", None), alias)
+    with _SWEEP_LOCK:
+        if _SWEEP_BEHIND.setdefault(who, behind) != behind:
+            _SWEEP_CACHE.clear()  # it changed a while before this was seen, so the last answers may be the new model's
+            _SWEEP_BEHIND[who] = behind
+    return (*who, behind), text
 
 
 def _sweep_cache_clear() -> None:
@@ -1152,7 +1178,7 @@ def _sweep_cached(llm, text: str) -> list[dict]:
 def _sweep_piece(llm, text: str) -> list[dict]:
     key = _sweep_key(llm, text)
     with _SWEEP_LOCK:
-        raw = _SWEEP_CACHE.get(key)
+        raw = _SWEEP_CACHE.get(key) if key else None
         if raw is not None:
             _SWEEP_CACHE.move_to_end(key)
     if raw is None:
@@ -1166,8 +1192,10 @@ def _sweep_piece(llm, text: str) -> list[dict]:
         except Exception as e:  # not cached: the next time this text comes up, the sweep is tried again
             log.warning("the extra check didn't answer: %s", logs.what(e))
             raise SweepFailed(logs.what(e)) from None
+        same = key is not None and _sweep_key(llm, text) == key  # not if the model was seen to change meanwhile
         with _SWEEP_LOCK:
-            _SWEEP_CACHE[key] = raw
+            if same:
+                _SWEEP_CACHE[key] = raw
             while len(_SWEEP_CACHE) > SWEEP_CACHE_SIZE:
                 _SWEEP_CACHE.popitem(last=False)
     try:

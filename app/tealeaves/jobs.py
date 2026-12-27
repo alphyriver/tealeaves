@@ -12,6 +12,8 @@ from datetime import datetime, timedelta, timezone
 
 from psycopg.types.json import Jsonb
 
+from . import logs
+
 log = logging.getLogger(__name__)
 
 GPU_TYPES = {"classify", "session_summary", "open_loops", "topics", "person_labels", "self_profile",
@@ -70,7 +72,7 @@ def claim(conn, queue: str, leave: tuple[str, ...] = ()):
 def finish(conn, job_id: int, status: str = "done", error: str | None = None) -> None:
     conn.execute(
         "UPDATE jobs SET status = %s, finished_at = now(), last_error = %s WHERE id = %s",
-        (status, error[:4000] if error else error, job_id),
+        (status, logs.clean_addresses(error)[:4000] if error else error, job_id),
     )
 
 
@@ -83,7 +85,7 @@ def _copy_queued(conn, job_id: int, error: str) -> bool:
                LIMIT 1""",
             (job_id,)).fetchone():
         return False
-    finish(conn, job_id, "done", f"{error[:3900]}; a newer copy is queued")
+    finish(conn, job_id, "done", f"{logs.clean_addresses(error)[:3900]}; a newer copy is queued")
     return True
 
 
@@ -101,7 +103,7 @@ def hold(conn, job_id: int, status: str, error: str, budget_tokens: int | None =
         return
     conn.execute(
         """UPDATE jobs SET status = %s, attempts = greatest(attempts - 1, 0), finished_at = now(), last_error = %s,
-                  budget_tokens = %s WHERE id = %s""", (status, error[:4000], budget_tokens, job_id))
+                  budget_tokens = %s WHERE id = %s""", (status, logs.clean_addresses(error)[:4000], budget_tokens, job_id))
 
 
 def wait_for_model(conn, job_id: int, error: str, seconds: int) -> None:
@@ -110,7 +112,7 @@ def wait_for_model(conn, job_id: int, error: str, seconds: int) -> None:
         return
     conn.execute(
         """UPDATE jobs SET status = 'pending', attempts = greatest(attempts - 1, 0), last_error = %s,
-                  run_after = now() + make_interval(secs => %s) WHERE id = %s""", (error[:4000], seconds, job_id))
+                  run_after = now() + make_interval(secs => %s) WHERE id = %s""", (logs.clean_addresses(error)[:4000], seconds, job_id))
 
 
 MAX_TRIES = 3  # a job that fails this many times is over
@@ -118,12 +120,12 @@ MAX_TRIES = 3  # a job that fails this many times is over
 
 def fail(conn, job_id: int, attempts: int, error: str, max_attempts: int = MAX_TRIES) -> None:
     if attempts >= max_attempts:
-        finish(conn, job_id, "failed", error[:4000])
+        finish(conn, job_id, "failed", error)
     elif not _copy_queued(conn, job_id, error):
         conn.execute(
             """UPDATE jobs SET status = 'pending', last_error = %s,
                       run_after = now() + make_interval(secs => %s) WHERE id = %s""",
-            (error[:4000], 60 * attempts * attempts, job_id),
+            (logs.clean_addresses(error)[:4000], 60 * attempts * attempts, job_id),
         )
 
 

@@ -7,6 +7,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 | Asset | Where it lives | Who needs it |
 |---|---|---|
 | Message text, and the summaries, topics, open loops and quotes made from it | Postgres | worker, api, mcp (pseudonymised) |
+| Follow-ups you saved, and the messages each links to | Postgres | worker, api, mcp (only what you decided) |
 | Profile pictures | Postgres; or, with `storage.photos: s3`, an S3 bucket, each encrypted with a key of its own kept in Postgres | importer, api |
 | Real names and identifiers behind the stand-ins | Postgres, encrypted with `pseudonym.key` | worker, api, mcp |
 | The Telegram login (a session gives full access to the account) | Postgres, encrypted with `session.key` | importer, api |
@@ -79,6 +80,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 ### Container logs
 
 - **Errors.** A failed job, import or request logs the exception's class and where it was raised, not its message, which can quote data (#212).
+- **Addresses.** The name and password in an address, such as `http://user:password@host`, are taken out of every line the app's containers log and of a job's error (#479).
 - **Model output.** A model's answer that fails its schema is logged by rule and place, not content (#63).
 - **Where the full text goes.** The full error stays in the database, for signed-in users.
 

@@ -35,5 +35,5 @@ downloads PyTorch for CUDA 13.2, about 3 GB.
     in `.env`.
 4. Sign in, as in the last step of [installing](../install/install.md).
 
-After changing the code, run step 3 again. To look at a page on invented data, the [demo](https://github.com/kissahq/tealeaves/blob/main/README.md#try-it-with-demo-data)
+After changing the code, run step 3 again. To look at a page on invented data, the [demo](../install/demo.md)
 is quicker, and [development](development.md) has the tests.
