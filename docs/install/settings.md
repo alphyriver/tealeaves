@@ -15,7 +15,7 @@ Every config key can be set in `.env`:
 - A key set in the environment wins over the Settings page and over `config.yaml`. The Settings page shows it as
     set in the server's environment and can't change it.
 - Every key and its name are listed in [What 1.x keeps stable](../reference/stability.md#config-keys), and what each one
-    does is in [`config.example.yaml`](https://github.com/alphyriver/tealeaves/blob/main/app/config/config.example.yaml).
+    does is in [`config.example.yaml`](https://github.com/kissahq/tealeaves/blob/main/app/config/config.example.yaml).
 - If a name matches no key, is retired, or has a value the key can't take, the log and the Status page say so.
 
 Single sign-on keeps the names it already had: `TEALEAVES_OIDC_ISSUER`, `TEALEAVES_OIDC_CLIENT_ID` and the

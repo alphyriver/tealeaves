@@ -13,7 +13,7 @@ result.json
 *.session
 *.session.enc
 bakeoff.md
-# Local page screenshots (python -m e2e.screenshots --out screenshots); CI keeps them on the screenshots branch
+# Local page screenshots (python -m e2e.screenshots --out screenshots); CI keeps them in kissahq/tealeaves-screenshots
 **/screenshots/
 __pycache__/
 *.pyc

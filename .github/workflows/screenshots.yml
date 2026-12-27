@@ -5,8 +5,8 @@
 # people and acting on them (e2e/selection.py, #227), the switch that pulls a chat (e2e/switches.py, #343), and what a
 # screen reader, a keyboard and a narrow phone need (e2e/accessibility.py, #163). The docs website gets the same look,
 # and may ask no other site for anything (e2e/docs_site.py, #380).
-# Each run also commits its PNGs to the screenshots branch (never merged), in the folder pr-<N> or the branch's name,
-# so a pull request can show them inline with links by commit, as earlier PRs do.
+# Each run also commits its PNGs to the repository tealeaves-screenshots, in the folder pr-<N> or the branch's name, so a
+# pull request can show them inline with links by commit, and a clone of this repository doesn't download them (#436).
 name: Screenshots
 
 on:
@@ -26,7 +26,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
-      contents: write   # to push the screenshots/<name> branch
+      contents: read
     defaults:
       run:
         working-directory: app
@@ -107,20 +107,45 @@ jobs:
           path: app/screenshots
           retention-days: 30
 
-      - name: Commit them to the screenshots branch
-        if: always() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)
+  # A job of its own that installs nothing, so the packages the job above runs never see the key.
+  save:
+    name: Save the screenshots
+    needs: screenshots
+    if: "!cancelled() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)"
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions: {}
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        continue-on-error: true   # there is none when the job above stopped before taking any
+        with:
+          name: screenshots
+          path: screenshots
+
+      - name: Commit them to the screenshots repository
         env:
-          TOKEN: ${{ github.token }}
+          DEPLOY_KEY: ${{ secrets.SCREENSHOTS_DEPLOY_KEY }}   # writes to that repository only
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BRANCH: ${{ github.ref_name }}
         run: |
           [ -n "$(ls screenshots/*.png 2>/dev/null)" ] || exit 0
+          if [ -z "$DEPLOY_KEY" ]; then   # Dependabot's runs get no secrets; the artifact above has the pictures
+            echo "No key for the screenshots repository, so these weren't committed there." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
           if [ -n "$PR_NUMBER" ]; then name="pr-$PR_NUMBER"; else name=$(printf '%s' "$BRANCH" | tr -c 'A-Za-z0-9._-' '-'); fi
-          remote="https://x-access-token:${TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          repo="$GITHUB_REPOSITORY_OWNER/tealeaves-screenshots"
+          remote="git@github.com:$repo.git"
+          ssh=$(mktemp -d)
+          (umask 077 && printf '%s\n' "$DEPLOY_KEY" > "$ssh/key")
+          # GitHub's published host key: https://api.github.com/meta
+          echo "github.com ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIOMqqnkVzrm0SdG6UOoqKLsabgH5C9okWi0dh2l9GKJl" > "$ssh/hosts"
+          export GIT_SSH_COMMAND="ssh -i $ssh/key -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes -o UserKnownHostsFile=$ssh/hosts"
+          trap 'rm -rf "$ssh"' EXIT
           work=$(mktemp -d)
           # Without the other folders' files, which take over a minute to fetch: another run would push meanwhile.
           for try in 1 2 3 4 5; do
-            rm -rf "$work" && git clone -q --depth 1 --filter=blob:none --no-checkout --branch screenshots "$remote" "$work"
+            rm -rf "$work" && git clone -q --depth 1 --filter=blob:none --no-checkout --branch main "$remote" "$work"
             mkdir -p "$work/$name" && cp screenshots/* "$work/$name/"
             git -C "$work" read-tree HEAD
             git -C "$work" rm -rfq --cached --ignore-unmatch -- "$name"
@@ -129,8 +154,8 @@ jobs:
             [ "$tree" != "$(git -C "$work" rev-parse 'HEAD^{tree}')" ] || exit 0
             sha=$(git -C "$work" -c user.name="github-actions[bot]" -c user.email="41898282+github-actions[bot]@users.noreply.github.com" \
               commit-tree "$tree" -p HEAD -m "Screenshots for $name at $GITHUB_SHA (demo seed)")
-            if git -C "$work" push -q origin "$sha:refs/heads/screenshots"; then
-              echo "Screenshots: https://github.com/${GITHUB_REPOSITORY}/tree/$sha/$name" >> "$GITHUB_STEP_SUMMARY"
+            if git -C "$work" push -q origin "$sha:refs/heads/main"; then
+              echo "Screenshots: https://github.com/$repo/tree/$sha/$name" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
             sleep $((try * 3))
