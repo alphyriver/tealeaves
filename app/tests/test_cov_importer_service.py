@@ -202,6 +202,24 @@ def _inbox(tmp_path, monkeypatch) -> tuple[Path, cfg.Config]:
 
 
 @needs_db
+def test_the_note_beside_a_failed_export_quotes_no_message(conn, tmp_path, quiet):
+    """Postgres quotes the row that it refuses, and the note stays when you delete the export (#476)."""
+    inbox, c = _inbox(tmp_path, quiet)
+    (inbox / "refused.json").write_text(json.dumps(_export()))
+    conn.execute("ALTER TABLE messages ADD CONSTRAINT refuses CHECK (body <> 'line 2')")
+    conn.commit()
+    try:
+        assert svc.scan_inbox(c) == []
+    finally:
+        conn.execute("ALTER TABLE messages DROP CONSTRAINT refuses")
+        conn.commit()
+    note = next((inbox / "failed").glob("*.error")).read_text()
+    assert note == "CheckViolation (23514)"
+    # the row is quoted where the app shows it to someone who is signed in, so the test did refuse one
+    assert "line 2" in conn.execute("SELECT error FROM imports").fetchone()[0]
+
+
+@needs_db
 def test_scan_inbox_imports_good_exports_and_sets_aside_bad_ones(conn, tmp_path, quiet):
     inbox, c = _inbox(tmp_path, quiet)
     (inbox / "good.json").write_text(json.dumps(_export()))

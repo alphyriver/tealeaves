@@ -35,17 +35,7 @@ You need Docker with Compose. For the summaries and ratings you also need a plac
 
 ## Try it with demo data
 
-The demo runs the web app on invented data, so you can look around before setting anything up. It needs only Docker with Compose: no GPU, no model server and no chats of your own.
-
-```bash
-git clone https://github.com/kissahq/tealeaves.git
-cd tealeaves/docker
-docker compose -f docker-compose.demo.yml up -d --build      # the first build takes a few minutes
-```
-
-Then open <http://127.0.0.1:8080> and sign in as `admin`, with the password that `docker compose -f docker-compose.demo.yml exec demo cat /data/secrets/admin_password` prints. Three people are tracked, with summaries, topics, open loops, the models' readings of each person, life events, the reviewing model's checks and analysis runs to look at. Everyone in the demo is invented.
-
-The demo shows what is already in its database: the worker, the local model and the importer don't run, so nothing new gets imported or analysed, and the Status page shows the worker's steps as unfinished. It has its own containers and database, so it can't touch a real install. [`docker/docker-compose.demo.yml`](docker/docker-compose.demo.yml) says how to stop it and how to delete it.
+The demo runs the web app on invented data, with only Docker and Git: no GPU, no model server and no chats of your own. [Try the demo](docs/install/demo.md) says how to start it, sign in and remove it.
 
 ## Docs
 
@@ -100,7 +90,7 @@ What each release changed is in the [release notes](CHANGELOG.md).
 
 ## Development
 
-The test suite needs Python 3.12 and a throwaway Postgres 19 with pgvector, the same image CI uses. It empties every table, so never point it at a database with real chats. The setup is in [`CLAUDE.md`](CLAUDE.md), with how work is planned and merged, and in [development](docs/developer/development.md).
+The test suite needs Python 3.12 and a throwaway Postgres 19 with pgvector, the same image CI uses. It empties every table, so never point it at a database with real chats. The setup is in [`AGENTS.md`](AGENTS.md), with how work is planned and merged, and in [development](docs/developer/development.md).
 
 Contributions are welcome: [contributing](CONTRIBUTING.md) says how a change gets in. Report a security problem [privately](SECURITY.md).
 

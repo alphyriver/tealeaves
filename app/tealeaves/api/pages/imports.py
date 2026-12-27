@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import re
-import secrets
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -12,9 +11,9 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import auth, config as cfg, db, logs, schedules, telegram_account as tg
-from .. import overview, settings_page
-from .shared import render
+from ... import auth, config as cfg, db, logs, runs, schedules, telegram_account as tg
+from .. import import_report, overview, settings_page
+from .shared import _page_of, render
 from .status import _day_and_time, _problems
 
 log = logging.getLogger(__name__)
@@ -25,21 +24,23 @@ IMPORTS_PAGE = 50
 IMPORT_SHOWS = {"all": "", "pulls": "WHERE i.source = 'api'", "uploads": "WHERE i.source <> 'api'"}
 
 
-def _imports(conn, limit: int, offset: int = 0, show: str = "all") -> list[dict]:
-    """Imports newest first, as dicts. A running import carries what it has stored so far (its own totals are
+def _imports(conn, limit: int, offset: int = 0, show: str = "all", iid: int | None = None) -> list[dict]:
+    """Imports newest first, as dicts, or only iid. A running import carries what it has stored so far (its own totals are
     written only when it ends) and, for a Telegram pull, the name of the chat it is on."""
     cur = conn.execute(
         f"""SELECT i.id, i.source, i.file_name, i.started_at, i.finished_at, i.messages_new, i.messages_updated,
-                   i.chats_skipped, i.status, i.error, i.started_by, i.chats_total, i.chats_done, d.title AS chat, i.current_chat AS current,
-                   CASE WHEN i.status = 'running'
+                   i.messages_seen, i.report, i.chats_skipped, i.status, i.error, i.started_by, i.chats_total, i.chats_done, d.title AS chat, i.current_chat AS current,
+                   CASE WHEN i.status = 'running' OR %(iid)s::bigint IS NOT NULL
                         THEN (SELECT count(*) FROM messages m WHERE m.import_id = i.id) END AS arrived
             FROM imports i LEFT JOIN telegram_dialogs d ON d.platform_chat_id = i.current_chat
-            {IMPORT_SHOWS[show]} ORDER BY i.id DESC LIMIT %s OFFSET %s""", (limit, offset))
+            {IMPORT_SHOWS[show] if iid is None else "WHERE i.id = %(iid)s"}
+            ORDER BY i.id DESC LIMIT %(limit)s OFFSET %(offset)s""", {"limit": limit, "offset": offset, "iid": iid})
     names = [c.name for c in cur.description]
     tz = cfg.tz(cfg.Config.load(conn))
     rows = [dict(zip(names, r)) for r in cur.fetchall()]
     for r in rows:  # shown in the configured timezone, not the database's
-        r["started_at"] = r["started_at"] and r["started_at"].astimezone(tz)
+        for key in ("started_at", "finished_at"):
+            r[key] = r[key] and r[key].astimezone(tz)
     return rows
 
 
@@ -64,6 +65,31 @@ def import_history(request: Request, page: int = 1, show: str = "all"):
     return render(request, "import_history.html", imports=rows, total=total, page=page, pages=pages, show=show,
                   first=(page - 1) * IMPORTS_PAGE + 1, last=(page - 1) * IMPORTS_PAGE + len(rows),
                   last_pull=last_pull, pull_waiting=pull_waiting)
+
+
+@router.get("/import/history/{iid}", response_class=HTMLResponse)
+def one_import(request: Request, iid: int):
+    """One import (#404): what it read, added and skipped, and why, as it was counted when it ended."""
+    with db.tx() as conn:
+        found = _imports(conn, 1, iid=iid)
+        if not found:
+            return RedirectResponse("/import/history", status_code=303)
+        i = found[0]
+        r = import_report.view(conn, i["report"], cfg.tz(cfg.Config.load(conn)), i["source"] == "api")
+    return render(request, "import_one.html", i=i, r=r, took=runs.took(i["started_at"], i["finished_at"]),
+                  stopped=(i["error"] or "").startswith("interrupted"), rows=import_report.SAME_NAME_ROWS,
+                  already=max(0, i["messages_seen"] - i["messages_new"] - i["messages_updated"]))
+
+
+@router.get("/import/history/{iid}/names", response_class=HTMLResponse)
+def import_names(request: Request, iid: int, page: int = 1):
+    """Everyone an import added who has the name of someone else (#404), 50 names to a page."""
+    with db.tx() as conn:
+        found = _imports(conn, 1, iid=iid)
+        r = import_report.view(conn, found[0]["report"], cfg.tz(cfg.Config.load(conn))) if found else None
+    if not r or not r["same_name"]:
+        return RedirectResponse(f"/import/history/{found[0]['id']}" if found else "/import/history", status_code=303)
+    return render(request, "import_names.html", i=found[0], p=_page_of(r["same_name"], page))
 
 
 @router.get("/import", response_class=HTMLResponse)
@@ -97,7 +123,7 @@ def import_page(request: Request, msg: str | None = None, error: str | None = No
 async def upload(file: UploadFile):
     """Save an uploaded export (result.json, a .zip of a JSON or HTML export, or one messages.html) into the
     inbox, after checking that it is a Telegram export that hasn't been imported already."""
-    from ...importers import upload_check
+    from ...importers import inbox as inbox_files, upload_check
 
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -107,30 +133,18 @@ async def upload(file: UploadFile):
     suffix = Path(name).suffix.lower()
     if suffix not in (".json", ".zip", ".html"):
         return RedirectResponse("/import?upload_error=not_export#upload", status_code=303)
-    tmp = inbox / f".upload-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}.part"  # two at once don't meet
-    with open(tmp, "wb") as f:
+    with inbox_files.uploading(inbox) as (tmp, f):  # deleted at the end, unless it was put in the inbox
         shutil.copyfileobj(file.file, f, 1 << 20)
-    try:
+        inbox_files.written(f)
         with db.tx() as conn:
             verdict, when = upload_check.check(conn, tmp, suffix)
-    except Exception:
-        tmp.unlink(missing_ok=True)  # a check that fails leaves no half-checked upload in the inbox
-        raise
+        if verdict == "ok":
+            inbox_files.put(inbox, tmp, f, name)
+    if verdict == "duplicate":
+        day = when.astimezone(cfg.tz(c)).strftime("%-d %b %Y") if when else ""
+        return RedirectResponse(f"/import?duplicate={quote_plus(day)}#upload", status_code=303)
     if verdict != "ok":
-        tmp.unlink()
-        if verdict == "duplicate":
-            tz = cfg.tz(c)
-            day = when.astimezone(tz).strftime("%-d %b %Y") if when else ""
-            return RedirectResponse(f"/import?duplicate={quote_plus(day)}#upload", status_code=303)
         return RedirectResponse(f"/import?upload_error={verdict}#upload", status_code=303)
-    stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
-    if suffix == ".html":  # the importer reads an HTML export as a folder of messages*.html pages
-        folder = inbox / f".{stamp}-{Path(name).stem}.part"
-        folder.mkdir()
-        tmp.rename(folder / "messages.html")
-        folder.rename(inbox / f"{stamp}-{Path(name).stem}")
-    else:
-        tmp.rename(inbox / f"{stamp}-{name}")
     return RedirectResponse("/import?uploaded=1#upload", status_code=303)
 
 

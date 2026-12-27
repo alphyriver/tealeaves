@@ -75,6 +75,7 @@ def _llm(handler, outside=False):
     from tealeaves.llm import LLM
     llm = LLM(cfg.Config(cfg.DEFAULTS))
     llm.http = httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(handler))
+    llm._gateway = lambda direct: httpx.Client(base_url="http://gateway", transport=httpx.MockTransport(handler))
     return llm, (llm.outside_alias if outside else llm.local_alias)
 
 

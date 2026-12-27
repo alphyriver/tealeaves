@@ -74,9 +74,12 @@ def can_stay(conn, c, person: bool = False, people: bool = False) -> list[Left]:
         out.append(Left("exports", f"Results you exported to files, in {runs_dir}.",
                         f"Delete the exported results you no longer need. docker compose exec api ls {runs_dir} lists "
                         f"them, and docker compose exec api rm -r {runs_dir}/NAME deletes the one called NAME."))
-    if gate.were_outside(conn, c):  # the outbound log doesn't list what these read
+    if been := gate.were_outside(conn, c):  # the outbound log doesn't list what these read
         out.append(Left("own_outside", "What your own models read at an outside address, which can include names. It can't "
-                                       "be called back from here."))
+                                       "be called back from here." if been == "did" else
+                        "What your own model may have read at an outside address, which can include names. The model "
+                        "gateway doesn't say where that model runs. If it is outside, what it read can't be called back "
+                        "from here."))
     if _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'outside'"):
         out.append(Left("outside", "What was already sent to an outside model, with stand-ins in place of names. It "
                                    "can't be called back from here."))

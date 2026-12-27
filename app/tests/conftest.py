@@ -60,6 +60,29 @@ def gate_open(monkeypatch):
     what happens once tasks may go out."""
     from tealeaves.privacy import gate
     monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True, "checks": []})
+    checks_that_run(monkeypatch)
+
+
+class FindsNothing:
+    """A names service that answers and finds no name."""
+    kind, name, url = "trained", "test", "http://names"
+
+    def find(self, texts):
+        return [[] for _ in texts]
+
+    def health(self):
+        return {"ok": True}
+
+
+def checks_that_run(monkeypatch):
+    """The name model and the extra check of a server where the gate is open: every text that leaves gets them (#453).
+    They find nothing, unless a test switches the name model on or puts a model client of its own in place."""
+    from tealeaves import llm
+    from tealeaves.privacy import anonymiser, names
+    serves, reads, asks = names.for_anonymiser, anonymiser._sweep_piece, llm.LLM.complete_json
+    monkeypatch.setattr(names, "for_anonymiser", lambda c: serves(c) or FindsNothing())
+    monkeypatch.setattr(anonymiser, "_sweep_piece", lambda model, text: (
+        [] if getattr(type(model), "complete_json", None) in (asks, None) and "complete_json" not in vars(model) else reads(model, text)))
 
 
 @pytest.fixture()
