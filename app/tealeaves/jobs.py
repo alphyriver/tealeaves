@@ -239,3 +239,26 @@ def waited_for_address(conn, job_id: int) -> bool:
             waited += min(newer - started, PLACE_TRY)
         newer = started
     return waited >= PLACE_WAIT
+
+
+NAMES_WAITS = 3  # how often a job waits for the names service after a text that the service took but didn't answer
+
+
+def waited_for_names(conn, job_id: int) -> bool:
+    """Whether this job has waited NAMES_WAITS times after the names service took a text of its own and didn't answer.
+    Such a job runs again only once the service has read another text, so the service is up and this text is too much for
+    it. Waits for a service that takes no text at all don't count, and Try again on Status begins anew (#467)."""
+    from .privacy.names import NO_ANSWER_RE
+
+    row = conn.execute("SELECT attempts - 1 FROM jobs WHERE id = %s", (job_id,)).fetchone()
+    tries = row[0] if row else 0  # the counted ones before this; a command has no job
+    waits = 0
+    for status, reason in conn.execute("""SELECT status, result->>'reason' FROM analysis_runs
+                                          WHERE job_id = %s AND status <> 'running' ORDER BY id DESC""", (job_id,)):
+        if status != "held":
+            if tries <= 0:
+                break
+            tries -= 1
+        elif NO_ANSWER_RE.search(reason or ""):
+            waits += 1
+    return waits >= NAMES_WAITS
