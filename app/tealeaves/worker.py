@@ -239,8 +239,8 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
 
 
 def _queue_ungrouped(conn, c) -> None:
-    """Group the topics that stayed ungrouped because their names couldn't be embedded (#408). The job starts from the
-    stored topics, so no model reads the summaries a second time. Topics of another route than the one set now wait
+    """Group the topics that stayed ungrouped because a model or the gate wasn't there for it (#408, #472). The job starts
+    from the stored topics, so no model reads the summaries a second time. Topics of another route than the one set now wait
     for the run that makes them again."""
     for (pid,) in conn.execute(
             """SELECT DISTINCT person_id FROM findings WHERE kind = 'topic' AND superseded_by IS NULL
@@ -267,6 +267,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         gate.record_reader(conn, c)  # and which model it is (#457)
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
+        conn.commit()  # a job that wrote the note below marks the server up after it, so don't hold the one for the other
         # What went without the embedding model while nothing was sent to it (#408). The note goes only if it is still
         # the one read here: a job that just wrote a newer one may have stored nothing yet, and is seen to next time.
         if place == "lan" and (note := cfg.get_state(conn, gate.SKIPPED_KEY)) and conn.execute(
@@ -317,8 +318,9 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
         finish_run(conn, run_id, "done", res)
         jobs.finish(conn, job_id, "done")
-        # One that stopped early, or had nothing to index, may have asked no model.
-        if job_type in jobs.MODEL_TYPES and "skipped" not in (res or {}) and (res or {}).get("embedded") != 0:
+        # One that stopped early, or had nothing to index, may have asked no model, or none that answered
+        if job_type in jobs.MODEL_TYPES and not {"skipped", "model_server"} & {*(res or {})} \
+                and (res or {}).get("embedded") != 0:
             health.mark_ok(conn)
         conn.commit()
         log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
