@@ -1,19 +1,21 @@
 """When each part of tealeaves runs, and in which time zone (#396): the daily pull and the hours for analysis, in the app's
 time zone, and the backup service's nightly run, in its own.
 
-The backup service is a container of its own that reads BACKUP_AT and TZ, not config.yaml. It writes both to the
-database when it starts (postgres/backup.sh), so the page shows what that service does and not what it should do.
+The backup service is a container of its own that reads BACKUP_AT and TZ, not config.yaml. It writes both, and the moment
+of its next run, to the database (postgres/backup.sh), so the page shows what that service does and not what it should do.
 """
 from __future__ import annotations
 
 from datetime import datetime, time, timedelta
-from zoneinfo import ZoneInfo
 
 from croniter import croniter
 
 from . import config as cfg, rebuild
 
-BACKUP = "backup_schedule"  # in app state: {"at": "02:30", "tz": "UTC"}, and "problem" if it stopped; written by postgres/backup.sh, every night anew
+# In app state, written by postgres/backup.sh every night anew: {"at": "02:30", "tz": "UTC", "known" (whether that container
+# knows the zone), "next" (its next run, in seconds since 1970), "offsets" (its clock's from UTC then and half a year on,
+# "+0100")}, and "problem" if it stopped.
+BACKUP = "backup_schedule"
 PULL = "0 3 * * *"
 STALE_DAYS = 2  # nights without a word after which the backup service may be gone; a backup this old is a warning on Status
 
@@ -44,26 +46,27 @@ def analysis(c, now: datetime) -> dict | None:
 
 def backup(conn, c, now: datetime) -> dict | None:
     """The backup service's own schedule: {"at", "tz", "next" (in the app's zone), "differs" (its clock isn't the app's),
-    "failed" (its last try did), "silent" (when it last said that it runs, if that is STALE_DAYS or more ago)}. None until a backup service has said it. A zone it can't know is UTC to it, and
-    "unknown" is its name. Only {"problem"} when the service stopped at a setting it can't use."""
+    "failed" (its last try did), "silent" (when it last said that it runs, if that is STALE_DAYS or more ago)}. None until a
+    backup service has said it. A zone it doesn't know is UTC to it, and "unknown" is its name. Only {"problem"} when the
+    service stopped at a setting it can't use."""
     said = cfg.get_state(conn, BACKUP)
     if isinstance(said, dict) and said.get("problem"):
         return {"problem": str(said["problem"])}
-    if not isinstance(said, dict) or not (at := _time(said.get("at"))):
+    if not isinstance(said, dict) or not (at := _time(said.get("at"))) or not isinstance(said.get("next"), int):
         return None
-    name, unknown = str(said.get("tz") or "UTC"), ""
-    try:
-        zone = ZoneInfo(name)
-    except (KeyError, ValueError, OSError):  # no such zone, or a name that isn't one
-        name, unknown, zone = "UTC", name, ZoneInfo("UTC")
+    tz = str(said.get("tz") or "UTC")
+    name, unknown = (tz, "") if said.get("known") else ("UTC", tz)
+    due = datetime.fromtimestamp(said["next"], now.tzinfo)
     # Two names can be one clock (UTC and Etc/UTC); half a year on finds those that part in summer.
-    differs = any(day.utcoffset() != day.astimezone(zone).utcoffset() for day in (now, _later(now, 182)))
+    differs = said.get("offsets") != [f"{day:%z}" for day in (due, datetime.fromtimestamp(said["next"] + 182 * 86400, now.tzinfo))]
+    while due <= now:  # tonight's is being made, and it says the next one when it is done
+        due += timedelta(days=1)
     last = conn.execute("SELECT status FROM backups WHERE status <> 'running' ORDER BY started_at DESC, id DESC LIMIT 1").fetchone()
     # its own word, not the last backup: one made by hand says nothing of this service, and one that is back has none yet
     seen = conn.execute("SELECT updated_at FROM settings WHERE key = %s", (f"state.{BACKUP}",)).fetchone()[0]
     return {"at": f"{at:%H:%M}", "tz": name, "unknown": unknown, "differs": differs, "failed": last == ("failed",),
             "silent": seen.astimezone(now.tzinfo) if (now - seen).days >= STALE_DAYS else None,
-            "next": _next(at, now.astimezone(zone)).astimezone(now.tzinfo)}
+            "next": due}
 
 
 def when(then: datetime, now: datetime) -> str:
@@ -75,10 +78,6 @@ def when(then: datetime, now: datetime) -> str:
 def _next(at: time, now: datetime) -> datetime:
     then = datetime.combine(now.date(), at, now.tzinfo)
     return then if then > now else datetime.combine(now.date() + timedelta(days=1), at, now.tzinfo)
-
-
-def _later(now: datetime, days: int) -> datetime:
-    return datetime.combine(now.date() + timedelta(days=days), now.time(), now.tzinfo)
 
 
 def _time(value) -> time | None:

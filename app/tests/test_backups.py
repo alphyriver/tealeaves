@@ -84,11 +84,16 @@ def _backup_once(tmp_path, **env) -> subprocess.CompletedProcess:
 def test_the_service_says_when_it_runs_once_the_tables_are_there(tmp_path, conn):
     """#396: its clock is TZ, not the app's time zone, so Settings shows what this service says of itself."""
     script = (APP / "postgres" / "backup.sh").read_text()
-    statement = re.search(r"record_schedule\(\) \{.*?<<'SQL'\n(.*?)SQL\n", script, re.S)[1].replace(":'problem'", "''")
+    statement = re.search(r"\ntell\(\) \{.*?<<'SQL'\n(.*?)SQL\n", script, re.S)[1]
     from tealeaves import config as cfg
+
+    def tell(at, tz):
+        values = {"at": at, "tz": tz, "problem": "", "next": "1790000000", "known": "true", "then": "+0200", "later": "+0100"}
+        conn.execute(re.sub(r":'(\w+)'", r"%(\1)s::text", statement), values)
     for at, tz in (("02:30", "Etc/UTC"), ("04:00", "Europe/Berlin"), ("04:00", "Europe/Berlin")):
-        conn.execute(statement.replace(":'at'", "%(at)s::text").replace(":'tz'", "%(tz)s::text"), {"at": at, "tz": tz})
-        assert cfg.get_state(conn, "backup_schedule") == {"at": at, "tz": tz}
+        tell(at, tz)
+        assert cfg.get_state(conn, "backup_schedule") == {
+            "at": at, "tz": tz, "next": 1790000000, "known": True, "offsets": ["+0200", "+0100"]}
     # a setting it stops at takes the schedule's place, so Settings promises no backup that won't come
     assert script.count(" refuse ") == 3
     refuse = re.search(r"^refuse\(\) .*$", script, re.M)[0]
@@ -98,11 +103,19 @@ def test_the_service_says_when_it_runs_once_the_tables_are_there(tmp_path, conn)
         assert (out.returncode, out.stdout) == (1, told)
     # it is said again every night, also when nothing changed, so that Settings can tell when the service is gone
     conn.execute("UPDATE settings SET updated_at = now() - interval '9 days' WHERE key = 'state.backup_schedule'")
-    conn.execute(statement.replace(":'at'", "'04:00'::text").replace(":'tz'", "'Europe/Berlin'::text"))
+    tell("04:00", "Europe/Berlin")
     assert conn.execute("SELECT updated_at = now() FROM settings WHERE key = 'state.backup_schedule'").fetchone()[0]
-    assert re.search(r'sleep \$\(\(next - now\)\)\n    tell "" \|\| true\n    once', script)
-    # it doesn't hold up the nights: the first try can come before the app has made the tables
-    assert re.search(r"record_schedule &\n  while true", script)
+    # and it doesn't hold up the nights: the first try can come before the app has made the tables
+    assert re.search(r'while true; do\n.*record_schedule "\$next" 9>&- & recorder=\$!.*\n    sleep \$\(\(next - now\)\)\n    once', script, re.S)
+
+
+@pytest.mark.parametrize("tz, known", [("JST-9", True), ("<+09>-9", True), ("Nowhere/Town", False), ("Nowhere/Town3", False), ("A1", False)])
+def test_the_service_tells_a_zone_it_knows_from_one_date_takes_for_utc(tz, known):
+    """#396: date never complains. tools/check_backup.sh tries the zones that the image has."""
+    script = (APP / "postgres" / "backup.sh").read_text()
+    function = re.search(r"^zone_known\(\) \{.*?^\}", script, re.M | re.S)[0]
+    out = subprocess.run(["bash", "-uc", f"{function}\nzone_known"], env={**os.environ, "TZ": tz})
+    assert (out.returncode == 0) is known
 
 
 def _old_copies(tmp_path, n: int = 9) -> None:

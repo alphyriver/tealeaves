@@ -89,7 +89,7 @@
 {% if at.backup.silent %}<p class="note warn">Nothing has been heard from the backup service since {{ at.backup.silent }}, so the next backup may not come. Check that it is running. <a href="/status">See the last backup</a></p>
 {% else %}<p class="note">Next: {{ at.backup.next }}{{ ', ' ~ tz ~ ' time' if at.backup.differs }}. <a href="/status">See the last backup</a></p>{% endif %}
 {% if at.backup.failed %}<p class="note warn">The last backup failed. <a href="/status">Status</a> says why.</p>{% endif %}
-{% if at.backup.unknown %}<p class="note warn">The backup service doesn't know the time zone {{ at.backup.unknown }}, so it uses UTC. Correct <code>TZ</code> in <code>.env</code>.</p>
+{% if at.backup.unknown %}<p class="note warn">The backup service doesn't know the time zone {{ at.backup.unknown }}, so it uses UTC. Set <code>TZ</code> in <code>.env</code> to one it knows, such as <code>Europe/Berlin</code>, and run <code>docker compose up -d</code>.</p>
 {% elif at.backup.differs %}<p class="note warn">Backups use another time zone than the rest of tealeaves. For the same one, set <code>TZ={{ tz }}</code> in <code>.env</code> and run <code>docker compose up -d</code>.</p>{% endif %}
 {% else %}<p>Not known yet</p>
 <p class="note">The backup service says when it runs once it has started. <a href="/status">See the last backup</a></p>{% endif %}

@@ -420,7 +420,10 @@ def seed(today: date | None = None) -> dict:
                         VALUES ('done', now() - interval '6 hours 4 minutes', now() - interval '6 hours',
                                 'tealeaves-demo.dump.age', 1288490189)""")
 
-        cfg.set_state(conn, schedules.BACKUP, {"at": "02:30", "tz": "UTC"})
+        tonight = datetime.now(timezone.utc).replace(hour=2, minute=30, second=0, microsecond=0)
+        tonight += timedelta(days=tonight <= datetime.now(timezone.utc))
+        cfg.set_state(conn, schedules.BACKUP, {"at": "02:30", "tz": "UTC", "known": True, "next": int(tonight.timestamp()),
+                                               "offsets": ["+0000", "+0000"]})
 
         # Saved finds (#132, #138): two ordinary words a check took for names, and a made-up name it got right.
         from tealeaves.privacy.anonymiser import Anonymiser

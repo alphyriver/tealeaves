@@ -81,17 +81,27 @@ once() {
   say "backed up to $name ($bytes bytes)"
 }
 
-# When this service runs, for Settings: its clock is TZ, which can differ from the app's. Tried again until it is kept,
-# since on a first start the app may still be making the tables. Said again every night, so that Settings can tell when
-# this service is gone.
-record_schedule() { until tell ""; do sleep 30; done; }
-tell() {  # $1 what stops this service, or nothing
-  sql -v at="$AT" -v tz="${TZ:-UTC}" -v problem="$1" 2>/dev/null <<'SQL'
+# When this service runs, for Settings. Its clock is TZ as this container reads it, which can differ from the app's and
+# from what the app would make of the same name, so it says the moment of its next run, and how far its clock is from
+# UTC then and half a year on. Tried again until it is kept, since on a first start the app may still be making the
+# tables. Said again after every night, so that Settings can tell when this service is gone.
+record_schedule() { until tell "" "$1"; do sleep 30; done; }
+tell() {  # $1 what stops this service, or nothing; $2 its next run, in seconds since 1970
+  local next=${2:-0}
+  sql -v at="$AT" -v tz="${TZ:-UTC}" -v problem="$1" -v next="$next" -v known="$(zone_known && echo true || echo false)" \
+    -v then="$(date -d "@$next" +%z)" -v later="$(date -d "@$((next + 182 * 86400))" +%z)" 2>/dev/null <<'SQL'
 INSERT INTO settings (key, value, source)
 VALUES ('state.backup_schedule',
-        jsonb_strip_nulls(jsonb_build_object('at', :'at', 'tz', :'tz', 'problem', NULLIF(:'problem', ''))), 'state')
+        jsonb_strip_nulls(jsonb_build_object('at', :'at', 'tz', :'tz', 'problem', NULLIF(:'problem', ''), 'next', :'next'::bigint,
+                                             'known', :'known'::boolean, 'offsets', jsonb_build_array(:'then', :'later'))), 'state')
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
 SQL
+}
+# Whether this container knows the time zone in TZ: a zone it has a file for, or one that gives its own hours (SGT-8). For
+# any other, date uses UTC without a word.
+zone_known() {
+  local tz=${TZ:-UTC}
+  [ -f "/usr/share/zoneinfo/${tz#:}" ] || [[ "$tz" =~ ^(<[^>]+>|[A-Za-z]{3,})[+-]?[0-9] ]]
 }
 # A setting this service can't use: say so in the log and, for Settings, in place of the schedule kept before. A one-off
 # backup only says it: the service that runs every night can be another container, with settings of its own.
@@ -108,14 +118,14 @@ moment() {
 run() {
   [[ "$AT" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || refuse "BACKUP_AT must be HH:MM, not $AT"
   say "backing up every night at $AT ($(date +%Z))"
-  record_schedule &
+  local now next recorder=
   while true; do
-    local now next
     now=$(date +%s)
     next=$(moment today)
     [ "$next" -gt "$now" ] || next=$(moment tomorrow)
+    [ -z "$recorder" ] || kill "$recorder" 2>/dev/null || true   # last night's, if it never got through
+    record_schedule "$next" 9>&- & recorder=$!   # without the lock that once took, which it would keep
     sleep $((next - now))
-    tell "" || true
     once || true   # a failed night is recorded; the next night tries again
   done
 }

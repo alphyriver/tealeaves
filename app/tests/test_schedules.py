@@ -3,7 +3,7 @@ next, and a word when the backup service's clock isn't the app's."""
 from __future__ import annotations
 
 import re
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from html import unescape
 from zoneinfo import ZoneInfo
 
@@ -25,6 +25,19 @@ class _Conf:
 
     def get(self, key, default=None):
         return self.values.get(key.rsplit(".", 1)[1], default)
+
+
+def _says(conn, at="02:30", tz="UTC", clock=None, known=True, now=None):
+    """What the backup service writes (postgres/backup.sh) when its clock is `clock`, by default the zone it was given."""
+    from tealeaves import config as cfg
+    clock = clock or ZoneInfo(tz)
+    now = (now or datetime.now(clock)).astimezone(clock)
+    due = now.replace(hour=int(at[:2]), minute=int(at[3:]), second=0, microsecond=0)
+    due += timedelta(days=due <= now)
+    later = datetime.fromtimestamp(due.timestamp() + 182 * 86400, clock)
+    cfg.set_state(conn, "backup_schedule", {"at": at, "tz": tz, "known": known, "next": int(due.timestamp()),
+                                            "offsets": [f"{due:%z}", f"{later:%z}"]})
+    conn.commit()
 
 
 def _flat(html):
@@ -105,10 +118,8 @@ def test_the_pull_says_when_it_runs_next_only_when_it_does(conn, monkeypatch):
 
 @needs_db
 def test_the_backups_own_clock_is_shown_and_named_when_it_is_another(conn, monkeypatch):
-    from tealeaves import config as cfg
     assert "The backup service says when it runs once it has started." in _page()
-    cfg.set_state(conn, "backup_schedule", {"at": "02:30", "tz": "Etc/UTC"})
-    conn.commit()
+    _says(conn, tz="Etc/UTC")
     page = _page()
     assert "Every night at 02:30, Etc/UTC time" in page and re.search(r"Next: (today|tomorrow) at 02:30\.", page)
     assert "another time zone" not in page  # another name for the same clock
@@ -116,18 +127,38 @@ def test_the_backups_own_clock_is_shown_and_named_when_it_is_another(conn, monke
     page = _page()
     assert re.search(r"Next: (today|tomorrow) at 11:30, Asia/Tokyo time\.", page)
     assert "Backups use another time zone than the rest of tealeaves. For the same one, set TZ=Asia/Tokyo in .env" in page
-    cfg.set_state(conn, "backup_schedule", {"at": "02:30", "tz": "Asia/Nowhere"})
-    conn.commit()
-    assert "The backup service doesn't know the time zone Asia/Nowhere, so it uses UTC." in _page()
+
+
+@needs_db
+def test_the_backup_service_knows_its_clock_better_than_the_name_of_it(conn):
+    """A name this app knows can be one that container doesn't, and the other way round: what the service says decides."""
+    _says(conn, tz="US/Eastern", clock=timezone.utc, known=False)
+    page = _page()
+    assert "Every night at 02:30, UTC time" in page and re.search(r"Next: (today|tomorrow) at 02:30\.", page)
+    assert "The backup service doesn't know the time zone US/Eastern, so it uses UTC." in page
+    _says(conn, tz="JST-9", clock=ZoneInfo("Asia/Tokyo"))
+    page = _page()
+    assert "Every night at 02:30, JST-9 time" in page and re.search(r"Next: (today|tomorrow) at 17:30, UTC time\.", page)
+    assert "doesn't know the time zone" not in page and "Backups use another time zone" in page
+
+
+@needs_db
+def test_the_next_backup_while_tonights_is_being_made_is_tomorrows(conn):
+    from tealeaves import schedules
+    _says(conn, now=_at(1, tz=timezone.utc))
+    for hour, then in ((1, _at(2, 30, tz=timezone.utc)), (3, _at(2, 30, day=6, tz=timezone.utc))):
+        assert schedules.backup(conn, None, _at(hour, tz=timezone.utc))["next"] == then
 
 
 @needs_db
 def test_clocks_that_part_only_in_summer_differ_and_nonsense_is_not_known(conn):
     from tealeaves import config as cfg, schedules
     now = _at(12, month=1, tz=ZoneInfo("Europe/London"))
-    cfg.set_state(conn, "backup_schedule", {"at": "02:30", "tz": "UTC"})
+    _says(conn, now=now)
     assert schedules.backup(conn, None, now)["differs"]
-    for said in ("02:30", {"at": "25:00", "tz": "UTC"}, {"tz": "UTC"}):
+    _says(conn, tz="Europe/London", now=now)
+    assert not schedules.backup(conn, None, now)["differs"]
+    for said in ("02:30", {"at": "25:00", "tz": "UTC", "next": 1}, {"tz": "UTC", "next": 1}, {"at": "02:30", "tz": "UTC"}):
         cfg.set_state(conn, "backup_schedule", said)
         assert schedules.backup(conn, None, now) is None
 
@@ -194,7 +225,7 @@ def test_an_empty_schedule_is_the_default_and_a_failed_backup_is_said(conn, monk
     from tealeaves import config as cfg, schedules
     monkeypatch.setenv("TEALEAVES__IMPORT__SCHEDULE", "")
     assert schedules.pull_schedule(cfg.Config.load(conn)) == "0 3 * * *"
-    cfg.set_state(conn, "backup_schedule", {"at": "02:30", "tz": "UTC"})
+    _says(conn)
     conn.execute("INSERT INTO backups (status, started_at) VALUES ('done', now() - interval '1 day'), ('running', now())")
     conn.commit()
     assert "The last backup failed" not in _page()
@@ -213,9 +244,7 @@ def test_a_form_left_open_whose_times_have_moved_saves_nothing(conn):
 
 @needs_db
 def test_a_backup_service_that_went_quiet_promises_no_next_run(conn):
-    from tealeaves import config as cfg
-    cfg.set_state(conn, "backup_schedule", {"at": "02:30", "tz": "UTC"})
-    conn.commit()
+    _says(conn)
     quiet = "Nothing has been heard from the backup service since"
 
     def page():

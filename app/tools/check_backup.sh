@@ -152,17 +152,28 @@ DATABASE_URL=$NEW_URL python3 -m tealeaves import-file "$WORK/later.json" >/dev/
   || { echo "an import on the new server added no messages"; exit 1; }
 docker rm -fv "$RUN-new" >/dev/null
 
-echo "== The service says when it runs"
-docker run -d --name "$RUN-nightly" --network "$RUN" --user 999:999 --group-add 10001 -e PGHOST=postgres \
-  -e TZ=Europe/Berlin -e BACKUP_AT=04:15 -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
-  -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" \
-  -v "$WORK/backups:/backups" --entrypoint tealeaves-backup.sh "$PG_IMAGE" run >/dev/null
-for _ in $(seq 1 30); do
-  SAID=$(psql_db tealeaves "SELECT value->>'at' || ' ' || (value->>'tz') FROM settings WHERE key = 'state.backup_schedule'")
-  [ -n "$SAID" ] && break; sleep 1
-done
-docker rm -f "$RUN-nightly" >/dev/null
-[ "$SAID" = "04:15 Europe/Berlin" ] || { echo "the backup service didn't record when it runs: $SAID"; exit 1; }
+echo "== The service says when it runs, by its own clock"
+# a zone this image has, one written as its own hours, and one it hasn't, though other systems do: that one is UTC here
+while read -r TZ_SET KNOWN READ_AS; do
+  psql_db tealeaves "DELETE FROM settings WHERE key = 'state.backup_schedule'" >/dev/null
+  docker run -d --name "$RUN-nightly" --network "$RUN" --user 999:999 --group-add 10001 -e PGHOST=postgres \
+    -e TZ="$TZ_SET" -e BACKUP_AT=04:15 -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
+    -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" \
+    -v "$WORK/backups:/backups" --entrypoint tealeaves-backup.sh "$PG_IMAGE" run >/dev/null
+  SAID=
+  for _ in $(seq 1 30); do
+    SAID=$(psql_db tealeaves "SELECT concat_ws(' ', value->>'at', value->>'tz', value->>'known',
+        to_char(to_timestamp((value->>'next')::bigint) AT TIME ZONE '$READ_AS', 'HH24:MI'))
+      FROM settings WHERE key = 'state.backup_schedule'")
+    [ -n "$SAID" ] && break; sleep 1
+  done
+  docker rm -f "$RUN-nightly" >/dev/null
+  [ "$SAID" = "04:15 $TZ_SET $KNOWN 04:15" ] || { echo "the backup service didn't record when it runs at TZ=$TZ_SET: $SAID"; exit 1; }
+done <<'ZONES'
+Europe/Berlin true Europe/Berlin
+JST-9 true Asia/Tokyo
+US/Eastern false UTC
+ZONES
 
 echo "== Only the newest 7 daily and 4 weekly copies stay"
 in_backups '
