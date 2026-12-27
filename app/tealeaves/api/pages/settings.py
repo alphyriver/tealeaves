@@ -169,6 +169,12 @@ async def reset_settings(request: Request, section: str, key: str = ""):
     """Go back to config.yaml, for one setting or for every one changed in the section: drop what the page stored.
     It asks first where that writes summaries again, as saving the same value would. Going back for every setting never
     switches sending to an outside model on: that takes its own button, or Yes on the page."""
+    if key in cfg.OWN_MODEL_ONLY:  # an old choice Settings no longer offers (#400): Status has the button
+        with db.tx() as conn:
+            conn.execute("DELETE FROM settings WHERE key = %s AND source = 'ui'", (key,))
+            cfg.sync_yaml_to_settings(conn)
+        return RedirectResponse("/status?msg=" + quote_plus("Cleared the old choice. Your own model answers questions, "
+                                                            "as before."), status_code=303)
     sec = settings_page.BY_ID.get(section)
     if sec is None or (key and all(key != f.key for r in sec.rows for f in r.fields)):
         return RedirectResponse("/settings", status_code=303)
