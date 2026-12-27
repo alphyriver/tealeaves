@@ -108,13 +108,13 @@ async def upload(file: UploadFile):
     suffix = Path(name).suffix.lower()
     if suffix not in (".json", ".zip", ".html"):
         return RedirectResponse("/import?upload_error=not_export#upload", status_code=303)
-    with inbox_files.uploading(inbox) as tmp:  # deleted at the end, unless it was put in the inbox
-        with open(tmp, "wb") as f:
-            shutil.copyfileobj(file.file, f, 1 << 20)
+    with inbox_files.uploading(inbox) as (tmp, f):  # deleted at the end, unless it was put in the inbox
+        shutil.copyfileobj(file.file, f, 1 << 20)
+        f.flush()
         with db.tx() as conn:
             verdict, when = upload_check.check(conn, tmp, suffix)
         if verdict == "ok":
-            inbox_files.put(inbox, tmp, name)
+            inbox_files.put(inbox, tmp, f, name)
     if verdict == "duplicate":
         day = when.astimezone(cfg.tz(c)).strftime("%-d %b %Y") if when else ""
         return RedirectResponse(f"/import?duplicate={quote_plus(day)}#upload", status_code=303)

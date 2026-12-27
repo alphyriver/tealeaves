@@ -95,23 +95,32 @@ def test_what_stopped_uploads_left_is_deleted_and_nothing_else(tmp_path, caplog)
     assert box.clear_uploads(tmp_path) == 0 and box.clear_uploads(tmp_path / "none") == 0
 
 
-def test_a_running_upload_is_left_alone_however_long_it_takes(tmp_path):
+def test_a_running_upload_is_left_alone_however_long_it_takes(tmp_path, monkeypatch):
     """Checking a large zip can take many minutes after the last byte was written."""
-    with box.uploading(tmp_path) as tmp:
-        tmp.write_text("{}")
+    with box.uploading(tmp_path) as (tmp, f):
+        f.write(b"{}")
+        f.flush()
         _aged(tmp)
-        assert box.clear_uploads(tmp_path) == 0 and tmp.exists()
-        folder = tmp_path / ".20270102-030405-messages.part"  # half of put() for an HTML export
-        folder.mkdir()
-        tmp.rename(folder / "messages.html")
-        _aged(folder)
-        assert box.clear_uploads(tmp_path) == 0 and folder.exists()
-    assert box.clear_uploads(tmp_path) == 1 and list(tmp_path.iterdir()) == []
+        assert box.clear_uploads(tmp_path) == 0 and tmp.read_text() == "{}"
+        real, seen = box.Path.rename, []
+
+        def rename(self, target):  # it moves on without its lock, but was changed just now
+            seen.append(box.clear_uploads(tmp_path))
+            return real(self, target)
+        monkeypatch.setattr(box.Path, "rename", rename)
+        box.put(tmp_path, tmp, f, "messages.html")
+    assert seen == [0, 0] and [p.name.endswith("-messages") for p in tmp_path.iterdir()] == [True]
+
+
+def test_an_upload_that_ends_during_the_look_is_no_error(tmp_path, monkeypatch):
+    gone = tmp_path / ".upload-20270102030405-0a1b2c3d.part"
+    monkeypatch.setattr(box.Path, "iterdir", lambda self: iter([gone]))
+    assert box.clear_uploads(tmp_path) == 0
 
 
 def test_the_upload_of_a_process_that_was_killed_is_deleted(tmp_path):
     code = ("import sys, time; from pathlib import Path; from tealeaves.importers import inbox\n"
-            "with inbox.uploading(Path(sys.argv[1])) as tmp:\n    tmp.write_text('half'); print('up', flush=True); time.sleep(60)")
+            "with inbox.uploading(Path(sys.argv[1])) as (tmp, f):\n    f.write(b'half'); f.flush(); print('up', flush=True); time.sleep(60)")
     p = subprocess.Popen([sys.executable, "-c", code, str(tmp_path)], stdout=subprocess.PIPE, text=True)
     assert p.stdout.readline() == "up\n"
     (tmp,) = tmp_path.iterdir()
@@ -126,7 +135,7 @@ def test_on_a_disk_without_locks_only_a_day_tells(tmp_path, monkeypatch):
     def flock(f, how):
         raise OSError(95, "Operation not supported")
     monkeypatch.setattr(box.fcntl, "flock", flock)
-    with box.uploading(tmp_path) as tmp:  # the upload itself goes on
+    with box.uploading(tmp_path) as (tmp, _f):  # the upload itself goes on
         _aged(tmp)
         assert box.clear_uploads(tmp_path) == 0
     old = _aged(_file(tmp_path, ".upload-20270102030405-0a1b2c3d.part"), box.UNLOCKABLE + 60)
@@ -144,7 +153,11 @@ def test_one_that_cant_be_deleted_is_logged_and_the_rest_go(tmp_path, monkeypatc
             raise PermissionError("read-only") if len(asked) == 1 else FileNotFoundError("gone meanwhile")
         real(self, *a, **kw)
     monkeypatch.setattr(box.Path, "unlink", unlink)
+    monkeypatch.setattr(box, "_warned", set())
     assert box.clear_uploads(tmp_path) == 1 and caplog.text.count("can't be deleted") == 1
+    asked.clear()
+    box.clear_uploads(tmp_path)
+    assert caplog.text.count("can't be deleted") == 1  # once, not each minute
 
 
 @needs_db
@@ -172,3 +185,6 @@ def test_the_importer_clears_both_when_it_starts(conn, tmp_path, monkeypatch, ca
     box.clear_extracted(inbox)  # logged, and the importer starts all the same
     assert "what a stopped import unpacked can't be deleted" in caplog.text
     box.clear_extracted(tmp_path / "none")
+    monkeypatch.setattr(box.Path, "iterdir", lambda self: (_ for _ in ()).throw(OSError("stale file handle")))
+    box.clear_extracted(inbox)
+    assert "can't be looked at" in caplog.text
