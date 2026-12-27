@@ -61,6 +61,14 @@ FOCUSED = """() => { const e = document.activeElement, at = window.stops.indexOf
   return [at, wrong]; }"""
 
 
+# Page numbers that don't end where their list does (#384): the list is what stands right before them.
+UNEVEN = """() => [...document.querySelectorAll('nav.pg')].flatMap((nav) => { const list = nav.previousElementSibling;
+  if (!list) return ['no list before the page numbers'];
+  const a = (list.matches('table') ? list : list.querySelector('table') || list).getBoundingClientRect(), b = nav.getBoundingClientRect();
+  return Math.abs(a.left - b.left) < 1.5 && Math.abs(a.right - b.right) < 1.5 ? []
+    : [`${list.tagName} ${Math.round(a.left)} to ${Math.round(a.right)}, page numbers ${Math.round(b.left)} to ${Math.round(b.right)}`]; })"""
+
+
 class Accessibility(Checks):
     axe = ""
 
@@ -106,11 +114,12 @@ class Accessibility(Checks):
 
     def one_page(self, name: str, path: str, setup: dict, session: str | None) -> None:
         self.where = name
-        found, wide, nameless, wider = [], {}, [], {}
+        found, wide, nameless, wider, uneven = [], {}, [], {}, []
         for width in WIDTHS:
             p = self.open(width, path, setup, session)
             found += [f"{width}, {f}" for f in self.rules(p)]
             nameless = nameless or p.evaluate(NAMELESS)
+            uneven += [f"{width}: {u}" for u in p.evaluate(UNEVEN)]
             if width == "desktop":
                 keys = self.tabbing(p)
             for font, past in (("own", wide), ("wider", wider)):
@@ -125,6 +134,7 @@ class Accessibility(Checks):
         self.check("axe finds nothing, in light and dark, on a desktop and a phone", found == [], found[:8])
         self.check("nothing is wider than the screen, from 320 px", wide == {}, wide)
         self.check("nor with a font a tenth wider", wider == {}, wider)
+        self.check("page numbers are as wide as their list", uneven == [], uneven[:4])
         self.check("every table has a name", nameless == [], nameless[:4])
         self.check("Tab reaches every control, each with a ring and in view", keys == [], keys[:6])
 

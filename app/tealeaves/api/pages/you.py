@@ -83,5 +83,6 @@ def you_follow_ups(request: Request, show: str = "", page: int = 1):
                 else figures.follow_ups(conn, show, figures.YOU_PAGE, at["first"] - 1))
         local_days(rows, cfg.tz(cfg.Config.load(conn)))
         decision = decision_note(conn, request)
-    return render(request, "you_follow_ups.html", rows=rows, show=show, kinds=figures.FOLLOW_UPS, counts=counts,
-                  saved=saved, shows=follow_ups.SHOWS, decision=decision, tomorrow=today + timedelta(days=1), **at)
+    return render(request, "you_follow_ups.html", rows=rows, show=show,
+                  lists={"": "All suggestions", **figures.FOLLOW_UPS, **follow_ups.SHOWS},
+                  tallies={"": sum(counts.values()), **counts, **saved}, decision=decision, tomorrow=today + timedelta(days=1), **at)

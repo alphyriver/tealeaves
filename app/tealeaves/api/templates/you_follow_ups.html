@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_follow_ups.html" import decided, follow_up, how_found %}
+{% extends "base.html" %}{% from "_finder.html" import finder %}{% from "_pager.html" import pager %}{% from "_follow_ups.html" import decided, follow_up, how_found %}
 {% block title %}Your follow-ups{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/you">You</a> / Your follow-ups</p>{% endblock %}
 {% block body %}{% set back = '/you/follow-ups' ~ ('?' ~ {'show': show, 'page': page if page > 1 else ''}|dictsort|selectattr(1)|list|urlencode if show or page > 1) %}
@@ -8,9 +8,8 @@
   'snoozed': 'Nothing is snoozed.', 'closed': 'Nothing is closed yet.'} %}
 {{ decided(decision, back) }}
 <p class="key">{{ KEYS[show] if show in KEYS else how_found() }}</p>
-{% macro tab(key, name, n) %}<a href="/you/follow-ups{{ '?show=' ~ key if key }}"{% if show == key %} aria-current="page"{% endif %}>{{ name }} {{ '{:,}'.format(n) }}</a>{% endmacro %}
-<nav class="picker wide" aria-label="Show">{{ tab('', 'All suggestions', counts.values()|sum) }}{% for key, name in kinds.items() %}{{ tab(key, name, counts[key]) }}{% endfor %}{% for key, name in shows.items() %}{{ tab(key, name, saved[key]) }}{% endfor %}</nav>
-<ul class="loops wide" aria-label="{{ kinds[show] or shows[show] or 'All suggestions' }}">
+{{ finder('/you/follow-ups', {'show': show}, shows=lists, show=show, counts=tallies, id='follow-ups') }}
+<ul class="loops wide" aria-label="{{ lists[show] }}">
 {% for o in rows %}{{ follow_up(o, back, tomorrow) }}
 {% else %}<li class="none muted">{{ EMPTY[show] if show in EMPTY else 'Nothing is left open here.' }}</li>{% endfor %}</ul>
 {% if total %}{{ pager('/you/follow-ups', page, pages, first, last, total, {'show': show}) }}{% endif %}

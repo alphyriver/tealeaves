@@ -864,7 +864,7 @@ def test_the_buttons_save_say_what_happened_and_undo(conn, ana):
     r = c.post("/follow-ups/decide", data={"finding": finding, "state": "done", "back": f"/people/{pid}"})
     assert r.url.path == f"/people/{pid}" and "Done: “Book a table for Friday”." in _flat(r.text)
     closed = c.get("/you/follow-ups?show=closed").text
-    assert "Keep again" in closed and "Closed 1" in _flat(closed)
+    assert "Keep again" in closed and "Closed (1)" in _flat(closed)
     fid = conn.execute("SELECT id FROM follow_ups").fetchone()[0]
     r = c.post("/follow-ups/decide", data={"saved": fid, "state": "kept", "back": "/you/follow-ups?show=closed"})
     assert r.url.params["show"] == "closed" and "Kept: “" in _flat(r.text)
