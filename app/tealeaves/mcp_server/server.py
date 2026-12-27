@@ -828,8 +828,11 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
     return _respond("search", {"query": query, "matches": items, "total": len(rows), "next_cursor": more,
                                "notes": "closeness is 1 minus the cosine distance between the query's embedding and "
                                         "the summary's: higher is closer." + (
+                                            "" if not replaced else
                                             " The embedding model changed, so conversations are being indexed again: "
-                                            "those not done yet can't be found." if replaced else "")}, keep=frozenset({"notes"}))
+                                            "those not done yet can't be found." if c.get("analysis.embeddings", True) else
+                                            " The embedding model changed and indexing is off, so conversations that "
+                                            "the earlier model indexed can't be found.")}, keep=frozenset({"notes"}))
 
 
 def _replace_select(from_clause: str) -> str:

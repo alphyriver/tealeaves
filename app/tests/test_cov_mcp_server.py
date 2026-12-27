@@ -835,7 +835,10 @@ def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, 
     # Another model behind the same name: none of the earlier one's vectors is compared with the query's (#390).
     monkeypatch.setattr(tealeaves.llm.LLM, "embed_identity", lambda self: ("openai/another", None))
     out = server.search(query="a dinner plan")
-    assert out["total"] == 0 and "embedding model changed" in out["notes"]
+    assert out["total"] == 0 and "embedding model changed, so conversations are being indexed again" in out["notes"]
+    with monkeypatch.context() as m:
+        m.setenv("TEALEAVES__ANALYSIS__EMBEDDINGS", "false")
+        assert "embedding model changed and indexing is off" in server.search(query="a dinner plan")["notes"]
     monkeypatch.setattr(tealeaves.llm.LLM, "embed_identity", lambda self: ("ollama/bge-m3", "aaaa"))
     tid, _v = tokens.create(conn, "text", ["search"])
     conn.commit()

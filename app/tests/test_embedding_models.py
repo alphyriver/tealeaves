@@ -121,7 +121,7 @@ def test_a_slow_list_of_models_is_waited_for_and_then_not_as_long_again(monkeypa
 # ---------------------------------------------------------------- after a change of model
 
 @needs_db
-def test_no_old_vector_or_cached_query_is_used_after_the_model_changes(conn, chat):
+def test_no_old_vector_or_cached_query_is_used_after_the_model_changes(conn, chat, monkeypatch):
     """The issue's own test: the alias keeps its name while the model behind it changes."""
     from tealeaves import ask
     from tealeaves.analysis import llm_jobs, retrieval
@@ -145,6 +145,13 @@ def test_no_old_vector_or_cached_query_is_used_after_the_model_changes(conn, cha
     assert q["read"] == [] and q["fit"] == {"closest": 0, "read": 0, "not_indexed": 4}
     conn.commit()
     client = _client()
+    answer = client.get(f"/ask/{qid}").text
+    assert "Nothing was read." in answer and "Widen the dates" not in answer and "Ask again once they are." in answer
+    with monkeypatch.context() as m:   # indexing off: no page says that it is under way
+        m.setenv("TEALEAVES__ANALYSIS__EMBEDDINGS", "false")
+        page, answer = client.get("/ask").text, client.get(f"/ask/{qid}").text
+        assert "Indexing is off" in page and "being indexed again" not in page
+        assert "Indexing is off" in answer and "Ask again once" not in answer
     page = " ".join(client.get("/ask").text.split())
     assert "0 of 4 summarised conversations can be searched so far. The embedding model changed" in page
     assert "4 summarised conversations that this question allows weren't indexed yet" in client.get(f"/ask/{qid}").text
@@ -358,6 +365,25 @@ def test_the_worker_queues_an_indexing_that_failed_for_good(conn, chat, monkeypa
     embedding.check(conn, _cfg())
     embedding.check(conn, _cfg())
     assert _waiting(conn) == [(55,)]
+
+    def next_try(minutes):
+        """Whether it is queued again this long after the newest failure."""
+        conn.execute("""UPDATE jobs SET status = 'failed', finished_at = now() - %s * interval '1 minute'
+                        WHERE status = 'pending'""", (minutes,))
+        embedding.check(conn, _cfg())
+        return _waiting(conn) == [(55,)]
+    assert not next_try(9) and conn.execute("UPDATE jobs SET finished_at = now() - interval '11 minutes'").rowcount == 2
+    embedding.check(conn, _cfg())
+    assert _waiting(conn) == [(55,)]          # twice as long after the second
+    conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, finished_at) SELECT 'gpu', 'embed_sessions', 'k', 'failed',
+                    now() - interval '2 days' FROM generate_series(1, 40)""")
+    assert not next_try(23 * 60) and next_try(0) is False
+    conn.execute("UPDATE jobs SET finished_at = now() - interval '25 hours'")
+    embedding.check(conn, _cfg())
+    assert _waiting(conn) == [(55,)]          # and at the latest after a day
+    conn.execute("UPDATE jobs SET status = 'done' WHERE status = 'pending'")
+    embedding.check(conn, _cfg())
+    assert _waiting(conn) == [(55,)]          # one that went well starts the count again
     conn.execute("DELETE FROM jobs")
     conn.execute("DELETE FROM findings")   # nothing to index
     embedding.check(conn, _cfg())
@@ -387,7 +413,8 @@ def test_a_long_index_carries_on_at_the_priority_it_was_started_with(conn, chat,
 
 
 @needs_db
-def test_an_upgrade_reads_the_runs_by_the_servers_own_name_for_the_model(conn, chat, monkeypatch):
+@pytest.mark.parametrize("revision_now", ["bbbb", None])   # None: the model server didn't say, so the last run's holds
+def test_an_upgrade_reads_the_runs_by_the_servers_own_name_for_the_model(conn, chat, monkeypatch, revision_now):
     """llm.model_server.ids: the server has the model under another name than the gateway routes to."""
     from tealeaves import config as cfg, embedding
     _chat_id, _pid, sids = chat
@@ -401,9 +428,11 @@ def test_an_upgrade_reads_the_runs_by_the_servers_own_name_for_the_model(conn, c
                                   "model_server": {"kind": "openai", "models": {"mine": revision}}}), ago))
     conn.execute("UPDATE embeddings SET created_at = now() - interval '3 hours' WHERE ref_id = ANY(%s)", (sids[:3],))
     conn.commit()
-    now = embedding.resolve(conn, Embedder((OLD[0], "bbbb")))
-    of = dict(conn.execute("SELECT ref_id, embedding_model_id FROM embeddings").fetchall())
-    assert of[sids[3]] == now and {of[s] for s in sids[:3]} == {embedding.find(conn, OLD[0], "aaaa")} != {now}
+    now = embedding.resolve(conn, Embedder((OLD[0], revision_now)))
+    old = embedding.find(conn, OLD[0], "aaaa")
+    assert now == embedding.find(conn, OLD[0], "bbbb") != old
+    assert dict(conn.execute("SELECT ref_id, embedding_model_id FROM embeddings").fetchall()) == {
+        **dict.fromkeys(sids[:3], old), sids[3]: now}
 
 
 @needs_db
@@ -484,11 +513,12 @@ def test_the_worker_notices_another_model_by_itself(conn, chat, monkeypatch):
         llm.http = Http()
         return llm
     monkeypatch.setattr(embedding, "LLM", build)
-    embedding.check(conn, _cfg(analysis__embeddings=False))
-    assert seen == [] and _waiting(conn) == []
+    embedding.check(conn, _cfg(analysis__embeddings=False))   # the change is seen, and nothing is indexed
+    assert seen == ["closed"] and _waiting(conn) == [] and embedding.name(conn, embedding.current(conn)) == NEW[0]
+    embedding.resolve(conn, Embedder())
     worker.loop("cpu", threading.Event(), once=True)
     conn.commit()
-    assert _waiting(conn) == [(55,)] and seen == ["closed"]
+    assert _waiting(conn) == [(55,)] and seen == ["closed"] * 2
 
     def down(self):
         raise ModelServerDown("down")

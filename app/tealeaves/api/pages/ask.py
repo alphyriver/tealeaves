@@ -33,7 +33,8 @@ def _ask_form(request: Request, error: str | None = None, deleted: str | None = 
         tz = ZoneInfo(_tz_name(conn))
         rows, total = ask_store.recent(conn), ask_store.count(conn)
         people = _ask_people(conn)
-        alias = llm_client.embed_alias(cfg.Config.load(conn))
+        c = cfg.Config.load(conn)
+        alias, indexing = llm_client.embed_alias(c), c.get("analysis.embeddings", True)
         reachable, summarised, kept_out = ask_store.coverage(conn, alias)
         replaced = reachable < summarised and embedding.being_replaced(conn, alias)
         # questions run on the GPU queue: while a one-off job holds it, say so where a question waits
@@ -41,7 +42,7 @@ def _ask_form(request: Request, error: str | None = None, deleted: str | None = 
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
     page = render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
-                  summarised=summarised, kept_out=kept_out, replaced=replaced, error=error, deleted=deleted, hold=hold,
+                  summarised=summarised, kept_out=kept_out, replaced=replaced, indexing=indexing, error=error, deleted=deleted, hold=hold,
                   form=draft or {"q": "", "person": "", "date_from": "", "date_to": ""})
     page.status_code = status
     return page
@@ -89,7 +90,8 @@ def ask_question(request: Request, qid: int):
         convs = ask_store.conversations(conn, q["read"])
         ahead = ask_store.jobs_ahead(conn, q["job_id"]) if q["state"] == "waiting" else 0
         hold = _gpu_paused(conn, tz) if q["state"] == "waiting" else None
-        hours = cfg.Config.load(conn).get("analysis.llm_hours")
+        c = cfg.Config.load(conn)
+        hours, indexing = c.get("analysis.llm_hours"), c.get("analysis.embeddings", True)
     q["asked"] = q["asked"].astimezone(tz)
     if q["answered"]:
         q["answered"] = q["answered"].astimezone(tz)
@@ -98,7 +100,7 @@ def ask_question(request: Request, qid: int):
     cited = [convs[s] for s in q["cited"] if s in convs]
     others = sorted((c for s, c in convs.items() if s not in q["cited"]), key=lambda c: c["started"])
     return render(request, "ask_question.html", q=q, cited=cited, others=others,
-                  missing=len(q["read"]) - len(convs), ahead=ahead, hold=hold, llm_hours=hours)
+                  missing=len(q["read"]) - len(convs), ahead=ahead, hold=hold, llm_hours=hours, indexing=indexing)
 
 
 @router.post("/ask/{qid}/delete")

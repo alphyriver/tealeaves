@@ -23,6 +23,7 @@ log = logging.getLogger(__name__)
 DIMENSIONS = 1024  # of the vector column
 PRIORITY = 55      # before the jobs that rank by the vectors
 CHECK_SECONDS = 300  # how often the worker looks for another model behind the alias; a search looks each time
+RETRY_AT_MOST = 24 * 3600  # an indexing that keeps failing is queued again at growing intervals, up to this one
 RECORD_LOCK = 0x7EA1E3BD  # one process at a time records a model (pg_advisory_xact_lock)
 
 # The model used last, as a subquery. NULL before the first reading, like a vector no model is recorded for yet, so
@@ -82,6 +83,8 @@ def resolve(conn, llm, queue: bool = True) -> int:
     else:
         if model is None:  # nothing to go by but the last indexing run's record, or the alias itself
             model, revision = _last_run(conn, c, llm.embed_alias) or (llm.embed_alias, None)
+        elif first and revision is None:  # the last one known under this name, not the first that _adopt meets
+            model, revision = _last_run(conn, c, llm.embed_alias, model) or (model, None)
         found = _record(conn, model, revision)
     if first:
         _adopt(conn, c, llm.embed_alias, found)
@@ -121,9 +124,12 @@ def _runs(conn, c, alias: str) -> list[tuple]:
     return [r for r in known if r[2] is not None]
 
 
-def _last_run(conn, c, alias: str) -> tuple[str, str | None] | None:
-    known = _runs(conn, c, alias)
-    return known[-1][2:] if known else None
+def _last_run(conn, c, alias: str, name: str | None = None) -> tuple[str, str | None] | None:
+    """The model of the last indexing run, or the last revision of the one with this name."""
+    known = [(model, revision) for _start, _end, model, revision in _runs(conn, c, alias)]
+    if (name := name or (known[-1][0] if known else None)) is None:
+        return None
+    return name, next((r for m, r in reversed(known) if m == name and r is not None), None)
 
 
 def _adopt(conn, c, alias: str, now: int) -> None:
@@ -177,23 +183,31 @@ def being_replaced(conn, alias: str) -> bool:
 
 
 def queue_missing(conn, alias: str) -> None:
-    """Queue the indexing when a conversation has no vector and no indexing waits or runs: a job that failed for good, or
-    one that a stopped worker lost, would leave search without them."""
-    if unindexed(conn, alias) and not conn.execute(
-            "SELECT 1 FROM jobs WHERE type = 'embed_sessions' AND status NOT IN ('done', 'failed') LIMIT 1").fetchone():
+    """Queue the indexing when a conversation has no vector and no indexing waits or runs: a job that failed for good
+    would leave search without them. One that fails again waits twice as long each time, so a model that can't be used
+    (another number of dimensions, say) isn't loaded all day; another model starts its own at once (resolve)."""
+    waits, tries, since = conn.execute(
+        """SELECT count(*) FILTER (WHERE status NOT IN ('done', 'failed')),
+                  count(*) FILTER (WHERE status = 'failed' AND id > coalesce(done, 0)),
+                  extract(epoch FROM now() - max(finished_at) FILTER (WHERE status = 'failed' AND id > coalesce(done, 0)))
+           FROM jobs, (SELECT max(id) AS done FROM jobs WHERE type = 'embed_sessions' AND status = 'done') last
+           WHERE type = 'embed_sessions'""").fetchone()
+    if waits or (tries > 1 and since < min(CHECK_SECONDS * 2 ** min(tries - 1, 20), RETRY_AT_MOST)):
+        return
+    if unindexed(conn, alias):
         jobs.enqueue(conn, "embed_sessions", {}, priority=PRIORITY)
 
 
 def check(conn, c) -> None:
     """The worker's look at the model behind the alias, at its start and every few minutes: a change of model starts
     the new index before anyone searches, and an index that isn't whole is carried on with. A gateway that doesn't
-    answer is asked again next time, and nothing that it or the model server says stops the worker's other work."""
-    if not c.get("analysis.embeddings", True):
-        return
-    llm = LLM(c, conn)
+    answer is asked again next time, and nothing that it or the model server says stops the worker's other work. With
+    indexing off it still looks: a question or an AI client's search compares with the vectors there are."""
+    llm, indexing = LLM(c, conn), c.get("analysis.embeddings", True)
     try:
-        resolve(conn, llm)
-        queue_missing(conn, llm.embed_alias)
+        resolve(conn, llm, queue=indexing)
+        if indexing:
+            queue_missing(conn, llm.embed_alias)
     except ModelServerDown:
         conn.rollback()
     except psycopg.Error:
