@@ -212,7 +212,7 @@ class Ctx:
             # Same replacements as for the reviewing model, but with no preview, log or extra check.
             try:
                 clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
-                                               sweep=False)
+                                               sweep=False, numbered=True)
             except NameModelUnavailable as e:  # only for one outside your network
                 if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
                     # Slow, as the service may still be busy with it: a job of many texts then stops after two.
@@ -228,7 +228,7 @@ class Ctx:
         res = self.llm.complete_json(job_type, [{"role": "system", "content": system},
                                                 {"role": "user", "content": user}], schema, route="local")
         if self.stand_ins:
-            res = _map_strings(res, self.anon.detokenise)
+            res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
         return res, route, self.model_for(route)
 
 
