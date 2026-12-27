@@ -67,8 +67,8 @@ def test_an_event_is_deleted_from_a_form_of_its_own(conn):
 def test_every_status_has_a_tag_and_the_overview_uses_the_same_ones():
     assert set(cs.TAG_CLASS) == set(cs.STATUSES)
     for status in ("unchecked", "agree", "disagree"):
-        assert overview.TAGS[status][1] == cs.TAG_CLASS[status]
-    assert overview.TAGS["count"][1] == cs.TAG_CLASS["descriptive"]
+        assert cs.tag({"openness": {"status": status}}, ["openness"])[:2] == (cs.STATUSES[status], cs.TAG_CLASS[status])
+    assert overview.COUNTED == ("Counted", cs.TAG_CLASS["descriptive"], "")
     assert cs.TAG_CLASS["agree"] != cs.TAG_CLASS["disagree"] and cs.TAG_CLASS["stable"] != cs.TAG_CLASS["unstable"]
 
 
@@ -84,10 +84,10 @@ def test_the_metric_table_shows_each_status_as_a_tag_with_its_word(seeded):  # n
         assert f'<td class="status"><span class="tag {cs.TAG_CLASS[status]}">{cs.STATUSES[status]}</span></td>' in row
 
 
-def test_on_a_phone_the_metric_table_stacks_with_the_status_beside_the_name():
+def test_on_a_phone_the_metric_table_stacks_with_the_status_beside_the_name_or_under_it_where_it_doesnt_fit():
     phone = re.search(r"@media \(max-width: 640px\) \{(.*?)\n\}", CSS, re.S)[1]
-    assert "table.metrics tr { display: grid; grid-template-columns: minmax(0, 1fr) auto;" in phone
-    assert "table.metrics td.status { grid-column: 2; grid-row: 1; }" in phone
+    assert "table.metrics tr { display: flex; flex-wrap: wrap; justify-content: space-between;" in phone
+    assert "table.metrics td.status { order: 1; flex: 0 0 auto; }" in phone
 
 
 # ---------------------------------------------------------------- colours
