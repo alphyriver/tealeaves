@@ -649,7 +649,8 @@ def test_a_check_you_decline_leaves_the_search_for_new_ones_to_go_on(conn, tmp_p
     res = run()
     conn.commit()
     assert (res["not_checked"], res["check_error"], res["loops"]) == (1, "you declined the request", 1)
-    assert len(model.calls) == 1 and not _checks(model)
+    # one request went out; the check for names in it runs on your own model
+    assert [x["route"] for x in model.calls if x["job_type"] != "anonymiser_sweep"] == ["outside"] and not _checks(model)
     assert conn.execute("SELECT checked_to FROM follow_ups").fetchone() == before
     # nor when messages that came in since make it another request
     _chat(conn, 77, "Ana", [(1, ["one more", "yes"])], after=4, keep=job)
