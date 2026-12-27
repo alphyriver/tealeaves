@@ -451,6 +451,32 @@ class PresidioUnavailable(RuntimeError):
     """Presidio is switched on but doesn't work, so a payload that would leave the server isn't made (#454)."""
 
 
+_STAND_IN = re.compile(r"(?:Person|Place|Org|Handle|Name)_\d{3}|Self(?![A-Za-z])")
+_STAND_IN_BEFORE = re.compile(r"(?:(?:Person|Place|Org|Handle|Name)_\d{3,}|(?<![A-Za-z])Self)\Z")
+_BETWEEN = frozenset("of the a with from to in at on for".split())
+_ENDING = r"['’](?:s|ll|d|re|ve|m|t)\b"
+_LEFT_WORD = re.compile(rf"(?<!\w)(?<!\w['’])\w+(?:(?:(?!{_ENDING})['’]|-)\w+)*", re.IGNORECASE)
+_ENDING_FIRST = re.compile(rf"(?<=\w){_ENDING}", re.IGNORECASE)
+
+
+def _left_over(text: str, start: int, end: int) -> list[tuple[int, int]]:
+    """The words in text[start:end], which a find has beside another one: a span for each line, without an ending such as
+    the 's of "Ana's", without an "and" at either end, and without an "in" before other words."""
+    out = []
+    for line in re.finditer(r"[^\n]+", text[start:end]):
+        at = start + line.start()
+        if ending := _ENDING_FIRST.match(text, at, start + line.end()):  # right after a letter; 'Jo' in quotes is a word
+            at = ending.end()
+        words = list(_LEFT_WORD.finditer(text[at:start + line.end()]))
+        while words and words[0].group(0) in (_BETWEEN | {"and", "or"} if words[1:] else ("and", "or")):
+            words.pop(0)
+        while words and words[-1].group(0) in ("and", "or"):
+            words.pop()
+        if words:
+            out.append((at + words[0].start(), at + words[-1].end()))
+    return out
+
+
 PRESIDIO_ENTITIES = ("PERSON", "LOCATION", "ORGANIZATION", "EMAIL_ADDRESS", "PHONE_NUMBER", "URL")
 PRESIDIO_MIN_SCORE = 0.5  # Presidio finds below this score are not counted
 NOT_STARTED = "it couldn't be started"
@@ -530,7 +556,7 @@ class Anonymiser:
         self._capitalised: set[str] = set()  # words that the capitalised-word pass replaced in an earlier payload
         self.unreadable_finds = 0  # saved finds the key can't decrypt: they can't be replaced (#251)
         self._found: dict[str, list[tuple[int, int, float]]] = {}  # the name model's spans per text, this payload
-        self._names: list[tuple[re.Pattern, str, str]] | None = None
+        self._names: list[tuple[re.Pattern, str, str, str]] | None = None
         self.presidio_down: str | None = None  # why Presidio didn't read a text, once it hasn't (#454)
         self._presidio_read = False  # whether it read one of this payload's
         self._leaves = False         # whether this payload would leave the server
@@ -586,13 +612,14 @@ class Anonymiser:
         return row[0] if row else None
 
     # ---------- pass 1: known names ----------
-    def _known_names(self) -> list[tuple[re.Pattern, str, str]]:
+    def _known_names(self) -> list[tuple[re.Pattern, str, str, str]]:
+        """(pattern, stand-in, source, kind) for every name the app knows, longest first."""
         if self._names is not None:
             return self._names
         from ..db import me_person_id
 
         me = me_person_id(self.conn)
-        entries: list[tuple[str, str]] = []  # (surface form, token)
+        entries: list[tuple[str, ...]] = []  # (surface form, token), then with its source and kind
         exact: set[str] = set()  # surnames that are also everyday words: matched only when capitalised
         rows = self.conn.execute("SELECT id, display_name, nicknames FROM persons").fetchall()
         handles = self.conn.execute(
@@ -638,7 +665,7 @@ class Anonymiser:
         # A find refused now (a stopword, the app's own wording) stays in pseudonyms but is never matched again, so
         # rows saved before #51 stop replacing ordinary words without a migration that would need the key. A find
         # retired on the Requests page (#132) isn't matched either.
-        saved: list[tuple[str, str]] = []
+        saved: list[tuple[str, str, str, str]] = []
         unreadable = 0
         for kind, enc, tok in self.conn.execute(
                 "SELECT kind, real_value_enc, token FROM pseudonyms WHERE source IN ('presidio', 'llm_sweep', "
@@ -649,17 +676,17 @@ class Anonymiser:
                 unreadable += 1
                 continue
             if not refused_find(value, self.loc):
-                saved.append((value, tok))
+                saved.append((value, tok, "saved", kind))
         self.unreadable_finds = unreadable
         if unreadable:
             log.warning("%d saved finds can't be decrypted with this pseudonym.key, so they can't be replaced",
                         unreadable)
         known = {e[0].lower() for e in entries + saved}
         entries += [(w, "[NAME]") for w in exact if w.lower() not in known]
-        entries = [(f, tok, "known") for f, tok in entries] + [(f, tok, "saved") for f, tok in saved]
+        entries = [(f, tok, "known", "person") for f, tok in entries] + saved
         entries.sort(key=lambda e: -len(e[0]))
         out = []
-        for surface, tok, src in entries:
+        for surface, tok, src, kind in entries:
             if CJK := re.search(r"[\u3400-\u9fff]", surface):
                 _ = CJK
                 pat = re.compile(re.escape(surface))
@@ -667,7 +694,7 @@ class Anonymiser:
                 pat = re.compile(r"(?<![\w@])" + re.escape(surface) + r"(?!\w)")  # case-sensitive
             else:
                 pat = re.compile(r"(?<![\w@])" + re.escape(surface) + r"(?!\w)", re.IGNORECASE)
-            out.append((pat, tok, src))
+            out.append((pat, tok, src, kind))
         self._names = out
         return out
 
@@ -748,7 +775,7 @@ class Anonymiser:
         """The part of _spans that needs no detection: contacts' names and saved finds."""
         protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
         guarded = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
-        return [(m.start(), m.end(), "person", tok, src) for pat, tok, src in self._known_names()
+        return [(m.start(), m.end(), kind, tok, src) for pat, tok, src, kind in self._known_names()
                 for m in pat.finditer(text)
                 if not any(m.start() < pe and m.end() > ps for ps, pe in protected)
                 and not (src == "saved" and _inside(m.start(), m.end(), guarded))]
@@ -811,19 +838,34 @@ class Anonymiser:
         return spans
 
     @staticmethod
-    def _apply(text: str, spans) -> tuple[str, list[Replacement]]:
-        # Earlier passes win; then longer spans; overlapping later spans are dropped.
+    def _apply(text: str, spans, rest=None) -> tuple[str, list[Replacement]]:
+        """text with every span replaced. Earlier passes win; then longer spans. Of a span that overlaps those, the words
+        that they don't cover are replaced as well (#455): beside a person, in another person's name, by rest(words) or
+        [NAME], as nobody can say here whose they are; and otherwise by the span's own stand-in."""
         order = {"known": 0, "saved": 0, "regex": 1, "town": 2, "presidio": 2, "name_model": 2, "llm_sweep": 3}
-        spans = sorted(spans, key=lambda s: (order.get(s[4], 9), -(s[1] - s[0]), s[0]))
-        chosen = []
-        for s in spans:
-            if all(s[1] <= c[0] or s[0] >= c[1] for c in chosen):
-                chosen.append(s)
+
+        def rank(s) -> int:  # an everyday surname on its own says less than a full name that was found
+            return 2 if s[3] == "[NAME]" and s[4] == "known" else order.get(s[4], 9)
+
+        chosen, overlapping = [], []
+        for s in sorted(spans, key=lambda s: (rank(s), -(s[1] - s[0]), s[0])):
+            (chosen if all(s[1] <= c[0] or s[0] >= c[1] for c in chosen) else overlapping).append(s)
+        for s in overlapping:
+            covered = sorted(c for c in chosen if s[0] < c[1] and s[1] > c[0])
+            whose = s[2] == "person" and any(c[2] == "person" for c in covered)
+            edges = [s[0], *(x for c in covered for x in c[:2]), s[1]]
+            for start, end in zip(edges[::2], edges[1::2]):
+                for b, e in _left_over(text, start, end):
+                    if whose:
+                        chosen.append((b, e, "name", rest(text[b:e]) if rest else "[NAME]", s[4]))
+                    else:
+                        chosen.append((b, e, *s[2:]))
         chosen.sort(key=lambda s: s[0])
         out, pos, reps = [], 0, []
         for s, e, kind, rep, src in chosen:
-            out.append(text[pos:s])
-            out.append(rep)
+            # Chinese has no spaces, and two stand-ins written as one word would be none.
+            apart = s and (s == pos or _STAND_IN_BEFORE.search(text, max(pos, s - 20), s))
+            out += [text[pos:s], " " if apart else "", rep, " " if _STAND_IN.match(text, e) else ""]
             reps.append(Replacement(kind, rep, src))
             pos = e
         out.append(text[pos:])
@@ -844,11 +886,34 @@ class Anonymiser:
         connected app can hold a hundred of them; what any check finds in one is replaced in all. seen: the
         capitalised words replaced so far that aren't ordinary words in lower case either, which are then replaced
         however they are written, as a topic is all in lower case; the ones found here are added. own: for a text of the
-        app's own, the capitalised words in it that are the app's (caps_spans); its lower-case words all stay. numbered: filled with {[NAME_1]: word}, so that each word
-        can be told apart and put back; without it each is [NAME]."""
+        app's own, the capitalised words in it that are the app's (caps_spans); its lower-case words all stay. numbered:
+        filled with {[NAME_1]: word}, so that each word can be told apart and put back; without it each is [NAME]."""
+        tokens = {word.lower(): token for token, word in (numbered or {}).items()}
+
+        def number(word: str) -> str:
+            if word.lower() not in tokens:
+                tokens[word.lower()] = f"[NAME_{len(tokens) + 1}]"
+                numbered[tokens[word.lower()]] = word
+            return tokens[word.lower()]
+
+        apps_own = {w.lower() for words in (own or {}).values() for w in words}
+
+        def note(word: str) -> None:
+            if len(word) > 2 and word not in COMMON_WORDS and word not in CAPS_NAME_WORDS \
+                    and word not in ORDINARY_ENGLISH and not refused_find(word, self.loc) and word not in CAPS_ALLOW \
+                    and word not in CAPS_WORDS_KEPT and not CHAT_WORD_RE.fullmatch(word) and word not in apps_own:
+                seen.add(word)
+
+        def rest(words: str) -> str:
+            """What stands for the words that a find has beside another one. They were found, so they are replaced here
+            whatever they are; elsewhere only those that a capitalised word would be replaced for."""
+            for word in re.findall(r"[^\W\d_]+", words.lower()):
+                note(word)
+            return "[NAME]" if numbered is None else number(words)
+
         out = {}
         for text in dict.fromkeys(texts):
-            out[text] = self._apply(text, self._spans(text))
+            out[text] = self._apply(text, self._spans(text), rest)
         if self._leaves:
             self._check_presidio()  # before the extra check, which can take minutes
         new = len(out) > 1 and any(r.source in ("presidio", "name_model") for _cleaned, reps in out.values() for r in reps)
@@ -863,13 +928,13 @@ class Anonymiser:
                     break
             spans = {text: self._sweep_spans(cleaned, finds) for text, (cleaned, _reps) in out.items()}
             for text, (cleaned, reps) in out.items():
-                cleaned, more = self._apply(cleaned, spans[text])
+                cleaned, more = self._apply(cleaned, spans[text], rest)
                 out[text] = (cleaned, reps + more)
             new = new or bool(finds)
         if new:  # as saved finds are matched: another text can have it in lower case, or be one where it was missed
             self._names = None
             for text, (cleaned, reps) in out.items():
-                cleaned, more = self._apply(cleaned, self._known_spans(cleaned))
+                cleaned, more = self._apply(cleaned, self._known_spans(cleaned), rest)
                 out[text] = (cleaned, reps + more)
         if not caps:
             return {text: (cleaned, cleaned, reps) for text, (cleaned, reps) in out.items()}
@@ -878,12 +943,9 @@ class Anonymiser:
         for text, spans in found.items():
             for s, e, *_ in spans:
                 word = re.split("['’]", out[text][0][s:e])[0].lower()
-                if len(word) > 2 and word not in COMMON_WORDS and word not in CAPS_NAME_WORDS \
-                        and word not in ORDINARY_ENGLISH and not refused_find(word, self.loc) \
-                        and not (word in EVERYDAY_NAMES and starts_sentence(out[text][0], s)):
-                    seen.add(word)
+                if not (word in EVERYDAY_NAMES and starts_sentence(out[text][0], s)):
+                    note(word)
         again = _again_re(seen) if seen else None
-        tokens = {word.lower(): token for token, word in (numbered or {}).items()}
         done = {}
         for text, (cleaned, reps) in out.items():
             extra = found[text]
@@ -896,10 +958,7 @@ class Anonymiser:
                 named = []
                 for s, _e, kind, _token, source in sorted(extra):
                     word = re.split("['’]", cleaned[s:_e])[0]
-                    if word.lower() not in tokens:
-                        tokens[word.lower()] = f"[NAME_{len(tokens) + 1}]"
-                        numbered[tokens[word.lower()]] = word
-                    named.append((s, s + len(word), kind, tokens[word.lower()], source))
+                    named.append((s, s + len(word), kind, number(word), source))
                 extra = named
             capped, more = self._apply(cleaned, extra) if extra else (cleaned, [])
             done[text] = (cleaned, capped, reps + more)
@@ -1061,7 +1120,7 @@ class Anonymiser:
         Presidio or sweep find) is in text outside a stand-in: the last check before a task goes out (#60)."""
         protected = [(m.start(), m.end()) for m in TOKEN_RE.finditer(text)]
         guarded = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
-        for pat, _tok, src in self._known_names():
+        for pat, _tok, src, _kind in self._known_names():
             for m in pat.finditer(text):
                 if not any(m.start() < pe and m.end() > ps for ps, pe in protected) \
                         and not (src == "saved" and _inside(m.start(), m.end(), guarded)):

@@ -41,9 +41,15 @@ x-key: &key { type: volume, source: keys, read_only: true }
 
 # Every setting that can also come from the environment that runs Compose, where a deploy tool may set it. The app takes
 # the ones that are set from here, over .env. Their names alone would also pass them on, but would drop the ones in .env
-# whenever Compose runs with another --env-file. Nothing to change here.
+# whenever Compose runs with another --env-file. The LLM_* names are the gateway's: the app only shows them, in Settings,
+# Models. Nothing to change here.
 x-settings: &settings
   SETTINGS_FROM_COMPOSE: |
+    ${LLM_EMBED+LLM_EMBED=}${LLM_EMBED-}
+    ${LLM_OUTSIDE+LLM_OUTSIDE=}${LLM_OUTSIDE-}
+    ${LLM_READER+LLM_READER=}${LLM_READER-}
+    ${LLM_READER_ALT+LLM_READER_ALT=}${LLM_READER_ALT-}
+    ${LLM_REQUEST_TIMEOUT+LLM_REQUEST_TIMEOUT=}${LLM_REQUEST_TIMEOUT-}
     ${TEALEAVES__ANALYSIS__ASK_SESSIONS+TEALEAVES__ANALYSIS__ASK_SESSIONS=}${TEALEAVES__ANALYSIS__ASK_SESSIONS-}
     ${TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND+TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=}${TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND-}
     ${TEALEAVES__ANALYSIS__CLASSIFIER__BATCH_SIZE+TEALEAVES__ANALYSIS__CLASSIFIER__BATCH_SIZE=}${TEALEAVES__ANALYSIS__CLASSIFIER__BATCH_SIZE-}
@@ -182,7 +188,8 @@ x-app: &app
   restart: unless-stopped
   group_add: ["10001"]
   # Every line of .env reaches the app, so TEALEAVES__* settings do. The names below are fixed here, where they win
-  # over .env, and the stack's own knobs in .env have names the app doesn't read (tests/test_docker_folder.py).
+  # over .env, and the stack's own knobs in .env have names the app doesn't read (tests/test_docker_folder.py), but for
+  # the LLM_* ones, which it only shows.
   env_file: [{ path: .env, required: false }]
   environment: &appenv
     <<: [*settings, *no-keys]
@@ -407,8 +414,9 @@ services:
     restart: unless-stopped
     group_add: ["10001"]
     configs: [{ source: litellm, target: /app/proxy.yaml }]
-    labels:   # a changed model or address makes a new container; a change in configs alone doesn't (#375)
-      tealeaves.models: "${LLM_READER:-} ${LLM_READER_ALT:-} ${LLM_EMBED:-} ${LLM_OUTSIDE:-} ${LLM_API_BASE:-}"
+    labels:   # a changed model, address or limit makes a new container; a change in configs alone doesn't (#375)
+      tealeaves.models: "${LLM_READER:-} ${LLM_READER_ALT:-} ${LLM_EMBED:-} ${LLM_OUTSIDE:-} ${LLM_API_BASE:-}
+        ${LLM_REQUEST_TIMEOUT:-}"
     volumes:
       - { <<: *key, target: /run/secrets/tealeaves/litellm_master_key, volume: { subpath: litellm_master_key } }
       - { <<: *key, target: /run/secrets/tealeaves/outside_model_api_key, volume: { subpath: outside_model_api_key } }
@@ -462,7 +470,7 @@ configs:
             max_tokens: 4096
       litellm_settings:
         drop_params: true
-        request_timeout: 600
+        request_timeout: ${LLM_REQUEST_TIMEOUT:-600}
         telemetry: false
       general_settings:
         master_key: os.environ/LITELLM_MASTER_KEY

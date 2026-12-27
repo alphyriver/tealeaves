@@ -218,10 +218,12 @@ def test_your_own_model_reads_stand_ins_behind_a_gateway_outside_your_network(co
     worker._pass("cpu", conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})
     assert gate.embedding_refused(conn, _cfg()) == "gateway"
     assert cfg.get_state(conn, gate.PLACE_KEY)["place"] == "outside"
-    from tealeaves.api import settings_page
-    rows = dict((what, now) for what, now, _keys in settings_page.server_rows(_cfg(), "gateway"))
-    assert "the gateway is at an address outside your network, so it reads stand-ins only" in rows["Summary model"]
-    assert "the gateway is at an address outside your network, so nothing is sent" in rows["Outside and embedding models"]
+    from tealeaves import models
+    roles = {r.id: r for r in models.roles(conn, _cfg())}
+    assert "The model gateway is at an address outside your network. It reads stand-ins only" in roles["reader"].note
+    assert "The model gateway is at an address outside your network, so nothing is sent" in roles["embeddings"].note
+    assert roles["embeddings"].state == "failing" and roles["embeddings"].where == roles["reader"].where == \
+        "Outside your network, through the model gateway"
 
 
 @needs_db
@@ -795,10 +797,10 @@ def test_topics_stay_ungrouped(conn, wire):
     assert SECRET not in wire.bodies() and "/v1/embeddings" not in wire.paths()
 
 
-def _topics_run(conn, pid, meanwhile=None, topics_max=1, **scope):
+def _topics_run(conn, pid, meanwhile=None, topics_max=1, route="outside", **scope):
     from tealeaves.analysis import llm_jobs
     ctx = _llm_ctx(conn)
-    ctx.c = _cfg(analysis__topics_max=topics_max, analysis__routes={"topics": "outside"})
+    ctx.c = _cfg(analysis__topics_max=topics_max, analysis__routes={"topics": route})
     asked = []
 
     def run(job_type, system, user, person_ids, schema=None, answer_schema=None, session_ids=(), holds=None):
@@ -812,6 +814,136 @@ def _topics_run(conn, pid, meanwhile=None, topics_max=1, **scope):
                 "sessions": [{"ref": r, "topics": [i]} for i, r in enumerate(refs)]}, "outside", "m"
     ctx.run = run
     return llm_jobs.job_topics(ctx, {"person_id": pid, **scope}), asked
+
+
+SLOW = [httpx.ReadTimeout("slow"), httpx.Response(429), httpx.Response(503)]
+
+
+@needs_db
+@pytest.mark.parametrize("answer", SLOW)
+def test_the_outside_model_is_asked_once_when_the_gateway_is_slow_at_the_last_step(conn, wire, answer):
+    """Its topics are paid for, so they are stored and grouped later (#472)."""
+    from tealeaves import worker
+    _chat_id, pid = _chat(conn)
+    wire.info = answer
+    out, asked = _topics_run(conn, pid)
+    assert "left ungrouped: that waits" in out["grouped"] and asked == ["topics"]
+    assert out["topics"] == 4 and cfg.get_state(conn, gate.SKIPPED_KEY)
+    with pytest.raises(llm_mod.ModelServerDown):  # the grouping job read nothing yet, so it waits like any other
+        _topics_run(conn, pid, group=True)
+    wire.info = None
+    worker._queue_ungrouped(conn, _cfg(analysis__routes={"topics": "outside"}))
+    assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'topics'").fetchone()[0] == 1
+    out, asked = _topics_run(conn, pid, group=True)
+    assert out["grouped"] == "4 topics grouped into 1" and asked == ["topic_group"]
+
+
+def _stops():
+    from tealeaves.privacy import anonymiser, names, outbound
+    return [(llm_mod.ModelServerDown("the model gateway isn't answering", gateway=True), True),
+            (outbound.GateShut("the privacy checks don't pass"), False),
+            (anonymiser.ExtraCheckUnavailable("the extra check"), False), (names.NameModelUnavailable("no answer"), False)]
+
+
+@needs_db
+@pytest.mark.parametrize("error, down", _stops(), ids=lambda v: type(v).__name__)
+def test_topics_are_kept_too_when_something_stops_the_naming_of_their_groups(conn, wire, error, down):
+    from tealeaves import health
+    _chat_id, pid = _chat(conn)
+    calls = []
+
+    def stops():
+        calls.append(1)
+        if len(calls) == 2:
+            raise error
+    out, asked = _topics_run(conn, pid, meanwhile=stops)
+    assert "left ungrouped: that waits" in out["grouped"] and asked == ["topics", "topic_group"]
+    assert out["topics"] == 4 and cfg.get_state(conn, gate.SKIPPED_KEY)
+    assert bool(health.waiting(conn)) is down and "model_server" in out  # the worker doesn't mark it up
+
+
+@needs_db
+@pytest.mark.parametrize("error, passes", [(llm_mod.ModelTooSlow("no answer in 600 s"), True),
+                                           (llm_mod.ModelChanged("the embedding model changed"), True),
+                                           (llm_mod.LLMError("busy", status=429), True), (llm_mod.LLMError("no", status=400), False)])
+def test_topics_are_grouped_later_when_the_embedding_call_fails_for_now(conn, wire, monkeypatch, error, passes):
+    _chat_id, pid = _chat(conn)
+
+    def fails(self, texts):
+        raise error
+    monkeypatch.setattr(llm_mod.LLM, "embed", fails)
+    out, asked = _topics_run(conn, pid)
+    assert "couldn't be embedded" in out["grouped"] and asked == ["topics"]
+    assert bool(cfg.get_state(conn, gate.SKIPPED_KEY)) is passes
+    # the job that groups them later fails like any other, so it is tried three times and then shows as failed
+    cfg.set_state(conn, gate.SKIPPED_KEY, None)
+    with pytest.raises(llm_mod.LLMError):
+        _topics_run(conn, pid, group=True)
+    assert not cfg.get_state(conn, gate.SKIPPED_KEY)
+
+
+@needs_db
+@pytest.mark.parametrize("error", [e for e, _ in _stops()[2:]], ids=lambda v: type(v).__name__)
+def test_grouping_later_waits_for_the_privacy_checks(conn, wire, monkeypatch, error):
+    from tealeaves.privacy import outbound
+    _chat_id, pid = _chat(conn)
+    wire.info = SLOW[0]
+    _topics_run(conn, pid)
+    wire.info = None
+
+    def stops():
+        raise error
+    with pytest.raises(outbound.GateShut, match=str(error)):
+        _topics_run(conn, pid, group=True, meanwhile=stops)
+    # While every check passes it is one text that can't be read, so the try counts: a job that waited would be let go
+    # at once, and ask the outside model for the other groups again each time.
+    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True})
+    with pytest.raises(type(error)):
+        _topics_run(conn, pid, group=True, meanwhile=stops)
+
+
+@needs_db
+def test_topics_take_their_locks_in_one_order(conn, wire, monkeypatch):
+    """A person's topics, the note, the model server: two job slots that took them in another order would stop each other."""
+    from tealeaves import health
+    from tealeaves.analysis import llm_jobs
+    _chat_id, pid = _chat(conn)
+    order = []
+    for where, name in ((llm_jobs, "_one_at_a_time"), (gate, "note_skipped"), (health, "mark_down")):
+        monkeypatch.setattr(where, name, lambda *a, _was=getattr(where, name), _name=name: (order.append(_name), _was(*a))[1])
+    wire.info = SLOW[0]
+    _topics_run(conn, pid)
+    assert order == ["_one_at_a_time", "note_skipped", "mark_down"]
+    wire.info, order[:] = None, []
+
+    def fails(self, texts):
+        raise llm_mod.LLMError("busy", status=429)
+    monkeypatch.setattr(llm_mod.LLM, "embed", fails)
+    _topics_run(conn, pid)
+    assert order == ["_one_at_a_time", "note_skipped"]
+
+
+@needs_db
+def test_a_group_name_that_waits_for_your_approval_holds_the_job_as_before(conn, wire):
+    from tealeaves.privacy import outbound
+    _chat_id, pid = _chat(conn)
+    calls = []
+
+    def held():
+        calls.append(1)
+        if len(calls) == 2:
+            raise outbound.HeldForApproval(1)
+    with pytest.raises(outbound.HeldForApproval):
+        _topics_run(conn, pid, meanwhile=held)
+
+
+@needs_db
+def test_your_own_model_reads_again_when_the_gateway_is_slow(conn, wire):
+    """That costs nothing, and the job waits with the others until the server is back."""
+    _chat_id, pid = _chat(conn)
+    wire.info = SLOW[0]
+    with pytest.raises(llm_mod.ModelServerDown):
+        _topics_run(conn, pid, route="local")
 
 
 @needs_db
@@ -1094,12 +1226,12 @@ def test_status_ask_and_settings_say_why(conn, monkeypatch, rec, says):
     assert refused.status_code == 422 and "this one wasn&#39;t saved" in refused.text
     assert "When did we plan lunch?" in refused.text  # what was typed is kept in the form
     assert conn.execute("SELECT count(*) FROM questions").fetchone()[0] == 0
-    server = client.get("/settings/server").text
-    assert "nothing is sent to it, and questions and search by meaning are off" in server
+    page = client.get("/settings/models").text
+    assert "nothing is sent to it, and questions and search by meaning are off" in page
     monkeypatch.setenv("TEALEAVES__ANALYSIS__EMBEDDINGS", "false")  # switched off: nothing is missing, so no notice
-    assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/server").text
+    assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/models").text
     monkeypatch.delenv("TEALEAVES__ANALYSIS__EMBEDDINGS")
     _place(conn)
-    assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/server").text
+    assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/models").text
     page = client.get("/ask").text
     assert '<button class="primary">Ask</button>' in page and "once the worker has indexed them" in page

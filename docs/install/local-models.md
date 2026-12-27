@@ -20,8 +20,9 @@ model server" below is where the first two run: the [bundled Ollama](#the-bundle
 | Mood model | Scores the mood of each message | Optional. It needs an NVIDIA GPU; [without one](#without-an-nvidia-gpu), a word list scores mood | In tealeaves |
 | Name model | Finds names, so they can be replaced before anything leaves ([guide](../guides/name-model.md)) | Only to send text to an outside model or an AI client | In tealeaves, trained on your chats |
 
-The app never names a model itself. It asks LiteLLM, the model gateway in the stack, for the model that does a job,
-and the `LLM_*` lines in `.env` say which model that is.
+The app never names a model itself. It asks LiteLLM, the model gateway in the stack, for one of the names in brackets,
+and the `LLM_*` lines in `.env` say which model that is. **Settings, Models** shows which model does each job, whether it
+works, and the line that changes it.
 
 ## The bundled Ollama
 
@@ -150,8 +151,8 @@ The reviewing model is an AI client that you connect ([how](../guides/outside-mo
 Without one, the command still gives the speed and the failed answers.
 
 To switch, set `LLM_READER` in `.env` to the better model and run `docker compose up -d`. With `app/docker-compose.yml`,
-change the `local-reader` line in LiteLLM's file and run `docker compose restart litellm`. Summaries are then made again
-with the new model.
+change the `local-reader` line in LiteLLM's file and run `docker compose restart litellm`. New summaries then come from the
+new model; those already written stay.
 
 Another embedding model (`LLM_EMBED`) is put in place the same way. The worker notices it within five minutes and makes the
 search index again in the background. Until that is done, a question finds only the conversations already indexed by the

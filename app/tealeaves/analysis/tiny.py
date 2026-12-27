@@ -31,6 +31,13 @@ def skipped_sql(c, alias: str = "s") -> str:
             f" AND km.sent_at BETWEEN {alias}.started_at AND {alias}.ended_at AND km.body ~* '{KEEP_RE}'))")
 
 
+def to_read_sql(c, alias: str = "s") -> str:
+    """A SQL condition, true for a session that gets a summary once its turn comes, when its person's are made at all:
+    it isn't skipped and has text in it."""
+    return (f"(NOT {skipped_sql(c, alias)} AND EXISTS (SELECT 1 FROM messages tm WHERE tm.chat_id = {alias}.chat_id AND tm.body <> ''"
+            f" AND coalesce(tm.media_type, '') <> 'service' AND tm.sent_at BETWEEN {alias}.started_at AND {alias}.ended_at))")
+
+
 WANTED = """FROM sessions s JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
             WHERE ch.kind = 'direct' AND NOT ch.excluded AND ch.skipped_reason IS NULL AND NOT p.excluded
               AND p.forgotten_at IS NULL AND (p.tracked OR NOT %s)"""

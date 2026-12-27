@@ -60,11 +60,11 @@ def test_six_sections_and_the_first_opens_on_a_computer(conn):
     page = client.get("/settings").text
     nav = page.split('aria-label="Settings sections"')[1].split("</nav>")[0]
     assert re.findall(r'<span class="name">([^<]+)</span>', nav) == [
-        "Account", "Importing", "Schedules", "Analysis", "Sharing", "Server"]
+        "Account", "Importing", "Schedules", "Analysis", "Sharing", "Models", "Server"]
     assert re.findall(r'<span class="sum">([^<]+)</span>', nav) == [  # what each is set to now
         "No names, Telegram not connected", "Pulled when you ask", "UTC time", "Tracked people", "Outside model off",
-        "Mostly in config.yaml"]
-    assert 'class="settings wide index"' in page and "Your names" in page and "in six sections" in page
+        "qwen2.5:14b writes summaries", "Mostly in config.yaml"]
+    assert 'class="settings wide index"' in page and "Your names" in page and "in seven sections" in page
     page = _text(client.get("/settings/sharing").text)
     for words in ["Sending to an outside model", "No, everything stays here", "Asking before a send",
                   "Where each job runs", "Privacy checks",
