@@ -99,7 +99,7 @@ def test_the_figure_and_the_person_page(conn):
     assert "Emotions in the messages" in html
     assert "Hal: 4 messages, 50% with no clear emotion." in html and "You: 8, 12% with none." in html
     assert '<th scope="row">Joy</th><td>25%</td><td>25%</td>' in html
-    assert "Show the other 2 emotions" in html
+    assert "Show all 7: " in html and "is the most common across the two of you, in " in html
     assert 'data-status="unchecked">Model, not checked: made by a classifier model' in html  # #36
 
 

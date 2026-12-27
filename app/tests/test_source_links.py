@@ -42,9 +42,9 @@ def test_each_follow_up_leads_to_its_conversation(conn, seeded):
     from tealeaves.api import figures
     ana, sids = seeded
     assert [o["sid"] for o in figures.follow_ups(conn)] == sids
-    assert [row[3] for row in figures.open_with(conn, ana)[0]] == sids
+    assert [o["sid"] for g in figures.open_with(conn, ana, "Ana") for o in g["rows"]] == sids
     c = _client()
-    for part in (_part(c.get(f"/people/{ana}").text, "What's left open</h2>", "</section>"),
+    for part in (_part(c.get(f"/people/{ana}").text, 'id="follow-ups"', "</section>"),
                  _part(c.get("/you").text, 'id="follow-ups"', "</section>"),
                  _part(c.get("/you/follow-ups").text, "<tbody>", "</tbody>")):
         assert _links(part) == sids and GONE not in part
@@ -54,10 +54,11 @@ def test_each_follow_up_leads_to_its_conversation(conn, seeded):
 
 def test_each_recent_conversation_leads_to_its_messages(conn, seeded):
     ana, _ = seeded
-    recent = _part(_client().get(f"/people/{ana}").text, "Recent conversations</h2>", "</section>")
+    page = _client().get(f"/people/{ana}").text
+    listed_on_page = _links(_part(page, 'id="left-off"', "</section>")) + _links(_part(page, 'id="recent"', "</section>"))
     listed = [r[0] for r in conn.execute("""SELECT s.id FROM findings f JOIN sessions s ON s.id = f.session_id
-                                            WHERE f.kind = 'summary' ORDER BY s.started_at DESC LIMIT 8""")]
-    assert _links(recent) == listed and listed
+                                            WHERE f.kind = 'summary' ORDER BY s.started_at DESC LIMIT 9""")]
+    assert listed_on_page == listed and listed
 
 
 def test_a_follow_up_whose_conversation_is_gone_says_so(conn, seeded):
@@ -68,6 +69,8 @@ def test_a_follow_up_whose_conversation_is_gone_says_so(conn, seeded):
     for url in (f"/people/{ana}", "/you", "/you/follow-ups"):
         html = c.get(url).text
         assert html.count(GONE) == 1 and sids[1] in _links(html), url
+        if url.startswith("/people"):   # with no day to show either, it still starts a line of its own
+            assert "<br>" in html.split(GONE)[0][-60:]
 
 
 def test_a_deleted_chat_takes_its_follow_ups_and_an_open_page_leads_to_a_plain_answer(conn, seeded):
@@ -87,5 +90,5 @@ def test_forgetting_someone_does_the_same(conn, seeded):
     ana, sids = seeded
     forget.forget(conn, ana)
     conn.commit()
-    assert figures.follow_ups(conn) == [] and figures.open_with(conn, ana) == ([], 0)
+    assert figures.follow_ups(conn) == [] and figures.open_with(conn, ana, "Ana") == []
     assert _client().get(f"/conversations/{sids[0]}").status_code == 404

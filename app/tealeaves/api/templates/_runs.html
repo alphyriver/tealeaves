@@ -38,3 +38,13 @@
 {% macro checked(c) -%}
 {%- if c %}<p class="muted checked" data-status="{{ c.status }}">{{ c.text }}</p>{% endif -%}
 {%- endmacro %}
+
+{# A section's heading with the tag that says how it was made beside it (#286): level is h2 or h3, c a line of check_status.person_lines. #}
+{% macro titled(level, title, c) -%}
+<div class="titled"><{{ level }}>{{ title }}</{{ level }}>{% if c %}{{ tagged(c.tag) }}{% endif %}</div>
+{%- endmacro %}
+
+{# The rest of what the tag stands for, folded: the model, prompt and runs, and what the check compared. #}
+{% macro how_made(title, made, c) -%}
+<details class="folded howmade"><summary>How this was made<span class="visually-hidden">: {{ title }}</span></summary>{{ made_by(made) }}{{ checked(c) }}</details>
+{%- endmacro %}
