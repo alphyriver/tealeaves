@@ -166,6 +166,7 @@ x-settings: &settings
     ${TEALEAVES_SECRET_LITELLM_MASTER_KEY_FILE+TEALEAVES_SECRET_LITELLM_MASTER_KEY_FILE=}${TEALEAVES_SECRET_LITELLM_MASTER_KEY_FILE-}
     ${TEALEAVES_SECRET_MCP_TOKEN_FILE+TEALEAVES_SECRET_MCP_TOKEN_FILE=}${TEALEAVES_SECRET_MCP_TOKEN_FILE-}
     ${TEALEAVES_SECRET_MODEL_SERVER_API_KEY_FILE+TEALEAVES_SECRET_MODEL_SERVER_API_KEY_FILE=}${TEALEAVES_SECRET_MODEL_SERVER_API_KEY_FILE-}
+    ${TEALEAVES_SECRET_LLM_READER_API_KEY_FILE+TEALEAVES_SECRET_LLM_READER_API_KEY_FILE=}${TEALEAVES_SECRET_LLM_READER_API_KEY_FILE-}
     ${TEALEAVES_SECRET_OIDC_CLIENT_SECRET_FILE+TEALEAVES_SECRET_OIDC_CLIENT_SECRET_FILE=}${TEALEAVES_SECRET_OIDC_CLIENT_SECRET_FILE-}
     ${TEALEAVES_SECRET_POSTGRES_PASSWORD_FILE+TEALEAVES_SECRET_POSTGRES_PASSWORD_FILE=}${TEALEAVES_SECRET_POSTGRES_PASSWORD_FILE-}
     ${TEALEAVES_SECRET_PSEUDONYM_KEY_FILE+TEALEAVES_SECRET_PSEUDONYM_KEY_FILE=}${TEALEAVES_SECRET_PSEUDONYM_KEY_FILE-}
@@ -179,6 +180,7 @@ x-settings: &settings
 x-no-keys: &no-keys {
   POSTGRES_PASSWORD: "", GRAFANA_DB_PASSWORD: "", GRAFANA_ADMIN_PASSWORD: "", LITELLM_MASTER_KEY: "",
   PSEUDONYM_KEY: "", SESSION_KEY: "", ADMIN_PASSWORD: "", OUTSIDE_MODEL_API_KEY: "", MODEL_SERVER_API_KEY: "",
+  LLM_READER_API_KEY: "", LLM_READER_ALT_API_KEY: "", LLM_EMBED_API_KEY: "",
   BACKUP_AGE_RECIPIENT: "", TELEGRAM_API_ID: "", TELEGRAM_API_HASH: "", OIDC_CLIENT_SECRET: "", S3_ACCESS_KEY: "",
   S3_SECRET_KEY: "", MCP_TOKEN: "" }
 
@@ -200,6 +202,9 @@ x-app: &app
     MCP_PORT: "8081"
     NAMES_PORT: "8082"
     TEALEAVES_GPU: ${GPU-nvidia}   # empty: mood comes from a word list, not a model
+    READER_API_BASE: ${LLM_READER_API_BASE:-${LLM_API_BASE:-}}   # the server the app asks about the reader model
+    READER_MODEL: ${LLM_READER:-}
+    READER_OWN_SERVER: ${LLM_READER_API_BASE:+yes}   # then the shared key, MODEL_SERVER_API_KEY, isn't for it
   depends_on: &appdeps
     keys: { condition: service_completed_successfully }
     postgres: { condition: service_healthy }
@@ -226,6 +231,9 @@ services:
       ADMIN_PASSWORD:
       OUTSIDE_MODEL_API_KEY:
       MODEL_SERVER_API_KEY:
+      LLM_READER_API_KEY:
+      LLM_READER_ALT_API_KEY:
+      LLM_EMBED_API_KEY:
       BACKUP_AGE_RECIPIENT:
       TELEGRAM_API_ID:
       TELEGRAM_API_HASH:
@@ -314,6 +322,7 @@ services:
       - { <<: *key, target: /run/secrets/tealeaves/pseudonym.key, volume: { subpath: pseudonym.key } }
       - { <<: *key, target: /run/secrets/tealeaves/litellm_master_key, volume: { subpath: litellm_master_key } }
       - { <<: *key, target: /run/secrets/tealeaves/model_server_api_key, volume: { subpath: model_server_api_key } }
+      - { <<: *key, target: /run/secrets/tealeaves/llm_reader_api_key, volume: { subpath: llm_reader_api_key } }
 
   # The name-detection model, once its weights exist (names-job below): docker compose --profile names up -d
   names:
@@ -353,6 +362,7 @@ services:
       - { <<: *key, target: /run/secrets/tealeaves/pseudonym.key, volume: { subpath: pseudonym.key } }
       - { <<: *key, target: /run/secrets/tealeaves/litellm_master_key, volume: { subpath: litellm_master_key } }
       - { <<: *key, target: /run/secrets/tealeaves/model_server_api_key, volume: { subpath: model_server_api_key } }
+      - { <<: *key, target: /run/secrets/tealeaves/llm_reader_api_key, volume: { subpath: llm_reader_api_key } }
 
   api:
     <<: [*app, *read-only]
@@ -418,18 +428,24 @@ services:
     labels:   # a changed model, address or limit makes a new container; a change in configs alone doesn't (#375)
       tealeaves.models: "${LLM_READER:-} ${LLM_READER_ALT:-} ${LLM_EMBED:-} ${LLM_OUTSIDE:-} ${LLM_API_BASE:-}
         ${LLM_REQUEST_TIMEOUT:-}"
+      tealeaves.addresses: "${LLM_READER_API_BASE:-} ${LLM_READER_ALT_API_BASE:-} ${LLM_EMBED_API_BASE:-}"
     volumes:
       - { <<: *key, target: /run/secrets/tealeaves/litellm_master_key, volume: { subpath: litellm_master_key } }
       - { <<: *key, target: /run/secrets/tealeaves/outside_model_api_key, volume: { subpath: outside_model_api_key } }
       - { <<: *key, target: /run/secrets/tealeaves/model_server_api_key, volume: { subpath: model_server_api_key } }
+      - { <<: *key, target: /run/secrets/tealeaves/llm_reader_api_key, volume: { subpath: llm_reader_api_key } }
+      - { <<: *key, target: /run/secrets/tealeaves/llm_reader_alt_api_key, volume: { subpath: llm_reader_alt_api_key } }
+      - { <<: *key, target: /run/secrets/tealeaves/llm_embed_api_key, volume: { subpath: llm_embed_api_key } }
     entrypoint: ["/bin/sh", "-c"]
     command:
       - >-
         export LITELLM_MASTER_KEY="$$(cat /run/secrets/tealeaves/litellm_master_key)";
         [ -s /run/secrets/tealeaves/outside_model_api_key ] && export OUTSIDE_MODEL_API_KEY="$$(cat /run/secrets/tealeaves/outside_model_api_key)";
-        export MODEL_SERVER_API_KEY="$$(cat /run/secrets/tealeaves/model_server_api_key 2>/dev/null)";
-        [ -n "$$MODEL_SERVER_API_KEY" ] || export MODEL_SERVER_API_KEY=no-key;
-        keys() { for f in litellm_master_key outside_model_api_key model_server_api_key; do cat /run/secrets/tealeaves/$$f; echo; done; };
+        key() { k="$$(cat /run/secrets/tealeaves/$$1)"; [ -n "$$k$$2" ] || k="$$(cat /run/secrets/tealeaves/model_server_api_key)"; echo "$${k:-no-key}"; };
+        export LLM_READER_API_KEY="$$(key llm_reader_api_key ${LLM_READER_API_BASE:+own})";
+        export LLM_READER_ALT_API_KEY="$$(key llm_reader_alt_api_key ${LLM_READER_ALT_API_BASE:+own})";
+        export LLM_EMBED_API_KEY="$$(key llm_embed_api_key ${LLM_EMBED_API_BASE:+own})";
+        keys() { for f in litellm_master_key outside_model_api_key model_server_api_key llm_reader_api_key llm_reader_alt_api_key llm_embed_api_key; do cat /run/secrets/tealeaves/$$f; echo; done; };
         was="$$(keys)"; (while sleep 5; do [ "$$(keys)" = "$$was" ] || kill 1; done) &
         exec litellm --config /app/proxy.yaml --port 4000
     depends_on:
@@ -452,18 +468,18 @@ configs:
         - model_name: local-reader
           litellm_params:
             model: ${LLM_READER:-ollama_chat/qwen2.5:14b}
-            api_base: ${LLM_API_BASE:-http://ollama:11434}
-            api_key: os.environ/MODEL_SERVER_API_KEY
+            api_base: ${LLM_READER_API_BASE:-${LLM_API_BASE:-http://ollama:11434}}
+            api_key: os.environ/LLM_READER_API_KEY
         - model_name: local-reader-alt
           litellm_params:
             model: ${LLM_READER_ALT:-ollama_chat/qwen3:14b}
-            api_base: ${LLM_API_BASE:-http://ollama:11434}
-            api_key: os.environ/MODEL_SERVER_API_KEY
+            api_base: ${LLM_READER_ALT_API_BASE:-${LLM_API_BASE:-http://ollama:11434}}
+            api_key: os.environ/LLM_READER_ALT_API_KEY
         - model_name: local-embed
           litellm_params:
             model: ${LLM_EMBED:-ollama/bge-m3}
-            api_base: ${LLM_API_BASE:-http://ollama:11434}
-            api_key: os.environ/MODEL_SERVER_API_KEY
+            api_base: ${LLM_EMBED_API_BASE:-${LLM_API_BASE:-http://ollama:11434}}
+            api_key: os.environ/LLM_EMBED_API_KEY
         - model_name: outside-reader
           litellm_params:
             model: ${LLM_OUTSIDE:-anthropic/claude-sonnet-5-5}

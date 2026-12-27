@@ -9,6 +9,7 @@ pytest.importorskip("psycopg")
 
 import httpx  # noqa: E402
 
+from tealeaves import config as cfg  # noqa: E402
 from tealeaves import runs  # noqa: E402
 from tealeaves.config import DEFAULTS, Config, _deep_merge  # noqa: E402
 
@@ -116,6 +117,43 @@ def test_openai_kind_does_not_fall_back_to_the_ollama_url(monkeypatch, secrets):
     seen = make_calls(monkeypatch)
     assert runs.model_server_models(conf({"model_server": {"kind": "openai"}})) is None
     assert seen == []
+
+
+def test_the_server_follows_the_readers_address_unless_it_is_set(monkeypatch, secrets):
+    """#397: docker-compose.yml passes on where it sends the reader, and what it runs there."""
+    monkeypatch.setenv("READER_API_BASE", "http://gpu:8080/v1/")
+    monkeypatch.setenv("READER_MODEL", "openai/some-model")
+    assert runs.model_server(conf({})) == ("openai", "http://gpu:8080/v1")
+    assert runs.model_server(conf({"model_server": {"url": "http://mine:1"}})) == ("ollama", "http://mine:1")
+    assert runs.model_server(conf({"model_server": {"kind": "none"}}))[0] == "none"
+    monkeypatch.setenv("READER_MODEL", "ollama_chat/some-model")
+    assert runs.model_server(conf({}))[0] == "ollama"
+    monkeypatch.setenv("READER_API_BASE", "")
+    assert runs.model_server(conf({})) == ("ollama", runs.BUNDLED_OLLAMA)
+
+
+def test_the_readers_own_key_comes_before_the_shared_one(monkeypatch, secrets):
+    assert cfg.reader_key() is None
+    (secrets / "model_server_api_key").write_text("shared")
+    assert cfg.reader_key() == "shared"
+    monkeypatch.setenv("READER_OWN_SERVER", "yes")
+    assert cfg.reader_key() is None   # the shared key is for another server
+    (secrets / "llm_reader_api_key").write_text("own")
+    assert cfg.reader_key() == "own"
+
+
+def test_settings_name_a_kind_it_does_not_know():
+    from tealeaves.api.settings_page import server_rows
+    rows = {what: now for what, now, _ in server_rows(conf({"model_server": {"kind": "vllm"}}))}
+    assert "must be one of" in rows["Model server"]
+
+
+def test_settings_show_the_readers_address_without_a_password_in_it(monkeypatch):
+    from tealeaves.api.settings_page import server_rows
+    monkeypatch.setenv("READER_API_BASE", "http://me:s3cret@192.168.1.21:8080/v1")
+    monkeypatch.setenv("READER_MODEL", "openai/reader")
+    rows = {what: now for what, now, _ in server_rows(conf({}))}
+    assert rows["Model server"] == "openai, http://192.168.1.21:8080/v1"
 
 
 def test_none_kind_and_unreachable_server_record_nothing(monkeypatch, secrets):

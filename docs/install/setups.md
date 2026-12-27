@@ -44,11 +44,10 @@ the mood of messages too. Otherwise a word list does.
 LLM_API_BASE=http://192.168.1.20:8080/v1
 LLM_READER=openai/qwen2.5-14b-instruct
 LLM_EMBED=openai/bge-m3
-TEALEAVES__LLM__MODEL_SERVER__KIND=openai
-TEALEAVES__LLM__MODEL_SERVER__URL=http://192.168.1.20:8080
 ```
 
-If it needs a key, add `MODEL_SERVER_API_KEY`. [What the server has to offer](local-models.md#your-own-model-server) says how much
+If it needs a key, add `MODEL_SERVER_API_KEY`. The embedding model can also run
+[somewhere else](local-models.md#each-model-on-its-own-server), such as in the bundled Ollama. [What the server has to offer](local-models.md#your-own-model-server) says how much
 context the reader needs and which embedding models fit.
 
 **Start:** `docker compose up -d`

@@ -173,7 +173,7 @@ def _place(t: Test, c, role: str, place: str, host: str) -> None:
     elif place == "lan":
         t.add("place", True, "It runs on your own network.")
     elif place == "unknown":
-        at, line = ((host, models.gateway_address()) if gate.gateway_place(c) == "lan" else
+        at, line = ((host, models.gateway_address(alias(c, role))) if gate.gateway_place(c) == "lan" else
                     ("the model gateway's address", models.setting_place("llm.base_url")))
         t.add("place", False, f"The app can't look up {at}, so it can't tell whether the model is on your network. "
                               f"Check {line}.")
@@ -211,18 +211,21 @@ def _gateway(t: Test, c) -> list[dict]:
 
 
 def _server(t: Test, c, route: dict, model: str, where: str) -> None:
-    """The model server behind a route, asked itself where it is the one the app knows: its address, its key and
-    whether it has the model. For another server these come out of the first request."""
+    """The model server behind a route, asked itself where it is the one the app knows or the bundled Ollama: its address,
+    its key and whether it has the model. For another server these come out of the first request."""
     try:
         kind, url = runs.model_server(c)
     except ValueError as e:
         t.add("address", False, f"A setting is wrong: {e}.")
+    own = models.on_bundled(route) and not models.same_server(url, route)  # the reader runs elsewhere (#397)
+    if own:
+        kind, url = "ollama", runs.BUNDLED_OLLAMA
     if kind == "none" or not url or not models.same_server(url, route):
         t.add("address", True, "The model gateway answers. It asks the model's own server.")
         return
     host, served, said = _host(route), None, 200
     try:
-        served = runs.read_model_server(c)
+        served = {"kind": kind, "models": runs.bundled_models()} if own else runs.read_model_server(c)
     except httpx.HTTPStatusError as e:
         said = e.response.status_code
     except httpx.ReadTimeout:
@@ -234,16 +237,17 @@ def _server(t: Test, c, route: dict, model: str, where: str) -> None:
         pass
     if said is None or said >= 500:
         t.add("address", False, f"The model server at {host} isn't answering. Check that it runs, and "
-                                f"{models.gateway_address()}.")
+                                f"{models.gateway_address(route['alias'])}.")
     t.add("address", True, f"The model server at {host} answers.")
     if said in (401, 403):
-        t.add("key", False, f"The model server refused the key. Put the one it expects in {models.key_place('model_server_api_key')}.")
+        t.add("key", False, "The model server refused the key. Put the one it expects in "
+                            f"{models.key_place('model_server_api_key', route['alias'])}.")
     if served is None:
         t.add("model", None, "The model server doesn't say which models it has.")
         return
-    keyed = kind != "ollama" and cfg.read_secret("model_server_api_key", required=False)
+    keyed = kind != "ollama" and cfg.reader_key()
     t.add("key", True, "It accepts the key." if keyed else "It asks for no key.")
-    has = models._has(served, url, route, (c.get("llm.model_server.ids") or {}).get(route["alias"]))
+    has = models._has(served, url, route, None if own else (c.get("llm.model_server.ids") or {}).get(route["alias"]))
     if has:
         t.add("model", True, f"It has {model}.")
     elif kind == "ollama":
@@ -265,16 +269,16 @@ def _host(route: dict) -> str:
         return "the address it is given"
 
 
-def _refused(t: Test, e: LLMError, model: str, where: str, role: str) -> None:
+def _refused(t: Test, e: LLMError, model: str, where: str, role: str, name: str) -> None:
     """A request that got no answer to use: which step that is, and what to change."""
     if isinstance(e, ModelTooSlow):
         t.add("answers", False, f"{str(e)[:1].upper()}{str(e)[1:]}. A smaller model answers sooner, or allow more time.")
     if isinstance(e, ModelServerDown):
         t.add("address", False, "The model gateway couldn't reach the model's server. Check that it runs, and "
-                                f"{models.gateway_address()}.")
+                                f"{models.gateway_address(name)}.")
     if e.status in (401, 403):
         secret = "outside_model_api_key" if role == "outside" else "model_server_api_key"
-        t.add("key", False, f"The key was refused. Put the right one in {models.key_place(secret)}.")
+        t.add("key", False, f"The key was refused. Put the right one in {models.key_place(secret, name)}.")
     if isinstance(e, PromptTooLong):
         t.add("context", False, "Even a short conversation didn't fit the context of the model on its server. Give it more.")
     if e.status == 404 or (t.unlisted and e.status == 400):
@@ -306,7 +310,7 @@ def _summary(t: Test, conn, c, llm, role: str, model: str, where: str, job_id: i
         _odd(t)
     except LLMError as e:
         if e.status is not None or isinstance(e, (ModelServerDown, ModelTooSlow)):
-            _refused(t, e, model, where, role)
+            _refused(t, e, model, where, role, alias(c, role))
         t.add("answers", True, "It answers.")
         t.add("job", False, "It answered twice, but not in the form a summary needs. " + (
             "Another model may do better." if llm.json_schema or role == "outside" else
@@ -325,7 +329,7 @@ def _embed(t: Test, llm, model: str, where: str) -> None:
     try:
         got = llm.embed([SAID])
     except LLMError as e:
-        _refused(t, e, model, where, "embeddings")
+        _refused(t, e, model, where, "embeddings", llm.embed_alias)
     except ODD:
         _odd(t)
     t.add("answers", True, f"It answered in {_seconds(time.monotonic() - started)}.")
@@ -362,7 +366,7 @@ def _context(t: Test, c, llm, name: str, model: str, where: str, role: str, mine
         t.add("context", False, f"A request of {words:,} words was too slow: {e}. A smaller model reads faster, or allow "
                                 "more time.")
     except ModelServerDown as e:
-        _refused(t, e, model, where, role)
+        _refused(t, e, model, where, role, name)
     except ODD:
         usage = None
     except LLMError as e:
@@ -470,13 +474,12 @@ def after_change(conn, c) -> None:
     if not rebuild.in_llm_hours(c):
         return
     done, routes = results(conn), models.recorded(conn)
-    bundled = models._routes(conn)[1] == models.BUNDLED
     wanted = []
     for role in AUTO:
         if role == "embeddings" and not c.get("analysis.embeddings", True):
             continue
         route = routes.get(alias(c, role)) or {}
-        if route.get("place") != "lan" or bundled and route.get("has") is False:
+        if route.get("place") != "lan" or route.get("bundled") and route.get("has") is False:
             continue
         last = done.get(role) or {}
         wrong = next((s["key"] for s in last.get("steps") or [] if s["ok"] is False), "")

@@ -112,13 +112,19 @@ def _openai_model(entry: dict) -> dict[str, Any]:
     return out
 
 
+OLLAMA_PROVIDERS = ("ollama", "ollama_chat")  # what LiteLLM calls an Ollama, before the / in a model's name
 BUNDLED_OLLAMA = "http://ollama:11434"  # the url for kind ollama when llm.model_server.url is unset
 
 
 def model_server(c) -> tuple[str, str]:
-    """(kind, url) of the server that runs the local models. Unset, the url is the bundled Ollama's for kind ollama.
+    """(kind, url) of the server that runs the reader model. Unset, it is the one docker-compose.yml sends the reader
+    to (READER_API_BASE and READER_MODEL, #397), else the bundled Ollama for kind ollama.
     A config.yaml's retired llm.ollama_url is read as llm.model_server.url (config.upgrade_old_names)."""
     kind = c.get("llm.model_server.kind") or "ollama"
+    reader = (os.environ.get("READER_API_BASE") or "").strip()
+    if reader and kind != "none" and not c.get("llm.model_server.url"):
+        provider = (os.environ.get("READER_MODEL") or "").partition("/")[0]
+        return "ollama" if provider in ("", *OLLAMA_PROVIDERS) else "openai", reader.rstrip("/")
     if kind not in MODEL_SERVER_KINDS:
         raise ValueError(f"llm.model_server.kind must be one of {', '.join(MODEL_SERVER_KINDS)}, not {kind!r}")
     url = c.get("llm.model_server.url") or (BUNDLED_OLLAMA if kind == "ollama" else None) or ""
@@ -130,7 +136,7 @@ def model_server_models(c) -> dict[str, Any] | None:
 
     ollama: every pulled model with its digest (/api/tags). openai: every model id from /v1/models on any
     OpenAI-compatible server (llama.cpp, vLLM, ...), with the fields that identify its weights when the
-    server gives them. The key, if the server needs one, is the model_server_api_key secret.
+    server gives them. The key, if the server needs one, is the reader's (config.reader_key).
     None when the kind is none, no URL is set, or the server can't be reached: the run still goes ahead.
     """
     model_server(c)  # a kind that isn't one is a mistake in the settings, and stays an error
@@ -150,16 +156,29 @@ def read_model_server(c) -> dict[str, Any] | None:
     from .privacy.gate import way_to
 
     if kind == "ollama":
-        r = httpx.get(f"{url}/api/tags", timeout=3, **way_to(url))
-        r.raise_for_status()
-        models: dict[str, Any] = {m["name"]: (m.get("digest") or "")[:12] for m in r.json().get("models", []) if m.get("name")}
+        models = _pulled(url)
     else:
-        key = cfg.read_secret("model_server_api_key", required=False)
+        key = cfg.reader_key()
         r = httpx.get(f"{url if url.endswith('/v1') else url + '/v1'}/models", timeout=3, **way_to(url),
                       headers={"Authorization": f"Bearer {key}"} if key else {})
         r.raise_for_status()
         models = {m["id"]: _openai_model(m) for m in r.json().get("data", []) if m.get("id")}
     return {"kind": kind, "models": models}
+
+
+def bundled_models() -> dict[str, Any]:
+    """What the bundled Ollama has, whatever server the reader runs on: each model can have an address of its own (#397).
+    Raises httpx.HTTPError or ValueError when it doesn't answer."""
+    return _pulled(BUNDLED_OLLAMA)
+
+
+def _pulled(url: str) -> dict[str, Any]:
+    import httpx
+
+    from .privacy.gate import way_to
+    r = httpx.get(f"{url}/api/tags", timeout=3, **way_to(url))
+    r.raise_for_status()
+    return {m["name"]: (m.get("digest") or "")[:12] for m in r.json().get("models", []) if m.get("name")}
 
 
 def litellm_routes(c) -> list[dict[str, Any]] | None:

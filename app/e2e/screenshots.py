@@ -611,10 +611,9 @@ def _models(state: str | None) -> None:
             cfg.set_ui_setting(conn, "llm.timeout_seconds", 900)
         if state == "downloading":
             for r in routes[:3]:
-                r["has"] = False
+                r |= {"has": False, "bundled": True}
             conn.execute("DELETE FROM llm_usage WHERE job_type = 'embed'")
-        cfg.set_state(conn, models.KEY, {"routes": routes, "server": models.BUNDLED if state == "downloading" else "ollama",
-                                         "at": time.time()})
+        cfg.set_state(conn, models.KEY, {"routes": routes, "server": "ollama", "at": time.time()})
         if state in ("tested", "test-failed"):
             _model_tests(conn, routes, failed=state == "test-failed")
 

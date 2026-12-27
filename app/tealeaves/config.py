@@ -121,7 +121,8 @@ DEFAULTS: dict[str, Any] = {
     },
     # model_server: where the local models run, read on each LLM run to record which weights were used.
     # kind: ollama (the bundled one), openai (any OpenAI-compatible server) or none. url: the server's address;
-    # unset, the bundled Ollama (http://ollama:11434) for kind ollama. llm.ollama_url is its retired name (#162).
+    # unset, the address docker-compose.yml gives the reader model (runs.model_server, #397), else the bundled
+    # Ollama (http://ollama:11434) for kind ollama. llm.ollama_url is its retired name (#162).
     # temperature: every call but ratings; rating_temperature: person labels and your profile (ratings
     # use 0). json_schema, cache_prompt and thinking come with the model switch (#82) and act on the local
     # route only: the job's JSON schema in response_format, so the server keeps the answer to it; llama-server's
@@ -319,6 +320,15 @@ def read_secret(name: str, required: bool = True) -> str | None:
             raise RuntimeError(f"secret file missing or empty: {p}")
         return None
     return value
+
+
+def reader_key() -> str | None:
+    """The key of the server your reader model runs on, if it needs one: the reader's own, or the shared one unless
+    docker-compose.yml gives the reader an address of its own (#397)."""
+    own = read_secret("llm_reader_api_key", required=False)
+    if own or os.environ.get("READER_OWN_SERVER"):
+        return own
+    return read_secret("model_server_api_key", required=False)
 
 
 # Retired config keys (docs/reference/stability.md): the old key -> (the key it is read as, the release that

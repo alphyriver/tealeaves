@@ -586,5 +586,6 @@ def test_keys_knows_every_secret_make_secrets_sh_creates():
     from pathlib import Path
     sh = (Path(__file__).resolve().parents[1] / "tools" / "make_secrets.sh").read_text()
     made = set(re.findall(r"^(?:mk|empty) ([\w.]+)", sh, re.M)) | set(re.findall(r"\[ -e secrets/([\w.]+) \] \|\| : >", sh))
-    assert set(keys.GENERATED) | set(keys.OUTSIDE) == made
+    one_model = {n for n in keys.OUTSIDE if n.startswith("llm_")}   # docker/docker-compose.yml alone has these (#397)
+    assert (set(keys.GENERATED) | set(keys.OUTSIDE)) - one_model == made
     assert not set(keys.GENERATED) & set(keys.OUTSIDE)

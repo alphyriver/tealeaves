@@ -11,16 +11,17 @@ import hashlib
 import os
 import re
 import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
-from . import config as cfg, health, model_download
+from . import config as cfg, health, model_download, runs
 from .privacy import gate
 
 KEY = "models"             # the worker's record, in app state
-BUNDLED = "bundled"        # the record's word for the Ollama of the compose files, which a command here can reach
+BUNDLED = "bundled"        # get_it's word for the Ollama of the compose files, which a command here can reach
 DOWN = "down"              # the record's word for a model whose server didn't answer
 SERVER_SECONDS = 300       # how often the worker asks the model server which models it has
 GATEWAY_TIMEOUT = 600      # seconds the gateway waits for an answer as shipped (request_timeout in its config)
@@ -80,7 +81,6 @@ class Role:
 def record(conn, c) -> None:
     """The worker's part: keep what the gateway routes each name to, where that runs, and whether the model server has
     it. Written when that changes, or when the record gets old, so the page can tell a current one."""
-    from . import runs
     if (routes := runs.litellm_routes(c)) is None:
         return
     mine = described(c, routes)
@@ -94,15 +94,17 @@ def record(conn, c) -> None:
         kind, url = runs.model_server(c)
     except ValueError:  # llm.model_server.kind isn't one: what it has isn't known, and the worker's pass goes on
         kind, url = "none", ""
-    ids, served = c.get("llm.model_server.ids") or {}, _served(c) if url else None
+    ids, served = c.get("llm.model_server.ids") or {}, _served(lambda: runs.read_model_server(c)) if url else None
+    beside = url.split("/")[2:3] != runs.BUNDLED_OLLAMA.split("/")[2:3] and any(r["bundled"] for r in mine)
+    bundled = _served(lambda: {"kind": "ollama", "models": runs.bundled_models()}) if beside else None
     same = [{k: v for k, v in r.items() if k != "has"} for r in known] == mine
     for i, (r, route) in enumerate(zip(mine, routes)):
-        if served == BUSY:  # it is up, and what it had before still holds
+        own = beside and r["bundled"]   # the reader runs elsewhere, and this one on the bundled Ollama (#397)
+        its, at = (bundled, runs.BUNDLED_OLLAMA) if own else (served, url)
+        if its == BUSY:  # it is up, and what it had before still holds
             r["has"] = known[i].get("has") if same and known[i].get("has") != DOWN else None
         else:
-            r["has"] = _has(served, url, route, ids.get(route.get("alias")))
-    if kind == "ollama" and url == runs.BUNDLED_OLLAMA:
-        kind = BUNDLED
+            r["has"] = _has(its, at, route, None if own else ids.get(route.get("alias")))
     if known != mine or age >= gate.RECORD_REFRESH_SECONDS:
         cfg.set_state(conn, KEY, {"routes": mine, "server": kind, "at": time.time()})
 
@@ -115,10 +117,16 @@ def _place(route: dict, gateway: str) -> str:
 
 
 def described(c, routes: list[dict]) -> list[dict]:
-    """What the record keeps of each route: the gateway's name, the model, where it runs and server_mark."""
+    """What the record keeps of each route: the gateway's name, the model, where it runs, server_mark and whether that is
+    the bundled Ollama."""
     at = gate.gateway_place(c)
-    return [{"alias": r.get("alias"), "model": r.get("model"), "place": _place(r, at), "server": server_mark(r)}
-            for r in routes]
+    return [{"alias": r.get("alias"), "model": r.get("model"), "place": _place(r, at), "server": server_mark(r),
+             "bundled": on_bundled(r)} for r in routes]
+
+
+def on_bundled(route: dict) -> bool:
+    """Whether a route goes to the Ollama of the compose files, which each model can do or not (#397)."""
+    return str(route.get("api_base") or "").rstrip("/") == runs.BUNDLED_OLLAMA
 
 
 def server_mark(route: dict) -> str:
@@ -129,15 +137,13 @@ def server_mark(route: dict) -> str:
 BUSY = "busy"
 
 
-def _served(c) -> dict | str | None:
-    """The models of the model server: DOWN when nothing answers there, nor behind a proxy in front of it, BUSY when it
-    took too long to say, as one that does one thing at a time may while it writes, and None when it won't say, as one
-    that wants a key or keeps no list."""
+def _served(ask: Callable[[], dict | None]) -> dict | str | None:
+    """The models of a model server, which ask reads: DOWN when nothing answers there, nor behind a proxy in front of it,
+    BUSY when it took too long to say, as one that does one thing at a time may while it writes, and None when it won't
+    say, as one that wants a key or keeps no list."""
     import httpx
-
-    from . import runs
     try:
-        return runs.read_model_server(c)
+        return ask()
     except httpx.HTTPStatusError as e:
         return DOWN if e.response.status_code in (502, 503, 504) else None
     except httpx.ConnectTimeout:
@@ -195,6 +201,7 @@ def by_name(records: list[dict]) -> dict[str, dict]:
         one["model"] = " and ".join(sorted({*str(one["model"]).split(" and "), str(r["model"])}))
         one["server"] = " ".join(sorted({*str(one.get("server")).split(), str(r.get("server"))}))
         one["place"] = gate._strictest([one["place"], r["place"]])
+        one["bundled"] = one.get("bundled") and r.get("bundled")
         one["has"] = next((h for h in (DOWN, False, None) if h in (one.get("has"), r.get("has"))), True)
     return out
 
@@ -221,14 +228,21 @@ def model_place(alias: str) -> str:
     return f"{LINES[alias][0]} in .env"
 
 
-def gateway_address() -> str:
-    """Where the address of your model server is set, in a few words."""
+def own_address(alias: str) -> str:
+    """The .env line that gives a model an address of its own (#397), or "" when none does."""
+    line = f"{LINES[alias][0]}_API_BASE" if alias in LINES and not cfg.older_install() else ""
+    return line if (os.environ.get(line) or "").strip() else ""
+
+
+def gateway_address(alias: str) -> str:
+    """Where the address of a model's server is set, in a few words."""
     return f"api_base in {os.environ.get('LITELLM_CONFIG') or './litellm/config.yaml'}" if cfg.older_install() else \
-        "LLM_API_BASE in .env"
+        f"{own_address(alias) or 'LLM_API_BASE'} in .env"
 
 
-def key_place(secret: str) -> str:
-    """Where a key for a model is set, in a few words."""
+def key_place(secret: str, alias: str = "") -> str:
+    """Where a key for a model is set, in a few words. alias: a model that has a key of its own if it has an address."""
+    secret = own_address(alias).replace("_BASE", "_KEY").lower() or secret
     return f"app/secrets/{secret}" if cfg.older_install() else f"{secret.upper()} in .env"
 
 
@@ -317,12 +331,13 @@ def _through_gateway(role: Role, conn, c, alias: str, routes: dict, server: str,
     elif route.get("has") == DOWN or alias in _local(c) and health.state(conn)["down_since"] \
             and not (route.get("has") is False and short(model) in (model_download.state(conn) or {"for": {}})["for"]):
         role.state, role.note = "failing", SERVER_DOWN
-    elif route.get("has") is False and not (server not in (BUNDLED, "ollama") and _worked_today(role)):
+    elif route.get("has") is False and not (
+            not route.get("bundled") and server != "ollama" and _worked_today(role)):
         role.state = "failing"
-        if server == BUNDLED and alias in _local(c) and model.split("/")[0] in model_download.PROVIDERS:
+        if route.get("bundled") and alias in _local(c) and model.split("/")[0] in runs.OLLAMA_PROVIDERS:
             role.state, role.note = _download(conn, short(model))
             return role
-        role.note = f"The model server doesn't have this model. {get_it(server, short(model))}"
+        role.note = f"The model server doesn't have this model. {get_it(BUNDLED if route.get('bundled') else server, short(model))}"
     return role
 
 

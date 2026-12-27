@@ -216,7 +216,7 @@ class LLM:
         root = self._server_root()
         if not root:
             return None
-        key = cfg_mod.read_secret("model_server_api_key", required=False)
+        key = cfg_mod.reader_key()
         try:
             r = httpx.get(root + path, timeout=5, **gate.way_to(root), headers={"Authorization": f"Bearer {key}"} if key else {})
             r.raise_for_status()
@@ -241,7 +241,7 @@ class LLM:
         names = self.loaded_models() if root else []
         if not names:
             return []
-        key = cfg_mod.read_secret("model_server_api_key", required=False)
+        key = cfg_mod.reader_key()
         headers = {"Authorization": f"Bearer {key}"} if key else {}
         for name in names:
             try:
@@ -332,7 +332,7 @@ class LLM:
             root = self._server_root()
             if root and self._counts_on_your_network(root):
                 from . import config as cfg_mod
-                key = cfg_mod.read_secret("model_server_api_key", required=False)
+                key = cfg_mod.reader_key()
                 body = {"content": text}
                 server_model = self.server_id(model or self.local_alias)
                 if server_model:

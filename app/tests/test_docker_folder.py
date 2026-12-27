@@ -4,6 +4,7 @@ keys volume that the one-off keys service fills, and an .env whose lines reach t
 app reads. docker-compose.build.yml builds the same services from the checkout, and docker-compose.demo.yml is the demo."""
 import json
 import re
+import subprocess
 from pathlib import Path
 
 import yaml
@@ -22,6 +23,9 @@ POSTGRES_CAPS = {"CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE"}
 READ_ONLY = {"api", "mcp", "importer"}
 # .env lines the app is meant to read, beside TEALEAVES__*: the sign-in proxy and MCP host checks
 KEYS = {keys.env_name(n) for n in (*keys.GENERATED, *keys.OUTSIDE)}  # the keys' names in .env (#369)
+MODEL_KEYS = {"llm_reader_api_key", "llm_reader_alt_api_key", "llm_embed_api_key"}   # each model's own key (#397)
+SECRETS = {name: secrets | ({"llm_reader_api_key"} if "model_server_api_key" in secrets else set())
+           for name, secrets in EXPECTED.items()} | {"litellm": EXPECTED["litellm"] | MODEL_KEYS}
 PASSED_ON = {"API_TRUSTED_PROXIES", "API_AUTH_HEADER", "MCP_ALLOWED_HOSTS", "MCP_TRUSTED_PROXIES",
              "LLM_READER"}  # the Models page shows the gateway's own lines, with the same meaning (#391)
 
@@ -66,7 +70,7 @@ def test_each_service_mounts_exactly_its_secrets_from_the_keys_volume():
     assert set(services) == (set(EXPECTED) - {"grafana"}) | {"keys"}
     for name, service in services.items():
         if name != "keys":
-            assert _secrets(service) == EXPECTED[name], name
+            assert _secrets(service) == SECRETS[name], name
     assert not _secrets(services["mcp"]) & NEVER_FOR_MCP
 
 
@@ -197,7 +201,8 @@ def test_every_setting_can_come_from_the_environment_that_runs_compose():
     """#369: env_file passes on .env only, and a deploy tool may use the environment instead. So one variable holds a line
     for each setting. A name listed without a value would hide the one in .env when Compose gets another --env-file. A
     new config key needs its line here."""
-    elsewhere = {"grafana_admin_password", "outside_model_api_key", "backup_age_recipient"}   # read by other services
+    elsewhere = {"grafana_admin_password", "outside_model_api_key", "backup_age_recipient",   # read by other services
+                 "llm_reader_alt_api_key", "llm_embed_api_key"}
     files = {cfg.secret_env_name(k) for k in {*keys.GENERATED, *keys.OUTSIDE} - elsewhere}
     want = {cfg.env_name(k) for k in cfg.public_keys()} | set(auth.DEPLOY_KEYS.values()) | files
     want |= {line for line, _model in models.LINES.values()} | {models.TIMEOUT_LINE}  # what the Models page shows (#391)
@@ -259,10 +264,29 @@ def test_the_example_env_has_each_key_empty_and_marked_and_the_admin_password_ne
 def test_the_gateway_starts_again_with_a_changed_key_or_model():
     """#374, #375: it reads both once, at its start."""
     s = _services()["litellm"]
-    label = s["labels"]["tealeaves.models"]
+    label = " ".join(s["labels"].values())
     assert {k for k in re.findall(r"\$\{(LLM_[A-Z_]+)", _doc()["configs"]["litellm"]["content"])} == set(re.findall(r"\{(LLM_[A-Z_]+)", label))
     watched = re.search(r"for f in ([\w ]+); do", s["command"][0])[1].split()
     assert set(watched) == _secrets(s) and "kill 1" in s["command"][0]
+
+
+def test_the_shared_key_goes_to_no_model_with_an_address_of_its_own(tmp_path):
+    """#397: the gateway picks each model's key as it starts, by the script in its command."""
+    command = _services()["litellm"]["command"][0]
+    pick = re.search(r"key\(\) \{.*?\}; (?=export)", command, re.S)[0] + " ".join(re.findall(r"export LLM_\w+=.*?;", command))
+    pick = pick.replace("/run/secrets/tealeaves", str(tmp_path)).replace("$$", "$")
+    (tmp_path / "model_server_api_key").write_text("shared")
+    for name in MODEL_KEYS:
+        (tmp_path / name).write_text("")
+    (tmp_path / "llm_reader_api_key").write_text("own")
+
+    def given(*own_address: str) -> list[str]:
+        script = re.sub(r"\$\{(\w+):\+own\}", lambda m: "own" if m[1] in own_address else "", pick)
+        return subprocess.run(["sh", "-c", script + ' echo "$LLM_READER_API_KEY $LLM_READER_ALT_API_KEY $LLM_EMBED_API_KEY"'],
+                              capture_output=True, text=True, check=True).stdout.split()
+
+    assert given() == ["own", "shared", "shared"]
+    assert given("LLM_READER_API_BASE", "LLM_EMBED_API_BASE") == ["own", "shared", "no-key"]
 
 
 def test_the_example_env_sets_only_settings_tealeaves_reads():
@@ -277,7 +301,9 @@ def test_the_example_env_sets_only_settings_tealeaves_reads():
 def test_every_setting_of_the_stack_is_in_the_install_guide_and_the_example_env():
     """#323: each ${NAME:-default} in the compose file has a row in the guide's table, with that default, and a line in
     example.env."""
-    knobs = dict(re.findall(r"\$\{([A-Z][A-Z0-9_]*):-((?:\$\{[^}]*\}|[^}$])*)\}", COMPOSE.read_text()))
+    knobs = {}
+    for name, default in re.findall(r"(?=\$\{([A-Z][A-Z0-9_]*):-((?:\$\{[^}]*\}|[^}$])*)\})", COMPOSE.read_text()):
+        knobs[name] = "LLM_API_BASE" if "${LLM_API_BASE" in default else default or knobs.get(name, "")
     knobs = {k: "as GPU" if v == "${GPU-nvidia}" else v for k, v in knobs.items() if k not in KEYS}
     knobs |= {"GPU": "", "COMPOSE_PROFILES": ""}   # in example.env, GPU is empty; the second is Compose's own
     guide = (ROOT / "docs" / "install" / "settings.md").read_text().split("### The stack's own settings")[1].split("\n## ")[0]
@@ -291,7 +317,9 @@ def test_every_setting_of_the_stack_is_in_the_install_guide_and_the_example_env(
 
 def test_the_gateway_config_offers_the_aliases_the_app_asks_for():
     content = _doc()["configs"]["litellm"]["content"]
-    filled = re.sub(r"\$\{[A-Z_]+:-([^}]*)\}", r"\1", content)  # each knob's default, as compose would fill it in
+    filled = content
+    for _ in range(2):  # each knob's default, as compose would fill it in; one can hold another
+        filled = re.sub(r"\$\{[A-Z_]+:-([^${}]*)\}", r"\1", filled)
     inline = yaml.safe_load(filled)
     bundled = yaml.safe_load((APP / "litellm" / "config.yaml").read_text())
     assert [m["model_name"] for m in inline["model_list"]] == [m["model_name"] for m in bundled["model_list"]]
