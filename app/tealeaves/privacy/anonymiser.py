@@ -186,7 +186,8 @@ CAPS_WORDS_KEPT = frozenset({"the", "and", "can"})
 CAPS_NAME_WORDS = frozenset({"sun", "jun", "sia", "ma"})
 # Everyday words that are also surnames or given names (the common names that SCOWL has among its everyday words too, without
 # those that are mostly names). Replaced when capitalised, but a capital at the start of a sentence says too little about
-# the same word in lower case: that stays, unless a check that reads the sentence finds it to be a name.
+# the same word in lower case: that stays, unless it has a capital elsewhere too ("dinner with Drew") or a check that reads
+# the sentence finds it to be a name.
 EVERYDAY_NAMES = frozenset("""
 apple art autumn bass battle beach bean beard bend best bill bond brain branch carrier case chance charity cheer closure
 colon cotton craft cruise dial dodge dole dot drew dusty enterprise flowers forest gap glass golden good guy ham hay head
@@ -197,6 +198,15 @@ weeks wise
 TITLES = frozenset({"mr", "ms", "dr", "st"})  # two-letter parts of a display name that aren't names
 # The app's own line headers in conversation text ("[Day 3 Sun 18:00]"), whose day stays as written.
 LINE_HEADER_RE = re.compile(r"^\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
+# What comes before the first word of a line or a sentence: nothing but signs, a reference ("[S3]", "S3 (with Self):"), or the app's
+# header and speaker; or the end of the sentence before, which the dot of a title isn't.
+_STARTS_RE = re.compile(r"(?:^(?:\W*S\d+\b(?: \([^)]*\):)?)?|" + LINE_HEADER_RE.pattern + r" [^:]+:|(?<!\bmr)(?<!\bms)(?<!\bdr)(?<!\bst)(?<!\bmrs)"
+                        r"(?<!\bprof)[.!?\u2026\u3002\uff01\uff1f])\W*$", re.IGNORECASE)
+
+
+def starts_sentence(text: str, s: int) -> bool:
+    """Whether the word at s is the first of its line or sentence, where any word has a capital."""
+    return _STARTS_RE.search(text[text.rfind("\n", 0, s) + 1:s]) is not None
 
 
 def structure_kept(raw: str, clean: str) -> bool:
@@ -796,7 +806,8 @@ class Anonymiser:
             for s, e, *_ in spans:
                 word = re.split("['’]", out[text][0][s:e])[0].lower()
                 if len(word) > 2 and word not in COMMON_WORDS and word not in CAPS_NAME_WORDS \
-                        and word not in EVERYDAY_NAMES and word not in ORDINARY_ENGLISH and not refused_find(word, self.loc):
+                        and word not in ORDINARY_ENGLISH and not refused_find(word, self.loc) \
+                        and not (word in EVERYDAY_NAMES and starts_sentence(out[text][0], s)):
                     seen.add(word)
         again = _again_re(seen) if seen else None
         tokens = {word.lower(): token for token, word in (numbered or {}).items()}

@@ -275,10 +275,18 @@ def test_the_instructions_keep_their_words_when_the_text_has_them_with_a_capital
 
 def test_an_everyday_word_at_the_start_of_a_sentence_stays_in_lower_case(conn, keys):
     _archive(conn)
-    texts = ["Little was said. Good. Best of all, Short and Esperanza", "a little good, the best short esperanza"]
+    texts = ["Little was said. Good. Best of all, Esperanza", "[Day 3 Sun 18:00] Self: Short on time\nS3 (with Self): Glass", "a little good, the best short glass, esperanza"]
     out = an.Anonymiser(conn, cfg.Config(cfg.DEFAULTS), llm=Model()).pseudonymise(texts, "mcp:summaries", every_check=True)
-    assert out.payload == ["[NAME] was said. [NAME]. [NAME] of all, [NAME] and [NAME]",
-                           "a little good, the best short [NAME]"]
+    assert out.payload == ["[NAME] was said. [NAME]. [NAME] of all, [NAME]", "[Day 3 Sun 18:00] Self: [NAME] on time\nS3 (with Self): [NAME]",
+                           "a little good, the best short glass, [NAME]"]
+
+
+def test_an_everyday_word_with_a_capital_inside_a_sentence_goes_in_lower_case_too(conn, keys):
+    _archive(conn)
+    anon = an.Anonymiser(conn, cfg.Config(cfg.DEFAULTS), llm=Model())
+    texts = ["Dinner with Drew on Sunday. Ask Dr. Wise", "drew's wedding, says wise"]
+    assert anon.pseudonymise(texts, "mcp:summaries", every_check=True).payload == [
+        "Dinner with [NAME] on Sunday. Ask Dr. [NAME]", "[NAME]'s wedding, says [NAME]"]
 
 
 def test_an_everyday_word_that_a_model_found_to_be_a_name_goes_in_lower_case_too(conn, keys):
