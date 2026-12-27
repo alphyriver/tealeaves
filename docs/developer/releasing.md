@@ -57,6 +57,9 @@ release-please reads the messages of the commits on main. Squash merging uses th
 | `ci:`, `chore:`, `build:`, `test:`, `refactor:`, `style:` | left out | no release on their own |
 | `feat!:` or a `BREAKING CHANGE:` footer | Breaking changes | minor while below 1.0, major after |
 
+[What each kind of release may change](../reference/stability.md#what-each-kind-of-release-may-change) is the promise these
+types keep. A migration or a new setting never goes out in a patch release from 1.0.0 on, even when it comes with a fix.
+
 Use **feat** for new features, new metrics, a database migration, or anything that changes results or needs a config change on the server, and **fix** or **docs** for changes that leave results and setup as they were. A scope is optional (`feat(import): ...`). A metric definition change also bumps its own version (for example `STATS_VERSION`), which run records keep separately.
 
 Until 1.0.0 there are minor releases only, one for each milestone. release-please works out the number, so don't use its `Release-As` footer to choose another, and leave its files alone in other pull requests. 1.0.0 is the exception, because release-please stays below it whatever the commits are: when the owner decides to release it, `Release-As: 1.0.0` goes in the body of a commit on main. A milestone with one `feat` in it is a minor release; if the release pull request shows a patch number, nothing merged since the last release was a feature, and the owner decides whether to wait for one.
