@@ -13,9 +13,9 @@ from croniter import croniter
 
 from . import config as cfg, rebuild
 
-BACKUP = "backup_schedule"  # in app state: {"at": "02:30", "tz": "UTC"}, and "problem" if it stopped; written by postgres/backup.sh
+BACKUP = "backup_schedule"  # in app state: {"at": "02:30", "tz": "UTC"}, and "problem" if it stopped; written by postgres/backup.sh, every night anew
 PULL = "0 3 * * *"
-STALE_DAYS = 2  # nights without a try after which the backup service may be gone; a backup this old is a warning on Status
+STALE_DAYS = 2  # nights without a word after which the backup service may be gone; a backup this old is a warning on Status
 
 
 def pull_schedule(c) -> str:
@@ -44,8 +44,7 @@ def analysis(c, now: datetime) -> dict | None:
 
 def backup(conn, c, now: datetime) -> dict | None:
     """The backup service's own schedule: {"at", "tz", "next" (in the app's zone), "differs" (its clock isn't the app's),
-    "failed" (its last try did), "silent" (when it last tried, or said when it runs, if that is STALE_DAYS or more ago:
-    it says so once, at its start, and can be gone since)}. None until a backup service has said it. A zone it can't know is UTC to it, and
+    "failed" (its last try did), "silent" (when it last said that it runs, if that is STALE_DAYS or more ago)}. None until a backup service has said it. A zone it can't know is UTC to it, and
     "unknown" is its name. Only {"problem"} when the service stopped at a setting it can't use."""
     said = cfg.get_state(conn, BACKUP)
     if isinstance(said, dict) and said.get("problem"):
@@ -60,8 +59,8 @@ def backup(conn, c, now: datetime) -> dict | None:
     # Two names can be one clock (UTC and Etc/UTC); half a year on finds those that part in summer.
     differs = any(day.utcoffset() != day.astimezone(zone).utcoffset() for day in (now, _later(now, 182)))
     last = conn.execute("SELECT status FROM backups WHERE status <> 'running' ORDER BY started_at DESC, id DESC LIMIT 1").fetchone()
-    seen = conn.execute("SELECT coalesce((SELECT max(started_at) FROM backups), (SELECT updated_at FROM settings WHERE key = %s))",
-                        (f"state.{BACKUP}",)).fetchone()[0]
+    # its own word, not the last backup: one made by hand says nothing of this service, and one that is back has none yet
+    seen = conn.execute("SELECT updated_at FROM settings WHERE key = %s", (f"state.{BACKUP}",)).fetchone()[0]
     return {"at": f"{at:%H:%M}", "tz": name, "unknown": unknown, "differs": differs, "failed": last == ("failed",),
             "silent": seen.astimezone(now.tzinfo) if (now - seen).days >= STALE_DAYS else None,
             "next": _next(at, now.astimezone(zone)).astimezone(now.tzinfo)}

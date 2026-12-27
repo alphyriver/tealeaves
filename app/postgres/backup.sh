@@ -82,14 +82,15 @@ once() {
 }
 
 # When this service runs, for Settings: its clock is TZ, which can differ from the app's. Tried again until it is kept,
-# since on a first start the app may still be making the tables.
+# since on a first start the app may still be making the tables. Said again every night, so that Settings can tell when
+# this service is gone.
 record_schedule() { until tell ""; do sleep 30; done; }
 tell() {  # $1 what stops this service, or nothing
   sql -v at="$AT" -v tz="${TZ:-UTC}" -v problem="$1" 2>/dev/null <<'SQL'
 INSERT INTO settings (key, value, source)
 VALUES ('state.backup_schedule',
         jsonb_strip_nulls(jsonb_build_object('at', :'at', 'tz', :'tz', 'problem', NULLIF(:'problem', ''))), 'state')
-ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE settings.value IS DISTINCT FROM EXCLUDED.value;
+ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now();
 SQL
 }
 # A setting this service can't use: say so in the log and, for Settings, in place of the schedule kept before. A one-off
@@ -114,6 +115,7 @@ run() {
     next=$(moment today)
     [ "$next" -gt "$now" ] || next=$(moment tomorrow)
     sleep $((next - now))
+    tell "" || true
     once || true   # a failed night is recorded; the next night tries again
   done
 }

@@ -322,13 +322,15 @@ def summary(section: Section, c: cfg.Config, telegram: bool) -> str:
     if section.id == "importing":
         if not c.get("import.platforms.telegram.api_pull"):
             return "Pulled when you ask"
+        now = datetime.now(cfg.tz(c))
+        pull = schedules.next_pull(c, now)
+        if pull is None:
+            return "No pull by itself: its schedule can't be read"
         if not telegram:
             return "Pulls wait for Telegram"
         if daily_time(schedules.pull_schedule(c)):
             return "Pulled every day"
-        now = datetime.now(cfg.tz(c))
-        pull = schedules.next_pull(c, now)
-        return f"Next pull {schedules.when(pull, now)}" if pull else "No pull by itself: its schedule can't be read"
+        return f"Next pull {schedules.when(pull, now)}"
     if section.id == "schedules":
         return f"{cfg.tz_name(c)} time"
     if section.id == "analysis":

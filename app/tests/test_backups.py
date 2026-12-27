@@ -96,6 +96,11 @@ def test_the_service_says_when_it_runs_once_the_tables_are_there(tmp_path, conn)
         out = subprocess.run(["bash", "-euc", f'MODE={mode}; say() {{ :; }}; tell() {{ echo "told $1"; }}\n{refuse}\nrefuse no'],
                              capture_output=True, text=True)
         assert (out.returncode, out.stdout) == (1, told)
+    # it is said again every night, also when nothing changed, so that Settings can tell when the service is gone
+    conn.execute("UPDATE settings SET updated_at = now() - interval '9 days' WHERE key = 'state.backup_schedule'")
+    conn.execute(statement.replace(":'at'", "'04:00'::text").replace(":'tz'", "'Europe/Berlin'::text"))
+    assert conn.execute("SELECT updated_at = now() FROM settings WHERE key = 'state.backup_schedule'").fetchone()[0]
+    assert re.search(r'sleep \$\(\(next - now\)\)\n    tell "" \|\| true\n    once', script)
     # it doesn't hold up the nights: the first try can come before the app has made the tables
     assert re.search(r"record_schedule &\n  while true", script)
 

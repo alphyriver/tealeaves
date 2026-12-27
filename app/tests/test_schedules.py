@@ -223,13 +223,12 @@ def test_a_backup_service_that_went_quiet_promises_no_next_run(conn):
         text = _page().split("Backups")[-1]
         assert ("Next:" in text) is (quiet not in text)
         return text
-    assert quiet not in page()   # it has just said when it runs
-    conn.execute("UPDATE settings SET updated_at = now() - interval '3 days' WHERE key = 'state.backup_schedule'")
-    assert quiet in page()   # and never tried
-    conn.execute("INSERT INTO backups (status, started_at) VALUES ('failed', now() - interval '1 day')")
-    assert quiet not in page()   # a try that failed shows that it runs
-    conn.execute("UPDATE backups SET started_at = now() - interval '50 hours'")
-    assert quiet in page() and "The last backup failed." in page()
+    conn.execute("INSERT INTO backups (status, started_at) VALUES ('done', now() - interval '9 days')")
+    assert quiet not in page()   # it is back since today, and has just said when it runs
+    conn.execute("UPDATE settings SET updated_at = now() - interval '50 hours' WHERE key = 'state.backup_schedule'")
+    assert quiet in page()
+    conn.execute("INSERT INTO backups (status, started_at) VALUES ('done', now())")
+    assert quiet in page()   # a backup made by hand doesn't bring the service back
 
 
 @needs_db
