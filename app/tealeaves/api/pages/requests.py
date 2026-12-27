@@ -157,6 +157,12 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                                    "names-train --replace --groups.")
                 elif state == "old":
                     detail += f" It is older than {ch['days']} days; run it again."
+        elif key == "presidio":
+            what = "Name finder (Presidio)"
+            detail = {"off": "Off in Settings, under Privacy checks.",
+                      "down": "On, but Presidio isn't working, so no text leaves. It is tried again every five minutes. "
+                              "The log of the worker or the MCP server says why.",
+                      "ok": "On: Presidio looks for names, places and organisations."}[state]
         elif key == "name_model":
             what = "Name model"
             detail = {"off": "Off. Train it, start the names service and turn on anonymiser.name_model in "

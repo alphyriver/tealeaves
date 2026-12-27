@@ -1,5 +1,6 @@
 """#34: one Presidio engine per process. Building it loads the spaCy models (about 500 MiB at its peak); building
 one per call, several at once, got the MCP container killed for going past its memory limit."""
+import contextlib
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -76,7 +77,10 @@ def test_threads_take_turns_and_each_gets_the_finds_of_its_own_text():
 
 def test_a_text_presidio_fails_on_doesnt_hold_up_the_next(caplog):
     engine = _Engine(fail=True)
-    assert _read(engine, ["one Ana", "two Ana"]) == [[], []] and engine.texts == 2
+    for n in (1, 2):
+        with pytest.raises(anonymiser.PresidioFailed, match="^ValueError$"):
+            anonymiser.presidio_finds(engine, "one Ana", ["PERSON"])
+        assert engine.texts == n
     assert "presidio failed: ValueError" in caplog.text and "Ana" not in caplog.text
 
 
@@ -84,7 +88,8 @@ def test_a_text_presidio_fails_on_doesnt_hold_up_the_next(caplog):
 def test_memory_is_handed_back_after_each_text_and_after_the_build(monkeypatch, fail):
     back = []
     monkeypatch.setattr(anonymiser.ctypes, "CDLL", lambda name: SimpleNamespace(malloc_trim=back.append))
-    anonymiser.presidio_finds(_Engine(fail), "Ana", ["PERSON"])
+    with contextlib.suppress(anonymiser.PresidioFailed):
+        anonymiser.presidio_finds(_Engine(fail), "Ana", ["PERSON"])
     assert back == [0]
     anonymiser.presidio_finds(_Engine(), "  ", ["PERSON"])     # nothing to read
     assert back == [0]

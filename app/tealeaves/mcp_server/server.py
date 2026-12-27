@@ -1016,17 +1016,26 @@ async def _heartbeat() -> None:
     while True:
         try:
             await anyio.to_thread.run_sync(beat)
+            await anyio.to_thread.run_sync(_try_presidio)
         except Exception:
             log.exception("could not note the MCP server's heartbeat")
         await anyio.sleep(HEARTBEAT_SECONDS)
+
+
+def _try_presidio() -> None:
+    from ..privacy import gate
+    with db.tx() as conn:
+        gate.try_presidio(conn, cfg.Config.load(conn))
 
 
 def _load_presidio() -> None:
     with db.tx() as conn:
         enabled = cfg.Config.load(conn).get("anonymiser.presidio", True)
     if enabled:
+        from ..privacy import gate
         from ..privacy.anonymiser import shared_presidio
-        shared_presidio()
+        if shared_presidio() is None:
+            gate.note_presidio(None, None, "it couldn't be started")
 
 
 async def _warm_presidio() -> None:

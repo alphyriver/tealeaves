@@ -258,6 +258,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         state["budget_checked"] = time.time()
         if (n := outbound.release_budget_waits(conn, c)):
             log.info("the outside model budget has room again: %s waiting requests queued", n)
+        gate.try_presidio(conn, c)
         if (n := outbound.release_gate_waits(conn, c)):
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
         if time.time() - state.get("started", 0) < SETTLE_FOR and not push.settled(conn, c):

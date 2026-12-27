@@ -278,7 +278,8 @@ class Flagger:
         result = []
         for text, by_model in zip(texts, found):
             out = [(s, e) for s, e, *_rest in an.caps_spans(text, self.loc)]
-            out += [(r.start, r.end) for r in an.presidio_finds(self.engine, text, ["PERSON"])]
+            with contextlib.suppress(an.PresidioFailed):  # then the others alone say what is left out of the lesson
+                out += [(r.start, r.end) for r in an.presidio_finds(self.engine, text, ["PERSON"])]
             out += [(s, e) for s, e, _p in by_model]
             guarded = [(m.start(), m.end()) for r in (self.loc.place_re, an.APP_RE) for m in r.finditer(text)]
             result.append([(s, e) for s, e in out if not an.refused_find(text[s:e], self.loc) and not an._inside(s, e, guarded)])

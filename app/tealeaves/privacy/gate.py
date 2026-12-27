@@ -9,6 +9,7 @@ measurement on your own chats (`anonymiser-eval --archive`).
   anonymiser.gate.min_mentions mentions, caught at least anonymiser.gate.min_recall of them with every pass on, and
   is at most anonymiser.gate.max_age_days old, with the other passes' settings unchanged since. A trained model must have been trained on this archive (#231). For
   one trained with names-train --groups, the measurement is the one made while it was trained (#316).
+- presidio: the name finder works, where it is switched on.
 - name_model: the name-detection model is switched on and answering.
 - extra_check: the extra check (the local model's sweep) is on and the model server is answering.
 - reader: your own model is on this network. If the model gateway sends local-reader to an address that isn't
@@ -405,6 +406,56 @@ def forgotten_since(conn, serving: dict | None) -> int:
     return conn.execute("SELECT count(*) FROM persons WHERE forgotten_at > %s", (trained,)).fetchone()[0]
 
 
+# ---------------------------------------------------------------- the name finder (#454)
+
+PRESIDIO_KEY = "presidio_down"   # in app state: which process it doesn't work in, and since when
+PRESIDIO_AGAIN_SECONDS = 300     # that process tries it again this often
+PRESIDIO_MAX_SECONDS = 900       # after this long without a word from it, the record doesn't count: it has stopped
+
+
+def note_presidio(conn, c, down: str | None) -> None:
+    """Keep that Presidio didn't work here for a text that would leave (why, without any of the text), or that it did.
+    Only the process that reads the text knows, and the Requests page is another. Written in a transaction of its own:
+    after a failure the caller's work is undone, and after a success it can go on for minutes with the row locked."""
+    from .. import config as cfg
+    from .. import db
+
+    if down:
+        with db.tx() as own:
+            cfg.set_state(own, PRESIDIO_KEY, {"at": time.time(), "by": socket.gethostname(), "why": down})
+    elif c.get("anonymiser.presidio", True) and (rec := cfg.get_state(conn, PRESIDIO_KEY)) \
+            and rec.get("by") == socket.gethostname():
+        with db.tx() as own:
+            cfg.set_state(own, PRESIDIO_KEY, None)
+
+
+def try_presidio(conn, c) -> None:
+    """For the worker and the MCP server, now and then: where it didn't work, try it again, so that what waits for it goes
+    on once it does."""
+    from .. import config as cfg
+    from .. import db
+    from .anonymiser import presidio_works
+
+    rec = cfg.get_state(conn, PRESIDIO_KEY)
+    if not rec or rec.get("by") != socket.gethostname() or not c.get("anonymiser.presidio", True) \
+            or time.time() - float(rec.get("at") or 0) < PRESIDIO_AGAIN_SECONDS:
+        return
+    now = None if presidio_works() else {**rec, "at": time.time()}
+    with db.tx() as own:
+        cfg.set_state(own, PRESIDIO_KEY, now)
+
+
+def _presidio_check(conn, c) -> dict:
+    """Off is no failure: the measurement counts only while the setting is what it was then (passes)."""
+    from .. import config as cfg
+
+    if not c.get("anonymiser.presidio", True):
+        return {"key": "presidio", "ok": True, "state": "off"}
+    rec = cfg.get_state(conn, PRESIDIO_KEY)
+    down = bool(rec) and time.time() - float(rec.get("at") or 0) <= PRESIDIO_MAX_SECONDS
+    return {"key": "presidio", "ok": not down, "state": "down" if down else "ok"}
+
+
 def _name_model_check(conn, c) -> tuple[dict, dict | None]:
     """(the check, what the names service says it serves, or None when it is off or not answering). A model trained
     before someone was forgotten still passes, as it answers with offsets only, but the check counts them so
@@ -437,7 +488,7 @@ def status(conn, c) -> dict:
     """{"open": every check passes, "checks": [{"key", "ok", "state", ...}]} in the order the Privacy checks page shows."""
     place = reader_place(c)
     model_check, serving = _name_model_check(conn, c)
-    checks = [_recall_check(conn, c, serving), model_check, _extra_check(conn, c, place),
+    checks = [_recall_check(conn, c, serving), _presidio_check(conn, c), model_check, _extra_check(conn, c, place),
               {"key": "reader", "ok": place == "lan", "state": place}]
     return {"open": all(ch["ok"] for ch in checks), "checks": checks}
 
@@ -458,6 +509,7 @@ REASONS = {
     ("recall", "too_few"): "the measurement on your own chats read too few names",
     ("recall", "old"): "the measurement on your own chats is out of date",
     ("recall", "low"): "too few names were caught on your own chats",
+    ("presidio", "down"): "the name finder (Presidio) isn't working",
     ("name_model", "off"): "the name model is off",
     ("name_model", "down"): "the name model isn't answering",
     ("extra_check", "off"): "the extra check is off",

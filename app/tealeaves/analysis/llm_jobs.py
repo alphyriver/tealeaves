@@ -23,7 +23,7 @@ from .. import ask as ask_store
 from .. import db, eligible, embedding, jobs
 from ..llm import LLMError, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
-from ..privacy.anonymiser import Anonymiser
+from ..privacy.anonymiser import Anonymiser, PresidioUnavailable
 from . import budget as tb
 from . import retrieval
 from . import tiny
@@ -184,8 +184,11 @@ class Ctx:
         schema = answer_schema or SCHEMAS[schema or job_type]
         if route == "outside":
             outbound.check_gate(self.conn, self.c)  # before the work of replacing names; send_to_outside checks again
-            clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"outside:{job_type}",
-                                           every_check=True, own={"system": _prompt_words()}, numbered=True)
+            try:
+                clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"outside:{job_type}",
+                                               every_check=True, own={"system": _prompt_words()}, numbered=True)
+            except PresidioUnavailable as e:  # the gate is shut by now, and it isn't a failed try
+                raise outbound.GateShut(f"waits until the privacy checks pass: {e}") from e
             msgs = [{"role": "system", "content": clean.payload["system"]},
                     {"role": "user", "content": clean.payload["user"]}]
             res = outbound.send_to_outside(self.conn, self.c, self.llm, self.job_id, job_type, clean, msgs, schema,
