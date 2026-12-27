@@ -8,6 +8,7 @@
 <div><p class="what">{% if s %}{{ s.summary }}{% else %}<span class="muted">{{ 'Not summarised yet.' if c[5] else 'Not summarised.' }}</span>{% endif %}</p>
 <p class="topics">{{ n }} message{{ 's' if n != 1 }}{% if s and s.mood %}, {{ s.mood }}{% endif %}{% if s and s.topics %}. {{ s.topics|join(', ') }}{% endif %}. {% if s %}{{ summary_read(read) }}{% endif %} {{ read_it(sid, started) }}</p></div>
 </div>{% endmacro %}
+{% macro every() %}{% for id, title, last in p.lists %}<p><a href="/chats/{{ id }}#conversations">See every conversation{% if p.lists|length > 1 %} in the chat {{ title or '(no name)' }}, last on {{ last.strftime('%-d %b %Y') }}{% endif %}</a></p>{% endfor %}{% endmacro %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg and not note %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 {{ said(note, p.id) }}{{ decided(decision, '/people/' ~ p.id) }}
@@ -51,7 +52,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <div class="timeline">
 {{ conversation(p.left_off) }}
 </div>
-{% if not p.recent %}<p class="key">The small bar under the date splits the conversation between you and {{ p.name }}.</p>
+{% if not p.recent %}{{ every() }}<p class="key">The small bar under the date splits the conversation between you and {{ p.name }}.</p>
 {{ how_made('Where you left off', p.made.summaries, p.checked.recent) if p.left_off[2] }}{% endif %}
 </section>
 {% endif %}
@@ -89,6 +90,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <div class="timeline">
 {% for c in p.recent %}{{ conversation(c) }}
 {% endfor %}</div>
+{{ every() }}
 <p class="key">The small bar under each date splits that conversation between you and {{ p.name }}.</p>
 {{ how_made('Recent conversations', p.made.summaries, p.checked.recent) }}
 </section>

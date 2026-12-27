@@ -615,6 +615,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chats-read-only", "/chats", {"session": "user", "deploy": True}),
         ("chat", f"/chats/{chat}", {}),
         ("chat-dark", f"/chats/{chat}", {"dark": True}),
+        ("chat-older", f"/chats/{chat}?page=2", {}),  # the second page of its conversations (#450)
         ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("person-forget", f"/people/{mei}", {"open": "#forget > summary"}),

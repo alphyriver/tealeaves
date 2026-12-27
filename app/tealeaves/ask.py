@@ -210,15 +210,36 @@ def conversations(conn, session_ids: list[int]) -> dict[int, dict]:
         return {}
     rows = conn.execute(
         f"""SELECT s.id, s.started_at, s.message_count, coalesce(p.display_name, ch.title, 'a chat'), ch.kind,
-                  ch.counterpart_person_id, f.payload, {SUMMARY_READ}
+                  ch.counterpart_person_id, f.payload, {SUMMARY_READ}, ch.id
            FROM sessions s JOIN chats ch ON ch.id = s.chat_id AND ch.deleted_at IS NULL
            LEFT JOIN persons p ON p.id = ch.counterpart_person_id
            LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
            WHERE s.id = ANY(%s)""", (list(session_ids),)).fetchall()
     return {sid: {"id": sid, "started": started, "messages": n, "who": who, "group": kind != "direct",
-                  "person_id": pid, "summary": (payload or {}).get("summary"),
+                  "person_id": pid, "chat_id": chat, "summary": (payload or {}).get("summary"),
                   "read": read if payload else None}
-            for sid, started, n, who, kind, pid, payload, read in rows}
+            for sid, started, n, who, kind, pid, payload, read, chat in rows}
+
+
+def in_chat(conn, chat_id: int, page: int, per_page: int = PAGE) -> dict:
+    """A page of one chat's conversations, newest first (#450), for the pager; none while the chat, or the person a
+    one-to-one chat is with, is left out of analysis (eligible). Only the page's own rows are read."""
+    source = f"""FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+                 LEFT JOIN persons p ON p.id = ch.counterpart_person_id
+                 WHERE s.chat_id = %s AND {eligible.CONVERSATION}"""
+    total = conn.execute("SELECT count(*) " + source, (chat_id,)).fetchone()[0]
+    pages = max(1, -(-total // per_page))
+    page = min(max(page, 1), pages)
+    rows = conn.execute(
+        f"""SELECT o.id, o.started_at, o.message_count, f.payload->>'summary'
+            FROM (SELECT s.id, s.started_at, s.message_count {source}
+                  ORDER BY s.started_at DESC, s.id DESC LIMIT %s OFFSET %s) o
+            LEFT JOIN findings f ON f.session_id = o.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+            ORDER BY o.started_at DESC, o.id DESC""", (chat_id, per_page, (page - 1) * per_page)).fetchall()
+    return {"rows": [{"id": sid, "started": started, "messages": n, "summary": summary}
+                     for sid, started, n, summary in rows],
+            "total": total, "page": page, "pages": pages, "first": (page - 1) * per_page + 1 if total else 0,
+            "last": min(page * per_page, total)}
 
 
 def conversation(conn, session_id: int, page: int, per_page: int = PAGE, message: int | None = None) -> dict | None:
