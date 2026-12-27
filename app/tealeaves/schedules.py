@@ -17,6 +17,8 @@ from . import config as cfg, rebuild
 # "+0100")}, and "problem" if it stopped.
 BACKUP = "backup_schedule"
 PULL = "0 3 * * *"
+# A row with a backup that can be restored: one that is done, and one whose daily copy is good though its weekly one failed.
+BACKED_UP = "(status = 'done' OR file IS NOT NULL)"
 STALE_DAYS = 2  # nights without a word after which the backup service may be gone; a backup this old is a warning on Status
 
 
@@ -61,10 +63,11 @@ def backup(conn, c, now: datetime) -> dict | None:
     differs = said.get("offsets") != [f"{day:%z}" for day in (due, datetime.fromtimestamp(said["next"] + 182 * 86400, now.tzinfo))]
     while due <= now:  # tonight's is being made, and it says the next one when it is done
         due += timedelta(days=1)
-    last = conn.execute("SELECT status FROM backups WHERE status <> 'running' ORDER BY started_at DESC, id DESC LIMIT 1").fetchone()
+    last = conn.execute(f"""SELECT CASE WHEN status = 'done' THEN '' WHEN {BACKED_UP} THEN 'weekly' ELSE 'failed' END FROM backups
+                            WHERE status <> 'running' ORDER BY started_at DESC, id DESC LIMIT 1""").fetchone()
     # its own word, not the last backup: one made by hand says nothing of this service, and one that is back has none yet
     seen = conn.execute("SELECT updated_at FROM settings WHERE key = %s", (f"state.{BACKUP}",)).fetchone()[0]
-    return {"at": f"{at:%H:%M}", "tz": name, "unknown": unknown, "differs": differs, "failed": last == ("failed",),
+    return {"at": f"{at:%H:%M}", "tz": name, "unknown": unknown, "differs": differs, "wrong": last[0] if last else "",
             "silent": seen.astimezone(now.tzinfo) if (now - seen).days >= STALE_DAYS else None,
             "next": due}
 
