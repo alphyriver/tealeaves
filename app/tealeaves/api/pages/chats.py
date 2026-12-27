@@ -222,7 +222,7 @@ def chat_page(request: Request, chat_id: int, done: str = "", page: int = 1):
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         tz = cfg.tz(c)
-        row = next((r for r in chats_page.rows(conn, c, tz) if r["id"] == chat_id), None)
+        row = chats_page.one(conn, c, tz, chat_id)
         if row is None or row["deleted"]:
             return _chats_back(error="That chat no longer exists." if row is None else
                                "That chat is deleted, so it has no page. Allow it again to let imports bring it back.")

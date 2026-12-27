@@ -8,8 +8,7 @@
 <div><p class="what">{% if s %}{{ s.summary }}{% else %}<span class="muted">{{ 'Not summarised yet.' if c[5] else 'Not summarised.' }}</span>{% endif %}</p>
 <p class="topics">{{ n }} message{{ 's' if n != 1 }}{% if s and s.mood %}, {{ s.mood }}{% endif %}{% if s and s.topics %}. {{ s.topics|join(', ') }}{% endif %}. {% if s %}{{ summary_read(read) }}{% endif %} {{ read_it(sid, started) }}</p></div>
 </div>{% endmacro %}
-{% macro every() %}{% if p.lists|length == 1 %}<p><a href="/chats/{{ p.lists[0][0] }}#conversations">See every conversation</a></p>
-{%- elif p.lists %}<p>See every conversation in {% for id, title in p.lists %}{{ ' and ' if loop.last and not loop.first else ', ' if not loop.first }}<a href="/chats/{{ id }}#conversations">{{ title or "(no name)" }}</a>{% endfor %}</p>{% endif %}{% endmacro %}
+{% macro every() %}{% for id, title, last in p.lists %}<p><a href="/chats/{{ id }}#conversations">See every conversation{% if p.lists|length > 1 %} in the chat {{ title or '(no name)' }}, last on {{ last.strftime('%-d %b %Y') }}{% endif %}</a></p>{% endfor %}{% endmacro %}
 {% macro follow_up(o) %}<li class="{{ 'theirs' if not o.mine }}">{{ o.text }}{% if o.at or o.plan %} <span class="muted" style="display:block">{{ 'A possible plan' if o.plan }}{% if o.at %}{{ ', from ' if o.plan else 'From ' }}{{ o.at.strftime('%-d %b %Y') }}{% set age = (p.today - o.at.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% endif %}</span>{% else %}<br>{% endif %}{{ loop_read(o.read) }}{{ read_it(o.sid, o.at) }}</li>{% endmacro %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg and not note %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}

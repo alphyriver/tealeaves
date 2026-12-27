@@ -371,15 +371,16 @@ def person(request: Request, pid: int):
         recent = [r for r in recent if not left_off or r[3] != left_off[3]][:RECENT_ROWS]
         # the lists of every conversation (#450): one for each one-to-one chat, as two of them can belong to one person after a merge
         lists = conn.execute(
-            f"""SELECT ch.id, ch.title FROM chats ch JOIN persons p ON p.id = ch.counterpart_person_id
+            f"""SELECT ch.id, ch.title, max(s.started_at) FROM chats ch JOIN persons p ON p.id = ch.counterpart_person_id
+                JOIN sessions s ON s.chat_id = ch.id
                 WHERE p.id = %s AND ch.kind = 'direct' AND {eligible.CONVERSATION}
-                  AND EXISTS (SELECT 1 FROM sessions s WHERE s.chat_id = ch.id)
-                ORDER BY (SELECT max(s.started_at) FROM sessions s WHERE s.chat_id = ch.id) DESC, ch.id""", (pid,)).fetchall()
+                GROUP BY ch.id ORDER BY 3 DESC, 1""", (pid,)).fetchall()
         shown = [r[3] for r in ([left_off] if left_off else []) + recent]
         tz = cfg.tz(c)
         # every day on the page is one of yours, as on the conversation's own page; the database answers in its own zone
         left_off = left_off and (left_off[0].astimezone(tz), *left_off[1:])
         recent = [(r[0].astimezone(tz), *r[1:]) for r in recent]
+        lists = [(cid, title, at.astimezone(tz)) for cid, title, at in lists]
         for o in (o for g in follow_ups for o in g["rows"]):
             o["at"] = o["at"] and o["at"].astimezone(tz)
         picture = photos.shown(conn, c, [pid]).get(pid)

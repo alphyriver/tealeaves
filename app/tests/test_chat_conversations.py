@@ -84,7 +84,9 @@ def test_groups_have_a_list_and_a_chat_left_out_has_none(conn):
         conn.execute(change)
         conn.commit()
         page = _get(f"/chats/{one}")
-        assert page.status_code == 200 and "Conversations</h2>" not in page.text
+        why = "this chat is" if "chats" in change else "Moe is"
+        assert page.status_code == 200 and not _rows(page.text)
+        assert f"They aren't listed while {why} left out of the analysis." in _flat(page.text).replace("&#39;", "'")
         assert f"/chats/{one}#conversations" not in _get(f"/people/{pid}").text
         conn.execute(undo)
         conn.commit()
@@ -107,10 +109,34 @@ def test_a_person_with_two_chats_links_to_both(conn):
     a, pid, _sids = _chat(conn)
     b, _pid, _sids = _chat(conn, pid, title="Kit's old phone", start=T0 - timedelta(days=90))
     page = _get(f"/people/{pid}").text
-    assert (f'See every conversation in <a href="/chats/{a}#conversations">Kit</a> and '
-            f'<a href="/chats/{b}#conversations">Kit&#39;s old phone</a>') in page
+    assert (f'<a href="/chats/{a}#conversations">See every conversation in the chat Kit, last on 3 Mar 2026</a></p>'
+            f'<p><a href="/chats/{b}#conversations">See every conversation in the chat Kit&#39;s old phone, last on 3 Dec 2025</a>') in page
 
 
 def test_a_person_known_from_groups_only_has_no_link(conn):
     _cid, pid, _sids = _chat(conn, title="Trip", kind="group")
     assert "See every conversation" not in _get(f"/people/{pid}").text
+
+
+def test_a_page_without_a_summary_links_the_dates(conn):
+    """A group is never summarised, so a column that says so on every row would tell nothing."""
+    cid, _pid, sids = _chat(conn, title="Trip", kind="group")
+    conn.execute("DELETE FROM findings")
+    conn.commit()
+    page = _get(f"/chats/{cid}").text
+    assert _rows(page)[0] == "3 Mar 2026 10:00 3" and "No summary" not in page and "What it was about" not in page
+    assert f'<a href="/conversations/{sids[0]}">1 Mar 2026 10:00</a>' in page
+    # and a conversation of the group leads back to the list
+    assert f'<p class="crumb"><a href="/chats/{cid}#conversations">Trip</a></p>' in _get(f"/conversations/{sids[0]}").text
+
+
+def test_a_chats_page_counts_its_own_messages_only(conn):
+    from tealeaves import config as cfg
+    from tealeaves.api import chats_page
+    one, _pid, _sids = _chat(conn)
+    _chat(conn, "Moe", n=5)
+    c = cfg.Config.load(conn)
+    every = {r["id"]: r for r in chats_page.rows(conn, c, cfg.tz(c))}
+    assert chats_page.one(conn, c, cfg.tz(c), one) == every[one] and every[one]["messages"] == 3
+    assert [r["id"] for r in chats_page.rows(conn, c, cfg.tz(c), only=one)] == [one]
+    assert chats_page.one(conn, c, cfg.tz(c), 0) is None

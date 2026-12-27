@@ -7,19 +7,6 @@
 {% if c.messages %}{{ "{:,}".format(c.messages) }} message{{ 's' if c.messages != 1 }} stored, {% if first.date() == c.last_stored.date() %}all from {{ first.strftime('%-d %B %Y') }}{% else %}from {{ first.strftime('%-d %B %Y') }} to {{ c.last_stored.strftime('%-d %B %Y') }}{% endif %}{% if sessions %}, in {{ "{:,}".format(sessions) }} conversation{{ 's' if sessions != 1 }}{% endif %}.{% else %}Nothing is stored from it.{% endif %}</p>
 {% if c.person %}<p><a href="/people/{{ c.person }}">Read about {{ c.title or 'this person' }}</a></p>{% endif %}
 
-{% if talks.rows %}
-<section class="wide" id="conversations">
-<h2>Conversations</h2>
-<table class="register privacy-table phone-rows" aria-label="Conversations">
-<thead><tr><th scope="col">Started</th><th scope="col" class="wide">What it was about</th><th scope="col" class="size">Messages</th></tr></thead>
-<tbody>{% for r in talks.rows %}{% set at = r.started.strftime('%-d %b %Y %H:%M') %}
-<tr><td class="when">{{ at }}</td><td class="wide lead"><a href="/conversations/{{ r.id }}">{{ r.summary or 'No summary' }}{% if not r.summary %}<span class="visually-hidden">, the conversation of {{ at }}</span>{% endif %}</a></td>
-<td class="size" data-label="Messages">{{ "{:,}".format(r.messages) }}</td></tr>{% endfor %}</tbody>
-</table>
-{{ pager_of('/chats/' ~ c.id, talks, anchor='#conversations') }}
-</section>
-{% endif %}
-
 <h2>Pulling</h2>
 <p class="key" id="chat-state">{{ c.word }}.{% if c.note %} {{ c.note }}{% endif %}</p>
 {% if c.switch and can_edit %}{% call pull_switch(c, '#chat-state', back='chat') %}<span>Pull this chat {{ pulled_when|lower|replace(' i ', ' I ') }}</span>{% endcall %}
@@ -31,6 +18,23 @@
 <p class="key">{% if c.pull == 'out' %}Including it again counts its messages in every number and summary from the next figures on.{% if c.pullable %} It isn't pulled until you switch that on.{% endif %}{% else %}Keeping a chat out leaves its messages stored but out of analysis, and no pull or upload adds to it. You can include it again at any time.{% endif %}</p>
 <form method="post" action="/chats/pulling">{{ which(c) }}<input type="hidden" name="back" value="chat">
 {% if c.pull == 'out' %}<button name="pull" value="in">Include again</button>{% else %}<button name="pull" value="out">Keep out</button>{% endif %}</form>
+{% endif %}
+
+{% if talks.rows %}{% set summarised = talks.rows|selectattr('summary')|list %}
+<section class="wide" id="conversations">
+<h2>Conversations</h2>
+<table class="register privacy-table phone-rows" aria-label="Conversations">
+<thead><tr><th scope="col">Started</th>{% if summarised %}<th scope="col" class="wide">What it was about</th>{% endif %}<th scope="col" class="size">Messages</th></tr></thead>
+<tbody>{% for r in talks.rows %}{% set at = r.started.strftime('%-d %b %Y %H:%M') %}
+<tr>{% if summarised %}<td class="when">{{ at }}</td><td class="wide lead"><a href="/conversations/{{ r.id }}">{{ r.summary or 'No summary' }}{% if not r.summary %}<span class="visually-hidden">, the conversation of {{ at }}</span>{% endif %}</a></td>
+{% else %}<td class="lead"><a href="/conversations/{{ r.id }}">{{ at }}</a></td>
+{% endif %}<td class="size" data-label="Messages">{{ "{:,}".format(r.messages) }}</td></tr>{% endfor %}</tbody>
+</table>
+{{ pager_of('/chats/' ~ c.id, talks, anchor='#conversations') }}
+</section>
+{% elif sessions %}
+<h2 id="conversations">Conversations</h2>
+<p class="muted">They aren't listed while {{ 'this chat is' if c.pull in ('out', 'left') else (c.title or 'this person') ~ ' is' }} left out of the analysis.</p>
 {% endif %}
 
 {% if can_edit %}

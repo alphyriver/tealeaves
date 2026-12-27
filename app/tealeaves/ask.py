@@ -210,15 +210,15 @@ def conversations(conn, session_ids: list[int]) -> dict[int, dict]:
         return {}
     rows = conn.execute(
         f"""SELECT s.id, s.started_at, s.message_count, coalesce(p.display_name, ch.title, 'a chat'), ch.kind,
-                  ch.counterpart_person_id, f.payload, {SUMMARY_READ}
+                  ch.counterpart_person_id, f.payload, {SUMMARY_READ}, ch.id
            FROM sessions s JOIN chats ch ON ch.id = s.chat_id AND ch.deleted_at IS NULL
            LEFT JOIN persons p ON p.id = ch.counterpart_person_id
            LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
            WHERE s.id = ANY(%s)""", (list(session_ids),)).fetchall()
     return {sid: {"id": sid, "started": started, "messages": n, "who": who, "group": kind != "direct",
-                  "person_id": pid, "summary": (payload or {}).get("summary"),
+                  "person_id": pid, "chat_id": chat, "summary": (payload or {}).get("summary"),
                   "read": read if payload else None}
-            for sid, started, n, who, kind, pid, payload, read in rows}
+            for sid, started, n, who, kind, pid, payload, read, chat in rows}
 
 
 def in_chat(conn, chat_id: int, page: int, per_page: int = PAGE) -> dict:

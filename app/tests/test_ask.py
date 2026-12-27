@@ -524,7 +524,8 @@ def test_a_conversation_page_shows_its_summary_and_messages_fifty_to_a_page(conn
         mp.setattr(ask, "PAGE", 3)
         mp.setattr(ask.conversation, "__defaults__", (3,))
         second = c.get(f"/conversations/{sids[0]}?page=2").text
-    assert "<h1>In Lunch club," in second and "4–4 of 4" in second and 'href="/chats">Chats</a>' in second
+    assert "<h1>In Lunch club," in second and "4–4 of 4" in second \
+        and f'href="/chats/{chat_id}#conversations">Lunch club</a>' in second
     conn.execute("DELETE FROM findings WHERE session_id = %s", (sids[1],))
     conn.execute("UPDATE messages SET body = NULL, media_type = 'photo' WHERE id IN (SELECT m.id FROM messages m "
                  "JOIN sessions s ON s.id = %s AND m.chat_id = s.chat_id AND m.sent_at BETWEEN s.started_at "
