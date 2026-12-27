@@ -134,6 +134,10 @@ To switch, set `LLM_READER` in `.env` to the better model and run `docker compos
 gateway reads the `LLM_*` lines only when its container is made. With `app/docker-compose.yml`, change the `local-reader`
 line in LiteLLM's file and run `docker compose restart litellm`. Summaries are then made again with the new model.
 
+Another embedding model (`LLM_EMBED`) is put in place the same way. The worker notices it within five minutes and makes the
+search index again in the background. Until that is done, a question finds only the conversations already indexed by the
+new model, and the Ask page says how many those are. Summaries and other results stay as they are.
+
 ## Faster mood scoring
 
 ```bash

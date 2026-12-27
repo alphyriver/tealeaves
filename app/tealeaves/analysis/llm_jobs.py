@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, eligible, jobs
+from .. import db, eligible, embedding, jobs
 from ..llm import LLMError, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser
@@ -691,9 +691,13 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
     the job waits, or is tried again when the embedding call fails."""
     names = sorted(merged, key=lambda n: (-len(merged[n]), n))  # largest first, then by name: the same order each time
     try:
-        vectors = []
+        vectors, made_by = [], set()
         for i in range(0, len(names), 32):
-            vectors += ctx.llm.embed(names[i:i + 32])
+            model, some = embedding.vectors(ctx.conn, ctx.llm, names[i:i + 32], for_index=False)
+            vectors += some
+            made_by.add(model)
+        if len(made_by) > 1:  # two models' vectors can't be compared (#390)
+            raise LLMError("the embedding model changed between two calls")
     except (NotOnYourNetwork, PlaceUnknown) as e:
         if wait and isinstance(e, PlaceUnknown):
             raise
@@ -1095,38 +1099,50 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
 
 # ---------------------------------------------------------------- embeddings
 
+INDEX_AT_ONCE = 500  # conversations one indexing job takes; the next one carries on
+
+
 def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
-    """Embed each current summary that has no vector made from it (#278): new ones, and those written again since
-    their vector was made, by another reader model or prompt. A vector records the summary it was made from, and
-    replaces the conversation's older one; a summary deleted meanwhile gets none. With the embedding model outside your
-    network, or its address not to be looked up, nothing is sent, and the job ends there: the worker queues it again once
-    the model is on your network (#408)."""
+    """Embed each current summary that has no vector made from it (#278) by the embedding model in place (#390): new
+    ones, those written again since their vector was made, by another reader model or prompt, and all of them once
+    another embedding model is in place. A vector records the summary and the model it was made from, and replaces
+    the conversation's older one; a summary deleted meanwhile gets none. With the embedding model outside your
+    network, or its address not to be looked up, nothing is sent, and the job ends there: the worker queues it again
+    once the model is on your network (#408)."""
+    try:
+        model = embedding.resolve(ctx.conn, ctx.llm, queue=False)
+    except (NotOnYourNetwork, PlaceUnknown) as e:
+        gate.note_skipped(ctx.conn)
+        return {"embedded": 0, "skipped": str(e)}
     rows = ctx.conn.execute(
         """SELECT f.id, f.session_id, f.payload->>'summary' FROM findings f
            WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
              SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
-               AND e.finding_id = f.id)
-           ORDER BY f.id LIMIT 500""", (ctx.llm.embed_alias,)).fetchall()
+               AND e.finding_id = f.id AND e.embedding_model_id = %s)
+           ORDER BY f.id LIMIT %s""", (ctx.llm.embed_alias, model, INDEX_AT_ONCE)).fetchall()
     n = 0
     for i in range(0, len(rows), 32):
         batch = rows[i:i + 32]
         try:
-            vecs = ctx.llm.embed([t or "" for _f, _s, t in batch])
+            made_by, vecs = embedding.vectors(ctx.conn, ctx.llm, [t or "" for _f, _s, t in batch])
         except (NotOnYourNetwork, PlaceUnknown) as e:
             gate.note_skipped(ctx.conn)
             return {"embedded": n, "skipped": str(e)}
         for (fid, sid, _t), v in zip(batch, vecs):
-            if len(v) != 1024:
-                raise ValueError(f"embedding model returned {len(v)} dimensions; the schema expects 1024 (bge-m3)")
             n += ctx.conn.execute(
-                """INSERT INTO embeddings (scope, ref_id, model, vector, finding_id)
-                   SELECT 'session', %s, %s, %s::vector, f.id FROM findings f WHERE f.id = %s
+                """INSERT INTO embeddings (scope, ref_id, model, vector, finding_id, embedding_model_id)
+                   SELECT 'session', %s, %s, %s::vector, f.id, %s FROM findings f WHERE f.id = %s
                    ON CONFLICT (scope, ref_id, model) DO UPDATE SET vector = EXCLUDED.vector,
-                       finding_id = EXCLUDED.finding_id, created_at = now()""",
-                (sid, ctx.llm.embed_alias, json.dumps(v), fid)).rowcount
+                       finding_id = EXCLUDED.finding_id, embedding_model_id = EXCLUDED.embedding_model_id,
+                       created_at = now()""",
+                (sid, ctx.llm.embed_alias, json.dumps(v), made_by, fid)).rowcount
         ctx.conn.commit()
-    if len(rows) == 500:
-        jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=90)
+    if len(rows) == INDEX_AT_ONCE:
+        # The rest keeps this one's place, before the jobs that rank by the vectors when it was put there (#390), and
+        # takes that place when this one is what found another model.
+        own = ctx.conn.execute("SELECT priority FROM jobs WHERE id = %s", (ctx.job_id,)).fetchone()
+        again = embedding.PRIORITY if embedding.being_replaced(ctx.conn, ctx.llm.embed_alias) else 95
+        jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=min(own[0] if own else 95, again))
     return {"embedded": n}
 
 
@@ -1142,10 +1158,11 @@ def ask_sessions(c) -> int:
         return ASK_SESSIONS
 
 
-def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, limit: int) -> list[tuple]:
+def _closest(ctx: Ctx, vector: list[float], model: int, person_id: int | None, start, end, limit: int) -> list[tuple]:
     """The summarised conversations closest to the question, closest first: (session id, started, chat name,
     payload, summary id). Conversations that may not be analysed (eligible.py) and superseded summaries are left out,
-    and so is a vector made from an earlier version of a summary (#278) until the indexer makes it again. With a
+    and so is a vector made from an earlier version of a summary (#278), or by another embedding model than the
+    question's (#390), until the indexer makes it again. With a
     person, only their direct chat and group chats they are in; with dates, only conversations started in them.
 
     The distances are worked out for every conversation that passes the filters, and only then sorted (an exact
@@ -1162,13 +1179,10 @@ def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, l
                LEFT JOIN persons p ON p.id = ch.counterpart_person_id
                JOIN findings f ON f.id = e.finding_id AND f.session_id = s.id AND f.kind = 'summary'
                     AND f.superseded_by IS NULL
-               WHERE e.scope = 'session' AND e.model = %(model)s AND {eligible.CONVERSATION}
-                 AND (%(pid)s::bigint IS NULL OR ch.counterpart_person_id = %(pid)s OR EXISTS (
-                      SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(pid)s))
-                 AND (%(start)s::date IS NULL OR s.started_at >= %(start)s::date::timestamp AT TIME ZONE %(tz)s)
-                 AND (%(end)s::date IS NULL OR s.started_at < (%(end)s::date + 1)::timestamp AT TIME ZONE %(tz)s))
+               WHERE e.scope = 'session' AND e.model = %(alias)s AND e.embedding_model_id = %(model)s AND {eligible.CONVERSATION}
+                 AND {ask_store.FILTERS})
            SELECT id, started_at, who, payload, summary_id FROM candidates ORDER BY distance, id LIMIT %(n)s""",
-        {"model": ctx.llm.embed_alias, "pid": person_id, "start": start, "end": end, "tz": str(ctx.tz),
+        {"alias": ctx.llm.embed_alias, "model": model, "pid": person_id, "start": start, "end": end, "tz": str(ctx.tz),
          "v": json.dumps(vector), "n": limit}).fetchall()
 
 
@@ -1185,7 +1199,9 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
     version, template = load_prompt("ask")
     system = fill(template, owner=ctx.me_name)
     bud = ctx.budget("ask", system)
-    found = _closest(ctx, ctx.llm.embed([question])[0], pid, start, end, ask_sessions(ctx.c))
+    model, (vector,) = embedding.vectors(ctx.conn, ctx.llm, [question])
+    not_indexed = ask_store.not_indexed(ctx.conn, ctx.llm.embed_alias, model, pid, start, end, str(ctx.tz))
+    found = _closest(ctx, vector, model, pid, start, end, ask_sessions(ctx.c))
     head = f"Question: {question}\n\nConversations:\n"
     kept = []
     for row in found:  # closest first, as many as fit
@@ -1224,7 +1240,7 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
                            delay_seconds=5)
         ctx.conn.execute("UPDATE questions SET job_id = %s WHERE id = %s", (job, scope["question_id"]))
         return {"skipped": "a conversation it read changed while it was being answered; asked again"}
-    fit = {"closest": len(found), "read": len(read)}
+    fit = {"closest": len(found), "read": len(read), "not_indexed": not_indexed}
     ids = _store(ctx, kind="answer", job_key=_job_key("ask", f"question:{scope['question_id']}", "once", model,
                                                        version),
                  supersede_prefix=f"ask|question:{scope['question_id']}|",
