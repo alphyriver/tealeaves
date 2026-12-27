@@ -56,6 +56,8 @@ def test_an_older_install_with_no_config_yaml_is_told_of_its_gateways_file(conn,
     assert got["env"].title == "The .env file" and got["env"].text.startswith("It is in the install folder.")
     assert "or set LITELLM_CONFIG in .env to one of your own, keep that too" in got["env"].text
     assert "It is the file secrets/pseudonym.key." in got["pseudonym.key"].text
+    monkeypatch.delenv("TEALEAVES_CONFIG")   # moved to docker/docker-compose.yml, with the line still in .env
+    assert _items(conn)["pseudonym.key"].command and "LITELLM_CONFIG" not in _items(conn)["env"].text
 
 
 def test_the_file_named_is_the_one_the_key_is_read_from(conn, secrets, monkeypatch):

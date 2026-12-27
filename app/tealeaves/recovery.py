@@ -30,8 +30,9 @@ class Item:
 def items(conn, c) -> list[Item]:
     """What this install needs, in the order the checklist shows it: what the backup has first."""
     # app/docker-compose.yml, whose settings can be in config.yaml too. The demo names one, but has none.
-    own_yaml = "TEALEAVES_CONFIG" in os.environ and cfg.config_path().exists()
-    own_routes = bool((os.environ.get("LITELLM_CONFIG") or "").strip())  # only that compose file reads it
+    named = "TEALEAVES_CONFIG" in os.environ
+    own_yaml = named and cfg.config_path().exists()
+    own_routes = named and bool((os.environ.get("LITELLM_CONFIG") or "").strip())  # a new install may still have the line
     older = own_yaml or own_routes
     out = [Item("database", "Your chats, and what was made from them",
                 "Messages, people, conversations, summaries, follow-ups, accounts and the settings changed in the app, "
