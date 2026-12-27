@@ -156,10 +156,25 @@ def test_outside_unreachable_is_an_error_not_a_wait(make):
 
 
 def test_a_bad_request_fails_at_once_with_the_gateway_text(make):
-    gw = Gateway(httpx.Response(400, text="context window exceeded " + "x" * 1000))
-    with pytest.raises(llm_mod.LLMError, match="LiteLLM 400: context window exceeded") as e:
+    gw = Gateway(httpx.Response(400, text="unknown field " + "x" * 1000))
+    with pytest.raises(llm_mod.LLMError, match="LiteLLM 400: unknown field") as e:
         make(gw).chat("local-reader", [])
     assert len(gw.requests) == 1 and len(str(e.value)) < 530  # gateway text is cut to 500 characters
+    assert not isinstance(e.value, llm_mod.PromptTooLong)
+
+
+@pytest.mark.parametrize("status, said, sizes", [
+    (400, '{"error":{"code":400,"message":"the request exceeds the available context size, try increasing it",'
+          '"type":"exceed_context_size_error","n_prompt_tokens":74183,"n_ctx":65536}}', " (74,183 tokens for a window of 65,536)"),
+    (400, "litellm.ContextWindowExceededError: This model's maximum context length is 65536 tokens. Dinner with Ana", ""),
+    (413, "prompt is too long", ""), (500, "the context size is exceeded", "")])
+def test_a_prompt_the_server_refuses_as_too_long_says_so(make, status, said, sizes):
+    """Once, as it wouldn't fit the second time, and without the answer's own words, which can quote the prompt (#485)."""
+    gw = Gateway(*[httpx.Response(status, text=said)] * 3)
+    with pytest.raises(llm_mod.PromptTooLong) as e:
+        make(gw).chat("local-reader", [])
+    assert str(e.value) == f"the prompt is longer than the model's window{sizes}, so the model server refused it"
+    assert len(gw.requests) == 1 and e.value.status == status
 
 
 # ---------- complete_json ----------

@@ -4,8 +4,11 @@ and every LLM job staying inside its budget: session summaries, open loops with 
 
 The job tests need DATABASE_URL (see conftest.py) and are skipped without it.
 """
+import json
 import os
 import re
+from pathlib import Path
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -18,12 +21,33 @@ CHINESE = "我们星期六去市场然后一起吃午饭好吗那里真的很不
 
 # ---------------------------------------------------------------- counting and the window
 
-def test_estimate_counts_chinese_per_character_and_others_per_three():
+@pytest.mark.parametrize("sample", json.loads((Path(__file__).parent / "token_samples.json").read_text())["samples"],
+                         ids=lambda s: s["name"])
+def test_the_estimate_is_never_below_the_real_number_and_not_far_above(sample):
+    """The samples are transcripts as a model reads them, with their numbers of tokens by two real tokenizers (#485)."""
+    from tealeaves.llm import estimate_tokens
+    n = estimate_tokens("\n".join(sample["lines"]))
+    assert all(real <= n <= 1.3 * real for real in sample["tokens"])
+
+
+def test_the_samples_are_written_as_transcripts_are():
+    from datetime import datetime, timezone
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.config import DEFAULTS, Config
+    at = datetime(2026, 12, 25, 10, 0, tzinfo=timezone.utc)
+    ctx = SimpleNamespace(me_name="Alex", tz=timezone.utc, c=Config(DEFAULTS | {"anonymiser": {"dates": "absolute"}}))
+    line = llm_jobs.transcript(ctx, [(1, at, 1, False, "I got the keys today!! It's really ours now", "Mei Ling Tan", None)], at)
+    samples = {s["name"]: s["lines"] for s in json.loads((Path(__file__).parent / "token_samples.json").read_text())["samples"]}
+    assert samples["English, with dates"][0] == f"#1 {line}"
+
+
+def test_estimate_counts_digits_signs_and_chinese_each_and_letters_by_three():
     from tealeaves.llm import estimate_tokens
     assert estimate_tokens("") == 0
     assert estimate_tokens("abcdef") == 2 and estimate_tokens("abcdefg") == 3
     assert estimate_tokens("你好吗") == 3 and estimate_tokens("한국어") == 3
-    assert estimate_tokens("a\nb") == 1 + 1  # three characters, plus one per line
+    assert estimate_tokens("a\nb") == 3  # the line's end is one too
+    assert estimate_tokens("#12 [Day 14 Tue 10:00] ") == 16 and estimate_tokens("Ana: ok") == 3
     assert estimate_tokens(CHINESE) == len(CHINESE)
 
 
@@ -185,6 +209,53 @@ def test_a_failed_count_is_estimated_for_a_while_then_asked_again(monkeypatch, t
     now[0] += llm_mod.TOKENIZE_RETRY_SECONDS
     assert llm.count_tokens("x" * 30) == 30 and len(asked) == 2  # a minute on: exact again
     assert llm._tokenize is True
+
+
+def _sleeping(monkeypatch, tmp_path, wakes, says=None):
+    """A model server on a clock of its own whose model is loaded again after `wakes` seconds. Until then a count waits, or
+    is answered at once with what it says. Returns the client, the clock, and how long each count was given."""
+    from tealeaves import llm as llm_mod
+    llm, _ = _router(monkeypatch, tmp_path, [])
+    now, given = [1000.0], []
+    monkeypatch.setattr(llm_mod.time, "monotonic", lambda: now[0])
+    monkeypatch.setattr(llm_mod.time, "sleep", lambda s: now.__setitem__(0, now[0] + s))
+    ready = now[0] + wakes
+
+    def post(address, json=None, timeout=None, **kw):
+        given.append((timeout.connect, timeout.read))
+        req = httpx.Request("POST", address)
+        if now[0] < ready and says:
+            return httpx.Response(says, json={"error": {"message": "Loading model"}}, request=req)
+        if now[0] + timeout.read < ready:
+            now[0] += timeout.read
+            raise httpx.ReadTimeout("slow", request=req)
+        now[0] = max(now[0], ready)
+        return httpx.Response(200, json={"tokens": list(range(len(json["content"])))}, request=req)
+    monkeypatch.setattr(llm_mod.httpx, "post", post)
+    return llm, now, given
+
+
+@pytest.mark.usefixtures("server_here")
+@pytest.mark.parametrize("says", [None, 503])
+def test_a_server_that_wakes_its_model_gets_the_time_for_it(monkeypatch, tmp_path, says):
+    llm, now, given = _sleeping(monkeypatch, tmp_path, 23, says)
+    assert llm.count_tokens("x" * 30) == 30 and 1023 <= now[0] < 1026   # counted, not estimated at 10
+    assert given[0] == (10, 120)   # a server that is down takes no connection, and is noticed as soon as before
+
+
+@pytest.mark.usefixtures("server_here")
+@pytest.mark.parametrize("says", [None, 503])
+def test_a_server_that_doesnt_wake_is_waited_for_only_once(monkeypatch, tmp_path, says):
+    from tealeaves import llm as llm_mod
+    llm, now, given = _sleeping(monkeypatch, tmp_path, 300, says)
+    assert llm.count_tokens("x" * 30) == 10 and 1115 <= now[0] <= 1121
+    given.clear()
+    now[0] += llm_mod.TOKENIZE_RETRY_SECONDS
+    before = now[0]
+    assert llm.count_tokens("x" * 30) == 10 and now[0] <= before + 10 and given[0] == (10, 10)
+    now[0] = 1400.0
+    assert llm.count_tokens("x" * 30) == 30 and llm.count_tokens("x" * 40) == 40   # awake
+    assert given[-1] == (10, 120)   # and the next time it falls asleep, it is waited for again
 
 
 # ---------------------------------------------------------------- the budget and packing
@@ -356,6 +427,23 @@ def test_a_prompt_over_budget_is_never_sent(conn):
     with pytest.raises(budget.PromptTooLong, match="was not sent"):
         ctx.run("topics", "system", "x" * 30_000, [])
     assert ctx.llm.calls == []
+
+
+@needs_db
+def test_one_conversation_the_server_refuses_doesnt_stop_the_others(conn):
+    from tealeaves.llm import PromptTooLong
+    chat_id, _pid = _seed(conn, sessions=2)
+    llm = FakeLLM()
+    ask, asked = llm.complete_json, []
+
+    def refuse_first(*args, **kwargs):
+        asked.append(1)
+        if len(asked) == 1:
+            raise PromptTooLong("the prompt is longer than the model's window, so the model server refused it")
+        return ask(*args, **kwargs)
+    llm.complete_json = refuse_first
+    _ctx_, res = _summarise(conn, chat_id, llm=llm)
+    assert (res["summarised"], res["not_summarised"]) == (1, 1) and "longer than the model's window" in str(res["errors"])
 
 
 def test_fit_words():

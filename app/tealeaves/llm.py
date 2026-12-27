@@ -19,6 +19,9 @@ from . import config as cfg
 
 log = logging.getLogger(__name__)
 TOKENIZE_RETRY_SECONDS = 60  # after a failed /tokenize, estimate this long before asking again (#186)
+TOKENIZE_SECONDS = 10       # how long a count may take
+TOKENIZE_WAKE_SECONDS = 120  # and a first one: a server that is up may have to load its idle model again (#485)
+TOKENIZE_AGAIN_SECONDS = 2  # between tries while the server says that it is still loading
 ROUTES_TIMEOUT = 15        # for the gateway's list of models, which can be slow while it embeds or starts (#390)
 ROUTES_AGAIN_TIMEOUT = 3   # and once it was slower than that: the same client doesn't wait as long again
 
@@ -39,6 +42,11 @@ class ModelServerDown(LLMError):
     def __init__(self, *args, gateway: bool = False):
         super().__init__(*args)
         self.gateway = gateway
+
+
+class PromptTooLong(LLMError):
+    """A prompt that doesn't fit the model's window: never sent, as the budget found (analysis/budget.py), or refused by
+    the model server, when the count was an estimate."""
 
 
 class PlaceUnknown(ModelServerDown):
@@ -77,9 +85,30 @@ def _gave_up(status: int, text: str) -> bool:
     return status in (408, 504) or (status == 500 and ("timed out" in text.lower() or "timeout" in text.lower()))
 
 
+# How model servers and the gateway word a prompt that is longer than the window, in the body of a 400, 413 or 500.
+_TOO_LONG = ("context size", "context_size", "context length", "context_length", "context window", "contextwindow",
+             "prompt is too long")
+
+
+def _too_long(status: int, text: str) -> str | None:
+    """What to say when the answer is that the prompt doesn't fit, else None. Only numbers are taken from the answer."""
+    if status not in (400, 413, 500) or not any(w in text.lower() for w in _TOO_LONG):
+        return None
+    prompt, window = (re.search(rf"{name}\W+(\d+)", text) for name in ("n_prompt_tokens", "n_ctx"))
+    sizes = f" ({int(prompt[1]):,} tokens for a window of {int(window[1]):,})" if prompt and window else ""
+    return f"the prompt is longer than the model's window{sizes}, so the model server refused it"
+
+
 DEFAULT_CONTEXT_TOKENS = 16_384
 OUTSIDE_CONTEXT_TOKENS = 200_000
-_CJK = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U0002ffff]")
+# Pieces that are a token each in the estimate: up to three small letters, a capital with up to two after it at the start of
+# a word, any other capital, two letters of an alphabet such as Greek, Cyrillic or Arabic, any other character (a digit, a
+# sign, a Chinese character), a line's end, the space before a number, and a run of spaces.
+_PIECES = re.compile(r"(?<![A-Za-z0-9])[A-Z][a-z]{0,2}|[a-z]{1,3}|[A-Z]"
+                     r"|(?<![\u0080-\u07ff\u1e00-\u1eff])[\u0080-\u07ff\u1e00-\u1eff]|[\u0080-\u07ff\u1e00-\u1eff]{1,2}"
+                     r"|[^\sA-Za-z\u0080-\u07ff\u1e00-\u1eff]|\n| (?=[0-9])|[^\S\n]{2,}")
+# And what is often more than one: letters of India's scripts, emoji and rare Chinese characters.
+_MORE_PIECES = re.compile(r"[\u0900-\u0dff]{1,3}|[\u2300-\u2bff\ufe00-\ufe0f\u200d\u3400-\u4dbf\U00010000-\U0010ffff]")
 
 
 def embed_alias(c: cfg.Config) -> str:
@@ -89,10 +118,10 @@ def embed_alias(c: cfg.Config) -> str:
 
 
 def estimate_tokens(text: str) -> int:
-    """A conservative token count without a tokenizer: one per Chinese, Japanese or Korean character, one per
-    three other characters, and one per line for the chat format. Real tokenizers give fewer for both."""
-    cjk = len(_CJK.findall(text))
-    return cjk + -(-(len(text) - cjk) // 3) + text.count("\n")
+    """A token count without a tokenizer, made not to be too low for what is sent: chats, with a time and often a number at
+    the start of each line, where nearly every digit and sign is a token. Measured against two real tokenizers on
+    transcripts in English, Chinese and a mix, it is 0 to 30% too high (tests/token_samples.json, #485)."""
+    return len(_PIECES.findall(text)) + len(_MORE_PIECES.findall(text))
 
 
 class LLM:
@@ -120,6 +149,7 @@ class LLM:
         self._routes_timeout = ROUTES_TIMEOUT
         self._tokenize: bool | None = None  # None: not tried yet; False: the server has no /tokenize
         self._tokenize_after = 0.0          # after a failed count, estimate until then (#186)
+        self._tokenize_waited = False       # the last count waited for a model to wake, and got none
         self._counts_here: bool | None = None  # whether the model server is on your network, once looked up (#408)
 
     # ---------------------------------------------------------------- context size and token counts (#81)
@@ -242,7 +272,8 @@ class LLM:
         model is always estimated. The count is the model's own (an alias; the reader by
         default): its server id goes with the request, which a router-mode llama-server needs to pick the tokenizer
         (#186). A server without /tokenize (404) is estimated from then on; any other failure is estimated for a
-        minute, then asked again, so one bad answer doesn't turn exact counts off for good."""
+        minute, then asked again, so one bad answer doesn't turn exact counts off for good. A server that answers but has
+        to load its model first gets TOKENIZE_WAKE_SECONDS for it, once until it has counted again (#485)."""
         if route == "local" and self._tokenize is not False and time.monotonic() >= self._tokenize_after:
             root = self._server_root()
             if root and self._counts_on_your_network(root):
@@ -253,20 +284,32 @@ class LLM:
                 if server_model:
                     body["model"] = server_model
                 try:
-                    r = httpx.post(root + "/tokenize", json=body, timeout=10,
-                                   headers={"Authorization": f"Bearer {key}"} if key else {})
+                    r = self._ask_tokenize(root, body, {"Authorization": f"Bearer {key}"} if key else {})
                     if r.status_code == 404:
                         self._tokenize = False  # not this server: estimate from here on
                         return estimate_tokens(text)
                     r.raise_for_status()
                     n = len(r.json()["tokens"])
-                    self._tokenize = True
+                    self._tokenize, self._tokenize_waited = True, False
                     return n
                 except Exception as e:
                     self._tokenize_after = time.monotonic() + TOKENIZE_RETRY_SECONDS
                     log.info("the model server didn't count tokens (%s); estimating for %d s",
                              type(e).__name__, TOKENIZE_RETRY_SECONDS)
         return estimate_tokens(text)
+
+    def _ask_tokenize(self, root: str, body: dict, headers: dict) -> httpx.Response:
+        """The model server's answer to a count. One that is down is noticed at once, as it takes no connection; one that
+        took it, or says 503 while it loads, is waited for."""
+        until = time.monotonic() + (TOKENIZE_SECONDS if self._tokenize_waited else TOKENIZE_WAKE_SECONDS)
+        self._tokenize_waited = True
+        while True:
+            left = max(until - time.monotonic(), 1.0)
+            r = httpx.post(root + "/tokenize", json=body, headers=headers,
+                           timeout=httpx.Timeout(left, connect=min(left, TOKENIZE_SECONDS)))
+            if r.status_code != 503 or time.monotonic() + TOKENIZE_AGAIN_SECONDS >= until:
+                return r
+            time.sleep(TOKENIZE_AGAIN_SECONDS)
 
     def _counts_on_your_network(self, root: str) -> bool:
         """Whether the model server may be sent text to count: only at an address on your network. One that can't be
@@ -351,6 +394,8 @@ class LLM:
                     raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
                 time.sleep(5 * (attempt + 1))
                 continue
+            if why := _too_long(r.status_code, r.text):
+                raise PromptTooLong(why, status=r.status_code)
             if local:
                 self._check_gave_up(r, time.monotonic() - t0)
             if r.status_code >= 500 and attempt < 2:
