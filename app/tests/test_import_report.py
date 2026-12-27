@@ -61,7 +61,7 @@ def test_an_upload_says_what_it_read_and_skipped_and_why(conn, tmp_path):
     assert "8 chats found in this export, 2 read: 1 one-to-one chat and 1 group." in page
     assert "The messages are from 1 Nov 2026 to 11 Dec 2026." in page
     assert "Added 7 Edited 0 Already there 0" in page
-    assert "2 channels Channels aren&#39;t imported unless you ask for them. Import channels too" in page
+    assert "2 channels Left out of an export unless you ask for them. Import channels too" in page
     assert "1 group over the size limit More than 10 people. Change the limit" in page
     assert "1 chat kept out by you" in page and "1 chat with yourself" in page and "1 chat with a bot" in page
     assert "1 photo" in page and "1 voice message" in page and "1 other attachment" in page
@@ -113,17 +113,23 @@ def test_people_with_the_same_name_can_be_merged_from_here(conn, tmp_path):
     assert "People with the same name" not in _client().get(f"/import/history/{iid}").text
 
 
-def test_many_people_with_the_same_name_fold(conn):
+def test_many_people_with_the_same_name_have_a_paged_list(conn):
     from tealeaves.api import import_report
     from tealeaves.importers.common import ImportStats, finish_import, start_import
     new = {conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (f"Twin {k // 3}",)).fetchone()[0]
-           for k in range(30)}
+           for k in range(180)}
     iid = start_import(conn, "telegram", "desktop_json", "x.json", "h")
     finish_import(conn, iid, ImportStats(messages_new=1, new_people=new), "done")
     conn.commit()
     page = _page(iid)
-    assert f"Show the other {10 - import_report.SAME_NAME_ROWS}" in page and page.count("See if they are one") == 10
+    assert "All 60 names" in page and page.count("See if they are one") == import_report.SAME_NAME_ROWS
     assert "3 people, with 0, 0 and 0 messages" in page
+    names = _client().get(f"/import/history/{iid}/names?page=2").text
+    assert names.count("See if they are one") == 10 and "51–60 of 60" in names
+    for other, back in ((999999, "/import/history"), (start_import(conn, "telegram", "desktop_json", "y", "i"), None)):
+        conn.commit()
+        r = _client().get(f"/import/history/{other}/names", follow_redirects=False)
+        assert r.status_code == 303 and r.headers["location"] == (back or f"/import/history/{other}")
 
 
 def test_a_pull_says_what_it_didnt_ask_for(conn, telegram):  # noqa: F811
@@ -140,6 +146,7 @@ def test_a_pull_says_what_it_didnt_ask_for(conn, telegram):  # noqa: F811
     rep = _report(conn, iid)
     assert rep["skipped"] == {"saved_messages": 1, "bot": 1, "channel": 1, "group_size": 1, "excluded": 1}
     assert rep["read"] == {"direct": 2, "group": 2} and rep["not_pulled"] == {"off": 1, "deleted": 1}
+    assert not {7, 300, 1} & {cid for cid, _ in fake.min_ids}
     assert 100 not in {cid for cid, _ in fake.min_ids}  # kept out, so nothing of it is fetched
     assert conn.execute("SELECT chats_skipped FROM imports WHERE id = %s", (iid,)).fetchone()[0] == 5
     page = _page(iid)
@@ -147,6 +154,62 @@ def test_a_pull_says_what_it_didnt_ask_for(conn, telegram):  # noqa: F811
     assert "1 more chat in your Telegram list isn&#39;t switched on, so nothing was asked for. Choose what to pull" in page
     assert "1 chat you deleted was left alone." in page
     assert _client().get(f"/import/history/{iid}").text.count("Nightly pull") >= 1
+
+
+def test_a_pull_never_says_it_read_what_it_cant(conn, telegram):  # noqa: F811
+    """Channels, bots and Saved Messages switched on for exports still aren't fetched by a pull; nor, when each chat is
+    asked about, do they count as chats you could switch on."""
+    for kind in ("channels", "bots", "saved_messages"):
+        cfg.set_ui_setting(conn, f"filters.include_{kind}", True)
+    conn.commit()
+    e = _entities()
+    for selection, off in (("all_except", 0), ("ask", 2)):
+        cfg.set_ui_setting(conn, "import.platforms.telegram.selection", selection)
+        conn.commit()
+        fake = telegram(FakeTelegram([e[k] for k in ("me", "bot", "news", "crowd", "ana", "off")], {}))
+        iid = asyncio.run(ta.pull(conn, cfg.Config.load(conn)))["import_id"]
+        rep = _report(conn, iid)
+        assert rep["skipped"] == {"saved_messages": 1, "bot": 1, "channel": 1, "group_size": 1}
+        assert rep["not_pulled"].get("off", 0) == off and rep["read"].get("direct", 0) == 2 - off
+        assert {cid for cid, _ in fake.min_ids} == ({42, 43} if not off else set())
+        page = _page(iid)
+        assert "1 channel A Telegram pull doesn&#39;t read these. An uploaded export can bring them in." in page
+        assert "Import channels too" not in page
+
+
+def test_a_pull_that_failed_partway_doesnt_say_all_read(conn, telegram):  # noqa: F811
+    cfg.set_ui_setting(conn, "import.platforms.telegram.selection", "all_except")
+    conn.commit()
+    e = _entities()
+
+    class Broken(FakeTelegram):
+        def client_class(self):
+            Base = super().client_class()
+
+            class Client(Base):
+                async def iter_messages(self, ent, min_id=0, **kw):
+                    if ent.id == 43:
+                        raise RuntimeError("connection lost")
+                    async for m in Base.iter_messages(self, ent, min_id=min_id, **kw):
+                        yield m
+            return Client
+    telegram(Broken([e["ana"], e["off"], e["hikers"]], {42: [_msg(1)]}))
+    with pytest.raises(RuntimeError):
+        asyncio.run(ta.pull(conn, cfg.Config.load(conn)))
+    page = _page(conn.execute("SELECT max(id) FROM imports").fetchone()[0])
+    assert "It ended after 1 of the 3 chats it was asked for, so this counts only what it got to." in page
+    assert "1 chat found, 1 read: 1 one-to-one chat." in page and "all read" not in page
+
+
+def test_what_a_message_carries_has_its_own_name():
+    from telethon.tl.types import MessageMediaEmpty, MessageMediaWebPage
+    from tealeaves.importers.telegram_api import MEDIA_PARTS, _msg as parsed
+    assert parsed(_msg(1, text="see this", media=MessageMediaWebPage(webpage=None), photo="the preview's")).media_type is None
+    media = MessageMediaEmpty()
+    for part, kind in MEDIA_PARTS:
+        assert parsed(_msg(1, media=media, **{part: "x"})).media_type == kind
+    assert parsed(_msg(1, media=media, gif="x", video="x")).media_type == "animation"
+    assert parsed(_msg(1, media=media)).media_type == "file"
 
 
 def test_older_failed_running_and_repeated_imports_say_so(conn, tmp_path):
@@ -164,6 +227,9 @@ def test_older_failed_running_and_repeated_imports_say_so(conn, tmp_path):
         td.import_file(conn, bad, _config())
     failed = conn.execute("SELECT max(id) FROM imports").fetchone()[0]
     assert "Failed on" in _page(failed) and "It ended before it could count its chats" in _page(failed)
+    conn.execute("UPDATE imports SET chats_skipped = 14 WHERE id = %s", (failed,))
+    conn.commit()
+    assert "14 chats were skipped. This import is from before" in _page(failed)
     from tealeaves.importers.common import recover_interrupted, start_import
     running = start_import(conn, "telegram", "api", None, None)
     conn.commit()

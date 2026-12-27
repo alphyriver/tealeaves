@@ -76,6 +76,10 @@ class ImportStats:
     history_from: str | None = None                      # the setting that left older messages out, as it was
     new_people: set = field(default_factory=set)
 
+    def skip(self, platform_chat_id: str, why: str) -> None:
+        self.skipped[platform_chat_id] = why
+        self.chats_skipped = len(self.skipped)
+
     def saw(self, at: datetime) -> None:
         self.first = min(self.first or at, at)
         self.last = max(self.last or at, at)

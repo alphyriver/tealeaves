@@ -14,7 +14,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import auth, config as cfg, db, logs, runs, telegram_account as tg
 from .. import import_report, overview
-from .shared import render
+from .shared import _page_of, render
 from .status import _day_and_time, _problems
 
 log = logging.getLogger(__name__)
@@ -76,10 +76,21 @@ def one_import(request: Request, iid: int):
         if not found:
             return RedirectResponse("/import/history", status_code=303)
         i = found[0]
-        r = import_report.view(conn, i["report"], cfg.tz(cfg.Config.load(conn)))
+        r = import_report.view(conn, i["report"], cfg.tz(cfg.Config.load(conn)), i["source"] == "api")
     return render(request, "import_one.html", i=i, r=r, took=runs.took(i["started_at"], i["finished_at"]),
                   stopped=(i["error"] or "").startswith("interrupted"), rows=import_report.SAME_NAME_ROWS,
                   already=max(0, i["messages_seen"] - i["messages_new"] - i["messages_updated"]))
+
+
+@router.get("/import/history/{iid}/names", response_class=HTMLResponse)
+def import_names(request: Request, iid: int, page: int = 1):
+    """Everyone an import added who has the name of someone else (#404), 50 names to a page."""
+    with db.tx() as conn:
+        found = _imports(conn, 1, iid=iid)
+        r = import_report.view(conn, found[0]["report"], cfg.tz(cfg.Config.load(conn))) if found else None
+    if not r or not r["same_name"]:
+        return RedirectResponse(f"/import/history/{iid}" if found else "/import/history", status_code=303)
+    return render(request, "import_names.html", i=found[0], p=_page_of(r["same_name"], page))
 
 
 @router.get("/import", response_class=HTMLResponse)

@@ -140,24 +140,21 @@ def _peer_id(entity) -> str:
     return str(entity.id)
 
 
+# What Telethon finds in a message's media, the more exact first (a GIF is a video too), as a Desktop export names it.
+MEDIA_PARTS = (("voice", "voice_message"), ("sticker", "sticker"), ("photo", "photo"), ("video_note", "video_message"),
+               ("gif", "animation"), ("video", "video_file"), ("audio", "audio_file"), ("poll", "poll"),
+               ("geo", "location"), ("contact", "contact"))
+
+
 def _msg(m) -> ParsedMessage:
-    from telethon.tl.types import MessageService
+    from telethon.tl.types import MessageMediaWebPage, MessageService
 
     sender = f"user{m.sender_id}" if m.sender_id and m.sender_id > 0 else (str(m.sender_id) if m.sender_id else None)
     media = None
     if isinstance(m, MessageService):
         media = "service"
-    elif m.media is not None:
-        if m.voice:
-            media = "voice_message"
-        elif m.sticker:
-            media = "sticker"
-        elif m.photo:
-            media = "photo"
-        elif m.video:
-            media = "video_file"
-        else:
-            media = "file"
+    elif m.media is not None and not isinstance(m.media, MessageMediaWebPage):  # a link's preview comes with plain text
+        media = next((kind for part, kind in MEDIA_PARTS if getattr(m, part, None)), "file")
     sender_name = None
     if getattr(m, "sender", None) is not None:
         s = m.sender
@@ -196,7 +193,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
     restore = _cancel_on_sigterm()
     try:
         from ..privacy.forget import suppression_key
-        from ..telegram_account import record_dialog, selection, wanted
+        from ..telegram_account import pullable, record_dialog, selection, wanted
 
         mode = c.get("import.platforms.telegram.selection") or "all"
         include, exclude = selection(conn)
@@ -218,7 +215,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 return _left_alone(ent) is None
 
             def _left_alone(ent) -> str | None:
-                """Why this pull doesn't ask for a chat: off (not switched on), deleted or forgotten."""
+                """Why this pull doesn't ask for a chat: deleted, forgotten, or not chosen (off)."""
                 pid = _peer_id(ent)
                 if pid in deleted:
                     return "deleted"
@@ -249,7 +246,11 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 record_dialog(conn, pid, kind, title or None, count, getattr(dialog, "date", None))
                 conn.commit()
                 if not want:
-                    total.not_pulled[_left_alone(ent)] += 1
+                    why = _left_alone(ent)
+                    if why == "off" and (pid in kept_out or not pullable(kind, count, limit)):
+                        total.skip(pid, _never_pulled(kind, pid in kept_out, limit))  # no switch would bring it in
+                    else:
+                        total.not_pulled[why] += 1
                     continue
                 conn.execute("UPDATE imports SET current_chat = %s, chats_done = %s WHERE id = %s", (pid, done, iid))
                 conn.commit()
@@ -261,9 +262,9 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 # Record skipped chats without fetching any messages.
                 if (kind in ("channel", "bot", "saved") or pid in kept_out
                         or (kind == "group" and count is not None and count > limit)):
-                    total.add(write_chats(conn, "telegram", "api", [base], me_id, iid, c))
+                    write_chats(conn, "telegram", "api", [base], me_id, iid, c)
+                    total.skip(pid, _never_pulled(kind, pid in kept_out, limit))
                     continue
-                total.chats[pid] = kind  # read, whether or not there is anything new in it
                 # Start from the newest message older than the recheck window, so edits made in the
                 # last few days are fetched again and update the stored copy.
                 row = conn.execute(
@@ -295,6 +296,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 if page:
                     _write_page(conn, base, page, me_id, iid, c, total)
                     page = []
+                total.chats[pid] = kind  # read to its end, whether or not there was anything new in it
             _progress_end(conn, iid, done)
             finish_import(conn, iid, total, "done")
             queue_post_import(conn, iid, total)
@@ -400,6 +402,11 @@ async def _pull_photos(client, conn, seen: dict) -> None:
 def _photo_id(entity) -> int | None:
     """Telegram's id for an account's current picture; None without one."""
     return getattr(getattr(entity, "photo", None), "photo_id", None)
+
+
+def _never_pulled(kind: str, kept_out: bool, limit: int) -> str:
+    """Why a pull fetches nothing from a chat it can't read, or that you keep out: a reason as chats.skipped_reason has."""
+    return "excluded" if kept_out else {"saved": "saved_messages", "group": f"group_size>{limit}"}.get(kind, kind)
 
 
 def _progress_end(conn, iid: int, done: int) -> None:

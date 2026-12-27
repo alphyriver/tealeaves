@@ -10,12 +10,12 @@ from .. import people_actions
 SKIPPED = {
     "group_size": ("group over the size limit", "groups over the size limit", "More than {limit} people.",
                    "/settings/importing#group_limit", "Change the limit"),
-    "channel": ("channel", "channels", "Channels aren't imported unless you ask for them.",
+    "channel": ("channel", "channels", "Left out of an export unless you ask for them.",
                 "/settings/importing#also", "Import channels too"),
-    "bot": ("chat with a bot", "chats with bots", "Chats with bots aren't imported unless you ask for them.",
+    "bot": ("chat with a bot", "chats with bots", "Left out of an export unless you ask for them.",
             "/settings/importing#also", "Import bots too"),
-    "saved_messages": ("chat with yourself", "chats with yourself", "Saved Messages aren't imported unless you ask for them.",
-                       "/settings/importing#also", "Import Saved Messages too"),
+    "saved_messages": ("chat with yourself", "chats with yourself", "Saved Messages are left out of an export unless you "
+                       "ask for them.", "/settings/importing#also", "Import Saved Messages too"),
     "excluded": ("chat kept out by you", "chats kept out by you", "Nothing is added to a chat you keep out.",
                  "/chats?show=out", "See the chats kept out"),
     "deleted": ("chat you deleted", "chats you deleted", "A chat you deleted here isn't stored again.",
@@ -23,6 +23,10 @@ SKIPPED = {
     "forgotten": ("chat with someone you asked to forget", "chats with people you asked to forget",
                   "Nothing is stored about someone you asked to forget.", None, None),
 }
+
+# A pull never reads these kinds, whatever the setting for exports says.
+NOT_BY_PULL = ("channel", "bot", "saved_messages")
+PULL_WHY = ("A Telegram pull doesn't read these. An uploaded export can bring them in.", "/import#upload", "Upload an export")
 
 # Content that isn't text, by the media types the importers store
 UNREAD = {"photo": ("photo", "photos"), "voice_message": ("voice message", "voice messages"),
@@ -50,8 +54,8 @@ def _day(stamp: str | None, tz) -> str:
     return f"{d:%-d %b %Y}" if d else ""
 
 
-def view(conn, rep: dict | None, tz) -> dict | None:
-    """The report as the page shows it, or None for an import without one."""
+def view(conn, rep: dict | None, tz, pull: bool = False) -> dict | None:
+    """The report as the page shows it, or None for an import without one. pull: it came from Telegram itself."""
     if not rep:
         return None
     read, skipped, unread = rep.get("read") or {}, rep.get("skipped") or {}, rep.get("unread") or {}
@@ -65,6 +69,8 @@ def view(conn, rep: dict | None, tz) -> dict | None:
     rows = []
     for why, n in sorted(skipped.items(), key=lambda x: (-x[1], x[0])):
         one, many, because, href, link = SKIPPED.get(why, ("other chat", "other chats", "", None, None))
+        if pull and why in NOT_BY_PULL:
+            because, href, link = PULL_WHY
         rows.append({"why": why, "what": _count(n, (one, many)), "because": because.format(limit=rep.get("group_limit")),
                      "href": href, "link": link})
     since = rep.get("history_from")
