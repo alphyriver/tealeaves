@@ -814,12 +814,15 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
             llm.http.close()
         now = datetime.now(timezone.utc)
         rows = conn.execute(
-            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary', {SUMMARY_READ},
-                       e.vector <=> %s::vector AS distance
-                FROM embeddings e JOIN ({_replace_select(_SUMMARY_FROM)}) q ON q.sid = e.ref_id AND q.fid = e.finding_id
-                JOIN findings f ON f.id = q.fid JOIN sessions s ON s.id = q.sid
-                WHERE e.scope = 'session' AND e.model = %s AND e.embedding_model_id = %s
-                ORDER BY distance, s.id LIMIT %s""",
+            # Every distance is worked out before the sort, as for a question (llm_jobs._closest): the vector index would
+            # pick its nearest few first, and those can all be an earlier model's or another person's.
+            f"""WITH fits AS MATERIALIZED (
+                  SELECT q.sid, q.fid, e.vector <=> %s::vector AS distance
+                  FROM embeddings e JOIN ({_replace_select(_SUMMARY_FROM)}) q ON q.sid = e.ref_id AND q.fid = e.finding_id
+                  WHERE e.scope = 'session' AND e.model = %s AND e.embedding_model_id = %s)
+                SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary', {SUMMARY_READ}, distance
+                FROM (SELECT * FROM fits ORDER BY distance, sid LIMIT %s) near
+                JOIN findings f ON f.id = near.fid JOIN sessions s ON s.id = near.sid ORDER BY distance, s.id""",
             (json.dumps(vector), pid, pid, llm.embed_alias, model, SEARCH_MATCHES)).fetchall()
         replaced = embedding.being_replaced(conn, llm.embed_alias)
         page, more = _page(rows, cursor)

@@ -261,8 +261,8 @@ def _indexing_again(on: bool) -> None:
         conn.execute("""UPDATE findings SET input_ref = input_ref #- '{fit,not_indexed}'
                         WHERE id = (SELECT finding_id FROM questions WHERE id = 1)""")
         if on:
-            new = conn.execute("""INSERT INTO embedding_models (name, current_since)
-                                  VALUES ('openai/another-embedder', now()) RETURNING id""").fetchone()[0]
+            new = conn.execute("""INSERT INTO embedding_models (name, current_since, alias)
+                                  VALUES ('openai/another-embedder', now(), 'local-embed') RETURNING id""").fetchone()[0]
             conn.execute("UPDATE embeddings SET embedding_model_id = %s WHERE id %% 3 = 0", (new,))
             conn.execute("""UPDATE findings SET input_ref = jsonb_set(input_ref, '{fit,not_indexed}', '3')
                             WHERE id = (SELECT finding_id FROM questions WHERE id = 1)""")

@@ -398,8 +398,8 @@ def seed(today: date | None = None) -> dict:
                          "topics": ["recipes", "work trips"]}))).fetchone()[0]
         conn.execute("UPDATE findings SET superseded_by = %s WHERE id = %s", (newer, priya_read[0][1]))
         # Every current summary is indexed for search, as the worker's embedding job leaves them (made-up vectors).
-        embedder = conn.execute("""INSERT INTO embedding_models (name, revision, current_since)
-                                   VALUES ('ollama/bge-m3', '790764642607', now()) RETURNING id""").fetchone()[0]
+        embedder = conn.execute("""INSERT INTO embedding_models (name, revision, current_since, alias)
+                                   VALUES ('ollama/bge-m3', '790764642607', now(), 'local-embed') RETURNING id""").fetchone()[0]
         for i, (sid, fid) in enumerate(conn.execute(
                 "SELECT session_id, id FROM findings WHERE kind = 'summary' AND superseded_by IS NULL ORDER BY id")):
             vector = [0.0] * 1024

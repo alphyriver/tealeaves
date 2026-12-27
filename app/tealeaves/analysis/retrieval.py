@@ -26,7 +26,8 @@ QUERIES = {
                     "and how they were handled",
 }
 DEFAULT_SESSIONS = 200
-_query_cache: dict[tuple[int, str], list[float]] = {}  # by the embedding model that made it (#390) and the job
+# By the gateway's name for the embedding model, the model that made it (#390) and the job.
+_query_cache: dict[tuple[str, int, str], list[float]] = {}
 
 
 def on(c) -> bool:
@@ -43,10 +44,10 @@ def limit(c) -> int:
 def _query_vector(conn, llm, job_type: str) -> tuple[int, list[float]]:
     """(the embedding model in place, what the job looks for as its vector)."""
     model = embedding.resolve(conn, llm)
-    if (model, job_type) not in _query_cache:
+    if (llm.embed_alias, model, job_type) not in _query_cache:
         model, (vector,) = embedding.vectors(conn, llm, [QUERIES[job_type]])
-        _query_cache[(model, job_type)] = vector
-    return model, _query_cache[(model, job_type)]
+        _query_cache[(llm.embed_alias, model, job_type)] = vector
+    return model, _query_cache[(llm.embed_alias, model, job_type)]
 
 
 def spread(items: list, n: int) -> list:
@@ -70,11 +71,14 @@ def choose(conn, llm, job_type: str, sessions: list[tuple], n: int) -> tuple[lis
     ids = [s[0] for s in sessions]
     model, vector = _query_vector(conn, llm, job_type)
     rows = conn.execute(
-        """SELECT e.ref_id FROM embeddings e
-           JOIN findings f ON f.id = e.finding_id AND f.kind = 'summary' AND f.superseded_by IS NULL
-           WHERE e.scope = 'session' AND e.model = %s AND e.embedding_model_id = %s AND e.ref_id = ANY(%s)
-           ORDER BY e.vector <=> %s::vector LIMIT %s""",
-        (llm.embed_alias, model, ids, json.dumps(vector), want_match)).fetchall()
+        # Every distance is worked out before the sort: the vector index would pick its nearest few before the filters
+        # apply, and those can all be an earlier model's or other people's.
+        """WITH fits AS MATERIALIZED (
+             SELECT e.ref_id, e.vector <=> %s::vector AS distance FROM embeddings e
+             JOIN findings f ON f.id = e.finding_id AND f.kind = 'summary' AND f.superseded_by IS NULL
+             WHERE e.scope = 'session' AND e.model = %s AND e.embedding_model_id = %s AND e.ref_id = ANY(%s))
+           SELECT ref_id FROM fits ORDER BY distance, ref_id LIMIT %s""",
+        (json.dumps(vector), llm.embed_alias, model, ids, want_match)).fetchall()
     matched = {r[0] for r in rows}
     rest = [s for s in sessions if s[0] not in matched]
     spread_part = spread(rest, n - len(matched))

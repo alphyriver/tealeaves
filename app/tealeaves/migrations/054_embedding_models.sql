@@ -2,13 +2,15 @@
 -- (local-embed), which stays the same when another model is put behind it, so vectors of two models were compared
 -- as if one had made them. name is the model the gateway sends that name to; revision is what the model server
 -- says about its weights, where it says anything. current_since is when it was last found in place: the newest is the
--- model in use, and a row without one was only seen in the record of an earlier run.
+-- model in use, and a row without one was only seen in the record of an earlier run. alias is the gateway's name for it
+-- then: what is known of the model behind one name says nothing about another name's.
 CREATE TABLE embedding_models (
     id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     name          text NOT NULL,
     revision      text,
     first_seen    timestamptz NOT NULL DEFAULT now(),
     current_since timestamptz,
+    alias         text,
     UNIQUE NULLS NOT DISTINCT (name, revision)
 );
 REVOKE ALL ON embedding_models FROM grafana_ro;

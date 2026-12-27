@@ -384,22 +384,19 @@ class LLM:
 
     def embed_identity(self) -> tuple[str | None, str | None]:
         """(model, revision) behind the embedding alias now (runs.model_behind). (None, None) when the gateway answers
-        but doesn't name it: another gateway, a key that may not ask, a list without the alias (as while it starts), or
-        one that takes too long. A gateway that doesn't answer raises ModelServerDown."""
+        but doesn't name it: another gateway, a key that may not ask, an error, a list without the alias (as while it
+        starts), or one that takes too long. The embedding call itself then shows whether it is down. One that can't be
+        reached raises ModelServerDown."""
         from . import runs
         try:
             routes = runs.read_routes(self.c, timeout=self._routes_timeout)
-        except httpx.TimeoutException:  # slow to list its models isn't down: the embedding call itself tells that
+        except httpx.TimeoutException:
             self._routes_timeout = ROUTES_AGAIN_TIMEOUT
             return None, None
-        except httpx.HTTPStatusError as e:
-            if e.response.status_code >= 500:
-                raise ModelServerDown(f"the model gateway isn't answering ({e.response.status_code})") from e
+        except (httpx.HTTPStatusError, ValueError):
             return None, None
         except httpx.HTTPError as e:
             raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}") from e
-        except ValueError:
-            return None, None
         try:
             served = runs.model_server_models(self.c)
         except ValueError:  # a kind of server it doesn't know

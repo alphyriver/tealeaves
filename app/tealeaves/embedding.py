@@ -65,20 +65,21 @@ def _record(conn, model: str, revision: str | None) -> int:
 
 def resolve(conn, llm, queue: bool = True) -> int:
     """The id of the model behind the alias now, recorded as the current one; a change queues the indexing (not with
-    queue=False, for the indexing itself). A gateway that answers without naming the model leaves the one recorded.
+    queue=False, for the indexing itself). A gateway that answers without naming the model leaves the one recorded, if
+    that was for the same alias: another alias (analysis.models.embed) may be another model.
     Raises ModelServerDown when the gateway doesn't answer: which vectors may be used isn't known then. A change is
     committed at once, so that no other session waits on it while this one's model call runs."""
     model, revision = llm.embed_identity()
     before = current(conn)
-    if before is not None and (model is None or _is(conn, before, model, revision)):
+    if _for(conn, before, llm.embed_alias) and (model is None or _is(conn, before, model, revision)):
         return before
     conn.execute("SELECT pg_advisory_xact_lock(%s)", (RECORD_LOCK,))
     before = current(conn)  # another process may have recorded it while this one waited
     first = conn.execute("SELECT NOT EXISTS (SELECT 1 FROM embedding_models)").fetchone()[0]
-    c = cfg.Config.load(conn)
-    if model is None and before is not None:
+    c, same_alias = cfg.Config.load(conn), _for(conn, before, llm.embed_alias)
+    if model is None and same_alias:
         found = before
-    elif before is not None and _name_learnt(conn, before, llm.embed_alias, model, revision):
+    elif same_alias and _name_learnt(conn, before, llm.embed_alias, model, revision):
         found = before
     else:
         if model is None:  # nothing to go by but the last indexing run's record, or the alias itself
@@ -88,14 +89,21 @@ def resolve(conn, llm, queue: bool = True) -> int:
         found = _record(conn, model, revision)
     if first:
         _adopt(conn, c, llm.embed_alias, found)
-    if found != before:
-        conn.execute("UPDATE embedding_models SET current_since = clock_timestamp() WHERE id = %s", (found,))
+    if found != before or not same_alias:
+        conn.execute("UPDATE embedding_models SET current_since = clock_timestamp(), alias = %s WHERE id = %s",
+                     (llm.embed_alias, found))
         if before is not None:
             log.warning("the embedding model is now %s; the search index is made again with it", model)
         if queue and c.get("analysis.embeddings", True) and unindexed(conn, llm.embed_alias):
             jobs.enqueue(conn, "embed_sessions", {}, priority=PRIORITY)
     conn.commit()
     return found
+
+
+def _for(conn, model_id: int | None, alias: str) -> bool:
+    """Whether a recorded model is the one behind this alias."""
+    return model_id is not None and conn.execute(
+        "SELECT alias FROM embedding_models WHERE id = %s", (model_id,)).fetchone()[0] == alias
 
 
 def _is(conn, model_id: int, model: str, revision: str | None) -> bool:
@@ -185,13 +193,14 @@ def being_replaced(conn, alias: str) -> bool:
 def queue_missing(conn, alias: str) -> None:
     """Queue the indexing when a conversation has no vector and no indexing waits or runs: a job that failed for good
     would leave search without them. One that fails again waits twice as long each time, so a model that can't be used
-    (another number of dimensions, say) isn't loaded all day; another model starts its own at once (resolve)."""
+    (another number of dimensions, say) isn't loaded all day. Another model starts its own at once (resolve), and only
+    what failed since it is in place counts."""
     waits, tries, since = conn.execute(
         """SELECT count(*) FILTER (WHERE status NOT IN ('done', 'failed')),
-                  count(*) FILTER (WHERE status = 'failed' AND id > coalesce(done, 0)),
-                  extract(epoch FROM now() - max(finished_at) FILTER (WHERE status = 'failed' AND id > coalesce(done, 0)))
-           FROM jobs, (SELECT max(id) AS done FROM jobs WHERE type = 'embed_sessions' AND status = 'done') last
-           WHERE type = 'embed_sessions'""").fetchone()
+                  count(*) FILTER (WHERE failed), extract(epoch FROM now() - max(finished_at) FILTER (WHERE failed))
+           FROM (SELECT status, finished_at, status = 'failed' AND finished_at > (SELECT max(current_since) FROM embedding_models)
+                          AND id > coalesce((SELECT max(id) FROM jobs WHERE type = 'embed_sessions' AND status = 'done'), 0) AS failed
+                 FROM jobs WHERE type = 'embed_sessions') j""").fetchone()
     if waits or (tries > 1 and since < min(CHECK_SECONDS * 2 ** min(tries - 1, 20), RETRY_AT_MOST)):
         return
     if unindexed(conn, alias):

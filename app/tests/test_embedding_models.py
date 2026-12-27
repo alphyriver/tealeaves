@@ -93,9 +93,9 @@ def test_the_client_tells_a_gateway_that_is_down_from_one_that_doesnt_say(monkey
     refused = httpx.HTTPStatusError("no", request=request, response=httpx.Response(403, request=request))
     assert answers(refused) == answers(ValueError("a web page")) == answers(httpx.ReadTimeout("slow")) == (None, None)
     broken = httpx.HTTPStatusError("no", request=request, response=httpx.Response(502, request=request))
-    for error in (broken, httpx.ConnectError("refused")):
-        with pytest.raises(ModelServerDown):
-            answers(error)
+    assert answers(broken) == (None, None)   # the embedding call shows whether it is down
+    with pytest.raises(ModelServerDown):
+        answers(httpx.ConnectError("refused"))
     monkeypatch.undo()
     monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(200, json=["x"], request=request))
     assert LLM(_cfg(llm__model_server__kind="other")).embed_identity() == (None, None)
@@ -164,6 +164,61 @@ def test_no_old_vector_or_cached_query_is_used_after_the_model_changes(conn, cha
     assert len(ask.get(conn, qid)["read"]) == 4 and ask.get(conn, qid)["fit"]["not_indexed"] == 0
     conn.commit()
     assert "embedding model changed" not in client.get("/ask").text
+
+
+@needs_db
+def test_many_nearer_vectors_of_the_old_model_dont_crowd_out_the_new_ones(conn, chat, tmp_path, monkeypatch):
+    """The vector index picks its nearest few dozen before any filter applies. While the index is made again, those can
+    all be the old model's, and the search would come back empty."""
+    from cryptography.fernet import Fernet
+    from tealeaves import db, embedding
+    from tealeaves.analysis import llm_jobs, retrieval
+    from tealeaves.mcp_server import server
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    _chat_id, _pid, sids = chat
+    old, new = embedding.resolve(conn, Embedder()), Embedder(NEW, vector=_axis(0, lean=1.0))
+    llm_jobs.job_embed_sessions(_ctx(conn, llm=new), {})
+    for n in range(150):
+        conn.execute("""INSERT INTO embeddings (scope, ref_id, model, vector, embedding_model_id)
+                        VALUES ('session', %s, 'local-embed', %s::vector, %s)""", (9000 + n, json.dumps(_axis(0, n / 1e6)), old))
+    conn.commit()
+    new.vector, new.http = _axis(0), type("Http", (), {"close": lambda self: None})()   # a question as near as can be to the old ones
+    planner = {"enable_seqscan": "off", "enable_sort": "off", "enable_bitmapscan": "off"}   # as with a large table
+    monkeypatch.setenv("PGOPTIONS", " ".join(f"-c {k}={v}" for k, v in planner.items()))
+    with db.connect() as own:
+        assert "embeddings_hnsw" in str(own.execute(
+            "EXPLAIN SELECT id FROM embeddings ORDER BY vector <=> %s::vector LIMIT 5", (json.dumps(_axis(0)),)).fetchall())
+        assert retrieval.choose(own, new, "person_labels", [(s, None) for s in sids], 3)[1]["by_match"] == 1
+    monkeypatch.setattr("tealeaves.llm.LLM", lambda c, conn=None: new)
+    monkeypatch.setattr(server, "_gate", lambda conn, c: None)
+    assert server.search(query="lunch")["total"] == 4
+
+
+@needs_db
+def test_another_alias_never_gets_the_recorded_model_of_the_one_before(conn, chat, monkeypatch):
+    """analysis.models.embed names another alias, and the gateway doesn't say which model that is."""
+    from tealeaves import embedding
+    from tealeaves.analysis import llm_jobs, retrieval
+    _chat_id, _pid, sids = chat
+    sessions = [(s, None) for s in sids]
+    llm_jobs.job_embed_sessions(_ctx(conn, llm=Embedder()), {})
+    first = embedding.current(conn)
+    retrieval.choose(conn, Embedder(), "person_labels", sessions, 3)
+    other = _real(monkeypatch, (401, b"{}"))
+    other.embed_alias = "my-embed"
+    assert retrieval.choose(conn, other, "person_labels", sessions, 3)[1]["by_match"] == 0
+    assert other.asked == [retrieval.QUERIES["person_labels"]]   # its own vector, not the cached one
+    now = embedding.current(conn)
+    assert now != first and embedding.name(conn, now) == "my-embed" and _waiting(conn) == [(55,)]
+    # Two aliases for one model share the record, and still not the query's vector.
+    same = Embedder(OLD)
+    same.embed_alias = "another-name"
+    assert embedding.resolve(conn, same) == first == embedding.current(conn)
+    retrieval.choose(conn, same, "person_labels", sessions, 3)
+    assert same.asked == [retrieval.QUERIES["person_labels"]]
+    same.embed_identity = lambda: (None, None)
+    assert embedding.resolve(conn, same) == first
 
 
 @needs_db
@@ -256,7 +311,7 @@ def _odd():
             "null": (200, b'{"data": null}'), "no list": (200, b'{"error": "starting"}'), "a page": (200, b"<html>"),
             "odd parameters": (200, b'{"data": [{"model_name": "local-embed", "litellm_params": "x"}]}'),
             "another alias": (200, b'{"data": [{"model_name": "local-reader", "litellm_params": {"model": "x"}}]}'),
-            "a timeout": httpx.ReadTimeout("slow")}
+            "a timeout": httpx.ReadTimeout("slow"), "500": (500, b"{}"), "503": (503, b"down")}
 
 
 @needs_db
@@ -372,6 +427,7 @@ def test_the_worker_queues_an_indexing_that_failed_for_good(conn, chat, monkeypa
                         WHERE status = 'pending'""", (minutes,))
         embedding.check(conn, _cfg())
         return _waiting(conn) == [(55,)]
+    conn.execute("UPDATE embedding_models SET current_since = current_since - interval '9 days'")
     assert not next_try(9) and conn.execute("UPDATE jobs SET finished_at = now() - interval '11 minutes'").rowcount == 2
     embedding.check(conn, _cfg())
     assert _waiting(conn) == [(55,)]          # twice as long after the second
@@ -384,6 +440,14 @@ def test_the_worker_queues_an_indexing_that_failed_for_good(conn, chat, monkeypa
     conn.execute("UPDATE jobs SET status = 'done' WHERE status = 'pending'")
     embedding.check(conn, _cfg())
     assert _waiting(conn) == [(55,)]          # one that went well starts the count again
+    # What failed under the model before it doesn't make a new one wait.
+    conn.execute("DELETE FROM jobs")
+    conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, finished_at) SELECT 'gpu', 'embed_sessions', 'k', 'failed',
+                    now() - interval '10 minutes' FROM generate_series(1, 10)""")
+    conn.execute("UPDATE embedding_models SET current_since = now() - interval '5 minutes' WHERE name = %s", (NEW[0],))
+    conn.execute("INSERT INTO jobs (queue, type, dedupe_key, status, finished_at) VALUES ('gpu', 'embed_sessions', 'k', 'failed', now())")
+    embedding.check(conn, _cfg())
+    assert _waiting(conn) == [(55,)]
     conn.execute("DELETE FROM jobs")
     conn.execute("DELETE FROM findings")   # nothing to index
     embedding.check(conn, _cfg())
