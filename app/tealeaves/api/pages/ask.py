@@ -1,13 +1,14 @@
 """Ask, and the page of one conversation."""
 from __future__ import annotations
 
+from datetime import datetime
 from urllib.parse import quote_plus
 from zoneinfo import ZoneInfo
 
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, config as cfg, db, embedding, llm as llm_client
+from ... import ask as ask_store, config as cfg, db, embedding, llm as llm_client, schedules
 from ...privacy import gate
 from .shared import render, _tz_name
 from .status import _gpu_paused
@@ -94,8 +95,8 @@ def ask_question(request: Request, qid: int):
         ahead = ask_store.jobs_ahead(conn, q["job_id"]) if q["state"] == "waiting" else 0
         hold = _gpu_paused(conn, tz) if q["state"] == "waiting" else None
         c = cfg.Config.load(conn)
-        hours, indexing = c.get("analysis.llm_hours"), c.get("analysis.embeddings", True)
-        refused = gate.embedding_refused(conn, c)
+        hours = schedules.analysis(c, datetime.now(tz)) if q["state"] == "waiting" else None
+        indexing, refused = c.get("analysis.embeddings", True), gate.embedding_refused(conn, c)
     q["asked"] = q["asked"].astimezone(tz)
     if q["answered"]:
         q["answered"] = q["answered"].astimezone(tz)
@@ -104,7 +105,8 @@ def ask_question(request: Request, qid: int):
     cited = [convs[s] for s in q["cited"] if s in convs]
     others = sorted((c for s, c in convs.items() if s not in q["cited"]), key=lambda c: c["started"])
     return render(request, "ask_question.html", q=q, cited=cited, others=others,
-                  missing=len(q["read"]) - len(convs), ahead=ahead, hold=hold, llm_hours=hours, indexing=indexing, refused=refused)
+                  missing=len(q["read"]) - len(convs), ahead=ahead, hold=hold, hours=hours, tz=str(tz), indexing=indexing,
+                  refused=refused)
 
 
 @router.post("/ask/{qid}/delete")

@@ -12,6 +12,8 @@ At `BACKUP_AT` (02:30 by default, in `TZ`, which is UTC unless `.env` sets it, f
 4. deletes all but the newest 7 daily and 4 weekly copies. `BACKUP_KEEP_DAILY` (at least 1) and `BACKUP_KEEP_WEEKLY` (0 for none) in `.env` change how many; run `docker compose up -d backup` after changing them;
 5. records the backup's start, end and size, or why it failed, in the `backups` table.
 
+**Settings > Schedules** shows when the next one runs and in which time zone, and says so when that isn't the one the rest of tealeaves uses.
+
 The Status page shows when the last database backup finished and how large it was. It warns when the last try failed, or when the newest good backup is 2 days old or more. A backup still marked as running after 6 hours counts as failed.
 
 The backup holds the database and nothing else. If you lose the server, you also need the backup file itself, the private key that opens it, `pseudonym.key`, `session.key`, your `.env` (and `config/config.yaml` and your own LiteLLM file on an older install), the keys from other services in `secrets/`, and, where you use them, the pictures in S3 and the name model. **See what else a recovery needs** on Status opens a checklist of what your install needs, with what the backup has and what it doesn't. The app can't see what you keep elsewhere, so the list can't say whether you have a copy. You can record there when you last [tried a restore](#restoring); after six months the page says how long ago that was.
@@ -132,6 +134,7 @@ To recover it, put the copy in `secrets/pseudonym.key` on the new server before 
 4. starts a second, empty Postgres from the image, as on a new server. It checks that the dashboards' role is there, runs `roles.sql` again, restores the backup in one transaction, and compares the row counts. Then it starts the app on it and checks four things. The dashboards' role reads the counts through its views. It is refused message text. Signing in as the admin shows the chats and their messages. An import adds new messages;
 5. adds old copies and backs up again, and checks that only the newest 7 daily and 4 weekly are left;
 6. leaves a half-written `.part` file and backs up again, and checks that it is gone;
-7. runs `once` without a key, and with a post-quantum key, and checks that each try is recorded as failed and no file is written.
+7. starts the service itself, lets it make a nightly backup, and runs `once` beside it, as you would before an update;
+8. runs `once` without a key, and with a post-quantum key, and checks that each try is recorded as failed and no file is written.
 
 Run it from `app/` with docker and the app installed: `bash tools/check_backup.sh`.

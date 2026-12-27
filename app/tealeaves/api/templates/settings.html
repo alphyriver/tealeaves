@@ -2,8 +2,8 @@
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% set signin_page = sec.id == 'signin' %}
 <div class="settings wide{{ ' index' if index }}">
-<p class="lede on-wide">How tealeaves imports, analyses and shares, in five sections. Changes apply from the next run.</p>
-<p class="lede on-phone">Five sections. Each shows what is set now.</p>
+<p class="lede on-wide">How tealeaves imports, analyses and shares, in six sections. Changes apply from the next run.</p>
+<p class="lede on-phone">Six sections. Each shows what is set now.</p>
 <div class="settings-body">
 <nav class="sections" aria-label="Settings sections"><ul>
 {% for s in sections %}<li><a href="/settings/{{ s.id }}"{% if s.id == sec.id or (signin_page and s.id == 'account') %} aria-current="{{ 'true' if signin_page else 'page' }}"{% endif %}>
@@ -44,6 +44,14 @@
 <input type="date" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ v or '' }}" aria-label="{{ f.label }}"{{ off }}>
 {%- elif f.kind == 'time' -%}
 <input type="time" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ sp.daily_time(v) or '' }}" aria-label="{{ f.label }}"{{ off }}>
+{%- elif f.kind == 'hours' -%}
+{% set two = sp.hours(v) %}
+<fieldset class="radios"><legend class="visually-hidden">{{ f.label }}</legend>
+<label class="tick"><input type="radio" name="{{ f.key }}" value="any"{{ ' checked' if not two }}{{ off }}> Whenever there's work</label>
+<label class="tick"><input type="radio" name="{{ f.key }}" value="between"{{ ' checked' if two }}{{ off }}> Only between</label>
+<span class="between"><input type="time" id="{{ fid(f) }}" name="{{ f.key }}.from" value="{{ (two or sp.HOURS)[0] }}" aria-label="From"{{ off }}> and
+<input type="time" name="{{ f.key }}.to" value="{{ (two or sp.HOURS)[1] }}" aria-label="To"{{ off }}></span>
+</fieldset>
 {%- elif f.kind == 'text_list' -%}
 <input type="text" id="{{ fid(f) }}" name="{{ f.key }}" value="{{ (v or [])|join(', ') }}" aria-label="{{ f.label }}"{{ off }}>
 {%- else -%}
@@ -71,6 +79,20 @@
 <p>{{ signin_now }}. <a href="/settings/signin">Manage sign-in</a></p>
 {%- elif r.id == 'tg_chats' -%}
 <p><a href="/chats">Choose chats</a></p>
+{%- elif r.id == 'time_zone' -%}
+<p><b>{{ tz }}</b>, where it is {{ at.now }} now</p>
+<p class="note">{% if at.zone_from %}Set in {{ at.zone_from }}.{% else %}The default, as none is set.{% endif %} To change it, set <code>TEALEAVES__TIMEZONE</code> in <code>.env</code> and run <code>docker compose up -d</code>.</p>
+{%- elif r.id == 'backups' -%}
+{% if at.backup and at.backup.problem %}<p>Not running</p>
+<p class="note warn">The backup service stopped: {{ at.backup.problem }}. Correct it in <code>.env</code> and run <code>docker compose up -d</code>.</p>
+{% elif at.backup %}<p>Every night at {{ at.backup.at }}, {{ at.backup.tz }} time</p>
+{% if at.backup.silent %}<p class="note warn">Nothing has been heard from the backup service since {{ at.backup.silent }}, so the next backup may not come. Check that it is running. <a href="/status">See the last backup</a></p>
+{% else %}<p class="note">Next: {{ at.backup.next }}{{ ', ' ~ tz ~ ' time' if at.backup.differs }}. <a href="/status">See the last backup</a></p>{% endif %}
+{% if at.backup.failed %}<p class="note warn">The last backup failed. <a href="/status">Status</a> says why.</p>{% endif %}
+{% if at.backup.unknown %}<p class="note warn">The backup service doesn't know the time zone {{ at.backup.unknown }}, so it uses UTC. Set <code>TZ</code> in <code>.env</code> to one it knows, such as <code>Europe/Berlin</code>, and run <code>docker compose up -d</code>.</p>
+{% elif at.backup.differs %}<p class="note warn">Backups use another time zone than the rest of tealeaves. For the same one, set <code>TZ={{ tz }}</code> in <code>.env</code> and run <code>docker compose up -d</code>.</p>{% endif %}
+{% else %}<p>Not known yet</p>
+<p class="note">The backup service says when it runs once it has started. <a href="/status">See the last backup</a></p>{% endif %}
 {%- elif r.id == 'events' -%}
 <label class="tick off"><input type="checkbox" disabled> Available after the test</label>
 {%- elif not one -%}
@@ -78,7 +100,8 @@
 <div class="kv">{% for f in r.fields %}{% if f.kind in ('bool', 'tick') %}<div class="whole">{{ control(f) }}</div>{% else %}<label for="{{ fid(f) }}">{{ f.label }}{{ chip(f) }}</label>{{ control(f) }}{% endif %}{% endfor %}</div>
 {%- else -%}
 {{ control(r.fields[0]) }}
-{%- if r.id == 'pull_time' %}<p class="note">{{ tz }} time.{% if not nightly %} Nightly pulls are off. <a href="/import#telegram">Turn nightly pulls on</a>{% endif %}</p>{% endif %}
+{%- if r.id == 'pull_time' %}<p class="note">{{ tz }} time. {% if not at.pull %}The schedule {{ at.pull_schedule }} can't be read, so no pull runs by itself. Choose a time.{% elif nightly and not telegram %}Pulls wait until Telegram is connected. <a href="/import#telegram">Connect Telegram</a>{% elif nightly %}Next: {{ at.pull }}.{% else %}Nightly pulls are off. <a href="/import#telegram">Turn nightly pulls on</a>{% endif %}</p>
+{%- elif r.id == 'llm_hours' %}<p class="note">{{ tz }} time. {% if not at.hours %}Jobs may run now.{% elif at.hours.open %}Jobs may run now, until {{ at.hours.next }}.{% else %}Next: {{ at.hours.next }}.{% endif %}</p>{% endif %}
 {%- endif -%}
 </div>
 </div>
