@@ -17,7 +17,7 @@ import logging
 import psycopg
 
 from . import config as cfg, jobs, logs
-from .llm import LLM, LLMError, ModelServerDown
+from .llm import LLM, LLMError, ModelServerDown, embed_alias
 
 log = logging.getLogger(__name__)
 DIMENSIONS = 1024  # of the vector column
@@ -68,7 +68,8 @@ def resolve(conn, llm, queue: bool = True) -> int:
     queue=False, for the indexing itself). A gateway that answers without naming the model leaves the one recorded, if
     that was for the same alias: another alias (analysis.models.embed) may be another model.
     Raises ModelServerDown when the gateway doesn't answer: which vectors may be used isn't known then. A change is
-    committed at once, so that no other session waits on it while this one's model call runs."""
+    committed at once, so that no other session waits on it while this one's model call runs. A job that began before
+    analysis.models.embed was changed carries on with its own alias, and that model isn't made the current one again."""
     model, revision = llm.embed_identity()
     before = current(conn)
     if _for(conn, before, llm.embed_alias) and (model is None or _is(conn, before, model, revision)):
@@ -89,7 +90,7 @@ def resolve(conn, llm, queue: bool = True) -> int:
         found = _record(conn, model, revision)
     if first:
         _adopt(conn, c, llm.embed_alias, found)
-    if found != before or not same_alias:
+    if (found != before or not same_alias) and (first or llm.embed_alias == embed_alias(c)):
         conn.execute("UPDATE embedding_models SET current_since = clock_timestamp(), alias = %s WHERE id = %s",
                      (llm.embed_alias, found))
         if before is not None:
@@ -159,7 +160,8 @@ def vectors(conn, llm, texts: list[str], for_index: bool = True) -> tuple[int, l
     was on record are dropped and asked for again (not the very first ones, with nothing on record).
     for_index: refuse a model whose vectors don't fit the index."""
     before = current(conn)
-    before = before if _for(conn, before, llm.embed_alias) else None
+    if before is not None and not _for(conn, before, llm.embed_alias):
+        before = resolve(conn, llm)
     for _try in range(3):
         made = llm.embed(texts)
         after = resolve(conn, llm)
@@ -185,10 +187,12 @@ def unindexed(conn, alias: str) -> bool:
 
 
 def being_replaced(conn, alias: str) -> bool:
-    """Whether vectors of an earlier model are still waiting to be made again."""
+    """Whether vectors of an earlier model, or made under another alias, are still waiting to be made again."""
     return conn.execute(
         f"""SELECT 1 FROM embeddings e JOIN findings f ON f.id = e.finding_id AND f.superseded_by IS NULL
-            WHERE e.scope = 'session' AND e.model = %s AND e.embedding_model_id IS DISTINCT FROM {CURRENT} LIMIT 1""",
+            WHERE e.scope = 'session' AND NOT EXISTS (
+              SELECT 1 FROM embeddings n WHERE n.scope = 'session' AND n.model = %s AND n.finding_id = f.id
+                AND n.embedding_model_id IS NOT DISTINCT FROM {CURRENT}) LIMIT 1""",
         (alias,)).fetchone() is not None
 
 

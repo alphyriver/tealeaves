@@ -198,7 +198,7 @@ def test_many_nearer_vectors_of_the_old_model_dont_crowd_out_the_new_ones(conn, 
 @needs_db
 def test_another_alias_never_gets_the_recorded_model_of_the_one_before(conn, chat, monkeypatch):
     """analysis.models.embed names another alias, and the gateway doesn't say which model that is."""
-    from tealeaves import embedding
+    from tealeaves import ask, embedding
     from tealeaves.analysis import llm_jobs, retrieval
     _chat_id, _pid, sids = chat
     sessions = [(s, None) for s in sids]
@@ -207,18 +207,43 @@ def test_another_alias_never_gets_the_recorded_model_of_the_one_before(conn, cha
     retrieval.choose(conn, Embedder(), "person_labels", sessions, 3)
     other = _real(monkeypatch, (401, b"{}"))
     other.embed_alias = "my-embed"
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__MODELS__EMBED", "my-embed")
     assert retrieval.choose(conn, other, "person_labels", sessions, 3)[1]["by_match"] == 0
     assert other.asked == [retrieval.QUERIES["person_labels"]]   # its own vector, not the cached one
     now = embedding.current(conn)
     assert now != first and embedding.name(conn, now) == "my-embed" and _waiting(conn) == [(55,)]
+    assert embedding.being_replaced(conn, "my-embed")
+    # A job that began before the change carries on, and doesn't make the model of its alias the current one again.
+    assert embedding.vectors(conn, Embedder(), ["x"])[0] == first and embedding.current(conn) == now
     # Two aliases for one model share the record, and still not the query's vector.
     same = Embedder(OLD)
     same.embed_alias = "another-name"
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__MODELS__EMBED", "another-name")
     assert embedding.resolve(conn, same) == first == embedding.current(conn)
     retrieval.choose(conn, same, "person_labels", sessions, 3)
     assert same.asked == [retrieval.QUERIES["person_labels"]]
     same.embed_identity = lambda: (None, None)
     assert embedding.resolve(conn, same) == first
+    # An answer's page counts a summary as indexed under the alias in use only.
+    summaries = [r[0] for r in conn.execute("SELECT id FROM findings WHERE kind = 'summary' ORDER BY id")]
+    assert ask.outdated(conn, "local-embed", sids, summaries[:1]) == (3, 0)
+    assert ask.outdated(conn, "another-name", sids, summaries[:1]) == (3, 3)
+    assert embedding.being_replaced(conn, "another-name")
+    llm_jobs.job_embed_sessions(_ctx(conn, llm=same), {})
+    assert not embedding.being_replaced(conn, "another-name")
+
+
+@needs_db
+def test_an_indexing_with_nothing_to_do_doesnt_say_that_the_model_server_is_back(conn, monkeypatch):
+    from tealeaves import health, jobs, worker
+    said = []
+    monkeypatch.setattr(health, "mark_ok", lambda conn: said.append("up"))
+    for left, up in ((0, []), (2, ["up"])):
+        jobs.enqueue(conn, "embed_sessions", {})
+        conn.commit()
+        monkeypatch.setattr(worker, "run_job", lambda *a, left=left, **k: {"embedded": left})
+        worker.loop("gpu", threading.Event(), once=True)
+        assert said == up
 
 
 @needs_db

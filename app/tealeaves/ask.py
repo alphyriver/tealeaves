@@ -8,8 +8,10 @@ from __future__ import annotations
 
 from datetime import date
 
+from . import config as cfg
 from . import eligible, embedding, jobs
 from .analysis.sessions import SESSION_MESSAGES, SUMMARY_READ
+from .llm import embed_alias
 
 MAX_QUESTION = 500     # characters in a question
 FIRST_ROWS = 8         # questions listed under the form before "See all"
@@ -90,11 +92,11 @@ def get(conn, qid: int) -> dict | None:
     if row is None:
         return None
     q = _row(row)
-    q["outdated"], q["unindexed"] = outdated(conn, q["read"], q["summary_ids"])
+    q["outdated"], q["unindexed"] = outdated(conn, embed_alias(cfg.Config.load(conn)), q["read"], q["summary_ids"])
     return q
 
 
-def outdated(conn, read: list[int], summary_ids: list[int] | None) -> tuple[int, int]:
+def outdated(conn, alias: str, read: list[int], summary_ids: list[int] | None) -> tuple[int, int]:
     """How many of the conversations an answer read have had their summary written again since (#278), by another
     reader model or prompt, or after an edit. The page shows only current summaries, never the earlier text, so it
     says how many differ. Then how many of those have no vector yet, so that asking again wouldn't find them until
@@ -103,10 +105,10 @@ def outdated(conn, read: list[int], summary_ids: list[int] | None) -> tuple[int,
         return 0, 0
     return conn.execute(
         f"""SELECT count(*), count(*) FILTER (WHERE NOT EXISTS (
-                  SELECT 1 FROM embeddings e WHERE e.finding_id = f.id
+                  SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.model = %s AND e.finding_id = f.id
                     AND e.embedding_model_id IS NOT DISTINCT FROM {embedding.CURRENT}))
              FROM findings f WHERE f.kind = 'summary' AND f.superseded_by IS NULL
-              AND f.session_id = ANY(%s) AND NOT f.id = ANY(%s)""", (read, summary_ids)).fetchone()
+              AND f.session_id = ANY(%s) AND NOT f.id = ANY(%s)""", (alias, read, summary_ids)).fetchone()
 
 
 def coverage(conn, alias: str) -> tuple[int, int, int]:

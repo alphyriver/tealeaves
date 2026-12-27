@@ -822,6 +822,7 @@ def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, 
                  (far, json.dumps([1.0] + [0.0] * 1023)))  # another model's vectors are never compared
     conn.commit()
     _fake_embedder(monkeypatch)
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__MODELS__EMBED", "bge-m3")
     out = server.search(query="  a dinner   plan ")
     _no_names(out)
     assert out["query"] == "a dinner plan" and out["total"] == 2
