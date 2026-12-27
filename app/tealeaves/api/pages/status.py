@@ -156,7 +156,7 @@ def status_page(request: Request):
                  "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, backup=backup, collation=collation, imports_any=imports_any,
-                  pictures=pictures, env=cfg.from_env())
+                  pictures=pictures, env=cfg.from_env(), asked_outside=c.kept_local.get("analysis.routes.ask"))
 
 
 @router.get("/status/recovery", response_class=HTMLResponse)
