@@ -420,6 +420,8 @@ class PresidioUnavailable(RuntimeError):
     """Presidio is switched on but doesn't work, so a payload that would leave the server isn't made (#454)."""
 
 
+_WORDS_ON_A_LINE = re.compile(r"\w(?:[^\n]*\w)?")
+STAND_IN_KINDS = ("person", "place", "org")  # what has a numbered stand-in of its own
 PRESIDIO_ENTITIES = ("PERSON", "LOCATION", "ORGANIZATION", "EMAIL_ADDRESS", "PHONE_NUMBER", "URL")
 PRESIDIO_MIN_SCORE = 0.5  # Presidio finds below this score are not counted
 NOT_STARTED = "it couldn't be started"
@@ -775,13 +777,28 @@ class Anonymiser:
 
     @staticmethod
     def _apply(text: str, spans) -> tuple[str, list[Replacement]]:
-        # Earlier passes win; then longer spans; overlapping later spans are dropped.
-        order = {"known": 0, "saved": 0, "regex": 1, "town": 2, "presidio": 2, "name_model": 2, "llm_sweep": 3}
+        """text with every span replaced. Earlier passes win, then longer spans. Of a span that overlaps those before it,
+        the words they don't cover are replaced too (#455): as part of the one beside them when that is of the same kind,
+        so that a known first name in a found full name makes the whole of it that person, or else by its own stand-in."""
+        order = {"known": 0, "saved": 1, "regex": 2, "town": 3, "presidio": 3, "name_model": 3, "llm_sweep": 4}
         spans = sorted(spans, key=lambda s: (order.get(s[4], 9), -(s[1] - s[0]), s[0]))
-        chosen = []
+        chosen: list[tuple[int, int, str, str, str]] = []
         for s in spans:
-            if all(s[1] <= c[0] or s[0] >= c[1] for c in chosen):
+            inside = sorted(c for c in chosen if s[0] < c[1] and s[1] > c[0])
+            if not inside:
                 chosen.append(s)
+                continue
+            edges = [s[0], *(x for c in inside for x in c[:2]), s[1]]
+            for start, end in zip(edges[::2], edges[1::2]):
+                for m in _WORDS_ON_A_LINE.finditer(text, start, max(start, end)):
+                    beside = next((c for c in chosen if c[2] == s[2] and c[2] in STAND_IN_KINDS and (
+                        c[1] == start and "\n" not in text[start:m.start()]
+                        or c[0] == end and "\n" not in text[m.end():end])), None)
+                    if beside:
+                        chosen.remove(beside)
+                        chosen.append((min(beside[0], m.start()), max(beside[1], m.end()), *beside[2:]))
+                    else:
+                        chosen.append((*m.span(), *s[2:]))
         chosen.sort(key=lambda s: s[0])
         out, pos, reps = [], 0, []
         for s, e, kind, rep, src in chosen:
