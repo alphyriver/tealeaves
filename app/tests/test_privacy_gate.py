@@ -579,7 +579,8 @@ def test_the_worker_records_the_place_only_when_it_changes_or_is_old(conn, monke
     assert rec["place"] == "lan" and rec["alias"] == "local-reader" and rec["base_url"] == c.get("llm.base_url")
     assert gate.record_place(conn, c) == "lan" and len(writes) == 1   # unchanged: nothing written
     _routes(monkeypatch, [{"alias": "local-reader", "model": "openai/x", "api_base": "https://8.8.8.8/v1"}])
-    assert gate.record_place(conn, c) == "outside" and len(writes) == 2   # changed: written at once
+    assert gate.record_place(conn, c) == "outside"
+    assert writes == [gate.PLACE_KEY, gate.WAS_OUTSIDE_KEY, gate.PLACE_KEY]   # changed: written at once, and kept that it was
     cfg.set_state(conn, gate.PLACE_KEY, {**cfg.get_state(conn, gate.PLACE_KEY),
                                          "at": time.time() - gate.RECORD_REFRESH_SECONDS})
     writes.clear()

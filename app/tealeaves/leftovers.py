@@ -11,7 +11,6 @@ from pathlib import Path
 
 from . import config as cfg
 from .privacy import gate, names_train
-from .run_export import MANIFEST
 
 
 @dataclass(frozen=True)
@@ -34,6 +33,14 @@ def _holds(folder, pattern: str = "*") -> bool:
         return False
 
 
+def _waiting(inbox: Path) -> bool:
+    """Whether an export is waiting to be read, or being read now."""
+    try:
+        return any(p.name not in ("done", "failed") and not p.name.startswith(".") for p in inbox.iterdir())
+    except OSError:
+        return False
+
+
 def can_stay(conn, c, person: bool = False) -> list[Left]:
     """What can stay after a chat is deleted, or after a person is forgotten."""
     out = []
@@ -42,18 +49,20 @@ def can_stay(conn, c, person: bool = False) -> list[Left]:
                         "If you restore a backup made before now, do this again."))
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
     kept = [str(inbox / x) for x in ("done", "failed") if _holds(inbox / x)]
+    if str(inbox / "done") not in kept and _waiting(inbox):  # it goes there once it is read
+        kept.insert(0, str(inbox / "done"))
     if kept:  # which chats a file has isn't recorded: a message counts for the import that stored it first
         out.append(Left("uploads", f"Export files you uploaded. Each stays in {' or '.join(kept)} afterwards, with "
                                    "every message in it.",
                         f"Delete the export files you no longer need. docker compose exec importer ls {' '.join(kept)} "
-                        "lists them, and rm -r in place of ls deletes the ones you name."))
+                        f"lists them, and docker compose exec importer rm -r {kept[0]}/NAME deletes the one called NAME."))
     runs_dir = c.get("exports.runs_dir") or "/data/runs"
-    if _holds(runs_dir, f"*/{MANIFEST}"):
+    if _holds(runs_dir, "*-run-*"):  # one that stopped partway has files in it too
         out.append(Left("exports", f"Results you exported to files, in {runs_dir}.",
                         f"Delete the exported results you no longer need. docker compose exec api ls {runs_dir} lists "
-                        "them, and rm -r in place of ls deletes the ones you name."))
+                        f"them, and docker compose exec api rm -r {runs_dir}/NAME deletes the one called NAME."))
     # Your own model at an outside address reads the chats too, and the log doesn't list what it reads.
-    if gate.reader_outside(c) or _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'outside'"):
+    if gate.was_outside(conn, c) or _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'outside'"):
         out.append(Left("outside", "What was already sent to an outside model, with stand-ins in place of names. It "
                                    "can't be called back from here."))
     if _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'mcp'"):
@@ -62,10 +71,12 @@ def can_stay(conn, c, person: bool = False) -> list[Left]:
     if person:
         out.append(Left("mentions", "Other people's messages that mention them, and what was made from those messages."))
     if names_train.trained_here(conn, c):
+        todo = ("Train the name-detection model again: docker compose --profile train run --rm names-job names-train "
+                f"--replace{' --groups' if _in_groups(conn) else ''}.")
+        if names_train.in_use(c):
+            todo += " Then restart it, as it keeps the old one until then: docker compose --profile names restart names."
         out.append(Left("name_model", "What the name-detection model learned from names in your chats, until it is trained "
-                                      "again.", "Train the name-detection model again: docker compose --profile train run --rm names-job "
-                        f"names-train --replace{' --groups' if _in_groups(conn) else ''}. Then restart it, as it keeps the old "
-                        "one until then: docker compose --profile names restart names."))
+                                      "again.", todo))
     return out
 
 

@@ -95,26 +95,49 @@ def test_an_upload_is_named_whichever_import_stored_the_messages_and_also_when_i
     assert f"{done} or {failed}" in upload.text and f"exec importer ls {done} {failed} lists" in upload.todo
 
 
-def test_your_own_model_at_an_outside_address_counts_as_one(conn, ana, monkeypatch):
+def test_an_export_that_is_being_read_counts_too(conn, ana, tmp_path):
     from tealeaves import config as cfg, leftovers
+    c = cfg.Config.load(conn)
+    (tmp_path / "inbox" / ".extract").mkdir(parents=True)
+    assert leftovers.can_stay(conn, c) == []
+    (tmp_path / "inbox" / "result.json").write_text("{}")
+    [upload] = leftovers.can_stay(conn, c)
+    done = tmp_path / "inbox" / "done"
+    assert f"stays in {done} afterwards" in upload.text and f"rm -r {done}/NAME deletes the one called NAME." in upload.todo
+
+
+def test_your_own_model_at_an_outside_address_counts_as_one_also_after_it_moved_back(conn, ana, monkeypatch):
+    from tealeaves import config as cfg, leftovers, runs
     from tealeaves.privacy import gate
-    monkeypatch.setattr(gate, "reader_place", lambda c: "outside")   # what it reads isn't in the outbound log
-    assert [x.key for x in leftovers.can_stay(conn, cfg.Config.load(conn))] == ["outside"]
+    c = cfg.Config.load(conn)   # what it reads isn't in the outbound log
+    monkeypatch.setattr(runs, "litellm_routes", lambda c: {})
+    for place, listed in (("lan", []), ("outside", ["outside"]), ("lan", ["outside"])):
+        monkeypatch.setattr(gate, "_place_from_routes", lambda routes, alias, place=place: place)
+        gate.record_place(conn, c)
+        assert [x.key for x in leftovers.can_stay(conn, c)] == listed
+    conn.execute("DELETE FROM settings WHERE key LIKE 'state.reader%%'", ())
+    assert leftovers.can_stay(conn, c) == []
+    monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
+    assert [x.key for x in leftovers.can_stay(conn, c)] == ["outside"]
 
 
-def test_a_model_trained_in_groups_is_trained_in_groups_again(conn, ana):
+def test_a_model_trained_in_groups_is_trained_in_groups_again(conn, ana, monkeypatch):
     from tealeaves import config as cfg, leftovers
     from tealeaves.privacy import gate, names_train
 
     def todo():
         [model] = leftovers.can_stay(conn, cfg.Config.load(conn))
-        assert model.todo.endswith("docker compose --profile names restart names.")
+        assert ("--profile names restart names." in model.todo) is in_use   # nothing to restart while it is off
         return "names-train --replace --groups." in model.todo
+    in_use = False
     cfg.set_state(conn, gate.GROUPS_KEY, {"model": {"trained_at": "2026-12-02T10:00:00+00:00"}})
     assert todo()
     cfg.set_state(conn, names_train.UNSEEN_KEY, {"2026-12-01T10:00:00+00:00": {"key": "k", "names": []}})
     assert todo()
     cfg.set_state(conn, names_train.UNSEEN_KEY, {"2026-12-03T10:00:00+00:00": {"key": "k", "names": []}})
+    assert not todo()
+    monkeypatch.setenv("TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED", "true")
+    in_use = True
     assert not todo()
 
 

@@ -34,6 +34,7 @@ log = logging.getLogger(__name__)
 
 PLACE_SECONDS = 60  # how long where local-reader runs is remembered, so the gateway isn't asked on every payload
 PLACE_KEY = "reader_place"  # the worker's record, in app state
+WAS_OUTSIDE_KEY = "reader_was_outside"  # in app state: when your own model was first seen at an outside address (#403)
 RECORD_REFRESH_SECONDS = 600  # the worker rewrites an unchanged record this often, so readers can tell it's current
 RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the worker has stopped or can't see it
 _PLACE: dict = {}
@@ -92,6 +93,8 @@ def record_place(conn, c) -> str | None:
         return None
     base, alias = _whose(c)
     place = _place_from_routes(routes, alias)
+    if place == "outside" and not cfg.get_state(conn, WAS_OUTSIDE_KEY):
+        cfg.set_state(conn, WAS_OUTSIDE_KEY, {"at": time.time()})  # kept: what it read there can't be called back
     old = cfg.get_state(conn, PLACE_KEY) or {}
     same = (old.get("place"), old.get("base_url"), old.get("alias")) == (place, base, alias)
     if not same or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
@@ -140,6 +143,13 @@ def reader_place(c) -> str:
 
 def reader_outside(c) -> bool:
     return reader_place(c) == "outside"
+
+
+def was_outside(conn, c) -> bool:
+    """Whether your own model runs at an outside address, or did once (#403)."""
+    from .. import config as cfg
+    return bool(cfg.get_state(conn, WAS_OUTSIDE_KEY) or (cfg.get_state(conn, PLACE_KEY) or {}).get("place") == "outside"
+                or reader_outside(c))
 
 
 def _forget_place() -> None:
