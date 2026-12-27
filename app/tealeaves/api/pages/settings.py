@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs, photos, rebuild, telegram_account as tg
+from ... import config as cfg, db, jobs, photos, rebuild, schedules, telegram_account as tg
 from ...analysis import tiny
 from ...privacy import gate, outbound
 from .. import guard, settings_page, signin
@@ -26,7 +26,8 @@ def _settings(request: Request, section: str, index: bool):
         signin_ctx = signin.settings_context(request, conn, cfg.tz(c)) if section == "signin" else None
         ctx = {"approved": len(outbound.approved_types(conn)), "used": outbound.month_tokens(conn),
                "short_effect": tiny.effect_words(conn, c) if section == "analysis" else "",
-               "signin_now": signin.summary(conn) if section == "account" else ""}
+               "signin_now": signin.summary(conn) if section == "account" else "",
+               "at": _times(conn, c) if section == "schedules" else {}}
     fields = {f.key: f for r in sec.rows for f in r.fields}
     changed = {key: {"label": fields[key].label, "here": settings_page.words(fields[key], settings_page.current(c, fields[key])),
                      "yaml": settings_page.words(fields[key], theirs)}
@@ -41,6 +42,20 @@ def _settings(request: Request, section: str, index: bool):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it
         r.headers["content-security-policy"] = guard.csp((to,))
     return r
+
+
+def _times(conn, c) -> dict:
+    """The clock now, and when each schedule runs next, in the app's time zone."""
+    now = datetime.now(cfg.tz(c))
+    hours, backup = schedules.analysis(c, now), schedules.backup(conn, c, now)
+    pull = schedules.next_pull(c, now)
+    zone = "the server's environment" if "timezone" in c.env else "config.yaml" if cfg.in_yaml("timezone") else ""
+    return {"now": f"{now:%H:%M}", "zone_from": zone,
+            "pull": pull and schedules.when(pull, now), "pull_schedule": schedules.pull_schedule(c),
+            "hours": hours and {**hours, "next": schedules.when(hours["next"], now)},
+            "backup": {**backup, "next": schedules.when(backup["next"], now),
+                       "silent": backup["silent"] and schedules.when(backup["silent"], now)}
+            if backup and "next" in backup else backup}
 
 
 @router.get("/settings", response_class=HTMLResponse)
@@ -59,7 +74,7 @@ def settings_section(request: Request, section: str):
 
 
 REBUILDS_FIGURES = {"importing", "analysis", "server"}
-LEAVES_FIGURES = {photos.SETTING, "import.schedule", "analysis.llm_hours"}  # of those sections, what no figure reads
+LEAVES_FIGURES = {photos.SETTING}  # of those sections, what no figure reads
 
 
 def _after_settings(conn, section: str, changed) -> str:
@@ -87,6 +102,9 @@ async def save_settings(request: Request, section: str):
     if sec is None:
         return RedirectResponse("/settings", status_code=303)
     form = await request.form()
+    if moved := next((s for s in settings_page.SECTIONS if s is not sec and any(f.key in form for r in s.rows for f in r.fields)), None):
+        return RedirectResponse(f"/settings/{moved.id}?error=" + quote_plus(
+            "Settings moved while that page was open, so nothing was saved. Make the change here."), status_code=303)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         changes = {}
@@ -98,7 +116,7 @@ async def save_settings(request: Request, section: str):
                         continue
                     if f.kind not in ("bool", "tick") and f.key not in form:  # a control the page left out or disabled
                         continue
-                    val = settings_page.parse(f, form.get(f.key), now)
+                    val = settings_page.parse(f, settings_page.submitted(f, form), now)
                     if val != now:
                         changes[f.key] = val
         except settings_page.Invalid as e:
@@ -139,11 +157,11 @@ def _settings_confirm(request, conn, c, sec, form, changes, rewrites, action="")
                           "seconds": n * secs})
     total = sum(i["seconds"] for i in items)
     window = None
-    if hours:
+    if hours and hours[0] != hours[1]:  # the same time twice is the whole day
         span = (datetime.combine(date.today(), hours[1]) - datetime.combine(date.today(), hours[0])).seconds
-        nights = max(1, -(-int(total) // max(span, 1)))
-        window = (f"Summaries run only {hours[0]:%H:%M} to {hours[1]:%H:%M}, so this takes about {nights} "
-                  f"night{'s' if nights != 1 else ''}.")
+        days = max(1, -(-int(total) // max(span, 1)))
+        window = (f"Summaries run only {hours[0]:%H:%M} to {hours[1]:%H:%M}, {cfg.tz_name(c)} time, so this takes about {days} "
+                  f"day{'s' if days != 1 else ''}.")
     fields = [(k, v) for k, v in form.multi_items() if k != "confirmed"]
     return render(request, "settings_confirm.html", sec=sec, action=action or f"/settings/{sec.id}", items=items, fields=fields, window=window,
                   each=round(secs), measured=secs != rebuild.FALLBACK_SECONDS)
