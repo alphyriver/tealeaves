@@ -39,7 +39,32 @@ def test_windows_cover_a_long_text_in_overlapping_pieces_cut_at_spaces():
         assert text[o2 - 1] == " " and not p1.endswith("word")  # cut between words
     # no spaces at all: plain cuts
     solid = "x" * 450
-    assert [(o, len(p)) for o, p in names.windows(solid, size=200, overlap=50)] == [(0, 200), (200, 200), (400, 50)]
+    assert [(o, len(p)) for o, p in names.windows(solid, size=200, overlap=50)] == [(0, 200), (150, 200), (300, 150)]
+
+
+CHINESE = "今天我们一起去公园散步然后回家吃饭"
+TEXTS = {
+    "Chinese": CHINESE * 80,
+    "mixed": ("ok lah " + CHINESE + " then lunch ") * 45,
+    "a space now and then": "".join(ch + (" " if i % 97 == 0 else "") for i, ch in enumerate(CHINESE * 80)),
+    "one space just before a cut": CHINESE * 35 + CHINESE[:3] + " " + CHINESE * 35,
+    "English": "we went to the park and then had lunch at home " * 28,
+}
+
+
+@pytest.mark.parametrize("text", TEXTS.values(), ids=TEXTS)
+@pytest.mark.parametrize("size,overlap", [(600, 150), (200, 50), (6000, 500)])
+def test_a_name_on_a_cut_is_whole_in_a_piece(text, size, overlap):
+    """#456: with or without spaces. Every place a name could be in is tried."""
+    text = text * (1 + 3 * size // len(text))
+    pieces = names.windows(text, size, overlap)
+    assert len(pieces) > 1 and all(len(p) <= size and text[off:off + len(p)] == p for off, p in pieces)
+    for (o1, p1), (o2, _p2) in zip(pieces, pieces[1:]):
+        assert overlap // 2 <= o1 + len(p1) - o2 <= overlap
+    ends = {off: off + len(p) for off, p in pieces}
+    long = overlap // 2
+    assert all(any(off <= at and at + long <= end for off, end in ends.items())
+               for cut in ends.values() for at in range(max(0, cut - long), min(cut, len(text) - long) + 1))
 
 
 def test_to_words_widens_a_span_to_whole_words_but_not_across_chinese():
