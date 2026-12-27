@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from .. import config as cfg
 from .. import ask as ask_store
 from .. import db, eligible, embedding, health, jobs
-from ..llm import LLMError, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown
+from ..llm import LLMError, ModelChanged, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable
 from ..privacy.names import NameModelUnavailable
@@ -608,7 +608,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         raise ctx.none_worked("topics: no call gave topics; " + "; ".join(failed))
     fit: dict = {"batches": len(batches), **({"failed": failed_calls} if failed else {})}
     grouped: dict = {}
-    not_grouped, stopped = "", False
+    not_grouped, stopped = "", None
     if len(merged) > topic_groups.max_topics(ctx.c):
         try:
             merged, grouped, not_grouped = _group_topics(ctx, merged, pid)
@@ -616,11 +616,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
             if ctx.route("topics") != "outside":
                 raise
             # The outside model was paid for these, so they are kept, and a job of their own groups them (#472)
-            grouped, not_grouped = {"grouping_failed": len(merged)}, f"that waits ({e})"
-            gate.note_skipped(ctx.conn)
-            if isinstance(e, ModelServerDown):
-                health.mark_down(ctx.conn, str(e), e.gateway)
-            stopped = True
+            grouped, not_grouped, stopped = {"grouping_failed": len(merged)}, f"that waits ({e})", e
         fit |= grouped
     started_of = {sid: started for sid, started, _ in sessions}
     rows = _topic_rows(pid, merged, started_of, fit, route=route, model=model, version=version)
@@ -628,6 +624,10 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     _one_at_a_time(ctx, pid)
     _store(ctx, kind="topic", job_key=_job_key("topics", f"person:{pid}", "all", model, version),
            supersede_prefix=f"topics|person:{pid}|", rows=rows)
+    if stopped:  # noted last, as another job slot may hold this person's topics while it marks the model server up
+        if isinstance(stopped, ModelServerDown):
+            health.mark_down(ctx.conn, str(stopped), stopped.gateway)
+        gate.note_skipped(ctx.conn)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
     if not_grouped:
         out["grouped"] = f"{len(rows)} topics left ungrouped: {not_grouped}"
@@ -674,7 +674,10 @@ def _group_stored(ctx: Ctx, pid: int) -> dict:
     fit = {k: v for k, v in fit.items() if k != "grouping_failed"}
     out = {"person_id": pid}
     if len(topics) > topic_groups.max_topics(ctx.c):
-        topics, grouped, not_grouped = _group_topics(ctx, topics, pid, wait=True)
+        try:
+            topics, grouped, not_grouped = _group_topics(ctx, topics, pid, wait=True)
+        except (ExtraCheckUnavailable, NameModelUnavailable) as e:  # it waits for the privacy checks, however long
+            raise outbound.GateShut(str(e)) from e
         if not_grouped:
             return out | {"skipped": f"{len(topics)} topics left ungrouped: {not_grouped}"}
         fit |= grouped
@@ -705,7 +708,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
     if they weren't: when the names can't be embedded the topics stay as they were, and the fit note says so in
     counts only. When the address of the embedding model can't be looked up, they are stored like that too and grouped
     later (_group_stored), as a job that waited would have every summary read again; with wait, for a job that read none,
-    the job waits, or is tried again when the embedding call fails."""
+    the job waits, or is tried again when the embedding call fails, and once more later when it still does."""
     names = sorted(merged, key=lambda n: (-len(merged[n]), n))  # largest first, then by name: the same order each time
     try:
         vectors, made_by = [], set()
@@ -714,7 +717,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
             vectors += some
             made_by.add(model)
         if len(made_by) > 1:  # two models' vectors can't be compared (#390)
-            raise LLMError("the embedding model changed between two calls")
+            raise ModelChanged("the embedding model changed between two calls")
     except (NotOnYourNetwork, PlaceUnknown) as e:
         if wait and isinstance(e, PlaceUnknown):
             raise
@@ -722,9 +725,9 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
         return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
     except LLMError as e:
         ctx.carry_on(e)
-        if wait:  # tried again like any job
+        if wait and not _last_try(ctx):  # tried again like any job
             raise
-        if isinstance(e, ModelTooSlow) or e.status and (e.status in (408, 429) or e.status >= 500):  # it may pass
+        if isinstance(e, (ModelTooSlow, ModelChanged)) or e.status and (e.status in (408, 429) or e.status >= 500):  # it may pass
             gate.note_skipped(ctx.conn)
         # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
         return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (

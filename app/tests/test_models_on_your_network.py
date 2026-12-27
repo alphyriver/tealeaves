@@ -446,8 +446,10 @@ def test_topics_are_kept_too_when_something_stops_the_naming_of_their_groups(con
 
 @needs_db
 @pytest.mark.parametrize("error, passes", [(llm_mod.ModelTooSlow("no answer in 600 s"), True),
+                                           (llm_mod.ModelChanged("the embedding model changed"), True),
                                            (llm_mod.LLMError("busy", status=429), True), (llm_mod.LLMError("no", status=400), False)])
 def test_topics_are_grouped_later_when_the_embedding_call_fails_for_now(conn, wire, monkeypatch, error, passes):
+    from tealeaves.analysis import llm_jobs
     _chat_id, pid = _chat(conn)
 
     def fails(self, texts):
@@ -456,6 +458,29 @@ def test_topics_are_grouped_later_when_the_embedding_call_fails_for_now(conn, wi
     out, asked = _topics_run(conn, pid)
     assert "couldn't be embedded" in out["grouped"] and asked == ["topics"]
     assert bool(cfg.get_state(conn, gate.SKIPPED_KEY)) is passes
+    # the job that groups them later is tried three times, and leaves the note again when it fails for now
+    cfg.set_state(conn, gate.SKIPPED_KEY, None)
+    monkeypatch.setattr(llm_jobs, "_last_try", lambda ctx: False)
+    with pytest.raises(llm_mod.LLMError):
+        _topics_run(conn, pid, group=True)
+    monkeypatch.setattr(llm_jobs, "_last_try", lambda ctx: True)
+    assert "left ungrouped" in _topics_run(conn, pid, group=True)[0]["skipped"]
+    assert bool(cfg.get_state(conn, gate.SKIPPED_KEY)) is passes
+
+
+@needs_db
+@pytest.mark.parametrize("error", [e for e, _ in _stops()[2:]], ids=lambda v: type(v).__name__)
+def test_grouping_later_waits_for_the_privacy_checks(conn, wire, monkeypatch, error):
+    from tealeaves.privacy import outbound
+    _chat_id, pid = _chat(conn)
+    wire.info = SLOW[0]
+    _topics_run(conn, pid)
+    wire.info = None
+
+    def stops():
+        raise error
+    with pytest.raises(outbound.GateShut, match=str(error)):
+        _topics_run(conn, pid, group=True, meanwhile=stops)
 
 
 @needs_db

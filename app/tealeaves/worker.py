@@ -244,6 +244,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
+        conn.commit()  # a job that wrote the note below marks the server up after it, so don't hold the one for the other
         # What went without the embedding model while nothing was sent to it (#408). The note goes only if it is still
         # the one read here: a job that just wrote a newer one may have stored nothing yet, and is seen to next time.
         if place == "lan" and (note := cfg.get_state(conn, gate.SKIPPED_KEY)) and conn.execute(
