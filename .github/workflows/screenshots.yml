@@ -1,11 +1,11 @@
 # Screenshots of every page on the demo seed (app/e2e), at desktop width and at 390px, for checking page changes.
 # Runs on every pull request and on main. A push to a branch named screens/... runs it too, which is how a pull
 # request opened before this workflow existed gets screenshots: merge it with main into screens/<name> and push.
-# It then checks what a still can't show in the same browser: signing in with the password (e2e/sign_in.py, #426), the
-# motion on the pages (e2e/motion.py, #229), selecting people and acting on them (e2e/selection.py, #227), the switch
-# that pulls a chat (e2e/switches.py, #343), and what a screen reader, a keyboard and a narrow phone need
-# (e2e/accessibility.py, #163). The docs website gets the same look, and may ask no other site for anything
-# (e2e/docs_site.py, #380).
+# Other jobs beside it check what a still can't show: signing in with the password (e2e/sign_in.py, #426), the motion on
+# the pages (e2e/motion.py, #229), selecting people and acting on them (e2e/selection.py, #227), the switch that pulls a
+# chat (e2e/switches.py, #343), and what a screen reader, a keyboard and a narrow phone need (e2e/accessibility.py, #163).
+# The docs website gets the same look, and may ask no other site for anything (e2e/docs_site.py, #380).
+# They run side by side (#461). The job Page screenshots passes when all of them did: the ruleset for main asks for it.
 # Each run also commits its PNGs to the repository tealeaves-screenshots, in the folder pr-<N> or the branch's name, so a
 # pull request can show them inline with links by commit, and a clone of this repository doesn't download them (#436).
 name: Screenshots
@@ -22,8 +22,12 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  screenshots:
-    name: Page screenshots
+  parts:
+    name: "Browser: ${{ matrix.part }}"
+    strategy:
+      fail-fast: false   # so one run shows everything there is to fix
+      matrix:
+        part: [pictures, accessibility, behaviour, docs]
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -62,26 +66,27 @@ jobs:
           python -m playwright install --with-deps chromium
 
       - name: Take the screenshots
+        if: matrix.part == 'pictures'
         run: python -m e2e.screenshots --out screenshots
 
       - name: Check signing in with the password, and signing out
-        if: ${{ !cancelled() }}
+        if: matrix.part == 'behaviour'
         run: python -m e2e.sign_in --out screenshots
 
       - name: Check what moves on the pages, and that reduced motion stops it
-        if: ${{ !cancelled() }}  # so one run shows everything there is to fix
+        if: ${{ !cancelled() && matrix.part == 'behaviour' }}  # also after one before it failed
         run: python -m e2e.motion --out screenshots
 
       - name: Check selecting people and acting on them
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'behaviour' }}
         run: python -m e2e.selection --out screenshots
 
       - name: Check the switch that pulls a chat, and the bar for several
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && matrix.part == 'behaviour' }}
         run: python -m e2e.switches --out screenshots
 
       - name: Get axe-core, the accessibility rules the next check runs in each page
-        if: ${{ !cancelled() }}
+        if: matrix.part == 'accessibility'
         working-directory: ${{ runner.temp }}
         run: |
           npm pack --silent axe-core@4.14.1
@@ -89,11 +94,11 @@ jobs:
           tar -xzf axe-core-4.14.1.tgz package/axe.min.js
 
       - name: Check every page for screen readers, the keyboard and narrow phones
-        if: ${{ !cancelled() }}
+        if: matrix.part == 'accessibility'
         run: python -m e2e.accessibility --axe "$RUNNER_TEMP/package/axe.min.js" --out screenshots
 
       - name: Check the docs website, and that it asks no other site for anything
-        if: ${{ !cancelled() }}
+        if: matrix.part == 'docs'
         run: |
           python -m venv "$RUNNER_TEMP/docs"   # apart from the app, whose packages have other versions
           "$RUNNER_TEMP/docs/bin/pip" install --quiet --require-hashes -r requirements/docs.txt
@@ -101,30 +106,46 @@ jobs:
           python -m e2e.docs_site --site ../site --out screenshots
 
       - name: List them in the job summary
-        if: always()
+        if: ${{ !cancelled() && matrix.part == 'pictures' }}
         run: cat screenshots/index.md >> "$GITHUB_STEP_SUMMARY" || true
 
       - name: Keep the screenshots
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: screenshots
+          name: screenshots-${{ matrix.part }}
           path: app/screenshots
           retention-days: 30
 
-  # A job of its own that installs nothing, so the packages the job above runs never see the key.
+  screenshots:
+    name: Page screenshots
+    needs: parts
+    if: always()   # a skipped job would count as passed
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Every part passed
+        env:
+          RESULT: ${{ needs.parts.result }}
+        run: |
+          echo "The parts together: $RESULT"
+          [ "$RESULT" = success ]
+
+  # A job of its own that installs nothing, so the packages the jobs above run never see the key.
   save:
     name: Save the screenshots
-    needs: screenshots
+    needs: parts
     if: "!cancelled() && (github.event_name == 'push' || github.event.pull_request.head.repo.full_name == github.repository)"
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions: {}
     steps:
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        continue-on-error: true   # there is none when the job above stopped before taking any
+        continue-on-error: true   # there are none when the jobs above stopped before taking any
         with:
-          name: screenshots
+          pattern: screenshots-*
+          merge-multiple: true
           path: screenshots
 
       - name: Commit them to the screenshots repository
@@ -133,7 +154,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BRANCH: ${{ github.ref_name }}
         run: |
-          [ -n "$(ls screenshots/*.png 2>/dev/null)" ] || exit 0
+          # The folder is replaced whole, so without the pictures' own part (its list is index.md) it stays as it was.
+          [ -f screenshots/index.md ] || exit 0
           if [ -z "$DEPLOY_KEY" ]; then   # Dependabot's runs get no secrets; the artifact above has the pictures
             echo "No key for the screenshots repository, so these weren't committed there." >> "$GITHUB_STEP_SUMMARY"
             exit 0
