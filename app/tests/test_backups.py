@@ -6,6 +6,7 @@ import os
 import re
 import subprocess
 from datetime import datetime, timedelta, timezone
+from html import unescape
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -189,12 +190,14 @@ def test_a_backup_is_refused_while_another_one_runs(tmp_path):
 
 # What stands in for a step that fails, the reason that is recorded, and the (daily, weekly) copies left of nine each.
 STOPS = {
-    "the folders can't be made": ("mkdir", "exit 1", "the folders daily and weekly can't be made in {dir}", (9, 9)),
+    "the folder can't be made": ("mkdir", "exit 1", "the folder daily can't be made in {dir}", (9, 9)),
     "the folder can't be written": (None, "mkdir {dir}/.lock", "{dir}/.lock can't be written", (9, 9)),
     "the folder can't be locked": ("flock", "exit 71", "{dir}/.lock can't be locked (exit 71)", (9, 9)),
     "the file can't be read": ("stat", "exit 1", "the finished backup couldn't be put in {dir}/daily", (9, 9)),
     "the file isn't put in place": ("mv", "exit 1", "the finished backup couldn't be put in {dir}/daily", (9, 9)),
-    "no weekly copy": ("ln", "rm -r {dir}/weekly; exit 1", "the daily copy was made, but its weekly copy couldn't be put in {dir}/weekly", (7, 0))}
+    "no weekly copy": ("ln", "rm -r {dir}/weekly; exit 1", "the daily copy is good, but the weekly copy couldn't be put in {dir}/weekly", (7, 0)),
+    "no weekly folder": ("mkdir", "case $2 in */weekly) rm -rf {dir}/weekly; exit 1;; esac",
+                         "the daily copy is good, but the weekly copy couldn't be put in {dir}/weekly", (7, 0))}
 
 
 @pytest.mark.parametrize("mode", ["once", "run"])
@@ -229,7 +232,7 @@ def test_a_backup_that_goes_wrong_is_recorded_as_failed_with_its_reason(tmp_path
     assert rows[::2] == ["started"] * nights and len(rows) == 2 * nights
     for row in rows[1::2]:
         assert "id=7 " in row and "status=failed" in row and row.endswith(why)
-        assert ("file= bytes=0" if "daily copy was made" not in row else "bytes=5") in row.replace("-v ", "")
+        assert ("file= bytes=0" if "the daily copy is good" not in row else "bytes=5") in row.replace("-v ", "")
     assert _kept(tmp_path) == kept and not list(folder.rglob("*.part"))   # what is no use doesn't take up the disk
 
 
@@ -245,8 +248,8 @@ def test_a_disk_without_hard_links_gets_a_weekly_copy_of_its_own(tmp_path):
 
 def test_no_weekly_copy_is_tried_when_none_is_asked_for(tmp_path):
     start = _script(tmp_path, BACKUP_KEEP_WEEKLY="0")
-    for tool in ("ln", "cp"):
-        (tmp_path / "bin" / tool).write_text("#!/bin/sh\nexit 1\n")
+    for tool, does in (("ln", "exit 1"), ("cp", "exit 1"), ("mkdir", 'case $2 in */weekly) exit 1;; esac; exec /bin/mkdir "$@"')):
+        (tmp_path / "bin" / tool).write_text(f"#!/bin/sh\n{does}\n")
         (tmp_path / "bin" / tool).chmod(0o755)
     r = subprocess.run(**start, capture_output=True)
     assert r.returncode == 0 and _kept(tmp_path) == (1, 0), r.stderr
@@ -350,10 +353,10 @@ def test_sizes_read_as_people_say_them():
         ["1 KB", "2 KB", "5.0 MB", "1.2 GB", "12 GB"]
 
 
-def _row(conn, status, ago, bytes_=None, error=None, finished=True):
+def _row(conn, status, ago, bytes_=None, error=None, finished=True, file=None):
     started = datetime.now(timezone.utc) - ago
-    conn.execute("INSERT INTO backups (status, started_at, finished_at, bytes, error) VALUES (%s, %s, %s, %s, %s)",
-                 (status, started, started + timedelta(minutes=4) if finished else None, bytes_, error))
+    conn.execute("INSERT INTO backups (status, started_at, finished_at, bytes, error, file) VALUES (%s, %s, %s, %s, %s, %s)",
+                 (status, started, started + timedelta(minutes=4) if finished else None, bytes_, error, file))
 
 
 def _status(conn):
@@ -395,6 +398,29 @@ def test_a_failed_last_try_is_a_warning_with_the_last_good_one(conn):
     assert "The last backup failed: pg_dump or age stopped with exit 1." in page
     assert re.search(r"The newest good backup is from (yesterday|\d+ \w+) at \d\d:\d\d, 5\.0 MB\.", page)
     assert 'data-key="backup" role="alert"' in page and "Last database backup:" not in page
+
+
+@needs_db
+def test_a_night_without_only_its_weekly_copy_has_a_good_backup(conn):
+    """#470: its daily copy can be restored, so every page counts it, and Status and Settings say what is missing."""
+    from fastapi.testclient import TestClient
+    from tealeaves import leftovers
+    from tealeaves.api.app import app
+    from tealeaves import config as cfg
+    why = "the daily copy is good, but the weekly copy couldn't be put in /backups/weekly"
+    _row(conn, "failed", timedelta(hours=1), 5 * 1024 ** 2, why, file="tealeaves-2026-12-27-023000.dump.age")
+    page = unescape(_status(conn))
+    assert "The last backup has no weekly copy." in page and f"The backup service says: {why}." in page
+    assert re.search(r"The daily copy is from (today|yesterday) at \d\d:\d\d, 5\.0 MB\.", page)
+    assert "The last backup failed" not in page and "There is no good backup yet." not in page
+    recovery = unescape(TestClient(app).get("/status/recovery").text)
+    assert "The newest good backup is from" in recovery and "No backup is made until there is a key pair" not in recovery
+    assert "backups" in {x.key for x in leftovers.can_stay(conn, cfg.Config.load(conn))}
+    # a later one that failed altogether, and one this old, are the greater trouble
+    conn.execute("UPDATE backups SET started_at = started_at - interval '4 days', finished_at = finished_at - interval '4 days'")
+    assert "The newest backup is 4 days old." in _status(conn)
+    _row(conn, "failed", timedelta(minutes=30), error="pg_dump or age stopped with exit 1")
+    assert "The last backup failed: pg_dump or age stopped with exit 1." in _status(conn)
 
 
 @needs_db

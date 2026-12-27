@@ -33,12 +33,13 @@ Nothing has been read yet. The first import is listed below as it runs.
 {% elif asked_outside %}{{ notice("Questions are answered by your own model.", "analysis.routes.ask asks for another model in " ~ asked_outside ~ ", but questions never leave this server, so it isn't used. Take it out there.", '', 'ask-route') }}{% endif %}
 {% if pictures.waiting %}{{ notice(pictures.waiting ~ " profile picture" ~ ('s wait' if pictures.waiting != 1 else ' waits') ~ " to be deleted from S3.", "Their keys were deleted with them, so what S3 still holds can't be read. " ~ (("tealeaves tries again by itself, less often after each failure. The last try said: " ~ pictures.last_error ~ ".") if pictures.s3_set and pictures.last_error else ("tealeaves tries again by itself." if pictures.s3_set else "S3 is no longer set up in config.yaml and the secrets folder, so they wait until it is.")), '', 'pictures-deletes') }}{% endif %}
 {% if backup.kind == 'failed' %}{{ notice("The last backup failed: " ~ backup.error ~ ".", ("The newest good backup is from " ~ backup.last_ok ~ ", " ~ backup.size ~ ". " if backup.last_ok else "There is no good backup yet. ") ~ "The backup service tries again tonight; its log says more.", 'bad', 'backup') }}
+{% elif backup.kind == 'weekly' %}{{ notice("The last backup has no weekly copy.", "The backup service says: " ~ backup.error ~ ". The daily copy is from " ~ backup.last_ok ~ ", " ~ backup.size ~ ". The weekly one is tried again tonight.", '', 'backup') }}
 {% elif backup.kind == 'stale' %}{{ notice("The newest backup is " ~ backup.days ~ " days old.", "The last good one finished " ~ backup.last_ok ~ ", " ~ backup.size ~ ". Backups run every night, so check that the backup service is running.", 'bad', 'backup') }}
 {% endif %}
 {% set busy = st.importing or st.running or st.steps|selectattr('busy')|list %}
 <p class="key live-note" data-key="live-note" data-live-every="{{ 10 if busy else 60 }}">This page keeps itself up to date while it is open{{ ', checking every few seconds while the worker is busy' if busy }}.</p>
 <p class="visually-hidden" aria-live="polite" data-key="live-say" data-live-skip></p>
-{% if backup.kind != 'none' or not fresh %}<p class="key" data-key="{{ 'recovery' if backup.kind in ('failed', 'stale') else 'backup' }}">
+{% if backup.kind != 'none' or not fresh %}<p class="key" data-key="{{ 'recovery' if backup.kind in ('failed', 'weekly', 'stale') else 'backup' }}">
 {%- if backup.kind == 'ok' %}Last database backup: {{ backup.last_ok }}, {{ backup.size }}, encrypted. 
 {%- elif backup.kind == 'running' %}The first database backup is running now. 
 {%- elif backup.kind == 'none' %}No backup has run yet. The backup service makes an encrypted copy of the database every night once it has a public key to encrypt with. 

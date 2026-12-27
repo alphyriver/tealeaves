@@ -148,8 +148,8 @@ def _measured_in_groups(on: bool) -> None:
 
 
 def _backup(state: str) -> None:
-    """The newest backup try: "ok" (last night's, from the seed) or "failed" (a try after it that failed, #4); or "quiet",
-    a backup service that hasn't said a word for five days (#396)."""
+    """The newest backup try: "ok" (last night's, from the seed) or "failed" (a try after it that failed, #4), or "weekly"
+    (one whose weekly copy went wrong, #470); or "quiet", a backup service that hasn't said a word for five days (#396)."""
     from tealeaves import db
     with db.tx() as conn:
         conn.execute("DELETE FROM backups WHERE status = 'failed'")
@@ -159,6 +159,11 @@ def _backup(state: str) -> None:
             conn.execute("""INSERT INTO backups (status, started_at, finished_at, error)
                             VALUES ('failed', now() - interval '20 minutes', now() - interval '19 minutes',
                                     'pg_dump or age stopped with exit 1')""")
+        elif state == "weekly":
+            conn.execute("""INSERT INTO backups (status, started_at, finished_at, file, bytes, error)
+                            SELECT 'failed', now() - interval '20 minutes', now() - interval '19 minutes', file, bytes,
+                                   'the daily copy is good, but the weekly copy couldn''t be put in /backups/weekly'
+                            FROM backups WHERE status = 'done' ORDER BY id DESC LIMIT 1""")
 
 
 def _gpu_hold(on: bool) -> None:
@@ -426,6 +431,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("status", "/status", {}),
         ("menu-open", "/people", {"menu_open": True}),
         ("status-backup-failed", "/status", {"backup": "failed"}),
+        ("status-backup-no-weekly", "/status", {"backup": "weekly"}),
         ("recovery", "/status/recovery", {}),
         ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),

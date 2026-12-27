@@ -53,6 +53,7 @@ discard() { rm -f -- "$1" || say "could not delete $1"; }   # a file that is no 
 
 prune() {  # $1 folder, $2 how many to keep, $3 the new one, which stays even if the clock was ahead before
   local old
+  [ -d "$1" ] || return 0
   mapfile -t old < <(find "$1" -maxdepth 1 -name 'tealeaves-*.dump.age' -printf '%f\n' | sort -r | tail -n "+$(($2 + 1))")
   for f in "${old[@]}"; do [ "$f" = "$3" ] || discard "$1/$f"; done
 }
@@ -63,13 +64,15 @@ prune() {  # $1 folder, $2 how many to keep, $3 the new one, which stays even if
 once() (
   umask 077
   local row="" name part status=0 bytes weekly=ok
-  mkdir -p "$BACKUP_DIR/daily" "$BACKUP_DIR/weekly" || gave_up "the folders daily and weekly can't be made in $BACKUP_DIR"
+  mkdir -p "$BACKUP_DIR/daily" || gave_up "the folder daily can't be made in $BACKUP_DIR"
   exec 9>"$BACKUP_DIR/.lock" || gave_up "$BACKUP_DIR/.lock can't be written"
   flock -n -E 75 9 || status=$?
   [ "$status" != 75 ] || { say "another backup is running, so this one doesn't"; return 1; }
   [ "$status" = 0 ] || gave_up "$BACKUP_DIR/.lock can't be locked (exit $status)"
-  find "$BACKUP_DIR/daily" "$BACKUP_DIR/weekly" -maxdepth 1 -name '.tealeaves-*.dump.age.part' -delete \
-    || say "could not delete what a stopped run left"
+  # without the weekly folder there can still be a daily copy; keep_weekly says when there should have been both
+  [ "$KEEP_WEEKLY" = 0 ] || mkdir -p "$BACKUP_DIR/weekly" || true
+  find "$BACKUP_DIR"/{daily,weekly}/ -maxdepth 1 -name '.tealeaves-*.dump.age.part' -delete \
+    2>/dev/null || true
   row=$(start_row)
   if [ ! -s "$RECIPIENT" ]; then
     say "docs/guides/backups.md says how to make a key"
@@ -94,7 +97,7 @@ once() (
     keep_weekly "$name" || weekly=lost
   fi
   prune "$BACKUP_DIR/daily" "$KEEP_DAILY" "$name"
-  [ "$weekly" = ok ] || gave_up "the daily copy was made, but its weekly copy couldn't be put in $BACKUP_DIR/weekly" "$name" "$bytes"
+  [ "$weekly" = ok ] || gave_up "the daily copy is good, but the weekly copy couldn't be put in $BACKUP_DIR/weekly" "$name" "$bytes"
   prune "$BACKUP_DIR/weekly" "$KEEP_WEEKLY" "$name"
   finish_row "$row" done "$name" "$bytes" ""
   say "backed up to $name ($bytes bytes)"

@@ -9,7 +9,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
-from . import config as cfg
+from . import config as cfg, schedules
 from .privacy import gate, names_train
 
 
@@ -53,7 +53,7 @@ def _in_inbox(inbox: Path) -> bool:
 def can_stay(conn, c, person: bool = False, people: bool = False) -> list[Left]:
     """What can stay after a chat is deleted, with people if some are found only there, or after a person is forgotten."""
     out = []
-    if _any(conn, "SELECT 1 FROM backups WHERE status IN ('done', 'running')"):  # one being made has it already
+    if _any(conn, f"SELECT 1 FROM backups WHERE status = 'running' OR {schedules.BACKED_UP}"):  # one being made has it already
         out.append(Left("backups", "Backups made before now. Restoring one brings all of this back.",
                         "If you restore a backup made before now, do this again."))
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
