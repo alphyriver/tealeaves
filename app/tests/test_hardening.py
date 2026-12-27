@@ -67,6 +67,18 @@ def test_every_response_gets_the_headers_even_a_refusal():
         assert h["referrer-policy"] == "same-origin"  # not no-referrer: that makes form posts send Origin: null
 
 
+def test_no_page_sets_a_referrer_policy_of_its_own():
+    """One in the page wins over the header, and no-referrer on the sign-in page made browsers send Origin: null with the
+    password, which was then refused (#426). e2e/sign_in.py signs in with a browser."""
+    own = []
+    for page in sorted((API / "templates").rglob("*.html")):
+        tags = _Tags()
+        tags.feed(page.read_text())
+        own += [page.name for tag, attrs in tags.tags
+                if "referrerpolicy" in attrs or (tag == "meta" and attrs.get("name", "").lower() == "referrer")]
+    assert own == []
+
+
 @pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 def test_settings_sign_in_lets_test_sign_in_reach_the_provider(conn):
     conn.execute("INSERT INTO auth_config DEFAULT VALUES ON CONFLICT DO NOTHING")

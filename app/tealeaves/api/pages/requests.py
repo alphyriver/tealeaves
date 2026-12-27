@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 from datetime import date, datetime, timedelta
 from urllib.parse import quote_plus
 
@@ -30,6 +31,8 @@ def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
     out = []
     for at, dest, purpose, what, size, n_tokens, approved_by, caught, token_name in rows:
         local = at.astimezone(tz)
+        if what and re.match(outbound.LOGGED_FOR, what, re.I):  # named wrongly when it was logged, before #438
+            what = "".join([outbound.purpose_label(purpose), *what.partition(": ")[1:]])
         day = ("Today" if local.date() == now.date() else "Yesterday" if (now.date() - local.date()).days == 1
                else f"{local:%-d %b}" if local.year == now.year else f"{local:%-d %b %Y}")
         out.append({"when": f"{day} {local:%H:%M}",
