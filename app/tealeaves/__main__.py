@@ -28,6 +28,7 @@ import asyncio
 import contextlib
 import json
 import logging
+import os
 import random
 import signal
 import sys
@@ -831,7 +832,7 @@ def _secrets_dir():
 def cmd_keys(a):
     from . import keys
 
-    raise SystemExit(keys.main(a.dir, a.source, a.group, a.writable))
+    raise SystemExit(keys.main(a.dir, a.source, a.group, a.writable, os.environ if a.env else None))
 
 
 def cmd_config_env(a):
@@ -851,7 +852,10 @@ def cmd_config_env(a):
 
 
 def main(argv=None):
+    from . import config as cfg
+
     _setup_logging()
+    cfg.take_compose_settings()
     p = argparse.ArgumentParser(prog="tealeaves", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -945,6 +949,8 @@ def main(argv=None):
     s.add_argument("--dir", default=None, help="the secrets folder to fill (default: SECRETS_DIR)")
     s.add_argument("--from", dest="source", default=None,
                    help="a folder of secret files you supply, copied in: outside keys each time, others if missing")
+    s.add_argument("--env", action="store_true",
+                   help="also take secrets from the environment (ADMIN_PASSWORD, S3_ACCESS_KEY...); these win over --from")
     s.add_argument("--group", type=int, default=None, help="the group that may read the files, such as 10001")
     s.add_argument("--writable", action="append", default=[], metavar="DIR",
                    help="a folder the group may also write in, such as the backups folder; may be given again")
