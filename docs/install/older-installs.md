@@ -1,8 +1,8 @@
 # An older install from app/docker-compose.yml
 
 Before 0.13.0, a copy of the repository ran from `app/docker-compose.yml`, with its settings in `app/config/config.yaml`
-and its secrets in `app/secrets/`. That file still works, and nothing about such an install has to change. It will be
-removed in a later release, whose notes will say so.
+and its secrets in `app/secrets/`. That file still works. Only an install that runs the released images has
+something to change, their address, in step 3 below. The file will be removed in a later release, whose notes will say so.
 
 With this file, a key is always a file in `app/secrets/`, never a line in `.env`. Where a guide names one, such as
 `TELEGRAM_API_ID`, use the file with that name in lower case, `app/secrets/telegram_api_id`, and restart the services that
@@ -10,7 +10,7 @@ read it.
 
 ## Updating it
 
-1. Read the [release notes](https://github.com/alphyriver/tealeaves/blob/main/CHANGELOG.md), take a [backup](../guides/backups.md), and check out the new version's tag.
+1. Read the [release notes](https://github.com/kissahq/tealeaves/blob/main/CHANGELOG.md), take a [backup](../guides/backups.md), and check out the new version's tag.
 2. From the `app` folder, add the secret files a new version mounts. The script keeps the files you have. Without it,
     `docker compose up` can stop with "bind source path does not exist":
 
@@ -25,9 +25,12 @@ read it.
     docker compose --profile ollama up -d
     ```
 
-    To run the released images instead of building, set `TEALEAVES_IMAGE=ghcr.io/alphyriver/tealeaves/app` and
+    To run the released images instead of building, set `TEALEAVES_IMAGE=ghcr.io/kissahq/tealeaves/app` and
     `TEALEAVES_TAG` to the version in `app/.env`, and run `docker compose pull` and
     `docker compose --profile ollama up -d --no-build` here.
+
+    If `TEALEAVES_IMAGE` is already set to `ghcr.io/alphyriver/tealeaves/app`, change it to the address above when you move
+    to 0.13.0. The old address only has the images up to 0.12.0.
 
 The worker needs an NVIDIA GPU with this file. Every secret file has to exist, and an empty one counts as not set. If your
 secrets come from a store that only allows letters, digits and underscores in file names, the app also finds `pseudonym_key`
