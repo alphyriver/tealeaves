@@ -27,6 +27,7 @@ import logging
 import re
 import functools
 import threading
+import time
 from dataclasses import dataclass, field
 from collections import OrderedDict
 
@@ -406,7 +407,7 @@ def _build_presidio():
         })
         return AnalyzerEngine(nlp_engine=provider.create_engine(), supported_languages=[m["lang_code"] for m in models])
     except Exception as e:  # not installed in this image or model missing
-        log.warning("Presidio not available (%s); using known names and patterns only", e)
+        log.warning("Presidio not available (%s): text that would leave the server is refused, and local text is read without it", e)
         return None
 
 
@@ -421,22 +422,45 @@ def detector_versions() -> dict[str, str | None]:
 
 
 def shared_presidio():
-    """This process's Presidio engine, built on first use; None when Presidio isn't installed."""
+    """This process's Presidio engine, built on first use; None when it can't be, which is tried again after a while."""
     with _PRESIDIO_LOCK:
-        if "engine" not in _PRESIDIO:
-            _PRESIDIO["engine"] = _build_presidio()
+        if "engine" not in _PRESIDIO or (_PRESIDIO["engine"] is None
+                                         and time.monotonic() - _PRESIDIO.get("at", 0.0) >= PRESIDIO_RETRY_SECONDS):
+            _PRESIDIO.update(engine=_build_presidio(), at=time.monotonic())
             _hand_back_memory()
         return _PRESIDIO["engine"]
 
 
+def presidio_works() -> bool:
+    """Whether this process's Presidio reads a text, tried on made-up ones: Chinese has a model of its own."""
+    try:
+        engine = shared_presidio()
+        for text in ("Ana met Ben in the park.", "小明在公园见了小红。"):
+            presidio_finds(engine, text, ["PERSON"])
+    except PresidioFailed:
+        return False
+    return engine is not None
+
+
+class PresidioFailed(RuntimeError):
+    """Presidio raised an error while it read a text. Only the error's type is in the message, as its own words could
+    quote the text."""
+
+
+class PresidioUnavailable(RuntimeError):
+    """Presidio is switched on but doesn't work, so a payload that would leave the server isn't made (#454)."""
+
+
 PRESIDIO_ENTITIES = ("PERSON", "LOCATION", "ORGANIZATION", "EMAIL_ADDRESS", "PHONE_NUMBER", "URL")
 PRESIDIO_MIN_SCORE = 0.5  # Presidio finds below this score are not counted
+NOT_STARTED = "it couldn't be started"
+PRESIDIO_RETRY_SECONDS = 300  # an engine that couldn't be built is tried again this much later
 
 
 def presidio_finds(engine, text: str, entities) -> list:
     """Presidio's results for entities in text at or above PRESIDIO_MIN_SCORE, read as Chinese when the text has
-    Chinese and the engine reads it, else as English; [] when Presidio fails. Only the error's type is logged, as
-    its message could quote the text. The anonymiser and the name model's training (#77) both read Presidio here.
+    Chinese and the engine reads it, else as English. PresidioFailed when it fails: nobody may take that for a text
+    with no names in it (#454). The anonymiser and the name model's training (#77) both read Presidio here.
 
     Threads take turns. A long conversation needs 100 MB or more while it is read, so four calls at once could take
     the MCP server past its 1 GB limit (#161); what is found is the same either way."""
@@ -448,7 +472,7 @@ def presidio_finds(engine, text: str, entities) -> list:
             results = engine.analyze(text=text, language=lang, entities=list(entities))
         except Exception as e:
             log.warning("presidio failed: %s", type(e).__name__)
-            return []
+            raise PresidioFailed(type(e).__name__) from None
         finally:
             _hand_back_memory()
     return [r for r in results if r.score >= PRESIDIO_MIN_SCORE]
@@ -507,8 +531,9 @@ class Anonymiser:
         self.unreadable_finds = 0  # saved finds the key can't decrypt: they can't be replaced (#251)
         self._found: dict[str, list[tuple[int, int, float]]] = {}  # the name model's spans per text, this payload
         self._names: list[tuple[re.Pattern, str, str]] | None = None
-        self._presidio = None
-        self._presidio_tried = False
+        self.presidio_down: str | None = None  # why Presidio didn't read a text, once it hasn't (#454)
+        self._presidio_read = False  # whether it read one of this payload's
+        self._leaves = False         # whether this payload would leave the server
 
     # ---------- tokens ----------
     def _next_token(self, prefix: str) -> str:
@@ -648,11 +673,48 @@ class Anonymiser:
 
     # ---------- pass 2: Presidio ----------
     def _presidio_engine(self):
-        if self._presidio_tried:
-            return self._presidio
-        self._presidio_tried = True
-        self._presidio = shared_presidio() if self.c.get("anonymiser.presidio", True) else None
-        return self._presidio
+        if not self.c.get("anonymiser.presidio", True):
+            return None
+        engine = shared_presidio()
+        if engine is None:
+            self.presidio_down = NOT_STARTED
+        return engine
+
+    def _presidio_finds(self, text: str) -> list:
+        """Presidio's finds. When it fails, the reason is kept: pseudonymise() then refuses a payload that would leave
+        the server, and anything local goes on without it."""
+        engine = self._presidio_engine()
+        try:
+            finds = presidio_finds(engine, text, PRESIDIO_ENTITIES)
+        except PresidioFailed as e:
+            self.presidio_down = f"it failed ({e})"
+            return []
+        self._presidio_read = self._presidio_read or (engine is not None and bool(text.strip()))
+        return finds
+
+    def _check_presidio(self) -> None:
+        """For a payload that would leave: an error when Presidio didn't read all of it. When it failed here but reads a
+        made-up text, only this payload is at fault: that is no reason to hold back every other text, so the gate isn't
+        told."""
+        from . import gate
+
+        if self.presidio_down:
+            if not presidio_works():
+                gate.note_presidio(self.conn, self.c, self.presidio_down)
+            elif self.presidio_down != NOT_STARTED:  # else it has started since, and can read this one next time
+                raise PresidioFailed(f"the name finder (Presidio) can't read this text: {self.presidio_down}")
+            raise PresidioUnavailable(f"the name finder (Presidio) isn't working: {self.presidio_down}")
+        # One text read isn't enough to say that it works again: the Chinese model alone can be down.
+        if self._presidio_read and gate.presidio_noted(self.conn) and presidio_works():
+            gate.note_presidio(self.conn, self.c, None)
+
+    def stop_without_presidio(self) -> None:
+        """For a measurement, after each message: stop when Presidio doesn't work, as the counts would say that the
+        checks missed what one of them never read (#454). A message that it can't read counts without it, which can
+        only make the share caught too low."""
+        if self.presidio_down and not presidio_works():
+            raise PresidioUnavailable(f"the name finder (Presidio) isn't working: {self.presidio_down}")
+        self.presidio_down = None
 
     # ---------- the name-detection model (#67) ----------
     def _ask_name_model(self, texts: list[str]) -> None:
@@ -717,29 +779,27 @@ class Anonymiser:
             for m in pat.finditer(text):
                 if free(m.start(), m.end()):
                     spans.append((m.start(), m.end(), kind.lower(), f"[{kind}]", "regex"))
-        engine = self._presidio_engine()
-        if engine is not None:
-            for r in presidio_finds(engine, text, PRESIDIO_ENTITIES):
-                s, e = r.start, r.end
-                surface = text[s:e]
-                if not free(s, e):
-                    continue
-                named = r.entity_type in ("PERSON", "LOCATION", "ORGANIZATION")
-                if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or _inside(s, e, guarded)
-                              or mid_word(text, s, e)):
-                    continue  # checked before token_for, so a refused find is never saved
-                if r.entity_type == "PERSON":
-                    spans.append((s, e, "person", self.token_for("person", surface, "presidio"), "presidio"))
-                elif r.entity_type == "LOCATION":
-                    spans.append((s, e, "place", self.token_for("place", surface, "presidio"), "presidio"))
-                elif r.entity_type == "ORGANIZATION":
-                    spans.append((s, e, "org", self.token_for("org", surface, "presidio"), "presidio"))
-                elif r.entity_type == "EMAIL_ADDRESS":
-                    spans.append((s, e, "email", "[EMAIL]", "presidio"))
-                elif r.entity_type == "PHONE_NUMBER":
-                    spans.append((s, e, "phone", "[PHONE]", "presidio"))
-                elif r.entity_type == "URL":
-                    spans.append((s, e, "url", "[URL]", "presidio"))
+        for r in self._presidio_finds(text):
+            s, e = r.start, r.end
+            surface = text[s:e]
+            if not free(s, e):
+                continue
+            named = r.entity_type in ("PERSON", "LOCATION", "ORGANIZATION")
+            if named and (TOKEN_RE.fullmatch(surface) or refused_find(surface, self.loc) or _inside(s, e, guarded)
+                          or mid_word(text, s, e)):
+                continue  # checked before token_for, so a refused find is never saved
+            if r.entity_type == "PERSON":
+                spans.append((s, e, "person", self.token_for("person", surface, "presidio"), "presidio"))
+            elif r.entity_type == "LOCATION":
+                spans.append((s, e, "place", self.token_for("place", surface, "presidio"), "presidio"))
+            elif r.entity_type == "ORGANIZATION":
+                spans.append((s, e, "org", self.token_for("org", surface, "presidio"), "presidio"))
+            elif r.entity_type == "EMAIL_ADDRESS":
+                spans.append((s, e, "email", "[EMAIL]", "presidio"))
+            elif r.entity_type == "PHONE_NUMBER":
+                spans.append((s, e, "phone", "[PHONE]", "presidio"))
+            elif r.entity_type == "URL":
+                spans.append((s, e, "url", "[URL]", "presidio"))
         # Every name the model finds is replaced and saved like a Presidio find, written in lower case too; the same
         # words are refused (a stopword, a common English word, a town, the app's own wording).
         for s, e, _score in self._name_model_spans(text):
@@ -789,6 +849,8 @@ class Anonymiser:
         out = {}
         for text in dict.fromkeys(texts):
             out[text] = self._apply(text, self._spans(text))
+        if self._leaves:
+            self._check_presidio()  # before the extra check, which can take minutes
         new = len(out) > 1 and any(r.source in ("presidio", "name_model") for _cleaned, reps in out.values() for r in reps)
         self.swept = sweep and self.llm is not None and not self._reader_outside()
         if self.swept:
@@ -936,7 +998,9 @@ class Anonymiser:
 
         self.name_model_down = None  # each payload tries the name model and the extra check again
         self.sweep_down = None
-        leaves = purpose.startswith(name_model.LEAVES_SERVER) or (purpose.startswith("local:") and gate.reader_outside(self.c))
+        self.presidio_down, self._presidio_read = None, False
+        leaves = self._leaves = purpose.startswith(name_model.LEAVES_SERVER) \
+            or (purpose.startswith("local:") and gate.reader_outside(self.c))
         self._ask_name_model(list(strings(payload)))
         if self.name_model_down and leaves:
             raise name_model.NameModelUnavailable(self.name_model_down)

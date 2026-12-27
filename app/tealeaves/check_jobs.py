@@ -43,7 +43,7 @@ from .analysis import budget as tb
 from .analysis import llm_jobs
 from .analysis.sessions import session_messages
 from .privacy import gate, outbound
-from .privacy.anonymiser import SELF_TOKEN, structure_kept
+from .privacy.anonymiser import SELF_TOKEN, PresidioFailed, structure_kept
 
 # A task's and the answer's fields that are the app's own fixed text, with no names: they go out exactly as written,
 # so a saved find that is an everyday word ("number", "integer") can't alter the instructions or make the schema
@@ -346,8 +346,17 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
             sources = _sources(ctx.conn, item)
             raw = _raw_task(ctx, job, item, look)
             ctx.anon.new_request()  # a task you approved must come out the same whichever came before it
-            clean = ctx.anon.pseudonymise(raw, purpose="mcp:check_next",
-                                          keep=FIXED_FIELDS, every_check=True)
+            try:
+                clean = ctx.anon.pseudonymise(raw, purpose="mcp:check_next", keep=FIXED_FIELDS, every_check=True)
+            except PresidioFailed:  # on this text alone (#454): left here, or it would hold up every other task
+                gone.add(item[0])
+                if _unread(ctx.conn, bid, item[0]) < UNREAD_TRIES:  # a long text can fail for want of memory just now
+                    notes.append("A task was skipped for now: the name finder couldn't read it.")
+                    continue
+                _leave_out(ctx.conn, bid, item[0], "unread")
+                tasks = [t for t in tasks if not t["task"].startswith(f"C{item[0]}.")]
+                notes.append("A task was left out: the name finder couldn't read it.")
+                continue
             # The conversation's layout must come through as it was (#132): a stand-in that ate a line header, a
             # speaker's colon or a line break is a damaged task, and the task stays here.
             body = "summaries" if job == "check_traits" else "conversation"
@@ -397,6 +406,17 @@ def _caps_note(n: int) -> str:
     words = "word that isn't" if n == 1 else "words that aren't"
     return (f"{n} capitalised {words} a known ordinary word became [NAME] before sending, in case it was the name of "
             "someone who isn't a contact.")
+
+
+UNREAD_TRIES = 3  # how often the name finder may fail on an item's text before the item is left out for good (#454)
+
+
+def _unread(conn, bid: int, iid: int) -> int:
+    """Count one more failure to read this item, and return how many there are now."""
+    return conn.execute(
+        """UPDATE check_batches SET rule = jsonb_set(rule, '{unread_tries}', coalesce(rule->'unread_tries', '{}')
+                  || jsonb_build_object(%s::text, coalesce((rule->'unread_tries'->>%s)::int, 0) + 1))
+           WHERE id = %s RETURNING (rule->'unread_tries'->>%s)::int""", (str(iid), str(iid), bid, str(iid))).fetchone()[0]
 
 
 def _leave_out(conn, bid: int, iid: int, why: str) -> None:

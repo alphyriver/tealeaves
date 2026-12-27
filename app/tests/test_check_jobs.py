@@ -914,3 +914,42 @@ def test_settings_switch_each_kind_of_work_and_start_off(conn, keys):
     c = cfg.Config.load(conn)
     assert [sp.current(c, f) for f in fields] == ["none", "mcp", "none", "none", "none"]
     assert [cfg.check_route(c, j) for j in cfg.CHECK_JOB_TYPES] == ["none", "mcp", "none", "none", "none"]
+
+
+@needs_db
+def test_a_task_presidio_cant_read_doesnt_hold_up_the_next(conn, keys, monkeypatch):
+    """#454: it is skipped, and at the third time left out and counted; and an answer that is saved says so, also while Presidio is down."""
+    from tealeaves import check_jobs, checks
+    from tealeaves.mcp_server import server
+    from tealeaves.privacy import anonymiser
+    (keys / "config.yaml").write_text(NEVER_YAML.replace("presidio: false", "presidio: true"))
+    _archive(conn)
+    check_jobs.start(conn, _cfg(analysis__routes={"check_pairs": "none", "check_labels": "none"}))
+    conn.commit()
+    asked = []
+
+    class Engine:
+        supported_languages = ["en"]
+        down = False
+
+        def analyze(self, text, language, entities):
+            asked.append(text)
+            if self.down or text == asked[0]:
+                raise ValueError(text)
+            return []
+    monkeypatch.setattr(anonymiser, "_PRESIDIO", {"engine": Engine()})
+    caller = _caller(conn)
+    items = lambda: conn.execute("SELECT count(*) FROM check_items").fetchone()[0]  # noqa: E731
+    before = items()
+    for _ in range(2):
+        out = _as(caller, server.check_next)
+        assert out["tasks"] and "A task was skipped for now: the name finder couldn't read it." in out["notes"]
+        assert items() == before
+        conn.commit()
+    out = _as(caller, server.check_next)
+    assert out["tasks"] and "A task was left out: the name finder couldn't read it." in out["notes"]
+    assert items() == before - 1
+    assert checks.batches(conn)[0]["rule"]["left_out_unread"] == 1
+    Engine.down = True
+    task = out["tasks"][0]
+    assert _as(caller, server.check_submit, task["task"], _reply(task, 1), model="example-reviewer-1")["saved"] == task["task"]

@@ -258,6 +258,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         state["budget_checked"] = time.time()
         if (n := outbound.release_budget_waits(conn, c)):
             log.info("the outside model budget has room again: %s waiting requests queued", n)
+        gate.try_presidio(conn, c)
         if (n := outbound.release_gate_waits(conn, c)):
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
         if time.time() - state.get("started", 0) < SETTLE_FOR and not push.settled(conn, c):
@@ -341,7 +342,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
         gate.note_unchecked(conn)
         conn.commit()
-        log.warning("[%s] %s job %s waits for the names service", queue, job_type, job_id)
+        log.warning("[%s] %s job %s waits for what finds names", queue, job_type, job_id)
     except PlaceUnknown as e:  # the gateway answered, and other models may too: only this job waits, for a while (#408)
         conn.rollback()
         over = jobs.waited_for_address(conn, job_id)
@@ -394,6 +395,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
 
 
 def main(once: bool = False) -> None:
+    gate.PROCESS = "worker"
     db.wait_for_db()
     db.migrate()
     # The only worker takes back every job a stopped worker left running; with another worker about, only old ones.

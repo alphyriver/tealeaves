@@ -529,11 +529,11 @@ def test_your_own_model_outside_waits_for_a_names_service_that_cant_read_first(c
 
     from tealeaves.api.app import app
     with TestClient(app) as client:
-        assert "Questions and summaries wait for the name-detection model." in client.get("/status").text
+        assert "Questions and summaries wait for the name check." in client.get("/status").text
         qid = ask.ask(conn, "when did they last talk about lunch?")
         conn.commit()
-        assert "Waiting for the name-detection model:" in client.get(f"/ask/{qid}").text
-        assert "Waiting for the name-detection model" in client.get("/ask").text
+        assert "Waiting for the name check:" in client.get(f"/ask/{qid}").text
+        assert "Waiting for the name check" in client.get("/ask").text
     wire.at["local-reader"] = HOME
     assert run()[0] == "done" and asked() > 0
     assert not gate.unchecked(conn)
