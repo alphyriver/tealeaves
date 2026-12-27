@@ -44,19 +44,20 @@ def test_moods_are_done_once_every_message_with_text_has_one(conn):
     assert _moods(conn)["pct"] == 100
 
 
-def _summaries(conn, *ages, took=None, status=None):
+def _summaries(conn, *ages, took=0, status=None, model="m"):
     """A job that saved a summary each of these many seconds ago, and took this long for the first of them. With a
     status, the job itself is there too."""
-    job = conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', 'session_summary',
-                          gen_random_uuid()::text, %s) RETURNING id""", (status,)).fetchone()[0] if status else None
-    oldest = max(ages, default=0)
+    began = max(ages, default=0) + took
+    job = conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status, started_at)
+                          VALUES ('gpu', 'session_summary', gen_random_uuid()::text, %s, now() - make_interval(secs => %s))
+                          RETURNING id""", (status, began)).fetchone()[0] if status else None
     run = conn.execute("""INSERT INTO analysis_runs (kind, job_id, code_version, config_hash, config, started_at)
                           VALUES ('session_summary', %s, 'v', 'h', '{}', now() - make_interval(secs => %s)) RETURNING id""",
-                       (job, oldest + (took or 0))).fetchone()[0]
+                       (job, began)).fetchone()[0]
     for age in ages:
         conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, payload, run_id, created_at)
-                        VALUES ('summary', gen_random_uuid()::text, 'local', 'm', 'v', '{}', %s,
-                                now() - make_interval(secs => %s))""", (run, age))
+                        VALUES ('summary', gen_random_uuid()::text, 'local', %s, 'v', '{}', %s,
+                                now() - make_interval(secs => %s))""", (model, run, age))
 
 
 def _nothing_written(conn):
@@ -113,6 +114,17 @@ def test_the_time_left_knows_summaries_written_side_by_side(conn):
     _nothing_written(conn)
     _summaries(conn, *(n for back in range(3, 9000, 900) for n in range(back, back + 5)), took=896)  # four, and a short one
     assert 19 <= figures._pace(conn) <= 21
+    _nothing_written(conn)
+    _summaries(conn, *range(0, 9000, 10))  # one every ten seconds, and a long one beside them
+    _summaries(conn, 5, took=4000)
+    assert 360 <= figures._pace(conn) <= 380
+
+
+def test_the_time_left_goes_by_the_model_in_use(conn):
+    from tealeaves.api import figures
+    _summaries(conn, *range(1000, 7000, 300), took=300, model="slow")
+    _summaries(conn, *range(0, 40, 4), took=4, model="fast")
+    assert 890 <= figures._pace(conn) <= 910
 
 
 def test_a_summary_that_is_late_slows_the_pace_until_it_is_stuck(conn):
@@ -133,6 +145,13 @@ def test_a_summary_that_is_late_slows_the_pace_until_it_is_stuck(conn):
     _summaries(conn, 900, took=300)
     _summaries(conn, took=400, status="running")  # a job's first one
     assert round(figures._pace(conn)) == 9
+    _nothing_written(conn)
+    _summaries(conn, *range(0, 300, 10), took=10)
+    _summaries(conn, took=540, status="running")  # a long one, while the others go on
+    assert figures._pace(conn) >= 350
+    conn.execute("UPDATE jobs SET started_at = now()")  # taken up again just now: its earlier run says nothing
+    conn.execute("DELETE FROM findings WHERE created_at > now() - interval '200 seconds'")
+    assert figures._pace(conn) >= 350
 
 
 def test_the_pace_counts_the_time_the_model_takes(conn):

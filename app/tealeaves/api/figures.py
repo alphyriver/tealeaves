@@ -12,6 +12,7 @@ import math
 import statistics
 from collections import defaultdict
 from datetime import date, datetime, timedelta
+from itertools import takewhile
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
@@ -359,20 +360,25 @@ PAUSE_SECONDS = 600  # no summary being written for longer than this was a pause
 
 
 def _pace(conn) -> float:
-    """Summaries an hour while the model works, by the newest ones of the last three hours (#430), and 0 without any.
+    """Summaries an hour while the model works, by the newest ones of the last three hours that the model in use wrote
+    (#430), and 0 without any.
 
     Each has the time it was being written: from when its job started, or saved the summary before it, until it was saved
     itself. Those side by side count once. A pause is time when none was being written, because the model was down, had
     other work or had nothing to do, so nothing is guessed from how far apart they are. A short one counts, as it belongs
     to the work. One being written now slows the pace once it takes longer than they usually do, until it is stuck."""
-    written = [(float(a), float(b)) for a, b in conn.execute(
-        """SELECT extract(epoch FROM now() - began), extract(epoch FROM now() - saved) FROM (
-               SELECT f.created_at AS saved, coalesce(
+    rows = conn.execute(
+        """SELECT model, extract(epoch FROM now() - began)::float, extract(epoch FROM now() - saved)::float FROM (
+               SELECT f.model, f.created_at AS saved, coalesce(
                           lag(f.created_at) OVER (PARTITION BY f.run_id ORDER BY f.created_at, f.id), r.started_at) AS began
                FROM findings f JOIN analysis_runs r ON r.id = f.run_id
                WHERE f.kind = 'summary' AND f.run_id IN (
                    SELECT run_id FROM findings WHERE kind = 'summary' AND created_at > now() - interval '3 hours')) w
-           WHERE saved > now() - interval '3 hours' ORDER BY saved DESC LIMIT %s""", (PACE_SUMMARIES,))]
+           WHERE saved > now() - interval '3 hours' ORDER BY saved DESC LIMIT %s""", (PACE_SUMMARIES + 1,)).fetchall()
+    written = [(began, saved) for model, began, saved in takewhile(lambda r: r[0] == rows[0][0], rows)]
+    if len(written) > PACE_SUMMARIES:  # there are earlier ones: count from when the oldest of these was saved
+        start = written.pop()[1]
+        written = [(min(began, start), saved) for began, saved in written]
     if not written:
         return 0.0
     n = len(written)
@@ -383,14 +389,14 @@ def _pace(conn) -> float:
             upto = began
         seconds += max(0.0, upto - saved)
         upto = min(upto, saved)
-    being_written = [float(since) for (since,) in conn.execute(
+    being_written = [since for (since,) in conn.execute(
         """SELECT DISTINCT ON (j.id) extract(epoch FROM now() - greatest(r.started_at, (
-                      SELECT max(created_at) FROM findings WHERE run_id = r.id AND kind = 'summary')))
-           FROM jobs j JOIN analysis_runs r ON r.job_id = j.id
+                      SELECT max(created_at) FROM findings WHERE run_id = r.id AND kind = 'summary')))::float
+           FROM jobs j JOIN analysis_runs r ON r.job_id = j.id AND r.started_at >= j.started_at
            WHERE j.type = 'session_summary' AND j.status = 'running' ORDER BY j.id, r.id DESC""")]
     late = min(being_written, default=0.0) - usual  # side by side, one late summary doesn't hold up the others
     if 0 < late <= max(PAUSE_SECONDS, 5 * usual):
-        seconds += late
+        seconds += min(late, upto)  # what is newer than the newest summary: the rest is counted
     return n * 3600 / max(seconds, 0.001)
 
 
