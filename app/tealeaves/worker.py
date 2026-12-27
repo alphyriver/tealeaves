@@ -69,11 +69,11 @@ def h_classify(conn, c, job_id, scope):
 
 def h_rollups(conn, c, job_id, scope, run_id=None):
     me = db.ensure_me(conn, c)
-    push.ask_again(conn, c)
     res = stats.rebuild_rollups(conn, c, me, run_id=run_id)
     push.settle_address(conn, c)
     if c.get("metrics.push_after_import", True) and push.address(conn, c):
         jobs.enqueue(conn, "metrics_push", {}, priority=35)
+    push.ask_again(conn, c)
     return res
 
 

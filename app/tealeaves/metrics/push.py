@@ -73,7 +73,8 @@ ROLLUPS_SENT = "metrics_rollups_sent"  # state: {"rollups": fingerprint of the s
 # state: {address: ids of the people whose figures were sent there, or null when an earlier version sent some and didn't
 # note whose}, so that forgetting someone reaches every address that has theirs
 SENT_TO = "metrics_sent_to"
-LEFT = "metrics_left_behind"  # state: {address: ids of people whose series couldn't be deleted there}, ask_again tries
+LEFT = "metrics_left_behind"  # state: {address: {"ids": whose series couldn't be deleted there, "at": when it last failed}}
+LEFT_DAYS = 30  # how long ask_again tries: the server may be gone for good
 MAYBE_BUNDLED = "metrics_maybe_sent_to_bundled"  # state: true when figures went out before addresses were noted
 BUNDLED = "http://victoriametrics:8428"  # the stack's own (--profile obs): the address up to 0.12.0 when none was set
 USES_BUNDLED = "metrics_uses_bundled"  # state: true for an install from before an address had to be set (#430)
@@ -136,12 +137,13 @@ def _concerned(conn, c, url: str, person_ids: list[int]) -> dict[str, tuple[set[
     then it is everyone, at the address in the settings and at the stack's own. The stack's own counts whenever it
     answers, and also when it doesn't if some were surely sent and nothing says that they went elsewhere."""
     ids, known = set(person_ids), cfg.get_state(conn, SENT_TO)
-    found = {at: (mine, True) for at, there in (known or {}).items() if (mine := ids if there is None else ids & {*there})}
+    found = {_plain(url): (ids, False)} if url else {}  # asked in any case, as after an older backup is restored
+    found |= {at: (mine, True) for at, there in (known or {}).items() if (mine := ids if there is None else ids & {*there})}
     maybe = _sent_before(conn) if known is None else cfg.get_state(conn, MAYBE_BUNDLED)
     if known is None and url:
-        found[url] = (ids, bool(maybe))
+        found[_plain(url)] = (ids, bool(maybe))
     surely = known is None and url in ("", BUNDLED) and _sent_before(conn, jobs_count=not cfg.is_set(c, ADDRESS))
-    if BUNDLED not in {**found, **(known or {})} and maybe and (surely or _bundled_answers()):
+    if not found.get(BUNDLED, (0, False))[1] and BUNDLED not in (known or {}) and maybe and (surely or _bundled_answers()):
         found[BUNDLED] = (ids, True)
     return found
 
@@ -155,12 +157,13 @@ def _note_sent(conn, url: str, people: set[int], cleared: bool = False) -> dict 
     before = known is None and _sent_before(conn)
     if known is None:
         cfg.set_state(conn, MAYBE_BUNDLED, before)
-    there = (known or {}).get(at, None if before else [])
+    unknown = before if known is None else at == BUNDLED and cfg.get_state(conn, MAYBE_BUNDLED)
+    there = (known or {}).get(at, None if unknown else [])
     there = [] if cleared else there if there is None else sorted({*there, *people})
     if known is None or at not in known or known[at] != there:
         cfg.set_state(conn, SENT_TO, {**(known or {}), at: there})
     if cleared:
-        _keep_left(conn, at, (cfg.get_state(conn, LEFT) or {}).get(at, []), [])
+        _keep_left(conn, at, (cfg.get_state(conn, LEFT) or {}).get(at, {}).get("ids", []), [])
         cfg.set_state(conn, ROLLUPS_SENT, None)  # so that a push that stops from here on is sent again
     conn.commit()
     return known
@@ -190,15 +193,6 @@ def _send(conn, http, url: str, lines: list[str], people: set[int] = frozenset()
     if 400 <= r.status_code < 500:
         _take_back(conn, url, people, before)
     r.raise_for_status()
-
-
-def _gone_meanwhile(conn, url: str, people: set[int]) -> None:
-    """Someone forgotten or merged away while a push was on its way had figures in it still."""
-    here = {r[0] for r in conn.execute("SELECT id FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL", ([*people],))}
-    if gone := people - here:
-        deleted = _delete_series(url, sorted(gone))
-        _keep_left(conn, _plain(url), deleted, gone - deleted)
-        conn.commit()
 
 
 def due(conn, c) -> bool:
@@ -315,7 +309,6 @@ def push(conn, c, rollups: bool = True, force: bool = False) -> dict:
                 lines = build_lines(conn, c, series)
                 for i in range(0, len(lines), 50_000):
                     _send(conn, http, url, lines[i:i + 50_000], people)
-                _gone_meanwhile(conn, url, people)
                 n += len(lines)
                 res["rollups"] = "sent"
         # Per-import and per-day counters are rebuilt from the database each time, so drop their old
@@ -378,13 +371,12 @@ def forget_people(c, person_ids: list[int], whose: str = "their figures") -> str
         return _still_there(whose, person_ids, "the database didn't say where they went", "a VictoriaMetrics with them")
     left: dict[str, list[int]] = {}
     for at, (theirs, sent) in concerned.items():
-        plain = _plain(at)
         deleted = _delete_series(_whole(at, url), sorted(theirs))
         if missed := sorted(theirs - deleted) if sent else []:
-            left[plain] = missed
+            left[at] = missed
         try:
             with db.tx() as conn:
-                _keep_left(conn, plain, deleted, missed)
+                _keep_left(conn, at, deleted, missed)
         except Exception as e:
             log.warning("could not note which series are left: %s", logs.what(e))
     return _left_at(left, whose)
@@ -396,12 +388,24 @@ def _whole(at: str, url: str) -> str:
 
 
 def ask_again(conn, c) -> None:
-    """Delete the series that forget_people couldn't, each time figures are counted: someone merged away has no page to
-    forget them on again. The page said once that they are left, so nothing is said here."""
-    for at, ids in (cfg.get_state(conn, LEFT) or {}).items():
-        if deleted := _delete_series(_whole(at, address(conn, c)), ids):
-            _keep_left(conn, at, deleted, [])
-        conn.commit()
+    """Delete what is left of people who are gone, each time figures are counted: the series that forget_people couldn't
+    delete, for LEFT_DAYS, and those of anyone forgotten or merged away while a push with theirs was on its way. The page
+    said once what is left, so nothing is said here."""
+    left = cfg.get_state(conn, LEFT) or {}
+    if expired := [at for at, was in left.items() if time.time() - was["at"] > LEFT_DAYS * 86400]:
+        for at in expired:
+            _keep_left(conn, at, left.pop(at)["ids"], [])
+    sent = {at: {*there} for at, there in (cfg.get_state(conn, SENT_TO) or {}).items() if there}
+    here = {r[0] for r in conn.execute("SELECT id FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL",
+                                       ([*set().union(*sent.values())],))}
+    url = address(conn, c)
+    conn.commit()  # nobody waits while a server is asked
+    for at in {**left, **sent}:
+        gone = sent.get(at, set()) - here
+        if ids := gone | {*left.get(at, {}).get("ids", [])}:
+            deleted = _delete_series(_whole(at, url), sorted(ids))
+            _keep_left(conn, at, deleted, gone - deleted)
+            conn.commit()
 
 
 def _delete_series(url: str, ids: list[int]) -> set[int]:
@@ -437,14 +441,16 @@ def _left_at(left: dict[str, list[int]], whose: str) -> str:
 
 
 def _keep_left(conn, at: str, deleted, left) -> None:
-    """Remember whose series are left at an address, for ask_again: ids only. And that it has none of
-    these people's figures to send again. By difference and one at a time, so two at once lose none."""
+    """Remember whose series are left at an address, for ask_again: ids only. From then on they aren't
+    among those it was sent. By difference and one at a time, so two at once lose none."""
     if not deleted and not left:
         return
     conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (SENT_TO,))
     before = cfg.get_state(conn, LEFT) or {}
-    ids = sorted(({*before.get(at, [])} - {*deleted}) | {*left})
-    now = {**before, at: ids} if ids else {a: i for a, i in before.items() if a != at}
+    was = before.get(at) or {"ids": []}
+    ids = sorted(({*was["ids"]} - {*deleted}) | {*left})
+    now = ({**before, at: {"ids": ids, "at": time.time() if left else was["at"]}} if ids
+           else {a: w for a, w in before.items() if a != at})
     if now != before:
         cfg.set_state(conn, LEFT, now)
     known = cfg.get_state(conn, SENT_TO) or {}

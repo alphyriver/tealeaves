@@ -285,6 +285,13 @@ def _sent(conn, **people):
     conn.commit()
 
 
+def _left(conn):
+    """Whose series are left, by address."""
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    return {at: was["ids"] for at, was in (cfg.get_state(conn, push.LEFT) or {}).items()}
+
+
 def _forget(conn, name, *sent_to):
     from urllib.parse import parse_qs, urlsplit
     from fastapi.testclient import TestClient
@@ -343,7 +350,7 @@ def test_figures_left_after_a_merge_are_said_once_and_asked_for_again(conn, monk
     page = html.unescape(page)
     assert "Merged into" in page and "Still there: " in page and "http://first:8428 didn't answer or refused" in page
     assert f'person="p{gone:03d}"' in page
-    assert cfg.get_state(conn, push.LEFT) == {"http://first:8428": [gone]}
+    assert _left(conn) == {"http://first:8428": [gone]}
     conn.rollback()
     # the third one never had figures there: nothing is asked or said again
     page = html.unescape(client.post("/people/merge", data={"id": [keep, third], "keep": keep, "back": ""}).text)
@@ -354,7 +361,7 @@ def test_figures_left_after_a_merge_are_said_once_and_asked_for_again(conn, monk
     conn.commit()
     worker.h_rollups(conn, cfg.Config.load(conn), None, {})  # figures are counted again after each of these
     assert f'person=~"p{gone:03d}|p{ben:03d}"' in servers.forgotten()[-1][1]
-    assert cfg.get_state(conn, push.LEFT) == {}
+    assert _left(conn) == {}
 
 
 def test_nothing_is_kept_or_said_of_an_address_that_no_push_got_to(conn, monkeypatch):
@@ -369,7 +376,7 @@ def test_nothing_is_kept_or_said_of_an_address_that_no_push_got_to(conn, monkeyp
     assert "Still there" not in _forget(conn, "Ana Example")[1]  # before any push got anywhere
     _sent(conn, first=[8])
     assert push.forget_people(c, [7, 8]) == ""
-    assert cfg.get_state(conn, push.LEFT) is None and cfg.get_state(conn, push.SENT_TO) == {"http://first:8428": []}
+    assert _left(conn) == {} and cfg.get_state(conn, push.SENT_TO) == {"http://first:8428": []}
 
 
 def test_figures_left_are_asked_for_again_wherever_they_are(conn, monkeypatch):
@@ -384,22 +391,22 @@ def test_figures_left_are_asked_for_again_wherever_they_are(conn, monkeypatch):
     said = push.forget_people(c, [7])  # only its own series, as the others were said before
     assert "Still there: their figures for" in said and 'delete the series {job=~"tealeaves_.*",person="p007"} in it' in said
     said = push.forget_people(c, [9])  # by difference: another one at the same time doesn't take 7 away
-    assert "http://first:8428 and http://second:8428 didn't answer" in said and "pw" not in said
-    assert cfg.get_state(conn, push.LEFT) == {"http://first:8428": [7, 9, *range(100, 121)], "http://second:8428": [9]}
+    assert "http://second:8428 and http://first:8428 didn't answer" in said and "pw" not in said
+    assert _left(conn) == {"http://first:8428": [7, 9, *range(100, 121)], "http://second:8428": [9]}
     assert cfg.get_state(conn, push.SENT_TO) == {"http://first:8428": [8], "http://second:8428": []}
     conn.rollback()
     push.ask_again(conn, c)
-    assert len(cfg.get_state(conn, push.LEFT)) == 2
+    assert len(_left(conn)) == 2
     servers.up |= {"first:8428", "user:pw@second:8428"}  # the password of the address in the settings is used
     push.ask_again(conn, c)
     assert [at for at, _ in servers.forgotten()] == ["first:8428", "user:pw@second:8428"]
     assert "p007" in servers.forgotten()[0][1] and "p007" not in servers.forgotten()[1][1]
-    assert cfg.get_state(conn, push.LEFT) == {}
+    assert _left(conn) == {}
 
 
 @pytest.mark.parametrize("answers", [True, False])
 def test_someone_forgotten_while_a_push_is_on_its_way(conn, monkeypatch, answers):
-    """The figures are noted before they go out, and those of people gone since are deleted after."""
+    """The figures are noted before they go out, and the next count deletes those of people gone since."""
     from tealeaves import config as cfg, worker
     from tealeaves.metrics import push
     _chat, pid = _seed(conn, sessions=3)
@@ -420,11 +427,31 @@ def test_someone_forgotten_while_a_push_is_on_its_way(conn, monkeypatch, answers
         return servers.answer("POST", url, params or data)
     monkeypatch.setattr(servers, "post", post, raising=False)
     push.push(conn, c)
-    assert noted == [{"http://first:8428": [pid]}]
+    assert noted == [{"http://first:8428": [pid]}] == [cfg.get_state(conn, push.SENT_TO)]
+    push.ask_again(conn, c)
     assert cfg.get_state(conn, push.SENT_TO) == {"http://first:8428": []}
     if answers:
         assert [m for _at, m in servers.forgotten()] == [push.forget_selector([pid])]
-    assert (cfg.get_state(conn, push.LEFT) or {}) == ({} if answers else {"http://first:8428": [pid]})
+    assert _left(conn) == ({} if answers else {"http://first:8428": [pid]})
+    if not answers:  # a server that never comes back isn't asked for good
+        was = cfg.get_state(conn, push.LEFT)["http://first:8428"]
+        cfg.set_state(conn, push.LEFT, {"http://first:8428": {**was, "at": was["at"] - 31 * 86400}})
+        servers.sent.clear()
+        push.ask_again(conn, c)
+        assert _left(conn) == {} and servers.sent == []
+
+
+def test_the_stacks_own_may_have_figures_from_before_when_it_is_set_later(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    Servers(monkeypatch)
+    cfg.set_state(conn, push.SENT_TO, {"http://own:8428": [4]})
+    cfg.set_state(conn, push.MAYBE_BUNDLED, True)
+    push._note_sent(conn, push.BUNDLED, {5})
+    assert cfg.get_state(conn, push.SENT_TO) == {"http://own:8428": [4], push.BUNDLED: None}
+    push._note_sent(conn, push.BUNDLED, set(), cleared=True)
+    push._note_sent(conn, push.BUNDLED, {5})
+    assert cfg.get_state(conn, push.SENT_TO)[push.BUNDLED] == [5]
 
 
 def test_a_push_that_is_refused_leaves_the_note_as_it_was(conn, monkeypatch):
@@ -455,10 +482,10 @@ def test_a_push_that_replaces_the_figures_ends_what_was_left_there(conn, monkeyp
     c = cfg.Config.load(conn)
     _sent(conn, first=[7, 8])
     push.forget_people(c, [7])
-    assert cfg.get_state(conn, push.LEFT) == {"http://first:8428": [7]}
+    assert _left(conn) == {"http://first:8428": [7]}
     servers.up.add("first:8428")
     push.push(conn, c)
-    assert cfg.get_state(conn, push.LEFT) == {} and cfg.get_state(conn, push.SENT_TO) == {"http://first:8428": []}
+    assert _left(conn) == {} and cfg.get_state(conn, push.SENT_TO) == {"http://first:8428": []}
 
 
 @pytest.mark.parametrize("proof, said", [("a finished push", False), ("a fingerprint", True)])
@@ -521,7 +548,7 @@ def test_figures_from_before_addresses_were_noted_are_looked_for_at_the_stacks_o
         servers.up.add(STACK)
         servers.sent.clear()
         assert "Still there" not in _forget(conn, "Cat Example")[1]
-        assert [at for at, _ in servers.forgotten()] == [STACK]  # nobody has figures at the other
+        assert [at for at, _ in servers.forgotten()] == ["own:8428", STACK]
 
 
 def test_many_people_at_once_are_asked_for_in_batches(conn, monkeypatch):
@@ -550,7 +577,7 @@ def test_many_people_at_once_are_asked_for_in_batches(conn, monkeypatch):
     conn.rollback()
     push.ask_again(conn, c)
     assert len(tries) == 19 and "p9099" in tries[-1]  # with the two from before
-    assert cfg.get_state(conn, push.LEFT) == {"http://first:8428": everyone[498:998]}
+    assert _left(conn) == {"http://first:8428": everyone[498:998]}
 
 
 def test_an_address_that_doesnt_answer_is_asked_once(conn, monkeypatch):

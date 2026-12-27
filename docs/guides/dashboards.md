@@ -38,7 +38,7 @@ TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://192.168.1.10:8428
     emptying a VictoriaMetrics, or with `metrics.push_after_import` off, send them all once with `docker compose exec worker python -m tealeaves push-metrics`.
 - Forgetting someone, deleting a chat or merging people deletes the figures of the people who are gone at every address that
     figures of theirs were ever sent to, also after you change the address or take it out. When one doesn't answer, the page
-    says so once and names the series that are left. Each time figures are counted again, tealeaves tries to delete them once more. tealeaves keeps no name or password of an earlier address, so one that asks for them is left to you. To delete
+    says so once and names the series that are left. For 30 days, tealeaves tries again whenever it counts figures. tealeaves keeps no name or password of an earlier address, so one that asks for them is left to you. To delete
     the series there yourself, with the series and the address from the message, and `-u name:password` if it asks:
 
     ```sh
