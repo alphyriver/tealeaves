@@ -66,7 +66,7 @@ main > table, main > form:has(table), main > .wide, main > .masthead { max-width
 .titlerow .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 
 /* Titles in the display cut; prose in the text cut. */
-h1, h2, h3 { font-family: var(--serif); font-weight: 400; color: var(--ink); }
+h1, h2, h3, .titled > h4 { font-family: var(--serif); font-weight: 400; color: var(--ink); }
 h1 { min-width: 0; overflow-wrap: anywhere; font-size: 3.75rem; line-height: 1.02; margin: 0; font-variation-settings: "opsz" 72; letter-spacing: -0.02em; }
 h2 { font-size: 1.875rem; line-height: 1.2; margin: 3.5rem 0 0.25rem; font-variation-settings: "opsz" 36; }
 h3 { font-size: 1.2rem; font-style: italic; margin: 1.75rem 0 0.5rem; }
@@ -190,8 +190,16 @@ table.facts td { overflow-wrap: anywhere; vertical-align: top; }
 .key { font-size: 0.875rem; color: var(--ink-soft); margin: 0 0 1rem; }
 .pair { margin-top: 3.5rem; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 23.75rem), 1fr)); gap: 3rem 3.5rem; }
 .pair > section > h2:first-child { margin-top: 0; }
-#wording .pair { margin-top: 1rem; }
-#wording h3 { font-size: 1.2rem; margin: 0 0 0.5rem; }
+/* A person's page (#286): each heading with the tag that says how it was made beside it, and the rest of it folded. */
+.titled { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.9rem; margin: 3.5rem 0 0.5rem; }
+.titled:has(> h3), .titled:has(> h4) { margin-top: 1.75rem; }
+.titled > h2, .titled > h3, .titled > h4 { margin: 0; }
+.titled > h4 { font-size: 1.05rem; font-style: italic; }
+section.wide > .pair, #wording > .pair { margin-top: 1rem; }
+.pair > div > h3:first-child, .pair > div > .titled:first-child, .ratings .titled:first-child { margin-top: 0; }
+#wording { margin-top: 2.5rem; }
+.howmade { margin-top: 0.5rem; }
+.jump { display: none; }
 table.wording { table-layout: fixed; font-size: 0.9rem; margin: 0.25rem 0 0.75rem; }
 table.wording th:first-child { width: 52%; }
 table.wording th[scope=row] { font-weight: normal; font-size: inherit; color: var(--ink); border-bottom: 1px solid var(--vein); }
@@ -215,7 +223,6 @@ svg.spark.them polyline { stroke: var(--hojicha); } svg.spark.them circle { fill
   font: italic 0.9rem/1.2 var(--serif); white-space: nowrap; }
 /* How the models read them (#39): closeness circles, tie strength, and the five traits by the local model and the reviewing model */
 .ratings { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.5fr); gap: 1rem 3rem; align-items: start; }
-.ratings h3 { font-size: 1.2rem; margin: 0 0 0.5rem; }
 .ios-pair { display: block; width: 48px; height: 26px; }
 .ios-pair.large { width: 112px; height: 61px; flex: none; }
 .ios-pair circle { stroke-width: 1.5; }
@@ -639,8 +646,11 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   main { padding: 1.5rem 1.25rem 3rem; border-left: 0; }
   h1 { font-size: 2.5rem; }
   h2 { font-size: 1.5rem; margin-top: 2.5rem; }
+  .titled:has(> h2) { margin-top: 2.5rem; }
   .lede { font-size: 1.0625rem; line-height: 1.5; margin-bottom: 1.75rem; }
   .profile .standfirst { font-size: 1.2rem; }
+  .jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.85rem; font-size: 0.9rem; color: var(--ink-soft); border-block: 1px solid var(--vein); }
+  .jump a { display: inline-flex; align-items: center; min-height: 44px; }
   .timeline .day { grid-template-columns: 1fr; gap: 0; }
   .register li:has(.strip) { grid-template-columns: 1fr; }
   .register .strip { grid-column: 1; grid-row: auto; }

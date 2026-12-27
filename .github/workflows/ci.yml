@@ -69,7 +69,8 @@ jobs:
         run: ruff check --output-format=github .
 
       - name: Run the unit tests, with coverage
-        run: python -m pytest tests -ra --cov --cov-report=term --cov-report=markdown-append:"$GITHUB_STEP_SUMMARY"
+        # In four shards, one for each of the runner's processors, each with a database of its own (#461).
+        run: python tools/run_tests.py --shards 4
 
       - name: Compose files are valid
         # Interpolation only; nothing is pulled or started. Each file in docker/ with every profile, first with no .env
