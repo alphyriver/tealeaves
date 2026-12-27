@@ -454,7 +454,7 @@ class LLM:
         if r.status_code != 200 and _unreachable(r.status_code, r.text):
             raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
         if r.status_code != 200:
-            raise LLMError(f"embeddings {r.status_code}: {r.text[:300]}", status=r.status_code)
+            raise LLMError(f"embeddings {r.status_code}: {logs.no_password(r.text)[:300]}", status=r.status_code)
         data = r.json()
         self._usage("local", self.embed_alias, "embed", data.get("usage"), None, time.monotonic() - t0)
         return [d["embedding"] for d in sorted(data["data"], key=lambda d: d["index"])]

@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import hashlib
 import logging
-import re
 import time
 from datetime import date, datetime, time as dtime
 from zoneinfo import ZoneInfo
@@ -82,12 +81,6 @@ USES_BUNDLED = "metrics_uses_bundled"  # state: true for an install from before 
 ADDRESS = "metrics.victoriametrics_url"
 
 
-def _plain(url: str) -> str:
-    """The address without a name and password in it, to keep and to show, also where the http:// was forgotten."""
-    head, sep, rest = url.rpartition("@")
-    return (re.match(r"(https?://)?", head, re.I)[0] + rest) if sep else url
-
-
 def _sent_before(conn, jobs_count: bool = True) -> bool:
     """Whether an install from before addresses were noted ever sent figures: the fingerprint is kept from 0.9.0 on, and
     a finished push before that. Neither says where to. A push with nowhere to go finished too, so where the address is
@@ -138,11 +131,11 @@ def _concerned(conn, c, url: str, person_ids: list[int]) -> dict[str, tuple[set[
     then it is everyone, at the address in the settings and at the stack's own. The stack's own counts whenever it
     answers, and also when it doesn't if some were surely sent and nothing says that they went elsewhere."""
     ids, known = set(person_ids), cfg.get_state(conn, SENT_TO)
-    found = {_plain(url): (ids, False)} if url else {}  # asked in any case, as after an older backup is restored
+    found = {logs.plain_address(url): (ids, False)} if url else {}  # asked in any case, as after an older backup is restored
     found |= {at: (mine, True) for at, there in (known or {}).items() if (mine := ids if there is None else ids & {*there})}
     maybe = _sent_before(conn) if known is None else cfg.get_state(conn, MAYBE_BUNDLED)
     if known is None and url:
-        found[_plain(url)] = (ids, bool(maybe))
+        found[logs.plain_address(url)] = (ids, bool(maybe))
     surely = known is None and url in ("", BUNDLED) and _sent_before(conn, jobs_count=not cfg.is_set(c, ADDRESS))
     if not found.get(BUNDLED, (0, False))[1] and BUNDLED not in (known or {}) and maybe and (surely or _bundled_answers()):
         found[BUNDLED] = (ids, True)
@@ -154,7 +147,7 @@ def _note_sent(conn, url: str, people: set[int], cleared: bool = False) -> dict 
     a push that fails later has left some there, and nobody waits for the note while the figures go out. Returns what was
     noted before."""
     conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (SENT_TO,))
-    known, at = cfg.get_state(conn, SENT_TO), _plain(url)
+    known, at = cfg.get_state(conn, SENT_TO), logs.plain_address(url)
     before = known is None and _sent_before(conn)
     if known is None:
         cfg.set_state(conn, MAYBE_BUNDLED, before)
@@ -173,7 +166,7 @@ def _note_sent(conn, url: str, people: set[int], cleared: bool = False) -> dict 
 def _take_back(conn, url: str, people: set[int], before: dict | None) -> None:
     """Nothing got there after all: forget what was noted for this push."""
     conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (SENT_TO,))
-    known, at = cfg.get_state(conn, SENT_TO) or {}, _plain(url)
+    known, at = cfg.get_state(conn, SENT_TO) or {}, logs.plain_address(url)
     if before is None:
         cfg.set_state(conn, SENT_TO, None)
     elif at not in before:
@@ -207,7 +200,7 @@ def due(conn, c) -> bool:
     """Whether there are figures that the address has never been sent, as after it was set or changed."""
     url = address(conn, c)
     last = cfg.get_state(conn, ROLLUPS_SENT)
-    return bool(url) and (last.get("to") if isinstance(last, dict) else None) != _plain(url) and conn.execute(
+    return bool(url) and (last.get("to") if isinstance(last, dict) else None) != logs.plain_address(url) and conn.execute(
         "SELECT EXISTS (SELECT 1 FROM metric_rollups)").fetchone()[0]
 
 
@@ -306,7 +299,7 @@ def push(conn, c, rollups: bool = True, force: bool = False) -> dict:
         n = 0
         if rollups:
             series = rollup_series(conn, c)
-            sent = {"rollups": fingerprint(c, series), "to": _plain(url)}
+            sent = {"rollups": fingerprint(c, series), "to": logs.plain_address(url)}
             if not force and cfg.get_state(conn, ROLLUPS_SENT) == sent:
                 res["rollups"] = "unchanged"
             else:
@@ -392,7 +385,7 @@ def forget_people(c, person_ids: list[int], whose: str = "their figures") -> str
 
 def _whole(at: str, url: str) -> str:
     """A noted address, or the one in the settings where it is the same: that may have a password, which isn't noted."""
-    return url if at == _plain(url) else at
+    return url if at == logs.plain_address(url) else at
 
 
 def ask_again(conn, c) -> None:
@@ -430,11 +423,11 @@ def _delete_series(url: str, ids: list[int]) -> set[int]:
                               data={"match[]": forget_selector(batch)}).raise_for_status()
                     deleted |= {*batch}
                 except httpx.HTTPStatusError as e:
-                    log.warning("could not delete the series %s at %s: %s", forget_selector(batch), _plain(url),
+                    log.warning("could not delete the series %s at %s: %s", forget_selector(batch), logs.plain_address(url),
                                 e.response.status_code)
                 asked += len(batch)
     except Exception as e:  # a wrong address raises more than httpx's own
-        log.warning("could not delete the series %s at %s: %s", forget_selector(ids[asked:]), _plain(url), type(e).__name__)
+        log.warning("could not delete the series %s at %s: %s", forget_selector(ids[asked:]), logs.plain_address(url), type(e).__name__)
     if deleted:
         with httpx.Client(timeout=httpx.Timeout(60, connect=5)) as http:
             _refresh(http, url)

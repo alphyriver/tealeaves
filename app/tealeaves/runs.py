@@ -25,6 +25,7 @@ from psycopg.types.json import Jsonb
 
 from . import __version__
 from . import config as cfg
+from . import logs
 
 # Settings that change what the analysis produces. Connection details, secrets and UI-only keys stay out.
 RUN_CONFIG_KEYS = ("timezone", "filters", "analysis", "anonymiser")
@@ -386,6 +387,8 @@ def took(started: datetime | None, finished: datetime | None) -> str:
 def describe(conn, row, tz) -> dict:
     """A run as the pages show it."""
     (rid, kind, status, pinned, notes, started, finished, models, versions, result, code, chash, scope, check) = row
+    if isinstance(result, dict) and isinstance(result.get("error"), str):  # one kept before #479 may have a password
+        result = {**result, "error": logs.no_password(result["error"])}
     return {
         "id": rid, "kind": kind, "what": RUN_KINDS.get(kind, kind.replace("_", " ").capitalize()),
         "who": _who(conn, scope), "status": status, "status_word": STATUS_WORDS.get(status, status.capitalize()),

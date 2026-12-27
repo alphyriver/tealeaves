@@ -293,7 +293,7 @@ class RemoteDetector:
 
     def __init__(self, url: str, timeout: float = 60.0):
         self.url = url.rstrip("/")
-        self.name = logs.no_password(self.url)
+        self.name = logs.plain_address(self.url)
         self.timeout = timeout
 
     def health(self) -> dict:

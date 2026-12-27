@@ -15,18 +15,34 @@ from __future__ import annotations
 import logging
 import re
 import sys
+import threading
 import traceback
 
-# Up to the last @ before a space, as a password may have an @ or a quote in it. Of text without spaces this can take more
-# than the password, never less.
-_USERINFO = re.compile(r"\b([a-z][a-z0-9+.-]*://)\S*@", re.I)
-# httpx reads a password with a / or # in it as a port, and quotes that much of it.
-_BAD_PORT = re.compile(r"Invalid port: .*")
+_WORD = re.compile(r"\S+")
+# Errors that quote a password on its own: httpx reads one with a / or # in it as a port, and psycopg quotes one that
+# isn't percent-encoded as it should be.
+_QUOTED = re.compile(r"(Invalid port|invalid percent-encoded token|unexpected spaces found in"
+                     r"|forbidden value %00 in percent-encoded value)\b.*")
+
+
+def _word(m: re.Match) -> str:
+    """Up to the last @ of the word, as a password may have an @ or a quote in it. Of text without spaces this can take
+    more than the password, never less."""
+    word = m[0]
+    start, at = word.find("://"), word.rfind("@")
+    return word[:start + 3] + word[at + 1:] if 0 <= start < at else word
 
 
 def no_password(text: str) -> str:
     """The text with the name and password taken out of every address in it."""
-    return _BAD_PORT.sub("Invalid port", _USERINFO.sub(r"\1", text))
+    return _QUOTED.sub(r"\1", _WORD.sub(_word, text))
+
+
+def plain_address(url: str) -> str:
+    """One address without a name and password in it, to keep and to show, also where the http:// was forgotten or the
+    password has a space."""
+    head, sep, rest = url.rpartition("@")
+    return (re.match(r"(https?://)?", head, re.I)[0] + rest) if sep else url
 
 
 def _record(*args, **kwargs) -> logging.LogRecord:
@@ -49,12 +65,19 @@ def _uncaught(kind, e, tb) -> None:
     sys.stderr.write(no_password("".join(traceback.format_exception(kind, e, tb))))
 
 
+def _uncaught_in_thread(args) -> None:
+    if args.exc_type is not SystemExit:
+        sys.stderr.write(f"Exception in thread {args.thread.name if args.thread else '?'}:\n")
+        _uncaught(args.exc_type, args.exc_value, args.exc_traceback)
+
+
 def setup() -> None:
     """Log to stderr, as every command does. The passwords are taken out as each record is made, so this also holds for
-    loggers with handlers of their own, such as uvicorn's, and for the error that ends the process."""
+    loggers with handlers of their own, such as uvicorn's, and for the error that ends the process or a thread."""
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
     logging.setLogRecordFactory(_record)
     sys.excepthook = _uncaught
+    threading.excepthook = _uncaught_in_thread
 
 
 def what(e: BaseException) -> str:

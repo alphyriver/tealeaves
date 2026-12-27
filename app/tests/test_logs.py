@@ -6,6 +6,7 @@ import logging
 import os
 import sys
 import threading
+import time
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
 
@@ -61,7 +62,7 @@ def log():
     """What a container's log gets, with the logging every command sets up, from two loggers: httpx's and one whose
     handler is its own, like uvicorn's."""
     from tealeaves import logs
-    before, hook, out = logging.getLogRecordFactory(), sys.excepthook, io.StringIO()
+    before, hooks, out = logging.getLogRecordFactory(), (sys.excepthook, threading.excepthook), io.StringIO()
     handler = logging.StreamHandler(out)
     loggers = [logging.getLogger(n) for n in ("httpx", "tealeaves", "uvicorn")]
     levels = [lg.level for lg in loggers]
@@ -71,7 +72,7 @@ def log():
     logs.setup()
     yield out
     logging.setLogRecordFactory(before)
-    sys.excepthook = hook
+    sys.excepthook, threading.excepthook = hooks
     for lg, level in zip(loggers, levels):
         lg.removeHandler(handler)
         lg.setLevel(level)
@@ -104,6 +105,10 @@ def server():
     ("for url 'https://ada:hun'ter@2@host/x'\nmore: https://example.org/401", "for url 'https://host/x'\nmore: https://example.org/401"),
     ("postgresql://ada:hunter2@db/tealeaves", "postgresql://db/tealeaves"),
     ("Invalid port: 'hunt'", "Invalid port"),   # http://ada:hunt/er2@host
+    ('invalid percent-encoded token: "hunter"2%zz"\n', "invalid percent-encoded token\n"),   # psycopg's three
+    ('unexpected spaces found in "hun ter2", use %20', "unexpected spaces found in"),
+    ('forbidden value %00 in percent-encoded value: "h%00"', "forbidden value %00 in percent-encoded value"),
+    ("at -http://ada:hunter2@host", "at -http://host"),
     ("http://host:8428/x, or write to ada@example.org", "http://host:8428/x, or write to ada@example.org"),
 ])
 def test_no_password_takes_it_out_of_addresses_only(text, clean):
@@ -199,3 +204,76 @@ def test_the_names_service_is_named_without_its_password():
     from tealeaves.privacy import names
     with pytest.raises(names.NameModelUnavailable, match="the name model at http://127.0.0.1:9 didn't answer"):
         names.RemoteDetector("http://ada:hunter2@127.0.0.1:9", timeout=1).find(["x"])
+
+
+@pytest.mark.parametrize("text", ["a." * 200_000, "a://" * 100_000, "@" * 400_000])
+def test_a_long_text_is_read_in_one_go(text):
+    from tealeaves import logs
+    began = time.monotonic()
+    assert logs.no_password(text) == text
+    assert time.monotonic() - began < 2
+
+
+def test_what_psycopg_says_of_a_password_it_cannot_read_is_left_out():
+    import psycopg
+    from tealeaves import logs
+    for password in ("hunter2%zz", "hun ter2%zz", "hunter2%00"):
+        with pytest.raises(psycopg.Error) as e:
+            psycopg.connect(f"postgresql://ada:{password}@127.0.0.1:9/x")
+        assert "ter2" in str(e.value) and "ter2" not in logs.no_password(str(e.value))
+
+
+def test_the_error_that_ends_a_thread_has_no_password(log, capsys):
+    def boom(e):
+        raise e
+
+    for e in (ValueError("http://ada:hunter2@host/x"), SystemExit(1)):
+        t = threading.Thread(target=boom, args=(e,), name="worker-cpu")
+        t.start()
+        t.join()
+    err = capsys.readouterr().err
+    assert err.count("Exception in thread") == 1 and "Exception in thread worker-cpu:" in err
+    assert "ValueError: http://host/x" in err and "hunter2" not in err
+
+
+def test_an_embedding_error_is_cleaned_before_it_is_cut(monkeypatch):
+    import httpx
+    from tealeaves import config as cfg, llm
+    said = "x" * 270 + " http://ada:hunter2hunter2hunter2@host/v1"   # cut at 300, it would have no @
+    client = llm.LLM(cfg.Config({"llm": {"base_url": "http://gateway/v1"}}))
+    client.http = httpx.Client(base_url="http://gateway/v1", transport=httpx.MockTransport(lambda r: httpx.Response(400, text=said)))
+    monkeypatch.setattr(client, "embed_on_your_network", lambda: None)
+    with pytest.raises(llm.LLMError) as e:
+        client.embed(["x"])
+    assert "http://host/v1" in str(e.value) and "hunter" not in str(e.value)
+
+
+def test_the_names_service_is_named_without_a_password_with_a_space():
+    from tealeaves.privacy import names
+    assert names.RemoteDetector("http://ada:hun ter2@names:8082/").name == "http://names:8082"
+
+
+def test_anonymiser_eval_says_which_names_service_without_its_password(monkeypatch):
+    from tealeaves import __main__, config as cfg
+    c = cfg.Config({"anonymiser": {"name_model": {"url": "http://ada:hunter2@127.0.0.1:9", "timeout_seconds": 1}}})
+    with pytest.raises(SystemExit) as e:
+        __main__._name_detector(None, c, "service")
+    assert "the names service at http://127.0.0.1:9 isn't answering" in str(e.value)
+
+
+@pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+def test_an_error_kept_before_the_upgrade_is_shown_without_its_password(conn):
+    from fastapi.testclient import TestClient
+    from tealeaves import ask
+    from tealeaves.api.app import app
+    why = "401 for url 'http://ada:hunter2@host:8428/x'"
+    qid = ask.ask(conn, "ok?")
+    conn.execute("UPDATE jobs SET status = 'failed', attempts = 3, last_error = %s", (why,))
+    run = conn.execute("""INSERT INTO analysis_runs (kind, code_version, config_hash, config, status, result)
+                          VALUES ('ask', 'v', 'h', '{}', 'failed', jsonb_build_object('error', %s::text)) RETURNING id""",
+                       (why,)).fetchone()[0]
+    conn.commit()
+    web = TestClient(app)
+    for page in ("/status", f"/ask/{qid}", f"/runs/{run}"):
+        text = web.get(page).text
+        assert "http://host:8428/x" in text and "hunter2" not in text, page

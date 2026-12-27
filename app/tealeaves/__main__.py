@@ -226,7 +226,7 @@ def _name_detector(conn, c, kind: str):
             float(c.get("anonymiser.name_model.timeout_seconds") or 60))
         h = detector.health()
         if not h.get("ok"):
-            sys.exit(f"anonymiser-eval: the names service at {detector.url} isn't answering")
+            sys.exit(f"anonymiser-eval: the names service at {detector.name} isn't answering")
         model = {k: v for k, v in h.items() if k != "ok"}
     else:
         try:

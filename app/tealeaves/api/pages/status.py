@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, health, jobs, photos, recovery, schedules, telegram_account as tg
+from ... import config as cfg, db, health, jobs, logs, photos, recovery, schedules, telegram_account as tg
 from ...metrics import push
 from ...privacy import gate
 from .. import figures, overview
@@ -162,7 +162,7 @@ def status_page(request: Request):
         sends_figures = bool(push.address(conn, c))
         collation = [f"{n}: set up with {old}, the server has {new}" for n, old, new in db.collation_mismatches(conn)]
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
-                 "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
+                 "tries": f[3], "error": logs.no_password(f[4]).strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, backup=backup, collation=collation, imports_any=imports_any,
                   pictures=pictures, env=cfg.from_env(), sends_figures=sends_figures,
