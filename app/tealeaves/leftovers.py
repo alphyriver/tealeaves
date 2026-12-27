@@ -26,23 +26,28 @@ def _any(conn, sql: str, *args) -> bool:
 
 
 def _holds(folder, pattern: str = "*") -> bool:
-    """Whether a folder has something in it; False for one that isn't there or can't be read."""
+    """Whether a folder has something in it, not counting the importer's own notes on why a file failed. One that can't be
+    read counts, since nobody can say that it is empty; one that isn't there doesn't."""
     try:
-        return next(Path(folder).glob(pattern), None) is not None
-    except OSError:
+        return any(p.match(pattern) and p.suffix != ".error" for p in Path(folder).iterdir())
+    except (FileNotFoundError, NotADirectoryError):
         return False
+    except OSError:
+        return True
 
 
 def _waiting(inbox: Path) -> bool:
     """Whether an export is waiting to be read, or being read now."""
+    from .importer_service import _candidates
+
     try:
-        return any(p.name not in ("done", "failed") and not p.name.startswith(".") for p in inbox.iterdir())
+        return bool(_candidates(inbox))
     except OSError:
         return False
 
 
-def can_stay(conn, c, person: bool = False) -> list[Left]:
-    """What can stay after a chat is deleted, or after a person is forgotten."""
+def can_stay(conn, c, person: bool = False, people: bool = False) -> list[Left]:
+    """What can stay after a chat is deleted, with people if some are found only there, or after a person is forgotten."""
     out = []
     if _any(conn, "SELECT 1 FROM backups WHERE status IN ('done', 'running')"):  # one being made has it already
         out.append(Left("backups", "Backups made before now. Restoring one brings all of this back.",
@@ -62,15 +67,18 @@ def can_stay(conn, c, person: bool = False) -> list[Left]:
         out.append(Left("exports", f"Results you exported to files, in {runs_dir}.",
                         f"Delete the exported results you no longer need. docker compose exec api ls {runs_dir} lists "
                         f"them, and docker compose exec api rm -r {runs_dir}/NAME deletes the one called NAME."))
-    # Your own model at an outside address reads the chats too, and the log doesn't list what it reads.
-    if gate.was_outside(conn, c) or _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'outside'"):
+    if gate.were_outside(conn, c):  # the outbound log doesn't list what these read
+        out.append(Left("own_outside", "What your own models read at an outside address, which can include names. It can't "
+                                       "be called back from here."))
+    if _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'outside'"):
         out.append(Left("outside", "What was already sent to an outside model, with stand-ins in place of names. It "
                                    "can't be called back from here."))
     if _any(conn, "SELECT 1 FROM outbound_log WHERE destination = 'mcp'"):
         out.append(Left("apps", "What a connected AI client already read, with stand-ins in place of names. It can't be "
                                 "called back from here."))
-    if person:
-        out.append(Left("mentions", "Other people's messages that mention them, and what was made from those messages."))
+    if person or people:
+        who = "them" if person else "the people deleted with this chat"
+        out.append(Left("mentions", f"Other people's messages that mention {who}, and what was made from those messages."))
     if names_train.trained_here(conn, c):
         todo = ("Train the name-detection model again: docker compose --profile train run --rm names-job names-train "
                 f"--replace{' --groups' if _in_groups(conn) else ''}.")

@@ -101,6 +101,7 @@ def test_an_export_that_is_being_read_counts_too(conn, ana, tmp_path):
     from tealeaves import config as cfg, leftovers
     c = cfg.Config.load(conn)
     (tmp_path / "inbox" / ".extract").mkdir(parents=True)
+    (tmp_path / "inbox" / "notes.txt").write_text("not an export")   # the importer leaves it where it is
     assert leftovers.can_stay(conn, c) == []
     (tmp_path / "inbox" / "result.json").write_text("{}")
     [upload] = leftovers.can_stay(conn, c)
@@ -108,19 +109,43 @@ def test_an_export_that_is_being_read_counts_too(conn, ana, tmp_path):
     assert f"stays in {done} afterwards" in upload.text and f"rm -r {done}/NAME deletes the one called NAME in done." in upload.todo
 
 
-def test_your_own_model_at_an_outside_address_counts_as_one_also_after_it_moved_back(conn, ana, monkeypatch):
-    from tealeaves import config as cfg, leftovers, runs
+def test_your_own_models_at_an_outside_address_have_a_line_also_after_they_moved_back(conn, ana, monkeypatch):
+    from tealeaves import config as cfg, leftovers
     from tealeaves.privacy import gate
-    c = cfg.Config.load(conn)   # what it reads isn't in the outbound log
-    monkeypatch.setattr(runs, "litellm_routes", lambda c: {})
-    for place, listed in (("lan", []), ("outside", ["outside"]), ("lan", ["outside"])):
-        monkeypatch.setattr(gate, "_place_from_routes", lambda routes, alias, place=place: place)
+    c = cfg.Config.load(conn)
+    places = {}
+    monkeypatch.setattr(gate, "gateway_outside", lambda c: False)
+    monkeypatch.setattr(gate, "network_place", lambda c, alias: places["embedding"])
+    monkeypatch.setattr(gate, "_place_from_routes", lambda routes, alias: places["reader"])
+    monkeypatch.setattr("tealeaves.runs.litellm_routes", lambda c: [])
+
+    def listed(reader, embedding):
+        places.update(reader=reader, embedding=embedding)
         gate.record_place(conn, c)
-        assert [x.key for x in leftovers.can_stay(conn, c)] == listed
-    conn.execute("DELETE FROM settings WHERE key LIKE 'state.reader%%'", ())
-    assert leftovers.can_stay(conn, c) == []
-    monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
-    assert [x.key for x in leftovers.can_stay(conn, c)] == ["outside"]
+        gate.record_embedding(conn, c)
+        return [x.key for x in leftovers.can_stay(conn, c)]
+
+    def forget():
+        conn.execute("DELETE FROM settings WHERE key LIKE 'state.%%'", ())
+    assert listed("lan", "lan") == []
+    assert listed("outside", "lan") == ["own_outside"] and listed("lan", "lan") == ["own_outside"]
+    # an embedding model gets no text at such an address since #408: what counts is what was embedded there before
+    forget()
+    conn.execute("DELETE FROM embeddings")
+    assert listed("lan", "outside") == [] and listed("lan", "gateway") == []
+    forget()
+    conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('message', 1, 'm', %s)", (str([0.0] * 1024),))
+    assert listed("lan", "lan") == [] and listed("lan", "outside") == [] and listed("lan", "gateway") == []
+    for first in (("outside",), ("gateway",), ("unknown", "outside")):
+        forget()
+        assert [listed("lan", place) for place in first][-1] == ["own_outside"]
+        assert listed("lan", "lan") == ["own_outside"]
+    forget()
+    # the version before kept only the place: it is read before it is written over
+    cfg.set_state(conn, gate.PLACE_KEY, {"place": "outside", "at": 0})
+    assert listed("lan", "lan") == ["own_outside"]
+    [line] = leftovers.can_stay(conn, c)
+    assert "which can include names" in line.text and "stand-ins" not in line.text and not line.todo
 
 
 def test_a_model_trained_in_groups_is_trained_in_groups_again(conn, ana, monkeypatch):
@@ -143,9 +168,8 @@ def test_a_model_trained_in_groups_is_trained_in_groups_again(conn, ana, monkeyp
     assert not todo()
 
 
-def test_a_name_model_in_use_counts_as_trained_and_one_trained_on_no_chats_doesnt(conn, ana, monkeypatch):
-    from pathlib import Path
-    from tealeaves import config as cfg, leftovers
+def test_a_name_model_in_use_counts_as_trained_and_one_trained_on_no_chats_doesnt(conn, ana):
+    from tealeaves import config as cfg
     from tealeaves.privacy import names_train
     on = {"anonymiser__name_model__enabled": True}
     assert names_train.trained_here(conn, _cfg(**on)) and not names_train.trained_here(conn, _cfg())
@@ -154,10 +178,18 @@ def test_a_name_model_in_use_counts_as_trained_and_one_trained_on_no_chats_doesn
         cfg.set_state(conn, "anonymiser_archive_recall", {"model": {"kind": kind}})
         assert names_train.trained_here(conn, _cfg()) is trained
 
-    def closed(self, pattern):
+
+def test_a_folder_that_cant_be_read_counts_and_an_importers_note_doesnt(tmp_path, monkeypatch):
+    from pathlib import Path
+    from tealeaves import leftovers
+    assert not leftovers._holds(tmp_path / "nowhere")
+    (tmp_path / "result.json.error").write_text("ValueError()")   # beside a failed export, and left when that is deleted
+    assert not leftovers._holds(tmp_path)
+
+    def closed(self):
         raise PermissionError
-    monkeypatch.setattr(Path, "glob", closed)
-    assert leftovers._holds("/somewhere") is False
+    monkeypatch.setattr(Path, "iterdir", closed)
+    assert leftovers._holds(tmp_path)
 
 
 def test_the_chat_page_says_both_and_the_message_says_what_is_left_to_do(conn, ana, tmp_path):
@@ -176,6 +208,17 @@ def test_the_chat_page_says_both_and_the_message_says_what_is_left_to_do(conn, a
     said = unescape(re.search(r'<p class="ok">(.*?)</p>', done.text)[1])
     assert said.startswith("Deleted 4 messages. Later imports skip it. Left for you to do: If you restore a backup")
     assert "names-train --replace" in said and str(tmp_path / "inbox" / "done") in said
+
+
+def test_the_chat_page_says_that_messages_about_the_people_it_deletes_stay(conn, ana):
+    _pid, chat = ana
+    about = "Other people's messages that mention the people deleted with this chat, and what was made from those messages."
+    assert about not in _lists(_client().get(f"/chats/{chat}/delete").text)[1]   # Ana is in a group as well
+    conn.execute("DELETE FROM messages WHERE chat_id <> %s", (chat,))
+    conn.execute("DELETE FROM chats WHERE id <> %s", (chat,))
+    conn.commit()
+    page = _client().get(f"/chats/{chat}/delete").text
+    assert "1 person who appears in no other chat" in page and about in _lists(page)[1]
 
 
 def test_forgetting_says_both_and_opens_again_on_a_wrong_word(conn, ana, tmp_path):

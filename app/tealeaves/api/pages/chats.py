@@ -241,7 +241,7 @@ def chat_page(request: Request, chat_id: int, done: str = ""):
 def delete_chat_page(request: Request, chat_id: int):
     with db.tx() as conn:
         info = chat_store.preview(conn, chat_id)
-        left = leftovers.can_stay(conn, cfg.Config.load(conn))
+        left = leftovers.can_stay(conn, cfg.Config.load(conn), people=bool(info and info["people"]))
         gone = conn.execute("SELECT deleted_at IS NOT NULL FROM chats WHERE id = %s", (chat_id,)).fetchone()
     if info is None:
         return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
