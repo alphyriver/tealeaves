@@ -46,13 +46,13 @@ def test_conversations_and_follow_ups_come_first_and_the_models_readings_last(se
         assert f"<h3>{title}</h3>" in readings
     assert "Tie strength from your messages" in readings and "What seems to matter to them" in readings
     # every heading that shows a figure or a reading wears one tag, and the rest of how it was made is folded under it
-    tags = re.findall(r'<div class="titled"><h[23]>([^<]+)</h[23]><span class="tagline"><span class="tag \w+">([^<]+)</span>', page)
+    tags = re.findall(r'<div class="titled"><h[234]>([^<]+)</h[234]><span class="tagline"><span class="tag \w+">([^<]+)</span>', page)
     made = re.findall(r'How this was made<span class="visually-hidden">: ([^<]+)</span>', page)
     assert dict(tags)["The years together"] == dict(tags)["Give and take"] == dict(tags)["Values words"] == "Counted"
     assert dict(tags)["Where you left off"] == dict(tags)["Emotions in the messages"] == "Model, not checked"
     assert dict(tags)["Five traits"] == dict(tags)["Politeness, in English messages"] == "Models disagreed on sampled examples"
     assert re.search(r'Five traits</h3>.*?<span class="basis">over \d+ people, last checked on \d+ \w+ \d{4}</span>', readings, re.S)
-    assert len(tags) == 14 and len(made) == len(set(made)) == 14  # the tie strength's tag stands in its own line
+    assert len(tags) == 15 and len(made) == len(set(made)) == 15  # the tie strength's tag stands in its own line
     assert re.search(r'Interests and values</h4><span class="tagline"><span class="tag \w+">Model, not checked</span>', readings)
     assert "not on Mei Ling Tan alone" in page
     # the long ones fold, each with a line that says what is in it (#225)
