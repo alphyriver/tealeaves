@@ -857,6 +857,15 @@ body.read-only main form[method="post"], body.read-only main [hx-post] { display
 .tag.model { border-color: var(--hojicha); color: var(--hojicha); }
 .tag.agree { border-color: var(--sencha); color: var(--sencha-deep); background: color-mix(in srgb, var(--sencha) 14%, var(--paper)); }
 
+/* The recovery checklist (#405): what the backup has, and what it doesn't. */
+.recover { list-style: none; margin: 0; padding: 0; max-width: 48rem; }
+.recover li { padding: 0.9rem 0; border-bottom: 1px solid var(--vein); }
+.recover h3 { margin: 0; font: 1.2rem/1.3 var(--serif); }
+.recover p { margin: 0.2rem 0 0; font-size: 0.93rem; color: var(--ink-soft); }
+.recover pre { margin: 0.5rem 0 0; padding: 0.6rem 0.75rem; overflow-wrap: anywhere; }
+.recover-tried { align-items: end; }
+.recover-tried .field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
+
 /* Overview, the home page (#222): rows with one action each, and one line per change with its tag. */
 .overview { max-width: 56rem; }
 .overview section + section { margin-top: 2.75rem; }

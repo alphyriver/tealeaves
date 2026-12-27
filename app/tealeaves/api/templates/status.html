@@ -36,9 +36,11 @@ Nothing has been read yet. The first import is listed below as it runs.
 {% set busy = st.importing or st.running or st.steps|selectattr('busy')|list %}
 <p class="key live-note" data-key="live-note" data-live-every="{{ 10 if busy else 60 }}">This page keeps itself up to date while it is open{{ ', checking every few seconds while the worker is busy' if busy }}.</p>
 <p class="visually-hidden" aria-live="polite" data-key="live-say" data-live-skip></p>
-{% if backup.kind == 'ok' %}<p class="key" data-key="backup">Last backup: {{ backup.last_ok }}, {{ backup.size }}, encrypted.</p>
-{% elif backup.kind == 'running' %}<p class="key" data-key="backup">The first backup is running now.</p>
-{% elif backup.kind == 'none' and not fresh %}<p class="key" data-key="backup">No backup has run yet. The backup service makes an encrypted copy of the database every night once it has a public key to encrypt with.</p>{% endif %}
+{% if backup.kind != 'none' or not fresh %}<p class="key" data-key="{{ 'recovery' if backup.kind in ('failed', 'stale') else 'backup' }}">
+{%- if backup.kind == 'ok' %}Last database backup: {{ backup.last_ok }}, {{ backup.size }}, encrypted. 
+{%- elif backup.kind == 'running' %}The first database backup is running now. 
+{%- elif backup.kind == 'none' %}No backup has run yet. The backup service makes an encrypted copy of the database every night once it has a public key to encrypt with. 
+{%- endif %} A backup holds the database only. <a href="/status/recovery">See what else a recovery needs</a></p>{% endif %}
 
 {% if failed %}
 <section class="wide" data-key="attention">

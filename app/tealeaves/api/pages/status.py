@@ -4,10 +4,10 @@ from __future__ import annotations
 from datetime import datetime
 from urllib.parse import quote_plus
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, health, jobs, photos, telegram_account as tg
+from ... import config as cfg, db, health, jobs, photos, recovery, telegram_account as tg
 from .. import figures, overview
 from .shared import render, TRACKED_PEOPLE
 
@@ -155,6 +155,26 @@ def status_page(request: Request):
     return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, backup=backup, collation=collation, imports_any=imports_any,
                   pictures=pictures, env=cfg.from_env())
+
+
+@router.get("/status/recovery", response_class=HTMLResponse)
+def recovery_page(request: Request, msg: str = "", error: str = ""):
+    """The recovery checklist (#405): what this install needs besides the backup, and when a restore was last tried."""
+    with db.tx() as conn:
+        c = cfg.Config.load(conn)
+        tz = cfg.tz(c)
+        today = datetime.now(tz).date()
+        return render(request, "recovery.html", items=recovery.items(conn, c), backup=_backup(conn, tz), today=today,
+                      tried=recovery.tried(conn, today), msg=msg, error=error)
+
+
+@router.post("/status/recovery/tried")
+def restore_tried(on: str = Form("")):
+    """Record the day a restore was last tried; an empty one takes the record away."""
+    with db.tx() as conn:
+        wrong = recovery.record(conn, on, datetime.now(cfg.tz(cfg.Config.load(conn))).date())
+    said = ("error=" + quote_plus(wrong)) if wrong else "msg=" + quote_plus("Saved." if on else "The day was removed.")
+    return RedirectResponse(f"/status/recovery?{said}", status_code=303)
 
 
 JOB_WHAT = {

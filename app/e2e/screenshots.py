@@ -346,6 +346,17 @@ ENV_SET = {"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "4", "TEALEAVES__ANALYSIS__
            "TEALEAVES__LLM__MODEL_SERVER__KIND": "openai", "TEALEAVES__LLM__MODEL_SERVER__URL": "http://192.168.1.20:8080"}
 ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
 
+S3_ON = {"TEALEAVES__STORAGE__PHOTOS": "s3", "TEALEAVES__STORAGE__S3__ENDPOINT": "https://s3.example.com",
+         "TEALEAVES__STORAGE__S3__BUCKET": "tealeaves-pictures", "TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED": "true"}
+
+
+def _tried(days_ago: int | None) -> None:
+    """The day a restore was last tried (#405), this many days ago, or none recorded."""
+    from tealeaves import db, recovery
+    today = datetime.now(timezone.utc).date()
+    with db.tx() as conn:
+        recovery.record(conn, (today - timedelta(days=days_ago)).isoformat() if days_ago else "", today)
+
 
 def _env(values: dict | None) -> None:
     """Set these TEALEAVES__ variables, and none other, for the next page."""
@@ -372,6 +383,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("status", "/status", {}),
         ("menu-open", "/people", {"menu_open": True}),
         ("status-backup-failed", "/status", {"backup": "failed"}),
+        ("recovery", "/status/recovery", {}),
+        ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "tried_days_ago": 230}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
@@ -538,6 +551,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _heartbeat(setup.get("heartbeat", 0.2))
     _mcp_url(setup.get("mcp_url"), port)
     _backup(setup.get("backup", "ok"))
+    _tried(setup.get("tried_days_ago"))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
     _read_in_part(seeded, setup.get("read_in_part", False))
