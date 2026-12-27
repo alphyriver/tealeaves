@@ -348,7 +348,7 @@ def test_merge_asks_first_and_says_who_goes_and_what_stays(conn, people):
     three = [people[n] for n in ("Ann", "Ben", "Cat")]
     page = _confirm(_client(), *three, back="q=example").text
     flat = " ".join(re.sub(r"<[^>]+>", " ", page).split())
-    assert "Merge 3 people into Ann Example?" in flat and "The 3 become one person." in flat and "This can't be undone." in flat
+    assert "Merge 3 people into Ann Example?" in flat and "The 3 become one person." in flat and "This can't be undone: the way back is a backup from before." in flat
     assert "Kept: Ann Example :" in flat and flat.count("Merged in and then deleted:") == 2
     assert "messages, chats, group memberships, conversation summaries and life events move to the kept person" in flat
     form, data = _merge_form(page)

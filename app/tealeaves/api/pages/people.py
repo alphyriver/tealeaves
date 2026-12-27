@@ -390,6 +390,7 @@ def person(request: Request, pid: int):
         checked = check_status.person_lines(conn, tz)
         note = _people_note(conn, c, request)
         decision = decision_note(conn, request)
+        merges = [{**m, "at": m["at"].astimezone(tz)} for m in people_merge.merges(conn, pid)]
     traits = _traits(label[0]) if label else []
     five = [(t["name"], round(t["local"] if t["local"] is not None else t["reviewer"], 1))
             for t in (readings or {}).get("five", [])]
@@ -406,7 +407,7 @@ def person(request: Request, pid: int):
         "traits": traits, "traits_span": _span([(t["name"], t["score"]) for t in traits]), "five_span": _span(five),
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
         "split": split, "today": today, "tomorrow": today + timedelta(days=1), "made": made, "readings": readings, "tie": tie, "wording": words,
-        "emotions": emotions, "checked": checked,
+        "emotions": emotions, "checked": checked, "merges": merges,
     }
     return render(request, "person.html", p=profile, note=note, decision=decision)
 
@@ -511,7 +512,7 @@ def merge_people(pid: int, other: int, name: str = Form("")):
             return _go(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."), "/people")
         keep, gone = people_merge.which_stays(conn, pid, other)
         try:
-            res = people_merge.merge(conn, keep, gone, name or None)
+            res = people_merge.merge_all(conn, (keep, gone), keep, name or None)
         except (LookupError, ValueError):
             return _go(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."), "/people")
     _forget_series(c, [gone])
