@@ -553,6 +553,25 @@ def test_messages_sent_at_one_time_are_read_in_one_run(conn, monkeypatch):
                         ).fetchall() == [("so 2",)]
 
 
+def test_a_group_that_fails_leaves_the_others_their_share(conn, monkeypatch):
+    from tealeaves import follow_ups, llm
+    from tealeaves.analysis import llm_jobs
+    monkeypatch.setattr(llm_jobs, "CHECK_MESSAGES", 4)
+    pid, fid = _long_wait(conn, 8)
+    new = follow_ups.write(conn, _mid(conn, "day 5"), "Ask about the wine", "me", "question")
+    model = _model()
+
+    def answer(user):
+        if "Ask about" in model.calls[-1]["messages"][0]["content"]:
+            raise llm.LLMError("not JSON")
+        return {"found": []}
+    model.answers["open_loops"] = answer
+    res = llm_jobs.job_open_loops(_ctx(conn, llm=model), {"person_id": pid, "check": True})
+    assert res == {"not_checked": 1, "check_error": "not JSON", "still_reading": 1} and len(_checks(model)) == 2
+    assert dict(conn.execute("SELECT u.id, m.body FROM follow_ups u JOIN messages m ON m.sent_at = u.checked_to")) == {
+        fid: "day 2", new: "day 5"}
+
+
 def test_a_run_that_gets_no_further_doesnt_ask_for_another(conn, monkeypatch):
     """Calls and joins aren't read, so they don't count. And where a run is stuck all the same, it ends there."""
     from tealeaves.analysis import llm_jobs

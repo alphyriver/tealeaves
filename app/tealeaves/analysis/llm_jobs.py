@@ -658,7 +658,7 @@ def _check_saved(ctx: Ctx, pid: int) -> dict:
         a = _ask_about(ctx, pid, saved)
         if not a:
             continue
-        left -= a["count"]
+        left -= 0 if a["failed"] else a["count"]   # one that fails every time mustn't use up what the others have
         _still_there(ctx, a["read"])
         settled |= {uid for uid, mid, says in a["found"]
                     if follow_ups.possibly(ctx.conn, uid, mid, says, *a["by"], ctx.run_id)}
