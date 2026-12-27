@@ -389,15 +389,29 @@ def cmd_names_train(a):
 NAMES_READ = "It sends conversations with the names in them, so each model must be on your network."
 
 
+def _still_on_your_network(c, alias: str) -> None:
+    """gate.require_on_network for a command that asks before each conversation and can run for hours: a gateway that
+    misses an answer is asked twice more, a little later (#408)."""
+    from .llm import ModelServerDown
+    from .privacy import gate
+
+    for wait in (1, 5, None):
+        try:
+            return gate.require_on_network(c, alias)
+        except ModelServerDown:
+            if wait is None:
+                raise
+            time.sleep(wait)
+
+
 def _on_your_network(command: str, c, *aliases: str) -> None:
     """Stop a command that sends conversations as they are, before it sends one to a model that isn't on your network
     (#408)."""
     from .llm import LLMError
-    from .privacy import gate
 
     for alias in dict.fromkeys(aliases):
         try:
-            gate.require_on_network(c, alias)
+            _still_on_your_network(c, alias)
         except LLMError as e:
             sys.exit(f"{command}: {e}. {NAMES_READ}")
 
@@ -416,7 +430,6 @@ def cmd_model_bakeoff(a):
     from .analysis.sessions import session_messages
     from .analysis.text import language
     from .llm import LLM, NotOnYourNetwork, _strip_fences
-    from .privacy import gate
 
     with db.connect() as conn:
         c = cfg.Config.load(conn)
@@ -479,7 +492,7 @@ def cmd_model_bakeoff(a):
                 t0 = time.time()
                 sides[side]["calls"] += 1
                 try:
-                    gate.require_on_network(c, sides[side]["label"])  # asked each time: it can run for hours (#408)
+                    _still_on_your_network(c, sides[side]["label"])  # asked each time: it can run for hours (#408)
                     text, _ = llm.chat(sides[side]["label"], [{"role": "system", "content": system},
                                                               {"role": "user", "content": user}],
                                        schema=llm_jobs.SCHEMAS["session_summary"], max_tokens=bud.answer)
@@ -653,8 +666,7 @@ def cmd_slots_check(a):
     from .analysis import budget as tb
     from .analysis import llm_jobs
     from .analysis.sessions import session_messages
-    from .llm import LLM, NotOnYourNetwork
-    from .privacy import gate
+    from .llm import LLM, ModelServerDown, NotOnYourNetwork
     from .worker import model_slots
 
     with db.connect() as conn:
@@ -687,7 +699,7 @@ def cmd_slots_check(a):
     schema = llm_jobs.SCHEMAS["session_summary"]
 
     def ask(msgs):
-        gate.require_on_network(c, llm.local_alias)  # each time, as in model-bakeoff (#408)
+        _still_on_your_network(c, llm.local_alias)  # each time, as in model-bakeoff (#408)
         return llm.chat(llm.local_alias, msgs, temperature=0, schema=schema, max_tokens=bud.answer)[0]
 
     before = _gpu_memory()
@@ -701,6 +713,8 @@ def cmd_slots_check(a):
         parallel = time.time() - t0
     except NotOnYourNetwork as e:
         sys.exit(f"slots-check: {e}. {NAMES_READ}")
+    except ModelServerDown as e:
+        sys.exit(f"slots-check: {e}. Run it again once it answers.")
     after = _gpu_memory()
     same = sum(x == y for x, y in zip(one, many))
     print(f"{len(prompts)} conversations, summarised at temperature 0 by {llm.local_alias}.")

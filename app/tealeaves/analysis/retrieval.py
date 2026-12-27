@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 
-from ..llm import NotOnYourNetwork
+from ..llm import NotOnYourNetwork, PlaceUnknown
 
 # What each job looks for. Plain words: the embedding model reads them like a summary.
 QUERIES = {
@@ -69,7 +69,7 @@ def choose(conn, llm, job_type: str, sessions: list[tuple], n: int) -> tuple[lis
     ids = [s[0] for s in sessions]
     try:
         query = _query_vector(llm, job_type)
-    except NotOnYourNetwork:
+    except (NotOnYourNetwork, PlaceUnknown):
         query = None
     rows = conn.execute(
         """SELECT e.ref_id FROM embeddings e

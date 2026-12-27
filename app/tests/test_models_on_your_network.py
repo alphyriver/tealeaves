@@ -94,6 +94,8 @@ def test_text_is_embedded_on_your_network_and_the_place_is_asked_each_time(wire)
     (httpx.Response(401), llm_mod.NotOnYourNetwork, "doesn't say where"),
     (httpx.Response(404), llm_mod.NotOnYourNetwork, "doesn't say where"),
     (httpx.Response(503), llm_mod.ModelServerDown, "isn't answering \\(503\\)"),
+    (httpx.Response(408), llm_mod.ModelServerDown, "isn't answering \\(408\\)"),
+    (httpx.Response(429), llm_mod.ModelServerDown, "isn't answering \\(429\\)"),
     (httpx.ConnectError("no"), llm_mod.ModelServerDown, "isn't answering: ConnectError"),
 ])
 def test_nothing_is_embedded_while_the_place_isnt_known(wire, answer, error, says):
@@ -101,6 +103,27 @@ def test_nothing_is_embedded_while_the_place_isnt_known(wire, answer, error, say
     with pytest.raises(error, match=says) as e:
         llm_mod.LLM(_cfg()).embed([SECRET])
     assert type(e.value) is error and wire.paths() == {"/model/info"} and SECRET not in wire.bodies()
+
+
+@pytest.mark.parametrize("base", ["http://embedder.internal:8080/v1", "http://[fd00::5:8080/v1"])
+def test_an_address_that_cant_be_read_or_looked_up_now_waits(wire, base):
+    """Such as a container's name while the container is being replaced."""
+    wire.at["local-embed"] = base
+    assert gate.address_place(base) == "unknown"
+    with pytest.raises(llm_mod.PlaceUnknown, match="nothing was sent, because the address of the model local-embed can't be "
+                                                   "looked up from here"):
+        llm_mod.LLM(_cfg()).embed([SECRET])
+    assert SECRET not in wire.bodies()
+
+
+def test_the_gateway_is_told_never_to_fall_back_to_another_model(wire):
+    """LiteLLM's fallbacks would pass the text on to a model that nobody checked, when the one on the network is down."""
+    client = llm_mod.LLM(_cfg())
+    client.embed([SECRET])
+    client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
+    client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}])  # stand-ins only
+    asked = [json.loads(body) for method, _url, body in wire.sent if method == "POST"]
+    assert [a.get("disable_fallbacks") for a in asked] == [True, True, None]
 
 
 def test_an_alias_with_two_places_counts_as_outside(wire):
@@ -201,7 +224,7 @@ def _place(conn, **rec):
 
 
 @needs_db
-@pytest.mark.parametrize("case, at, says", REFUSED)
+@pytest.mark.parametrize("case, at, says", REFUSED[:2])
 def test_a_question_fails_at_once_and_says_why(conn, wire, monkeypatch, case, at, says):
     import threading
 
@@ -219,6 +242,72 @@ def test_a_question_fails_at_once_and_says_why(conn, wire, monkeypatch, case, at
 
 
 @needs_db
+def test_a_question_waits_while_the_address_cant_be_looked_up(conn, wire):
+    import threading
+
+    from tealeaves import ask, health, worker
+    _chat(conn)
+    qid = ask.ask(conn, f"When did I last see {SECRET}?")
+    conn.commit()
+    wire.at["local-embed"] = "http://embedder.internal:8080/v1"
+    for _ in range(4):  # more often than a job that fails is tried
+        assert worker.loop("gpu", threading.Event(), once=True) == 1
+        conn.execute("UPDATE jobs SET run_after = now()")
+        conn.commit()
+    assert ask.get(conn, qid)["state"] == "waiting" and SECRET not in wire.bodies()
+    assert health.state(conn)["down_since"] is None  # the gateway answers, and so may every other model
+    wire.at["local-embed"] = HOME
+    worker.loop("gpu", threading.Event(), once=True)
+    assert "/v1/embeddings" in wire.paths()
+
+
+@needs_db
+def test_a_gateway_that_is_back_opens_the_gate_again(conn, wire):
+    """It was down when a job asked where the model runs, and that job then ended without asking any model."""
+    import threading
+
+    from tealeaves import health, jobs, worker
+
+    def run(job, **scope):
+        conn.execute("DELETE FROM jobs")
+        jobs.enqueue(conn, job, scope)
+        conn.commit()
+        assert worker.loop("gpu", threading.Event(), once=True) == 1
+        return health.state(conn)
+
+    def down():
+        wire.info = httpx.Response(429)
+        assert run("embed_sessions")["gateway"]
+        assert gate._extra_check(conn, _cfg(anonymiser__llm_sweep=True), "lan")["state"] == "down"
+        conn.execute("UPDATE settings SET value = value - 'checked_at' WHERE key = %s", (f"state.{health.KEY}",))
+        conn.commit()
+
+    _chat(conn)
+    from tealeaves import ask
+    down()
+    wire.info, wire.at["local-embed"] = None, AWAY
+    assert run("embed_sessions")["down_since"] is None  # it ended there, as nothing may be sent
+    down()
+    wire.info = None
+    conn.execute("DELETE FROM jobs")
+    ask.ask(conn, "When was lunch?")
+    conn.commit()
+    assert worker.loop("gpu", threading.Event(), once=True) == 1  # refused
+    assert health.state(conn)["down_since"] is None
+    down()
+    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+    assert health.state(conn)["down_since"]  # no answer yet
+    wire.info = None
+    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+    assert health.state(conn)["down_since"] is None
+    health.mark_down(conn, "gateway", gateway=True)
+    health.mark_down(conn, "the server behind it")
+    health.mark_down(conn, "gateway", gateway=True)
+    health.gateway_answered(conn)
+    assert health.state(conn)["down_since"]  # only a model's own answer shows that its server is back
+
+
+@needs_db
 def test_topics_stay_ungrouped(conn, wire):
     from tealeaves.analysis import llm_jobs
     _chat(conn)
@@ -228,6 +317,26 @@ def test_topics_stay_ungrouped(conn, wire):
     merged, note, why = llm_jobs._group_topics(ctx, topics, 1)
     assert merged is topics and note == {"grouping_failed": 20} and "outside your network" in why
     assert SECRET not in wire.bodies() and "/v1/embeddings" not in wire.paths()
+
+
+@needs_db
+def test_topics_left_ungrouped_are_made_again_once_the_model_is_back(conn, wire):
+    from tealeaves import worker
+    from tealeaves.analysis import llm_jobs
+    _chat_id, pid = _chat(conn)
+    other = conn.execute("INSERT INTO persons (display_name) VALUES ('Orla Brandt') RETURNING id").fetchone()[0]
+    for person, route, fit in ((pid, "local", {"grouping_failed": 20}), (other, "outside", {"grouping_failed": 20})):
+        conn.execute("""INSERT INTO findings (kind, person_id, route, model, prompt_version, job_key, input_ref, payload)
+                        VALUES ('topic', %s, %s, 'm', 'topics.v4', %s, %s, '{"name": "x"}')""",
+                     (person, route, f"topics|person:{person}|all", json.dumps({"fit": fit})))
+    wire.at["local-embed"] = "http://embedder.internal:8080/v1"
+    llm_jobs._group_topics(_llm_ctx(conn), {f"{SECRET} {i}": {i} for i in range(20)}, pid)
+    queued = lambda: [r for r in conn.execute("SELECT type, scope FROM jobs WHERE type = 'topics'")]  # noqa: E731
+    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+    assert queued() == []
+    wire.at["local-embed"] = HOME
+    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+    assert queued() == [("topics", {"person_id": pid})]  # not the outside model's, which would be paid again
 
 
 @needs_db
@@ -302,16 +411,34 @@ def test_a_gateway_that_misses_one_answer_doesnt_end_a_bakeoff(conn, wire, monke
     conn.commit()
     asked = []
     real = gate.require_on_network
+    monkeypatch.setattr("tealeaves.__main__.time.sleep", lambda s: None)
 
     def once(c, alias):
         asked.append(alias)
-        if len(asked) == 3:
+        if 3 <= len(asked) <= 5:  # three times in a row, for one conversation
             raise llm_mod.ModelServerDown("the model gateway isn't answering (502)")
         return real(c, alias)
 
     monkeypatch.setattr(gate, "require_on_network", once)
     main(["model-bakeoff", "-n", "2"])
     assert conn.execute("SELECT count(*) FROM check_items").fetchone()[0] == 1
+
+
+@needs_db
+def test_a_gateway_that_stays_away_ends_a_slots_check_in_a_sentence(conn, wire, monkeypatch):
+    from tealeaves.__main__ import main
+    _seed(conn, body_me=SECRET)
+    conn.execute("UPDATE sessions SET message_count = 6")
+    conn.commit()
+    asked = []
+    monkeypatch.setattr("tealeaves.__main__.time.sleep", lambda s: None)
+    monkeypatch.setattr(gate, "network_place", lambda c, alias: asked.append(alias) or "lan" if len(asked) < 2 else _gone())
+    with pytest.raises(SystemExit, match="slots-check: the model gateway isn't answering: ReadTimeout. Run it again once"):
+        main(["slots-check", "-n", "2"])
+
+
+def _gone():
+    raise llm_mod.ModelServerDown("the model gateway isn't answering: ReadTimeout", gateway=True)
 
 
 # ---------------------------------------------------------------- the worker's record, and what the pages say

@@ -63,10 +63,14 @@ The MCP tools go through the same gate. While it is shut, label tasks wait and n
 
 **Models that read names, so must be on your network.** Some text is sent as it is, with the names in it, so it goes only to a model at an address on your network. The app asks the model gateway where the model runs before every call, and sends nothing when that address or the gateway's own is outside, when the model's can't be looked up from here, or when the gateway doesn't say (#408):
 
-- **The embedding model** (`local-embed`) reads each conversation summary, each question on the Ask page, each search from a connected app, and topic names. Without it, questions and search by meaning are off, topics aren't grouped, and Status, Ask and the Server settings say why. Summaries written meanwhile are indexed once the model is on your network.
+- **The embedding model** (`local-embed`) reads each conversation summary, each question on the Ask page, each search from a connected app, and topic names. Without it, questions and search by meaning are off, topics aren't grouped, and Status, Ask and the Server settings say why. Once the model is on your network, summaries written meanwhile are indexed, and topics your own model made are made again.
 - **`model-bakeoff` and `slots-check`** send conversations as they are, so they stop when a model they would use is outside.
 
-While the gateway itself doesn't answer, nothing is sent either, and the work waits.
+While the gateway itself doesn't answer, nothing is sent either, and the work waits. It also waits while the model's address can't be looked up, as when its container is being replaced.
+
+LiteLLM can fall back to another model when one is down. The app only asks where the model it named runs, so every request to a model of your own also says `disable_fallbacks`, which LiteLLM 1.115.1 obeys for chat and embeddings. If you set `fallbacks` for your own models, they do nothing for tealeaves. With a gateway other than LiteLLM, make sure that it never sends your own models' text on to another one.
+
+The app goes by the addresses in the gateway's config. An `ollama/` or `ollama_chat/` model without an `api_base` counts as on your network, since LiteLLM then asks this machine. If you set LiteLLM's own `OLLAMA_API_BASE`, put that address in `api_base` instead, so that the app can check it.
 
 People become stable tokens (`Person_017`), you are always `Self`, organisations become `Org_004`, places other than countries, the towns of any region you switched on included, become `Place_003`, and numbers become typed placeholders such as `[PHONE]`. Real values are stored encrypted with a key in `secrets/pseudonym.key`, never in Postgres in the clear. Answers that come back are swapped to names only when shown to you locally.
 

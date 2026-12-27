@@ -40,7 +40,7 @@ log = logging.getLogger(__name__)
 PLACE_SECONDS = 60  # how long where local-reader runs is remembered, so the gateway isn't asked on every payload
 PLACE_KEY = "reader_place"  # the worker's record, in app state
 EMBED_KEY = "embedding_place"  # the worker's record for the embedding model (#408)
-SKIPPED_KEY = "embedding_skipped"  # true once an indexing job ended early because nothing may be sent (#408)
+SKIPPED_KEY = "embedding_skipped"  # true once summaries or topic names went without the embedding model (#408)
 RECORD_REFRESH_SECONDS = 600  # the worker rewrites an unchanged record this often, so readers can tell it's current
 RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the worker has stopped or can't see it
 _PLACE: dict = {}
@@ -77,8 +77,12 @@ def route_place(route: dict | None) -> str:
 
 
 def address_place(url: str) -> str:
-    """Where a server's address is: lan, outside, or unknown when its name can't be looked up."""
-    return _host_place(urlparse(url if "//" in url else "//" + url).hostname)
+    """Where a server's address is: lan, outside, or unknown when its name can't be looked up or it can't be read."""
+    try:
+        host = urlparse(url if "//" in url else "//" + url).hostname
+    except ValueError:  # such as an IPv6 address with a bracket missing
+        return "unknown"
+    return _host_place(host)
 
 
 def _place_from_routes(routes: list[dict], alias: str) -> str:
@@ -199,11 +203,11 @@ def network_place(c, alias: str) -> str:
     try:
         routes = runs.read_routes(c)
     except httpx.HTTPStatusError as e:
-        if e.response.status_code >= 500:
-            raise ModelServerDown(f"the model gateway isn't answering ({e.response.status_code})") from e
+        if e.response.status_code >= 500 or e.response.status_code in (408, 429):  # it may well say in a moment
+            raise ModelServerDown(f"the model gateway isn't answering ({e.response.status_code})", gateway=True) from e
         return "unlisted"
     except httpx.HTTPError as e:
-        raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}") from e
+        raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
     except Exception:  # an answer that isn't a list of models
         return "unlisted"
     if not any(r.get("alias") == alias for r in routes or []):
@@ -213,12 +217,14 @@ def network_place(c, alias: str) -> str:
 
 def require_on_network(c, alias: str) -> None:
     """Return only when the model gateway says that alias runs on your network, asked now and never remembered, as a
-    changed address must hold from the next call on. NotOnYourNetwork otherwise, and ModelServerDown when the gateway
-    doesn't answer: the job waits, as it does for any model that can't be reached."""
-    from ..llm import NotOnYourNetwork
+    changed address must hold from the next call on. NotOnYourNetwork otherwise. For what may pass by itself the job
+    waits, as it does for any model that can't be reached: PlaceUnknown when the address can't be looked up now, and
+    ModelServerDown when the gateway doesn't answer."""
+    from ..llm import NotOnYourNetwork, PlaceUnknown
 
     if (place := network_place(c, alias)) != "lan":
-        raise NotOnYourNetwork("nothing was sent, because " + WHY[place].format(alias))
+        raise (PlaceUnknown if place == "unknown" else NotOnYourNetwork)(
+            "nothing was sent, because " + WHY[place].format(alias))
 
 
 def record_embedding(conn, c) -> str | None:
@@ -237,8 +243,8 @@ def record_embedding(conn, c) -> str | None:
 
 def embedding_refused(conn, c) -> str | None:
     """Why the pages say that nothing is sent to the embedding model, from the worker's record: gateway, outside,
-    unlisted or unknown, as network_place says it, or None. None too without a current record, as before the worker has looked: each
-    call looks for itself."""
+    unlisted or unknown, as network_place says it, or None. None too without a current record, as before the worker has
+    looked: each call looks for itself."""
     from ..llm import embed_alias
 
     place = _kept(conn, EMBED_KEY, _whose(c)[0], embed_alias(c))

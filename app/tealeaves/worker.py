@@ -16,7 +16,7 @@ import traceback
 from . import config as cfg
 from . import check_jobs, check_status, db, health, jobs, logs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
-from .llm import LLM, ModelServerDown, ModelTooSlow, NotOnYourNetwork, embed_alias
+from .llm import LLM, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown, embed_alias
 from .metrics import push
 from .privacy import gate, outbound
 
@@ -221,6 +221,15 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
     return ran
 
 
+def _queue_ungrouped(conn) -> None:
+    """Make the topics again that stayed ungrouped because their names couldn't be embedded (#408). Only those your own
+    model made: the outside model isn't asked, or paid, a second time."""
+    for (pid,) in conn.execute(
+            """SELECT DISTINCT person_id FROM findings WHERE kind = 'topic' AND superseded_by IS NULL
+                 AND route = 'local' AND input_ref->'fit' ? 'grouping_failed' ORDER BY person_id""").fetchall():
+        jobs.enqueue(conn, "topics", {"person_id": pid}, priority=90)
+
+
 def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
     """One pass of loop(): "ran" a job, "waited" (nothing to do), or "empty" when once=True and nothing is left.
     state carries when this thread last checked the outside model budget."""
@@ -233,9 +242,12 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         if (n := outbound.release_gate_waits(conn, c)):
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
-        if gate.record_embedding(conn, c) == "lan" and cfg.get_state(conn, gate.SKIPPED_KEY):
+        if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
+            health.gateway_answered(conn)  # it was asked, and it answered
+        if place == "lan" and cfg.get_state(conn, gate.SKIPPED_KEY):
             cfg.set_state(conn, gate.SKIPPED_KEY, False)
-            _queue_indexing(conn, c)  # the summaries that waited while nothing was sent to the embedding model (#408)
+            _queue_indexing(conn, c)  # what went without the embedding model while nothing was sent to it (#408)
+            _queue_ungrouped(conn)
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
     leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
@@ -270,8 +282,9 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
         finish_run(conn, run_id, "done", res)
         jobs.finish(conn, job_id, "done")
-        if job_type in jobs.MODEL_TYPES and "skipped" not in (res or {}):  # one that stopped early may have asked no model
-            health.mark_ok(conn)
+        if job_type in jobs.MODEL_TYPES:
+            # one that stopped early asked the gateway where a model runs, and no model anything
+            (health.gateway_answered if "skipped" in (res or {}) else health.mark_ok)(conn)
         conn.commit()
         log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
     except outbound.HeldForApproval as e:
@@ -292,7 +305,10 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
         jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
-        health.mark_down(conn, str(e))
+        if isinstance(e, PlaceUnknown):  # the gateway answered, and other models may too: only this job waits
+            health.gateway_answered(conn)
+        else:
+            health.mark_down(conn, str(e), e.gateway)
         conn.commit()
         log.warning("[%s] %s waits: %s", queue, job_type, e)
     except outbound.SourceGone as e:  # deleted while the model read it: nothing was stored or sent (#307)
@@ -310,6 +326,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         conn.rollback()
         finish_run(conn, run_id, "failed", {"error": str(e)})
         jobs.finish(conn, job_id, "failed", str(e))
+        health.gateway_answered(conn)
         conn.commit()
         log.warning("[%s] %s job %s failed: %s", queue, job_type, job_id, e)
     except Exception as e:

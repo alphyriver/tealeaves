@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from .. import config as cfg
 from .. import ask as ask_store
 from .. import db, eligible, jobs
-from ..llm import LLMError, ModelServerDown, ModelTooSlow, NotOnYourNetwork
+from ..llm import LLMError, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser
 from . import budget as tb
@@ -639,7 +639,8 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
         vectors = []
         for i in range(0, len(names), 32):
             vectors += ctx.llm.embed(names[i:i + 32])
-    except NotOnYourNetwork as e:
+    except (NotOnYourNetwork, PlaceUnknown) as e:
+        cfg.set_state(ctx.conn, gate.SKIPPED_KEY, True)  # the worker has them grouped once it may (#408)
         return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
     except LLMError as e:
         ctx.carry_on(e)
@@ -1039,7 +1040,8 @@ def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
     """Embed each current summary that has no vector made from it (#278): new ones, and those written again since
     their vector was made, by another reader model or prompt. A vector records the summary it was made from, and
     replaces the conversation's older one; a summary deleted meanwhile gets none. With the embedding model outside your
-    network nothing is sent, and the job ends there: the worker queues it again once the model is on it (#408)."""
+    network, or its address not to be looked up, nothing is sent, and the job ends there: the worker queues it again once
+    the model is on your network (#408)."""
     rows = ctx.conn.execute(
         """SELECT f.id, f.session_id, f.payload->>'summary' FROM findings f
            WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
@@ -1051,7 +1053,7 @@ def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
         batch = rows[i:i + 32]
         try:
             vecs = ctx.llm.embed([t or "" for _f, _s, t in batch])
-        except NotOnYourNetwork as e:
+        except (NotOnYourNetwork, PlaceUnknown) as e:
             cfg.set_state(ctx.conn, gate.SKIPPED_KEY, True)
             return {"embedded": n, "skipped": str(e)}
         for (fid, sid, _t), v in zip(batch, vecs):
