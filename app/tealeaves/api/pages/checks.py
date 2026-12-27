@@ -29,13 +29,13 @@ def _check_page(request: Request, conn, batch: dict | None, error: str | None = 
                   short_count=check_store.SHORT_COUNT,
                   chance=lambda k, n: check_store.chance_words(check_store.chance_at_least(k, n)),
                   needed=check_store.needed, agree_at=check_store.AGREE_AT, agree_from=check_store.AGREE_FROM,
-                  kappa_agree=check_status.KAPPA_AGREE,
+                  kappa_agree=check_status.KAPPA_AGREE, statuses=check_status.STATUSES,
                   reviewer_state=check_jobs.state(conn, c, batch) if batch else None,
                   reviewer_models=[m.split("/")[-1] for m in check_store.label_models(conn, batch["id"])]
                   if batch else [],
                   reviewer_on=check_jobs.on(c),
                   reviewer_waiting=check_jobs.waiting(conn, c), reviewer_prompt=check_jobs.PASTE_PROMPT,
-                  status_table=check_status.table(check_status.latest(conn)))
+                  status_table=check_status.table(check_status.latest(conn, cfg.tz(c))))
 
 
 @router.get("/checks", response_class=HTMLResponse)

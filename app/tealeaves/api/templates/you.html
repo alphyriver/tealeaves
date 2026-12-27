@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import made_by %}{% from "_avatar.html" import avatar %}{% from "_coverage.html" import loop_read %}{% from "_conversation.html" import read_it %}{% block title %}You{% endblock %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import made_by %}{% from "_avatar.html" import avatar %}{% from "_follow_ups.html" import follow_up, how_found %}{% block title %}You{% endblock %}
 {% block crumb %}{% if self_ %}{{ avatar(self_.id, self_.name, self_.picture, 'large', me=True) }}{% endif %}{% endblock %}
 {% block body %}
 {% set s = summary %}
@@ -12,6 +12,38 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 </p>
 {% if s and s.spark %}<p class="key">The small line is the words you sent each month over the last 12 months.</p>{% endif %}
 </article>
+
+{% if follow_ups %}
+<section class="wide" id="follow-ups">
+<h2>Your follow-ups</h2>
+<p class="key">{{ how_found() }}</p>
+{% for g in follow_ups %}<h3>{{ g.name }}</h3>
+<ul class="loops">
+{% for o in g.rows %}{{ follow_up(o) }}
+{% endfor %}</ul>
+{% if g.total > g.rows|length %}<p class="key"><a href="/you/follow-ups?show={{ g.key }}">See all {{ '{:,}'.format(g.total) }}<span class="visually-hidden"> under {{ g.name }}</span></a></p>{% endif %}
+{% endfor %}
+</section>
+{% endif %}
+
+{% if style %}
+<section class="wide" id="style">
+<h2>Your style</h2>
+<p class="key">How you write to each person you've sent at least five messages to one to one, set against your own average across everyone. More messages first.</p>
+<table class="you-style" aria-label="How you write to each person">
+<thead><tr><th scope="col">Person</th><th scope="col">Messages you sent</th><th scope="col">Words a message</th><th scope="col">Emoji per 100 words</th><th scope="col">Style matching</th><th scope="col">Your typical reply</th></tr></thead>
+<tbody>{% for r in style %}<tr>
+<td class="name"><a href="/people/{{ r.id }}">{{ r.name }}</a></td>
+<td data-label="Messages you sent">{{ '{:,}'.format(r.messages_sent|int) }}</td>
+<td data-label="Words a message">{% if r.msg_length is not none %}{{ '%.1f'|format(r.msg_length) }}{% if r.msg_length_diff is not none %} <span class="muted">({{ '%+.1f'|format((r.msg_length_diff|round(1)) + 0) }})</span>{% endif %}{% endif %}</td>
+<td data-label="Emoji per 100 words">{% if r.emoji_rate_diff is not none %}{{ '%+.1f'|format((r.emoji_rate_diff|round(1)) + 0) }}{% endif %}</td>
+<td data-label="Style matching">{% if r.style_matching_diff is not none %}{{ '%+.2f'|format((r.style_matching_diff|round(2)) + 0) }}{% endif %}</td>
+<td data-label="Your typical reply">{{ r.reply }}</td>
+</tr>{% endfor %}</tbody>
+</table>
+<p class="key">Figures in brackets, and the emoji and style matching columns, are the difference from your own average: above 0 is more than you usually do with others.{% if style_total > style|length %} <a href="/you/style">See all {{ '{:,}'.format(style_total) }} people</a>, 50 to a page.{% endif %}</p>
+</section>
+{% endif %}
 
 <section class="wide" id="profile">
 <h2>How you come across</h2>
@@ -47,34 +79,4 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 <p class="key">The local model hasn't written your profile yet. It does so after your conversations are summarised, once it has at least a couple of thousand words of yours to read.</p>
 {% endif %}
 </section>
-
-{% if style %}
-<section class="wide" id="style">
-<h2>Your style</h2>
-<p class="key">How you write to each person you've sent at least five messages to one to one, set against your own average across everyone. More messages first.</p>
-<table class="you-style" aria-label="How you write to each person">
-<thead><tr><th scope="col">Person</th><th scope="col">Messages you sent</th><th scope="col">Words a message</th><th scope="col">Emoji per 100 words</th><th scope="col">Style matching</th><th scope="col">Your typical reply</th></tr></thead>
-<tbody>{% for r in style %}<tr>
-<td class="name"><a href="/people/{{ r.id }}">{{ r.name }}</a></td>
-<td data-label="Messages you sent">{{ '{:,}'.format(r.messages_sent|int) }}</td>
-<td data-label="Words a message">{% if r.msg_length is not none %}{{ '%.1f'|format(r.msg_length) }}{% if r.msg_length_diff is not none %} <span class="muted">({{ '%+.1f'|format((r.msg_length_diff|round(1)) + 0) }})</span>{% endif %}{% endif %}</td>
-<td data-label="Emoji per 100 words">{% if r.emoji_rate_diff is not none %}{{ '%+.1f'|format((r.emoji_rate_diff|round(1)) + 0) }}{% endif %}</td>
-<td data-label="Style matching">{% if r.style_matching_diff is not none %}{{ '%+.2f'|format((r.style_matching_diff|round(2)) + 0) }}{% endif %}</td>
-<td data-label="Your typical reply">{{ r.reply }}</td>
-</tr>{% endfor %}</tbody>
-</table>
-<p class="key">Figures in brackets, and the emoji and style matching columns, are the difference from your own average: above 0 is more than you usually do with others.{% if style_total > style|length %} <a href="/you/style">See all {{ '{:,}'.format(style_total) }} people</a>, 50 to a page.{% endif %}</p>
-</section>
-{% endif %}
-
-{% if owe %}
-<section class="wide" id="owed">
-<h2>What you owe</h2>
-<p class="key">Open loops that are yours to follow up, newest conversation first, as the local model found them in the conversation summaries.</p>
-<ul class="loops">
-{% for o in owe %}<li>{{ o.text }} <span class="muted" style="display:block">To <a href="/people/{{ o.pid }}">{{ o.name }}</a>{% if o.at %}, from {{ o.at.strftime('%-d %b %Y') }}{% endif %}</span>{{ loop_read(o.read) }}{{ read_it(o.sid, o.at) }}</li>
-{% endfor %}</ul>
-{% if owe_total > owe|length %}<p class="key"><a href="/you/owed">See all {{ '{:,}'.format(owe_total) }} things you owe</a>, 50 to a page.</p>{% endif %}
-</section>
-{% endif %}
 {% endblock %}

@@ -34,5 +34,7 @@ def test_the_notes_say_how_to_check_an_image():
     for name in ("release.yml", "prerelease.yml"):
         assert "gh attestation verify oci://" in (WORKFLOWS / name).read_text()
     docs = (WORKFLOWS.parents[1] / "docs" / "install" / "updating.md").read_text()
-    assert "gh attestation verify oci://ghcr.io/alphyriver/tealeaves/app:X.Y.Z -R alphyriver/tealeaves" in docs
+    assert "gh attestation verify oci://ghcr.io/kissahq/tealeaves/app:X.Y.Z -R kissahq/tealeaves" in docs
+    # images up to 0.12.0 were signed under the owner of that time, and only the registry still has their signatures (#436)
+    assert "oci://ghcr.io/alphyriver/tealeaves/app:0.12.0 -R alphyriver/tealeaves --bundle-from-oci" in docs
     assert "Enterprise Cloud" not in docs

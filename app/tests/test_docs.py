@@ -130,7 +130,7 @@ def test_every_step_of_a_start_says_what_to_expect(name):
 
 # ------------------------------------------------------------------------------------- the docs website (#380)
 
-REPO_LINK = re.compile(r"https://github\.com/alphyriver/tealeaves/(?:blob|tree)/main/([^)#\s\"]+)")
+REPO_LINK = re.compile(r"https://github\.com/kissahq/tealeaves/(?:blob|tree)/main/([^)#\s\"]+)")
 SITE_PAGES = [name for name in PAGES if name.startswith("docs/")]
 
 
@@ -144,7 +144,7 @@ def test_a_link_out_of_the_docs_goes_to_the_file_on_github(name):
     page = ROOT / name
     out = [link for link in _links(_prose(page)) if not re.match(r"[a-z][a-z0-9+.-]*:|//|#", link)
            and DOCS not in (page.parent / unquote(link.partition("#")[0])).resolve().parents]
-    assert not out, "link these as https://github.com/alphyriver/tealeaves/blob/main/..."
+    assert not out, "link these as https://github.com/kissahq/tealeaves/blob/main/..."
     assert all((ROOT / path).exists() for path in REPO_LINK.findall(page.read_text(encoding="utf-8")))
 
 

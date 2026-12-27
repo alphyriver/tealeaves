@@ -28,13 +28,14 @@ import re
 import subprocess
 import sys
 
-REPO = "https://github.com/alphyriver/tealeaves"
+REPO = "https://github.com/kissahq/tealeaves"
+ANY_OWNER = r"https://github\.com/[\w-]+/tealeaves"   # entries keep the owner they were written under (#436)
 BOUNDARY = "6b7232915a28fffda5f7a89770e6846e33faa3a7"  # feat: politeness ... (archived PR 196), the last pre-rebuild merge
 FIRST_NEW_RELEASE = (0, 7, 0)
 
 SECTION = re.compile(r"^#{2,3} \[?(\d+)\.(\d+)\.(\d+)\]?")
-COMMIT = re.compile(r"\(\[([0-9a-f]{7,40})\]\(" + re.escape(REPO) + r"/commit/([0-9a-f]{40})\)\)")
-NUMBER = re.compile(r"\[#(\d+)\]\(" + re.escape(REPO) + r"/(?:issues|pull)/\d+\)")
+COMMIT = re.compile(r"\(\[([0-9a-f]{7,40})\]\(" + ANY_OWNER + r"/commit/([0-9a-f]{40})\)\)")
+NUMBER = re.compile(r"\[#(\d+)\]\(" + ANY_OWNER + r"/(?:issues|pull)/\d+\)")
 SUBJECT = re.compile(r"^(?P<type>\w+)(?:\((?P<scope>[^)]*)\))?!?: (?P<desc>.*?)(?: \(#\d+\))?$")
 ENTRY = re.compile(r"^\* (?:\*\*(?P<scope>[^*]+):\*\* )?(?P<desc>.*?)(?: \(\[#\d+\]\([^)]*\)\)| \(archived PR \d+\))?"
                    r" \(\[[0-9a-f]{7,40}\]\([^)]*\)\)\s*$")

@@ -99,7 +99,7 @@ def test_a_cancellation_in_the_middle_leaves_the_promise_open_and_marked(conn):
     assert ref["read"] == {"original": 201, "selected": 120, "sent": 120}
     said = ("The conversation was read in part: 120 of its 201 messages, without the middle. "
             "A later change there may be missing.")
-    for path in (f"/people/{pid}", "/you", "/you/owed"):
+    for path in (f"/people/{pid}", "/you", "/you/follow-ups"):
         assert said in _page(path), path
     assert "The one conversation searched was too long to read whole." in _page(f"/people/{pid}")
 
