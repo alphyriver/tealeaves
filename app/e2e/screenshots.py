@@ -144,6 +144,7 @@ def _measured_in_groups(on: bool) -> None:
     from tealeaves import config as cfg
     from tealeaves import db
     from tealeaves.privacy import gate
+    gate.reader_model = lambda c: {"model": "openai/qwen2.5-14b-instruct", "route": "demo", "revision": "demo"}
     key = "anonymiser_archive_recall"
     with db.tx() as conn:
         if not _REAL_RECALL:
@@ -157,8 +158,9 @@ def _measured_in_groups(on: bool) -> None:
                      "trained_at": "2026-01-01T00:00:00+00:00", "archive_id": cfg.archive_id(conn)}
             both = {"sweep": True, "model": model, "at": time.time()}
             cfg.set_state(conn, key, both)
+            c = cfg.Config.load(conn)
             cfg.set_state(conn, gate.GROUPS_KEY, {**both, "held_out_mentions": 214, "held_out_missed": 5,
-                                                  "passes": gate.passes(cfg.Config.load(conn))})
+                                                  "passes": gate.passes(c), "made_with": gate.made_with(c)})
 
 
 def _backup(state: str) -> None:

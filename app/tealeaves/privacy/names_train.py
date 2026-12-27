@@ -910,8 +910,8 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
         extra = gate._extra_check(conn, c, gate.reader_place(c))
         if not extra["ok"]:
             raise SystemExit(f"measuring in groups needs the extra check: {gate.REASONS['extra_check', extra['state']]}")
-        keys, passes, made_with = an.Keyring.load(), gate.passes(c), gate.made_with(c)
-        if not made_with["reader"]:
+        keys, passes = an.Keyring.load(), gate.passes(c)
+        if not gate.reader_model(c):
             printer(gate.UNKNOWN_READER)
         # each message has at least one name, so this many messages hold the mentions the gate needs, if any do
         least = int(c.get("anonymiser.gate.min_mentions") or 100)
@@ -966,6 +966,7 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
             # are written only once there is a figure for them.
             model.to("cpu")
             _free_gpu(st.device)
+            made_with = gate.made_with(c, fresh=True)  # now, as only the measurement uses these
             with contextlib.closing(db.connect()) as fresh:  # conn was opened before hours of training
                 result = measure_groups(fresh, c, groups, LLM(c, fresh), keys, keep)
             measured_at = time.time()

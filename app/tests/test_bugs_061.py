@@ -124,13 +124,20 @@ def test_the_sweep_cache_knows_a_model_by_its_gateway_and_alias_and_stays_bounde
     monkeypatch.setattr(gate, "reader_model", lambda c: behind["now"])
     for now, asked in (({"model": "x", "revision": "1"}, 1), ({"model": "x", "revision": "1"}, 0),
                        ({"model": "x", "revision": "2"}, 1), ({"model": "y", "revision": "1"}, 1), (None, 1), (None, 1),
-                       ({"model": "x", "revision": "1"}, 0)):
+                       ({"model": "y", "revision": "1"}, 0), ({"model": "x", "revision": "1"}, 1)):   # back to an old one
         behind["now"] = now
         calls.clear()
         client = model("a")
         client.c = object()
         an._sweep_cached(client, "same text")
         assert len(calls) == asked, now
+    # seen to change while it answered: whose answer it is isn't known, so it isn't kept
+    seen = iter([{"model": "x", "revision": "1"}] + [{"model": "z", "revision": "1"}] * 3)
+    monkeypatch.setattr(gate, "reader_model", lambda c: next(seen))
+    calls.clear()
+    an._sweep_cached(client, "other text")
+    an._sweep_cached(client, "other text")
+    assert len(calls) == 2
     monkeypatch.setattr(an, "SWEEP_CACHE_SIZE", 2)
     for n in range(5):
         an._sweep_cached(model("a"), f"text {n}")
