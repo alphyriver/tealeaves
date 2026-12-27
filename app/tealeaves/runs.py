@@ -133,25 +133,32 @@ def model_server_models(c) -> dict[str, Any] | None:
     server gives them. The key, if the server needs one, is the model_server_api_key secret.
     None when the kind is none, no URL is set, or the server can't be reached: the run still goes ahead.
     """
+    model_server(c)  # a kind that isn't one is a mistake in the settings, and stays an error
+    try:
+        return read_model_server(c)
+    except Exception:
+        return None
+
+
+def read_model_server(c) -> dict[str, Any] | None:
+    """model_server_models, with the failure raised: None only when there is no server to ask."""
     kind, url = model_server(c)
     if kind == "none" or not url:
         return None
-    try:
-        import httpx
+    import httpx
 
-        from .privacy.gate import way_to
+    from .privacy.gate import way_to
 
-        if kind == "ollama":
-            tags = httpx.get(f"{url}/api/tags", timeout=3, **way_to(url)).json().get("models", [])
-            models: dict[str, Any] = {m["name"]: (m.get("digest") or "")[:12] for m in tags if m.get("name")}
-        else:
-            key = cfg.read_secret("model_server_api_key", required=False)
-            r = httpx.get(f"{url if url.endswith('/v1') else url + '/v1'}/models", timeout=3, **way_to(url),
-                          headers={"Authorization": f"Bearer {key}"} if key else {})
-            r.raise_for_status()
-            models = {m["id"]: _openai_model(m) for m in r.json().get("data", []) if m.get("id")}
-    except Exception:
-        return None
+    if kind == "ollama":
+        r = httpx.get(f"{url}/api/tags", timeout=3, **way_to(url))
+        r.raise_for_status()
+        models: dict[str, Any] = {m["name"]: (m.get("digest") or "")[:12] for m in r.json().get("models", []) if m.get("name")}
+    else:
+        key = cfg.read_secret("model_server_api_key", required=False)
+        r = httpx.get(f"{url if url.endswith('/v1') else url + '/v1'}/models", timeout=3, **way_to(url),
+                      headers={"Authorization": f"Bearer {key}"} if key else {})
+        r.raise_for_status()
+        models = {m["id"]: _openai_model(m) for m in r.json().get("data", []) if m.get("id")}
     return {"kind": kind, "models": models}
 
 

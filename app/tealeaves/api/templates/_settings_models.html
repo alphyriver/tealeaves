@@ -1,0 +1,49 @@
+{# The Models section of Settings (#391): one row for each thing a model does. Read-only, so it has no form. #}
+{% from "_notice.html" import notice %}
+{% if wrong %}{{ notice(wrong, "The reason is given below.", 'bad', 'models-wrong') }}{% endif %}
+{% for r in roles %}
+<div class="set role" id="{{ r.id }}">
+<div class="what">
+<h3>{{ r.title }}</h3>
+<p>{{ r.purpose }}</p>
+{% if r.id == 'reviewing' %}<p>{{ r.source }} {{ r.effect }}</p>
+{% elif r.line %}<details class="change"{% if r.id == 'reader' or r.state in ('failing', 'restart') %} open{% endif %}><summary>{{ 'Set one up' if r.state == 'unset' else 'Change it' }}</summary>
+<p>{% if r.state != 'unset' %}{{ r.source }} {{ r.lead }}{% else %}Put{% endif %} this line in <code>{{ r.file }}</code>{% if r.state != 'unset' and r.choose %}, with the model you want{% endif %}:</p>
+<pre><code>{{ r.line }}</code></pre>
+{% if r.more %}<p>{{ r.more[0] }}</p>
+<pre><code>{{ r.more[1] }}</code></pre>
+{% endif %}<p>Then run{% if r.commands|length > 1 %}, one after the other{% endif %}:</p>
+<pre><code>{{ r.commands|join('\n') }}</code></pre>
+<p>{{ r.effect }}</p></details>
+{% endif %}
+</div>
+<div class="how">
+<p><span class="tag{{ ' agree' if r.state == 'ready' else ' bad' if r.state == 'failing' else ' model' if r.state in ('restart', 'unknown') }}">{{ r.words }}</span></p>
+{% if r.model %}<p class="which">{{ r.model }}</p>{% endif %}
+{% if r.where %}<p class="default">{{ r.where }}</p>{% endif %}
+{% if r.last or r.never and r.state not in ('unset', 'off') %}<p class="default">{% if r.last %}Last used {{ r.last }}{% else %}{{ r.never }}{% endif %}</p>{% endif %}
+{% if r.note %}<p class="{{ 'warn' if r.state in ('failing', 'restart') else 'default' }}">{{ r.note }}</p>{% endif %}
+</div>
+</div>
+{% endfor %}
+<div class="set role" id="timeout">
+<div class="what">
+<h3>Time for one answer</h3>
+<p>The app and the model gateway each stop waiting after a while, and the lower limit applies. A job that runs out of time three times fails, and the others go on. <a href="/settings/server#timeout">Change the app's limit</a></p>
+<details class="change"{% if timeouts.over %} open{% endif %}><summary>Change the gateway's limit</summary>
+<p>Put this line in <code>{{ timeouts.file }}</code>, with the seconds you want:</p>
+<pre><code>{{ timeouts.line }}</code></pre>
+<p>Then run:</p>
+<pre><code>{{ timeouts.command }}</code></pre></details>
+</div>
+<div class="how">
+{% if timeouts.gateway is none %}
+<p class="which">{{ '{:,}'.format(timeouts.app) }} seconds in the app</p>
+<p class="default">The model gateway's limit is <code>request_timeout</code> in <code>{{ timeouts.file }}</code>, which can't be read from here.</p>
+{% else %}
+<p class="which">{{ '{:,}'.format(timeouts.applies) }} seconds</p>
+<p class="default">The app waits {{ '{:,}'.format(timeouts.app) }} seconds, the model gateway {{ '{:,}'.format(timeouts.gateway) }}{{ ' as shipped' if timeouts.shipped }}.</p>
+{% if timeouts.over %}<p class="warn">The app's limit is higher than the gateway's, so the gateway stops a long answer first.</p>{% endif %}
+{% endif %}
+</div>
+</div>

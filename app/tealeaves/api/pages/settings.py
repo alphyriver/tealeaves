@@ -7,11 +7,12 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs, photos, rebuild, schedules, telegram_account as tg
+from ... import config as cfg, db, jobs, models, photos, rebuild, schedules, telegram_account as tg
 from ...analysis import tiny
-from ...privacy import gate, outbound
+from ...privacy import outbound
 from .. import guard, settings_page, signin
 from .shared import _go, render
+from .status import _day_and_time
 
 router = APIRouter()
 
@@ -22,21 +23,27 @@ def _settings(request: Request, section: str, index: bool):
         c = cfg.Config.load(conn)
         sources = dict(conn.execute("SELECT key, source FROM settings").fetchall())
         telegram = tg.state(tg.DbStore(conn)) == "logged_in"
-        refused = gate.embedding_refused(conn, c) if c.get("analysis.embeddings", True) else None
         signin_ctx = signin.settings_context(request, conn, cfg.tz(c)) if section == "signin" else None
         ctx = {"approved": len(outbound.approved_types(conn)), "used": outbound.month_tokens(conn),
                "short_effect": tiny.effect_words(conn, c) if section == "analysis" else "",
                "signin_now": signin.summary(conn) if section == "account" else "",
-               "at": _times(conn, c) if section == "schedules" else {}}
+               "at": _times(conn, c) if section == "schedules" else {},
+               "roles": models.roles(conn, c) if section == "models" else [],
+               "timeouts": models.timeouts(c) if section == "models" else None}
+        reader = models.reader_words(conn, c)
+    ctx["wrong"] = models.needs_a_look(ctx["roles"])
+    now = datetime.now(cfg.tz(c))
+    for role in ctx["roles"]:
+        role.last = _day_and_time(role.last.astimezone(now.tzinfo), now) if role.last else None
     fields = {f.key: f for r in sec.rows for f in r.fields}
     changed = {key: {"label": fields[key].label, "here": settings_page.words(fields[key], settings_page.current(c, fields[key])),
                      "yaml": settings_page.words(fields[key], theirs)}
                for key, theirs in settings_page.changed_here(c, cfg.load_yaml(), sources, sec).items()}
     r = render(request, "settings.html", sections=settings_page.SECTIONS, sec=sec, index=index, sp=settings_page,
                values={key: settings_page.current(c, f) for key, f in fields.items()}, changed=changed, telegram=telegram,
-               summaries={s.id: settings_page.summary(s, c, telegram) for s in settings_page.SECTIONS},
+               summaries={s.id: settings_page.summary(s, c, telegram, reader) for s in settings_page.SECTIONS},
                signin=signin_ctx, nightly=bool(c.get("import.platforms.telegram.api_pull")),
-               server=settings_page.server_rows(c, refused) if section == "server" else [], tz=cfg.tz_name(c),
+               server=settings_page.server_rows(c) if section == "server" else [], tz=cfg.tz_name(c),
                env=c.env, **ctx)
     if signin_ctx and (to := signin.origin(signin_ctx["oidc"]["issuer"] or "")):
         # Test sign-in posts here and is sent on to the provider; the page's form-action has to allow it

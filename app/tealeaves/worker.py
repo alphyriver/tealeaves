@@ -15,7 +15,7 @@ import time
 import traceback
 
 from . import config as cfg
-from . import check_jobs, check_status, db, embedding, health, jobs, logs, rebuild, runs
+from . import check_jobs, check_status, db, embedding, health, jobs, logs, models, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelServerDown, ModelTooSlow, NotOnYourNetwork, NamesUnchecked, PlaceUnknown, embed_alias
 from .metrics import push
@@ -265,6 +265,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
             _settle_figures(conn, c)
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
         gate.record_reader(conn, c)  # and which model it is (#457)
+        models.record(conn, c)  # which model each name goes to, for the Models page (#391)
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
         conn.commit()  # a job that wrote the note below marks the server up after it, so don't hold the one for the other
