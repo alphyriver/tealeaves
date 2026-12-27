@@ -12,7 +12,7 @@ measurement on your own chats (`anonymiser-eval --archive`).
 - name_model: the name-detection model is switched on and answering.
 - extra_check: the extra check (the local model's sweep) is on and the model server is answering.
 - reader: your own model is on this network. If the model gateway sends local-reader to an address that isn't
-  loopback, private or link-local, or the gateway itself is at such an address, the app treats it as outside: your own
+  on a home network (HOME_NETWORKS), or the gateway itself is at such an address, the app treats it as outside: your own
   model reads stand-ins only, the extra check doesn't run (it would show that model what the other passes missed), and
   the gate stays shut.
 
@@ -30,9 +30,11 @@ import ipaddress
 import logging
 import os
 import socket
+import ssl
 import threading
 import time
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from urllib.parse import urlparse
 
 log = logging.getLogger(__name__)
@@ -48,12 +50,28 @@ RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the wor
 _PLACE: dict = {}
 _PLACE_LOCK = threading.Lock()
 GROUPS_KEY = "name_model_groups"  # in app state: what names-train --groups measured (#316)
-LOCAL_PROVIDERS = ("ollama/", "ollama_chat/")  # LiteLLM sends these to localhost when no address is given
+LOCAL_PROVIDERS = ("ollama", "ollama_chat")  # LiteLLM sends these to localhost when no address is given
+
+
+# What a home network uses (#467), and nothing else: Python's is_private is also true of ranges kept for tests and
+# documentation. A proxy tool in "fake IP" mode answers the name of any public server with one of those, most often from
+# 198.18.0.0/15. Of fc00::/7 only fd00::/8 counts, the half that networks may give themselves, without the one range in
+# it that a proxy tool's documentation gives as its example, and without Tailscale's, whose 100.64.0.0/10 doesn't count
+# either.
+HOME_NETWORKS = [ipaddress.ip_network(n) for n in (
+    "127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fd00::/8", "169.254.0.0/16", "fe80::/10",
+    "0.0.0.0/8", "::/128")]  # the last two are this machine, or its host as some Docker apps for the Mac name it
+NOT_HOME = [ipaddress.ip_network(n) for n in ("fdfe:dcba:9876::/48", "fd7a:115c:a1e0::/48")]
+
+
+def _at_home(address) -> bool:
+    address = getattr(address, "ipv4_mapped", None) or address
+    return any(address in n for n in HOME_NETWORKS) and not any(address in n for n in NOT_HOME)
 
 
 def _host_place(host: str | None) -> str:
-    """lan when every address host has is loopback, private or link-local, outside when any isn't, unknown when it
-    can't be looked up."""
+    """lan when every address host has is on a home network, outside when any isn't, unknown when it can't be looked
+    up."""
     if not host:
         return "unknown"
     try:
@@ -63,19 +81,26 @@ def _host_place(host: str | None) -> str:
             addrs = [ipaddress.ip_address(info[4][0].split("%")[0]) for info in socket.getaddrinfo(host, None)]
         except (OSError, ValueError):
             return "unknown"
-    if addrs and all(a.is_loopback or a.is_private or a.is_link_local for a in addrs):
+    if addrs and all(map(_at_home, addrs)):
         return "lan"
     return "outside"
 
 
 def route_place(route: dict | None) -> str:
-    """Where one LiteLLM route sends requests: lan, outside or unknown (no route)."""
+    """Where one LiteLLM route sends requests: lan, outside, unknown (no route, or an address that can't be looked up)
+    or unlisted. It is unlisted when it has a stored credential: that can hold an address too, which /model/info doesn't
+    show and LiteLLM can use before the route's own (#467). And when it has fallbacks of its own, which LiteLLM follows for
+    chat even when a request says disable_fallbacks, or a silent model, which gets a copy of each chat. A base_url can only make it stricter: LiteLLM goes by it for
+    chat, before api_base, and leaves it out for embeddings."""
     if not route:
         return "unknown"
-    base = route.get("api_base")
-    if not base:
-        return "lan" if str(route.get("model") or "").startswith(LOCAL_PROVIDERS) else "outside"
-    return address_place(base)
+    places = [address_place(route[k]) for k in ("api_base", "base_url") if route.get(k)]
+    if route.get("credential") or route.get("also"):
+        places.append("unlisted")
+    elif not route.get("api_base"):
+        provider = route.get("provider") or str(route.get("model") or "").partition("/")[0]
+        places.append("lan" if provider in LOCAL_PROVIDERS else "outside")
+    return _strictest(places)
 
 
 def address_place(url: str) -> str:
@@ -88,11 +113,62 @@ def address_place(url: str) -> str:
     return _host_place(host)
 
 
+def straight() -> dict:
+    """httpx options for a request that no proxy may see, whatever HTTP_PROXY and ALL_PROXY name: it may be elsewhere,
+    and would read the names in the text (#467). The certificates that the environment names still count."""
+    file, folder = os.environ.get("SSL_CERT_FILE"), os.environ.get("SSL_CERT_DIR")
+    if not file and not folder:
+        return {"trust_env": False}
+    return {"trust_env": False, "verify": ssl.create_default_context(cafile=file or None, capath=None if file else folder)}
+
+
+def way_to(url: str) -> dict:
+    """httpx options for a request that may have names or a key in it: a proxy is only for an address that is surely
+    outside. One that can't be looked up from here doesn't answer then."""
+    return {} if address_place(url) == "outside" else straight()
+
+
+def _strictest(places: list[str]) -> str:
+    """One place for all of them: lan only when every one is. unknown when there are none."""
+    return next((p for p in ("outside", "unlisted", "unknown") if p in places), "lan" if places else "unknown")
+
+
 def _place_from_routes(routes: list[dict], alias: str) -> str:
-    places = [route_place(r) for r in routes if r.get("alias") == alias]
-    if "outside" in places or "unlisted" in places:
-        return "outside" if "outside" in places else "unlisted"
-    return "lan" if places and all(p == "lan" for p in places) else "unknown"
+    return _strictest([route_place(r) for r in routes if r.get("alias") == alias])
+
+
+def _reader_from_routes(routes: list[dict], alias: str) -> str:
+    """_place_from_routes for your own model, which still reads when it is outside, only never a name: so one whose
+    address the gateway doesn't show, or that it doesn't list, counts as outside (#467). absent when it isn't listed and
+    no route such as "*" takes it outside either: that counts as outside too, but nothing was read there."""
+    if not any(r.get("alias") == alias for r in routes):
+        taken = [route_place(r) for r in routes if "*" in str(r.get("alias")) and fnmatchcase(alias, str(r["alias"]))]
+        return "absent" if _strictest(taken or ["lan"]) == "lan" else "outside"
+    place = _place_from_routes(routes, alias)
+    return "outside" if place == "unlisted" else place
+
+
+def _reader_by_gateway(c, alias: str) -> str | None:
+    """Where the gateway says that your own model runs, as _reader_from_routes does: None when it doesn't answer, so that
+    an earlier record still counts for a while, and unknown when what it answers isn't a list of models."""
+    import httpx
+
+    from .. import runs
+
+    try:
+        routes = runs.read_routes(c)
+    except httpx.HTTPStatusError as e:
+        return None if _may_say_soon(e) else "unknown"
+    except ValueError:
+        return "unknown"
+    except Exception:
+        return None
+    return None if routes is None else _reader_from_routes(routes, alias)
+
+
+def _may_say_soon(e) -> bool:
+    """Whether an error status from the gateway is one that passes by itself, rather than its answer."""
+    return e.response.status_code >= 500 or e.response.status_code in (408, 429)
 
 
 def gateway_place(c) -> str:
@@ -110,18 +186,19 @@ def _whose(c) -> tuple[str, str]:
     return str(c.get("llm.base_url") or ""), str(c.get("analysis.models.local") or "local-reader")
 
 
-def _keep(conn, key: str, place: str, base: str, alias: str) -> None:
+def _keep(conn, key: str, place: str, base: str, alias: str, read: bool = True) -> None:
     """Write a record of where a model runs, only when it changes or is RECORD_REFRESH_SECONDS old, so the database
-    isn't written every minute."""
+    isn't written every minute. read: whether the model can have read anything at that place."""
     from .. import config as cfg
 
     old = cfg.get_state(conn, key) or {}
-    if {place, old.get("place")} & set(OUTSIDE) and not cfg.get_state(conn, WAS_OUTSIDE_KEY) \
+    been = {place if read else None, old.get("place") if old.get("read", True) else None}
+    if been & set(OUTSIDE) and not cfg.get_state(conn, WAS_OUTSIDE_KEY) \
             and (key != EMBED_KEY or _embedded_before(conn, old)):
         cfg.set_state(conn, WAS_OUTSIDE_KEY, {"at": time.time()})  # kept: what was read there can't be called back
-    changed = (old.get("place"), old.get("base_url"), old.get("alias")) != (place, base, alias)
+    changed = (old.get("place"), old.get("base_url"), old.get("alias"), old.get("read", True)) != (place, base, alias, read)
     if changed or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
-        cfg.set_state(conn, key, {"place": place, "base_url": base, "alias": alias, "at": time.time(),
+        cfg.set_state(conn, key, {"place": place, "base_url": base, "alias": alias, "at": time.time(), "read": read,
                                   "was_lan": place == "lan" or _was_lan(old)})
 
 
@@ -150,18 +227,20 @@ def record_place(conn, c) -> str | None:
     """The worker's part (#102): read the gateway's routes and record where your own model runs, for the web app and
     the MCP server, which hold no key for the gateway. None, and nothing written, when the gateway doesn't answer here
     either: the last record then ages out to unknown."""
-    from .. import runs
+    from .. import config as cfg
 
     base, alias = _whose(c)
     if gateway_outside(c):
         place = "outside"
-    elif (routes := runs.litellm_routes(c)) is None:
+    elif (place := _reader_by_gateway(c, alias)) is None:
         return None
-    else:
-        place = _place_from_routes(routes, alias)
-        if place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
-            place = "unknown"
-    _keep(conn, PLACE_KEY, place, base, alias)
+    elif place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
+        place = "unknown"
+    read, place = place != "absent", "outside" if place == "absent" else place
+    if place == "unknown" and _kept(conn, PLACE_KEY, base, alias) == "outside":
+        # it can't be told now, so it stays outside until the gateway says otherwise (#467)
+        place, read = "outside", cfg.get_state(conn, PLACE_KEY).get("read", True)
+    _keep(conn, PLACE_KEY, place, base, alias, read)
     return place
 
 
@@ -182,7 +261,6 @@ def reader_place(c) -> str:
     Read from the gateway where this process holds its key, otherwise from the worker's record (#102). Remembered
     for PLACE_SECONDS."""
     from .. import config as cfg
-    from .. import runs
 
     key = _whose(c)
     with _PLACE_LOCK:
@@ -194,10 +272,13 @@ def reader_place(c) -> str:
     if gateway_outside(c):
         place = "outside"
     else:
-        routes = runs.litellm_routes(c) if cfg.read_secret("litellm_master_key", required=False) else None
-        place = _recorded_place(c) if routes is None else _place_from_routes(routes, key[1])
-        if routes is not None and gateway_place(c) != "lan" and place == "lan":  # the record has this in it already
-            place = "unknown"
+        said = _reader_by_gateway(c, key[1]) if cfg.read_secret("litellm_master_key", required=False) else None
+        if said == "lan" and gateway_place(c) != "lan":
+            said = "unknown"
+        place = "outside" if said == "absent" else said
+        if place in (None, "unknown"):  # as record_place has it
+            before = _recorded_place(c)
+            place = before if place is None or before == "outside" else place
         place = place if place in ("lan", "outside") else "unknown"
     with _PLACE_LOCK:
         _PLACE[key] = (place, time.monotonic())
@@ -212,8 +293,13 @@ def were_outside(conn, c) -> bool:
     """Whether your own model runs at an outside address or did once, or the embedding model read text at one (#403)."""
     from .. import config as cfg
 
-    return bool(cfg.get_state(conn, WAS_OUTSIDE_KEY) or reader_outside(c)
-                or (cfg.get_state(conn, PLACE_KEY) or {}).get("place") in OUTSIDE)
+    if cfg.get_state(conn, WAS_OUTSIDE_KEY):
+        return True
+    rec = cfg.get_state(conn, PLACE_KEY) or {}
+    if rec.get("place") in OUTSIDE and rec.get("read", True):
+        return True
+    # A current record that says it read nothing there holds: the worker asks once a minute
+    return not (_kept(conn, PLACE_KEY, *_whose(c)) and not rec.get("read", True)) and reader_outside(c)
 
 
 # ---------------------------------------------------------------- models that read names (#408)
@@ -222,7 +308,8 @@ WHY = {"gateway": "the model gateway, which passes text on to the model {}, is a
        "outside": "the model {} runs at an address outside your network",
        "gateway_unknown": "the address of the model gateway, which passes text on to the model {}, can't be looked up "
                           "from here, so it may be outside your network",
-       "unlisted": "the model gateway doesn't say where the model {} runs",
+       "unlisted": "the model gateway doesn't say where the model {} runs, or has a stored credential or fallbacks for it "
+                   "that can send text elsewhere",
        "unknown": "the address of the model {} can't be looked up from here, so it may be outside your network"}
 
 
@@ -241,7 +328,7 @@ def network_place(c, alias: str) -> str:
     try:
         routes = runs.read_routes(c)
     except httpx.HTTPStatusError as e:
-        if e.response.status_code >= 500 or e.response.status_code in (408, 429):  # it may well say in a moment
+        if _may_say_soon(e):
             raise ModelServerDown(f"the model gateway isn't answering ({e.response.status_code})", gateway=True) from e
         return "unlisted"
     except httpx.HTTPError as e:
@@ -407,6 +494,8 @@ def _name_model_check(conn, c) -> tuple[dict, dict | None]:
     detector = names.for_anonymiser(c)
     if detector is None:
         return {"key": "name_model", "ok": False, "state": "off"}, None
+    if address_place(detector.url) == "outside":
+        return {"key": "name_model", "ok": False, "state": "outside"}, None
     h = detector.health()
     if not h.get("ok"):
         return {"key": "name_model", "ok": False, "state": "down"}, None
@@ -453,10 +542,13 @@ REASONS = {
     ("recall", "low"): "too few names were caught on your own chats",
     ("name_model", "off"): "the name model is off",
     ("name_model", "down"): "the name model isn't answering",
+    ("name_model", "outside"): "the names service is at an address outside your network, so it is sent nothing",
     ("extra_check", "off"): "the extra check is off",
-    ("extra_check", "outside"): "your own model is at an outside address, so the extra check doesn't run",
+    ("extra_check", "outside"): "your own model is at an outside address, or its address isn't known, so the "
+                                "extra check doesn't run",
     ("extra_check", "down"): "your model isn't answering, so the extra check can't run",
-    ("reader", "outside"): "your own model is at an outside address",
+    ("reader", "outside"): "your own model is at an outside address, or the model gateway doesn't list it or doesn't "
+                           "show its address",
     ("reader", "unknown"): "where your own model runs couldn't be checked",
 }
 
