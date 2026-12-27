@@ -638,7 +638,7 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .settings .role .what { display: contents; }
   .settings .role h3 { order: -2; }
   .settings .role .how { order: -1; }
-  .settings .role .what > * { margin-top: 0; }
+  .settings .set.role .what > p, .settings .role .what > details { margin-top: 0; }
   .server-table thead { display: none; }
   .server-table tr { display: grid; padding: 0.5rem 0; border-bottom: 1px solid var(--vein); }
   .server-table th, .server-table td { border: 0; padding: 0.1rem 0; }

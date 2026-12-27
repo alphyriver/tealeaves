@@ -91,10 +91,12 @@ def record(conn, c, routes: list[dict] | None) -> None:
     except ValueError:  # llm.model_server.kind isn't one: what it has isn't known, and the worker's pass goes on
         kind, url = "none", ""
     ids, served = c.get("llm.model_server.ids") or {}, _served(c) if url else None
-    before = {(r.get("alias"), r.get("model"), r.get("place")): r.get("has") for r in known}
-    for r, route in zip(mine, routes):
-        r["has"] = (before.get((r["alias"], r["model"], r["place"])) if served == BUSY
-                    else _has(served, url, route, ids.get(route.get("alias"))))
+    same = [{k: v for k, v in r.items() if k != "has"} for r in known] == mine
+    for i, (r, route) in enumerate(zip(mine, routes)):
+        if served == BUSY:  # it is up, and what it had before still holds
+            r["has"] = known[i].get("has") if same and known[i].get("has") != DOWN else None
+        else:
+            r["has"] = _has(served, url, route, ids.get(route.get("alias")))
     if kind == "ollama" and url == runs.BUNDLED_OLLAMA:
         kind = BUNDLED
     if known != mine or age >= gate.RECORD_REFRESH_SECONDS:
@@ -112,20 +114,21 @@ BUSY = "busy"
 
 
 def _served(c) -> dict | str | None:
-    """The models of the model server: DOWN when nothing answers there, BUSY when it took too long to say, as one that
-    does one thing at a time may while it writes, and None when it won't say, as one that wants a key."""
+    """The models of the model server: DOWN when nothing answers there, nor behind a proxy in front of it, BUSY when it
+    took too long to say, as one that does one thing at a time may while it writes, and None when it won't say, as one
+    that wants a key or keeps no list."""
     import httpx
 
     from . import runs
     try:
         return runs.read_model_server(c)
     except httpx.HTTPStatusError as e:
-        return DOWN if e.response.status_code >= 500 else None
+        return DOWN if e.response.status_code in (502, 503, 504) else None
     except httpx.ConnectTimeout:
         return DOWN
     except httpx.TimeoutException:
         return BUSY
-    except httpx.NetworkError:
+    except (httpx.NetworkError, httpx.RemoteProtocolError):
         return DOWN
     except Exception:
         return None
@@ -421,12 +424,13 @@ def _names(c) -> Role:
                        "model. docs/guides/name-model.md goes through it.")
     trained = (c.get("anonymiser.name_model.kind") or "trained") == "trained"
     role.model = "Trained on your own chats" if trained else short(str(c.get("anonymiser.name_model.gliner_model")))
-    command = "docker compose --profile names up -d"
+    command, job = "docker compose --profile names up -d", "docker compose --profile train run --rm names-job"
     detector = names.for_anonymiser(c)
     if detector is None:
         role.state, role.model, role.where = "unset", "", ""
         role.note = "Optional, and needed only to send something out."
         role.set_in(_config_line(c, "anonymiser.name_model.enabled", True, command))
+        role.commands = [job, command]   # trained first: the service only loads what is there
         return role
     other = _config_line(c, "anonymiser.name_model.kind", "gliner" if trained else "trained", command)
     if trained:
@@ -434,7 +438,9 @@ def _names(c) -> Role:
         role.lead, role.choose = "To use GLiNER instead, a ready-made model that needs no training, put", False
     else:
         role.set_in(_config_line(c, "anonymiser.name_model.gliner_model", c.get("anonymiser.name_model.gliner_model"), command))
-        role.more = ("Or, to use one that you train on your own chats instead, only this line:", other["line"])
+        role.more = ("Or, to use one that you have trained on your own chats instead, only this line and the last command:",
+                     other["line"])
+    role.commands = [f"{job} anonymiser-eval --archive --name-model gliner", command]   # downloads it, and measures it
     said = detector.health()
     if not said.get("ok"):
         role.state, role.never = "failing", ""

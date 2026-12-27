@@ -291,7 +291,7 @@ def test_a_line_in_the_environment_is_named_and_config_yaml_only_where_there_is_
         ".env", "TEALEAVES__ANALYSIS__CLASSIFIER__EMOTION_MODEL=org/feelings",
         "analysis.classifier.emotion_model in config.yaml sets it, and a line in .env wins over that.")
     assert got["emotion"].commands == ["docker compose up -d", models.SCORE_AGAIN]
-    assert got["names"].commands == ["docker compose --profile names up -d"]
+    assert got["names"].commands[-1] == "docker compose --profile names up -d"
     assert got["formality"].source == "It is the default."
     assert got["outside"].effect.endswith("goes in app/secrets/outside_model_api_key.")
     assert got["reader"].file == "./litellm/config.yaml" and got["reader"].commands == ["docker compose restart litellm"]
@@ -320,6 +320,10 @@ def test_the_word_list_and_the_names_service(conn, monkeypatch, one_env):
     got = _roles(conn, **on)["names"]
     assert (got.state, got.model, got.never) == ("ready", "Trained on your own chats", "Answering now")
     assert got.line == "TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner" and not got.choose and got.more is None
+    load = "docker compose --profile train run --rm names-job"   # the service loads only what is there already
+    up = "docker compose --profile names up -d"
+    assert got.commands == [f"{load} anonymiser-eval --archive --name-model gliner", up]
+    assert _roles(conn)["names"].commands == [load, up]
     got = _roles(conn, **on, anonymiser__name_model__kind="gliner")["names"]
     assert got.model == "gliner_multi-v2.1" and got.choose
     assert got.line == "TEALEAVES__ANONYMISER__NAME_MODEL__GLINER_MODEL=urchade/gliner_multi-v2.1"
@@ -340,11 +344,11 @@ def test_the_steps_on_the_page_name_every_line(conn, monkeypatch, one_env):
     page = words()
     assert "To use a model instead, put this line in .env , with the model you want: TEALEAVES__ANALYSIS__CLASSIFIER__" in page
     assert "as the word list is used without it: TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND=transformers Then run" in page
-    assert "put this line in .env : TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner Then run" in page
+    assert "put this line in .env : TEALEAVES__ANONYMISER__NAME_MODEL__KIND=gliner Then run, one after the other:" in page
     monkeypatch.setenv("TEALEAVES__ANONYMISER__NAME_MODEL__KIND", "gliner")
     page = words()
     assert "with the model you want: TEALEAVES__ANONYMISER__NAME_MODEL__GLINER_MODEL=urchade/" in page
-    assert "only this line: TEALEAVES__ANONYMISER__NAME_MODEL__KIND=trained Then run" in page
+    assert "only this line and the last command: TEALEAVES__ANONYMISER__NAME_MODEL__KIND=trained Then run" in page
 
 
 @needs_db
@@ -371,14 +375,15 @@ def test_a_model_server_that_is_off_is_never_ready(conn, monkeypatch, one_env):
     here = {"kind": "ollama", "models": {"reader:14b": "", "embedder:latest": ""}}
     assert look(here) == [True, False, True, None]
     assert look(httpx.ReadTimeout("slow")) == [True, False, True, None]   # what it said last still holds
-    for off in (httpx.ConnectError("refused"), httpx.ConnectTimeout("no route"), httpx.ReadError("cut"), status(503)):
+    for off in (httpx.ConnectError("refused"), httpx.ConnectTimeout("no route"), httpx.ReadError("cut"), status(503),
+                httpx.RemoteProtocolError("hung up")):
         assert look(off) == ["down", "down", "down", None], off
-    assert look(httpx.ReadTimeout("slow")) == ["down", "down", "down", None]
     got = _roles(conn)
     for id_ in ("reader", "embeddings"):
         assert (got[id_].state, got[id_].note) == ("failing", models.SERVER_DOWN)
     assert got["comparison"].state == "unknown" and "isn't answering" in got["comparison"].note
-    for unsaid in (status(401), ValueError("not JSON"), None):
+    assert look(httpx.ReadTimeout("slow")) == [None, None, None, None]   # it is up again, and busy
+    for unsaid in (status(401), status(501), ValueError("not JSON"), None):
         assert look(unsaid) == [None, None, None, None], unsaid
     assert look(httpx.ConnectError("refused"), ROUTES[0], {**ROUTES[0], "api_base": "http://192.168.1.9:1"}) == ["down", None]
     assert _roles(conn)["reader"].note == models.SERVER_DOWN   # one of two places that the name goes to is off
