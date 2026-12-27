@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ... import check_status, config as cfg, db, eligible, people_actions, people_merge, photos, runs
+from ... import check_status, config as cfg, db, eligible, leftovers, people_actions, people_merge, photos, runs
 from ...analysis import tiny
 from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
@@ -338,6 +338,7 @@ def person(request: Request, pid: int):
             (pid,)).fetchone()
         if row is None or pid == me:
             return RedirectResponse("/people?error=No+such+person.", status_code=303)
+        left = leftovers.can_stay(conn, cfg.Config.load(conn), person=True)
         stats = conn.execute(
             """SELECT count(m.id), count(m.id) FILTER (WHERE m.sender_person_id = %s),
                       min(m.sent_at), max(m.sent_at)
@@ -350,6 +351,7 @@ def person(request: Request, pid: int):
         topics = [p for (p,) in conn.execute(
             """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
                ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
+        saved = conn.execute("SELECT count(*) FROM follow_ups WHERE person_id = %s", (pid,)).fetchone()[0]
         follow_ups = figures.open_with(conn, pid, row[1], _today(conn))
         label = conn.execute(
             """SELECT payload, confidence, created_at FROM findings
@@ -409,7 +411,7 @@ def person(request: Request, pid: int):
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
         "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
         "sessions": sess[0], "i_started": sess[1],
-        "topics": topics, "follow_ups": follow_ups, "loops_read": loops_read,
+        "topics": topics, "follow_ups": follow_ups, "saved": saved, "loops_read": loops_read,
         "left_off": left_off, "recent": recent,
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
         "label_made": label[2] if label else None,
@@ -418,7 +420,7 @@ def person(request: Request, pid: int):
         "split": split, "today": today, "tomorrow": today + timedelta(days=1), "made": made, "readings": readings, "tie": tie, "wording": words,
         "emotions": emotions, "checked": checked,
     }
-    return render(request, "person.html", p=profile, note=note, decision=decision)
+    return render(request, "person.html", p=profile, note=note, decision=decision, left=left)
 
 
 @router.get("/people/{pid}/photo")
@@ -464,6 +466,7 @@ def forget(pid: int, confirm: str = Form("")):
         return _go(f"/people/{pid}?error=Type+forget+in+the+box+to+confirm.", "/people")
     with db.tx() as conn:
         c = cfg.Config.load(conn)
+        left = leftovers.can_stay(conn, c, person=True)
         try:
             res = forget_store.forget(conn, pid)
         except ValueError:
@@ -475,7 +478,7 @@ def forget(pid: int, confirm: str = Form("")):
     except Exception as e:
         log.warning("could not delete VictoriaMetrics series: %s", e)
     msg = (f"Forgotten. {res['messages']} messages and everything made from them are deleted, "
-           "and later imports leave this person out.")
+           "and later imports leave this person out." + leftovers.words(left))
     return RedirectResponse("/people?msg=" + quote_plus(msg), status_code=303)
 
 
