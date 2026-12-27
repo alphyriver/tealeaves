@@ -668,6 +668,8 @@ def test_a_check_you_decline_leaves_the_search_for_new_ones_to_go_on(conn, tmp_p
         return send(*a, **k)
     monkeypatch.setattr(outbound, "send_to_outside", too_big)
     assert "budget" in run()["check_error"]
+    with pytest.raises(outbound.OverBudget):   # a job that only checks waits for the budget: nothing would start it again
+        llm_jobs.job_open_loops(llm_jobs.Ctx(conn, c, model, job_id=job), {"person_id": pid, "check": True})
     monkeypatch.setattr(outbound, "send_to_outside", send)
     # the search declined ends the job, and so does any refusal that isn't yours
     conn.execute("UPDATE outbound_pending SET status = 'rejected'")

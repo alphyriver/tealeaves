@@ -492,7 +492,7 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
     held = not scope.get("check") and ctx.conn.execute(
         "SELECT 1 FROM jobs WHERE type = 'open_loops' AND scope = %s AND status = 'awaiting_approval'",
         (Jsonb({"person_id": pid, "check": True}),)).fetchone()
-    later = {} if held else _check_saved(ctx, pid)
+    later = {} if held else _check_saved(ctx, pid, alone=bool(scope.get("check")))
     out, known = {}, 0
     if not scope.get("check"):
         out = _find_open_loops(ctx, pid)
@@ -640,10 +640,11 @@ def _in_groups(ctx: Ctx, pid: int) -> list[list[dict]]:
     return sorted(groups, key=lambda g: g[0]["checked_to"], reverse=True)
 
 
-def _check_saved(ctx: Ctx, pid: int) -> dict:
+def _check_saved(ctx: Ctx, pid: int, alone: bool = False) -> dict:
     """Read what was said since each saved follow-up of this person was last looked at, for a message that may have settled
     it, which itself stays as the owner left it. What was found, and how far was read, is kept after every group, so a job
-    that is held or fails later doesn't read it again. A model server that is down holds the job.
+    that is held or fails later doesn't read it again. A model server that is down holds the job, and so does the month's
+    budget where this is all the job does (alone), since nothing would start it again.
 
     One run starts no more groups once it has read CHECK_MESSAGES of them. A group's own share doesn't depend on the others,
     so that a request you approved is still the same one when the job goes on. Returns, for the job's result, how many were
@@ -665,6 +666,8 @@ def _check_saved(ctx: Ctx, pid: int) -> dict:
                     if follow_ups.possibly(ctx.conn, uid, mid, says, *a["by"], ctx.run_id)}
         follow_ups.checked(ctx.conn, a["asked"], a["to"])   # no further than was read: more can have come in since
         ctx.conn.commit()
+        if alone and a["over"]:
+            raise a["over"]
         if a["failed"]:
             stopped, error = stopped + len(saved), a["failed"]
         elif a["behind"]:
@@ -696,7 +699,7 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
     # of those is deleted, a request held from this goes with it.
     read = sorted({*ref_map.values(), *(sid for u in saved for sid in u["sids"])})
     found: list[tuple] = []
-    model, failed = ctx.llm.local_alias, None
+    model, failed, over = ctx.llm.local_alias, None, None
     for idx in tb.pack([text for _rows, text in blocks], bud):
         try:
             res, _route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i][1] for i in idx), [pid],
@@ -706,6 +709,7 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
                 ctx.carry_on(e)
             unread = min(r[1] for rows, _text in blocks[idx[0]:] for r in rows if r[1] > since)
             to = max((r[1] for rows, _text in blocks[:idx[0]] for r in rows if r[1] < unread), default=since)
+            over = e if isinstance(e, outbound.OverBudget) else None
             failed = "you declined the request" if isinstance(e, outbound.Declined) else str(e)
             break
         for f in res.get("found", []):
@@ -714,7 +718,7 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
             if mid is not None and ref[:1] == "F" and ref[1:].isdigit() and 1 <= int(ref[1:]) <= len(saved):
                 found.append((saved[int(ref[1:]) - 1]["id"], mid, str(f.get("says"))))
     return {"asked": [u["id"] for u in saved], "found": found, "read": read, "to": to, "by": (model, version),
-            "failed": failed, "count": count, "behind": behind}
+            "failed": failed, "over": over, "count": count, "behind": behind}
 
 
 # ---------------------------------------------------------------- topics
