@@ -97,46 +97,31 @@ def test_an_upload_is_named_whichever_import_stored_the_messages_and_also_when_i
         assert f"docker compose exec importer rm -r {folder}/NAME deletes the one called NAME in {folder.name}" in upload.todo
 
 
-def test_an_export_that_is_being_read_counts_too(conn, ana, tmp_path):
+def test_what_is_in_the_inbox_counts_wherever_it_ends_up(conn, ana, tmp_path, monkeypatch):
+    """An export goes to done or failed once it is read, and stays where it is when it can't be moved."""
     from tealeaves import config as cfg, leftovers
-    c = cfg.Config.load(conn)
-    (tmp_path / "inbox" / ".extract").mkdir(parents=True)
-    (tmp_path / "inbox" / "notes.txt").write_text("not an export")   # the importer leaves it where it is
+    c, inbox = cfg.Config.load(conn), tmp_path / "inbox"
+    for folder in (".extract", "lost+found"):
+        (inbox / folder).mkdir(parents=True)
+    (inbox / "notes.txt").write_text("not an export")   # the importer leaves it where it is
     assert leftovers.can_stay(conn, c) == []
-    (tmp_path / "inbox" / "result.json").write_text("{}")
-    [upload] = leftovers.can_stay(conn, c)
-    done, failed = tmp_path / "inbox" / "done", tmp_path / "inbox" / "failed"
-    assert f"stays in {done} or {failed} afterwards" in upload.text   # it goes to failed when the import stops
-    assert upload.todo.endswith(f"rm -r {failed}/NAME deletes the one called NAME in failed. One may still be arriving "
-                                "or being read, so look again after that.")
+    all_three = f"{inbox / 'done'} or {inbox / 'failed'} or {inbox}"
+    for name in ("result.json", ".upload-20261201-ab.part", "Telegram Desktop"):   # the last may be closed further down
+        path = inbox / name
+        path.write_text("{") if "." in name else path.mkdir()
+        [upload] = leftovers.can_stay(conn, c)
+        assert f"stays in {all_three} afterwards" in upload.text
+        assert f"rm -r {inbox}/NAME deletes the one called NAME in inbox. One may still be arriving or being read" in upload.todo
+        assert upload.todo.endswith("belongs to another user: delete it on the server itself.")
+        path.unlink() if path.is_file() else path.rmdir()
+    listed = leftovers.Path.iterdir
 
-
-def test_an_upload_that_is_arriving_or_was_cut_short_counts_too(conn, ana, tmp_path):
-    from tealeaves import config as cfg, leftovers
-    inbox = tmp_path / "inbox"
-    inbox.mkdir()
-    (inbox / ".upload-20261201-ab.part").write_text("{")
-    [upload] = leftovers.can_stay(conn, cfg.Config.load(conn))
-    assert f"ls -A {inbox / 'done'} {inbox / 'failed'} {inbox} lists" in upload.todo   # wherever it is by then
-    assert upload.todo.endswith("One may still be arriving or being read, so look again after that.")
-
-
-@pytest.mark.parametrize("whole", [False, True], ids=["a folder in it", "the inbox itself"])
-def test_what_the_app_may_not_open_counts_too_and_is_deleted_on_the_server(conn, ana, tmp_path, monkeypatch, whole):
-    from tealeaves import config as cfg, leftovers
-    inbox = tmp_path / "inbox"
-    (inbox / "closed").mkdir(parents=True)
-    listed = leftovers.Path.iterdir   # stand-ins, as root in some containers can open any folder
-
-    def refused(p):
-        if whole and p == inbox:
+    def refused(p):   # a stand-in, as root in some containers can open any folder
+        if p == inbox:
             raise PermissionError(p)
         return listed(p)
     monkeypatch.setattr(leftovers.Path, "iterdir", refused)
-    monkeypatch.setattr(leftovers.os, "access", lambda p, mode: False)
-    [upload] = leftovers.can_stay(conn, cfg.Config.load(conn))
-    assert f"stays in {inbox} afterwards" in upload.text and "being read" not in upload.todo
-    assert upload.todo.endswith("What tealeaves isn't allowed to open, you delete on the server itself.")
+    assert [x.key for x in leftovers.can_stay(conn, c)] == ["uploads"]
 
 
 def test_your_own_models_at_an_outside_address_have_a_line_also_after_they_moved_back(conn, ana, monkeypatch):

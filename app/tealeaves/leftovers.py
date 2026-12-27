@@ -6,7 +6,6 @@ Whether this chat or person is in it isn't recorded, so the page says that it ca
 """
 from __future__ import annotations
 
-import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -37,19 +36,17 @@ def _holds(folder, pattern: str = "*") -> bool:
         return True
 
 
-def _in_inbox(inbox: Path) -> tuple[bool, bool, bool]:
-    """Whether an export waits in the inbox or is being read now; whether an upload is arriving there, or was cut short;
-    and whether there is something this app may not open, so that nobody can say what it is."""
-    from .importer_service import _candidates
-
+def _in_inbox(inbox: Path) -> bool:
+    """Whether the inbox itself can hold an export: one that waits or is being read, an upload that is arriving or was cut
+    short, or any folder, as one may be closed to this app further down. The app's own folder for unpacking and the disk's
+    lost+found don't count."""
     try:
-        inside = [p for p in inbox.iterdir() if p.name not in ("done", "failed")]
-        closed = any(p.is_dir() and not os.access(p, os.R_OK | os.X_OK) for p in inside)
-        return bool(_candidates(inbox)), any(p.name.endswith(".part") for p in inside), closed
+        return any(p.name.endswith(".part") or p.suffix.lower() in (".json", ".zip") or p.is_dir()
+                   for p in inbox.iterdir() if p.name not in ("done", "failed", ".extract", "lost+found"))
     except (FileNotFoundError, NotADirectoryError):
-        return False, False, False
+        return False
     except OSError:
-        return False, False, True
+        return True
 
 
 def can_stay(conn, c, person: bool = False, people: bool = False) -> list[Left]:
@@ -60,19 +57,17 @@ def can_stay(conn, c, person: bool = False, people: bool = False) -> list[Left]:
                         "If you restore a backup made before now, do this again."))
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
     kept = [str(inbox / x) for x in ("done", "failed") if _holds(inbox / x)]
-    waiting, arriving, closed = _in_inbox(inbox)
-    if waiting or arriving:  # it goes to one of the two once it is read
-        kept = [str(inbox / x) for x in ("done", "failed")]
-    if arriving or closed:
-        kept.append(str(inbox))
+    here = _in_inbox(inbox)
+    if here:  # it goes to one of the two once it is read, and stays in the inbox when it can't be moved
+        kept = [str(inbox / "done"), str(inbox / "failed"), str(inbox)]
     if kept:  # which chats a file has isn't recorded: a message counts for the import that stored it first
         out.append(Left("uploads", f"Export files you uploaded. Each stays in {' or '.join(kept)} afterwards, with "
                                    "every message in it.",
                         f"Delete the export files you no longer need. docker compose exec importer ls -A {' '.join(kept)} "
                         "lists them, and " + ", and ".join(f"docker compose exec importer rm -r {folder}/NAME deletes the "
                                                            f"one called NAME in {Path(folder).name}" for folder in kept) + "."
-                        + (" One may still be arriving or being read, so look again after that." if waiting or arriving else "")
-                        + (" What tealeaves isn't allowed to open, you delete on the server itself." if closed else "")))
+                        + (" One may still be arriving or being read, so look again after that. What can't be deleted this "
+                           "way belongs to another user: delete it on the server itself." if here else "")))
     runs_dir = c.get("exports.runs_dir") or "/data/runs"
     if _holds(runs_dir, "*-run-*"):  # one that stopped partway has files in it too
         out.append(Left("exports", f"Results you exported to files, in {runs_dir}.",
