@@ -12,8 +12,8 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import auth, config as cfg, db, logs, runs, telegram_account as tg
-from .. import import_report, overview
+from ... import auth, config as cfg, db, logs, runs, schedules, telegram_account as tg
+from .. import import_report, overview, settings_page
 from .shared import _page_of, render
 from .status import _day_and_time, _problems
 
@@ -112,13 +112,10 @@ def import_page(request: Request, msg: str | None = None, error: str | None = No
         listed = conn.execute("SELECT EXISTS (SELECT 1 FROM telegram_dialogs)").fetchone()[0]
         paused = [p for p in _problems(conn, tz) if p["kind"] in ("signed_out", "flood")]
         pull_waiting = _pull_waiting(conn)
-    nightly = bool(c.get("import.platforms.telegram.api_pull"))
-    next_pull = None
-    if nightly:
-        from croniter import croniter
-        next_pull = croniter(c.get("import.schedule") or "0 3 * * *", now).get_next(datetime)
+    nightly, next_pull = bool(c.get("import.platforms.telegram.api_pull")), schedules.next_pull(c, now)
     return render(request, "import.html", creds=tg.api_credentials() is not None, step=step, account=account,
-                  running=running, pulled=pulled, next_pull=next_pull, picked=picked, listed=listed, paused=paused,
+                  running=running, pulled=pulled, nightly=nightly, daily=settings_page.daily_time(schedules.pull_schedule(c)),
+                  schedule=schedules.pull_schedule(c), next_pull=next_pull and schedules.when(next_pull, now), picked=picked, listed=listed, paused=paused,
                   new_chats=new_chats, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)
 
 

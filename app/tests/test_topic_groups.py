@@ -125,7 +125,8 @@ def test_more_topics_than_the_cap_are_grouped_by_meaning_and_named_once_a_group(
                                   "travel": sorted([sids[0], sids[3]])}
     version, ref = conn.execute("SELECT prompt_version, input_ref FROM findings WHERE kind = 'topic' LIMIT 1").fetchone()
     assert version == llm_jobs.load_prompt("topics")[0] + "+" + llm_jobs.load_prompt("topic_group")[0]
-    assert ref["fit"] == {"batches": 1, "grouped_from": 6, "group_prompt": llm_jobs.load_prompt("topic_group")[0]}
+    assert ref["fit"] == {"batches": 1, "grouped_from": 6, "group_prompt": llm_jobs.load_prompt("topic_group")[0],
+                          "group_model": "local-reader"}
     # the naming calls read topic names only: neither your name nor theirs is in the prompt
     naming = [call["messages"] for call in llm.calls if "schema" in call]
     assert len(naming) == 2 and all('{"name"' in m[0]["content"] for m in naming)

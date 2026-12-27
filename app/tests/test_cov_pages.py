@@ -141,7 +141,7 @@ def test_import_page_says_when_the_next_nightly_pull_starts(conn, logged_in):
     cfg.set_ui_setting(conn, "import.schedule", "15 4 * * *")
     conn.commit()
     page = _flat(_client().get("/import").text)
-    assert "Pulls run each night at 04:15." in page
+    assert "Pulls run every day at 04:15, UTC time." in page
 
 
 # ---------------------------------------------------------------- telegram

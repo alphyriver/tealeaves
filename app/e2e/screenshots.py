@@ -108,6 +108,20 @@ def _reader(place: str | None) -> None:
     gate.reader_place = _REAL_READER_PLACE[0] if place is None else (lambda c: place)
 
 
+def _embedding(place: str | None) -> None:
+    """Where the embedding model runs (#408), as the worker records it every minute: at an address outside your
+    network, or no record."""
+    from tealeaves import config as cfg
+    from tealeaves import db
+    from tealeaves.privacy import gate
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.EMBED_KEY}",))
+        if place:
+            c = cfg.Config.load(conn)
+            cfg.set_state(conn, gate.EMBED_KEY, {"place": place, "base_url": c.get("llm.base_url"),
+                                                 "alias": c.get("analysis.models.embed"), "at": time.time()})
+
+
 _REAL_RECALL = []
 
 
@@ -134,10 +148,13 @@ def _measured_in_groups(on: bool) -> None:
 
 
 def _backup(state: str) -> None:
-    """The newest backup try: "ok" (last night's, from the seed) or "failed" (a try after it that failed, #4)."""
+    """The newest backup try: "ok" (last night's, from the seed) or "failed" (a try after it that failed, #4); or "quiet",
+    a backup service that hasn't said a word for five days (#396)."""
     from tealeaves import db
     with db.tx() as conn:
         conn.execute("DELETE FROM backups WHERE status = 'failed'")
+        conn.execute("UPDATE settings SET updated_at = now() - make_interval(days => %s) WHERE key = 'state.backup_schedule'",
+                     (5 if state == "quiet" else 0,))
         if state == "failed":
             conn.execute("""INSERT INTO backups (status, started_at, finished_at, error)
                             VALUES ('failed', now() - interval '20 minutes', now() - interval '19 minutes',
@@ -188,11 +205,20 @@ def _requests(on: bool) -> None:
 
     from tealeaves import db
     from tealeaves.privacy import outbound
-    talk = [{"at": "19:02", "from": "Person_001", "text": "Are you free on Saturday? Place_003 has a table at seven."},
-            {"at": "19:05", "from": "Me", "text": "Yes, see you there."}] * 14
-    waiting = [("topics", "outside", {"summaries": ["They made plans for the weekend."] * 30, "topics_so_far": ["Travel"]}),
-               ("session_summary", "outside", {"messages": talk}),
-               ("check_labels", "mcp", {"conversations": [{"messages": talk[:6]}] * 4})]
+    from e2e import demo_conversations as demo
+    from tealeaves.analysis.llm_jobs import fill, load_prompt
+    from e2e.seed import EXPORT_END
+    talks = [[{"at": f"Day 0 {at:%a %H:%M}", "from": "Self" if who == demo.ME else "Person_001", "text": demo.stand_ins(text)}
+              for who, at, text in demo.timed(talk, EXPORT_END)] for talk in demo.CONVERSATIONS]
+    # The bodies as the jobs make them: a prompt and what it is about, as text, for the outside model
+    waiting = [("topics", "outside", {
+                    "system": fill(load_prompt("topics")[1], owner="Self", other="Person_001"),
+                    "user": "\n".join(f"S{n} ({demo.starts(c, EXPORT_END):%Y-%m}): {demo.stand_ins(c['summary'])} "
+                                      f"[topics: {', '.join(c['topics'])}]" for n, c in enumerate(demo.of("Mei Ling Tan"), start=1))}),
+               ("session_summary", "outside", {
+                    "system": fill(load_prompt("session_summary")[1], owner="Self"),
+                    "user": "\n".join(f"[{line['at']}] {line['from']}: {line['text']}" for line in talks[0])}),
+               ("check_labels", "mcp", {"conversations": [{"messages": lines[:6]} for lines in talks[:4]]})]
     with db.tx() as conn:
         conn.execute("DELETE FROM outbound_pending")
         conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'demo-request-%'")
@@ -402,6 +428,7 @@ def _deploy(on: bool) -> None:
 ENV_SET = {"TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "4", "TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM": "false",
            "TEALEAVES__FILTERS__INCLUDE_CHANNELS": "true",
            "TEALEAVES__LLM__MODEL_SERVER__KIND": "openai", "TEALEAVES__LLM__MODEL_SERVER__URL": "http://192.168.1.20:8080"}
+ENV_ZONE = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ANALYSIS__LLM_HOURS": "22:00-06:00"}
 ENV_WRONG = {"TEALEAVES__STORAGE__PHOTO": "s3", "TEALEAVES__ANALYSIS__SESSION_GAP_HOURS": "four"}
 
 S3_ON = {"TEALEAVES__STORAGE__PHOTOS": "s3", "TEALEAVES__STORAGE__S3__ENDPOINT": "https://s3.example.com",
@@ -444,6 +471,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("recovery", "/status/recovery", {}),
         ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
+        ("status-embedding-outside", "/status", {"embedding": "outside"}),
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
@@ -479,6 +507,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-answered-dark", "/ask/1", {"dark": True}),
         ("ask-answered-outdated", "/ask/3", {}),
         ("ask-kept-out", "/ask", {"keep_out": True}),
+        ("ask-embedding-outside", "/ask", {"embedding": "outside"}),
         ("ask-refused", "/ask", {"fill": {"[name=question]": "When did we last talk about moving?",
                                           "[name=date_from]": "2026-06-30", "[name=date_to]": "2026-06-01"},
                                  "press": ".askform button"}),
@@ -541,6 +570,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-account-dark", "/settings/account", {"dark": True}),
         ("settings-importing", "/settings/importing", {}),
         ("settings-importing-dark", "/settings/importing", {"dark": True}),
+        ("settings-schedules", "/settings/schedules", {}),
+        ("settings-schedules-dark", "/settings/schedules", {"dark": True}),
+        ("settings-schedules-hours", "/settings/schedules", {"choose": 'input[name="analysis.llm_hours"][value=between]'}),
+        ("settings-schedules-zones", "/settings/schedules", {"env": ENV_ZONE}),  # the backup's clock is another one (#396)
+        ("settings-schedules-waiting", "/settings/schedules", {"backup": "quiet", "telegram": "logged_out", "new_chats": True}),
+        ("settings-schedules-zones-dark", "/settings/schedules", {"dark": True, "env": ENV_ZONE}),
         ("settings-analysis", "/settings/analysis", {}),
         ("settings-analysis-dark", "/settings/analysis", {"dark": True}),
         ("settings-sharing", "/settings/sharing", {}),
@@ -551,6 +586,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-server", "/settings/server", {}),
         ("settings-server-dark", "/settings/server", {"dark": True}),
         ("settings-server-outside", "/settings/server", {"reader": "outside"}),
+        ("settings-server-embedding-outside", "/settings/server", {"embedding": "outside", "open": "#config-yaml > summary"}),
         ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
         ("settings-server-env", "/settings/server", {"env": ENV_SET}),
@@ -617,6 +653,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _tried(setup.get("tried_days_ago"))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
+    _embedding(setup.get("embedding"))
     _read_in_part(seeded, setup.get("read_in_part", False))
     _source_gone(seeded, setup.get("source_gone", False))
     _keep_out(seeded["chat"], setup.get("keep_out", False))
