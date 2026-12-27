@@ -20,7 +20,7 @@ What is served, and how:
 - Each task is built from a fixed list: the instructions, the conversation's transcript and, for a pair, the two
   summaries; for trait ratings, the instructions and the person's summaries. It never reads an item's subject line ("a conversation with <name>, <date>"), its person ids or any
   display name.
-- The task goes through Anonymiser.pseudonymise (with the local model's sweep where anonymiser.llm_sweep is on), then
+- The task goes through Anonymiser.pseudonymise with every check that the privacy gate counts, then
   a last check that no display name of the people in it, or yours, is left; an item that fails it is left out.
 - The first task of each kind waits for your approval on the Requests page (outbound.hold_for_mcp), and the tool's
   whole answer passes through the MCP server's _respond: pseudonymised again and written to the outbound log.

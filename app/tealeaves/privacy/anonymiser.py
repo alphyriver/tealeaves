@@ -152,7 +152,7 @@ def refused_find(surface: str, loc: "Locale | None" = None) -> bool:
             or all(w in STOPWORDS for w in s.split()))
 
 
-# The capitalised-word pass (#60), for conversation text that goes to the reviewing model: a capitalised word that isn't known
+# The capitalised-word pass (#60), for all text from your conversations that leaves (gate.EVERY_CHECK): a capitalised word that isn't known
 # to be an ordinary word may be the name of someone who isn't a contact, so it becomes [NAME]. Recall matters more
 # than precision here: an ordinary word replaced costs a label little, a name sent out can't be taken back.
 # Any letters, accented ones too (Zoë, José); caps_spans keeps those that start upper case and aren't all capitals.
@@ -304,7 +304,7 @@ class CleanPayload:
 
     def put_back(self, text: str) -> str:
         """An outside model's answer with each [NAME_1] as the word it stood for, for showing it here."""
-        return re.sub(r"\[NAME_\d+\]", lambda m: self.names.get(m.group(0), m.group(0)), text)
+        return re.sub(r"\[NAME_\d+\]", lambda m: self.names.get(m.group(0).upper(), m.group(0)), text, flags=re.I)
 
 
 class Keyring:
@@ -449,6 +449,12 @@ def caps_spans(text: str, loc: Locale = GENERAL, own: frozenset[str] = frozenset
     return spans
 
 
+def _again_re(words) -> re.Pattern:
+    """Any of these words, written in any case."""
+    return re.compile(r"(?<![\w@#/])(?:" + "|".join(map(re.escape, sorted(words, key=len, reverse=True)))
+                      + r")(?![^\W\d_])", re.IGNORECASE)
+
+
 _FROM_CONFIG = object()
 
 
@@ -464,6 +470,9 @@ class Anonymiser:
         self.name_detector = name_model.for_anonymiser(c) if name_detector is _FROM_CONFIG else name_detector
         self.name_model_down: str | None = None  # why the name model didn't answer, once it hasn't
         self.sweep_down: str | None = None  # why the extra check didn't answer, once it hasn't (#251)
+        self.swept = False  # whether the last texts went through the extra check
+        self.before_the_wait = None  # called before your own model reads them, which can take minutes
+        self._capitalised: set[str] = set()  # words that the capitalised-word pass replaced in an earlier payload
         self.unreadable_finds = 0  # saved finds the key can't decrypt: they can't be replaced (#251)
         self._found: dict[str, list[tuple[int, int, float]]] = {}  # the name model's spans per text, this payload
         self._names: list[tuple[re.Pattern, str, str]] | None = None
@@ -730,32 +739,66 @@ class Anonymiser:
 
     def clean_steps(self, text: str, sweep: bool, caps: bool = False) -> tuple[str, str, list[Replacement]]:
         """(text after every check but the capitalised words, text after that one too, the replacements)."""
-        return self._clean_all([text], sweep, caps)[text]
+        return self._clean_all([text], sweep, caps, set())[text]
 
-    def _clean_all(self, texts: list[str], sweep: bool, caps: bool, own: dict[str, frozenset[str]] | None = None,
-                   numbered: dict[str, str] | None = None) -> dict[str, tuple[str, str, list[Replacement]]]:
+    def _clean_all(self, texts: list[str], sweep: bool, caps: bool, seen: set[str],
+                   own: dict[str, frozenset[str]] | None = None, numbered: dict[str, str] | None = None
+                   ) -> dict[str, tuple[str, str, list[Replacement]]]:
         """clean_steps for each text. The extra check reads short ones together, several to a request, as an answer to a
-        connected app can hold a hundred of them; what it finds in one is replaced in all. own: for a text, the
-        capitalised words in it that are the app's (caps_spans). numbered: filled with {word: [NAME_1]}, so that each
-        word can be told apart and put back; without it each is [NAME]."""
+        connected app can hold a hundred of them; what any check finds in one is replaced in all. seen: the
+        capitalised words replaced so far that aren't ordinary words in lower case either, which are then replaced
+        however they are written, as a topic is all in lower case; the ones found here are added. own: for a text, the
+        capitalised words in it that are the app's (caps_spans). numbered: filled with {[NAME_1]: word}, so that each word
+        can be told apart and put back; without it each is [NAME]."""
         out = {}
         for text in dict.fromkeys(texts):
             out[text] = self._apply(text, self._spans(text))
-        if sweep and self.llm is not None and not self._reader_outside():
+        new = len(out) > 1 and any(r.source in ("presidio", "name_model") for _cleaned, reps in out.values() for r in reps)
+        self.swept = sweep and self.llm is not None and not self._reader_outside()
+        if self.swept:
+            if self.before_the_wait:
+                self.before_the_wait()
             finds = [f for piece in _together([cleaned for cleaned, _reps in out.values() if cleaned.strip()])
                      for f in self._sweep_finds(piece)]
             spans = {text: self._sweep_spans(cleaned, finds) for text, (cleaned, _reps) in out.items()}
             for text, (cleaned, reps) in out.items():
-                # then as saved finds are matched: one text can have in lower case what was found in another
                 cleaned, more = self._apply(cleaned, spans[text])
-                cleaned, again = self._apply(cleaned, self._known_spans(cleaned)) if finds else (cleaned, [])
-                out[text] = (cleaned, reps + more + again)
+                out[text] = (cleaned, reps + more)
+            new = new or bool(finds)
+        if new:  # as saved finds are matched: another text can have it in lower case, or be one where it was missed
+            self._names = None
+            for text, (cleaned, reps) in out.items():
+                cleaned, more = self._apply(cleaned, self._known_spans(cleaned))
+                out[text] = (cleaned, reps + more)
+        if not caps:
+            return {text: (cleaned, cleaned, reps) for text, (cleaned, reps) in out.items()}
+        found = {text: caps_spans(cleaned, self.loc, (own or {}).get(text, frozenset()))
+                 for text, (cleaned, _reps) in out.items()}
+        for text, spans in found.items():
+            for s, e, *_ in spans:
+                word = re.split("['’]", out[text][0][s:e])[0].lower()
+                if len(word) > 2 and word not in COMMON_WORDS and word not in CAPS_NAME_WORDS \
+                        and word not in ORDINARY_ENGLISH and not refused_find(word, self.loc):
+                    seen.add(word)
+        again = _again_re(seen) if seen else None
+        tokens = {word.lower(): token for token, word in (numbered or {}).items()}
         done = {}
         for text, (cleaned, reps) in out.items():
-            extra = caps_spans(cleaned, self.loc, (own or {}).get(text, frozenset())) if caps else []
-            if numbered is not None:
-                extra = [(s, e, kind, numbered.setdefault(cleaned[s:e], f"[NAME_{len(numbered) + 1}]"), source)
-                         for s, e, kind, _token, source in extra]
+            extra = found[text]
+            if again:
+                kept = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE, self.loc.place_re, APP_RE)
+                        for m in r.finditer(cleaned)]
+                extra = extra + [(m.start(), m.end(), "name", "[NAME]", "caps") for m in again.finditer(cleaned)
+                                 if not any(m.start() < e and m.end() > s for s, e in kept + [x[:2] for x in found[text]])]
+            if numbered is not None:  # the word alone, so that "Zorbina's" and "Zorbina" are one
+                named = []
+                for s, _e, kind, _token, source in sorted(extra):
+                    word = re.split("['’]", cleaned[s:_e])[0]
+                    if word.lower() not in tokens:
+                        tokens[word.lower()] = f"[NAME_{len(tokens) + 1}]"
+                        numbered[tokens[word.lower()]] = word
+                    named.append((s, s + len(word), kind, tokens[word.lower()], source))
+                extra = named
             capped, more = self._apply(cleaned, extra) if extra else (cleaned, [])
             done[text] = (cleaned, capped, reps + more)
         return done
@@ -800,7 +843,7 @@ class Anonymiser:
         return spans
 
     def pseudonymise(self, payload, purpose: str, sweep: bool | None = None,
-                     keep: frozenset[str] = frozenset(), every_check: bool = False,
+                     keep: frozenset[str] = frozenset(), every_check: bool = False, caps: bool = False,
                      own: dict[str, frozenset[str]] | None = None, numbered: bool = False) -> CleanPayload:
         """Every string in payload with stand-ins. keep: dict keys, at any depth, whose values are the app's own fixed
         text with no names in it (instructions, an answer schema) and pass through unchanged, so a find that is an
@@ -809,7 +852,7 @@ class Anonymiser:
         every_check: for text that the privacy gate lets out, such as conversations and what was written from them. It
         gets every check that the measurement behind the gate counts, whatever the settings say (gate.EVERY_CHECK, #453):
         the extra check, and capitalised words that aren't known ordinary words become [NAME] (#60). When one of them
-        can't run, nothing is made. own: {dict key: capitalised words in its value that are the app's own}. numbered: each
+        can't run, nothing is made. caps: the last of them alone, for showing you here what would go out. own: {dict key: capitalised words in its value that are the app's own}. numbered: each
         of those words gets a [NAME_1] of its own, which put_back() turns back in the answer.
 
         With the name model switched on (#67), every string is first read by it in one request. If it doesn't
@@ -818,7 +861,6 @@ class Anonymiser:
         go on without it."""
         from . import gate
 
-        caps = False
         if every_check:
             sweep, caps = gate.EVERY_CHECK["sweep"], gate.EVERY_CHECK["caps"]
             if self.name_detector is None:
@@ -859,8 +901,10 @@ class Anonymiser:
         if self.name_model_down and leaves:
             raise name_model.NameModelUnavailable(self.name_model_down)
         words: dict[str, str] = {}
-        done = self._clean_all(list(strings(payload)), sweep, caps, {payload[k]: w for k, w in (own or {}).items()},
-                               words if numbered else None)
+        done = self._clean_all(list(strings(payload)), sweep, caps, self._capitalised,
+                               {payload[k]: w for k, w in (own or {}).items()}, words if numbered else None)
+        if every_check and sweep and not self.swept:  # where your own model runs has changed meanwhile
+            raise ExtraCheckUnavailable("your own model can't read it")
         cleaned = walk(payload)
         self._found.clear()
         # Again after cleaning: if anything asked the model while cleaning and it failed, those strings were cleaned
@@ -873,7 +917,7 @@ class Anonymiser:
         if self.unreadable_finds and leaves:
             raise UnreadableFinds(f"{self.unreadable_finds} saved finds can't be decrypted with this pseudonym.key")
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, every_check=every_check,
-                            names={token: word for word, token in words.items()}, _minted=True)
+                            names=words, _minted=True)
 
     # ---------- local display ----------
     def unreadable_ids(self) -> list[int]:

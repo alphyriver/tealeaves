@@ -70,7 +70,7 @@ def _sample(conn, c, text: str):
         if not row:
             return None
         text = row[0]
-    clean = Anonymiser(conn, c).pseudonymise(text, purpose="preview", sweep=False)
+    clean = Anonymiser(conn, c).pseudonymise(text, purpose="preview", sweep=False, caps=True)
     return {"stored": text, "sent": clean.payload, "replaced": len(clean.replacements)}
 
 

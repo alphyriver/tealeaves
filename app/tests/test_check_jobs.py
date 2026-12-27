@@ -137,7 +137,7 @@ def _clean_with(monkeypatch, clean) -> None:
 
 
 def _clean_one(self, text, sweep, caps=False):
-    return REAL_CLEAN(self, [text], sweep, caps)[text][1:]
+    return REAL_CLEAN(self, [text], sweep, caps, set())[text][1:]
 
 
 def _caller(conn, scope=("check_list", "check_next", "check_submit")):

@@ -48,7 +48,7 @@ class Model:
             SWEPT.append(said)
             return {"items": [{"text": "quellmark", "kind": "person"}] if "quellmark" in said else []}
         SENT.append((route, messages))
-        return {"summary": said}
+        return {"summary": said.lower() if "[NAME_1]" in said else said}   # as topics are asked for
 
     def embed_identity(self):
         return "ollama/bge-m3", "aaaa"
@@ -87,18 +87,23 @@ def _outside(conn, system="Mark what is said by Self."):
                        ).fetchone()[0]
     ctx = llm_jobs.Ctx(conn, c, Model(), job_id=job)
     ctx.budget = lambda *a, **k: type("Any", (), {"check": lambda self, user: None})()
-    return ctx.run("session_summary", system, TEXT, [])
+    return ctx, lambda text: ctx.run("session_summary", system, text, [])
 
 
 def test_a_job_for_the_outside_model(conn, archive):
-    res, route, _model = _outside(conn)
+    _ctx, run = _outside(conn)
+    res, route, _model = run(TEXT + ". Zorbina's note: a visit by zorbina")
     ((sent_to, messages),) = SENT
     assert route == sent_to == "outside"
     _nothing_left(messages)
     assert messages[0]["content"] == "Mark what is said by Self."   # the app's own words, though Mark is a name too
-    assert messages[1]["content"].startswith("[NAME_1] and ")
-    assert res["summary"] == TEXT   # and here, with every word back in its place
-    _nothing_left(conn.execute("SELECT replacements FROM outbound_log").fetchall()[0][0] or [])
+    said = messages[1]["content"]
+    assert said.startswith("[NAME_1] and ") and said.endswith(". [NAME_1]'s note: a visit by [NAME_1]")
+    assert res["summary"].startswith("Zorbina and ")   # and here the word is back, however the model wrote its stand-in
+    assert res["summary"].endswith("Zorbina's note: a visit by Zorbina")
+    _nothing_left(conn.execute("SELECT array_agg(what) FROM outbound_log").fetchone())
+    run("topics: zorbina visit")   # the next request of the job, made from what came back
+    _nothing_left(SENT[1][1])
 
 
 @pytest.fixture()
@@ -187,9 +192,48 @@ def test_nothing_goes_out_when_one_of_them_cant_run(conn, keys, monkeypatch):
     with pytest.raises(an.ExtraCheckUnavailable):
         an.Anonymiser(conn, c).pseudonymise(TEXT, "mcp:summaries", every_check=True)
     anon = an.Anonymiser(conn, c, llm=Model())
-    monkeypatch.setattr(gate, "reader_outside", lambda c: True)
-    with pytest.raises(an.ExtraCheckUnavailable):
-        anon.pseudonymise(TEXT, "mcp:summaries", every_check=True)
+    for places in ([True], [False, True]):   # the second: it moved while the name model read the text
+        monkeypatch.setattr(gate, "reader_outside", lambda c: places.pop(0))
+        with pytest.raises(an.ExtraCheckUnavailable):
+            anon.pseudonymise(TEXT, "mcp:summaries", every_check=True)
+
+
+def test_a_name_found_in_one_text_is_replaced_in_all(conn, keys, monkeypatch):
+    """The name model can miss in one summary what it finds in another."""
+    class Once(Names):
+        def find(self, texts):
+            return [[(4, 9, 0.9)] if t == "met toviq" else [] for t in texts]
+    _archive(conn)
+    texts = ["Toviq again", "met toviq"]
+    for sweep in (True, False):
+        conn.execute("DELETE FROM pseudonyms")
+        out = an.Anonymiser(conn, cfg.Config(cfg.DEFAULTS), llm=Model(), name_detector=Once()).pseudonymise(
+            texts, "mcp:summaries", sweep=sweep)
+        _nothing_left(out.payload)
+    assert "Mark" in an.Anonymiser(conn, cfg.Config(cfg.DEFAULTS)).pseudonymise(
+        "Mark it", "preview", sweep=False).payload
+
+
+def test_an_everyday_word_that_is_a_name_too_stays_in_lower_case(conn, keys):
+    _archive(conn)
+    out = an.Anonymiser(conn, cfg.Config(cfg.DEFAULTS), llm=Model()).pseudonymise(
+        ["Grace and Esperanza came", "say grace, esperanza"], "mcp:summaries", every_check=True)
+    assert out.payload == ["[NAME] and [NAME] came", "say grace, [NAME]"]
+
+
+def test_new_stand_ins_are_saved_before_your_own_model_reads(conn, everywhere, monkeypatch):
+    """Other work that needs a new stand-in would wait for them, and your model can take minutes."""
+    from tealeaves import db
+    from tealeaves.mcp_server import server
+    seen = []
+
+    def reads(self, job_type, messages, schema=None, route="local", gate=None):
+        with db.tx() as other:
+            seen.append(other.execute("SELECT count(*) FROM pseudonyms WHERE source = 'name_model'").fetchone()[0])
+        return {"items": []}
+    monkeypatch.setattr(Model, "complete_json", reads)
+    server.summaries()
+    assert seen == [1]
 
 
 def test_the_doors_refuse_text_that_missed_a_check(conn, keys):
@@ -200,6 +244,8 @@ def test_the_doors_refuse_text_that_missed_a_check(conn, keys):
         outbound.send_to_outside(conn, c, Model(), None, "topics", clean, [], {}, [])
     with pytest.raises(PermissionError, match="every check"):
         outbound.hold_for_mcp(conn, c, "check_labels", clean)
+    with pytest.raises(PermissionError, match="every check"):
+        outbound.log_mcp(conn, clean, "summaries")
     assert SENT == []
 
 

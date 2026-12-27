@@ -185,13 +185,19 @@ def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool 
     caller = tokens.CURRENT.get()
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        anon = Anonymiser(conn, c, llm=_sweep_llm(c, conn, text))
-        clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text)
+        llm = _sweep_llm(c, conn, text)
+        anon = Anonymiser(conn, c, llm=llm)
+        anon.before_the_wait = conn.commit  # new stand-ins, which other work would wait for while your model reads
+        try:
+            clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text)
+        finally:
+            if llm is not None:
+                llm.http.close()
         size = len(clean.json().encode())
         if size > MAX_REPLY_CHARS:  # refused before the sent log: it never leaves
             raise TooLong(f"The answer is {size} characters, over the {MAX_REPLY_CHARS} one reply may hold. Ask for "
                           "less: a shorter window, fewer metrics or people, or the next page.")
-        oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None)
+        oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None, text=text)
     state = _CALL.get()
     if state is not None:
         state.update(outbound_id=oid, size=size)

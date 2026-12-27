@@ -370,8 +370,11 @@ def purge_previews(conn, person_ids=(), session_ids=()) -> int:
     return len(gone)
 
 
-def log_mcp(conn, clean: CleanPayload, tool: str, token_id: int | None = None) -> int:
-    """Record an MCP response, with the token that asked for it (None: the server token). Returns the row id."""
+def log_mcp(conn, clean: CleanPayload, tool: str, token_id: int | None = None, text: bool = True) -> int:
+    """Record an MCP response, with the token that asked for it (None: the server token). Returns the row id. text:
+    whether it has words from your conversations in it, or written from them: False only for figures and dates."""
     if not isinstance(clean, CleanPayload) or not clean._minted:
         raise PermissionError("MCP results must be pseudonymised")
+    if text and not clean.every_check:
+        raise PermissionError("this answer didn't get every check that the measurement counts")
     return _log(conn, "mcp", clean, None, "mcp_token", False, len(clean.json()) // 4, token_id)

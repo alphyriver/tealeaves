@@ -211,11 +211,13 @@ def test_anonymiser_eval_on_the_archive_counts_misses_of_names_treated_as_unknow
     assert out.splitlines() == [
         "3 mentions of 2 contacts' first names and nicknames in 2 messages, treated as unknown names",
         "  Presidio and the sweep: 0 caught (0.0%), 3 missed (2 of them capitalised)",
-        "  with the capitalised-word pass: 2 caught (66.7%), 1 missed"]
+        "  with the capitalised-word pass: 3 caught (100.0%), 0 missed"]   # "espie" too, beside "Espie"
     assert "sperant" not in out.lower() and "espie" not in out.lower()
     state = cfg.get_state(conn, "anonymiser_archive_recall")
-    assert (state["mentions"], state["missed"], state["missed_with_caps"], state["sweep"]) == (3, 3, 1, False)
+    assert (state["mentions"], state["missed"], state["missed_with_caps"], state["sweep"]) == (3, 3, 0, False)
     assert conn.execute("SELECT count(*) FROM pseudonyms").fetchone()[0] == 0
+    conn.execute("UPDATE messages SET body = 'see you later, espie' WHERE body LIKE 'see you later%'")   # in lower case alone
+    conn.commit()
     with pytest.raises(SystemExit) as e:
         _run("anonymiser-eval", "--archive", "--no-sweep", "--min", "0.9")
     assert e.value.code == 1
