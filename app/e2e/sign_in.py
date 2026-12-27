@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 import sys
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from e2e.motion import Checks
 from e2e.screenshots import WIDTHS, _oidc, start
@@ -34,12 +35,13 @@ class SignIn(Checks):
         p.set_default_timeout(5000)
         self.check("a page asks to sign in first", "/sign-in" in p.url, p.url)
         said = self.fill(p, "not-the-password")
-        self.check("a wrong password is refused on the page itself", p.get_by_role("alert").count() == 1
+        self.check("a wrong password is refused on the page itself", said.status == 401 and p.get_by_role("alert").count() == 1
                    and p.get_by_label("Password").count() == 1, (said.status, p.url))
         self.go(p, "/sign-in?next=/people")
         said = self.fill(p, PASSWORD)
-        self.check("the right one opens the page asked for", said.status == 303 and p.url.endswith("/people"), (said.status, p.url))
-        if p.url.endswith("/people"):
+        opened = urlsplit(p.url).path == "/people"
+        self.check("the right one opens the page asked for", said.status == 303 and opened, (said.status, p.url))
+        if opened:
             if width == "phone":
                 p.get_by_text("Menu", exact=True).click()
             p.get_by_role("button", name="Sign out").click()
