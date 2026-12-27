@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import logging
 import re
-import secrets
 import shutil
 from datetime import datetime
 from pathlib import Path
@@ -99,7 +98,7 @@ def import_page(request: Request, msg: str | None = None, error: str | None = No
 async def upload(file: UploadFile):
     """Save an uploaded export (result.json, a .zip of a JSON or HTML export, or one messages.html) into the
     inbox, after checking that it is a Telegram export that hasn't been imported already."""
-    from ...importers import upload_check
+    from ...importers import inbox as inbox_files, upload_check
 
     with db.tx() as conn:
         c = cfg.Config.load(conn)
@@ -109,30 +108,18 @@ async def upload(file: UploadFile):
     suffix = Path(name).suffix.lower()
     if suffix not in (".json", ".zip", ".html"):
         return RedirectResponse("/import?upload_error=not_export#upload", status_code=303)
-    tmp = inbox / f".upload-{datetime.now():%Y%m%d%H%M%S}-{secrets.token_hex(4)}.part"  # two at once don't meet
-    with open(tmp, "wb") as f:
-        shutil.copyfileobj(file.file, f, 1 << 20)
-    try:
+    with inbox_files.uploading(inbox) as tmp:  # deleted at the end, unless it was put in the inbox
+        with open(tmp, "wb") as f:
+            shutil.copyfileobj(file.file, f, 1 << 20)
         with db.tx() as conn:
             verdict, when = upload_check.check(conn, tmp, suffix)
-    except Exception:
-        tmp.unlink(missing_ok=True)  # a check that fails leaves no half-checked upload in the inbox
-        raise
+        if verdict == "ok":
+            inbox_files.put(inbox, tmp, name)
+    if verdict == "duplicate":
+        day = when.astimezone(cfg.tz(c)).strftime("%-d %b %Y") if when else ""
+        return RedirectResponse(f"/import?duplicate={quote_plus(day)}#upload", status_code=303)
     if verdict != "ok":
-        tmp.unlink()
-        if verdict == "duplicate":
-            tz = cfg.tz(c)
-            day = when.astimezone(tz).strftime("%-d %b %Y") if when else ""
-            return RedirectResponse(f"/import?duplicate={quote_plus(day)}#upload", status_code=303)
         return RedirectResponse(f"/import?upload_error={verdict}#upload", status_code=303)
-    stamp = f"{datetime.now():%Y%m%d-%H%M%S}"
-    if suffix == ".html":  # the importer reads an HTML export as a folder of messages*.html pages
-        folder = inbox / f".{stamp}-{Path(name).stem}.part"
-        folder.mkdir()
-        tmp.rename(folder / "messages.html")
-        folder.rename(inbox / f"{stamp}-{Path(name).stem}")
-    else:
-        tmp.rename(inbox / f"{stamp}-{name}")
     return RedirectResponse("/import?uploaded=1#upload", status_code=303)
 
 
