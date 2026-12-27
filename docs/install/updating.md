@@ -1,7 +1,9 @@
 # Updating
 
-1. **Read the [release notes on GitHub](https://github.com/kissahq/tealeaves/blob/main/CHANGELOG.md)** of every version since yours. They say when a release changes the
-    compose file, removes data, or needs a step of its own.
+You can go straight from the version you have to the newest one, with [one exception](#from-an-older-version).
+
+1. **Read the [release notes on GitHub](https://github.com/kissahq/tealeaves/releases)** of every version since yours.
+    "Before you upgrade" and "After you upgrade" at the top say when a release changes the compose file, removes data, or needs a step of its own. Versions without them need none.
 2. **Take a backup:** `docker compose exec backup tealeaves-backup.sh once`.
 3. **Get the new `docker-compose.yml`**, as in step 1 of [installing](install.md). Each release carries its own,
     with that version as the default `TEALEAVES_TAG`. Keep your `.env`, and remove `TEALEAVES_TAG` from it if you set it.
@@ -29,8 +31,25 @@
 6. **Remove the old images** once all is well. `docker image ls` lists them; `docker image rm` with the old tag removes
     one. `docker image prune -a` is quicker, but deletes every image on the machine that no container uses.
 
-Going back to an older version isn't supported once the new one has started, because it changes the database when it
-starts. To go back, restore the backup from step 2 into the older version.
+## From an older version
+
+| You have | What to do |
+| --- | --- |
+| 0.12.0 or newer | The steps above. |
+| 0.6.1 to 0.11.0 | The steps above, straight to the newest version. If you run `app/docker-compose.yml`, follow [its own steps](older-installs.md#updating-it) instead. The notes of 0.12.0 name data it deletes, and a measurement to repeat before anything goes to an outside model again. |
+| 0.6.0 or older | [Go to 0.11.0 first](postgres.md#coming-from-060-or-older). Your chats are still in Postgres 16, and 0.11.0 is the last version that can move them to Postgres 19. Then go on from there. |
+
+`docker compose images` shows the version you run, and from 0.13.0 on so does the foot of the Status page. For an install that
+builds its own image, `git describe --tags` in the repository does.
+
+## Going back
+
+An older version can't use the database once a newer one has started, because the newer one changes it. So going back means
+going back to the backup from step 2, and losing what was imported and analysed since:
+
+1. Put the older version's `docker-compose.yml` back, or set `TEALEAVES_TAG` to that version.
+2. [Restore the backup](../guides/backups.md#restoring) in place of the live database. Its last command, `docker compose up -d`,
+    starts the older version on it.
 
 ## Checking where an image came from
 

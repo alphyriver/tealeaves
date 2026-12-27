@@ -81,7 +81,7 @@ docker compose up -d
 
 If a rename says the database is being accessed by other users, stop what is connected and run both renames again before starting the app.
 
-When the app starts, it points the dashboards' role at its views in the restored database again, for queries typed in Grafana's Explore. That setting belongs to the server, not the database, so a backup doesn't carry it. Keep `tealeaves_old` until the app has run well on the restored data, then drop it.
+When the app starts, it points the dashboards' role at its views in the restored database again, for queries typed in Grafana's Explore. That setting belongs to the server, not the database, so a backup doesn't carry it. Keep `tealeaves_old` until the app has run well on the restored data, then drop it: `docker compose exec postgres dropdb -U tealeaves tealeaves_old`.
 
 ### On a new server
 
@@ -104,6 +104,17 @@ A backup holds one database: its tables, and what each role may read in them. It
 6. Sign in. The Chats page should show the chats and messages you had. Then delete `tealeaves.dump`, which isn't encrypted, here and on the computer that decrypted it.
 
 If you started the new install before copying the keys in, it has made new ones. Nothing is lost yet, because its database is empty. Stop it with `docker compose down`, remove its database volume (`pgdata` for `docker-compose.yml`, `pgdata19` for `app/docker-compose.yml`) and, with `docker-compose.yml`, its `keys` volume. Then go back to step 3. `docker volume ls` shows the names. With `docker-compose.yml` they start with `tealeaves_` in every folder (or with `COMPOSE_PROJECT_NAME`), so on a computer that also runs your real install, check that yours start with the other name from step 2 before removing any.
+
+### After a restore
+
+The database is back to the night of the backup, so go through what happened since:
+
+- **Forget people again.** Anyone you forgot after the backup is back, with their messages, and so is a chat you deleted.
+- **Import again.** Upload your newest export. What is already there is skipped. With the Telegram pull, the next one fetches what is missing.
+- **Check the login.** If Import no longer shows Telegram as connected, connect it again.
+- **If you trained a name model,** Requests says whether the privacy checks still pass. If they don't, [train again](name-model.md#training-again).
+
+Try a restore once, into a new database as [above](#restoring), before you need one. A backup you have never opened may not open, for example because the key you kept is the wrong one.
 
 ## Keeping the keys
 

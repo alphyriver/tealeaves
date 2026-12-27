@@ -128,6 +128,14 @@ def test_every_step_of_a_start_says_what_to_expect(name):
     if name == "install":
         assert len(steps) == 4 and len(_prose(DOCS / "install" / "install.md").split()) < 400
 
+def test_updating_sends_people_to_the_notes_that_hold_the_steps():
+    """#20: "Before you upgrade" is in the GitHub releases, never in CHANGELOG.md."""
+    releases = "https://github.com/kissahq/tealeaves/releases)"
+    for page in ("install/updating.md", "install/older-installs.md"):
+        text = (DOCS / page).read_text(encoding="utf-8")
+        assert releases in text and "CHANGELOG.md" not in text, page
+
+
 # ------------------------------------------------------------------------------------- the docs website (#380)
 
 REPO_LINK = re.compile(r"https://github\.com/kissahq/tealeaves/(?:blob|tree)/main/([^)#\s\"]+)")

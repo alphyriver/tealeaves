@@ -23,6 +23,10 @@ Releases are made by [release-please](https://github.com/googleapis/release-plea
     - adds the image digests to the notes, and `docker-compose.yml`, `docker-compose.demo.yml` and `example.env` for the [install guide](../install/install.md) (and the first also as `compose.yaml`, its name in 0.12.0), and publishes the release,
     - builds the [docs website](https://tealeaves.pages.dev/) from the tag and publishes it.
 
+If people have to do something before or after updating, or the release deletes data, write it at the top of the GitHub
+release's notes, under "Before you upgrade" and "After you upgrade", as 0.12.0 does. The [updating](../install/updating.md) page
+sends people there. `CHANGELOG.md` doesn't get these.
+
 Nothing is released until you merge the release pull request, so you choose when. The release stays a draft until the images are pushed. If a run fails partway, re-run its failed jobs from the Actions tab; release-please won't make the release twice.
 
 The version check (`python3 app/tools/release.py check`) runs in CI and fails if those seven files and `.release-please-manifest.json` disagree. Don't bump versions by hand.
