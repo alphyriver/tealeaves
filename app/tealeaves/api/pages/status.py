@@ -66,16 +66,17 @@ def _size(n: int) -> str:
 
 def _backup(conn, tz) -> dict:
     """Where the nightly backups stand (#4): the newest good one, and whether the newest try failed or it is too old.
-    kind is none (no backup has ever been tried), ok, failed or stale."""
+    kind is none (no backup has ever been tried), ok, failed, weekly (its daily copy is good, and its weekly one went wrong) or
+    stale."""
     rows = conn.execute(
-        """SELECT status, started_at, finished_at, bytes, error,
-                  status = 'running' AND started_at < now() - make_interval(hours => %s)
+        f"""SELECT status, started_at, finished_at, bytes, error,
+                  status = 'running' AND started_at < now() - make_interval(hours => %s), {schedules.BACKED_UP}
            FROM backups ORDER BY started_at DESC, id DESC LIMIT 50""", (BACKUP_STUCK_HOURS,)).fetchall()
     if not rows:
         return {"kind": "none"}
     now = datetime.now(tz)
-    good = next((r for r in rows if r[0] == "done"), None) or conn.execute(  # or before all of those
-        """SELECT status, started_at, finished_at, bytes, error, false FROM backups WHERE status = 'done'
+    good = next((r for r in rows if r[6]), None) or conn.execute(  # or before all of those
+        f"""SELECT status, started_at, finished_at, bytes, error, false, true FROM backups WHERE {schedules.BACKED_UP}
            ORDER BY started_at DESC, id DESC LIMIT 1""").fetchone()
     out = {"last_ok": _day_and_time(good[2].astimezone(tz), now) if good else None,
            "size": _size(good[3] or 0) if good else None}
@@ -88,6 +89,8 @@ def _backup(conn, tz) -> dict:
     days = (now - good[2].astimezone(tz)).days
     if days >= BACKUP_STALE_DAYS:
         return {**out, "kind": "stale", "days": days}
+    if good[0] == "failed":
+        return {**out, "kind": "weekly", "error": good[4]}
     return {**out, "kind": "ok"}
 
 
