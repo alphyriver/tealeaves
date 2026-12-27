@@ -10,7 +10,7 @@ import os
 from dataclasses import dataclass
 from datetime import date
 
-from . import auth, config as cfg, keys, photos, telegram_account as tg
+from . import auth, config as cfg, keys, photos, schedules, telegram_account as tg
 from .privacy import names_train
 
 KEY = "restore_tried"      # in app state: the day a restore was last tried, as the owner recorded it
@@ -44,7 +44,7 @@ def items(conn, c) -> list[Item]:
              "place, or set BACKUP_DIR in .env to a disk that is itself backed up elsewhere."),
         Item("backup_key", "The private key that opens the backups",
              "You made it when you set up backups. It isn't on this server, and no backup can be opened without it."
-             if conn.execute("SELECT EXISTS (SELECT 1 FROM backups WHERE status = 'done')").fetchone()[0] else
+             if conn.execute(f"SELECT EXISTS (SELECT 1 FROM backups WHERE {schedules.BACKED_UP})").fetchone()[0] else
              "No backup is made until there is a key pair: docs/guides/backups.md has the steps under Setting it up. Keep "
              "the private key off this server, as no backup can be opened without it."),
         _key("pseudonym.key", "The key to the stand-ins", older,
