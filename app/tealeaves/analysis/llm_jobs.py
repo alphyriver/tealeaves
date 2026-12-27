@@ -21,9 +21,10 @@ from psycopg.types.json import Jsonb
 from .. import config as cfg
 from .. import ask as ask_store
 from .. import db, eligible, embedding, jobs
-from ..llm import LLMError, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown
+from ..llm import LLMError, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser
+from ..privacy.names import NO_ANSWER_RE, NameModelUnavailable
 from . import budget as tb
 from . import retrieval
 from . import tiny
@@ -193,9 +194,17 @@ class Ctx:
             res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
             return res, route, self.llm.outside_alias
         if self.stand_ins:
-            # Same replacements as for the reviewing model, but nothing leaves, so there is no preview, log or extra check.
-            clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
-                                           sweep=False)
+            # Same replacements as for the reviewing model, but with no preview, log or extra check.
+            try:
+                clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
+                                               sweep=False)
+            except NameModelUnavailable as e:  # only for one outside your network
+                if NO_ANSWER_RE.search(str(e)) and jobs.waited_for_names(self.conn, self.job_id):
+                    # Slow, as the service may still be busy with it: a job of many texts then stops after two.
+                    raise ModelTooSlow(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
+                if gate.names_ready(self.conn, self.c):  # so it is this text: it fails as one the model can't answer does
+                    raise LLMError(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
+                raise NamesUnchecked(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
             system, user = clean.payload["system"], clean.payload["user"]
         res = self.llm.complete_json(job_type, [{"role": "system", "content": system},
                                                 {"role": "user", "content": user}], schema, route="local")

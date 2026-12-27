@@ -353,12 +353,13 @@ def _sampling(c: cfg.Config) -> str:
 
 
 def _outside(c: cfg.Config) -> str:
-    """Why your own model is treated as outside, when the model gateway sends it to an outside address (#3)."""
+    """Why your own model is treated as outside, when the model gateway sends it to an outside address (#3) or
+    doesn't list it or doesn't show its address (#467)."""
     from ..privacy import gate
     if not gate.reader_outside(c):
         return ""
     where = ("the gateway is at an address outside your network" if gate.gateway_outside(c)
-             else "the gateway sends it to an address outside your network")
+             else "the gateway sends it to an address outside your network, doesn't list it or doesn't show its address")
     return (f"; {where}, so it reads stand-ins only, the extra "
             "check doesn't run and the reviewing model's label tasks wait")
 
