@@ -454,7 +454,9 @@ class PresidioUnavailable(RuntimeError):
 _STAND_IN = re.compile(r"(?:Person|Place|Org|Handle|Name)_\d{3}|Self(?![A-Za-z])")
 _STAND_IN_BEFORE = re.compile(r"(?:(?:Person|Place|Org|Handle|Name)_\d{3,}|(?<![A-Za-z])Self)\Z")
 _BETWEEN = frozenset("of the a with from to in at on for".split())
-_LEFT_WORD = re.compile(r"(?<![\w'’])\w+(?:(?:['’](?!(?:s|ll|d|re|ve|m|t)\b)|-)\w+)*|(?<=['’])\w{3,}", re.IGNORECASE)
+_ENDING = r"['’](?:s|ll|d|re|ve|m|t)\b"
+_LEFT_WORD = re.compile(rf"(?<!\w)(?<!\w['’])\w+(?:(?:(?!{_ENDING})['’]|-)\w+)*", re.IGNORECASE)
+_ENDING_FIRST = re.compile(rf"(?<=\w){_ENDING}", re.IGNORECASE)
 
 
 def _left_over(text: str, start: int, end: int) -> list[tuple[int, int]]:
@@ -463,7 +465,9 @@ def _left_over(text: str, start: int, end: int) -> list[tuple[int, int]]:
     out = []
     for line in re.finditer(r"[^\n]+", text[start:end]):
         at = start + line.start()
-        words = list(_LEFT_WORD.finditer(line.group(0)))
+        if ending := _ENDING_FIRST.match(text, at, start + line.end()):  # right after a letter; 'Jo' in quotes is a word
+            at = ending.end()
+        words = list(_LEFT_WORD.finditer(text[at:start + line.end()]))
         while words and words[0].group(0) in (_BETWEEN | {"and", "or"} if words[1:] else ("and", "or")):
             words.pop(0)
         while words and words[-1].group(0) in ("and", "or"):

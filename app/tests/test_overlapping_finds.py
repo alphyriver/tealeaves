@@ -35,8 +35,11 @@ def _apply(text: str, *finds) -> str:
     ("zorbina in japan now", "zorbina", "zorbina in japan", "Person_001 in [NAME] now"),
     ("zorbina o'quell now", "zorbina", "zorbina o'quell", "Person_001 [NAME] now"),
     ("saw Kit and Zorbina", "Zorbina", "Kit and Zorbina", "saw [NAME] and Person_001"),
+    ("Zorbina 'Jo' Quellmark", "Zorbina", "Zorbina 'Jo' Quellmark", "Person_001 '[NAME]"),
+    ("Zorbina ‘Al’", "Zorbina", "Zorbina ‘Al’", "Person_001 ‘[NAME]’"),
+    ("Zorbina 'D' came", "Zorbina", "Zorbina 'D'", "Person_001 '[NAME]' came"),
 ], ids=["inside", "lower case", "at the end", "both sides", "Chinese", "two lines", "no words over", "'s", "and", "surname's",
-        "'ll", "'S", "a short surname", "in", "o'", "and before"])
+        "'ll", "'S", "a short surname", "in", "o'", "and before", "in quotes", "in curly quotes", "one letter in quotes"])
 def test_a_known_part_of_a_longer_find(text, known, found, out):
     assert _apply(text, (known, "person", "Person_001", "known"), (found, "person", "Person_007", "name_model")) == out
 
