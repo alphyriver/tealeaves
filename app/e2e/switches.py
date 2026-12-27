@@ -143,7 +143,7 @@ class Switches(Checks):
                    p.locator("[data-count]").inner_text())
         self.shot(p, f"selected-{width}")
         p.locator("#pickbar").get_by_role("button", name="Pull", exact=True).click()
-        p.wait_for_selector("#done")
+        p.wait_for_selector("#done:focus")  # the address ends in #done, so the browser moves the focus there
         self.check("Pull does all three and says so where the focus is", self.pulled(*[f"Contact {i:02}" for i in range(1, 61)]) == 4
                    and p.locator("#done").inner_text() == "3 chats are pulled from the next pull on."
                    and p.evaluate("document.activeElement.id") == "done", p.locator("#done").inner_text())
@@ -162,6 +162,8 @@ class Switches(Checks):
         p.wait_for_selector("#chats-said >> text=Contact 01 is included again.")
         self.check("Include again brings the switch back, with the focus on it", self.switch(p, "Contact 01").evaluate(
             "(el) => el === document.activeElement && !el.checked"), p.evaluate("document.activeElement.outerHTML")[:90])
+        # selection.js ticks the row that came back once htmx has settled, a moment after the words are there (#418)
+        self.until(p, "!!document.querySelector('#chatlist tr input[type=checkbox]:not([role=switch]):checked')")
         self.check("and the row is still selected", row.get_by_role("checkbox").is_checked()
                    and p.locator("[data-count]").inner_text() == "1 selected")
         p.context.close()

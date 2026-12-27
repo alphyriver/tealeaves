@@ -29,7 +29,22 @@
 {%- if m.latest %}{{ ', the latest' if m.count > 1 }} on {{ m.latest.strftime('%-d %b %Y') }}{% endif %}.</p>{% endif -%}
 {%- endmacro %}
 
+{# How a line was made, from check_status.tag: the tag and, where models were compared, the sample and the day of the last check (#290). #}
+{% macro tagged(t) -%}
+<span class="tagline"><span class="tag {{ t[1] }}">{{ t[0] }}</span>{% if t[2] %} <span class="basis">{{ t[2] }}</span>{% endif %}</span>
+{%- endmacro %}
+
 {# How far the metrics a section shows have been checked (#36), from check_status.line: one line that stands on its own. #}
 {% macro checked(c) -%}
 {%- if c %}<p class="muted checked" data-status="{{ c.status }}">{{ c.text }}</p>{% endif -%}
+{%- endmacro %}
+
+{# A section's heading with the tag that says how it was made beside it (#286): level is h2 or h3, c a line of check_status.person_lines. #}
+{% macro titled(level, title, c) -%}
+<div class="titled"><{{ level }}>{{ title }}</{{ level }}>{% if c %}{{ tagged(c.tag) }}{% endif %}</div>
+{%- endmacro %}
+
+{# The rest of what the tag stands for, folded: the model, prompt and runs, and what the check compared. #}
+{% macro how_made(title, made, c) -%}
+<details class="folded howmade"><summary>How this was made<span class="visually-hidden">: {{ title }}</span></summary>{{ made_by(made) }}{{ checked(c) }}</details>
 {%- endmacro %}

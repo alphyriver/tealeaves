@@ -8,9 +8,10 @@ nothing: models are set in files, and each role names the line and the command t
 from __future__ import annotations
 
 import os
+import re
 import time
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any
 from urllib.parse import urlparse
 
@@ -18,6 +19,7 @@ from . import config as cfg, health
 from .privacy import gate
 
 KEY = "models"             # the worker's record, in app state
+BUNDLED = "bundled"        # the record's word for the Ollama of the compose files, which a command here can reach
 SERVER_SECONDS = 300       # how often the worker asks the model server which models it has
 GATEWAY_TIMEOUT = 600      # seconds the gateway waits for an answer as shipped (request_timeout in its config)
 TIMEOUT_LINE = "LLM_REQUEST_TIMEOUT"
@@ -30,8 +32,7 @@ LINES = {
     "local-embed": ("LLM_EMBED", "ollama/bge-m3"),
     "outside-reader": ("LLM_OUTSIDE", "anthropic/claude-sonnet-5-5"),
 }
-GATEWAY_COMMAND = "docker compose up -d --force-recreate litellm"  # it reads its lines only when its container is made
-APP_COMMAND = "docker compose up -d"
+COMMAND = "docker compose up -d"  # makes a new container of each service whose settings changed, the gateway too
 
 STATES = {"ready": "Ready", "off": "Turned off", "unset": "Not set up", "failing": "Failing",
           "restart": "Waiting for a restart", "unknown": "Not known yet"}
@@ -74,91 +75,136 @@ def record(conn, c, routes: list[dict] | None) -> None:
     from . import runs
     if routes is None:
         return
-    mine = [{"alias": r.get("alias"), "model": r.get("model"), "place": gate.route_place(r)} for r in routes]
+    mine = [{"alias": r.get("alias"), "model": r.get("model"), "place": _place(r, gate.gateway_place(c))} for r in routes]
     old = cfg.get_state(conn, KEY) or {}
     age = time.time() - float(old.get("at") or 0)
     known = old.get("routes") or []
     if ([{k: v for k, v in r.items() if k != "has"} for r in known] == mine and age < SERVER_SECONDS
             and all(r.get("has") is not False for r in known)):  # one that is missing may be there by now
         return
-    served = runs.model_server_models(c)
-    kind, url = runs.model_server(c)
+    try:
+        served, (kind, url) = runs.model_server_models(c), runs.model_server(c)
+    except ValueError:  # llm.model_server.kind isn't one: what it has isn't known, and the worker's pass goes on
+        served, kind, url = None, "", ""
+    ids = c.get("llm.model_server.ids") or {}
     for r, route in zip(mine, routes):
-        r["has"] = _has(served, url, route)
+        r["has"] = _has(served, url, route, ids.get(route.get("alias")))
+    if kind == "ollama" and url == runs.BUNDLED_OLLAMA:
+        kind = BUNDLED
     if known != mine or age >= gate.RECORD_REFRESH_SECONDS:
         cfg.set_state(conn, KEY, {"routes": mine, "server": kind, "at": time.time()})
 
 
-def _has(served: dict | None, url: str, route: dict) -> bool | None:
-    """Whether the model server lists the model a route goes to; None when it isn't that server's, or it didn't say."""
-    if served is None or urlparse(str(route.get("api_base") or "")).netloc != urlparse(url).netloc:
+def _place(route: dict, gateway: str) -> str:
+    """Where a route's model runs, for a text that goes through a gateway at that place: what it passes on has left your
+    network when it is outside, and may have when nobody here can say where it is."""
+    place = gate.route_place(route)
+    return place if gateway == "lan" else "outside" if "outside" in (gateway, place) else "unknown"
+
+
+def _has(served: dict | None, url: str, route: dict, own_id: str | None = None) -> bool | None:
+    """Whether the model server lists the model a route goes to, under own_id (llm.model_server.ids) where that is set.
+    None when it isn't that server's, or it didn't say: one with a single model may list it under a name of its own and
+    answer to any."""
+    try:
+        if served is None or urlparse(str(route.get("api_base") or "")).netloc != urlparse(url).netloc:
+            return None
+    except ValueError:  # not an address, such as an IPv6 one with a bracket missing: the worker's pass goes on
         return None
-    name = str(route.get("model") or "").split("/", 1)[-1]
-    return name in served["models"] or f"{name}:latest" in served["models"]
+    name, there = str(own_id or str(route.get("model") or "").split("/", 1)[-1]), served["models"]
+    if name in there or f"{name}:latest" in there:
+        return True
+    return None if served.get("kind") != "ollama" and len(there) == 1 else False
 
 
 def _routes(conn) -> tuple[dict[str, dict], str, bool]:
-    """({alias: its route}, the kind of model server, whether the record is current)."""
+    """({alias: its route}, the kind of model server, whether the record is current). A name that goes to several models
+    counts as outside when one of them is, as the gate has it, and as missing when one of them is."""
     rec = cfg.get_state(conn, KEY) or {}
     fresh = 0 <= time.time() - float(rec.get("at") or 0) <= gate.RECORD_MAX_SECONDS
-    return {r["alias"]: r for r in rec.get("routes") or []}, rec.get("server") or "", fresh
+    out: dict[str, dict] = {}
+    for r in rec.get("routes") or []:
+        if (one := out.get(r["alias"])) is None:
+            out[r["alias"]] = dict(r)
+            continue
+        one["model"] = " and ".join(sorted({*str(one["model"]).split(" and "), str(r["model"])}))
+        one["place"] = next((p for p in ("outside", "unlisted", "unknown") if p in (one["place"], r["place"])), "lan")
+        one["has"] = False if False in (one["has"], r["has"]) else one["has"] and r["has"]
+    return out, rec.get("server") or "", fresh
 
 
 # ---------------------------------------------------------------- where a model is set
 
-def older_install() -> bool:
-    """app/docker-compose.yml, whose settings are in config.yaml and the gateway's in a file of its own. The compose
-    file in docker/ names no config.yaml and sets everything in .env."""
-    return "TEALEAVES_CONFIG" in os.environ
-
-
 def _gateway_line(alias: str, model: str) -> dict:
     """Where the model behind a gateway name is set."""
-    if older_install() or alias not in LINES:
+    if cfg.older_install() or alias not in LINES:
         path = os.environ.get("LITELLM_CONFIG") or "./litellm/config.yaml"
         return {"source": f"The {alias} entry in {path} sets it.", "file": path,
                 "line": f"model: {model or LINES.get(alias, ('', 'provider/model'))[1]}",
                 "commands": ["docker compose restart litellm"]}
     name, shipped = LINES[alias]
-    return {"source": f"{name} in .env sets it." if os.environ.get(name) else f"It is the default, as {name} isn't set.",
+    return {"source": f"{name} sets it." if os.environ.get(name) else f"It is the default, as {name} isn't set.",
             "file": ".env", "line": f"{name}={os.environ.get(name) or model or shipped}",
-            "commands": [GATEWAY_COMMAND]}
+            "commands": [COMMAND]}
 
 
-def _config_line(c, key: str, value: Any, command: str = APP_COMMAND) -> dict:
-    """Where a config key is set: the environment when that sets it, else config.yaml on an install that has one."""
+def _config_line(c, key: str, value: Any, command: str = COMMAND) -> dict:
+    """Where a config key is set, and the .env line that changes it. That line wins over config.yaml on an install that
+    has one, and makes a new container of each service that reads it."""
     text = "true" if value is True else str(value)
     if key in c.env:
         return {"source": f"{c.env[key]} in the server's environment sets it.", "file": ".env", "line": f"{c.env[key]}={text}",
                 "commands": [command]}
-    if older_install():
+    if cfg.older_install():
         in_file = cfg.get_path(cfg.load_yaml(), key) != cfg.get_path(cfg.DEFAULTS, key)
-        return {"source": f"{key} in config.yaml sets it." if in_file else "It is the default.", "file": "config.yaml",
-                "line": f"{key}: {text}", "commands": [command, "docker compose restart worker"]}
-    name = cfg.env_name(key)
-    return {"source": f"It is the default, as {name} isn't set.", "file": ".env", "line": f"{name}={text}",
-            "commands": [command]}
+        source = f"{key} in config.yaml sets it, and a line in .env wins over that." if in_file else "It is the default."
+    else:
+        source = f"It is the default, as {cfg.env_name(key)} isn't set."
+    return {"source": source, "file": ".env", "line": f"{cfg.env_name(key)}={text}", "commands": [command]}
 
 
 # ---------------------------------------------------------------- what the jobs last did
+
+NO_FAILURE = "payload rejected by you|you rejected this payload|a newer copy is queued"  # what else ends a job as failed
+
 
 def _last_call(conn, where: str, *args) -> datetime | None:
     return conn.execute(f"SELECT max(at) FROM llm_usage WHERE valid IS NOT FALSE AND {where}", args).fetchone()[0]
 
 
-def _failed(conn, types: list[str], since: datetime | None) -> str | None:
-    """Why the newest job of these types failed for good, when nothing has worked since: the first line."""
+def _search_failed(c) -> str:
+    """How the error of a job starts that stopped at the search model, before it asked its own: a pattern."""
+    return rf"^(embeddings [0-9]|the embedding model |nothing was sent, because.*{re.escape(_local(c)[1])})"
+
+
+def _failed(conn, types: list[str], since: datetime | None, sent: bool = False, like: str = "", unlike: str = "") -> str | None:
+    """Why the newest job of these types failed for good, when nothing has worked since: the first line. One that you
+    declined, that a newer copy replaced or whose work was done since says nothing about the model. sent: whether it
+    had been sent to the outside model, whatever its route is by now. like, unlike: patterns for the error."""
     row = conn.execute(
-        """SELECT last_error FROM jobs WHERE type = ANY(%s) AND status = 'failed'
-             AND finished_at > coalesce(%s::timestamptz, '-infinity') ORDER BY finished_at DESC LIMIT 1""",
-        (types, since)).fetchone()
+        """SELECT last_error FROM jobs f WHERE type = ANY(%s) AND status = 'failed'
+             AND finished_at > coalesce(%s::timestamptz, '-infinity') AND coalesce(last_error, '') !~ %s
+             AND NOT EXISTS (SELECT 1 FROM jobs d WHERE d.dedupe_key = f.dedupe_key AND d.id > f.id AND d.status = 'done')
+             AND EXISTS (SELECT 1 FROM outbound_log o WHERE o.job_id = f.id AND o.destination = 'outside') = %s
+             AND coalesce(last_error, '') ~* %s AND (%s = '' OR coalesce(last_error, '') !~* %s)
+           ORDER BY finished_at DESC LIMIT 1""", (types, since, NO_FAILURE, sent, like, unlike, unlike)).fetchone()
     return ((row[0] or "").strip().splitlines() or ["The last job failed."])[0][:240] if row else None
 
 
-def _through_gateway(role: Role, conn, alias: str, routes: dict, server: str, fresh: bool) -> Role:
+def _local(c) -> tuple[str, str]:
+    """The gateway's names for the models that your own server runs all day; health.state() is about that server."""
+    return c.get("analysis.models.local") or "local-reader", c.get("analysis.models.embed") or "local-embed"
+
+
+def _worked_today(role: Role) -> bool:
+    """A server that isn't Ollama may answer to names it doesn't list."""
+    return role.last is not None and (datetime.now(timezone.utc) - role.last).total_seconds() < 86400
+
+
+def _through_gateway(role: Role, conn, c, alias: str, routes: dict, server: str, fresh: bool) -> Role:
     """Fill in what is common to the models behind the gateway: the model, where it runs, and what is wrong with it."""
     route = routes.get(alias) or {}
-    given = os.environ.get(LINES[alias][0]) if alias in LINES and not older_install() else None
+    given = os.environ.get(LINES[alias][0]) if alias in LINES and not cfg.older_install() else None
     model = str(route.get("model") or "")
     role.model = short(model or given or _shipped(alias))
     role.where = {"lan": "Your own server, through the model gateway",
@@ -174,18 +220,21 @@ def _through_gateway(role: Role, conn, alias: str, routes: dict, server: str, fr
         role.state, role.note = "unset", f"The model gateway has no model named {alias}."
     elif given and given != model:
         role.state = "restart"
-        role.note = f".env says {given}, but the model gateway still runs {model}. Run the command under Change it."
-    elif route.get("has") is False:
+        role.note = f"{LINES[alias][0]} says {given}, but the model gateway still runs {model}. Run the command under Change it."
+    elif alias in _local(c) and health.state(conn)["down_since"]:
+        role.state, role.note = "failing", "The model server isn't answering. Its jobs wait, and carry on once it does."
+    elif route.get("has") is False and not (server not in (BUNDLED, "ollama") and _worked_today(role)):
         role.state = "failing"
-        role.note = "The model server doesn't have this model." + (
-            f" Download it with docker compose exec ollama ollama pull {short(model)}" if server == "ollama" else
-            " Check the name, or add the model there.")
+        role.note = "The model server doesn't have this model. " + (
+            f"Download it with docker compose exec ollama ollama pull {short(model)}" if server == BUNDLED else
+            f"Download it there with ollama pull {short(model)}" if server == "ollama" else
+            "Check the name, or add the model there.")
     return role
 
 
 def _shipped(alias: str) -> str:
     """The model behind a name as shipped, where the .env line that would change it can be seen; "" otherwise."""
-    return LINES[alias][1] if alias in LINES and not older_install() else ""
+    return LINES[alias][1] if alias in LINES and not cfg.older_install() else ""
 
 
 def short(model: str) -> str:
@@ -199,7 +248,7 @@ def roles(conn, c) -> list[Role]:
     """Every role a model has, in the order the page shows them."""
     routes, server, fresh = _routes(conn)
     return [_reader(conn, c, routes, server, fresh), _embeddings(conn, c, routes, server, fresh),
-            _comparison(conn, routes, server, fresh), _outside(conn, c, routes, server, fresh), *_scoring(conn, c),
+            _comparison(conn, c, routes, server, fresh), _outside(conn, c, routes, server, fresh), *_scoring(conn, c),
             _names(c), _reviewer(conn, c)]
 
 
@@ -210,18 +259,26 @@ def _reader(conn, c, routes, server, fresh) -> Role:
                 effect="Everything written from then on uses the new model. What is already written stays until it is "
                        "next made again.")
     role.last = _last_call(conn, "route = 'local' AND model = %s AND job_type IS DISTINCT FROM 'embed'", alias)
-    _through_gateway(role, conn, alias, routes, server, fresh)
+    _through_gateway(role, conn, c, alias, routes, server, fresh)
     down = health.state(conn)["down_since"]
-    mine = [j for j in cfg.JOB_TYPES_WITH_ROUTE if cfg.route(c, j) == "local"]
-    if role.state in ("ready", "unknown") and down:
+    mine = [j for j in (*cfg.JOB_TYPES_WITH_ROUTE, *cfg.OWN_MODEL_ONLY.values()) if cfg.route(c, j) == "local"]
+    if role.state == "unknown" and down:
         role.state, role.note = "failing", "The model server isn't answering. Its jobs wait, and carry on once it does."
-    elif role.state == "ready" and (why := _failed(conn, mine, role.last)):
+    elif role.state == "ready" and (why := _failed(conn, mine, role.last, unlike=_search_failed(c))):
         role.state, role.note = "failing", why
     if gate.reader_outside(c):
         role.note = (role.note + " " if role.note else "") + (
-            "It is at an address outside your network, so it reads stand-ins only, the extra check doesn't run and the "
+            ("The model gateway" if gate.gateway_outside(c) else "It") + " is at an address outside your network, so it reads stand-ins only, the extra check doesn't run and the "
             "reviewing model's label tasks wait.")
     return role
+
+
+# Why nothing is sent to the search model (#408), by what gate.embedding_refused says.
+REFUSED = {"gateway": "The model gateway is at an address outside your network",
+           "gateway_unknown": "The model gateway's own address can't be looked up from here",
+           "outside": "It runs at an address outside your network",
+           "unlisted": "The model gateway doesn't say where it runs",
+           "unknown": "Its address can't be looked up from here"}
 
 
 def _embeddings(conn, c, routes, server, fresh) -> Role:
@@ -232,17 +289,25 @@ def _embeddings(conn, c, routes, server, fresh) -> Role:
     if not c.get("analysis.embeddings", True):
         role.state, role.note = "off", f"{cfg.env_name('analysis.embeddings')} is false, so questions find no conversations."
     role.last = _last_call(conn, "route = 'local' AND model = %s AND job_type = 'embed'", alias)
-    _through_gateway(role, conn, alias, routes, server, fresh)
-    if role.state == "ready" and (why := _failed(conn, ["embed_sessions"], role.last)):
-        role.state, role.note = "failing", why
+    _through_gateway(role, conn, c, alias, routes, server, fresh)
+    if role.state != "off" and (refused := gate.embedding_refused(conn, c)):
+        fix = role.note + " " if role.state in ("unset", "restart") else ""   # it says what to do about it
+        role.state = role.state if fix else "failing"
+        role.note = f"{fix}{REFUSED[refused]}, so nothing is sent to it, and questions and search by meaning are off."
+    elif role.state == "ready":
+        asked = [*cfg.JOB_TYPES_WITH_ROUTE, *cfg.OWN_MODEL_ONLY.values()]   # these can stop at it, like a question
+        if why := _failed(conn, ["embed_sessions"], role.last) or _failed(conn, asked, role.last, like=_search_failed(c)):
+            role.state, role.note = "failing", why
     return role
 
 
-def _comparison(conn, routes, server, fresh) -> Role:
+def _comparison(conn, c, routes, server, fresh) -> Role:
     role = Role("comparison", "Second reading model", "Used only while you compare two models.",
                 never="Not used yet: no comparison has run", effect="Only the next comparison uses it.")
-    role.last = _last_call(conn, "route = 'local' AND model = %s", COMPARISON)
-    _through_gateway(role, conn, COMPARISON, routes, server, fresh)
+    role.last = conn.execute(  # model-bakeoff keeps no usage: its comparison is a batch on the Checks page
+        """SELECT max(created_at) FROM check_batches WHERE purpose = 'model'
+             AND EXISTS (SELECT 1 FROM jsonb_each(sides) s WHERE s.value->>'label' = %s)""", (COMPARISON,)).fetchone()[0]
+    _through_gateway(role, conn, c, COMPARISON, routes, server, fresh)
     if role.state == "failing":  # nothing waits for it
         role.state = "unset"
     return role
@@ -253,16 +318,16 @@ def _outside(conn, c, routes, server, fresh) -> Role:
     role = Role("outside", "Outside model", "Does the jobs you choose under Sharing in place of your reading model. It "
                 "gets stand-ins such as Person_001, never names.",
                 effect="The next request uses it. What the earlier model wrote stays. The key for its provider goes in "
-                       "secrets/outside_model_api_key.")
+                       + ("app/secrets/outside_model_api_key." if cfg.older_install() else
+                          ".env, as OUTSIDE_MODEL_API_KEY."))
     theirs = [j for j in cfg.JOB_TYPES_WITH_ROUTE if cfg.route(c, j) == "outside"]
     if not cfg.outside_enabled(c):
         role.state, role.note = "off", "Nothing is sent to an outside model."
     elif not theirs:
         role.state, role.note = "off", "Sending is allowed, but no job is set to use it."
     role.last = _last_call(conn, "route = 'outside'")
-    _through_gateway(role, conn, alias, routes, server, fresh)
-    role.commands = [APP_COMMAND, *role.commands]  # the first copies a new key in
-    if role.state == "ready" and (why := _failed(conn, theirs, role.last)):
+    _through_gateway(role, conn, c, alias, routes, server, fresh)
+    if role.state == "ready" and (why := _failed(conn, theirs, role.last, sent=True)):
         role.state, role.note = "failing", why
     return role
 
@@ -293,11 +358,12 @@ def _scoring(conn, c) -> list[Role]:
         if lists:
             role.model = "A short word list" if id_ == "sentiment" else ""
             role.state = "ready" if id_ == "sentiment" else "off"
+            role.last = role.last if id_ == "sentiment" else None
             role.note = f"The worker uses a word list, which needs no GPU, because {_backend_source(c)}. The model set " \
                         "here isn't used."
         elif not value:
             role.state, role.last = "unset", None
-            role.note = "Optional. Set one up names a model that works."
+            role.note = "Optional. A model that works is under Set one up."
         if role.state == "ready" and why:
             role.state, role.note = "failing", why
         out.append(role)
@@ -353,22 +419,22 @@ def _reviewer(conn, c) -> Role:
 def timeouts(c) -> dict:
     """Seconds one request to a model may take: the app's limit, the gateway's, and the lower of the two, which is
     the one that applies. The gateway's is read from the .env line that sets it, or taken as shipped."""
-    app = int(float(c.get("llm.timeout_seconds") or GATEWAY_TIMEOUT))
-    try:
-        gateway = int(os.environ.get(TIMEOUT_LINE) or GATEWAY_TIMEOUT)
+    app, older = int(float(c.get("llm.timeout_seconds") or GATEWAY_TIMEOUT)), cfg.older_install()
+    try:  # the gateway of an older install reads its own file, never this line
+        gateway = int(not older and os.environ.get(TIMEOUT_LINE) or GATEWAY_TIMEOUT)
     except ValueError:
         gateway = GATEWAY_TIMEOUT
-    older = older_install()
     return {"app": app, "gateway": gateway, "applies": min(app, gateway), "over": app > gateway,
             "shipped": older or not os.environ.get(TIMEOUT_LINE),
             "file": (os.environ.get("LITELLM_CONFIG") or "./litellm/config.yaml") if older else ".env",
             "line": f"request_timeout: {app}" if older else f"{TIMEOUT_LINE}={app}",
-            "command": "docker compose restart litellm" if older else GATEWAY_COMMAND}
+            "command": "docker compose restart litellm" if older else COMMAND}
 
 
 def reader_words(conn, c) -> str:
     """The reader's model in a few words, for the list of sections."""
     alias = c.get("analysis.models.local") or "local-reader"
     routes, _server, _fresh = _routes(conn)
-    model = (routes.get(alias) or {}).get("model") or os.environ.get("LLM_READER") or _shipped(alias)
+    model = (routes.get(alias) or {}).get("model") or (
+        not cfg.older_install() and alias in LINES and os.environ.get(LINES[alias][0])) or _shipped(alias)
     return f"{short(str(model))} writes summaries" if model else "Which model does what"

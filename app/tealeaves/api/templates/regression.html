@@ -59,7 +59,7 @@
 {% set st = rep.get('status') %}{% if st %}
 <section class="wide" data-key="status">
 <h2>How far each metric is checked</h2>
-<p class="key">The status of each metric as of the newest run on each side: Descriptive, AI not checked, Models agree or Models disagree. A change is reported, never a break.</p>
+<p class="key">The status of each metric as of the newest run on each side. A change is reported, never a break.</p>
 {% if st.changed %}<table class="regression phone-rows" aria-label="Status changes"><tr><th>Metric</th><th>Before</th><th>After</th></tr>
 {% for x in st.changed %}<tr><td class="lead">{{ x.name }}</td><td data-label="Before">{{ x.before }}</td><td data-label="After">{{ x.after }}</td></tr>{% endfor %}</table>
 {% else %}<p class="prose">No status changed between the two sides, across {{ st.metrics }} metrics.</p>{% endif %}

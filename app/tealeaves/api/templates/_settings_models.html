@@ -19,9 +19,9 @@
 <div class="how">
 <p><span class="tag{{ ' agree' if r.state == 'ready' else ' bad' if r.state == 'failing' else ' model' if r.state in ('restart', 'unknown') }}">{{ r.words }}</span></p>
 {% if r.model %}<p class="which">{{ r.model }}</p>{% endif %}
-{% if r.where %}<p class="note">{{ r.where }}</p>{% endif %}
-{% if r.last or r.never and r.state not in ('unset', 'off') %}<p class="note">{% if r.last %}Last used {{ r.last }}{% else %}{{ r.never }}{% endif %}</p>{% endif %}
-{% if r.note %}<p class="{{ 'warn' if r.state in ('failing', 'restart') else 'note' }}">{{ r.note }}</p>{% endif %}
+{% if r.where %}<p class="default">{{ r.where }}</p>{% endif %}
+{% if r.last or r.never and r.state not in ('unset', 'off') %}<p class="default">{% if r.last %}Last used {{ r.last }}{% else %}{{ r.never }}{% endif %}</p>{% endif %}
+{% if r.note %}<p class="{{ 'warn' if r.state in ('failing', 'restart') else 'default' }}">{{ r.note }}</p>{% endif %}
 </div>
 </div>
 {% endfor %}
@@ -37,7 +37,7 @@
 </div>
 <div class="how">
 <p class="which">{{ '{:,}'.format(timeouts.applies) }} seconds</p>
-<p class="note">The app waits {{ '{:,}'.format(timeouts.app) }} seconds, the model gateway {{ '{:,}'.format(timeouts.gateway) }}{{ ' as shipped' if timeouts.shipped }}.</p>
+<p class="default">The app waits {{ '{:,}'.format(timeouts.app) }} seconds, the model gateway {{ '{:,}'.format(timeouts.gateway) }}{{ ' as shipped' if timeouts.shipped }}.</p>
 {% if timeouts.over %}<p class="warn">The app's limit is higher than the gateway's, so the gateway stops a long answer first.</p>{% endif %}
 </div>
 </div>

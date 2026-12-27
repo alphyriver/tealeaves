@@ -70,12 +70,13 @@ TEALEAVES__LLM__MODEL_SERVER__URL=http://192.168.1.20:8080
 - The readers need at least 16,384 tokens of context, set on your server.
 - The embedding model must give 1024-dimension vectors, as bge-m3 does, and be served with embeddings on
     (`--embeddings` for llama-server).
-- If the server needs a key, put it in `secrets/model_server_api_key`.
+- If the server needs a key, set it as `MODEL_SERVER_API_KEY`.
 - `TEALEAVES__LLM__MODEL_SERVER__URL` is the same server, with or without `/v1`. Each model job records which models it
     had: llama-server in router mode gives the settings that pick the weights and shape the output, a single-model
     llama-server gives size, parameter count and quantisation, and other servers may give only the model id.
-- Keep it on your own network. When the reader's address is outside it, the app treats that model as an outside one: it
-    reads stand-ins only, and nothing is sent to an outside model or the reviewing model
+- Keep it on your own network, and the model gateway too. When the reader's address or the gateway's is outside it, the app treats that model as an outside one: it
+    reads stand-ins only, and nothing is sent to an outside model or the reviewing model. When the embedding model's address
+    or the gateway's is outside it, nothing is sent to that model, so questions and search by meaning are off
     ([privacy](../reference/privacy.md#how-pseudonymising-works)).
 
 ### With app/docker-compose.yml
@@ -130,10 +131,13 @@ breaks a tie. The command also prints seconds per summary and how many answers w
 The reviewing model is an AI client that you connect ([how](../guides/outside-models-and-mcp.md#checks-by-the-reviewing-model)).
 Without one, the command still gives the speed and the failed answers.
 
-To switch, set `LLM_READER` in `.env` to the better model and run `docker compose up -d --force-recreate litellm`: the
-gateway reads the `LLM_*` lines only when its container is made. With `app/docker-compose.yml`, change the `local-reader`
-line in LiteLLM's file and run `docker compose restart litellm`. New summaries then come from the new model; those already
-written stay.
+To switch, set `LLM_READER` in `.env` to the better model and run `docker compose up -d`. With `app/docker-compose.yml`,
+change the `local-reader` line in LiteLLM's file and run `docker compose restart litellm`. New summaries then come from the
+new model; those already written stay.
+
+Another embedding model (`LLM_EMBED`) is put in place the same way. The worker notices it within five minutes and makes the
+search index again in the background. Until that is done, a question finds only the conversations already indexed by the
+new model, and the Ask page says how many those are. Summaries and other results stay as they are.
 
 ## Faster mood scoring
 

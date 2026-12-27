@@ -267,16 +267,18 @@ def test_the_outside_route_needs_the_outbound_gate(make):
 
 # ---------- embeddings ----------
 
+@pytest.mark.usefixtures("models_here")
 def test_embeddings_come_back_in_input_order_and_are_recorded(make):
     conn = Conn()
     gw = Gateway(httpx.Response(200, json={
         "data": [{"index": 1, "embedding": [0.2]}, {"index": 0, "embedding": [0.1]}],
         "usage": {"prompt_tokens": 7}}))
     assert make(gw, conn).embed(["a", "b"]) == [[0.1], [0.2]]
-    assert gw.bodies()[0] == {"model": "local-embed", "input": ["a", "b"]}
+    assert gw.bodies()[0] == {"model": "local-embed", "input": ["a", "b"], "disable_fallbacks": True}
     assert conn.rows[0][:7] == ("local", "local-embed", "embed", 7, None, None, None) and conn.rows[0][7] >= 0
 
 
+@pytest.mark.usefixtures("models_here")
 def test_embeddings_when_the_gateway_is_down_or_refuses(make):
     with pytest.raises(llm_mod.ModelServerDown):
         make(Gateway(httpx.ConnectError("no"))).embed(["a"])

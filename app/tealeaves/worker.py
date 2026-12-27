@@ -8,15 +8,16 @@ post_import (cpu) -> sessions rebuilt for changed chats -> classify (gpu) -> rol
 """
 from __future__ import annotations
 
+import json
 import logging
 import threading
 import time
 import traceback
 
 from . import config as cfg
-from . import check_jobs, check_status, db, health, jobs, logs, models, rebuild, runs
+from . import check_jobs, check_status, db, embedding, health, jobs, logs, models, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
-from .llm import LLM, ModelServerDown, ModelTooSlow, embed_alias
+from .llm import LLM, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown, embed_alias
 from .metrics import push
 from .privacy import gate, outbound
 
@@ -82,12 +83,10 @@ def h_metrics_push(conn, c, job_id, scope):
 
 
 def _queue_indexing(conn, c) -> None:
-    """Index summaries that have no vector made from them, at start: after the upgrade that records which summary a
-    vector was made from (#278), nothing else would until the next import."""
-    if c.get("analysis.embeddings", True) and conn.execute(
-            """SELECT 1 FROM findings f WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
-                 SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
-                   AND e.finding_id = f.id) LIMIT 1""", (embed_alias(c),)).fetchone():
+    """Index summaries that have no vector made from them: at start, as after the upgrade that records which summary a
+    vector was made from (#278) nothing else would until the next import, and once the embedding model is on your
+    network again (#408). The CPU queue's first pass looks whether another embedding model is in place (#390)."""
+    if c.get("analysis.embeddings", True) and embedding.unindexed(conn, embed_alias(c)):
         jobs.enqueue(conn, "embed_sessions", {}, priority=95)
 
 
@@ -200,7 +199,7 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
     restarting, say) doesn't end the loop: it reconnects, puts the job it was on back, and carries on (#236)."""
     ran = 0
     conn = db.connect()
-    state = {"budget_checked": 0.0}
+    state = {"budget_checked": 0.0, "embedding_checked": 0.0}
     tries = 0
     while not stop.is_set():
         try:
@@ -220,9 +219,20 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
     return ran
 
 
+def _queue_ungrouped(conn, c) -> None:
+    """Group the topics that stayed ungrouped because their names couldn't be embedded (#408). The job starts from the
+    stored topics, so no model reads the summaries a second time. Topics of another route than the one set now wait
+    for the run that makes them again."""
+    for (pid,) in conn.execute(
+            """SELECT DISTINCT person_id FROM findings WHERE kind = 'topic' AND superseded_by IS NULL
+                 AND route = %s AND input_ref->'fit' ? 'grouping_failed' ORDER BY person_id""",
+            (cfg.route(c, "topics"),)).fetchall():
+        jobs.enqueue(conn, "topics", {"person_id": pid, "group": True}, priority=90)
+
+
 def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
     """One pass of loop(): "ran" a job, "waited" (nothing to do), or "empty" when once=True and nothing is left.
-    state carries when this thread last checked the outside model budget."""
+    state carries when this thread last checked the outside model budget and the embedding model."""
     c = cfg.Config.load(conn)
     conn.commit()
     if queue == "cpu" and time.time() - state["budget_checked"] > 60:  # one thread is enough
@@ -231,9 +241,23 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
             log.info("the outside model budget has room again: %s waiting requests queued", n)
         if (n := outbound.release_gate_waits(conn, c)):
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
-        if (routes := runs.litellm_routes(c)) is not None:
+        routes = runs.litellm_routes(c)
+        if routes is not None or gate.gateway_outside(c):
             gate.record_place(conn, c, routes)  # where your own model runs, for the web app and MCP server (#102)
-            models.record(conn, c, routes)      # which model each name goes to, for the Models page (#391)
+        models.record(conn, c, routes)  # which model each name goes to, for the Models page (#391)
+        if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
+            health.gateway_answered(conn)  # it was asked, and it answered
+        # What went without the embedding model while nothing was sent to it (#408). The note goes only if it is still
+        # the one read here: a job that just wrote a newer one may have stored nothing yet, and is seen to next time.
+        if place == "lan" and (note := cfg.get_state(conn, gate.SKIPPED_KEY)) and conn.execute(
+                "DELETE FROM settings WHERE key = %s AND value = %s",
+                (f"state.{gate.SKIPPED_KEY}", json.dumps(note))).rowcount:
+            _queue_indexing(conn, c)
+            _queue_ungrouped(conn, c)
+        conn.commit()
+    if queue == "cpu" and time.time() - state["embedding_checked"] > embedding.CHECK_SECONDS:
+        state["embedding_checked"] = time.time()
+        embedding.check(conn, c)  # another model behind the embedding alias: its index starts now (#390)
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
     leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
@@ -268,7 +292,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
         finish_run(conn, run_id, "done", res)
         jobs.finish(conn, job_id, "done")
-        if job_type in jobs.MODEL_TYPES:
+        # One that stopped early, or had nothing to index, may have asked no model.
+        if job_type in jobs.MODEL_TYPES and "skipped" not in (res or {}) and (res or {}).get("embedded") != 0:
             health.mark_ok(conn)
         conn.commit()
         log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)
@@ -286,11 +311,22 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         jobs.hold(conn, job_id, "waiting_gate", str(e))
         conn.commit()
         log.info("[%s] %s %s", queue, job_type, e)
+    except PlaceUnknown as e:  # the gateway answered, and other models may too: only this job waits, for a while (#408)
+        conn.rollback()
+        over = jobs.waited_for_address(conn, job_id)
+        finish_run(conn, run_id, "failed" if over else "held", {"error" if over else "reason": str(e)})
+        if over:
+            jobs.finish(conn, job_id, "failed", str(e))
+            gate.note_skipped(conn)  # what it was to do is seen to again once the model is back, such as grouping topics
+        else:
+            jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
+        conn.commit()
+        log.warning("[%s] %s job %s %s: %s", queue, job_type, job_id, "failed" if over else "waits", e)
     except ModelServerDown as e:
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
         jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
-        health.mark_down(conn, str(e))
+        health.mark_down(conn, str(e), e.gateway)
         conn.commit()
         log.warning("[%s] %s waits: %s", queue, job_type, e)
     except outbound.SourceGone as e:  # deleted while the model read it: nothing was stored or sent (#307)
@@ -304,6 +340,12 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         finish_run(conn, run_id, "held", {"reason": str(e)})
         jobs.hold(conn, job_id, "waiting_budget", str(e), budget_tokens=e.tokens)
         conn.commit()
+    except NotOnYourNetwork as e:  # trying again would only be refused again (#408)
+        conn.rollback()
+        finish_run(conn, run_id, "failed", {"error": str(e)})
+        jobs.finish(conn, job_id, "failed", str(e))
+        conn.commit()
+        log.warning("[%s] %s job %s failed: %s", queue, job_type, job_id, e)
     except Exception as e:
         if conn.broken:  # the database went away mid-job: loop() reconnects and puts the job back
             raise

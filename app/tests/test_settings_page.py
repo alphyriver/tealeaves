@@ -60,18 +60,18 @@ def test_six_sections_and_the_first_opens_on_a_computer(conn):
     page = client.get("/settings").text
     nav = page.split('aria-label="Settings sections"')[1].split("</nav>")[0]
     assert re.findall(r'<span class="name">([^<]+)</span>', nav) == [
-        "Account", "Importing", "Analysis", "Sharing", "Models", "Server"]
+        "Account", "Importing", "Schedules", "Analysis", "Sharing", "Models", "Server"]
     assert re.findall(r'<span class="sum">([^<]+)</span>', nav) == [  # what each is set to now
-        "No names, Telegram not connected", "Pulled when you ask", "Tracked people", "Outside model off",
+        "No names, Telegram not connected", "Pulled when you ask", "UTC time", "Tracked people", "Outside model off",
         "qwen2.5:14b writes summaries", "Mostly in config.yaml"]
-    assert 'class="settings wide index"' in page and "Your names" in page and "in six sections" in page
+    assert 'class="settings wide index"' in page and "Your names" in page and "in seven sections" in page
     page = _text(client.get("/settings/sharing").text)
     for words in ["Sending to an outside model", "No, everything stays here", "Asking before a send",
                   "Where each job runs", "Privacy checks",
                   "3 more settings appear when this is Yes: asking before a send, where each job runs and the monthly budget."]:
         assert words in page
     assert client.get("/settings/nope", follow_redirects=False).headers["location"] == "/settings"
-    for old, new in (("you", "account"), ("schedule", "importing"), ("privacy", "sharing")):
+    for old, new in (("you", "account"), ("schedule", "schedules"), ("privacy", "sharing")):
         res = client.get(f"/settings/{old}", follow_redirects=False)
         assert (res.status_code, res.headers["location"]) == (308, f"/settings/{new}")
 
@@ -225,14 +225,14 @@ def test_changed_here_says_what_config_yaml_says_and_can_go_back(conn):
 def test_a_whole_section_can_go_back_to_config_yaml(conn):
     client = _client()
     client.post("/settings/importing", data={"filters.group_size_limit": "120", "filters.include_bots": "on",
-                                             "import.schedule": "04:30"})
+                                             "import.edit_recheck_days": "30"})
     client.post("/settings/account", data={"me.names": "Alex"})
     conn.execute("DELETE FROM jobs")
     conn.commit()
     assert "3 settings in this section differ from config.yaml. The values here win." in _text(client.get("/settings/importing").text)
     res = client.post("/settings/importing/reset", follow_redirects=False)
     assert "3+settings+use+the+config.yaml+value+again.+The+figures+are+being+rebuilt." in res.headers["location"]
-    assert _ui(conn).keys() & {"filters.group_size_limit", "filters.include_bots", "import.schedule", "me.names"} == {"me.names"}
+    assert _ui(conn).keys() & {"filters.group_size_limit", "filters.include_bots", "import.edit_recheck_days", "me.names"} == {"me.names"}
     assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'rollups'").fetchone()[0] == 1
     assert "Nothing+changed." in client.post("/settings/importing/reset", follow_redirects=False).headers["location"]
 
@@ -254,8 +254,9 @@ def test_going_back_asks_first_where_saving_the_same_value_would(conn):
 @needs_db
 def test_when_the_pull_and_the_summaries_run_changes_no_figure(conn):
     client = _client()
-    client.post("/settings/importing", data={"import.schedule": "04:30"})
-    client.post("/settings/analysis", data={"analysis.llm_hours": "01:00-07:00"})
+    client.post("/settings/schedules", data={"import.schedule": "04:30", "analysis.llm_hours": "between",
+                                             "analysis.llm_hours.from": "01:00", "analysis.llm_hours.to": "07:00"})
+    assert _ui(conn) == {"import.schedule": "30 4 * * *", "analysis.llm_hours": "01:00-07:00"}
     assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
 
 
@@ -263,15 +264,15 @@ def test_when_the_pull_and_the_summaries_run_changes_no_figure(conn):
 def test_the_daily_pull_is_a_time(conn):
     from tealeaves import config as cfg
     client = _client()
-    client.post("/settings/importing", data={"import.schedule": "04:30"})
+    client.post("/settings/schedules", data={"import.schedule": "04:30"})
     assert _ui(conn)["import.schedule"] == "30 4 * * *"
-    assert 'value="04:30"' in client.get("/settings/importing").text
-    res = client.post("/settings/importing", data={"import.schedule": "25:00"}, follow_redirects=False)
+    assert 'value="04:30"' in client.get("/settings/schedules").text
+    res = client.post("/settings/schedules", data={"import.schedule": "25:00"}, follow_redirects=False)
     assert "enter+a+time" in res.headers["location"]
     cfg.set_ui_setting(conn, "import.schedule", "0 3 * * 1")
     conn.commit()
-    assert "on the schedule 0 3 * * 1" in _text(client.get("/settings/importing").text)
-    client.post("/settings/importing", data={"import.schedule": ""})
+    assert "on the schedule 0 3 * * 1" in _text(client.get("/settings/schedules").text)
+    client.post("/settings/schedules", data={"import.schedule": ""})
     assert _ui(conn)["import.schedule"] == "0 3 * * 1"  # left alone when no time is picked
 
 

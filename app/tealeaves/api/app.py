@@ -52,7 +52,7 @@ def startup():
     with db.tx() as conn:
         auth.ensure_builtin(conn)
         if auth.builtin_on(conn) and auth.builtin_password() is None:
-            log.warning("the built-in admin can't sign in: secrets/admin_password is missing or too short")
+            log.warning("the built-in admin can't sign in: ADMIN_PASSWORD (the admin_password secret) is missing or too short")
 
 
 @app.get("/healthz")
@@ -72,7 +72,8 @@ for _page in (status, runs, checks, imports, ask, people, you, chats, settings, 
 MOVED = {"/integrations": "/apps", "/telegram": "/import", "/imports/resume": "/import/resume", "/imports": "/import/history",
          "/log": "/findings", "/outbound": "/requests/sent", "/privacy/finds": "/requests/names", "/privacy": "/requests"}
 # Old pages without pages under them; some are a part of a page now.
-MOVED_ALONE = {"/annotations": ("/events", ""), "/approvals": ("/requests", "waiting"), "/preview": ("/requests/checks", "sees")}
+MOVED_ALONE = {"/annotations": ("/events", ""), "/you/owed": ("/you/follow-ups", ""),
+               "/approvals": ("/requests", "waiting"), "/preview": ("/requests/checks", "sees")}
 
 
 def _moved(new: str, part: str = ""):

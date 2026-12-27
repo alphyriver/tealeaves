@@ -138,7 +138,7 @@ def test_the_answer_reads_the_closest_summaries_and_keeps_only_real_citations(co
     assert q["state"] == "answered" and q["read"] == [sids[0], sids[2]]
     assert q["answer"] == "You planned lunch at the market." and q["cited"] == [sids[0], sids[2]]
     assert (q["model"], q["prompt_version"]) == ("local-reader", llm_jobs.load_prompt("ask")[0])
-    assert q["fit"] == {"closest": 2, "read": 2}
+    assert q["fit"] == {"closest": 2, "read": 2, "not_indexed": 0}
     payload, route, kind = conn.execute("SELECT payload, route, kind FROM findings WHERE kind = 'answer'").fetchone()
     assert payload["made_up_refs"] == 1 and route == "local"   # S99: not a conversation it read
     call = llm.calls[-1]
@@ -265,8 +265,10 @@ def test_questions_are_answered_locally_only_and_a_deleted_one_is_skipped(conn, 
     from tealeaves import ask
     from tealeaves.analysis import llm_jobs
     qid = ask.ask(conn, "about 1")
-    with pytest.raises(ValueError, match="your own model only"):
-        llm_jobs.job_ask(_ctx(conn, llm=AskLLM(), c=_cfg(analysis__routes__ask="outside")), {"question_id": qid})
+    llm = AskLLM()
+    llm_jobs.job_ask(_ctx(conn, llm=llm, c=_cfg(analysis__routes__ask="outside", analysis__outside__enabled=True)),
+                     {"question_id": qid})
+    assert [x["route"] for x in llm.calls] == ["local"] and ask.get(conn, qid)["state"] == "answered"
     assert llm_jobs.job_ask(_ctx(conn, llm=AskLLM()), {"question_id": 999}) == {"skipped": "the question was deleted"}
     assert llm_jobs.ask_sessions(_cfg(analysis__ask_sessions="many")) == llm_jobs.ASK_SESSIONS
     assert llm_jobs.ask_sessions(_cfg(analysis__ask_sessions=500)) == 50
@@ -416,7 +418,7 @@ def test_a_waiting_question_says_where_it_is_in_line_and_keeps_itself_current(co
     cfg.set_ui_setting(conn, "analysis.llm_hours", "01:00-07:00")
     conn.commit()
     page = _client().get(f"/ask/{qid}").text
-    assert "Next in line for the model." in page and "Model jobs run only between 01:00-07:00." in page
+    assert "Next in line for the model." in page and "Questions are answered between 01:00 and 07:00, UTC time." in page
     conn.execute("UPDATE jobs SET status = 'running' WHERE type = 'ask'")
     conn.commit()
     assert "reading the closest conversation summaries now" in _client().get(f"/ask/{qid}").text
@@ -567,7 +569,8 @@ def test_a_narrowed_question_reads_its_full_share_even_when_the_index_is_used(co
         conn.execute("INSERT INTO embeddings (scope, ref_id, model, vector) VALUES ('session', %s, 'other', %s)",
                      (other_session + 1000 + i, json.dumps(_axis(10, lean=0.001 * i))))
     conn.execute("UPDATE embeddings SET model = 'local-embed' WHERE model = 'other'")
-    conn.execute("SET LOCAL enable_seqscan = off")
+    conn.commit()
+    conn.execute("SET enable_seqscan = off")   # for the session: the job commits on its way
     qid = ask.ask(conn, "about 5", pid)
     llm_jobs.job_ask(_ctx(conn, llm=AskLLM(), c=_cfg(analysis__ask_sessions=3)), {"question_id": qid})
     assert len(ask.get(conn, qid)["read"]) == 3 and set(ask.get(conn, qid)["read"]) <= set(sids)
@@ -629,3 +632,77 @@ def test_the_ask_page_and_the_job_count_the_same_embedding_model(conn, chat, mon
     assert "4 of 4 summarised conversations" in _client().get("/ask").text
     monkeypatch.setattr(llm, "embed_alias", lambda c: "other-embed")   # the page asks the same function the job does
     assert "0 of 4 summarised conversations" in _client().get("/ask").text
+
+
+# ---------------------------------------------------------------- questions stay with your own model (#400)
+
+@pytest.fixture
+def no_yaml(tmp_path, monkeypatch):
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
+    return tmp_path / "config.yaml"
+
+
+def test_another_model_for_questions_is_read_as_your_own_and_said(conn, chat, no_yaml, monkeypatch, caplog):
+    """An outside model could be picked for them in Settings, and every question then failed."""
+    from tealeaves import ask, config as cfg
+    from tealeaves.analysis import llm_jobs
+    monkeypatch.setattr(cfg, "_warned_env", set())
+    client, name = _client(), "TEALEAVES__ANALYSIS__ROUTES__ASK"
+
+    def says():
+        page = " ".join(client.get("/status").text.split())
+        return page.split('data-key="ask-route"')[1].split("</div>")[0] if 'data-key="ask-route"' in page else ""
+
+    assert says() == ""
+    no_yaml.write_text("analysis: {routes: {ask: outside}}")
+    assert "in config.yaml, but questions never leave this server" in says()
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('analysis.routes.ask', '\"outside\"', 'ui')")
+    conn.commit()
+    assert "Clear the old choice" in says()
+    monkeypatch.setenv(name, "outside")
+    assert f"in {name}, but" in says()
+    assert [r.getMessage().split(" asks")[0] for r in caplog.records if "read as local" in r.getMessage()] == [
+        f"analysis.routes.ask (set in {where})" for where in ("config.yaml", "Settings", name)]  # once each
+
+    c = cfg.Config.load(conn)
+    assert cfg.route(c, "ask") == "local" and not cfg.outside_enabled(c)  # and it doesn't switch sending on
+    qid = ask.ask(conn, "about 0?")
+    llm = AskLLM()
+    llm_jobs.job_ask(_ctx(conn, llm, c), {"question_id": qid})
+    assert ask.get(conn, qid)["state"] == "answered" and [x["route"] for x in llm.calls] == ["local"]
+    conn.commit()
+
+    monkeypatch.delenv(name)
+    no_yaml.write_text("")
+    res = client.post("/settings/sharing/reset/analysis.routes.ask", follow_redirects=False)
+    assert res.headers["location"].startswith("/status?msg=Cleared") and says() == ""
+    with pytest.raises(ValueError, match="cannot be changed"):
+        cfg.set_ui_setting(conn, "analysis.routes.ask", "outside")
+
+
+def test_every_route_settings_offers_is_one_its_job_takes(conn, chat, monkeypatch, gate_open):
+    from tealeaves import config as cfg
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.api import settings_page
+    chat_id, pid, _sids = chat
+    scopes = {"session_summary": {"chat_id": chat_id}, "self_profile": {}}
+    page = _client().get("/settings/sharing").text
+    offered = [f for r in settings_page.BY_ID["sharing"].rows if r.id == "routes" for f in r.fields]
+    assert len(offered) == 5 and "analysis.routes.ask" not in page
+    assert "Questions you ask are always answered by your own model." in " ".join(page.split())
+
+    class Asked(Exception):
+        pass
+
+    def run(self, job_type, *a, **kw):
+        raise Asked(job_type, self.route(job_type))
+
+    monkeypatch.setattr(llm_jobs.Ctx, "run", run)
+    conn.execute("UPDATE findings SET superseded_by = id WHERE kind = 'summary' AND session_id = %s", (_sids[0],))
+    for f in offered:
+        job = f.key.removeprefix("analysis.routes.")
+        for value, _words in f.choices:
+            c = _cfg(analysis__routes={job: value}, analysis__outside={"enabled": True, "require_preview": "never"})
+            with pytest.raises(Asked) as asked:
+                llm_jobs.HANDLERS[job](_ctx(conn, None, c), scopes.get(job, {"person_id": pid}))
+            assert asked.value.args == (job, value) == (job, cfg.route(c, job))

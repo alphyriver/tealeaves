@@ -32,14 +32,14 @@ def one_env(monkeypatch):
         monkeypatch.delenv(name, raising=False)
 
 
-def _known(conn, monkeypatch, served=("reader:14b", "second:14b", "embedder:latest"), kind="ollama"):
+def _known(conn, monkeypatch, served=("reader:14b", "second:14b", "embedder:latest"), kind="ollama", routes=ROUTES):
     """The worker's record, as it makes it from what the gateway and the model server say."""
     from tealeaves import models, runs
     from tealeaves.privacy import gate
     monkeypatch.setattr(runs, "model_server_models",
                         lambda c: None if served is None else {"kind": kind, "models": dict.fromkeys(served, "d")})
     monkeypatch.setattr(gate, "_host_place", lambda host: "lan")
-    models.record(conn, _cfg(), ROUTES)
+    models.record(conn, _cfg(), routes)
 
 
 def _roles(conn, **over):
@@ -50,6 +50,12 @@ def _roles(conn, **over):
 def _used(conn, model, job_type, ago="1 hour", route="local"):
     conn.execute("""INSERT INTO llm_usage (route, model, job_type, valid, at)
                     VALUES (%s, %s, %s, true, now() - %s::interval)""", (route, model, job_type, ago))
+
+
+def _sent(conn, kind):
+    """Its jobs were sent to the outside model."""
+    conn.execute("""INSERT INTO outbound_log (destination, purpose, job_id, payload_hash, replacements, preview_shown)
+                    SELECT 'outside', type, id, 'h', 0, false FROM jobs WHERE type = %s""", (kind,))
 
 
 def _job(conn, kind, status, error=None, ago="1 minute"):
@@ -71,7 +77,7 @@ def test_the_page_says_which_model_writes_summaries_and_where_to_change_it(conn,
     words = " ".join(unescape(re.sub(r"<[^>]+>", " ", row)).split())
     assert words.startswith("> Reading model Writes summaries, topics and follow-ups")
     assert "LLM_READER isn't set. To change it, put this line in .env , with the model you want: LLM_READER=ollama_chat/reader:14b" in words
-    assert "Then run: docker compose up -d --force-recreate litellm" in words
+    assert "Then run: docker compose up -d Everything written" in words
     assert "Ready reader:14b Your own server, through the model gateway Last used" in words
     assert "local-reader" not in words
     assert "config.yaml" not in page.text.split('id="reader"')[1]
@@ -85,7 +91,7 @@ def test_the_page_says_which_model_writes_summaries_and_where_to_change_it(conn,
 @needs_db
 def test_what_isnt_ready_is_said_with_what_fixes_it(conn, one_env, monkeypatch):
     from fastapi.testclient import TestClient
-    from tealeaves import health
+    from tealeaves import health, models
     from tealeaves.api.app import app
     assert {r.state for i, r in _roles(conn).items() if i in ("reader", "embeddings", "comparison")} == {"unknown"}
     _known(conn, monkeypatch, served=("embedder:latest",))
@@ -96,6 +102,7 @@ def test_what_isnt_ready_is_said_with_what_fixes_it(conn, one_env, monkeypatch):
     assert (got["outside"].state, got["outside"].note) == ("off", "Nothing is sent to an outside model.")
     assert (got["emotion"].state, got["formality"].state, got["names"].state) == ("unset", "unset", "unset")
     assert (got["reviewing"].state, got["sentiment"].state) == ("off", "ready")
+    assert got["emotion"].note == "Optional. A model that works is under Set one up."
     conn.commit()
     page = TestClient(app).get("/settings/models").text
     assert "Reading model needs a look." in page
@@ -104,9 +111,18 @@ def test_what_isnt_ready_is_said_with_what_fixes_it(conn, one_env, monkeypatch):
     monkeypatch.setenv("LLM_EMBED", "ollama/new-embedder")
     got = _roles(conn)["embeddings"]
     assert got.state == "restart" and got.line == "LLM_EMBED=ollama/new-embedder" and got.model == "embedder"
-    assert ".env says ollama/new-embedder, but the model gateway still runs ollama/embedder" in got.note
+    assert "LLM_EMBED says ollama/new-embedder, but the model gateway still runs ollama/embedder" in got.note
+    _known(conn, monkeypatch, routes=[{**r, "model": "ollama/new-embedder"} if r["alias"] == "local-embed" else r
+                                      for r in ROUTES], served=("reader:14b", "second:14b", "new-embedder:latest"))
+    got = _roles(conn)["embeddings"]     # set in .env or by a deploy tool: the app can't tell which, and doesn't say
+    assert (got.state, got.source) == ("ready", "LLM_EMBED sets it.")
     monkeypatch.delenv("LLM_EMBED")
+    _known(conn, monkeypatch)
     health.mark_down(conn, "down")
+    got = _roles(conn, analysis__outside__enabled=True, analysis__routes__topics="outside")
+    assert "isn't answering" in got["reader"].note and got["embeddings"].state == "failing"
+    assert (got["outside"].state, got["comparison"].state) == ("ready", "ready")   # not on that server, or not waited for
+    monkeypatch.setattr(models, "_routes", lambda conn: ({}, "", False))
     assert "isn't answering" in _roles(conn)["reader"].note
 
 
@@ -126,12 +142,129 @@ def test_a_job_that_failed_since_the_last_answer_counts_and_an_older_one_doesnt(
     assert (got["sentiment"].state, got["sentiment"].note) == ("failing", "The last job failed.")
     assert got["outside"].state == "ready" and got["outside"].last is None and got["reviewing"].state == "ready"
     _job(conn, "open_loops", "failed", "the provider said no")
+    _sent(conn, "open_loops")
     _job(conn, "embed_sessions", "failed", "no room", ago="1 second")
     got = _roles(conn, analysis__routes__open_loops="outside", analysis__outside__enabled=True)
     assert got["outside"].note == "the provider said no" and got["embeddings"].note == "no room"
     got = _roles(conn, analysis__outside__enabled=True, analysis__embeddings=False)
     assert got["outside"].note == "Sending is allowed, but no job is set to use it."
     assert got["embeddings"].state == "off" and "questions find no conversations" in got["embeddings"].note
+
+
+@needs_db
+def test_a_failed_job_counts_only_when_it_says_something_about_the_model(conn, one_env, monkeypatch):
+    _known(conn, monkeypatch)
+    _job(conn, "topics", "failed", "payload rejected by you")
+    _job(conn, "person_labels", "failed", "PermissionError: you rejected this payload")
+    _job(conn, "session_summary", "failed", "the worker stopped during this job; a newer copy is queued")
+    _job(conn, "self_profile", "failed", "too slow")
+    _job(conn, "self_profile", "done")          # done since, by the same key
+    assert _roles(conn)["reader"].state == "ready"
+    _job(conn, "ask", "failed", "the model gave no answer")   # questions are always its own work
+    assert _roles(conn)["reader"].note == "the model gave no answer"
+
+
+@needs_db
+def test_a_failure_is_shown_beside_the_model_that_failed(conn, one_env, monkeypatch):
+    """A question asks the search model first, and a job that went outside failed there, whatever its route is now."""
+    _known(conn, monkeypatch)
+    for error in ("embeddings 500: no room\nTraceback", "The embedding model x gives 768 numbers for each text",
+                  "nothing was sent, because the model local-embed runs at an address outside your network"):
+        conn.execute("DELETE FROM jobs")
+        _job(conn, "ask", "failed", error)
+        got = _roles(conn)
+        assert got["reader"].state == "ready" and got["embeddings"].state == "failing", error
+        assert got["embeddings"].note == error.split("\n")[0]
+    conn.execute("DELETE FROM jobs")
+    _job(conn, "topics", "failed", "LiteLLM 401: wrong key")
+    outside = {"analysis__outside__enabled": True, "analysis__routes__topics": "outside"}
+    assert _roles(conn, **outside)["outside"].state == "ready"   # it was your own model that failed
+    _sent(conn, "topics")
+    assert _roles(conn, **outside)["outside"].note == "LiteLLM 401: wrong key"
+    got = _roles(conn)   # and back to your own model
+    assert (got["reader"].state, got["outside"].state) == ("ready", "off")
+
+
+@needs_db
+def test_where_a_model_runs_is_said_as_the_privacy_checks_say_it(conn, one_env, monkeypatch):
+    from tealeaves import config as cfg, models, runs
+    from tealeaves.privacy import gate
+    monkeypatch.setattr(runs, "model_server_models", lambda c: {"kind": "openai", "models": {"reader:14b": "", "x": ""}})
+    monkeypatch.setattr(runs, "model_server", lambda c: ("openai", "http://192.168.1.20:8080"))
+    here = {"alias": "local-reader", "model": "openai/reader:14b", "api_base": "http://192.168.1.20:8080/v1"}
+    away = {**here, "model": "openai/away", "api_base": "http://93.184.216.34/v1"}
+
+    def kept(*routes):
+        conn.execute("DELETE FROM settings")
+        models.record(conn, _cfg(), list(routes))
+        return models._routes(conn)[0]["local-reader"]
+    at = ["lan"]
+    monkeypatch.setattr(gate, "gateway_place", lambda c: at[0])
+    assert kept(here) == {"alias": "local-reader", "model": "openai/reader:14b", "place": "lan", "has": True}
+    for two in ((here, away), (away, here)):   # a name with two models: one of them is outside
+        assert kept(*two) == {"alias": "local-reader", "model": "openai/away and openai/reader:14b", "place": "outside",
+                              "has": None}
+    assert kept(here, {**here, "model": "openai/missing"})["has"] is False
+    broken = kept({**here, "api_base": "http://[fd00::1:8080/v1"})   # a bracket is missing: the worker goes on
+    assert (broken["place"], broken["has"]) == ("unlisted", None)
+    for gateway, place in (("outside", "outside"), ("unknown", "unknown")):
+        at[0] = gateway
+        assert kept(here)["place"] == place
+    assert _roles(conn)["reader"].where == ""   # nobody here can say
+    assert kept(away)["place"] == "outside"
+    # What is wrong with the search model keeps its fix beside why nothing is sent.
+    cfg.set_state(conn, gate.EMBED_KEY, {"place": "unlisted", "base_url": _cfg().get("llm.base_url"), "alias": "local-embed",
+                                         "at": time.time()})
+    got = _roles(conn)["embeddings"]
+    assert got.state == "unset" and got.note.startswith("The model gateway has no model named local-embed. The model gateway doesn't")
+
+
+@needs_db
+def test_a_comparison_that_ran_is_the_second_models_last_use(conn, one_env, monkeypatch):
+    from tealeaves import checks
+    _known(conn, monkeypatch)
+    assert _roles(conn)["comparison"].last is None
+    pair = [{"subject": "s", "text_a": "a", "text_b": "b"}]
+    checks.create_pairs(conn, "model", "t", "q", {"a": {"label": "local-reader"}, "b": {"label": "another"}}, pair)
+    assert _roles(conn)["comparison"].last is None
+    checks.create_pairs(conn, "model", "t", "q", {"a": {"label": "local-reader"}, "b": {"label": "local-reader-alt"}}, pair)
+    assert _roles(conn)["comparison"].last is not None
+
+
+@needs_db
+def test_a_model_that_the_server_has_under_another_name_isnt_missing(conn, one_env, monkeypatch):
+    from tealeaves import config as cfg, models, runs
+    at = "http://192.168.1.20:8080"
+    routes = [{**r, "api_base": f"{at}/v1"} for r in ROUTES[:3]]
+    listed = {"kind": "openai", "models": {"/models/reader.gguf": {}}}
+    monkeypatch.setattr(runs, "model_server", lambda c: ("openai", at))
+    monkeypatch.setattr(runs, "model_server_models", lambda c: listed)
+
+    def has(**over):
+        conn.execute("DELETE FROM settings")
+        models.record(conn, _cfg(**over), routes)
+        return [r["has"] for r in cfg.get_state(conn, models.KEY)["routes"]]
+    assert has() == [None, None, None]     # one model, which answers to any name
+    listed["models"] = {"mine": {}, "embedder": {}}
+    assert has() == [False, False, True]
+    assert has(llm__model_server__ids={"local-reader": "mine"}) == [True, False, True]
+    has()
+    assert _roles(conn)["reader"].note == "The model server doesn't have this model. Check the name, or add the model there."
+    _used(conn, "local-reader", "session_summary")   # it answers to a name that it doesn't list
+    assert _roles(conn)["reader"].state == "ready"
+
+
+@needs_db
+def test_an_ollama_of_your_own_is_named_and_a_kind_that_isnt_one_stops_nothing(conn, one_env, monkeypatch):
+    from tealeaves import config as cfg, models, runs
+    monkeypatch.setattr(runs, "model_server", lambda c: ("ollama", "http://192.168.1.20:11434"))
+    routes = [{**r, "api_base": "http://192.168.1.20:11434"} for r in ROUTES[:3]]
+    _known(conn, monkeypatch, served=(), routes=routes)
+    assert _roles(conn)["reader"].note.endswith("Download it there with ollama pull reader:14b")
+    monkeypatch.undo()
+    conn.execute("DELETE FROM settings")
+    models.record(conn, _cfg(llm__model_server__kind="llamacpp"), routes)
+    assert [r["has"] for r in cfg.get_state(conn, models.KEY)["routes"]] == [None, None, None]
 
 
 @needs_db
@@ -146,6 +279,8 @@ def test_a_line_in_the_environment_is_named_and_config_yaml_only_where_there_is_
     assert got["sentiment"].commands == ["docker compose up -d", models.SCORE_AGAIN]
     assert got["emotion"].line.startswith("TEALEAVES__ANALYSIS__CLASSIFIER__EMOTION_MODEL=tabularisai/")
     assert got["names"].line == "TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED=true"
+    assert got["outside"].effect.endswith("goes in .env, as OUTSIDE_MODEL_API_KEY.")
+    assert got["outside"].commands == ["docker compose up -d"]
     # An older install: its own files, but the environment still wins where it sets a key.
     path = tmp_path / "older.yaml"
     path.write_text("analysis: {classifier: {emotion_model: org/feelings}}\n")
@@ -153,9 +288,12 @@ def test_a_line_in_the_environment_is_named_and_config_yaml_only_where_there_is_
     got = {r.id: r for r in models.roles(conn, cfg.Config.load())}
     assert got["sentiment"].file == ".env"
     assert (got["emotion"].file, got["emotion"].line, got["emotion"].source) == (
-        "config.yaml", "analysis.classifier.emotion_model: org/feelings",
-        "analysis.classifier.emotion_model in config.yaml sets it.")
+        ".env", "TEALEAVES__ANALYSIS__CLASSIFIER__EMOTION_MODEL=org/feelings",
+        "analysis.classifier.emotion_model in config.yaml sets it, and a line in .env wins over that.")
+    assert got["emotion"].commands == ["docker compose up -d", models.SCORE_AGAIN]
+    assert got["names"].commands == ["docker compose --profile names up -d"]
     assert got["formality"].source == "It is the default."
+    assert got["outside"].effect.endswith("goes in app/secrets/outside_model_api_key.")
     assert got["reader"].file == "./litellm/config.yaml" and got["reader"].commands == ["docker compose restart litellm"]
     monkeypatch.setenv("LITELLM_CONFIG", "./litellm/mine.yaml")
     assert _roles(conn)["reader"].file == "./litellm/mine.yaml"
@@ -167,6 +305,9 @@ def test_the_word_list_and_the_names_service(conn, monkeypatch, one_env):
     got = _roles(conn, analysis__classifier__backend="lexicon")
     assert got["sentiment"].model == "A short word list" and got["sentiment"].state == "ready"
     assert "analysis.classifier.backend is lexicon" in got["sentiment"].note and got["emotion"].state == "off"
+    _job(conn, "classify", "done")
+    got = _roles(conn, analysis__classifier__backend="lexicon")
+    assert got["sentiment"].last is not None and got["emotion"].last is None
     on = {"anonymiser__name_model__enabled": True}
     said = {"ok": False}
     monkeypatch.setattr(names.RemoteDetector, "health", lambda self: said)
@@ -229,6 +370,9 @@ def test_the_lower_time_limit_is_shown_and_a_higher_one_in_the_app_is_warned_abo
     monkeypatch.setenv("TEALEAVES_CONFIG", "/nowhere/config.yaml")
     assert models.timeouts(_cfg())["line"] == "request_timeout: 600"
     monkeypatch.setenv("LLM_REQUEST_TIMEOUT", "300")
+    monkeypatch.setenv("LLM_READER", "ollama_chat/unused")   # its gateway reads a file of its own
+    assert models.timeouts(_cfg())["gateway"] == 600 and "unused" not in models.reader_words(conn, _cfg())
+    monkeypatch.delenv("LLM_READER")
     monkeypatch.delenv("TEALEAVES_CONFIG", raising=False)
     page = " ".join(re.sub(r"<[^>]+>", " ", TestClient(app).get("/settings/models").text).split())
     assert "300 seconds The app waits 600 seconds, the model gateway 300 ." in page.replace("300.", "300 .")

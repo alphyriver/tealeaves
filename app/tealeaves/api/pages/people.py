@@ -10,7 +10,8 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ... import check_status, config as cfg, db, eligible, people_actions, people_merge, photos, runs
+from ... import check_status, config as cfg, db, eligible, leftovers, people_actions, people_merge, photos, runs
+from ...analysis import tiny
 from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
 from ...privacy import forget as forget_store
@@ -22,6 +23,7 @@ router = APIRouter()
 
 PEOPLE_PAGE = 50
 TRACKED_FIRST_ROWS = 4
+RECENT_ROWS = 8          # conversations on a person's page, after the one where you left off
 PEOPLE_WHO = {"all": "Everyone", "direct": "One to one", "groups": "Only in groups", "excluded": "Kept out"}
 PEOPLE_SORTS = {"messages": "Most messages", "circle": "Closest circle first", "recent": "Talked most recently",
                 "name": "Name"}
@@ -127,7 +129,7 @@ def people(request: Request, q: str = "", who: str = "all", sort: str = "message
         since = overview.last_visit(conn, account and account.get("id"), now)
         changed = {} if tracked == "all" or not followed else {m["pid"]: m for m in overview.changed_most(
             conn, since or now - overview.FIRST_LOOK, {i: st["drift"] for i, st in strips.items() if st["drift"]},
-            {r["id"]: r["last"] for r in followed}, TRACKED_FIRST_ROWS)}
+            {r["id"]: r["last"] for r in followed}, TRACKED_FIRST_ROWS, tz)}
         talks = dict(conn.execute(
             f"""SELECT ch.counterpart_person_id, count(*) FROM sessions s JOIN chats ch ON ch.id = s.chat_id
                WHERE ch.kind = 'direct' AND {eligible.CHAT}
@@ -301,6 +303,16 @@ def _traits(labels: dict) -> list[dict]:
     return out
 
 
+def _span(ratings: list[tuple[str, float]]) -> str:
+    """The highest and the lowest of some 1 to 5 ratings in a few words, for the line that folds them away (#286)."""
+    if not ratings:
+        return ""
+    (top, high), (bottom, low) = max(ratings, key=lambda r: r[1]), min(ratings, key=lambda r: r[1])
+    if high == low:
+        return f"{'each ' if len(ratings) > 1 else ''}{high:g} of 5"
+    return f"from {top} ({high:g} of 5) to {bottom} ({low:g} of 5)"
+
+
 def _ago(then: datetime | None, now: datetime) -> str:
     if then is None:
         return ""
@@ -325,6 +337,7 @@ def person(request: Request, pid: int):
             (pid,)).fetchone()
         if row is None or pid == me:
             return RedirectResponse("/people?error=No+such+person.", status_code=303)
+        left = leftovers.can_stay(conn, cfg.Config.load(conn), person=True)
         stats = conn.execute(
             """SELECT count(m.id), count(m.id) FILTER (WHERE m.sender_person_id = %s),
                       min(m.sent_at), max(m.sent_at)
@@ -337,7 +350,7 @@ def person(request: Request, pid: int):
         topics = [p for (p,) in conn.execute(
             """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
                ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
-        loops, loops_total = figures.open_with(conn, pid)
+        follow_ups = figures.open_with(conn, pid, row[1])
         label = conn.execute(
             """SELECT payload, confidence, created_at FROM findings
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
@@ -346,10 +359,29 @@ def person(request: Request, pid: int):
             f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ} FROM findings f
                JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
                WHERE f.kind = 'summary' AND f.superseded_by IS NULL
-                 AND ch.counterpart_person_id = %s AND ch.kind = 'direct'
-               ORDER BY s.started_at DESC LIMIT 8""", (pid,)).fetchall()
+                 AND ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.CHAT}
+               ORDER BY s.started_at DESC LIMIT {RECENT_ROWS + 1}""", (pid,)).fetchall()
+        # where you left off (#286): the newest conversation, summarised or not; the recent ones are those before it.
+        # A chat that is kept out counts for neither, as for the follow-ups.
         c = cfg.Config.load(conn)
+        to_read = row[2] or not c.get("analysis.tracked_only_llm", True)
+        left_off = None if row[3] else conn.execute(
+            f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ}, %s AND NOT {tiny.skipped_sql(c)}
+                       AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = s.chat_id AND m.body <> '' AND coalesce(m.media_type, '') <> 'service'
+                                   AND m.sent_at BETWEEN s.started_at AND s.ended_at)
+               FROM sessions s
+               JOIN chats ch ON ch.id = s.chat_id
+               LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
+               WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.CHAT}
+               ORDER BY s.started_at DESC, s.id DESC LIMIT 1""", (to_read, pid)).fetchone()
+        recent = [r for r in recent if not left_off or r[3] != left_off[3]][:RECENT_ROWS]
+        shown = [r[3] for r in ([left_off] if left_off else []) + recent]
         tz = cfg.tz(c)
+        # every day on the page is one of yours, as on the conversation's own page; the database answers in its own zone
+        left_off = left_off and (left_off[0].astimezone(tz), *left_off[1:])
+        recent = [(r[0].astimezone(tz), *r[1:]) for r in recent]
+        for o in (o for g in follow_ups for o in g["rows"]):
+            o["at"] = o["at"] and o["at"].astimezone(tz)
         picture = photos.shown(conn, c, [pid]).get(pid)
         today = datetime.now(tz).date()
         monthly = figures.person_monthly(conn, pid, today)
@@ -359,30 +391,33 @@ def person(request: Request, pid: int):
         give = figures.give_and_take(conn, pid, today)
         topics = figures.topic_months(conn, topics, today)
         loops_read = figures.loops_read(conn, pid)
-        split = figures.session_split(conn, [r[3] for r in recent])
-        made = runs.person_provenance(conn, pid, [r[3] for r in recent], tz)
+        split = figures.session_split(conn, shown)
+        made = runs.person_provenance(conn, pid, shown, tz)
         readings = figures.model_readings(conn, pid, label[0] if label else None)
         tie = figures.tie_strength(conn, pid)
         words = figures.wording(conn, pid)
         emotions = figures.emotions(conn, pid)
-        checked = check_status.person_lines(conn)
+        checked = check_status.person_lines(conn, tz)
         note = _people_note(conn, c, request)
+    traits = _traits(label[0]) if label else []
+    five = [(t["name"], round(t["local"] if t["local"] is not None else t["reviewer"], 1))
+            for t in (readings or {}).get("five", [])]
     now = datetime.now(stats[3].tzinfo) if stats[3] else datetime.now()
     total, theirs, first, last = stats
     profile = {
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
         "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
         "sessions": sess[0], "i_started": sess[1],
-        "topics": topics, "loops": loops, "loops_total": loops_total, "loops_read": loops_read,
-        "recent": recent,
+        "topics": topics, "follow_ups": follow_ups, "loops_read": loops_read,
+        "left_off": left_off, "recent": recent,
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
         "label_made": label[2] if label else None,
-        "traits": _traits(label[0]) if label else [],
+        "traits": traits, "traits_span": _span([(t["name"], t["score"]) for t in traits]), "five_span": _span(five),
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
         "split": split, "today": today, "made": made, "readings": readings, "tie": tie, "wording": words,
         "emotions": emotions, "checked": checked,
     }
-    return render(request, "person.html", p=profile, note=note)
+    return render(request, "person.html", p=profile, note=note, left=left)
 
 
 @router.get("/people/{pid}/photo")
@@ -428,6 +463,7 @@ def forget(pid: int, confirm: str = Form("")):
         return _go(f"/people/{pid}?error=Type+forget+in+the+box+to+confirm.", "/people")
     with db.tx() as conn:
         c = cfg.Config.load(conn)
+        left = leftovers.can_stay(conn, c, person=True)
         try:
             res = forget_store.forget(conn, pid)
         except ValueError:
@@ -439,7 +475,7 @@ def forget(pid: int, confirm: str = Form("")):
     except Exception as e:
         log.warning("could not delete VictoriaMetrics series: %s", e)
     msg = (f"Forgotten. {res['messages']} messages and everything made from them are deleted, "
-           "and later imports leave this person out.")
+           "and later imports leave this person out." + leftovers.words(left))
     return RedirectResponse("/people?msg=" + quote_plus(msg), status_code=303)
 
 

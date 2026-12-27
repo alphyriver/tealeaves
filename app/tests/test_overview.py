@@ -60,8 +60,8 @@ def test_waiting_rows_have_one_action_each(conn):
     page = _client().get("/").text
     flat = _flat(page)
     assert "1 request to the outside model is waiting for your OK. Review requests" in flat
-    assert "1 thing you said you would do is older than two weeks. See what's left open" in flat
-    assert 'href="/requests#waiting">Review requests' in page and 'href="/you/owed">See what' in page
+    assert "1 thing you may have offered to do is more than two weeks old. See your follow-ups" in flat
+    assert 'href="/requests#waiting">Review requests' in page and 'href="/you/follow-ups?show=offered">See your' in page
     assert "send the file" not in page  # counts only on the Overview
 
 
@@ -82,10 +82,12 @@ def test_since_your_last_visit_tags_each_line_by_how_it_was_made(conn):
     assert since.count("Ana") == 1
     assert "All 1 tracked person" in flat
     # once the open loops are checked against a second model and agree, the line says so
-    conn.execute("INSERT INTO metric_status (metric, status, figure) VALUES ('open_loops', 'agree', '{}')")
+    conn.execute("""INSERT INTO metric_status (metric, status, figure, at) VALUES ('open_loops', 'agree',
+                    '{"rater": "r", "checks": [{"n": 12, "agree": true, "unit": "conversations"}]}', '2026-12-18 12:00+00')""")
     conn.commit()
     assert check_status.latest(conn)["open_loops"]["status"] == "agree"
-    assert re.search(r"Counted Currently open: 1 thing for you to follow up and 1 for them\. Models agree", _flat(_client().get("/").text))
+    said = "Models agreed on sampled examples over 12 conversations, last checked on 18 Dec 2026"
+    assert f"Counted Currently open: 1 thing for you to follow up and 1 for them. {said}" in _flat(_client().get("/").text)
 
 
 def test_conversations_in_a_chat_kept_out_arent_counted_until_it_is_allowed_again(conn):
@@ -158,7 +160,7 @@ def test_every_count_of_follow_ups_leaves_out_a_chat_kept_out(conn):
 
     def counts():
         rows = [w["text"] for w in overview.waiting(conn, None, now) if w["key"] == "loops"]
-        return len(rows), figures.owed(conn)[1], figures.open_with(conn, ana)[1]
+        return len(rows), figures.follow_up_counts(conn)["offered"], sum(g["total"] for g in figures.open_with(conn, ana, "Ana"))
 
     assert counts() == (1, 1, 1)
     for column, out, back in (("excluded", "true", "false"), ("skipped_reason", "'size'", "NULL")):

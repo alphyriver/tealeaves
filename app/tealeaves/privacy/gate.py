@@ -12,12 +12,17 @@ measurement on your own chats (`anonymiser-eval --archive`).
 - name_model: the name-detection model is switched on and answering.
 - extra_check: the extra check (the local model's sweep) is on and the model server is answering.
 - reader: your own model is on this network. If the model gateway sends local-reader to an address that isn't
-  loopback, private or link-local, the app treats it as outside: your own model reads stand-ins only, the extra
-  check doesn't run (it would show that model what the other passes missed), and the gate stays shut.
+  loopback, private or link-local, or the gateway itself is at such an address, the app treats it as outside: your own
+  model reads stand-ins only, the extra check doesn't run (it would show that model what the other passes missed), and
+  the gate stays shut.
+
+The embedding model reads summaries, questions and topic names with the names in them, and stand-ins would not find
+what you ask about, so nothing is sent to one outside your network at all (#408): require_on_network.
 
 Reading the gateway's routes takes its admin key, which only the worker holds. So the worker records where your own
-model runs (record_place, once a minute), and the web app and the MCP server, which can't ask the gateway, read
-that record (#102). A record older than RECORD_MAX_SECONDS, or made for another gateway or model, counts as unknown.
+model and the embedding model run (record_place, record_embedding, once a minute), and the web app and the MCP server,
+which can't ask the gateway, read those records (#102). A record older than RECORD_MAX_SECONDS, or made for another
+gateway or model, counts as unknown.
 """
 from __future__ import annotations
 
@@ -34,6 +39,10 @@ log = logging.getLogger(__name__)
 
 PLACE_SECONDS = 60  # how long where local-reader runs is remembered, so the gateway isn't asked on every payload
 PLACE_KEY = "reader_place"  # the worker's record, in app state
+EMBED_KEY = "embedding_place"  # the worker's record for the embedding model (#408)
+WAS_OUTSIDE_KEY = "models_were_outside"  # when one of the two was first known to have read at an outside address (#403)
+OUTSIDE = ("outside", "gateway")  # the places in either record that are outside your network
+SKIPPED_KEY = "embedding_skipped"  # when summaries or topic names last went without the embedding model (#408)
 RECORD_REFRESH_SECONDS = 600  # the worker rewrites an unchanged record this often, so readers can tell it's current
 RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the worker has stopped or can't see it
 _PLACE: dict = {}
@@ -66,12 +75,34 @@ def route_place(route: dict | None) -> str:
     base = route.get("api_base")
     if not base:
         return "lan" if str(route.get("model") or "").startswith(LOCAL_PROVIDERS) else "outside"
-    return _host_place(urlparse(base if "//" in base else "//" + base).hostname)
+    return address_place(base)
+
+
+def address_place(url: str) -> str:
+    """Where a server's address is: lan, outside, unknown when its name can't be looked up, or unlisted when it isn't an
+    address at all."""
+    try:
+        host = urlparse(url if "//" in url else "//" + url).hostname
+    except ValueError:  # such as an IPv6 address with a bracket missing
+        return "unlisted"
+    return _host_place(host)
 
 
 def _place_from_routes(routes: list[dict], alias: str) -> str:
     places = [route_place(r) for r in routes if r.get("alias") == alias]
-    return "outside" if "outside" in places else "lan" if places and all(p == "lan" for p in places) else "unknown"
+    if "outside" in places or "unlisted" in places:
+        return "outside" if "outside" in places else "unlisted"
+    return "lan" if places and all(p == "lan" for p in places) else "unknown"
+
+
+def gateway_place(c) -> str:
+    """Where the model gateway itself is, as address_place says it. Everything a model reads goes through it, so a model
+    behind it is on your network only when the gateway is too, whatever address it gives for the model (#408)."""
+    return address_place(str(os.environ.get("LLM_BASE_URL") or c.get("llm.base_url") or ""))
+
+
+def gateway_outside(c) -> bool:
+    return gateway_place(c) == "outside"
 
 
 def _whose(c) -> tuple[str, str]:
@@ -79,43 +110,71 @@ def _whose(c) -> tuple[str, str]:
     return str(c.get("llm.base_url") or ""), str(c.get("analysis.models.local") or "local-reader")
 
 
+def _keep(conn, key: str, place: str, base: str, alias: str) -> None:
+    """Write a record of where a model runs, only when it changes or is RECORD_REFRESH_SECONDS old, so the database
+    isn't written every minute."""
+    from .. import config as cfg
+
+    old = cfg.get_state(conn, key) or {}
+    if {place, old.get("place")} & set(OUTSIDE) and not cfg.get_state(conn, WAS_OUTSIDE_KEY) \
+            and (key != EMBED_KEY or _embedded_before(conn, old)):
+        cfg.set_state(conn, WAS_OUTSIDE_KEY, {"at": time.time()})  # kept: what was read there can't be called back
+    changed = (old.get("place"), old.get("base_url"), old.get("alias")) != (place, base, alias)
+    if changed or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
+        cfg.set_state(conn, key, {"place": place, "base_url": base, "alias": alias, "at": time.time(),
+                                  "was_lan": place == "lan" or _was_lan(old)})
+
+
+def _embedded_before(conn, old: dict) -> bool:
+    """Whether an embedding model at an outside address may have read text there. Since #408 one gets none, so only what
+    was embedded before then counts: there are embeddings, and the model has never been seen on your network."""
+    return not _was_lan(old) and conn.execute("SELECT EXISTS (SELECT 1 FROM embeddings)").fetchone()[0]
+
+
+def _was_lan(record: dict) -> bool:
+    return bool(record.get("was_lan") or record.get("place") == "lan")
+
+
+def _kept(conn, key: str, base: str, alias: str) -> str | None:
+    """The place in a record, when it is current and about this gateway and model."""
+    from .. import config as cfg
+
+    rec = cfg.get_state(conn, key) or {}
+    if (rec.get("base_url"), rec.get("alias")) != (base, alias) \
+            or not 0 <= time.time() - float(rec.get("at") or 0) <= RECORD_MAX_SECONDS:
+        return None
+    return rec.get("place")
+
+
 def record_place(conn, c, routes: list[dict] | None = None) -> str | None:
     """The worker's part (#102): read the gateway's routes and record where your own model runs, for the web app and
-    the MCP server, which hold no key for the gateway. Writes only when the place changes or the record is
-    RECORD_REFRESH_SECONDS old, so the database isn't written every minute. None, and nothing written, when the
-    gateway doesn't answer here either: the last record then ages out to unknown. routes: runs.litellm_routes, when
-    the caller has just read it."""
-    from .. import config as cfg
+    the MCP server, which hold no key for the gateway. None, and nothing written, when the gateway doesn't answer here
+    either: the last record then ages out to unknown. routes: runs.litellm_routes, when the caller has just read it."""
     from .. import runs
 
-    routes = runs.litellm_routes(c) if routes is None else routes
-    if routes is None:
-        return None
     base, alias = _whose(c)
-    place = _place_from_routes(routes, alias)
-    old = cfg.get_state(conn, PLACE_KEY) or {}
-    same = (old.get("place"), old.get("base_url"), old.get("alias")) == (place, base, alias)
-    if not same or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
-        cfg.set_state(conn, PLACE_KEY, {"place": place, "base_url": base, "alias": alias, "at": time.time()})
+    if gateway_outside(c):
+        place = "outside"
+    elif (routes := runs.litellm_routes(c) if routes is None else routes) is None:
+        return None
+    else:
+        place = _place_from_routes(routes, alias)
+        if place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
+            place = "unknown"
+    _keep(conn, PLACE_KEY, place, base, alias)
     return place
 
 
 def _recorded_place(c) -> str:
-    """The worker's record, when it is current and about this gateway and model; otherwise unknown."""
-    from .. import config as cfg
+    """Your own model's place in the worker's record, or unknown."""
     from .. import db
 
     try:
         with db.tx() as conn:
-            rec = cfg.get_state(conn, PLACE_KEY) or {}
+            place = _kept(conn, PLACE_KEY, *_whose(c))
     except Exception:
         return "unknown"
-    base, alias = _whose(c)
-    if (rec.get("base_url"), rec.get("alias")) != (base, alias):
-        return "unknown"
-    if not 0 <= time.time() - float(rec.get("at") or 0) <= RECORD_MAX_SECONDS:
-        return "unknown"
-    return rec.get("place") if rec.get("place") in ("lan", "outside") else "unknown"
+    return place if place in ("lan", "outside") else "unknown"
 
 
 def reader_place(c) -> str:
@@ -132,8 +191,14 @@ def reader_place(c) -> str:
             return hit[0]
     # Without the gateway's key (the web app and the MCP server) the gateway would only answer 401, once a minute in
     # its log, so go straight to the worker's record. The worker asks with the key, or the default one without it.
-    routes = runs.litellm_routes(c) if cfg.read_secret("litellm_master_key", required=False) else None
-    place = _recorded_place(c) if routes is None else _place_from_routes(routes, key[1])
+    if gateway_outside(c):
+        place = "outside"
+    else:
+        routes = runs.litellm_routes(c) if cfg.read_secret("litellm_master_key", required=False) else None
+        place = _recorded_place(c) if routes is None else _place_from_routes(routes, key[1])
+        if routes is not None and gateway_place(c) != "lan" and place == "lan":  # the record has this in it already
+            place = "unknown"
+        place = place if place in ("lan", "outside") else "unknown"
     with _PLACE_LOCK:
         _PLACE[key] = (place, time.monotonic())
     return place
@@ -141,6 +206,97 @@ def reader_place(c) -> str:
 
 def reader_outside(c) -> bool:
     return reader_place(c) == "outside"
+
+
+def were_outside(conn, c) -> bool:
+    """Whether your own model runs at an outside address or did once, or the embedding model read text at one (#403)."""
+    from .. import config as cfg
+
+    return bool(cfg.get_state(conn, WAS_OUTSIDE_KEY) or reader_outside(c)
+                or (cfg.get_state(conn, PLACE_KEY) or {}).get("place") in OUTSIDE)
+
+
+# ---------------------------------------------------------------- models that read names (#408)
+
+WHY = {"gateway": "the model gateway, which passes text on to the model {}, is at an address outside your network",
+       "outside": "the model {} runs at an address outside your network",
+       "gateway_unknown": "the address of the model gateway, which passes text on to the model {}, can't be looked up "
+                          "from here, so it may be outside your network",
+       "unlisted": "the model gateway doesn't say where the model {} runs",
+       "unknown": "the address of the model {} can't be looked up from here, so it may be outside your network"}
+
+
+def network_place(c, alias: str) -> str:
+    """Where a model that would read names runs, asked of the gateway now: lan, outside, gateway (the gateway itself is
+    outside), gateway_unknown (it answers, but its own address can't be looked up here, as behind a proxy), unlisted (it
+    gives no address, or none that can be read) or unknown (it gives an address that can't be looked up here).
+    ModelServerDown when the gateway doesn't answer."""
+    import httpx
+
+    from .. import runs
+    from ..llm import ModelServerDown
+
+    if gateway_outside(c):
+        return "gateway"
+    try:
+        routes = runs.read_routes(c)
+    except httpx.HTTPStatusError as e:
+        if e.response.status_code >= 500 or e.response.status_code in (408, 429):  # it may well say in a moment
+            raise ModelServerDown(f"the model gateway isn't answering ({e.response.status_code})", gateway=True) from e
+        return "unlisted"
+    except httpx.HTTPError as e:
+        raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
+    except Exception:  # an answer that isn't a list of models
+        return "unlisted"
+    if (at := gateway_place(c)) != "lan":  # looked up after it answered, so a gateway that was starting is there by now
+        return "gateway" if at == "outside" else "gateway_unknown"
+    if not any(r.get("alias") == alias for r in routes or []):
+        return "unlisted"
+    return _place_from_routes(routes, alias)
+
+
+def require_on_network(c, alias: str) -> None:
+    """Return only when the model gateway says that alias runs on your network, asked now and never remembered, as a
+    changed address must hold from the next call on. NotOnYourNetwork otherwise. For what may pass by itself the job
+    waits, as it does for any model that can't be reached: PlaceUnknown when an address can't be looked up now, and
+    ModelServerDown when the gateway doesn't answer."""
+    from ..llm import NotOnYourNetwork, PlaceUnknown
+
+    if (place := network_place(c, alias)) != "lan":
+        raise (PlaceUnknown if place in ("unknown", "gateway_unknown") else NotOnYourNetwork)(
+            "nothing was sent, because " + WHY[place].format(alias))
+
+
+def record_embedding(conn, c) -> str | None:
+    """The worker's part (#408): record where the embedding model runs, for the pages. None, and nothing written, when
+    the gateway doesn't answer."""
+    from ..llm import ModelServerDown, embed_alias
+
+    alias = embed_alias(c)
+    try:
+        place = network_place(c, alias)
+    except ModelServerDown:
+        return None
+    _keep(conn, EMBED_KEY, place, _whose(c)[0], alias)
+    return place
+
+
+def note_skipped(conn) -> None:
+    """A job kept summaries or topic names from the embedding model: the worker does that part again once it may. The
+    time makes each note a new one, so that none is taken away with an earlier one (worker._pass)."""
+    from .. import config as cfg
+
+    cfg.set_state(conn, SKIPPED_KEY, time.time())
+
+
+def embedding_refused(conn, c) -> str | None:
+    """Why the pages say that nothing is sent to the embedding model, from the worker's record: gateway,
+    gateway_unknown, outside, unlisted or unknown, as network_place says it, or None. None too without a current record, as before the worker has
+    looked: each call looks for itself."""
+    from ..llm import embed_alias
+
+    place = _kept(conn, EMBED_KEY, _whose(c)[0], embed_alias(c))
+    return place if place in WHY else None
 
 
 def _forget_place() -> None:

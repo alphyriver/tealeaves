@@ -192,11 +192,11 @@ def test_agreement_per_side_needs_five_conversations_and_sets_the_word_lists_sta
     fig = {r["key"]: r for r in cs.table(cs.compute(conn))}["politeness_words"]["figure"]
     assert fig.startswith("your messages: rank agreement ") and "; their messages: rank agreement " in fig
     cs.refresh(conn)
-    line = cs.line(cs.latest(conn), cs.PERSON_SECTIONS["wording"])
+    line = cs.line(cs.latest(conn), ["politeness_words", "values_words", "word_categories"])
     assert line["status"] == "agree"
-    assert line["text"].startswith("Models agree on politeness in English messages. The word list against "
-                                   "the reviewing model, via MCP (reviewer-test, as the client reported it), over 6 conversations.")
-    assert line["text"].endswith("Values words and what the words are about are descriptive.")
+    assert line["text"].startswith("Models agreed on sampled examples for politeness in English messages. The word list against "
+                                   "the reviewing model, via MCP (reviewer-test, as the client reported it), over 6 conversations, last checked on ")
+    assert line["text"].endswith("Values words and what the words are about are counted.")
 
 
 @needs_db

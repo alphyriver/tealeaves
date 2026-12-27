@@ -1,9 +1,11 @@
 """Requests (#226): what's waiting for your OK, approvals by kind that last 30 days, what has left this server
 (described in structure and counts only), the privacy checks, and the names they found.
 Needs DATABASE_URL (see conftest.py)."""
+import html
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -260,9 +262,50 @@ def test_saved_finds_another_key_saved_are_counted_with_the_way_out(conn, key):
     conn.commit()
     page = _client().get("/requests/names").text
     assert 'data-key="unreadable-finds"' in page and "1 saved find is encrypted with a different pseudonym.key" in page
-    assert "retire them below" in page
+    assert "or, if it is gone, retire it." in page and "Retire the find that can't be read" in html.unescape(page)
+    docs = (Path(__file__).parents[2] / "docs" / "reference" / "threat-model.md").read_text()
+    commands = [c for pre in re.findall(r"<pre>(.*?)</pre>", page, re.S) for c in html.unescape(pre).splitlines()]
+    assert len(commands) == 3 and "docs/" not in page  # the steps are on the page itself, and the docs have the same ones
+    assert all(c in docs.split("### Putting an earlier pseudonym.key back\n")[1] for c in commands), commands
     page = _flat(_client().get("/requests").text)
     assert "1 can't be read with this pseudonym.key" in page and "Fix the names found" in page
+
+
+def test_a_key_that_was_not_copied_whole_is_named(conn, key, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.privacy import anonymiser as an
+    an.Anonymiser(conn, cfg.Config.load(conn), name_detector=None).token_for("person", "Zorbelina", "presidio")
+    conn.commit()
+    read = cfg.read_secret
+    monkeypatch.setattr(cfg, "read_secret", lambda name, *a, **k: read(name, *a, **k)[:-2] if name == "pseudonym.key" else
+                        read(name, *a, **k))
+    page = _client().get("/requests/names").text
+    assert 'data-key="no-key"' in page and "How to put the earlier key back" in page
+    assert 'data-key="unreadable-finds"' not in page and 'action="/requests/names/unreadable"' not in page   # nothing to retire
+
+
+def test_only_the_finds_that_cant_be_read_are_retired(conn, key):
+    """#251: after the earlier key is put back, those saved with the newer one are in the way. Another saved the same day
+    can be read, so it is still replaced everywhere."""
+    from cryptography.fernet import Fernet
+    from tealeaves import config as cfg
+    from tealeaves.privacy import anonymiser as an
+
+    def save(name, keyring=None):
+        a = an.Anonymiser(conn, cfg.Config.load(conn), name_detector=None, **({"keyring": keyring} if keyring else {}))
+        a.token_for("person", name, "presidio")
+        conn.commit()
+        return a
+    save("Quillenby")
+    save("Zorbelina", an.Keyring(Fernet.generate_key().decode()))
+    client = _client()
+    page = html.unescape(client.post("/requests/names/unreadable").text)
+    assert "Retired 1 saved find that can't be read." in page and 'data-key="unreadable-finds"' not in page
+    a = an.Anonymiser(conn, cfg.Config.load(conn), name_detector=None)
+    assert a.unreadable_finds == 0 and a.known_left("Quillenby was here") and not a.known_left("Zorbelina was here")
+    assert save("Zorbelina").unreadable_finds == 0   # a check found it again: saved with the key in use
+    assert an.Anonymiser(conn, cfg.Config.load(conn), name_detector=None).known_left("Zorbelina was here")
+    assert "none was retired" in client.post("/requests/names/unreadable").text
 
 
 def test_a_visit_runs_no_anonymiser_until_an_example_is_asked_for(conn, key, monkeypatch):
@@ -276,3 +319,21 @@ def test_a_visit_runs_no_anonymiser_until_an_example_is_asked_for(conn, key, mon
     assert calls == [""] and "Once you have messages here" in page
     client.get("/requests/checks", params={"text": "hello there"})
     assert calls == ["", "hello there"]
+
+
+def test_a_request_to_the_outside_model_has_the_name_its_kind_has_everywhere(conn):
+    """#438: also one logged under the wrong name before, which the page puts right."""
+    from tealeaves.privacy import outbound
+    for purpose, what in (("outside:session_summary", "Outside:session summary"),
+                          ("outside:topics", "Outside:topics: 2 messages"),
+                          ("claude:open_loops", "Claude:open loops"),  # as logged up to 0.10.1
+                          ("claude:self_profile", None),
+                          ("outside:person_labels", outbound.describe("outside:person_labels", {"system": "s"}))):
+        conn.execute("""INSERT INTO outbound_log (destination, purpose, payload_hash, token_count, what, size_bytes)
+                        VALUES ('outside', %s, 'h', 10, %s, 40)""", (purpose, what))
+    conn.commit()
+    for path in ("/requests", "/requests/sent"):
+        page = _flat(_client().get(path).text)
+        assert "Conversation summary" in page and "Topics: 2 messages" in page and "How someone comes across" in page
+        assert "Open loops" in page and "Your own profile" in page
+        assert "Outside:" not in page and "Claude:" not in page

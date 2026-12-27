@@ -413,7 +413,7 @@ def test_auth_rate_limits_each_token_on_its_own(conn):
     _b_id, b = tokens.create(conn, "b", ["get_metrics"])
     conn.commit()
     inner = _App()
-    mw = server.TokenAuth(inner, server_token="server-secret", per_minute=2)
+    mw = server.TokenAuth(inner, server_token=lambda: "server-secret", per_minute=2)
     assert [_asgi(mw, auth=f"Bearer {a}") for _ in range(3)] == [None, None, 429]
     assert _asgi(mw, auth=f"bearer {b}") is None  # b has its own allowance; "bearer" in any case
     assert _asgi(mw, auth="Bearer server-secret") is None
@@ -428,7 +428,7 @@ def test_auth_rate_limits_each_token_on_its_own(conn):
 def test_auth_turns_away_missing_and_unknown_tokens_but_not_health_checks(conn):
     from tealeaves.mcp_server import server
     inner = _App()
-    mw = server.TokenAuth(inner, server_token=None, per_minute=5)
+    mw = server.TokenAuth(inner, server_token=lambda: None, per_minute=5)
     assert _asgi(mw) == 401
     assert _asgi(mw, auth="Basic abc") == 401
     assert _asgi(mw, auth="Bearer not-a-tealeaves-token") == 401
@@ -446,7 +446,7 @@ def test_auth_limits_refused_tokens_per_address(conn):
     _a_id, a = tokens.create(conn, "a", ["get_metrics"])
     conn.commit()
     inner = _App()
-    mw = server.TokenAuth(inner, server_token=None, per_minute=1000, trusted=guard.parse_networks("10.20.0.1"))
+    mw = server.TokenAuth(inner, server_token=lambda: None, per_minute=1000, trusted=guard.parse_networks("10.20.0.1"))
     guess = [_asgi(mw, auth="Bearer tl_guess", peer="192.168.1.9") for _ in range(server.FAILED_TOKENS + 1)]
     assert guess == [401] * server.FAILED_TOKENS + [429]
     assert _asgi(mw, auth=f"Bearer {a}", peer="192.168.1.9") == 429  # that address waits, even with a good token
@@ -462,6 +462,17 @@ def test_auth_limits_refused_tokens_per_address(conn):
     mw.failed.update({f"10.9.{i // 256}.{i % 256}": type(mw.failed["192.168.1.9"])([0.0]) for i in range(4100)})
     assert _asgi(mw, auth=f"Bearer {a}", peer="192.168.1.30") is None
     assert len(mw.failed) < 10
+
+
+def test_an_app_with_the_server_token_that_was_turned_off_locks_nobody_out(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.mcp_server import server, tokens
+    _id, good = tokens.create(conn, "a", ["get_metrics"])
+    cfg.set_ui_setting(conn, "mcp.server_token", False)
+    conn.commit()
+    mw = server.TokenAuth(_App(), server_token=lambda: "server-secret", per_minute=1000)
+    assert {_asgi(mw, auth="Bearer server-secret") for _ in range(server.FAILED_TOKENS + 1)} == {401}
+    assert _asgi(mw, auth=f"Bearer {good}") is None   # another app at the same address
 
 
 def test_allowed_hosts_turn_away_other_host_headers(conn, secrets, monkeypatch):
@@ -797,6 +808,12 @@ def _fake_embedder(monkeypatch, vector=None, fail=False):
         def __init__(self, c, conn=None):
             self.http = Http()
 
+        def embed_identity(self):
+            return "ollama/bge-m3", "aaaa"
+
+        def embed_on_your_network(self):
+            pass
+
         def embed(self, texts):
             if fail:
                 raise tealeaves.llm.ModelServerDown("down")
@@ -807,6 +824,7 @@ def _fake_embedder(monkeypatch, vector=None, fail=False):
 
 def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, gate_open, monkeypatch):
     from mcp.server.mcpserver.exceptions import ToolError
+    import tealeaves.llm
     from tealeaves.mcp_server import server, tokens
     far = _session(conn, conn.execute("SELECT chat_id FROM sessions").fetchone()[0])
     _finding(conn, "summary", {"summary": "talked about work"}, archive["ana"], far)
@@ -818,6 +836,7 @@ def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, 
                  (far, json.dumps([1.0] + [0.0] * 1023)))  # another model's vectors are never compared
     conn.commit()
     _fake_embedder(monkeypatch)
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__MODELS__EMBED", "bge-m3")
     out = server.search(query="  a dinner   plan ")
     _no_names(out)
     assert out["query"] == "a dinner plan" and out["total"] == 2
@@ -827,6 +846,15 @@ def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, 
     conn.execute("UPDATE embeddings SET finding_id = NULL WHERE ref_id = %s AND model = 'bge-m3'", (far,))
     conn.commit()
     assert server.search(query="a dinner plan")["total"] == 1
+    assert "embedding model changed" not in str(server.search(query="a dinner plan"))
+    # Another model behind the same name: none of the earlier one's vectors is compared with the query's (#390).
+    monkeypatch.setattr(tealeaves.llm.LLM, "embed_identity", lambda self: ("openai/another", None))
+    out = server.search(query="a dinner plan")
+    assert out["total"] == 0 and "embedding model changed, so conversations are being indexed again" in out["notes"]
+    with monkeypatch.context() as m:
+        m.setenv("TEALEAVES__ANALYSIS__EMBEDDINGS", "false")
+        assert "embedding model changed and indexing is off" in server.search(query="a dinner plan")["notes"]
+    monkeypatch.setattr(tealeaves.llm.LLM, "embed_identity", lambda self: ("ollama/bge-m3", "aaaa"))
     tid, _v = tokens.create(conn, "text", ["search"])
     conn.commit()
     caller = tokens.Caller(tid, "text", ("search",))

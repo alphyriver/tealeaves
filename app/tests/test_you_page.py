@@ -1,4 +1,4 @@
-"""The You page (#162): your own messages, the app's profile of you, your style with each person and what you owe,
+"""The You page (#162): your own messages, the app's profile of you, your style with each person and your follow-ups,
 with the full tables 50 to a page, the nav entry and the Status runs table linking a self_profile run to the
 page. Synthetic data only. Needs DATABASE_URL (see conftest.py) and skips without it.
 """
@@ -41,7 +41,7 @@ def test_an_empty_page_says_what_fills_it(conn):
     html = _client().get("/you").text
     assert "Nothing you&#39;ve sent has been read yet" in html or "Nothing you've sent has been read yet" in html
     assert "hasn&#39;t written your profile yet" in html or "hasn't written your profile yet" in html
-    assert "Your style" not in html and "What you owe" not in html
+    assert "Your style" not in html and "Your follow-ups" not in html
     assert 'href="/you"' in html  # the nav entry
 
 
@@ -80,16 +80,53 @@ def test_long_lists_link_to_their_full_tables(conn):
                             '{"text": "Their promise", "owner": "them"}'::jsonb)""", (ids["Person 0"],))
     rows, total = figures.self_style(conn)
     assert total == 10 and len(rows) == figures.YOU_ROWS and rows[0]["name"] == "Person 0"
-    assert figures.owed(conn)[1] == 10
+    assert figures.follow_up_counts(conn) == {"offered": 10, "waiting": 1, "plans": 0}
     conn.commit()
     c = _client()
     html = c.get("/you").text
     assert '<a href="/you/style">See all 10 people</a>' in html
-    assert '<a href="/you/owed">See all 10 things you owe</a>' in html and "Their promise" not in html
+    assert ('<a href="/you/follow-ups?show=offered">See all 10<span class="visually-hidden"> under You offered</span></a>'
+            in html and html.count("Send thing") == figures.FOLLOW_UP_ROWS)
     style = c.get("/you/style").text
     assert "Your style" in style and ">Person 9</a>" in style and "1–10 of 10" in style
-    owed = c.get("/you/owed?page=7").text  # past the end: the last page
-    assert "What you owe" in owed and "Send thing 9" in owed
+    owed = c.get("/you/follow-ups?page=7").text  # past the end: the last page
+    assert "Your follow-ups" in owed and "Send thing 9" in owed and "1–11 of 11" in owed
+
+
+@needs_db
+def test_follow_ups_come_first_in_three_kinds_and_a_plan_isnt_an_obligation(conn):
+    me, ids = _people(conn, 1)
+    _profile(conn, me)
+    pid = ids["Person 0"]
+    sid = conn.execute("SELECT max(id) FROM sessions").fetchone()[0]
+    for text, owner, kind in (("Send the photos", "me", "promise"), ("Say which day", "me", "question"),
+                              ("Share the address", "them", "promise"), ("Get coffee", "me", "plan"),
+                              ("See the exhibition", "them", "plan"), ("From before kinds", "me", None)):
+        conn.execute("""INSERT INTO findings (kind, job_key, person_id, session_id, route, model, prompt_version, payload)
+                        VALUES ('open_loop', %s, %s, %s, 'local', 'local-reader', 'v2', %s::jsonb)""",
+                     (text, pid, sid, json.dumps({"text": text, "owner": owner, **({"kind": kind} if kind else {})})))
+    conn.commit()
+    c = _client()
+    html = c.get("/you").text
+    assert html.index("Your follow-ups</h2>") < html.index("Your style</h2>") < html.index("How you come across</h2>")
+    part = html.split('id="follow-ups"')[1].split("</section>")[0]
+    groups = {g.split("</h3>")[0]: g for g in part.split("<h3>")[1:]}
+    assert list(groups) == ["You offered", "Waiting for a reply", "Possible plans"]
+    assert all(t in groups["You offered"] for t in ("Send the photos", "Say which day", "From before kinds"))
+    assert "Share the address" in groups["Waiting for a reply"] and "Next step: Person 0." in groups["Waiting for a reply"]
+    assert "Get coffee" in groups["Possible plans"] and "Next step: you." in groups["Possible plans"]
+    assert "Get coffee" not in groups["You offered"] and "owe" not in part
+    assert "Suggestions" in part and "excerpts of your conversations" in part and "conversation summaries" not in part
+    plans = c.get("/you/follow-ups?show=plans").text
+    assert "See the exhibition" in plans and "Send the photos" not in plans and "1–2 of 2" in plans
+    assert 'show=plans" aria-current="page">Possible plans 2</a>' in plans and "All 6</a>" in plans
+    assert "All 6</a>" in c.get("/you/follow-ups?show=nonsense").text
+
+
+@needs_db
+def test_the_lists_old_address_leads_to_the_new_one(conn):
+    res = _client().get("/you/owed?page=2", follow_redirects=False)
+    assert res.status_code == 308 and res.headers["location"] == "/you/follow-ups?page=2"
 
 
 @needs_db
@@ -99,7 +136,7 @@ def test_empty_full_tables(conn):
     db.ensure_me(conn, cfg.Config.load(conn))
     conn.commit()
     c = _client()
-    assert "Nothing is waiting on you." in c.get("/you/owed").text
+    assert "Nothing is left open here." in c.get("/you/follow-ups").text
     assert "No one yet" in c.get("/you/style").text
 
 

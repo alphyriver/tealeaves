@@ -19,9 +19,9 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, eligible, jobs
-from ..llm import LLMError, ModelServerDown, ModelTooSlow
-from ..privacy import outbound
+from .. import db, eligible, embedding, jobs
+from ..llm import LLMError, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown
+from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser
 from . import budget as tb
 from . import retrieval
@@ -415,7 +415,13 @@ def _pick(ctx: Ctx, job_type: str, sessions: list, newest: int | None) -> tuple[
     """The sessions a job reads: with retrieval on (#87), those closest to what it looks for plus a spread over
     the window; otherwise the newest `newest` (all when None)."""
     if retrieval.on(ctx.c):
-        return retrieval.choose(ctx.conn, ctx.llm, job_type, sessions, retrieval.limit(ctx.c))
+        n = retrieval.limit(ctx.c)
+        try:
+            return retrieval.choose(ctx.conn, ctx.llm, job_type, sessions, n)
+        except PlaceUnknown:  # back in a moment, most often: a reading is worth the wait, but not worth going without
+            if not jobs.waited_for_address(ctx.conn, ctx.job_id):
+                raise
+            return retrieval.choose(ctx.conn, ctx.llm, job_type, sessions, n, match=False)
     return (sessions[-newest:] if newest else sessions), None
 
 
@@ -551,6 +557,8 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
         return {"skipped": "not tracked or excluded"}
+    if scope.get("group"):
+        return _group_stored(ctx, pid)
     version, template = load_prompt("topics")
     sessions = _person_sessions(ctx, pid, None, None)  # whole history, from summaries only
     if not sessions:  # nothing left to read (a chat excluded, say): earlier topics are retired (#238)
@@ -604,16 +612,9 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         merged, grouped, not_grouped = _group_topics(ctx, merged, pid)
         fit |= grouped
     started_of = {sid: started for sid, started, _ in sessions}
-    row_version = f"{version}+{grouped['group_prompt']}" if grouped.get("group_prompt") else version
-    rows = []
-    for name, sids in merged.items():
-        times = sorted(started_of[s] for s in sids)
-        rows.append({"person_id": pid, "route": route, "model": model, "prompt_version": row_version,
-                     "window_start": times[0], "window_end": times[-1],
-                     "input_ref": {"session_ids": sorted(sids), "fit": fit},
-                     "payload": {"name": name, "session_ids": sorted(sids), "count": len(sids),
-                                 "first_seen": times[0].isoformat(), "last_seen": times[-1].isoformat()}})
+    rows = _topic_rows(pid, merged, started_of, fit, route=route, model=model, version=version)
     _still_there(ctx, ref_map.values())
+    _one_at_a_time(ctx, pid)
     _store(ctx, kind="topic", job_key=_job_key("topics", f"person:{pid}", "all", model, version),
            supersede_prefix=f"topics|person:{pid}|", rows=rows)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
@@ -626,21 +627,85 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     return out
 
 
-def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict[str, set[int]], dict, str]:
+def _topic_rows(pid: int, topics: dict[str, set[int]], started_of: dict, fit: dict, *, route, model, version) -> list[dict]:
+    if fit.get("group_prompt"):
+        version = f"{version}+{fit['group_prompt']}"
+    rows = []
+    for name, sids in topics.items():
+        times = sorted(started_of[s] for s in sids)
+        rows.append({"person_id": pid, "route": route, "model": model, "prompt_version": version,
+                     "window_start": times[0], "window_end": times[-1],
+                     "input_ref": {"session_ids": sorted(sids), "fit": fit},
+                     "payload": {"name": name, "session_ids": sorted(sids), "count": len(sids),
+                                 "first_seen": times[0].isoformat(), "last_seen": times[-1].isoformat()}})
+    return rows
+
+
+def _group_stored(ctx: Ctx, pid: int) -> dict:
+    """Group topics that were stored ungrouped while their names couldn't be embedded (#408). It reads the stored topics
+    and no summaries, so the model that found them, which may be the outside one, isn't asked for them again."""
+    stored = ctx.conn.execute(
+        """SELECT id, payload->>'name', input_ref->'session_ids', input_ref->'fit', route, model, prompt_version, job_key
+           FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
+             AND input_ref->'fit' ? 'grouping_failed' ORDER BY id""", (pid,)).fetchall()
+    if not stored or stored[0][4] != ctx.route("topics"):
+        return {"person_id": pid, "skipped": "no topics to group: they were made again meanwhile, or are about to be"}
+    _id, _name, _sids, fit, route, model, version, job_key = stored[0]
+    started_of = {sid: started for sid, started, _ in _person_sessions(ctx, pid, None, None)}
+    topics = {name: left for _id, name, sids, *_ in stored if (left := {s for s in sids if s in started_of})}
+    fit = {k: v for k, v in fit.items() if k != "grouping_failed"}
+    out = {"person_id": pid}
+    if len(topics) > topic_groups.max_topics(ctx.c):
+        topics, grouped, not_grouped = _group_topics(ctx, topics, pid, wait=True)
+        if not_grouped:
+            return out | {"skipped": f"{len(topics)} topics left ungrouped: {not_grouped}"}
+        fit |= grouped
+        out["grouped"] = f"{len(stored)} topics grouped into {len(topics)}"
+    else:
+        out["skipped"] = "few enough to need no grouping now"  # so no model was asked
+    _still_there(ctx, set().union(*topics.values()))
+    _one_at_a_time(ctx, pid)
+    if len(ctx.conn.execute("SELECT id FROM findings WHERE id = ANY(%s) AND superseded_by IS NULL",
+                            ([r[0] for r in stored],)).fetchall()) < len(stored):  # another job slot was faster
+        return {"person_id": pid, "skipped": "the topics were made again meanwhile"}
+    _store(ctx, kind="topic", job_key=job_key, supersede_prefix=f"topics|person:{pid}|",
+           rows=_topic_rows(pid, topics, started_of, fit, route=route, model=model, version=version))
+    return out | {"topics": len(topics)}
+
+
+def _one_at_a_time(ctx: Ctx, pid: int) -> None:
+    """Until this commits, no other job slot stores topics for this person: each sees what the one before it stored."""
+    ctx.conn.execute("SELECT pg_advisory_xact_lock(hashtext('topics'), %s)", (pid,))
+
+
+def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = False) -> tuple[dict[str, set[int]], dict, str]:
     """Group a person's topics when there are more than analysis.topics_max (#69): embed the names, cluster them
     (topic_groups.cluster), and name each group of two or more with one call that reads only the group's topic
     names: no one's name is in the prompt. Each conversation keeps at most TOPICS_PER_SESSION groups, the largest.
     Returns the grouped topics and what to record in the fit note: how many topics there were, and how many group
     names the model couldn't give (those groups take their largest topic's name), and why the topics weren't grouped,
     if they weren't: when the names can't be embedded the topics stay as they were, and the fit note says so in
-    counts only."""
+    counts only. When the address of the embedding model can't be looked up, they are stored like that too and grouped
+    later (_group_stored), as a job that waited would have every summary read again; with wait, for a job that read none,
+    the job waits, or is tried again when the embedding call fails."""
     names = sorted(merged, key=lambda n: (-len(merged[n]), n))  # largest first, then by name: the same order each time
     try:
-        vectors = []
+        vectors, made_by = [], set()
         for i in range(0, len(names), 32):
-            vectors += ctx.llm.embed(names[i:i + 32])
+            model, some = embedding.vectors(ctx.conn, ctx.llm, names[i:i + 32], for_index=False)
+            vectors += some
+            made_by.add(model)
+        if len(made_by) > 1:  # two models' vectors can't be compared (#390)
+            raise LLMError("the embedding model changed between two calls")
+    except (NotOnYourNetwork, PlaceUnknown) as e:
+        if wait and isinstance(e, PlaceUnknown):
+            raise
+        gate.note_skipped(ctx.conn)  # the worker has them grouped once it may (#408)
+        return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
     except LLMError as e:
         ctx.carry_on(e)
+        if wait:  # tried again like any job
+            raise
         # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
         return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (
             f"the model gateway answered {e.status})" if e.status else "the embedding call failed)")
@@ -649,7 +714,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
     version, system = load_prompt("topic_group")
     bud = ctx.budget("topics", system, "topic_group")
     named: dict[str, set[int]] = {}
-    unnamed = 0
+    unnamed, named_by = 0, ""
     for group in groups:
         members = [names[i] for i in group]  # already largest first
         name = members[0]
@@ -662,14 +727,14 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
                     break
                 listed.append(m)
             try:
-                res, _route, _model = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group",
-                                              session_ids=set().union(*(merged[m] for m in listed)))
+                res, _route, by = ctx.run("topics", system, "\n".join(listed), [pid], schema="topic_group",
+                                          session_ids=set().union(*(merged[m] for m in listed)))
                 given = str(res.get("name", "")).strip().lower()[:TOPIC_NAME_CHARS]
             except LLMError as e:
                 ctx.carry_on(e)
                 given = ""
             if given:
-                name = given
+                name, named_by = given, by
             else:
                 unnamed += 1
         named.setdefault(name, set()).update(*(merged[m] for m in members))
@@ -683,7 +748,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
     for sid, in_groups in by_session.items():
         for name in sorted(in_groups, key=lambda n: (-size[n], n))[:TOPICS_PER_SESSION]:
             out.setdefault(name, set()).add(sid)
-    note = {"grouped_from": len(merged), "group_prompt": version}
+    note = {"grouped_from": len(merged), "group_prompt": version, **({"group_model": named_by} if named_by else {})}
     if unnamed:
         note["names_failed"] = unnamed
     return out, note, ""
@@ -1033,32 +1098,50 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
 
 # ---------------------------------------------------------------- embeddings
 
+INDEX_AT_ONCE = 500  # conversations one indexing job takes; the next one carries on
+
+
 def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
-    """Embed each current summary that has no vector made from it (#278): new ones, and those written again since
-    their vector was made, by another reader model or prompt. A vector records the summary it was made from, and
-    replaces the conversation's older one; a summary deleted meanwhile gets none."""
+    """Embed each current summary that has no vector made from it (#278) by the embedding model in place (#390): new
+    ones, those written again since their vector was made, by another reader model or prompt, and all of them once
+    another embedding model is in place. A vector records the summary and the model it was made from, and replaces
+    the conversation's older one; a summary deleted meanwhile gets none. With the embedding model outside your
+    network, or its address not to be looked up, nothing is sent, and the job ends there: the worker queues it again
+    once the model is on your network (#408)."""
+    try:
+        model = embedding.resolve(ctx.conn, ctx.llm, queue=False)
+    except (NotOnYourNetwork, PlaceUnknown) as e:
+        gate.note_skipped(ctx.conn)
+        return {"embedded": 0, "skipped": str(e)}
     rows = ctx.conn.execute(
         """SELECT f.id, f.session_id, f.payload->>'summary' FROM findings f
            WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
              SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
-               AND e.finding_id = f.id)
-           ORDER BY f.id LIMIT 500""", (ctx.llm.embed_alias,)).fetchall()
+               AND e.finding_id = f.id AND e.embedding_model_id = %s)
+           ORDER BY f.id LIMIT %s""", (ctx.llm.embed_alias, model, INDEX_AT_ONCE)).fetchall()
     n = 0
     for i in range(0, len(rows), 32):
         batch = rows[i:i + 32]
-        vecs = ctx.llm.embed([t or "" for _f, _s, t in batch])
+        try:
+            made_by, vecs = embedding.vectors(ctx.conn, ctx.llm, [t or "" for _f, _s, t in batch])
+        except (NotOnYourNetwork, PlaceUnknown) as e:
+            gate.note_skipped(ctx.conn)
+            return {"embedded": n, "skipped": str(e)}
         for (fid, sid, _t), v in zip(batch, vecs):
-            if len(v) != 1024:
-                raise ValueError(f"embedding model returned {len(v)} dimensions; the schema expects 1024 (bge-m3)")
             n += ctx.conn.execute(
-                """INSERT INTO embeddings (scope, ref_id, model, vector, finding_id)
-                   SELECT 'session', %s, %s, %s::vector, f.id FROM findings f WHERE f.id = %s
+                """INSERT INTO embeddings (scope, ref_id, model, vector, finding_id, embedding_model_id)
+                   SELECT 'session', %s, %s, %s::vector, f.id, %s FROM findings f WHERE f.id = %s
                    ON CONFLICT (scope, ref_id, model) DO UPDATE SET vector = EXCLUDED.vector,
-                       finding_id = EXCLUDED.finding_id, created_at = now()""",
-                (sid, ctx.llm.embed_alias, json.dumps(v), fid)).rowcount
+                       finding_id = EXCLUDED.finding_id, embedding_model_id = EXCLUDED.embedding_model_id,
+                       created_at = now()""",
+                (sid, ctx.llm.embed_alias, json.dumps(v), made_by, fid)).rowcount
         ctx.conn.commit()
-    if len(rows) == 500:
-        jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=90)
+    if len(rows) == INDEX_AT_ONCE:
+        # The rest keeps this one's place, before the jobs that rank by the vectors when it was put there (#390), and
+        # takes that place when this one is what found another model.
+        own = ctx.conn.execute("SELECT priority FROM jobs WHERE id = %s", (ctx.job_id,)).fetchone()
+        again = embedding.PRIORITY if embedding.being_replaced(ctx.conn, ctx.llm.embed_alias) else 95
+        jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=min(own[0] if own else 95, again))
     return {"embedded": n}
 
 
@@ -1074,10 +1157,11 @@ def ask_sessions(c) -> int:
         return ASK_SESSIONS
 
 
-def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, limit: int) -> list[tuple]:
+def _closest(ctx: Ctx, vector: list[float], model: int, person_id: int | None, start, end, limit: int) -> list[tuple]:
     """The summarised conversations closest to the question, closest first: (session id, started, chat name,
     payload, summary id). Conversations that may not be analysed (eligible.py) and superseded summaries are left out,
-    and so is a vector made from an earlier version of a summary (#278) until the indexer makes it again. With a
+    and so is a vector made from an earlier version of a summary (#278), or by another embedding model than the
+    question's (#390), until the indexer makes it again. With a
     person, only their direct chat and group chats they are in; with dates, only conversations started in them.
 
     The distances are worked out for every conversation that passes the filters, and only then sorted (an exact
@@ -1094,13 +1178,10 @@ def _closest(ctx: Ctx, vector: list[float], person_id: int | None, start, end, l
                LEFT JOIN persons p ON p.id = ch.counterpart_person_id
                JOIN findings f ON f.id = e.finding_id AND f.session_id = s.id AND f.kind = 'summary'
                     AND f.superseded_by IS NULL
-               WHERE e.scope = 'session' AND e.model = %(model)s AND {eligible.CONVERSATION}
-                 AND (%(pid)s::bigint IS NULL OR ch.counterpart_person_id = %(pid)s OR EXISTS (
-                      SELECT 1 FROM chat_members cm WHERE cm.chat_id = ch.id AND cm.person_id = %(pid)s))
-                 AND (%(start)s::date IS NULL OR s.started_at >= %(start)s::date::timestamp AT TIME ZONE %(tz)s)
-                 AND (%(end)s::date IS NULL OR s.started_at < (%(end)s::date + 1)::timestamp AT TIME ZONE %(tz)s))
+               WHERE e.scope = 'session' AND e.model = %(alias)s AND e.embedding_model_id = %(model)s AND {eligible.CONVERSATION}
+                 AND {ask_store.FILTERS})
            SELECT id, started_at, who, payload, summary_id FROM candidates ORDER BY distance, id LIMIT %(n)s""",
-        {"model": ctx.llm.embed_alias, "pid": person_id, "start": start, "end": end, "tz": str(ctx.tz),
+        {"alias": ctx.llm.embed_alias, "model": model, "pid": person_id, "start": start, "end": end, "tz": str(ctx.tz),
          "v": json.dumps(vector), "n": limit}).fetchall()
 
 
@@ -1113,13 +1194,13 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
                          (scope["question_id"],)).fetchone()
     if q is None:
         return {"skipped": "the question was deleted"}
-    if ctx.route("ask") != "local":
-        raise ValueError("questions are answered by your own model only: set analysis.routes.ask to local")
     question, pid, start, end = q
     version, template = load_prompt("ask")
     system = fill(template, owner=ctx.me_name)
     bud = ctx.budget("ask", system)
-    found = _closest(ctx, ctx.llm.embed([question])[0], pid, start, end, ask_sessions(ctx.c))
+    model, (vector,) = embedding.vectors(ctx.conn, ctx.llm, [question])
+    not_indexed = ask_store.not_indexed(ctx.conn, ctx.llm.embed_alias, model, pid, start, end, str(ctx.tz))
+    found = _closest(ctx, vector, model, pid, start, end, ask_sessions(ctx.c))
     head = f"Question: {question}\n\nConversations:\n"
     kept = []
     for row in found:  # closest first, as many as fit
@@ -1158,7 +1239,7 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
                            delay_seconds=5)
         ctx.conn.execute("UPDATE questions SET job_id = %s WHERE id = %s", (job, scope["question_id"]))
         return {"skipped": "a conversation it read changed while it was being answered; asked again"}
-    fit = {"closest": len(found), "read": len(read)}
+    fit = {"closest": len(found), "read": len(read), "not_indexed": not_indexed}
     ids = _store(ctx, kind="answer", job_key=_job_key("ask", f"question:{scope['question_id']}", "once", model,
                                                        version),
                  supersede_prefix=f"ask|question:{scope['question_id']}|",

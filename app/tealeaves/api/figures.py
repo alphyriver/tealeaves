@@ -708,7 +708,6 @@ def wording(conn, pid: int) -> dict | None:
 EMOTION_NAMES = {"anger": "Anger", "contempt": "Contempt", "disgust": "Disgust", "fear": "Fear",
                  "frustration": "Frustration", "gratitude": "Gratitude", "joy": "Joy", "love": "Love",
                  "sadness": "Sadness", "surprise": "Surprise"}
-EMOTION_ROWS = 5  # emotions shown before the rest fold away
 
 
 def emotions(conn, pid: int) -> dict | None:
@@ -767,26 +766,48 @@ OPEN_LOOPS = f"""FROM findings f JOIN persons p ON p.id = f.person_id LEFT JOIN 
                    AND (ch.id IS NULL OR {eligible.CHAT})"""
 
 
-def open_with(conn, pid: int, limit: int = 20) -> tuple[list[tuple], int]:
-    """What is open with a person, theirs and yours, newest conversation first, as (payload, when, how much of the
-    conversation was read, the conversation, or None when it is gone); and how many there are in all."""
-    where = f"{OPEN_LOOPS} AND f.person_id = %s"
-    total = conn.execute(f"SELECT count(*) {where}", (pid,)).fetchone()[0]
-    return conn.execute(f"""SELECT f.payload, s.started_at, f.input_ref->'read', s.id {where}
-                            ORDER BY s.started_at DESC NULLS LAST LIMIT %s""", (pid, limit)).fetchall(), total
+def open_with(conn, pid: int, name: str, limit: int = 20) -> list[dict]:
+    """What is open with a person, by who would act next: your next step, then what you're waiting on, each
+    {"name", "rows" (newest conversation first, as follow_ups), "total", "none" (what to say when it is empty)}.
+    Empty when nothing is open."""
+    out = []
+    for mine, title, none in ((True, "Your next step", "Nothing for you to follow up was found."),
+                              (False, "What you're waiting on", f"Nothing for {name} to follow up was found.")):
+        rows = conn.execute(
+            f"""SELECT f.payload->>'text', s.started_at, f.input_ref->'read', s.id,
+                       coalesce(f.payload->>'kind' = 'plan', false), count(*) OVER () {OPEN_LOOPS}
+                  AND f.person_id = %s AND coalesce(f.payload->>'owner' = 'me', false) = %s
+                ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s""", (pid, mine, limit)).fetchall()
+        out.append({"name": title, "none": none, "total": rows[0][5] if rows else 0,
+                    "rows": [{"text": t, "mine": mine, "at": at, "read": read, "sid": sid, "plan": plan}
+                             for t, at, read, sid, plan, _n in rows]})
+    return out if any(g["rows"] for g in out) else []
 
 
-def owed(conn, limit: int = YOU_ROWS, offset: int = 0) -> tuple[list[dict], int]:
-    """Open loops that are yours to follow up (the design doc's "what you owe"), newest conversation first, with
-    the person each is with and the conversation it is from (sid, None when it is gone). What is kept out or forgotten
-    is left out."""
-    where = f"{OPEN_LOOPS} AND f.payload->>'owner' = 'me'"
-    total = conn.execute(f"SELECT count(*) {where}").fetchone()[0]
+# Your follow-ups, by what the model says each one is (#288): something you said you would do or were asked, something
+# you wait for, or a plan neither of you has settled. An older one without a kind counts as a promise.
+FOLLOW_UPS = {"offered": "You offered", "waiting": "Waiting for a reply", "plans": "Possible plans"}
+FOLLOW_UP_GROUP = """CASE WHEN f.payload->>'kind' = 'plan' THEN 'plans' WHEN f.payload->>'owner' = 'me' THEN 'offered'
+                          ELSE 'waiting' END"""
+FOLLOW_UP_ROWS = 4  # of each kind on the You page
+
+
+def follow_up_counts(conn) -> dict[str, int]:
+    """{kind: how many are open}, every kind of FOLLOW_UPS in its order."""
+    found = dict(conn.execute(f"SELECT {FOLLOW_UP_GROUP}, count(*) {OPEN_LOOPS} GROUP BY 1").fetchall())
+    return {key: found.get(key, 0) for key in FOLLOW_UPS}
+
+
+def follow_ups(conn, show: str = "", limit: int = YOU_PAGE, offset: int = 0) -> list[dict]:
+    """What is open between you and others, newest conversation first: the text, the person, whose step is next, and the
+    conversation it is from (sid, None when it is gone). show narrows it to one kind of FOLLOW_UPS. What is kept out or
+    forgotten is left out."""
     rows = conn.execute(
-        f"""SELECT f.payload->>'text', p.id, p.display_name, s.started_at, f.input_ref->'read', s.id {where}
-            ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s OFFSET %s""", (limit, offset)).fetchall()
-    return [{"text": t, "pid": pid, "name": name, "at": at, "read": read, "sid": sid}
-            for t, pid, name, at, read, sid in rows], total
+        f"""SELECT f.payload->>'text', p.id, p.display_name, f.payload->>'owner' = 'me', s.started_at,
+                   f.input_ref->'read', s.id {OPEN_LOOPS} AND (%s = '' OR {FOLLOW_UP_GROUP} = %s)
+            ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s OFFSET %s""", (show, show, limit, offset)).fetchall()
+    return [{"text": t, "pid": pid, "name": name, "mine": bool(mine), "at": at, "read": read, "sid": sid}
+            for t, pid, name, mine, at, read, sid in rows]
 
 
 def loops_read(conn, pid: int) -> dict | None:
