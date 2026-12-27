@@ -132,11 +132,12 @@ def test_rollups_rebuild_and_queue_a_metrics_push_unless_turned_off(conn):
     from test_cov_llm_jobs import _seed
     from tealeaves import worker
     _seed(conn, sessions=2)
-    res = worker.h_rollups(conn, _cfg(), None, {})
+    there = {"metrics__victoriametrics_url": "http://127.0.0.1:9"}
+    res = worker.h_rollups(conn, _cfg(**there), None, {})
     assert res["rows"] > 0 and res["stats_version"] == worker.stats.STATS_VERSION
     assert _types(conn) == ["metrics_push"]
     conn.execute("DELETE FROM jobs")
-    worker.h_rollups(conn, _cfg(metrics__push_after_import=False), None, {})
+    worker.h_rollups(conn, _cfg(metrics__push_after_import=False, **there), None, {})
     assert _types(conn) == []
 
 
