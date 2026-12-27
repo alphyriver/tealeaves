@@ -357,7 +357,7 @@ def test_the_demo_shares_no_service_or_volume_with_an_install():
     assert not set(demo["services"]) & set(base["services"])
     assert not set(demo["volumes"]) & set(base["volumes"])
     assert all(v["name"].startswith("tealeaves-demo-") for v in demo["volumes"].values())
-    text = (ROOT / "README.md").read_text()
+    text = (ROOT / "docs/install/demo.md").read_text()
     assert "docker-compose.demo.yml exec demo cat /data/secrets/admin_password" in text
 
 

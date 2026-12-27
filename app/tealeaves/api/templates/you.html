@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import made_by %}{% from "_avatar.html" import avatar %}{% from "_follow_ups.html" import follow_up, how_found %}{% block title %}You{% endblock %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import made_by %}{% from "_avatar.html" import avatar %}{% from "_follow_ups.html" import decided, follow_up, how_found %}{% block title %}You{% endblock %}
 {% block crumb %}{% if self_ %}{{ avatar(self_.id, self_.name, self_.picture, 'large', me=True) }}{% endif %}{% endblock %}
 {% block body %}
 {% set s = summary %}
@@ -13,13 +13,14 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 {% if s and s.spark %}<p class="key">The small line is the words you sent each month over the last 12 months.</p>{% endif %}
 </article>
 
+{{ decided(decision, '/you') }}
 {% if follow_ups %}
 <section class="wide" id="follow-ups">
 <h2>Your follow-ups</h2>
-<p class="key">{{ how_found() }}</p>
+<p class="key">{{ how_found(follow_ups|map(attribute='rows')|sum(start=[])) }}</p>
 {% for g in follow_ups %}<h3>{{ g.name }}</h3>
 <ul class="loops">
-{% for o in g.rows %}{{ follow_up(o) }}
+{% for o in g.rows %}{{ follow_up(o, '/you', tomorrow) }}
 {% endfor %}</ul>
 {% if g.total > g.rows|length %}<p class="key"><a href="/you/follow-ups?show={{ g.key }}">See all {{ '{:,}'.format(g.total) }}<span class="visually-hidden"> under {{ g.name }}</span></a></p>{% endif %}
 {% endfor %}

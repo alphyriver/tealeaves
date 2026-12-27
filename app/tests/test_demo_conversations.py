@@ -82,13 +82,16 @@ def test_the_demo_shows_each_conversation_with_its_own_summary_and_messages(seed
     page = c.get(f"/conversations/{seeded['conversation']}").text
     assert "starting Monday 30 Nov 2026 at 20:12" in " ".join(page.split())
     assert "I got the keys today!!" in page and "Mei Ling collected the keys to the new flat" in page
-    assert page.count('<li class="') == len(demo.CONVERSATIONS[0]["lines"])
+    assert page.count('<li id="m') == len(demo.CONVERSATIONS[0]["lines"])
 
-    follow_ups = c.get("/you/follow-ups").text
+    # with those the demo has decided about, which are lists of their own (#289)
+    follow_ups = "".join(c.get("/you/follow-ups" + show).text for show in ("", "?show=kept", "?show=snoozed", "?show=closed"))
     for talk in demo.CONVERSATIONS:
         for loop in talk["loops"]:
             shown = loop["text"].replace("'", "&#39;") in follow_ups
             assert shown == (loop.get("status") != "done"), loop["text"]
+    kept = c.get("/you/follow-ups?show=kept").text
+    assert "Possibly done" in kept and "Your bicycle shop was good by the way" in kept and "Written by you" in kept
     person = c.get(f"/people/{seeded['people']['Priya Nair']}").text
     assert "Send me a picture, even if it&#39;s ugly!" in person and "cooking" in person
     assert "The shelves need to be up" in c.get("/ask/1").text

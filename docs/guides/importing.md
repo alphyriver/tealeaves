@@ -10,6 +10,8 @@ be used together. WhatsApp and Instagram exports are planned.
     videos and files unticked to keep it small. Tick "Account information" too, so the export says which messages are yours.
 3. On the Import page, upload `result.json`, or the export's folder as a `.zip`. The importer picks it up within a minute.
 
+If an upload breaks off, upload the export again. The half that was saved is deleted by itself within a quarter of an hour.
+
 Importing the same export again does nothing, and a newer one adds only new and edited messages. From a zip, only the chat
 data is read, never the media, and at most 2 GiB of it (`import.max_extract_bytes`).
 

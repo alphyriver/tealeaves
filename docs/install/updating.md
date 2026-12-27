@@ -1,6 +1,6 @@
 # Updating
 
-1. **Read the [release notes](https://github.com/kissahq/tealeaves/blob/main/CHANGELOG.md)** of every version since yours. They say when a release changes the
+1. **Read the [release notes on GitHub](https://github.com/kissahq/tealeaves/blob/main/CHANGELOG.md)** of every version since yours. They say when a release changes the
     compose file, removes data, or needs a step of its own.
 2. **Take a backup:** `docker compose exec backup tealeaves-backup.sh once`.
 3. **Get the new `docker-compose.yml`**, as in step 1 of [installing](install.md). Each release carries its own,

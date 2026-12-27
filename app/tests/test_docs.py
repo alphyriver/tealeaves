@@ -148,6 +148,28 @@ def test_a_link_out_of_the_docs_goes_to_the_file_on_github(name):
     assert all((ROOT / path).exists() for path in REPO_LINK.findall(page.read_text(encoding="utf-8")))
 
 
+# The website's own pages, under another address: docs/ on GitHub, and the README, whose subjects have pages (#417).
+ON_THE_SITE = re.compile(r"https://github\.com/kissahq/tealeaves/(?:blob|tree)/main/(?:README\.md|docs/[^)\s\"]*\.md)")
+
+
+@pytest.mark.parametrize("name", SITE_PAGES)
+def test_a_link_to_what_the_website_has_stays_on_the_website(name):
+    found = ON_THE_SITE.findall((ROOT / name).read_text(encoding="utf-8"))
+    assert not found, "link to the page in docs/ instead"
+
+
+@pytest.mark.parametrize("name", [n for n in SITE_PAGES if not HISTORY.search(n)])
+def test_a_link_that_leaves_for_github_says_so(name):
+    links = re.findall(r"\[([^\]]*)\]\((https://github\.com/kissahq/tealeaves[^)]*)\)", _prose(ROOT / name))
+    assert not [url for words, url in links if "GitHub" not in words]
+
+
+def test_the_line_above_every_page_says_that_its_link_is_on_github():
+    text = (ROOT / "docs-site/main.html").read_text(encoding="utf-8")
+    links = re.findall(r'<a href="https://github\.com/[^"]*">([^<]*)</a>', text)
+    assert links and all("GitHub" in words for words in links)
+
+
 def _list_problems(text: str) -> list[str]:
     """Where the website would show a list differently from GitHub: what belongs to an item is indented by four spaces a
     level, and a blank line comes before a list, and before an item that follows one with a blank line in it."""
