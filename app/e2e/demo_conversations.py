@@ -16,9 +16,9 @@ THEM, ME = "them", "me"
 # days: how long before the export's end; at: when it starts; lines: (who, minutes since the line before, text)
 CONVERSATIONS = [
     {"person": "Mei Ling Tan", "days": 1, "at": "20:12", "mood": "positive", "topics": ["the new flat"],
-     "summary": "Mei Ling collected the keys to her new flat and wants shelves up before the sofa comes on Saturday. You "
+     "summary": "Mei Ling collected the keys to the new flat and wants shelves up before the sofa comes on Saturday. You "
                 "offered your drill and your help with the kitchen wall.",
-     "brief": "Mei Ling has the keys to her flat and is planning the shelves.",
+     "brief": "Mei Ling has the keys to the flat and is planning the shelves.",
      "loops": [{"text": "Bring the drill and the long screws to Mei Ling's flat", "owner": "me", "kind": "promise"},
                {"text": "Send you the height of the kitchen wall", "owner": "them", "kind": "promise"}],
      "lines": [(THEM, 0, "I got the keys today!! It's really ours now"),
@@ -33,11 +33,10 @@ CONVERSATIONS = [
                (THEM, 1, "Friday then. I'll cook, if the stove works by then"),
                (ME, 1, "Haha, noodles on the floor is fine too")]},
     {"person": "Mei Ling Tan", "days": 6, "at": "13:05", "mood": "positive", "topics": ["family", "birthdays"],
-     "summary": "You planned a surprise 60th birthday dinner for Mei Ling's father. She will book a round table for ten and "
-                "ask her brother to bring him without saying why.",
+     "summary": "You planned a surprise 60th birthday dinner for Mei Ling's father. Mei Ling will book a round table for ten, "
+                "and a brother will bring the guest of honour without saying why.",
      "brief": "You talked about a birthday dinner for Mei Ling's father.",
-     "loops": [{"text": "Tell you which restaurant she booked for her father's birthday", "owner": "them",
-                "kind": "promise"}],
+     "loops": [{"text": "Tell you which restaurant is booked for the birthday dinner", "owner": "them", "kind": "promise"}],
      "lines": [(THEM, 0, "My dad turns 60 next month and he says he wants nothing"),
                (ME, 6, "So he wants a dinner but won't ask for it"),
                (THEM, 1, "Exactly. I'm thinking of a surprise, about ten of us"),
@@ -66,11 +65,11 @@ CONVERSATIONS = [
                (THEM, 1, "Fair. No sulking whoever loses"),
                (ME, 1, "I never sulk"),
                (THEM, 1, "You sulked about the board game for a week haha")]},
-    {"person": "Mei Ling Tan", "days": 20, "at": "22:40", "mood": "negative", "topics": ["work"],
-     "summary": "Mei Ling had a hard week: two people left her team and their work came to her. You listened, and she "
-                "decided to ask her manager which project can wait.",
+    {"person": "Mei Ling Tan", "days": 18, "at": "22:40", "mood": "negative", "topics": ["work"],
+     "summary": "Mei Ling had a hard week: two people left the team, and both their projects went to Mei Ling. You "
+                "suggested asking the manager which project can wait.",
      "brief": "Mei Ling told you that work is busy.",
-     "loops": [{"text": "Tell you how the talk with her manager went", "owner": "them", "kind": "promise",
+     "loops": [{"text": "Tell you how the talk with the manager went", "owner": "them", "kind": "promise",
                 "status": "done"}],
      "lines": [(THEM, 0, "Are you still awake? This week was too much"),
                (ME, 3, "Yes, what happened?"),
@@ -100,7 +99,7 @@ CONVERSATIONS = [
     {"person": "Darren Koh", "days": 9, "at": "19:45", "mood": "neutral", "topics": ["cycling"],
      "summary": "Darren's bicycle chain keeps slipping and a new one didn't help. You think the back gears are worn, and "
                 "offered the name of the shop that fixed yours.",
-     "brief": "Darren has a problem with his bicycle.",
+     "brief": "Darren has a problem with a bicycle.",
      "loops": [{"text": "Send Darren the name of the bicycle shop", "owner": "me", "kind": "promise"}],
      "lines": [(THEM, 0, "You know bikes right"),
                (ME, 5, "A bit. What's wrong with yours?"),
@@ -112,10 +111,10 @@ CONVERSATIONS = [
                (THEM, 1, "Want to ride to the reservoir after it's fixed?"),
                (ME, 6, "Yes, but no hills until then")]},
     {"person": "Darren Koh", "days": 16, "at": "12:30", "mood": "mixed", "topics": ["computers"],
-     "summary": "Darren's laptop wouldn't start the day before a presentation. You talked him through taking the files off "
-                "it, and he borrowed one from work.",
-     "brief": "Darren had trouble with his laptop.",
-     "loops": [{"text": "Did the backup of his old laptop finish?", "owner": "them", "kind": "question"}],
+     "summary": "Darren's laptop wouldn't start the day before a presentation. You talked Darren through taking the "
+                "files off it, and the office is lending one for the day.",
+     "brief": "Darren had trouble with a laptop.",
+     "loops": [{"text": "Did the copy of Darren's files finish?", "owner": "them", "kind": "question"}],
      "lines": [(THEM, 0, "Laptop dead. Presentation tomorrow"),
                (ME, 2, "Oh no. Does the light come on at all?"),
                (THEM, 3, "Light yes, screen black"),
@@ -127,8 +126,8 @@ CONVERSATIONS = [
                (THEM, 9, "No. Lesson learnt")]},
 
     {"person": "Priya Nair", "days": 3, "at": "19:10", "mood": "positive", "topics": ["cooking"],
-     "summary": "Priya gave you her lentil curry for weeknights, step by step: fry the spices first and add the tomatoes "
-                "late. You are cooking it on Sunday and will tell her how it went.",
+     "summary": "Priya gave you a lentil curry for weeknights, step by step: fry the spices first and add the tomatoes "
+                "late. You are cooking it on Sunday and will tell Priya how it went.",
      "first_summary": "Priya shared a recipe for a lentil curry, and you want to cook it.",
      "brief": "You and Priya talked about a recipe.",
      "loops": [{"text": "Tell Priya how the lentil curry turned out", "owner": "me", "kind": "promise"}],
@@ -142,8 +141,8 @@ CONVERSATIONS = [
                (ME, 1, "I'll make it on Sunday and tell you how it went"),
                (THEM, 1, "Send me a picture, even if it's ugly!")]},
     {"person": "Priya Nair", "days": 10, "at": "08:50", "mood": "positive", "topics": ["travel", "work"],
-     "summary": "Priya flies out for five days to train a new team, her first work trip since she changed jobs. You are "
-                "watering her plants, and she owes you a lemon cake recipe.",
+     "summary": "Priya flies out for five days to train a new team, the first work trip in the new job. You are watering "
+                "the plants, and Priya owes you a lemon cake recipe.",
      "brief": "Priya is going on a work trip.",
      "loops": [{"text": "Water Priya's plants on Wednesday and Saturday", "owner": "me", "kind": "promise",
                 "status": "done"},
@@ -159,7 +158,7 @@ CONVERSATIONS = [
                (ME, 1, "You owe me the cake, not the recipe")]},
     {"person": "Priya Nair", "days": 17, "at": "21:05", "mood": "positive", "topics": ["books"],
      "summary": "You both finished the lighthouse novel and read the ending differently: Priya thinks the keeper left, you "
-                "think he never existed. A shorter book is next, and Priya is choosing it.",
+                "think there never was one. A shorter book is next, and Priya is choosing it.",
      "brief": "You and Priya talked about a book.",
      "loops": [{"text": "Pick a shorter book to read together next", "owner": "them", "kind": "plan"}],
      "lines": [(THEM, 0, "Finished it!! What did you think of the ending?"),
@@ -174,17 +173,17 @@ CONVERSATIONS = [
 ]
 
 # Topics over all their conversations, with how many each came up in; the ones above are among them.
-TOPICS = {"Mei Ling Tan": {"the new flat": 6, "family": 8, "travel": 4, "work": 5},
+TOPICS = {"Mei Ling Tan": {"family": 8, "the new flat": 6, "work": 5, "travel": 4, "birthdays": 2, "money": 2},
           "Darren Koh": {"badminton": 8, "cycling": 3, "computers": 2},
-          "Priya Nair": {"cooking": 7, "travel": 4, "books": 5}}
+          "Priya Nair": {"cooking": 7, "books": 5, "travel": 4, "work": 3}}
 
 LIFE_EVENTS = {"Mei Ling Tan": "Mei Ling buys a flat", "Darren Koh": "Darren takes up cycling",
                "Priya Nair": "Priya starts a new job"}
 
 # What a summary that knows the life event above says more, for the check on life events.
-WITH_EVENT = {"Mei Ling Tan": "This was after Mei Ling bought her flat.",
+WITH_EVENT = {"Mei Ling Tan": "This was after Mei Ling bought the flat.",
               "Darren Koh": "This was after Darren took up cycling.",
-              "Priya Nair": "This was after Priya started her new job."}
+              "Priya Nair": "This was after Priya started the new job."}
 
 # The model's reading of each person: the quotes are lines they wrote above.
 READINGS = {
@@ -219,6 +218,20 @@ def stand_ins(text: str) -> str:
     return text
 
 
+def timed(conversation: dict, end: datetime) -> list[tuple[str, datetime, str]]:
+    """Its lines as (who, when, text)."""
+    at, out = starts(conversation, end), []
+    for who, wait, text in conversation["lines"]:
+        at += timedelta(minutes=wait)
+        out.append((who, at, text))
+    return out
+
+
+def told(conversation: dict, length: int = 0) -> str:
+    """What it was about, in one of three lengths: 0 the summary, 1 the brief, 2 the summary's first sentence."""
+    return (conversation["summary"], conversation["brief"], conversation["summary"].split(". ")[0] + ".")[length]
+
+
 def starts(conversation: dict, end: datetime) -> datetime:
     """When a conversation starts, in the export's own time zone."""
     hour, minute = map(int, conversation["at"].split(":"))
@@ -236,9 +249,7 @@ def add_to(export: dict, end: datetime) -> dict:
         next_id = chat["messages"][-1]["id"] + 1
         chat["messages"] = [m for m in chat["messages"] if int(m["date_unixtime"]) < quiet]
         for talk in reversed(talks):
-            at = starts(talk, end)
-            for who, wait, text in talk["lines"]:
-                at += timedelta(minutes=wait)
+            for who, at, text in timed(talk, end):
                 sender = (synth.ME_ID, synth.ME_NAME) if who == ME else (chat["id"], chat["name"])
                 chat["messages"].append(synth._msg(next_id, at, sender, text))
                 next_id += 1

@@ -3,6 +3,7 @@ rests on a line that is really in them."""
 from __future__ import annotations
 
 import os
+import re
 
 import pytest
 
@@ -40,7 +41,14 @@ def test_each_persons_conversations_run_newest_first_and_days_apart():
     for person in demo.READINGS:
         days = [c["days"] for c in demo.of(person)]
         assert len(days) >= 3 and days == sorted(set(days)) and days[-1] < demo.QUIET_DAYS
-        assert set(demo.TOPICS[person]) & {t for c in demo.of(person) for t in c["topics"]}
+        assert set(demo.TOPICS[person]) >= {t for c in demo.of(person) for t in c["topics"]}
+    assert len({demo.told(c, length) for c in demo.CONVERSATIONS for length in range(3)}) == 30
+
+
+def test_what_the_model_writes_guesses_no_ones_gender():
+    text = " ".join([c[key] for c in demo.CONVERSATIONS for key in ("summary", "brief")]
+                    + [loop["text"] for c in demo.CONVERSATIONS for loop in c["loops"]] + list(demo.WITH_EVENT.values()))
+    assert not re.search(r"\b(he|she|him|her|his|hers)\b", text, re.I)
 
 
 def test_stand_ins_leave_no_tracked_name():
@@ -72,7 +80,7 @@ def test_the_demo_shows_each_conversation_with_its_own_summary_and_messages(seed
             for person in sorted(demo.READINGS) for talk in demo.of(person)]
     assert [(name, summary, count) for name, summary, _, count in rows] == want
     page = c.get(f"/conversations/{seeded['conversation']}").text
-    assert "I got the keys today!!" in page and "Mei Ling collected the keys to her new flat" in page
+    assert "I got the keys today!!" in page and "Mei Ling collected the keys to the new flat" in page
     assert page.count('<li class="') == len(demo.CONVERSATIONS[0]["lines"])
 
     follow_ups = c.get("/you/follow-ups").text

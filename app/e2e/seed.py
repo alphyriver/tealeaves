@@ -1,6 +1,7 @@
 """The demo seed for screenshots: the synthetic export (invented people only) with ten written conversations in it
-(demo_conversations.py), three tracked people with their summaries, topics, open loops and the app's ratings, four more people the local model described, the analysis runs that made them (one pinned, with a regression check against it), life events, the Telegram chat list, a connected-app token and a
-few sends, and drawn profile pictures. Nothing here is real.
+(demo_conversations.py), three tracked people with their summaries, topics, open loops and the app's ratings, four more
+people the local model described, the analysis runs that made them (one pinned, with a regression check against it), life
+events, the Telegram chat list, a connected-app token and a few sends, and drawn profile pictures. Nothing here is real.
 
     DATABASE_URL=... python -m e2e.seed        # from the app folder; empties the database first
 """
@@ -206,7 +207,7 @@ def seed(today: date | None = None) -> dict:
                 "confidence": 0.72}, run=run)
             end_run(run)
             conn.execute("INSERT INTO annotations (at, person_id, kind, text) VALUES (%s, %s, 'life_event', %s)",
-                         (datetime.combine(today - timedelta(days=150), datetime.min.time(), timezone.utc), pid,
+                         (EXPORT_END.replace(hour=0) - timedelta(days=150), pid,
                           demo.LIFE_EVENTS[name]))
         # Four more people with the local model's reading
         for name in DESCRIBED:
@@ -292,9 +293,9 @@ def seed(today: date | None = None) -> dict:
             at = demo.starts(talk, EXPORT_END) - timedelta(weeks=weeks)
             return f"a conversation with {talk['person']}, {at.day} {at:%b %Y}"
 
-        def life_event_pair(i):  # the ten conversations in turn, told in full and then in short
+        def life_event_pair(i):  # the ten conversations in turn, told in three lengths
             talk = demo.CONVERSATIONS[i % 10]
-            text = talk["summary"] if i < 10 else talk["brief"]
+            text = demo.told(talk, i // 10)
             return {"subject": subject(talk, 4 * (i // 10)), "text_a": text,
                     "text_b": f"{text} {demo.WITH_EVENT[talk['person']]}"}
 
@@ -402,11 +403,11 @@ def seed(today: date | None = None) -> dict:
         mei = people["Mei Ling Tan"][0]
         mei_answer = answered(1, mei, summaries_of(mei, 4), "The shelves need to be up before the sofa comes on Saturday, and "
                          "you are bringing the drill on Friday evening. Mei Ling still has to measure the kitchen wall. "
-                         "The birthday dinner for her father isn't booked yet.", "3 minutes")
+                         "The birthday dinner isn't booked yet.", "3 minutes")
         priya, priya_chat = people["Priya Nair"]
         priya_read = summaries_of(priya, 2)
-        priya_answer = answered(3, priya, priya_read, "Priya shared her lentil curry for weeknights in your most recent "
-                         "conversation. In the one before, she promised you her lemon cake recipe.", "2 days")
+        priya_answer = answered(3, priya, priya_read, "Priya shared a lentil curry for weeknights in your most recent "
+                         "conversation. In the one before, Priya promised you a lemon cake recipe.", "2 days")
         # The newest of those summaries is written again by the next prompt version, after the answer was written.
         newer = conn.execute(
             """INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version, payload)
