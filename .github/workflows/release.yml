@@ -135,6 +135,7 @@ jobs:
             type=raw,value=latest
           labels: |
             org.opencontainers.image.title=tealeaves
+            org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.description=Self-hosted analysis of your own chat history
             org.opencontainers.image.version=${{ env.VERSION }}
 
@@ -151,6 +152,7 @@ jobs:
             type=raw,value=latest
           labels: |
             org.opencontainers.image.title=tealeaves-gpu
+            org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.description=Self-hosted analysis of your own chat history, with PyTorch for the GPU worker
             org.opencontainers.image.version=${{ env.VERSION }}
 
@@ -167,6 +169,7 @@ jobs:
             type=raw,value=latest
           labels: |
             org.opencontainers.image.title=tealeaves-postgres
+            org.opencontainers.image.licenses=AGPL-3.0-only
             org.opencontainers.image.description=Postgres 19 with pgvector for tealeaves
             org.opencontainers.image.version=${{ env.VERSION }}
 

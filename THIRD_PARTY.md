@@ -1,0 +1,34 @@
+# Third-party work
+
+tealeaves is under the [GNU AGPL, version 3](LICENSE). It includes, installs or downloads the work of others, which keeps its own licence. Checked on 27 December 2026.
+
+## In this repository
+
+| What | Used for | Licence |
+|---|---|---|
+| [Empath](https://github.com/Ejhfast/empath-client)'s word lists | Word categories | MIT, [notice](app/tealeaves/analysis/lexicons/EMPATH-LICENSE.txt) |
+| [SCOWL](http://wordlist.aspell.net/)'s word lists | Common words that the anonymiser never takes for a name | SCOWL's own, with the notice at the top of [each](app/tealeaves/privacy/common_words.txt) [list](app/tealeaves/privacy/ordinary_words.txt) |
+| [Newsreader](https://github.com/productiontype/Newsreader) | The font of the app, the docs and the logo | SIL Open Font License 1.1, [notice](app/tealeaves/api/static/fonts/OFL.txt) |
+| [htmx](https://github.com/bigskysoftware/htmx) 2.0.4 | Updating parts of a page | Zero-Clause BSD |
+
+## In the images
+
+The Python packages in [`app/requirements/`](app/requirements/), and these language models:
+
+| Model | Used for | Licence |
+|---|---|---|
+| [en_core_web_sm](https://github.com/explosion/spacy-models/releases/tag/en_core_web_sm-3.8.0) and [zh_core_web_sm](https://github.com/explosion/spacy-models/releases/tag/zh_core_web_sm-3.8.0) 3.8.0 | Finding names in English and Chinese | MIT |
+
+## Downloaded when you use them
+
+These aren't part of tealeaves or its images. You download them from their publishers, under their terms.
+
+| Model | Used for | Licence |
+|---|---|---|
+| [twitter-xlm-roberta-base-sentiment](https://huggingface.co/cardiffnlp/twitter-xlm-roberta-base-sentiment) | Mood | **None stated on its page.** The authors' [code](https://github.com/cardiffnlp/xlm-t) is under Apache 2.0 |
+| [mdistilbert-base-formality-ranker](https://huggingface.co/s-nlp/mdistilbert-base-formality-ranker) | Formality | OpenRAIL++, which **limits what it may be used for** |
+| [gliner_multi-v2.1](https://huggingface.co/urchade/gliner_multi-v2.1) | The starting point of the name-detection model | Apache 2.0 |
+| [Qwen2.5 14B Instruct](https://huggingface.co/Qwen/Qwen2.5-14B-Instruct) and [Qwen3 14B](https://huggingface.co/Qwen/Qwen3-14B) | The two readers | Apache 2.0 |
+| [bge-m3](https://huggingface.co/BAAI/bge-m3) | Finding summaries close to a question | MIT |
+
+The Compose file also starts other projects' images, such as Ollama, LiteLLM and VictoriaMetrics, each under its own licence.
