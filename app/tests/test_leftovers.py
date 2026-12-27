@@ -92,7 +92,7 @@ def test_an_upload_is_named_whichever_import_stored_the_messages_and_also_when_i
     done.mkdir()
     (done / "result.json").write_text("{}")
     [upload] = leftovers.can_stay(conn, c)
-    assert f"{done} or {failed}" in upload.text and f"exec importer ls {done} {failed} lists" in upload.todo
+    assert f"{done} or {failed}" in upload.text and f"exec importer ls -A {done} {failed} lists" in upload.todo
     for folder in (done, failed):   # a step for each, as a path in the other finds nothing
         assert f"docker compose exec importer rm -r {folder}/NAME deletes the one called NAME in {folder.name}" in upload.todo
 
@@ -105,8 +105,22 @@ def test_an_export_that_is_being_read_counts_too(conn, ana, tmp_path):
     assert leftovers.can_stay(conn, c) == []
     (tmp_path / "inbox" / "result.json").write_text("{}")
     [upload] = leftovers.can_stay(conn, c)
-    done = tmp_path / "inbox" / "done"
-    assert f"stays in {done} afterwards" in upload.text and f"rm -r {done}/NAME deletes the one called NAME in done." in upload.todo
+    done, failed = tmp_path / "inbox" / "done", tmp_path / "inbox" / "failed"
+    assert f"stays in {done} or {failed} afterwards" in upload.text   # it goes to failed when the import stops
+    assert upload.todo.endswith(f"rm -r {failed}/NAME deletes the one called NAME in failed. One is still being read, so "
+                                "look again once it is done.")
+
+
+@pytest.mark.parametrize("name", [".upload-20261201-ab.part", "closed"], ids=["an upload cut short", "a folder it can't read"])
+def test_what_the_importer_passes_over_in_the_inbox_counts_too(conn, ana, tmp_path, monkeypatch, name):
+    from tealeaves import config as cfg, leftovers
+    inbox = tmp_path / "inbox"
+    (inbox / name).mkdir(parents=True)
+    access = leftovers.os.access   # root, as in some containers, can read any folder
+    monkeypatch.setattr(leftovers.os, "access", lambda p, mode: False if leftovers.Path(p).name == "closed" else access(p, mode))
+    [upload] = leftovers.can_stay(conn, cfg.Config.load(conn))
+    assert f"stays in {inbox} afterwards" in upload.text and f"ls -A {inbox} lists" in upload.todo
+    assert f"rm -r {inbox}/NAME deletes" in upload.todo and "still being read" not in upload.todo
 
 
 def test_your_own_models_at_an_outside_address_have_a_line_also_after_they_moved_back(conn, ana, monkeypatch):

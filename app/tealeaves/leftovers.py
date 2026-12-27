@@ -6,6 +6,7 @@ Whether this chat or person is in it isn't recorded, so the page says that it ca
 """
 from __future__ import annotations
 
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -42,8 +43,19 @@ def _waiting(inbox: Path) -> bool:
 
     try:
         return bool(_candidates(inbox))
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
+    except OSError:
+        return True
+
+
+def _passed_over(inbox: Path) -> bool:
+    """Whether the inbox holds something the importer leaves there: an upload cut short, or a folder it can't read."""
+    try:
+        return any(p.name.endswith(".part") or p.is_dir() and not os.access(p, os.R_OK | os.X_OK)
+                   for p in inbox.iterdir() if p.name not in ("done", "failed"))
+    except OSError:
+        return False  # no inbox, or one that _waiting counts
 
 
 def can_stay(conn, c, person: bool = False, people: bool = False) -> list[Left]:
@@ -54,14 +66,18 @@ def can_stay(conn, c, person: bool = False, people: bool = False) -> list[Left]:
                         "If you restore a backup made before now, do this again."))
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
     kept = [str(inbox / x) for x in ("done", "failed") if _holds(inbox / x)]
-    if str(inbox / "done") not in kept and _waiting(inbox):  # it goes there once it is read
-        kept.insert(0, str(inbox / "done"))
+    waiting = _waiting(inbox)
+    if waiting:  # it goes to one of the two once it is read
+        kept = [str(inbox / x) for x in ("done", "failed")]
+    if _passed_over(inbox):
+        kept.append(str(inbox))
     if kept:  # which chats a file has isn't recorded: a message counts for the import that stored it first
         out.append(Left("uploads", f"Export files you uploaded. Each stays in {' or '.join(kept)} afterwards, with "
                                    "every message in it.",
-                        f"Delete the export files you no longer need. docker compose exec importer ls {' '.join(kept)} "
+                        f"Delete the export files you no longer need. docker compose exec importer ls -A {' '.join(kept)} "
                         "lists them, and " + ", and ".join(f"docker compose exec importer rm -r {folder}/NAME deletes the "
-                                                           f"one called NAME in {Path(folder).name}" for folder in kept) + "."))
+                                                           f"one called NAME in {Path(folder).name}" for folder in kept) + "."
+                        + (" One is still being read, so look again once it is done." if waiting else "")))
     runs_dir = c.get("exports.runs_dir") or "/data/runs"
     if _holds(runs_dir, "*-run-*"):  # one that stopped partway has files in it too
         out.append(Left("exports", f"Results you exported to files, in {runs_dir}.",
