@@ -84,11 +84,13 @@ def _backup_once(tmp_path, **env) -> subprocess.CompletedProcess:
 def test_the_service_says_when_it_runs_once_the_tables_are_there(tmp_path, conn):
     """#396: its clock is TZ, not the app's time zone, so Settings shows what this service says of itself."""
     script = (APP / "postgres" / "backup.sh").read_text()
-    statement = re.search(r"record_schedule\(\) \{.*?<<'SQL'\n(.*?)SQL\n", script, re.S)[1]
+    statement = re.search(r"record_schedule\(\) \{.*?<<'SQL'\n(.*?)SQL\n", script, re.S)[1].replace(":'problem'", "''")
     from tealeaves import config as cfg
     for at, tz in (("02:30", "Etc/UTC"), ("04:00", "Europe/Berlin"), ("04:00", "Europe/Berlin")):
         conn.execute(statement.replace(":'at'", "%(at)s::text").replace(":'tz'", "%(tz)s::text"), {"at": at, "tz": tz})
         assert cfg.get_state(conn, "backup_schedule") == {"at": at, "tz": tz}
+    # a setting it stops at takes the schedule's place, so Settings promises no backup that won't come
+    assert script.count(" refuse ") == 3 and 'tell "$1" || true; exit 1; }' in script
     # it doesn't hold up the nights: the first try can come before the app has made the tables
     assert re.search(r"record_schedule &\n  while true", script)
 
@@ -285,3 +287,17 @@ def test_starting_the_app_points_the_dashboards_role_at_its_views_after_a_restor
            JOIN pg_database d ON d.oid = s.setdatabase WHERE r.rolname = 'grafana_ro' AND d.datname = %s""",
         (name,)).fetchone()
     assert "search_path=grafana" in config
+
+
+def test_a_time_the_clocks_skip_still_has_its_night():
+    """date refuses 02:30 on the night the clocks go forward, which used to stop the service until the next day."""
+    script = (APP / "postgres" / "backup.sh").read_text()
+    moment = script[script.index("moment() {"):script.index("run() {")]
+
+    def at(day, time):
+        out = subprocess.run(["bash", "-euc", f'AT={time}\n{moment}\ndate -d "@$(moment {day})" "+%F %H:%M"'],
+                             capture_output=True, text=True, check=True, env={**os.environ, "TZ": "Europe/Berlin"})
+        return out.stdout.strip()
+    assert at("2026-03-28", "02:30") == "2026-03-28 02:30"
+    assert at("2026-03-29", "02:30") == "2026-03-29 01:30"   # an hour off, and not skipped
+    assert at("2026-10-25", "09:08") == "2026-10-25 09:08"

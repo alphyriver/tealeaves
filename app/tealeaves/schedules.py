@@ -13,20 +13,28 @@ from croniter import croniter
 
 from . import config as cfg, rebuild
 
-BACKUP = "backup_schedule"  # in app state: {"at": "02:30", "tz": "UTC"}, written by postgres/backup.sh
+BACKUP = "backup_schedule"  # in app state: {"at": "02:30", "tz": "UTC"}, and "problem" if it stopped; written by postgres/backup.sh
 PULL = "0 3 * * *"
 
 
-def next_pull(c, now: datetime) -> datetime:
-    """When the next daily pull is due, whether or not nightly pulls are on."""
-    return croniter(c.get("import.schedule") or PULL, now).get_next(datetime)
+def pull_schedule(c) -> str:
+    """The cron line the daily pull goes by; an empty setting is the default."""
+    return str(c.get("import.schedule") or PULL)
+
+
+def next_pull(c, now: datetime) -> datetime | None:
+    """When the next daily pull is due, whether or not nightly pulls are on; None for a schedule that can't be read."""
+    try:
+        return croniter(pull_schedule(c), now).get_next(datetime)
+    except ValueError:
+        return None
 
 
 def analysis(c, now: datetime) -> dict | None:
     """The hours for analysis: {"start", "end", "over" (past midnight), "open" (now), "next" (the next change)}; None when
-    analysis runs whenever there is work."""
+    analysis runs whenever there is work, as it also does between two times that are the same."""
     hours = rebuild.parse_hours(c.get("analysis.llm_hours"))
-    if hours is None:
+    if hours is None or hours[0] == hours[1]:
         return None
     is_open = rebuild.in_llm_hours(c, now)
     return {"start": f"{hours[0]:%H:%M}", "end": f"{hours[1]:%H:%M}", "over": hours[1] < hours[0], "open": is_open,
@@ -34,9 +42,12 @@ def analysis(c, now: datetime) -> dict | None:
 
 
 def backup(conn, c, now: datetime) -> dict | None:
-    """The backup service's own schedule: {"at", "tz", "next" (in the app's zone), "differs" (its clock isn't the app's)}.
-    None until a backup service has said it. A zone it can't know is UTC to it, and "unknown" is its name."""
+    """The backup service's own schedule: {"at", "tz", "next" (in the app's zone), "differs" (its clock isn't the app's),
+    "failed" (its last try did)}. None until a backup service has said it. A zone it can't know is UTC to it, and
+    "unknown" is its name. Only {"problem"} when the service stopped at a setting it can't use."""
     said = cfg.get_state(conn, BACKUP)
+    if isinstance(said, dict) and said.get("problem"):
+        return {"problem": str(said["problem"])}
     if not isinstance(said, dict) or not (at := _time(said.get("at"))):
         return None
     name, unknown = str(said.get("tz") or "UTC"), ""
@@ -46,7 +57,8 @@ def backup(conn, c, now: datetime) -> dict | None:
         name, unknown, zone = "UTC", name, ZoneInfo("UTC")
     # Two names can be one clock (UTC and Etc/UTC); half a year on finds those that part in summer.
     differs = any(day.utcoffset() != day.astimezone(zone).utcoffset() for day in (now, _later(now, 182)))
-    return {"at": f"{at:%H:%M}", "tz": name, "unknown": unknown, "differs": differs,
+    last = conn.execute("SELECT status FROM backups WHERE status <> 'running' ORDER BY started_at DESC, id DESC LIMIT 1").fetchone()
+    return {"at": f"{at:%H:%M}", "tz": name, "unknown": unknown, "differs": differs, "failed": last == ("failed",),
             "next": _next(at, now.astimezone(zone)).astimezone(now.tzinfo)}
 
 

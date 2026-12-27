@@ -82,32 +82,43 @@ once() {
 
 # When this service runs, for Settings: its clock is TZ, which can differ from the app's. Tried again until it is kept,
 # since on a first start the app may still be making the tables.
-record_schedule() {
-  until sql -v at="$AT" -v tz="${TZ:-UTC}" 2>/dev/null <<'SQL'
+record_schedule() { until tell ""; do sleep 30; done; }
+tell() {  # $1 what stops this service, or nothing
+  sql -v at="$AT" -v tz="${TZ:-UTC}" -v problem="$1" 2>/dev/null <<'SQL'
 INSERT INTO settings (key, value, source)
-VALUES ('state.backup_schedule', jsonb_build_object('at', :'at', 'tz', :'tz'), 'state')
+VALUES ('state.backup_schedule',
+        jsonb_strip_nulls(jsonb_build_object('at', :'at', 'tz', :'tz', 'problem', NULLIF(:'problem', ''))), 'state')
 ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, updated_at = now() WHERE settings.value IS DISTINCT FROM EXCLUDED.value;
 SQL
-  do sleep 30; done
+}
+# A setting this service can't use: say so in the log and, for Settings, in place of the schedule kept before.
+refuse() { say "$1"; tell "$1" || true; exit 1; }
+
+# When $1 (today, tomorrow) is at $AT. On the night the clocks go forward that time can be missing, which date refuses:
+# then it is as long before or after noon as on any other day, so an hour off, and never a night without a backup.
+moment() {
+  date -d "$1 $AT" +%s 2>/dev/null && return
+  local h=${AT%:*} m=${AT#*:}
+  echo $(($(date -d "$1 12:00" +%s) + (10#$h * 60 + 10#$m - 720) * 60))
 }
 
 run() {
-  [[ "$AT" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || { say "BACKUP_AT must be HH:MM, not $AT"; exit 1; }
+  [[ "$AT" =~ ^([01][0-9]|2[0-3]):[0-5][0-9]$ ]] || refuse "BACKUP_AT must be HH:MM, not $AT"
   say "backing up every night at $AT ($(date +%Z))"
   record_schedule &
   while true; do
     local now next
     now=$(date +%s)
-    next=$(date -d "today $AT" +%s)
-    [ "$next" -gt "$now" ] || next=$(date -d "tomorrow $AT" +%s)
+    next=$(moment today)
+    [ "$next" -gt "$now" ] || next=$(moment tomorrow)
     sleep $((next - now))
     once || true   # a failed night is recorded; the next night tries again
   done
 }
 
 # Checked before anything runs: prune deletes what is over these, so 0 daily or a word would delete every copy.
-[[ "$KEEP_DAILY" =~ ^[1-9][0-9]{0,3}$ ]] || { say "BACKUP_KEEP_DAILY must be a whole number from 1, not $KEEP_DAILY"; exit 1; }
-[[ "$KEEP_WEEKLY" =~ ^(0|[1-9][0-9]{0,3})$ ]] || { say "BACKUP_KEEP_WEEKLY must be a whole number, not $KEEP_WEEKLY"; exit 1; }
+[[ "$KEEP_DAILY" =~ ^[1-9][0-9]{0,3}$ ]] || refuse "BACKUP_KEEP_DAILY must be a whole number from 1, not $KEEP_DAILY"
+[[ "$KEEP_WEEKLY" =~ ^(0|[1-9][0-9]{0,3})$ ]] || refuse "BACKUP_KEEP_WEEKLY must be a whole number, not $KEEP_WEEKLY"
 
 case "${1:-run}" in
   run) run ;;

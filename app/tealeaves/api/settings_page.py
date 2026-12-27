@@ -10,10 +10,10 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
-from .. import config as cfg, rebuild
+from .. import config as cfg, rebuild, schedules
 from ..privacy import outbound
 
 
@@ -300,9 +300,11 @@ def parse(f: Field, raw: str | None, now: Any) -> Any:
         picked = hours(raw)
         if not picked:
             raise Invalid(f"{f.label}: enter both times, such as 22:00 and 06:00.")
+        if hours(now) == picked:
+            return now
         if picked[0] == picked[1]:
             raise Invalid(f"{f.label}: the two times are the same. For the whole day, choose Whenever there's work.")
-        return now if hours(now) == picked else "-".join(picked)
+        return "-".join(picked)
     if f.kind == "telegram_id":
         if not raw:
             return None
@@ -318,7 +320,13 @@ def summary(section: Section, c: cfg.Config, telegram: bool) -> str:
         n = len(c.get("me.names") or [])
         return f"{n or 'No'} name{'s' if n != 1 else ''}, Telegram {'' if telegram else 'not '}connected"
     if section.id == "importing":
-        return "Pulled every day" if c.get("import.platforms.telegram.api_pull") else "Pulled when you ask"
+        if not c.get("import.platforms.telegram.api_pull"):
+            return "Pulled when you ask"
+        if daily_time(schedules.pull_schedule(c)):
+            return "Pulled every day"
+        now = datetime.now(cfg.tz(c))
+        pull = schedules.next_pull(c, now)
+        return f"Next pull {schedules.when(pull, now)}" if pull else "No pull by itself: its schedule can't be read"
     if section.id == "schedules":
         return f"{cfg.tz_name(c)} time"
     if section.id == "analysis":

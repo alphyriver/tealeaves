@@ -46,9 +46,12 @@ def _times(conn, c) -> dict:
     """The clock now, and when each schedule runs next, in the app's time zone."""
     now = datetime.now(cfg.tz(c))
     hours, backup = schedules.analysis(c, now), schedules.backup(conn, c, now)
-    return {"now": f"{now:%H:%M}", "pull": schedules.when(schedules.next_pull(c, now), now),
+    pull = schedules.next_pull(c, now)
+    zone = "the server's environment" if "timezone" in c.env else "config.yaml" if cfg.in_yaml("timezone") else ""
+    return {"now": f"{now:%H:%M}", "zone_from": zone,
+            "pull": pull and schedules.when(pull, now), "pull_schedule": schedules.pull_schedule(c),
             "hours": hours and {**hours, "next": schedules.when(hours["next"], now)},
-            "backup": backup and {**backup, "next": schedules.when(backup["next"], now)}}
+            "backup": {**backup, "next": schedules.when(backup["next"], now)} if backup and "next" in backup else backup}
 
 
 @router.get("/settings", response_class=HTMLResponse)
@@ -95,6 +98,9 @@ async def save_settings(request: Request, section: str):
     if sec is None:
         return RedirectResponse("/settings", status_code=303)
     form = await request.form()
+    if moved := next((s for s in settings_page.SECTIONS if s is not sec and any(f.key in form for r in s.rows for f in r.fields)), None):
+        return RedirectResponse(f"/settings/{moved.id}?error=" + quote_plus(
+            "Settings moved while that page was open, so nothing was saved. Make the change here."), status_code=303)
     with db.tx() as conn:
         c = cfg.Config.load(conn)
         changes = {}
@@ -147,11 +153,11 @@ def _settings_confirm(request, conn, c, sec, form, changes, rewrites, action="")
                           "seconds": n * secs})
     total = sum(i["seconds"] for i in items)
     window = None
-    if hours:
+    if hours and hours[0] != hours[1]:  # the same time twice is the whole day
         span = (datetime.combine(date.today(), hours[1]) - datetime.combine(date.today(), hours[0])).seconds
-        nights = max(1, -(-int(total) // max(span, 1)))
-        window = (f"Summaries run only {hours[0]:%H:%M} to {hours[1]:%H:%M}, {cfg.tz_name(c)} time, so this takes about {nights} "
-                  f"night{'s' if nights != 1 else ''}.")
+        days = max(1, -(-int(total) // max(span, 1)))
+        window = (f"Summaries run only {hours[0]:%H:%M} to {hours[1]:%H:%M}, {cfg.tz_name(c)} time, so this takes about {days} "
+                  f"day{'s' if days != 1 else ''}.")
     fields = [(k, v) for k, v in form.multi_items() if k != "confirmed"]
     return render(request, "settings_confirm.html", sec=sec, action=action or f"/settings/{sec.id}", items=items, fields=fields, window=window,
                   each=round(secs), measured=secs != rebuild.FALLBACK_SECONDS)

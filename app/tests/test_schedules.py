@@ -43,7 +43,7 @@ def test_the_hours_say_whether_they_are_open_and_when_that_changes(window, now, 
     hours = schedules.analysis(_Conf(llm_hours=window), now)
     assert hours["open"] is is_open and schedules.when(hours["next"], now) == then
     assert f"{hours['start']}-{hours['end']}" == window
-    assert schedules.analysis(_Conf(), now) is None
+    assert schedules.analysis(_Conf(), now) is None and schedules.analysis(_Conf(llm_hours="00:00-00:00"), now) is None
 
 
 def test_a_time_further_off_has_its_date():
@@ -58,6 +58,7 @@ def test_the_hours_are_checked_and_kept_as_config_writes_them():
     assert parse(f, submitted(f, form), None) == "22:00-06:00" and words(f, "22:00-06:00") == "22:00 to 06:00"
     assert parse(f, submitted(f, form | {f.key: "any"}), "22:00-06:00") is None and words(f, None) == "whenever there's work"
     assert parse(f, "01:00-07:00", "1:00 - 7:00") == "1:00 - 7:00"  # the same hours written another way are no change
+    assert parse(f, "00:00-00:00", "00:00-00:00") == "00:00-00:00"  # config.yaml's whole day is no reason to refuse a save
     for wrong, why in (({f.key + ".to": ""}, "enter both times"), ({f.key + ".to": "22:00"}, "the two times are the same")):
         with pytest.raises(Invalid, match=why):
             parse(f, submitted(f, form | wrong), None)
@@ -128,3 +129,82 @@ def test_clocks_that_part_only_in_summer_differ_and_nonsense_is_not_known(conn):
     for said in ("02:30", {"at": "25:00", "tz": "UTC"}, {"tz": "UTC"}):
         cfg.set_state(conn, "backup_schedule", said)
         assert schedules.backup(conn, None, now) is None
+
+
+@needs_db
+def test_a_schedule_that_isnt_daily_is_named_and_one_that_cant_be_read_can_still_be_corrected(conn, monkeypatch):
+    from tealeaves import config as cfg, telegram_account as tg
+    monkeypatch.setattr(tg, "api_credentials", lambda: (1, "hash"))
+    client = _client()
+    cfg.set_ui_setting(conn, "import.platforms.telegram.api_pull", True)
+    cfg.set_ui_setting(conn, "import.schedule", "0 3 * * 1")
+    conn.execute("INSERT INTO telegram_account (id, session_enc, logged_in_at) VALUES (1, 'x', now()) "
+                 "ON CONFLICT (id) DO UPDATE SET session_enc = 'x', logged_in_at = now()")
+    conn.commit()
+    assert tg.state(tg.DbStore(conn)) == "logged_in"
+    conn.commit()
+    assert re.search(r"Pulls run on the schedule 0 3 \* \* 1\. The next is .+ at 03:00, UTC time\.", _flat(client.get("/import").text))
+    for wrong in ("03:00", "0 3 31 2 *"):   # not cron, and one that never comes due
+        cfg.set_ui_setting(conn, "import.schedule", wrong)
+        conn.commit()
+        assert f"The schedule {wrong} can't be read, so no pull runs by itself. Choose a time." in _page()
+        assert f"as the schedule {wrong} can't be read." in _flat(client.get("/import").text)
+    assert "Saved." in _flat(client.post("/settings/schedules", data={"import.schedule": "03:00"}, follow_redirects=True).text)
+    assert cfg.Config.load(conn).get("import.schedule") == "0 3 * * *"
+
+
+@needs_db
+def test_a_backup_service_that_stopped_says_why_in_place_of_a_next_run(conn):
+    from tealeaves import config as cfg
+    cfg.set_state(conn, "backup_schedule", {"at": "4:00", "tz": "UTC", "problem": "BACKUP_AT must be HH:MM, not 4:00"})
+    conn.commit()
+    page = _page()
+    assert "The backup service stopped: BACKUP_AT must be HH:MM, not 4:00. Correct it in .env" in page
+    assert "Every night at" not in page
+
+
+@needs_db
+def test_where_the_time_zone_is_set(conn, monkeypatch, tmp_path):
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "config.yaml"))
+    assert "The default, as none is set. To change it, set TEALEAVES__TIMEZONE in .env and run docker compose up -d ." in _page()
+    (tmp_path / "config.yaml").write_text("me: {names: [Alex]}\n")   # a file that says nothing of a zone
+    assert "The default, as none is set." in _page()
+    (tmp_path / "config.yaml").write_text("timezone: Europe/Berlin\n")
+    assert "Set in config.yaml." in _page()
+
+
+@needs_db
+def test_the_whole_day_from_config_is_no_reason_to_refuse_another_field(conn, monkeypatch):
+    from tealeaves import config as cfg
+    monkeypatch.setenv("TEALEAVES_CONFIG", "/nowhere/config.yaml")
+    cfg.set_ui_setting(conn, "analysis.llm_hours", "22:00-22:00")
+    conn.commit()
+    assert "Jobs may run now." in _page() and "until" not in _page().split("Jobs may run now")[1][:20]
+    said = _client().post("/settings/schedules", data={
+        "import.schedule": "04:30", "analysis.llm_hours": "between", "analysis.llm_hours.from": "22:00",
+        "analysis.llm_hours.to": "22:00"}, follow_redirects=True).text
+    assert "Saved." in _flat(said)
+    c = cfg.Config.load(conn)
+    assert (c.get("import.schedule"), c.get("analysis.llm_hours")) == ("30 4 * * *", "22:00-22:00")
+
+
+@needs_db
+def test_an_empty_schedule_is_the_default_and_a_failed_backup_is_said(conn, monkeypatch):
+    from tealeaves import config as cfg, schedules
+    monkeypatch.setenv("TEALEAVES__IMPORT__SCHEDULE", "")
+    assert schedules.pull_schedule(cfg.Config.load(conn)) == "0 3 * * *"
+    cfg.set_state(conn, "backup_schedule", {"at": "02:30", "tz": "UTC"})
+    conn.execute("INSERT INTO backups (status, started_at) VALUES ('done', now() - interval '1 day'), ('running', now())")
+    conn.commit()
+    assert "The last backup failed" not in _page()
+    conn.execute("INSERT INTO backups (status, started_at) VALUES ('failed', now() - interval '1 hour')")
+    conn.commit()
+    assert "The last backup failed. Status says why." in _page()
+
+
+@needs_db
+def test_a_form_left_open_whose_times_have_moved_saves_nothing(conn):
+    from tealeaves import config as cfg
+    said = _client().post("/settings/importing", data={"import.schedule": "05:00"}, follow_redirects=True)
+    assert "Settings moved while that page was open, so nothing was saved." in _flat(said.text)
+    assert said.url.path == "/settings/schedules" and cfg.Config.load(conn).get("import.schedule") == "0 3 * * *"

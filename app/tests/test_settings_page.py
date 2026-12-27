@@ -254,8 +254,9 @@ def test_going_back_asks_first_where_saving_the_same_value_would(conn):
 @needs_db
 def test_when_the_pull_and_the_summaries_run_changes_no_figure(conn):
     client = _client()
-    client.post("/settings/importing", data={"import.schedule": "04:30"})
-    client.post("/settings/analysis", data={"analysis.llm_hours": "01:00-07:00"})
+    client.post("/settings/schedules", data={"import.schedule": "04:30", "analysis.llm_hours": "between",
+                                             "analysis.llm_hours.from": "01:00", "analysis.llm_hours.to": "07:00"})
+    assert _ui(conn) == {"import.schedule": "30 4 * * *", "analysis.llm_hours": "01:00-07:00"}
     assert conn.execute("SELECT count(*) FROM jobs").fetchone()[0] == 0
 
 
