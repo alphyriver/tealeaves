@@ -8,13 +8,13 @@ At `BACKUP_AT` (02:30 by default, in `TZ`, which is UTC unless `.env` sets it, f
 
 1. runs `pg_dump -Fc` with zstd compression, from the same Postgres image as the server, so the versions match;
 2. encrypts the dump with [age](https://age-encryption.org) to your public key, `BACKUP_AGE_RECIPIENT` in `.env`, and writes it to `backups/daily/tealeaves-YYYY-MM-DD-HHMMSS.dump.age`;
-3. keeps one copy every seven days in `backups/weekly`, as a hard link to that night's file, so it costs no extra disk writes;
+3. keeps one copy every seven days in `backups/weekly`, as a hard link to that night's file, so it costs no extra disk writes (a copy, where the disk has no hard links);
 4. deletes all but the newest 7 daily and 4 weekly copies. `BACKUP_KEEP_DAILY` (at least 1) and `BACKUP_KEEP_WEEKLY` (0 for none) in `.env` change how many; run `docker compose up -d backup` after changing them;
 5. records the backup's start, end and size, or why it failed, in the `backups` table.
 
 **Settings > Schedules** shows when the next one runs and in which time zone, and says so when that isn't the one the rest of tealeaves uses.
 
-The Status page shows when the last database backup finished and how large it was. It warns when the last try failed, or when the newest good backup is 2 days old or more. A backup still marked as running after 6 hours counts as failed.
+The Status page shows when the last database backup finished and how large it was. It warns when the last try failed, or when the newest good backup is 2 days old or more. A backup still marked as running after 6 hours counts as failed. When only the weekly copy went wrong, the daily one still counts as a good backup, and the page says which copy is missing.
 
 The backup holds the database and nothing else. If you lose the server, you also need the backup file itself, the private key that opens it, `pseudonym.key`, `session.key`, your `.env` (and `config/config.yaml` and your own LiteLLM file on an older install), the keys from other services, in `.env` or in `secrets/`, and, where you use them, the pictures in S3 and the name model. **See what else a recovery needs** on Status opens a checklist of what your install needs, with what the backup has and what it doesn't. The app can't see what you keep elsewhere, so the list can't say whether you have a copy. You can record there when you last [tried a restore](#restoring); after six months the page says how long ago that was.
 
@@ -131,6 +131,7 @@ To recover it, set the copy as `PSEUDONYM_KEY` in `.env` on the new server befor
 5. adds old copies and backs up again, and checks that only the newest 7 daily and 4 weekly are left;
 6. leaves a half-written `.part` file and backs up again, and checks that it is gone;
 7. starts the service itself, lets it make a nightly backup, and runs `once` beside it, as you would before an update;
-8. runs `once` without a key, and with a post-quantum key, and checks that each try is recorded as failed and no file is written.
+8. checks that a night whose file can't be put in place, or whose folder can't be written, is recorded as failed with its reason, and that the copies stay as they were;
+9. runs `once` without a key, and with a post-quantum key, and checks that each try is recorded as failed and no file is written.
 
 Run it from `app/` with docker and the app installed: `bash tools/check_backup.sh`.
