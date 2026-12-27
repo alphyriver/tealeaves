@@ -90,7 +90,7 @@ def test_litellm_routes_strip_v1_and_need_a_base_url(monkeypatch, tmp_path):
                                                                     "api_key": "sk-never"}},
                              {"model_name": "a", "litellm_params": None}]}
 
-    monkeypatch.setattr(httpx, "get", lambda url, headers, timeout: seen.append((url, headers)) or Resp())
+    monkeypatch.setattr(httpx, "get", lambda url, headers, **kw: seen.append((url, headers)) or Resp())
     monkeypatch.setenv("LLM_BASE_URL", "http://gateway:4000/")
     out = runs.litellm_routes(_cfg())
     assert seen == [("http://gateway:4000/model/info", {"Authorization": "Bearer sk-local"})]

@@ -1,0 +1,16 @@
+{% extends "base.html" %}{% block title %}Save a follow-up{% endblock %}
+{% block crumb %}<p class="crumb"><a href="/people/{{ m.pid }}">{{ m.name }}</a> / {% if m.sid %}<a href="/conversations/{{ m.sid }}?message={{ m.id }}#m{{ m.id }}">{{ m.at.strftime('%-d %b %Y') }}</a> / {% endif %}Save a follow-up</p>{% endblock %}
+{% block body %}
+{% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}
+<p class="lede">{{ 'You' if m.me else m.name }} wrote on {{ m.at.strftime('%-d %b %Y at %H:%M') }}: “{{ m.text or m.media or 'a message without text' }}”</p>
+<p class="key">For something the model didn't suggest. It is yours: a later run never changes or removes it.</p>
+<form class="eventform" method="post" action="/follow-ups/new" data-once><input type="hidden" name="message" value="{{ m.id }}">
+<label class="field span2">What needs doing<input type="text" name="text" value="{{ given.text or '' }}" maxlength="{{ most }}" required></label>
+<fieldset class="field"><legend>Whose step is next</legend><span class="choice">
+<label><input type="radio" name="owner" value="me"{% if given.owner != 'them' %} checked{% endif %}> Mine</label>
+<label><input type="radio" name="owner" value="them"{% if given.owner == 'them' %} checked{% endif %}> {{ m.name }}'s</label></span></fieldset>
+<label class="field">What it is<select name="kind">{% for key, label in [('promise', 'Something offered'), ('question', 'A question to answer'), ('plan', 'A plan')] %}<option value="{{ key }}"{% if given.kind == key %} selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
+<label class="field">Due on, if it has a day<input type="date" name="due" value="{{ given.due or '' }}"></label>
+<button class="primary">Save the follow-up</button>
+</form>
+{% endblock %}
