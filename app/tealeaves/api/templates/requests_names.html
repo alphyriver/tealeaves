@@ -8,7 +8,7 @@
 <tr><th>Found by</th><th class="size">Replaced everywhere</th><th class="size">Retired</th><th>Latest</th></tr>
 {% for f in finds %}<tr><td class="name lead">{{ f.what }}</td><td class="size" data-label="Replaced everywhere">{{ "{:,}".format(f.active) }}</td><td class="size" data-label="Retired">{{ "{:,}".format(f.retired) }}</td><td class="when" data-label="Latest">{{ f.last.strftime('%-d %b %Y') if f.last else 'None yet' }}</td></tr>{% endfor %}
 </table>
-{% if ordinary.unreadable %}<p class="bad" role="alert" data-key="unreadable-finds">{{ "{:,}".format(ordinary.unreadable) }} saved find{{ ' is' if ordinary.unreadable == 1 else 's are' }} encrypted with a different pseudonym.key and can't be read, so {{ 'it' if ordinary.unreadable == 1 else 'they' }} can't be replaced. Put the earlier pseudonym.key back or, if it is gone, retire them below from the day they were saved. Until then nothing goes to the reviewing model or a connected app.</p>
+{% if ordinary.unreadable %}<p class="bad" role="alert" data-key="unreadable-finds">{{ "{:,}".format(ordinary.unreadable) }} saved find{{ ' is' if ordinary.unreadable == 1 else 's are' }} encrypted with a different pseudonym.key and can't be read, so {{ 'it' if ordinary.unreadable == 1 else 'they' }} can't be replaced. Put the earlier pseudonym.key back or, if it is gone, retire {{ 'it below from the day it was' if ordinary.unreadable == 1 else 'them below from the day they were' }} saved. Until then nothing goes to the reviewing model or a connected app.</p>
 <details class="folded"><summary>How to put the earlier key back</summary>
 <p>You need your copy of the earlier key. Run these in the folder with your <code>docker-compose.yml</code>.</p>
 <ol class="numbered">

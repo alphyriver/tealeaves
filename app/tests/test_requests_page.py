@@ -262,7 +262,7 @@ def test_saved_finds_another_key_saved_are_counted_with_the_way_out(conn, key):
     conn.commit()
     page = _client().get("/requests/names").text
     assert 'data-key="unreadable-finds"' in page and "1 saved find is encrypted with a different pseudonym.key" in page
-    assert "retire them below" in page
+    assert "retire it below from the day it was saved" in page
     docs = (Path(__file__).parents[2] / "docs" / "reference" / "threat-model.md").read_text()
     commands = [c for pre in re.findall(r"<pre>(.*?)</pre>", page, re.S) for c in html.unescape(pre).splitlines()]
     assert len(commands) == 3 and "docs/" not in page  # the steps are on the page itself, and the docs have the same ones

@@ -420,7 +420,7 @@ p.aside { margin: 0.5rem 0 0; }
 /* Import (#223): a row a fact, with its action at the right, then the three steps of an export. */
 .addrow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem 1.5rem; max-width: 48rem; padding: 0.85rem 0; border-bottom: 1px solid var(--vein); }
 .addrow p { margin: 0; flex: 1 1 20rem; }
-.addrow + .folded, #pulls + .folded, .numbered + .key { margin-top: 1rem; }
+.addrow + .folded, #pulls + .folded, .numbered + .key, .numbered + p { margin-top: 1rem; }
 .folded + .muted { margin-top: 0.6rem; }
 .numbered + .folded { margin-top: 0.7rem; }
 .named-tag { white-space: nowrap; }  /* a name and its tag stay on one line */
