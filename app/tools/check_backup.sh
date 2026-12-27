@@ -3,9 +3,10 @@
 # the backups. Starts the tealeaves Postgres image with a synthetic export and embeddings, runs the backup service's
 # `once` with a key made here, decrypts the backup, restores it into a new database on the same server and checks
 # the row counts and the vector index; restores it again on a second, empty server, as on a new machine (#276), and
-# checks the dashboards' access, signing in, the counts and an import there; checks that old copies are pruned; then
-# checks that a night without a key, or with a post-quantum key, is recorded as failed and writes no file. Needs
-# docker and the app installed (pip install ".[test]"). Run from the app folder. PG_IMAGE skips the build.
+# checks the dashboards' access, signing in, the counts and an import there; checks that old copies are pruned and that
+# a backup by hand works after a nightly one; then checks that a night without a key, or with a post-quantum key, is
+# recorded as failed and writes no file. Needs docker and the app installed (pip install ".[test]"). Run from the app
+# folder. PG_IMAGE skips the build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -179,9 +180,9 @@ docker run -d --name "$RUN-nightly" --network "$RUN" --user 999:999 --group-add 
   -v "$WORK/backups:/backups" --entrypoint tealeaves-backup.sh "$PG_IMAGE" run >/dev/null
 nightly_done() { [[ "$(docker logs "$RUN-nightly" 2>&1)" == *"backed up to"* ]]; }
 for _ in $(seq 1 60); do nightly_done && break; sleep 1; done
-nightly_done || { echo "the service made no nightly backup"; exit 1; }
+nightly_done || { docker logs "$RUN-nightly"; echo "the service made no nightly backup"; exit 1; }
 docker exec "$RUN-nightly" tealeaves-backup.sh once || { echo "a backup by hand was refused after the nightly one"; exit 1; }
-docker rm -f "$RUN-nightly" >/dev/null
+docker rm -fv "$RUN-nightly" >/dev/null
 
 echo "== A night without a key"
 : > "$WORK/secrets/backup_age_recipient"   # empty, as tools/make_secrets.sh leaves it
