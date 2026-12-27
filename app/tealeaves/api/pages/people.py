@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ... import check_status, config as cfg, db, eligible, people_actions, people_merge, photos, runs
+from ... import check_status, config as cfg, db, eligible, leftovers, people_actions, people_merge, photos, runs
 from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
 from ...privacy import forget as forget_store
@@ -325,6 +325,7 @@ def person(request: Request, pid: int):
             (pid,)).fetchone()
         if row is None or pid == me:
             return RedirectResponse("/people?error=No+such+person.", status_code=303)
+        left = leftovers.can_stay(conn, cfg.Config.load(conn), person=pid)
         stats = conn.execute(
             """SELECT count(m.id), count(m.id) FILTER (WHERE m.sender_person_id = %s),
                       min(m.sent_at), max(m.sent_at)
@@ -382,7 +383,7 @@ def person(request: Request, pid: int):
         "split": split, "today": today, "made": made, "readings": readings, "tie": tie, "wording": words,
         "emotions": emotions, "checked": checked,
     }
-    return render(request, "person.html", p=profile, note=note)
+    return render(request, "person.html", p=profile, note=note, left=left)
 
 
 @router.get("/people/{pid}/photo")
@@ -428,6 +429,7 @@ def forget(pid: int, confirm: str = Form("")):
         return _go(f"/people/{pid}?error=Type+forget+in+the+box+to+confirm.", "/people")
     with db.tx() as conn:
         c = cfg.Config.load(conn)
+        left = leftovers.can_stay(conn, c, person=pid)  # before what tells them apart is gone
         try:
             res = forget_store.forget(conn, pid)
         except ValueError:
@@ -439,7 +441,7 @@ def forget(pid: int, confirm: str = Form("")):
     except Exception as e:
         log.warning("could not delete VictoriaMetrics series: %s", e)
     msg = (f"Forgotten. {res['messages']} messages and everything made from them are deleted, "
-           "and later imports leave this person out.")
+           "and later imports leave this person out." + leftovers.words(left))
     return RedirectResponse("/people?msg=" + quote_plus(msg), status_code=303)
 
 

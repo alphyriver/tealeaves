@@ -1,0 +1,121 @@
+"""What a delete says it removes and what it says can stay (#403), against a real Postgres (DATABASE_URL, see
+conftest.py). The deletes themselves are in test_chat_delete.py and test_forget.py."""
+import os
+import re
+from html import unescape
+
+import pytest
+
+from test_cov_llm_jobs import _cfg
+from test_forget import _seed
+
+pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
+
+
+@pytest.fixture
+def ana(conn, tmp_path, monkeypatch):
+    """Ana, with a chat and a group, on an install that never made a backup, an export or a request."""
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    for key, folder in (("IMPORT__INBOX_DIR", "inbox"), ("EXPORTS__RUNS_DIR", "runs")):
+        monkeypatch.setenv(f"TEALEAVES__{key}", str(tmp_path / folder))
+    _seed(conn)
+    pid = conn.execute("SELECT person_id FROM handles WHERE platform_user_id = 'user555'").fetchone()[0]
+    chat = conn.execute("SELECT id FROM chats WHERE counterpart_person_id = %s", (pid,)).fetchone()[0]
+    conn.commit()
+    return pid, chat
+
+
+def _client():
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    return TestClient(app)
+
+
+def _lists(page: str) -> tuple[list[str], list[str]]:
+    """(what the page says goes, what it says can stay)."""
+    def items(key):
+        part = page.split(f'<ul data-key="{key}">')
+        return [" ".join(unescape(re.sub(r"<[^>]+>", "", x)).split())
+                for x in re.findall(r"<li>(.*?)</li>", part[1].split("</ul>")[0], re.S)] if len(part) > 1 else []
+    return items("removes"), items("can-stay")
+
+
+def _everything(conn, tmp_path):
+    """Every kind of copy this server can know of."""
+    from tealeaves import config as cfg
+    from tealeaves.privacy import names_train
+    from tealeaves.run_export import MANIFEST
+    conn.execute("INSERT INTO backups (status, finished_at) VALUES ('done', now())")
+    conn.execute("UPDATE imports SET source = 'desktop_json'")
+    for path in (tmp_path / "inbox" / "done" / "result.json", tmp_path / "runs" / "2026-12-01-run-1" / MANIFEST):
+        path.parent.mkdir(parents=True)
+        path.write_text("{}")
+    for place in ("outside", "mcp"):
+        conn.execute("INSERT INTO outbound_log (destination, payload_hash) VALUES (%s, 'h')", (place,))
+    cfg.set_state(conn, names_train.UNSEEN_KEY, {"2026-12-01": {"key": "k", "names": []}})
+    conn.commit()
+
+
+def test_only_what_applies_to_this_install_is_listed(conn, ana, tmp_path):
+    from tealeaves import config as cfg, leftovers
+    pid, chat = ana
+    c = cfg.Config.load(conn)
+    assert leftovers.can_stay(conn, c, chat) == [] and leftovers.words([]) == ""
+    assert [x.key for x in leftovers.can_stay(conn, c, person=pid)] == ["mentions"]
+    conn.execute("INSERT INTO backups (status) VALUES ('failed')")   # one that failed holds nothing
+    (tmp_path / "inbox" / "done").mkdir(parents=True)
+    assert leftovers.can_stay(conn, c, chat) == []
+    (tmp_path / "inbox" / "done").rmdir()
+    (tmp_path / "inbox").rmdir()
+    _everything(conn, tmp_path)
+    keys = [x.key for x in leftovers.can_stay(conn, c, chat)]
+    assert keys == ["backups", "uploads", "exports", "outside", "apps", "name_model"]
+    assert [x.key for x in leftovers.can_stay(conn, c, person=pid)] == [*keys[:5], "mentions", "name_model"]
+    conn.execute("UPDATE imports SET source = 'api'")   # what this chat holds came from Telegram, not from a file
+    assert "uploads" not in [x.key for x in leftovers.can_stay(conn, c, chat)]
+
+
+def test_a_name_model_in_use_counts_as_trained_and_one_trained_on_no_chats_doesnt(conn, ana, monkeypatch):
+    from pathlib import Path
+    from tealeaves import leftovers
+    on = {"anonymiser__name_model__enabled": True}
+    assert leftovers._trained(conn, _cfg(**on)) and not leftovers._trained(conn, _cfg())
+    assert not leftovers._trained(conn, _cfg(**on, anonymiser__name_model__kind="gliner"))
+
+    def closed(self, pattern):
+        raise PermissionError
+    monkeypatch.setattr(Path, "glob", closed)
+    assert leftovers._holds("/somewhere") is False
+
+
+def test_the_chat_page_says_both_and_the_message_says_what_is_left_to_do(conn, ana, tmp_path):
+    _pid, chat = ana
+    client = _client()
+    page = client.get(f"/chats/{chat}/delete").text
+    removes, stays = _lists(page)
+    assert removes[0] == "Its 4 messages, from Telegram pulls" and stays == []
+    assert "Nothing of it is known to stay anywhere else" in page and "This can't be undone." in page
+    _everything(conn, tmp_path)
+    removes, stays = _lists(client.get(f"/chats/{chat}/delete").text)
+    assert removes[0].endswith("from uploaded exports") and len(stays) == 6
+    assert stays[0] == "Backups made before now. Restoring one brings all of this back."
+    done = client.post(f"/chats/{chat}/delete", data={"confirm": "Ana", "keep_out": "1"})
+    said = unescape(re.search(r'<p class="ok">(.*?)</p>', done.text)[1])
+    assert said.startswith("Deleted 4 messages. Later imports skip it. Left for you to do: If you restore a backup")
+    assert "names-train --replace" in said and str(tmp_path / "inbox" / "done") in said
+
+
+def test_forgetting_says_both_and_opens_again_on_a_wrong_word(conn, ana, tmp_path):
+    pid, _chat = ana
+    client = _client()
+    page = client.get(f"/people/{pid}").text
+    removes, stays = _lists(page)
+    assert removes[:2] == ["Your chats with them, both sides", "Their messages in group chats"]
+    assert stays == ["Other people's messages that mention them, and what was made from those messages."]
+    assert '<details class="folded" id="forget"><summary>Forget Ana</summary>' in page
+    _everything(conn, tmp_path)
+    wrong = client.post(f"/people/{pid}/forget", data={"confirm": "no"}).text
+    assert 'id="forget" open>' in wrong and len(_lists(wrong)[1]) == 7
+    done = client.post(f"/people/{pid}/forget", data={"confirm": "forget"}).text
+    said = unescape(re.search(r'<p class="ok">(.*?)</p>', done)[1])
+    assert said.startswith("Forgotten. 5 messages") and "Left for you to do: If you restore a backup" in said

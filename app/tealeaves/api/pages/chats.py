@@ -8,7 +8,7 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import chats as chat_store, config as cfg, db, jobs, photos, telegram_account as tg
+from ... import chats as chat_store, config as cfg, db, jobs, leftovers, photos, telegram_account as tg
 from ...metrics import push
 from .. import chats_page
 from .imports import CHATS_IMPORTS, _imports, _last_pull, _pull_waiting
@@ -241,12 +241,13 @@ def chat_page(request: Request, chat_id: int, done: str = ""):
 def delete_chat_page(request: Request, chat_id: int):
     with db.tx() as conn:
         info = chat_store.preview(conn, chat_id)
+        left = leftovers.can_stay(conn, cfg.Config.load(conn), chat_id)
         gone = conn.execute("SELECT deleted_at IS NOT NULL FROM chats WHERE id = %s", (chat_id,)).fetchone()
     if info is None:
         return RedirectResponse("/chats?error=That+chat+no+longer+exists.", status_code=303)
     if gone and gone[0]:  # already deleted: what is left only keeps it out of imports
         return _chats_back(show="out", error="That chat is already deleted. Allow it again to let imports bring it back.")
-    return render(request, "chat_delete.html", chat=info)
+    return render(request, "chat_delete.html", chat=info, left=left)
 
 
 @router.post("/chats/{chat_id}/delete")
@@ -257,6 +258,7 @@ def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form(""))
         if row and confirm.strip().casefold() != (row[0] or "delete").strip().casefold():
             return _go(f"/chats/{chat_id}/delete?error=" + quote_plus(
                 "Type the chat's name exactly to confirm." if row[0] else "Type delete to confirm."), "/chats")
+        left = leftovers.can_stay(conn, c, chat_id)  # before what tells them apart is gone
         try:
             res = chat_store.delete(conn, chat_id, keep_out=bool(keep_out))
         except LookupError:
@@ -271,6 +273,7 @@ def delete_chat(chat_id: int, confirm: str = Form(""), keep_out: str = Form(""))
     if people:
         msg += f" and {people} {'person' if people == 1 else 'people'} found only in that chat"
     msg += ". Later imports skip it." if res["kept_out"] else ". A later import can bring it back."
+    msg += leftovers.words(left)
     return RedirectResponse("/chats?msg=" + quote_plus(msg), status_code=303)
 
 
