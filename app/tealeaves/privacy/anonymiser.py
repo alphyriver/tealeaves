@@ -767,9 +767,11 @@ class Anonymiser:
         capitalised words that aren't known ordinary words with [NAME] (#60), for conversation text.
 
         With the name model switched on (#67), every string is first read by it in one request. If it doesn't
-        answer, before or while the payload is cleaned, a payload that would leave the server (an MCP answer, an outside model
-        job) raises NameModelUnavailable rather than go out without it; local uses (the text you try on Privacy checks, your own model)
-        go on without it."""
+        answer, before or while the payload is cleaned, a payload that would leave the server (an MCP answer, an outside
+        model job, or one for your own model while that is outside) raises NameModelUnavailable rather than go out
+        without it; local uses (the text you try on Privacy checks, your own model on your network) go on without it."""
+        from . import gate
+
         if sweep is None:
             sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
                                     else "anonymiser.llm_sweep"))
@@ -799,7 +801,7 @@ class Anonymiser:
 
         self.name_model_down = None  # each payload tries the name model and the extra check again
         self.sweep_down = None
-        leaves = purpose.startswith(name_model.LEAVES_SERVER)
+        leaves = purpose.startswith(name_model.LEAVES_SERVER) or (purpose.startswith("local:") and gate.reader_outside(self.c))
         self._ask_name_model(list(strings(payload)))
         if self.name_model_down and leaves:
             raise name_model.NameModelUnavailable(self.name_model_down)

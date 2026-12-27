@@ -1,0 +1,4 @@
+{# People with one name, with how much each wrote and the way to merge them (#404): in a line, or as a table's cells. #}
+{% macro messages(p) %}{% for m in p.messages[:3] %}{{ "{:,}".format(m) }}{{ ' and ' if loop.revindex == 2 else ', ' if not loop.last }}{% endfor %}{{ ' and more' if p.messages|length > 3 }}{% endmacro %}
+{% macro merge(p) %}<a href="/people/merge?{% for id in p.ids %}{{ '&amp;'|safe if not loop.first }}id={{ id }}{% endfor %}">See if they are one<span class="visually-hidden">: {{ p.name }}</span></a>{% endmacro %}
+{% macro person(p) %}{{ p.name }} <span class="muted">{{ p.ids|length }} people, with {{ messages(p) }} messages</span> {{ merge(p) }}{% endmacro %}

@@ -30,6 +30,8 @@ from __future__ import annotations
 
 import hashlib
 
+from psycopg.types.json import Jsonb
+
 from .. import ask, chats, db, jobs, photos
 from . import outbound
 
@@ -127,6 +129,12 @@ def forget(conn, pid: int) -> dict:
         """UPDATE persons SET display_name = 'Forgotten person', nicknames = '{}', notes = NULL,
                   relationship_tag = NULL, tracked = false, excluded = true, forgotten_at = now()
            WHERE id = %s""", (pid,))
+    # An import's report lists the ids of people with one name (#404): beside a namesake's, theirs would say who they were.
+    # After the row's update, which waits for an import that is writing one (common.same_name).
+    for iid, same in conn.execute("SELECT id, report->'same_name' FROM imports WHERE report->'same_name' @> %s",
+                                  (Jsonb([[pid]]),)).fetchall():
+        left = [ids for group in same if len(ids := [i for i in group if i != pid]) > 1]
+        conn.execute("UPDATE imports SET report = jsonb_set(report, '{same_name}', %s) WHERE id = %s", (Jsonb(left), iid))
     # Their row stays, as the tombstone, so nothing cascades to the picture. After the row's update, which waits for
     # a pull that is saving one right now (photos.save).
     photos.delete(conn, pid)
