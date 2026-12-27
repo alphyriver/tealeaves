@@ -44,15 +44,14 @@ Then this should list the card:
 docker run --rm --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi
 ```
 
-Once the stack runs, download the models, about 20 GB together:
+Once the stack runs, download the reading model and the search model, about 10 GB together:
 
 ```bash
 docker compose exec ollama ollama pull qwen2.5:14b
-docker compose exec ollama ollama pull qwen3:14b
 docker compose exec ollama ollama pull bge-m3
 ```
 
-`docker compose exec ollama ollama list` should then show all three.
+`docker compose exec ollama ollama list` should then show both.
 
 ## Your own model server
 
@@ -130,7 +129,13 @@ long conversation may never get a summary.
 ## Compare two models
 
 A second reading model (`LLM_READER_ALT`) is only for this: you need one only to see whether another model reads your
-chats better than yours.
+chats better than yours. With the bundled Ollama, download it first, about 9 GB:
+
+```bash
+docker compose exec ollama ollama pull qwen3:14b
+```
+
+Then compare them:
 
 ```bash
 docker compose exec worker python -m tealeaves model-bakeoff -n 20 --model-a local-reader --model-b local-reader-alt

@@ -383,7 +383,7 @@ services:
       - { <<: *key, target: /run/secrets/tealeaves/mcp_token, volume: { subpath: mcp_token } }
 
   # The bundled model server, only with --profile ollama. Pull the models once it runs:
-  #   docker compose exec ollama ollama pull qwen2.5:14b    (and qwen3:14b, bge-m3)
+  #   docker compose exec ollama ollama pull qwen2.5:14b    (and bge-m3)
   ollama:
     profiles: [ollama]
     image: ollama/ollama:0.40.25
