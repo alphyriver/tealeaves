@@ -264,7 +264,7 @@ You haven't chatted with {{ p.name }} one to one; they appear only in group chat
 <li>Their messages in group chats</li>
 <li>Every summary, label and figure about them, their picture, and your questions about them</li>
 </ul>
-{% include "_can_stay.html" %}
+{% with heading='h3' %}{% include "_can_stay.html" %}{% endwith %}
 <p>An entry with no name stays, so that later imports leave them out.</p>
 <form method="post" action="/people/{{ p.id }}/forget" class="stack" data-confirm="Delete everything about this person and keep them out of later imports? This can&#39;t be undone.">
 <label for="confirm-forget">This can't be undone. Type <i>forget</i> to confirm.</label>

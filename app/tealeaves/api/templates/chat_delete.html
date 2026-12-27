@@ -5,7 +5,7 @@
 {% set name = chat.title or 'delete' %}
 <article class="confirm">
 <p class="lede">This can't be undone. Profiles and figures are rebuilt without this chat.</p>
-<h3>This removes</h3>
+<h2>This removes</h2>
 <ul data-key="removes">
 <li>Its {{ "{:,}".format(chat.messages) }} messages{% if chat.sources %}, from {{ chat.sources }}{% endif %}</li>
 {% if chat.sessions %}<li>The {{ "{:,}".format(chat.sessions) }} conversations they form</li>{% endif %}
@@ -13,7 +13,7 @@
 {% if chat.people %}<li>{{ chat.people|length }} {{ 'person who appears' if chat.people|length == 1 else 'people who appear' }} in no other chat, with notes and nicknames: {{ chat.people|join(', ') }}</li>{% endif %}
 </ul>
 {% if not chat.people %}<p>Everyone in this chat also appears in another chat, so nobody else is deleted.</p>{% endif %}
-{% include "_can_stay.html" %}
+{% with heading='h2' %}{% include "_can_stay.html" %}{% endwith %}
 <form method="post" action="/chats/{{ chat.id }}/delete" class="stack">
 <label><input type="checkbox" name="keep_out" value="1" checked> Keep it out of future imports. Without this, the next Telegram pull or upload that has this chat brings it back.</label>
 <label for="confirm-delete">Type <b>{{ name }}</b> to confirm.</label>

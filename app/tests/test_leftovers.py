@@ -99,6 +99,7 @@ def test_the_chat_page_says_both_and_the_message_says_what_is_left_to_do(conn, a
     removes, stays = _lists(client.get(f"/chats/{chat}/delete").text)
     assert removes[0].endswith("from uploaded exports") and len(stays) == 6
     assert stays[0] == "Backups made before now. Restoring one brings all of this back."
+    assert all(f"<h2>{x}</h2>" in client.get(f"/chats/{chat}/delete").text for x in ("This removes", "This can stay"))
     done = client.post(f"/chats/{chat}/delete", data={"confirm": "Ana", "keep_out": "1"})
     said = unescape(re.search(r'<p class="ok">(.*?)</p>', done.text)[1])
     assert said.startswith("Deleted 4 messages. Later imports skip it. Left for you to do: If you restore a backup")
@@ -116,6 +117,7 @@ def test_forgetting_says_both_and_opens_again_on_a_wrong_word(conn, ana, tmp_pat
     _everything(conn, tmp_path)
     wrong = client.post(f"/people/{pid}/forget", data={"confirm": "no"}).text
     assert 'id="forget" open>' in wrong and len(_lists(wrong)[1]) == 7
+    assert "<h3>This removes</h3>" in wrong and "<h3>This can stay</h3>" in wrong   # under the section's own h2
     done = client.post(f"/people/{pid}/forget", data={"confirm": "forget"}).text
     said = unescape(re.search(r'<p class="ok">(.*?)</p>', done)[1])
     assert said.startswith("Forgotten. 5 messages") and "Left for you to do: If you restore a backup" in said
