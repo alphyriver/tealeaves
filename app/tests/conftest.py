@@ -87,10 +87,27 @@ def checks_that_run(monkeypatch):
 
 @pytest.fixture()
 def no_presidio(monkeypatch):
-    """Presidio missing, whether or not it is installed here: for tests that count what the other checks find, or miss.
-    CI doesn't install it (#352)."""
+    """Presidio finding nothing, whether or not it is installed here: for tests that count what the other checks find, or
+    miss."""
     from tealeaves.privacy import anonymiser
-    monkeypatch.setattr(anonymiser, "_PRESIDIO", {"engine": None})
+    monkeypatch.setattr(anonymiser, "_PRESIDIO", {"engine": QuietPresidio()})
+
+
+class QuietPresidio:
+    """A Presidio that works and finds nothing."""
+    supported_languages = ["en"]
+
+    def analyze(self, text, language, entities):
+        return []
+
+
+@pytest.fixture(autouse=True)
+def _presidio_as_on_a_server(monkeypatch):
+    """CI doesn't install Presidio (#352), and text that leaves needs it to work (#454): there it finds nothing."""
+    import importlib.util
+    if importlib.util.find_spec("presidio_analyzer") is None:
+        from tealeaves.privacy import anonymiser
+        monkeypatch.setattr(anonymiser, "_PRESIDIO", {"engine": QuietPresidio()})
 
 
 @pytest.fixture(autouse=True)
