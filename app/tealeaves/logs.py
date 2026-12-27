@@ -5,10 +5,79 @@ error body can echo the request, and a file error names the file. Container logs
 they are kept longer and read more widely than the database, so a log line names the error's class (with the
 SQLSTATE for a database error) and the code it went through. The whole message is kept where the app already shows
 it to signed-in users: a job's last_error, an import's error, a run's details.
+
+An address in the settings may have a name and password in it (http://user:password@host). httpx logs every request
+with its whole address and quotes it in its errors, so clean_addresses() takes them out of every log line (setup()) and
+of the errors that are kept (#479).
 """
 from __future__ import annotations
 
+import logging
+import re
+import sys
+import threading
 import traceback
+
+_WORD = re.compile(r"\S+")
+# Errors that quote a password on its own: httpx reads one with a / or # in it as a port, and psycopg quotes one that
+# isn't percent-encoded as it should be.
+_QUOTED = re.compile(r"(Invalid port|invalid percent-encoded token|unexpected spaces found in"
+                     r"|forbidden value %00 in percent-encoded value)\b.*")
+
+
+def _word(m: re.Match) -> str:
+    """Up to the last @ of the word, as a password may have an @ or a quote in it. Of text without spaces this can take
+    more than the password, never less."""
+    word = m[0]
+    start, at = word.find("://"), word.rfind("@")
+    return word[:start + 3] + word[at + 1:] if 0 <= start < at else word
+
+
+def clean_addresses(text: str) -> str:
+    """The text with the name and password taken out of every address in it."""
+    return _QUOTED.sub(r"\1", _WORD.sub(_word, text))
+
+
+def plain_address(url: str) -> str:
+    """One address without a name and password in it, to keep and to show, also where the http:// was forgotten or the
+    password has a space."""
+    head, sep, rest = url.rpartition("@")
+    return (re.match(r"(https?://)?", head, re.I)[0] + rest) if sep else url
+
+
+def _record(*args, **kwargs) -> logging.LogRecord:
+    """A log record without the passwords of addresses, in its message and its traceback."""
+    r = logging.LogRecord(*args, **kwargs)
+    if r.exc_info:
+        r.exc_text = clean_addresses(logging.Formatter().formatException(r.exc_info))  # formatters use it as it is
+    if r.name == "uvicorn.access":  # a request to this app, whose formatter needs the arguments
+        return r
+    try:
+        said = r.getMessage()
+    except Exception:  # arguments that don't fit: logging reports it when it writes the line
+        return r
+    if (clean := clean_addresses(said)) != said:
+        r.msg, r.args = clean, ()
+    return r
+
+
+def _uncaught(kind, e, tb) -> None:
+    sys.stderr.write(clean_addresses("".join(traceback.format_exception(kind, e, tb))))
+
+
+def _uncaught_in_thread(args) -> None:
+    if args.exc_type is not SystemExit:
+        sys.stderr.write(f"Exception in thread {args.thread.name if args.thread else '?'}:\n")
+        _uncaught(args.exc_type, args.exc_value, args.exc_traceback)
+
+
+def setup() -> None:
+    """Log to stderr, as every command does. The passwords are taken out as each record is made, so this also holds for
+    loggers with handlers of their own, such as uvicorn's, and for the error that ends the process or a thread."""
+    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.setLogRecordFactory(_record)
+    sys.excepthook = _uncaught
+    threading.excepthook = _uncaught_in_thread
 
 
 def what(e: BaseException) -> str:

@@ -43,6 +43,17 @@ def _sent_rows(conn, tz, limit: int, offset: int = 0) -> list[dict]:
     return out
 
 
+# A job's request to the outside model is two texts (llm_jobs.Ctx.run), each shown under what it is.
+TEXTS = {"system": "Instructions", "user": "What the model reads"}
+
+
+def _texts(body) -> list[tuple[str, str]]:
+    """(heading, text) for each text of a request to the outside model; none for a body of any other shape."""
+    if not isinstance(body, dict) or set(body) != set(TEXTS) or not all(isinstance(v, str) for v in body.values()):
+        return []
+    return [(heading, body[key]) for key, heading in TEXTS.items()]
+
+
 def _waiting(conn, tz, pid: int | None = None) -> list[dict]:
     """The requests waiting for your OK, the oldest first, or just one of them."""
     rows = conn.execute(
@@ -51,10 +62,12 @@ def _waiting(conn, tz, pid: int | None = None) -> list[dict]:
     out = []
     for pid, job_type, dest, payload, reps, created in rows:
         body = payload.get("body", payload) if isinstance(payload, dict) else payload
-        out.append({"id": pid, "title": outbound.purpose_label(job_type), "what": outbound.counts(body),
+        holds = payload.get("holds") if isinstance(payload, dict) else None
+        out.append({"id": pid, "title": outbound.purpose_label(job_type), "what": outbound.counts(body, holds),
                     "to": "the reviewing model, through a connected app" if dest == "mcp" else "the outside model",
                     "tokens": max(1, len(json.dumps(body, ensure_ascii=False, default=str)) // 4),
-                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body})
+                    "asked": created.astimezone(tz), "replacements": len(reps or []), "body": body,
+                    "texts": _texts(body)})
     return out
 
 
@@ -70,7 +83,7 @@ def _sample(conn, c, text: str):
         if not row:
             return None
         text = row[0]
-    clean = Anonymiser(conn, c).pseudonymise(text, purpose="preview", sweep=False)
+    clean = Anonymiser(conn, c).pseudonymise(text, purpose="preview", sweep=False, caps=True)
     return {"stored": text, "sent": clean.payload, "replaced": len(clean.replacements)}
 
 
@@ -132,9 +145,22 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                          " of people the name model never saw in training" if ch.get("held_out") else "")
                 detail = (f"{ch['recall']:.1%} of {ch['mentions']:,} names{whose}{lower}, measured {when} with "
                           f"{ch['measured']}. Needs {ch['need']:.0%}.")
+                if ch.get("no_revision"):
+                    detail += (" Your model server doesn't say which weights it runs, so other weights under the same name "
+                               "aren't noticed.")
+                other = {"unknown_models": " It was measured before this version of tealeaves, or while your own model "
+                                           "changed, so it isn't known which models it was measured with.",
+                         "other_reader": " Your own model, which makes the extra check, is another one now.",
+                         "other_versions": " Presidio, spaCy or one of its models is another version now."}.get(state)
+                if state == "unknown_reader":
+                    detail += (" Which model is behind your own model's name couldn't be checked: the model gateway or "
+                               "the model server didn't say. This is checked again every minute.")
+                elif other and not ch.get("groups"):
+                    detail += other + " On the server, run anonymiser-eval --archive again."
                 if ch.get("groups"):
+                    detail += other + again if other else ""
                     detail += " This measures the way the model is trained, not these exact weights."
-                    detail += {"other_model": " The names service runs another model, threshold or training now. If you "
+                    detail += {"other_model": " The names service runs another model, version, threshold or training now. If you "
                                               "have just trained it again, restart the names service; if not, train "
                                               "it again on the server with names-train --replace --groups.",
                                "other_settings": " The Presidio or regions setting, or the model that makes the "
@@ -144,7 +170,7 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                                           "anonymiser.name_model.kind: gliner in config.yaml.",
                                "old": f" It is older than {ch.get('days')} days." + again}.get(state, "")
                 elif state == "other_model":
-                    detail += (" The names service runs another model, threshold or training now; run "
+                    detail += (" The names service runs another model, version, threshold or training now; run "
                                "anonymiser-eval --archive again.")
                 elif state == "other_settings":
                     detail += (" It was measured before this version of tealeaves, or the Presidio or regions setting, or "
@@ -157,11 +183,20 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                                    "names-train --replace --groups.")
                 elif state == "old":
                     detail += f" It is older than {ch['days']} days; run it again."
+        elif key == "presidio":
+            what = "Name finder (Presidio)"
+            where = " and of the ".join(gate.PROCESSES[p] for p in ch.get("where") or ())
+            detail = {"off": "Off in Settings, under Privacy checks.",
+                      "down": "On, but Presidio isn't working, so no text leaves. It is tried again every five minutes. "
+                              f"The log of the {where} says why.",
+                      "ok": "On: Presidio looks for names, places and organisations."}[state]
         elif key == "name_model":
             what = "Name model"
             detail = {"off": "Off. Train it, start the names service and turn on anonymiser.name_model in "
                              "config.yaml.",
                       "down": "On, but the names service isn't answering.",
+                      "outside": "On, but the names service is at an address outside your network, so it is sent "
+                                 "nothing. Set anonymiser.name_model.url in config.yaml to one on your network.",
                       "ok": f"On and answering ({ch.get('model')})."}[state]
             if ch.get("forgotten_since"):
                 n = ch["forgotten_since"]
@@ -171,16 +206,17 @@ def _gate_rows(st: dict, tz) -> list[dict]:
         elif key == "extra_check":
             what = "Extra check"
             detail = {"off": "Off in Settings, under Privacy checks.",
-                      "outside": "Off: your own model is at an outside address, so it never reads what the other "
-                                 "passes missed.",
+                      "outside": "Off: your own model is at an outside address, or its address isn't known, so it "
+                                 "never reads what the other passes missed.",
                       "down": "Off: your model isn't answering.",
                       "ok": "On: your own model reads each payload after the replacements."}[state]
         else:
             what = "Your own model"
             detail = {"lan": "On this network.",
-                      "outside": "At an outside address, so it is treated as outside: it reads stand-ins only "
-                                 "and the extra check doesn't run.",
-                      "unknown": "Where it runs couldn't be checked: the model gateway didn't answer."}[state]
+                      "outside": "At an outside address, or the model gateway doesn't list it or doesn't show its address, so it is "
+                                 "treated as outside: it reads stand-ins only and the extra check doesn't run.",
+                      "unknown": "Where it runs couldn't be checked: the model gateway didn't answer, refused to say or "
+                                 "gave no list of models, or an address can't be looked up."}[state]
         rows.append({"ok": ch["ok"], "what": what, "detail": detail})
     return rows
 
@@ -194,10 +230,8 @@ def _checks_now(c, st: dict, tz) -> str:
         test = f"The last test, on {when}, caught {round(recall['recall'] * n):,} of {n:,} names."
     else:
         test = "They haven't been tested on your own chats yet."
-    on = {k: bool(c.get(f"anonymiser.{k}")) for k in ("llm_sweep", "llm_sweep_mcp")}
-    where = ("on" if all(on.values()) else "off" if not any(on.values())
-             else f"{'on' if on['llm_sweep'] else 'off'} for the outside model and "
-                  f"{'on' if on['llm_sweep_mcp'] else 'off'} for connected apps")
+    where = ("off, so no text from your conversations leaves" if not c.get("anonymiser.llm_sweep") else "on"
+             if c.get("anonymiser.llm_sweep_mcp") else "on for text, and off for answers with figures only")
     return f"{test} The extra check is {where}."
 
 
@@ -378,11 +412,11 @@ def _decide(pid: int, action: str) -> str:
     """Approve, approve the kind for 30 days, or decline one waiting request. Returns what to say."""
     with db.tx() as conn:
         # Locked: a Forget deleting this request right now (#275) finishes first, and then there is nothing to approve.
-        row = conn.execute("""SELECT job_id, job_type FROM outbound_pending WHERE id = %s AND status = 'pending'
+        row = conn.execute("""SELECT job_id, job_type, coalesce((payload->>'optional')::boolean, false) FROM outbound_pending WHERE id = %s AND status = 'pending'
                               FOR UPDATE""", (pid,)).fetchone()
         if not row:  # decided already, or deleted with what it was made from
             return "That request is no longer waiting."
-        job_id, job_type = row
+        job_id, job_type, optional = row
         label = outbound.purpose_label(job_type)
         if action in ("approve", "approve_type"):
             conn.execute("UPDATE outbound_pending SET status = 'approved', decided_at = now() WHERE id = %s", (pid,))
@@ -399,6 +433,10 @@ def _decide(pid: int, action: str) -> str:
             return (f"Approved. {label} requests go without asking for {outbound.APPROVAL_DAYS} days."
                     if action == "approve_type" else "Approved. It goes out once, exactly as previewed.")
         conn.execute("UPDATE outbound_pending SET status = 'rejected', decided_at = now() WHERE id = %s", (pid,))
+        if optional:  # the rest of its job goes on without it
+            row = conn.execute("""UPDATE jobs SET status = 'pending', run_after = now(), attempts = 0 WHERE id = %s
+                                  RETURNING scope ? 'check'""", (job_id,)).fetchone()
+            return "Declined. Nothing was sent." + ("" if row and row[0] else " The rest of the job goes on without it.")
         conn.execute("UPDATE jobs SET status = 'failed', last_error = 'payload rejected by you' WHERE id = %s",
                      (job_id,))
         return "Declined. Nothing was sent."

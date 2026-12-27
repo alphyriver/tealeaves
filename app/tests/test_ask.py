@@ -514,7 +514,7 @@ def test_a_conversation_page_shows_its_summary_and_messages_fifty_to_a_page(conn
     c = _client()
     page = c.get(f"/conversations/{sids[0]}").text
     assert "planned lunch at the market." in page and "4 messages, starting" in page
-    assert page.count('<li class=') == 4 and f'href="/people/{pid}">Ana</a>' in page and "<h1>With Ana," in page
+    assert page.count('<li id="m') == 4 and f'href="/people/{pid}">Ana</a>' in page and "<h1>With Ana," in page
     # a long group conversation pages its messages, and links to Chats
     from tealeaves import ask
     conn.execute("UPDATE chats SET kind = 'group', counterpart_person_id = NULL, title = 'Lunch club' WHERE id = %s",
@@ -522,9 +522,10 @@ def test_a_conversation_page_shows_its_summary_and_messages_fifty_to_a_page(conn
     conn.commit()
     with pytest.MonkeyPatch.context() as mp:
         mp.setattr(ask, "PAGE", 3)
-        mp.setattr(ask.conversation, "__defaults__", (3,))
+        mp.setattr(ask.conversation, "__defaults__", (3, None))
         second = c.get(f"/conversations/{sids[0]}?page=2").text
-    assert "<h1>In Lunch club," in second and "4–4 of 4" in second and 'href="/chats">Chats</a>' in second
+    assert "<h1>In Lunch club," in second and "4–4 of 4" in second \
+        and f'href="/chats/{chat_id}#conversations">Lunch club</a>' in second
     conn.execute("DELETE FROM findings WHERE session_id = %s", (sids[1],))
     conn.execute("UPDATE messages SET body = NULL, media_type = 'photo' WHERE id IN (SELECT m.id FROM messages m "
                  "JOIN sessions s ON s.id = %s AND m.chat_id = s.chat_id AND m.sent_at BETWEEN s.started_at "

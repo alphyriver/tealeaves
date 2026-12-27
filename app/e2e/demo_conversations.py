@@ -95,7 +95,8 @@ CONVERSATIONS = [
                (THEM, 11, "Three. My cousin hurt his ankle"),
                (ME, 3, "I'll ask someone from the office"),
                (THEM, 6, "I'll book the court"),
-               (THEM, 1, "Bring the new shuttles, mine are finished")]},
+               (THEM, 1, "Bring the new shuttles, mine are finished"),
+               (THEM, 2, "Your bicycle shop was good by the way. Chain is fixed")]},
     {"person": "Darren Koh", "days": 9, "at": "19:45", "mood": "neutral", "topics": ["cycling"],
      "summary": "Darren's bicycle chain keeps slipping and a new one didn't help. You think the back gears are worn, and "
                 "offered the name of the shop that fixed yours.",

@@ -7,7 +7,7 @@ from urllib.parse import quote_plus
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, health, jobs, photos, recovery, schedules, telegram_account as tg
+from ... import config as cfg, db, health, jobs, logs, photos, recovery, schedules, telegram_account as tg
 from ...metrics import push
 from ...privacy import gate
 from .. import figures, overview
@@ -18,7 +18,8 @@ router = APIRouter()
 
 def _problems(conn, tz) -> list[dict]:
     """What has paused work and needs saying (#56): Telegram signed out, Telegram asking to wait, a one-off job
-    holding the GPU (#78), the model server not answering, an embedding model that isn't on your network (#408)."""
+    holding the GPU (#78), the model server not answering, your own model waiting for the names service (#467), an
+    embedding model that isn't on your network (#408)."""
     out = []
     now = datetime.now(tz)
     if tg.signed_out_at(conn) and tg.state(tg.DbStore(conn)) != "logged_in":
@@ -40,6 +41,8 @@ def _problems(conn, tz) -> list[dict]:
         out.append({"kind": "model", "since": ms["down_since"].astimezone(tz),
                     "last_ok": _since_day(ms["last_ok"].astimezone(tz), now) if ms["last_ok"] else None})
     c = cfg.Config.load(conn)
+    if gate.unchecked(conn):
+        out.append({"kind": "unchecked"})
     if c.get("analysis.embeddings", True) and (why := gate.embedding_refused(conn, c)):
         out.append({"kind": "embedding", "why": why})
     return out
@@ -162,7 +165,7 @@ def status_page(request: Request):
         sends_figures = bool(push.address(conn, c))
         collation = [f"{n}: set up with {old}, the server has {new}" for n, old, new in db.collation_mismatches(conn)]
     problems = [{"id": f[0], "what": JOB_WHAT.get(f[1], f[1].replace("_", " ").capitalize()), "who": whose.get(f[0]),
-                 "tries": f[3], "error": (f[4] or "").strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
+                 "tries": f[3], "error": logs.clean_addresses(f[4]).strip().splitlines()[0][:240] if f[4] else ""} for f in failed]
     return render(request, "status.html", queues=q, failed=problems, counts=counts, steps=steps, cover=cover,
                   paused=paused, creds=creds, backup=backup, collation=collation, imports_any=imports_any,
                   pictures=pictures, env=cfg.from_env(), sends_figures=sends_figures,

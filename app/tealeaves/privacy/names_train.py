@@ -278,7 +278,10 @@ class Flagger:
         result = []
         for text, by_model in zip(texts, found):
             out = [(s, e) for s, e, *_rest in an.caps_spans(text, self.loc)]
-            out += [(r.start, r.end) for r in an.presidio_finds(self.engine, text, ["PERSON"])]
+            try:
+                out += [(r.start, r.end) for r in an.presidio_finds(self.engine, text, ["PERSON"])]
+            except an.PresidioFailed:  # any word could be a name, so none is taught as an ordinary one (#454)
+                out += [m.span() for m in re.finditer(r"\w+", text)]
             out += [(s, e) for s, e, _p in by_model]
             guarded = [(m.start(), m.end()) for r in (self.loc.place_re, an.APP_RE) for m in r.finditer(text)]
             result.append([(s, e) for s, e in out if not an.refused_find(text[s:e], self.loc) and not an._inside(s, e, guarded)])
@@ -779,7 +782,8 @@ def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
             read += 1
             before = [f.lower() for f in pattern.findall(body)]
             anon.sweep_down = None
-            cleaned, _ = anon.clean_text(body, True, caps=True)
+            cleaned, _ = anon.clean_text(body, **gate.EVERY_CHECK)
+            anon.stop_without_presidio()
             out["mentions"] += sum(1 for f in before if f in g.names)
             here = Counter(f for f in before if f in g.names)
             # A name that wasn't there before is what is left of a longer one replaced by half: missed too.
@@ -910,7 +914,11 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
         extra = gate._extra_check(conn, c, gate.reader_place(c))
         if not extra["ok"]:
             raise SystemExit(f"measuring in groups needs the extra check: {gate.REASONS['extra_check', extra['state']]}")
+        if c.get("anonymiser.presidio", True) and not an.presidio_works():
+            raise SystemExit("measuring in groups needs the name finder: Presidio is on, and it isn't working")
         keys, passes = an.Keyring.load(), gate.passes(c)
+        if not gate.reader_model(c):
+            printer(gate.UNKNOWN_READER)
         # each message has at least one name, so this many messages hold the mentions the gate needs, if any do
         least = int(c.get("anonymiser.gate.min_mentions") or 100)
         groups = make_groups(conn, st.groups, st.seed, max(GROUP_MESSAGES, least))
@@ -964,9 +972,14 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
             # are written only once there is a figure for them.
             model.to("cpu")
             _free_gpu(st.device)
+            made_with = gate.made_with(c, fresh=True)  # now, as only the measurement uses these
             with contextlib.closing(db.connect()) as fresh:  # conn was opened before hours of training
                 result = measure_groups(fresh, c, groups, LLM(c, fresh), keys, keep)
             measured_at = time.time()
+            if gate.made_with(c, fresh=True) != made_with:  # the weights are good all the same
+                printer("another model was put behind your own model's name while this measured, or which one it is "
+                        "couldn't be told, so the figure won't open the privacy gate")
+                made_with = None
         shutil.rmtree(partial, ignore_errors=True)
         model.save_pretrained(partial)
         tokenizer.save_pretrained(partial)
@@ -994,7 +1007,7 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
             cfg.set_state(tc, gate.GROUPS_KEY, {
                 "at": measured_at, "sweep": True, "held_out_mentions": result["mentions"],
                 "held_out_missed": result["missed"], "model": names.trained_identity(meta, threshold),
-                "passes": passes})
+                "passes": passes, "made_with": made_with})
         caught = result["mentions"] - result["missed"]
         printer(f"names caught by every pass, each by a model trained without the people it belongs to: {caught} of "
                 f"{result['mentions']} ({caught / max(1, result['mentions']):.1%})")
