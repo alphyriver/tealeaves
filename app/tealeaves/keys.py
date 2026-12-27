@@ -37,7 +37,7 @@ from pathlib import Path
 
 from cryptography.fernet import Fernet
 
-from .auth import MIN_PASSWORD
+from .auth import MIN_CHARACTERS
 
 
 def _token() -> str:
@@ -158,7 +158,7 @@ def prepare(dest: Path, source: Path | None = None, group: int | None = None,
         if have and name != "admin_password":
             out.kept.append(name)  # made once: never changed again
             continue
-        if have and len(value) < MIN_PASSWORD <= len(have):
+        if have and len(value) < MIN_CHARACTERS <= len(have):
             out.short = True  # nobody could sign in with it
             continue
         given = value or (_read(source / name) if source else None)
@@ -209,10 +209,10 @@ def main(dest: str, source: str | None = None, group: int | None = None, folders
     if done.kept:
         print(f"{', '.join(env_name(n) for n in done.kept)}: another value is in use since the first start, and is kept. "
               "docs/reference/threat-model.md says how to replace one.")
-    if "admin_password" in done.given and len(_read(Path(dest) / "admin_password") or "") < MIN_PASSWORD:
-        print(f"ADMIN_PASSWORD is shorter than {MIN_PASSWORD} characters, so signing in with it is refused. Set a longer one.")
+    if "admin_password" in done.given and len(_read(Path(dest) / "admin_password") or "") < MIN_CHARACTERS:
+        print(f"ADMIN_PASSWORD is shorter than {MIN_CHARACTERS} characters, so signing in with it is refused. Set a longer one.")
     if done.short:
-        print(f"ADMIN_PASSWORD is shorter than {MIN_PASSWORD} characters, so it isn't used. The one from before still works.")
+        print(f"ADMIN_PASSWORD is shorter than {MIN_CHARACTERS} characters, so it isn't used. The one from before still works.")
     if done.made and "pseudonym.key" in done.made:
         print("Back up pseudonym.key somewhere safe: without it the pseudonym table can't be read.")
     return 0

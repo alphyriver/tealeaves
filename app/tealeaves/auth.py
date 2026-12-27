@@ -31,7 +31,7 @@ from . import config as cfg
 
 COOKIE = "tl_session"
 BUILTIN = "admin"                 # the built-in admin's username
-MIN_PASSWORD = 12                 # NIST SP 800-63B: at least 8, and 15 for a password used on its own; 12 here
+MIN_CHARACTERS = 12  # of a password. NIST SP 800-63B: at least 8, and 15 for a password used on its own; 12 here
 RENEW_AFTER = timedelta(hours=1)  # a session is renewed at most this often
 WINDOW = timedelta(minutes=15)    # failed tries are counted over this window
 USER_TRIES = 5                    # per username in WINDOW, then that username waits
@@ -208,7 +208,7 @@ def _config_row(conn) -> None:
 def builtin_password() -> str | None:
     """The admin_password secret, if it is long enough to use."""
     pw = cfg.read_secret("admin_password", required=False)
-    return pw if pw and len(pw) >= MIN_PASSWORD else None
+    return pw if pw and len(pw) >= MIN_CHARACTERS else None
 
 
 def set_builtin(conn, on: bool) -> None:
