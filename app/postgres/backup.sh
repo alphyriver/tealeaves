@@ -35,49 +35,70 @@ UPDATE backups SET status = :'status', finished_at = now(), file = NULLIF(:'file
 SQL
 }
 
-prune() {  # $1 folder, $2 how many to keep
-  local old
-  mapfile -t old < <(find "$1" -maxdepth 1 -name 'tealeaves-*.dump.age' -printf '%f\n' | sort -r | tail -n "+$(($2 + 1))")
-  for f in "${old[@]}"; do rm -f -- "$1/$f"; done
+# Stop this backup and record why; the row is started here when the backup stopped before it had one.
+gave_up() {  # $1 the reason, $2 and $3 the file and its size, when there is one
+  say "the backup failed: $1"
+  finish_row "${row:-$(start_row)}" failed "${2:-}" "${3:-0}" "$1"
+  exit 1
 }
 
-once() (  # in a subshell, so the lock goes with it: the service that runs every night would keep it until the next one
+keep_weekly() {  # $1 the daily file: a hard link to it, or a copy where the disk has no hard links, as some shares
+  local part="$BACKUP_DIR/weekly/.$1.part"
+  ln -f -- "$BACKUP_DIR/daily/$1" "$BACKUP_DIR/weekly/$1" 2>/dev/null \
+    || { cp -- "$BACKUP_DIR/daily/$1" "$part" && mv -- "$part" "$BACKUP_DIR/weekly/$1"; } \
+    || { discard "$part"; return 1; }
+}
+
+discard() { rm -f -- "$1" || say "could not delete $1"; }   # a file that is no use, so it doesn't fill the disk
+
+prune() {  # $1 folder, $2 how many to keep, $3 the new one, which stays even if the clock was ahead before
+  local old
+  [ -d "$1" ] || return 0
+  mapfile -t old < <(find "$1" -maxdepth 1 -name 'tealeaves-*.dump.age' -printf '%f\n' | sort -r | tail -n "+$(($2 + 1))")
+  for f in "${old[@]}"; do [ "$f" = "$3" ] || discard "$1/$f"; done
+}
+
+# One backup. In a subshell, so the lock goes with it (the service that runs every night would keep it until the next
+# one) and so gave_up can stop it. Each step says itself what happens when it fails: run calls this in a way that
+# switches set -e off in here.
+once() (
   umask 077
-  mkdir -p "$BACKUP_DIR/daily" "$BACKUP_DIR/weekly"
-  exec 9>"$BACKUP_DIR/.lock"
-  flock -n 9 || { say "another backup is running, so this one doesn't"; return 1; }
-  find "$BACKUP_DIR/daily" -maxdepth 1 -name '.tealeaves-*.dump.age.part' -delete   # left by a run that was stopped
-  local row name part status=0 bytes
+  local row="" name part status=0 bytes weekly=ok
+  mkdir -p "$BACKUP_DIR/daily" || gave_up "the folder daily can't be made in $BACKUP_DIR"
+  exec 9>"$BACKUP_DIR/.lock" || gave_up "$BACKUP_DIR/.lock can't be written"
+  flock -n -E 75 9 || status=$?
+  [ "$status" != 75 ] || { say "another backup is running, so this one doesn't"; return 1; }
+  [ "$status" = 0 ] || gave_up "$BACKUP_DIR/.lock can't be locked (exit $status)"
+  # without the weekly folder there can still be a daily copy; keep_weekly says when there should have been both
+  [ "$KEEP_WEEKLY" = 0 ] || mkdir -p "$BACKUP_DIR/weekly" || true
+  find "$BACKUP_DIR"/{daily,weekly}/ -maxdepth 1 -name '.tealeaves-*.dump.age.part' -delete \
+    2>/dev/null || true
   row=$(start_row)
   if [ ! -s "$RECIPIENT" ]; then
-    say "no age public key, so nothing was backed up: set BACKUP_AGE_RECIPIENT in .env, or the file" \
-      "secrets/backup_age_recipient (docs/guides/backups.md says how to make one)"
-    finish_row "$row" failed "" 0 "no age public key; set BACKUP_AGE_RECIPIENT in .env, or the file secrets/backup_age_recipient"
-    return 1
+    say "docs/guides/backups.md says how to make a key"
+    gave_up "no age public key; set BACKUP_AGE_RECIPIENT in .env, or the file secrets/backup_age_recipient"
   fi
   name="tealeaves-$(date +%Y-%m-%d-%H%M%S).dump.age"
   part="$BACKUP_DIR/daily/.$name.part"
   pg_dump -Fc --compress=zstd:3 | age -R "$RECIPIENT" -o "$part" || status=$?
   if [ "$status" != 0 ] || [ ! -s "$part" ]; then
-    rm -f -- "$part"
+    discard "$part"
     if grep -q '^age1pq1' "$RECIPIENT"; then   # age 1.4 makes these by default; this image's age 1.1.1 can't use them
       say "the public key in $RECIPIENT is a post-quantum one, which this image's age can't encrypt to: make a key" \
         "with age-keygen -pq=false (docs/guides/backups.md)"
-      finish_row "$row" failed "" 0 "the public key is a post-quantum one; make a new key with age-keygen -pq=false"
-      return 1
+      gave_up "the public key is a post-quantum one; make a new key with age-keygen -pq=false"
     fi
-    say "the backup failed (exit $status)"
-    finish_row "$row" failed "" 0 "pg_dump or age stopped with exit $status"
-    return 1
+    gave_up "pg_dump or age stopped with exit $status"
   fi
-  mv -- "$part" "$BACKUP_DIR/daily/$name"
+  bytes=$(stat -c %s "$part") && mv -- "$part" "$BACKUP_DIR/daily/$name" \
+    || { discard "$part"; gave_up "the finished backup couldn't be put in $BACKUP_DIR/daily"; }
   # A weekly copy when the newest one is six days old or more: one every seven days, counted from the first.
-  if [ -z "$(find "$BACKUP_DIR/weekly" -maxdepth 1 -name 'tealeaves-*.dump.age' -mtime -6 -print -quit)" ]; then
-    ln -f -- "$BACKUP_DIR/daily/$name" "$BACKUP_DIR/weekly/$name"
+  if [ "$KEEP_WEEKLY" != 0 ] && [ -z "$(find "$BACKUP_DIR/weekly" -maxdepth 1 -name 'tealeaves-*.dump.age' -mtime -6 -print -quit)" ]; then
+    keep_weekly "$name" || weekly=lost
   fi
-  prune "$BACKUP_DIR/daily" "$KEEP_DAILY"
-  prune "$BACKUP_DIR/weekly" "$KEEP_WEEKLY"
-  bytes=$(stat -c %s "$BACKUP_DIR/daily/$name")
+  prune "$BACKUP_DIR/daily" "$KEEP_DAILY" "$name"
+  [ "$weekly" = ok ] || gave_up "the daily copy is good, but the weekly copy couldn't be put in $BACKUP_DIR/weekly" "$name" "$bytes"
+  prune "$BACKUP_DIR/weekly" "$KEEP_WEEKLY" "$name"
   finish_row "$row" done "$name" "$bytes" ""
   say "backed up to $name ($bytes bytes)"
 )
