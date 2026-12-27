@@ -194,7 +194,7 @@ table.facts td { overflow-wrap: anywhere; vertical-align: top; }
 .titled { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.9rem; margin: 3.5rem 0 0.5rem; }
 .titled:has(> h3) { margin-top: 1.75rem; }
 .titled > h2, .titled > h3 { margin: 0; }
-section.wide > .pair { margin-top: 1rem; }
+section.wide > .pair, #wording > .pair { margin-top: 1rem; }
 .pair > div > h3:first-child, .pair > div > .titled:first-child, .ratings .titled:first-child { margin-top: 0; }
 #wording { margin-top: 2.5rem; }
 .howmade { margin-top: 0.5rem; }
@@ -641,6 +641,7 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   main { padding: 1.5rem 1.25rem 3rem; border-left: 0; }
   h1 { font-size: 2.5rem; }
   h2 { font-size: 1.5rem; margin-top: 2.5rem; }
+  .titled:has(> h2) { margin-top: 2.5rem; }
   .lede { font-size: 1.0625rem; line-height: 1.5; margin-bottom: 1.75rem; }
   .profile .standfirst { font-size: 1.2rem; }
   .jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.85rem; font-size: 0.9rem; color: var(--ink-soft); border-block: 1px solid var(--vein); }

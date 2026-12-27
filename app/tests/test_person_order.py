@@ -58,7 +58,7 @@ def test_conversations_and_follow_ups_come_first_and_the_models_readings_last(se
     folds = dict(re.findall(r'data-fold="(\w+)"><summary>([^<]+)</summary>', readings))
     assert re.fullmatch(r"Show all 5: from [A-Z][a-z ]+ \([\d.]+ of 5\) to [A-Z][a-z ]+ \([\d.]+ of 5\)", folds["five"])
     assert re.fullmatch(r"Show all \d+: from [A-Z][a-z ]+ \(\d of 5\) to [A-Z][a-z ]+ \(\d of 5\)", folds["across"])
-    assert re.fullmatch(r"Show all \d+: [a-z]+ is the most common, in \d+% of Mei Ling Tan's messages and \d+% of yours", folds["emotions"])
+    assert re.fullmatch(r"Show all \d+: [a-z]+ is the most common across the two of you, in \d+% of Mei Ling Tan's messages and \d+% of yours", folds["emotions"])
 
 
 def test_a_folded_section_says_its_highest_and_lowest():
@@ -83,6 +83,10 @@ def test_where_you_left_off_is_the_newest_conversation_summarised_or_not(conn, a
     conn.commit()
     first = _part(c.get(f"/people/{ana}").text, "left-off")
     assert "Not summarised yet." in first and f'href="/conversations/{newest}"' in first
+    conn.execute("UPDATE persons SET tracked = false WHERE id = %s", (ana,))
+    conn.commit()
+    first = _part(c.get(f"/people/{ana}").text, "left-off")
+    assert "Not summarised." in first and "yet" not in first  # none will come while they aren't tracked
     assert "class=\"tag" not in first and "How this was made" not in first  # nothing was read by a model
     conn.execute("UPDATE persons SET excluded = true WHERE id = %s", (ana,))
     conn.commit()
@@ -116,3 +120,43 @@ def test_follow_ups_say_whose_step_is_next_and_fold_after_six(conn, ana):
     assert "Show 2 more under Your next step" in flat and "The newest" not in flat
     assert "What you're waiting on Nothing for Ana to follow up was found." in flat
     assert part.count("<li") == 8 and 'class="theirs"' not in part
+
+
+@needs_db
+def test_a_chat_that_is_kept_out_is_not_where_you_left_off(conn, ana):
+    c = _client()
+    assert "left-off" in _ids(c.get(f"/people/{ana}").text)
+    conn.execute("UPDATE chats SET excluded = true WHERE counterpart_person_id = %s", (ana,))
+    conn.commit()
+    assert not {"left-off", "recent", "follow-ups"} & set(_ids(c.get(f"/people/{ana}").text))
+
+
+@needs_db
+def test_a_plan_neither_has_settled_is_marked_as_possible(conn, ana):
+    conn.execute("DELETE FROM findings WHERE kind = 'open_loop'")
+    _loop(conn, ana)
+    c = _client()
+    assert "possible plan" not in _part(c.get(f"/people/{ana}").text, "follow-ups")
+    conn.execute("""UPDATE findings SET payload = payload || '{"kind": "plan"}' WHERE kind = 'open_loop'""")
+    conn.commit()
+    assert "A possible plan" in _part(c.get(f"/people/{ana}").text, "follow-ups")
+
+
+@needs_db
+def test_only_the_model_that_rated_is_credited_with_the_five_traits(conn, ana, monkeypatch):
+    from tealeaves.api import figures
+    made = {"models": ["local-reader"], "prompts": ["v1"], "runs": [], "count": 1, "latest": None, "unrecorded": 0}
+    from tealeaves import runs
+    real = runs.person_provenance
+    monkeypatch.setattr(runs, "person_provenance", lambda *a: {**real(*a), "label": made})
+
+    def shown(local):
+        monkeypatch.setattr(figures, "model_readings", lambda *a: {
+            "five": [{"key": "openness", "name": "Openness", "local": local, "reviewer": 4, "quote": None}],
+            "closeness": {"local": None, "confidence": None, "reviewer": None}, "reviewer": True,
+            "reviewer_model": "reviewer-test", "reviewer_at": None})
+        readings = _part(_client().get(f"/people/{ana}").text, "readings")
+        return readings.split('<div class="five">')[1].split('id="across"')[0].split('id="emotions"')[0]
+
+    assert "Made by local-reader" in shown(3)
+    assert "Made by local-reader" not in shown(None)

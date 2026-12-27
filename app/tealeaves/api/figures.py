@@ -774,12 +774,13 @@ def open_with(conn, pid: int, name: str, limit: int = 20) -> list[dict]:
     for mine, title, none in ((True, "Your next step", "Nothing for you to follow up was found."),
                               (False, "What you're waiting on", f"Nothing for {name} to follow up was found.")):
         rows = conn.execute(
-            f"""SELECT f.payload->>'text', s.started_at, f.input_ref->'read', s.id, count(*) OVER () {OPEN_LOOPS}
+            f"""SELECT f.payload->>'text', s.started_at, f.input_ref->'read', s.id,
+                       coalesce(f.payload->>'kind' = 'plan', false), count(*) OVER () {OPEN_LOOPS}
                   AND f.person_id = %s AND coalesce(f.payload->>'owner' = 'me', false) = %s
                 ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s""", (pid, mine, limit)).fetchall()
-        out.append({"name": title, "none": none, "total": rows[0][4] if rows else 0,
-                    "rows": [{"text": t, "mine": mine, "at": at, "read": read, "sid": sid}
-                             for t, at, read, sid, _n in rows]})
+        out.append({"name": title, "none": none, "total": rows[0][5] if rows else 0,
+                    "rows": [{"text": t, "mine": mine, "at": at, "read": read, "sid": sid, "plan": plan}
+                             for t, at, read, sid, plan, _n in rows]})
     return out if any(g["rows"] for g in out) else []
 
 
