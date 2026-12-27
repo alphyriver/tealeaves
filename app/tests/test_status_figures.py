@@ -44,82 +44,95 @@ def test_moods_are_done_once_every_message_with_text_has_one(conn):
     assert _moods(conn)["pct"] == 100
 
 
-def _summaries(conn, *ages):
-    """A summary written each of these many seconds ago."""
-    for i, age in enumerate(ages):
-        conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, payload, created_at)
-                        VALUES ('summary', %s, 'local', 'm', 'v', '{}', now() - make_interval(secs => %s))""",
-                     (f"k{i}", age))
+def _summaries(conn, *ages, took=None, status=None):
+    """A job that saved a summary each of these many seconds ago, and took this long for the first of them. With a
+    status, the job itself is there too."""
+    job = conn.execute("""INSERT INTO jobs (queue, type, dedupe_key, status) VALUES ('gpu', 'session_summary',
+                          gen_random_uuid()::text, %s) RETURNING id""", (status,)).fetchone()[0] if status else None
+    oldest = max(ages, default=0)
+    run = conn.execute("""INSERT INTO analysis_runs (kind, job_id, code_version, config_hash, config, started_at)
+                          VALUES ('session_summary', %s, 'v', 'h', '{}', now() - make_interval(secs => %s)) RETURNING id""",
+                       (job, oldest + (took or 0))).fetchone()[0]
+    for age in ages:
+        conn.execute("""INSERT INTO findings (kind, job_key, route, model, prompt_version, payload, run_id, created_at)
+                        VALUES ('summary', gen_random_uuid()::text, 'local', 'm', 'v', '{}', %s,
+                                now() - make_interval(secs => %s))""", (run, age))
+
+
+def _nothing_written(conn):
+    conn.execute("DELETE FROM findings")
+    conn.execute("DELETE FROM analysis_runs")
+    conn.execute("DELETE FROM jobs")
 
 
 def test_the_time_left_goes_by_the_pace_now_not_an_hours_average(conn):
     from tealeaves.api import figures
     assert figures._pace(conn) == 0
-    _summaries(conn, 10)
-    assert figures._pace(conn) == 0  # one says nothing about pace yet
-    conn.execute("DELETE FROM findings")
-    _summaries(conn, 1, 31)
-    assert 119 <= figures._pace(conn) <= 121  # nor two, where the model runs two jobs at once: they finished together
-    assert figures._pace(conn, slots=2) == 0
-    conn.execute("DELETE FROM findings")
-    _summaries(conn, 1, 1201)
-    assert figures._pace(conn) == 0  # a slow model or one that was down: one long wait doesn't tell
-    conn.execute("DELETE FROM findings")
-    _summaries(conn, 1200, 3700, 6200, 3 * 3600 + 60)
-    assert 1.4 <= figures._pace(conn) <= 1.5  # a slow model: 2,500 seconds for each, and the next isn't late yet
-    conn.execute("DELETE FROM findings")
+    _summaries(conn, 10, took=1200)
+    assert 2.9 <= figures._pace(conn) <= 3.1  # one is enough, as it is known how long it took
+    _nothing_written(conn)
     # ten in the slow first part of the hour, then one every four seconds
-    _summaries(conn, *range(3500, 500, -300), *range(4, 164, 4))
-    assert 890 <= figures._pace(conn) <= 901  # the hour's average would be 50 an hour, and 18 times as long
-    conn.execute("DELETE FROM findings")
-    _summaries(conn, *range(600, 3600, 300))  # none for ten minutes: slower than when they came every five
-    assert 10.7 <= figures._pace(conn) <= 10.9
+    _summaries(conn, *range(3500, 500, -300), *range(4, 164, 4), took=300)
+    assert 890 <= figures._pace(conn) <= 910  # the hour's average would be 50 an hour, and 18 times as long
+    _nothing_written(conn)
+    _summaries(conn, *range(700, 4200, 700), *range(3504, 3604, 4), took=4)
+    assert figures._pace(conn) < 40  # a model that just got much slower: 900 an hour before
 
 
 def test_the_time_left_leaves_a_pause_out(conn):
     from tealeaves.api import figures
-    new, old = range(4, 44, 4), range(2700, 2800, 10)  # one every four seconds, after a pause of over 40 minutes
-    _summaries(conn, *new, *old)
-    assert 890 <= figures._pace(conn) <= 901
-    conn.execute("DELETE FROM findings")
-    _summaries(conn, 2, *old)  # just back: one says nothing yet, so it goes by the pace before the pause
-    assert 350 <= figures._pace(conn) <= 361
-    conn.execute("DELETE FROM findings")
-    _summaries(conn, *old)  # nothing for 45 minutes: paused now
-    assert 350 <= figures._pace(conn) <= 361
-    conn.execute("DELETE FROM findings")
-    _summaries(conn, *range(700, 8000, 700))  # a slow model that takes over ten minutes each time isn't pausing
-    assert 5.1 <= figures._pace(conn) <= 5.2
-    conn.execute("DELETE FROM findings")
-    _summaries(conn, *range(700, 4200, 700), *range(3504, 3604, 4))  # nor is one that just got much slower
-    assert figures._pace(conn) < 40  # 900 an hour before
+    now, before = range(4, 44, 4), range(2700, 2800, 10)  # one every four seconds, after a pause of over 40 minutes
+    _summaries(conn, *before, took=10)
+    assert 350 <= figures._pace(conn) <= 370  # nothing for 45 minutes: paused now
+    _summaries(conn, *now, took=4)
+    assert 510 <= figures._pace(conn) <= 520  # 20 in 140 seconds of work
+    _nothing_written(conn)
+    for age in range(100, 7000, 400):  # other work for five minutes after each: that belongs to the pace
+        _summaries(conn, age, took=100)
+    assert 9 <= figures._pace(conn) <= 9.4
 
 
-def test_the_time_left_knows_a_slow_pair_from_a_pause(conn):
-    """Two summaries written side by side finish together: 5 seconds, 15 minutes, 5 seconds (#430)."""
+def test_the_time_left_right_after_an_outage(conn):
+    """One summary before it and one after: the outage isn't the time that one summary takes (#430)."""
+    from tealeaves.api import figures
+    _summaries(conn, 5, took=30)
+    _summaries(conn, 7000, took=30)
+    assert 119 <= figures._pace(conn) <= 121
+    _nothing_written(conn)
+    for back in (4, 5008, 7012):  # two outages close together, three summaries after each
+        _summaries(conn, back, back + 4, back + 8, took=4)
+    assert 890 <= figures._pace(conn) <= 910
+
+
+def test_the_time_left_knows_summaries_written_side_by_side(conn):
+    """Two at once that take 15 minutes each finish together: 5 seconds, 15 minutes, 5 seconds (#430)."""
+    from tealeaves.api import figures
+    _summaries(conn, *range(3, 5400, 905), took=905)
+    _summaries(conn, *range(8, 5400, 905), took=905)
+    assert 7.9 <= figures._pace(conn) <= 8
+    _nothing_written(conn)
+    _summaries(conn, *(n for back in range(3, 9000, 900) for n in range(back, back + 5)), took=896)  # four, and a short one
+    assert 19 <= figures._pace(conn) <= 21
+
+
+def test_a_summary_that_is_late_slows_the_pace_until_it_is_stuck(conn):
     from tealeaves.api import figures
 
-    def pairs(first, n):
-        return [first + 905 * i + late for i in range(n) for late in (0, 5)]
-    for last in (3, 400, 890):  # the next pair is due 15 minutes after the last one
-        _summaries(conn, *pairs(last, 6))
-        assert 7 <= figures._pace(conn, slots=2) <= 10  # two every 15 minutes
-        conn.execute("DELETE FROM findings")
-    _summaries(conn, *pairs(3, 1))
-    assert figures._pace(conn, slots=2) == 0  # one pair says nothing yet
-    conn.execute("DELETE FROM findings")
-    _summaries(conn, *pairs(3, 1), *pairs(6003, 5))  # the first pair after an outage: go by those before it
-    assert 7 <= figures._pace(conn, slots=2) <= 10
-
-
-def test_no_time_left_right_after_an_outage(conn):
-    from tealeaves.api import figures
-    for ages in ((5, 7000), (5, 9, 7000), (5, 7000, 7004), (5, 9, 13, 7000, 7004)):
-        _summaries(conn, *ages)
-        assert figures._pace(conn) == 0, ages  # too few on either side of it
-        conn.execute("DELETE FROM findings")
-    _summaries(conn, 4, 8, 12, 16, 20, 7000)
-    assert 890 <= figures._pace(conn) <= 901
+    def pace(*since):
+        _nothing_written(conn)
+        _summaries(conn, *range(since[0], since[0] + 1200, 300), took=300, status="running")  # five minutes each
+        for age in since[1:]:
+            _summaries(conn, age, took=300, status="running")
+        return round(figures._pace(conn), 1)
+    assert pace(10) == pace(290) == 12
+    assert pace(600) == 9.6  # four in 25 minutes
+    assert pace(1700) < 6
+    assert pace(1900) == 12  # not at work any more
+    assert pace(600, 100) == 10.6  # five in 1,700 seconds: the one beside it isn't late
+    _nothing_written(conn)
+    _summaries(conn, 900, took=300)
+    _summaries(conn, took=400, status="running")  # a job's first one
+    assert round(figures._pace(conn)) == 9
 
 
 def test_the_pace_counts_the_time_the_model_takes(conn):
@@ -136,13 +149,14 @@ def test_the_pace_counts_the_time_the_model_takes(conn):
             time.sleep(0.5)
             return super().complete_json(*a, **kw)
 
-    assert worker.run_job(conn, _cfg(analysis__embeddings=False), Slow(), None, "session_summary",
-                          {"chat_id": chat_id})["summarised"] == 4
+    c = _cfg(analysis__embeddings=False)
+    assert worker.run_job(conn, c, Slow(), None, "session_summary", {"chat_id": chat_id},
+                          run_id=worker.start_run(conn, c, None, "session_summary"))["summarised"] == 4
     conn.commit()
     first, last = conn.execute(
         "SELECT min(created_at), max(created_at) FROM findings WHERE kind = 'summary'").fetchone()
     assert 1.5 <= (last - first).total_seconds() < 3
-    assert 3 * 3600 / 3 < figures._pace(conn) <= 3 * 3600 / 1.5
+    assert 4 * 3600 / 4 < figures._pace(conn) <= 4 * 3600 / 2
 
 
 def test_the_lede_says_the_time_left(conn):
