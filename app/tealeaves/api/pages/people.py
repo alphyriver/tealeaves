@@ -11,6 +11,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
 from ... import check_status, config as cfg, db, eligible, people_actions, people_merge, photos, runs
+from ...analysis import tiny
 from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
 from ...privacy import forget as forget_store
@@ -360,17 +361,26 @@ def person(request: Request, pid: int):
                  AND ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.CHAT}
                ORDER BY s.started_at DESC LIMIT {RECENT_ROWS + 1}""", (pid,)).fetchall()
         # where you left off (#286): the newest conversation, summarised or not; the recent ones are those before it.
-        # Neither shows a chat that is kept out or skipped, also when the person isn't
+        # A chat that is kept out counts for neither, as for the follow-ups.
+        c = cfg.Config.load(conn)
+        to_read = row[2] or not c.get("analysis.tracked_only_llm", True)
         left_off = None if row[3] else conn.execute(
-            f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ} FROM sessions s
+            f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ}, %s AND NOT {tiny.skipped_sql(c)}
+                       AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = s.chat_id AND m.body <> '' AND coalesce(m.media_type, '') <> 'service'
+                                   AND m.sent_at BETWEEN s.started_at AND s.ended_at)
+               FROM sessions s
                JOIN chats ch ON ch.id = s.chat_id
                LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
                WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.CHAT}
-               ORDER BY s.started_at DESC, s.id DESC LIMIT 1""", (pid,)).fetchone()
+               ORDER BY s.started_at DESC, s.id DESC LIMIT 1""", (to_read, pid)).fetchone()
         recent = [r for r in recent if not left_off or r[3] != left_off[3]][:RECENT_ROWS]
         shown = [r[3] for r in ([left_off] if left_off else []) + recent]
-        c = cfg.Config.load(conn)
         tz = cfg.tz(c)
+        # every day on the page is one of yours, as on the conversation's own page; the database answers in its own zone
+        left_off = left_off and (left_off[0].astimezone(tz), *left_off[1:])
+        recent = [(r[0].astimezone(tz), *r[1:]) for r in recent]
+        for o in (o for g in follow_ups for o in g["rows"]):
+            o["at"] = o["at"] and o["at"].astimezone(tz)
         picture = photos.shown(conn, c, [pid]).get(pid)
         today = datetime.now(tz).date()
         monthly = figures.person_monthly(conn, pid, today)

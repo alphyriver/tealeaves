@@ -79,6 +79,22 @@ def _fresh_reader_place():
     gate._forget_place()
 
 
+@pytest.fixture()
+def server_here(monkeypatch):
+    """The model server's address is on your network (#408), though its made-up name can't be looked up in a test."""
+    from tealeaves.privacy import gate
+    monkeypatch.setattr(gate, "address_place", lambda url: "lan")
+
+
+@pytest.fixture()
+def models_here(server_here, monkeypatch):
+    """Every model the gateway routes to is on your network (#408): for tests of what is sent to it."""
+    from tealeaves import runs
+    names = ("local-reader", "local-reader-alt", "local-embed", "model-a", "model-b")
+    monkeypatch.setattr(runs, "read_routes", lambda c: [
+        {"alias": n, "model": f"openai/{n}", "api_base": "http://models:8080/v1"} for n in names])
+
+
 SIGNED_IN = {"id": 0, "provider": "builtin", "username": "admin", "access": "admin", "session_id": 0}
 
 

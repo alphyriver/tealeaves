@@ -69,6 +69,8 @@ def test_a_follow_up_whose_conversation_is_gone_says_so(conn, seeded):
     for url in (f"/people/{ana}", "/you", "/you/follow-ups"):
         html = c.get(url).text
         assert html.count(GONE) == 1 and sids[1] in _links(html), url
+        if url.startswith("/people"):   # with no day to show either, it still starts a line of its own
+            assert "<br>" in html.split(GONE)[0][-60:]
 
 
 def test_a_deleted_chat_takes_its_follow_ups_and_an_open_page_leads_to_a_plain_answer(conn, seeded):

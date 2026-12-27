@@ -8,14 +8,14 @@ changing them.
 ## What tealeaves needs
 
 - **A host name of its own**, such as `tealeaves.example.com`. It doesn't work under a path like `example.com/tealeaves`,
-  because its pages link to addresses that start at `/`.
+    because its pages link to addresses that start at `/`.
 - **Three headers from the proxy:**
-  - `Host`, as the browser sent it. Without it, forms are refused with "this form was sent from another site".
-  - `X-Forwarded-Proto`, so the sign-in cookie is kept to HTTPS and single sign-on returns to an `https://` address.
-  - `X-Forwarded-For`, so wrong passwords count against the client's address and not the proxy's.
+    - `Host`, as the browser sent it. Without it, forms are refused with "this form was sent from another site".
+    - `X-Forwarded-Proto`, so the sign-in cookie is kept to HTTPS and single sign-on returns to an `https://` address.
+    - `X-Forwarded-For`, so wrong passwords count against the client's address and not the proxy's.
 - **Room for large uploads.** A full Telegram export can be hundreds of megabytes. Raise the proxy's limit on the size of
-  a request, and its timeout if it has one for a whole request. An export can also skip the proxy:
-  [copy it into the inbox](importing.md#without-the-web-app).
+    a request, and its timeout if it has one for a whole request. An export can also skip the proxy:
+    [copy it into the inbox](importing.md#without-the-web-app).
 
 ## Tell tealeaves about the proxy
 
@@ -131,13 +131,13 @@ TEALEAVES__MCP__PUBLIC_URL=https://tealeaves-mcp.example.com/mcp
 ```
 
 - `MCP_ALLOWED_HOSTS` is the name clients use, as it is in the `Host` header: with no `https://`, and with a port only
-  when it isn't 443. Any other name is refused with 421. The line replaces the default, so add `127.0.0.1:8081` to it if
-  something on the server connects directly.
+    when it isn't 443. Any other name is refused with 421. The line replaces the default, so add `127.0.0.1:8081` to it if
+    something on the server connects directly.
 - `MCP_TRUSTED_PROXIES` is the proxy's address, found as above. Here it only makes the limit on wrong tokens count each
-  client by its own address. Direct requests aren't refused, but each one still needs a token.
+    client by its own address. Direct requests aren't refused, but each one still needs a token.
 - `TEALEAVES__MCP__PUBLIC_URL` is the address the Apps page shows for you to copy.
 - If the proxy signs people in, leave the MCP host out of that: an AI client can't fill in a sign-in page. Its token
-  is its sign-in.
+    is its sign-in.
 
 ## Check it
 

@@ -40,7 +40,7 @@ def test_the_line_says_what_it_rests_on_and_the_details_whose_number_it_is(conn)
     assert "Read from 4,200 words they wrote and the summaries of 3 conversations" in readings
     own = re.findall(r'<details class="folded howmade">(?:(?!</details>).)*data-own-confidence>([^<]+)</p></details>', readings, re.S)
     said = "The model's own confidence: {}, on a scale from 0 to 1. This isn't a measured chance of being right."
-    assert own == [said.format("0.6"), said.format("0.7")] and readings.count("own confidence") == 2
+    assert own == [said.format("0.6"), said.format("0.72")] and readings.count("own confidence") == 2
 
 
 def test_connected_clients_are_told_whose_number_it_is():

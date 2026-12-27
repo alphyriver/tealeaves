@@ -190,9 +190,13 @@ UI_KEYS = {
     "anonymiser.dates",
     "llm.timeout_seconds",
     "metrics.min_messages_for_series",
-} | {f"analysis.routes.{k}" for k in DEFAULTS["analysis"]["routes"]}
+}
 
-JOB_TYPES_WITH_ROUTE = tuple(DEFAULTS["analysis"]["routes"].keys())
+# Jobs that only your own model does, whatever their route says (#400): a question you ask never leaves the server.
+# Their keys stay, as config.yaml files hold them, and any other value is read as local (Config.load).
+OWN_MODEL_ONLY = {"analysis.routes.ask": "ask"}
+JOB_TYPES_WITH_ROUTE = tuple(k for k in DEFAULTS["analysis"]["routes"] if k not in OWN_MODEL_ONLY.values())
+UI_KEYS |= {f"analysis.routes.{k}" for k in JOB_TYPES_WITH_ROUTE}
 
 
 def outside_enabled(c: "Config") -> bool:
@@ -219,7 +223,7 @@ def check_route(c: "Config", job_type: str) -> str:
 
 def route(c: "Config", job_type: str) -> str:
     """Where a job runs: outside only when its route says so and sending to an outside model is on."""
-    wanted = c.get(f"analysis.routes.{job_type}") or "local"
+    wanted = c.get(f"analysis.routes.{job_type}") if job_type in JOB_TYPES_WITH_ROUTE else "local"
     return "outside" if wanted == "outside" and outside_enabled(c) else "local"
 
 
@@ -284,18 +288,21 @@ def secret_env_name(name: str) -> str:
     return "TEALEAVES_SECRET_" + re.sub(r"[^A-Z0-9]", "_", name.upper()) + "_FILE"
 
 
+def secret_file(name: str) -> Path:
+    """The file read_secret reads for a name, whether or not it is there."""
+    if elsewhere := (os.environ.get(secret_env_name(name)) or "").strip():
+        return Path(elsewhere)
+    p, alt = secrets_dir() / name, secrets_dir() / name.replace(".", "_")
+    return alt if not p.exists() and alt.exists() else p
+
+
 def read_secret(name: str, required: bool = True) -> str | None:
     """The secret in SECRETS_DIR/<name>, or in the file TEALEAVES_SECRET_<NAME>_FILE names (secret_env_name), for a
     secret kept elsewhere. A secret's value never comes from the environment itself, which docker inspect and logs can
     show. A name with dots (pseudonym.key) is also found with underscores (pseudonym_key), for secret stores that only
     allow letters, digits and underscores in file names. The name as given wins when both exist. An empty file counts
     as not set."""
-    elsewhere = (os.environ.get(secret_env_name(name)) or "").strip()
-    p = Path(elsewhere) if elsewhere else secrets_dir() / name
-    if not elsewhere and not p.exists() and "." in name:
-        alt = secrets_dir() / name.replace(".", "_")
-        if alt.exists():
-            p = alt
+    p = secret_file(name)
     value = p.read_text().strip() if p.is_file() else ""
     if not value:  # missing, or empty: tools/make_secrets.sh creates unused secrets as empty files (#208)
         if required:
@@ -383,6 +390,12 @@ def unknown_keys(data: dict) -> list[str]:
 
     walk(data or {}, "")
     return sorted(out)
+
+
+def in_yaml(key: str) -> bool:
+    """Whether config.yaml itself has this top-level key: load_yaml has every default in it too."""
+    p = config_path()
+    return p.exists() and key in (yaml.safe_load(p.read_text()) or {})
 
 
 def load_yaml() -> dict:
@@ -514,6 +527,22 @@ def _warn_env(env: EnvSettings) -> None:
             log.warning(words, text)
 
 
+def _keep_local(data: dict, env: dict[str, str], saved: dict) -> dict[str, str]:
+    """Set the routes of OWN_MODEL_ONLY to local, and say which asked for something else: {key: where}."""
+    out = {}
+    for key, job in OWN_MODEL_ONLY.items():
+        if get_path(data, key) in ("local", None):
+            continue
+        set_path(data, key, "local")
+        out[key] = env.get(key) or ("Settings" if key in saved else "config.yaml")
+        if f"local:{key}:{out[key]}" not in _warned_env:
+            _warned_env.add(f"local:{key}:{out[key]}")
+            logging.getLogger(__name__).warning(
+                "%s (set in %s) asks for another model, but only your own model does this job, so it is read as local.",
+                key, out[key])
+    return out
+
+
 def env_lines(c: "Config") -> list[str]:
     """TEALEAVES__* lines for every key whose effective value differs from its default, to move a config.yaml (and
     the Settings page's values) into a compose file. Secrets are files and never config keys, so none is printed."""
@@ -536,11 +565,13 @@ def env_lines(c: "Config") -> list[str]:
 
 class Config:
     """Effective config: defaults <- config.yaml <- settings rows with source='ui' <- the environment (TEALEAVES__*).
-    env holds the keys the environment set, {key: variable name}."""
+    env holds the keys the environment set, {key: variable name}. kept_local holds the keys of OWN_MODEL_ONLY that ask
+    for another model, {key: where that is set}: the variable, "Settings" or "config.yaml"."""
 
-    def __init__(self, data: dict, env: dict[str, str] | None = None):
+    def __init__(self, data: dict, env: dict[str, str] | None = None, kept_local: dict[str, str] | None = None):
         self.data = data
         self.env = env or {}
+        self.kept_local = kept_local or {}
 
     def get(self, dotted: str, default: Any = None) -> Any:
         return get_path(self.data, dotted, default)
@@ -551,15 +582,16 @@ class Config:
     @classmethod
     def load(cls, conn=None) -> "Config":
         data = load_yaml()
+        saved = {}
         if conn is not None:
-            rows = conn.execute("SELECT key, value FROM settings WHERE source = 'ui'").fetchall()
-            for key, value in rows:
+            saved = dict(conn.execute("SELECT key, value FROM settings WHERE source = 'ui'").fetchall())
+            for key, value in saved.items():
                 set_path(data, key, value)
         env = from_env()
         _warn_env(env)
         for key, value in env.values.items():
             set_path(data, key, value)
-        return cls(data, env.names)
+        return cls(data, env.names, _keep_local(data, env.names, saved))
 
 
 def sync_yaml_to_settings(conn) -> None:

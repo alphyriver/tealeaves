@@ -124,6 +124,7 @@ def test_budget_over_two_models_is_the_smaller_window(monkeypatch, tmp_path):
     assert tb.Budget(llm, "local", "session_summary", "s").context == 32768
 
 
+@pytest.mark.usefixtures("server_here")
 def test_tokens_from_the_servers_tokenizer_else_the_estimate(monkeypatch, tmp_path):
     llm = _llm(monkeypatch, tmp_path, routes={"/tokenize": {"tokens": [1, 2, 3, 4, 5]}})
     assert llm.count_tokens("hello there") == 5
@@ -161,6 +162,7 @@ def _router(monkeypatch, tmp_path, answers):
     return llm, asked
 
 
+@pytest.mark.usefixtures("server_here")
 def test_a_router_counts_with_the_jobs_own_model(monkeypatch, tmp_path):
     llm, asked = _router(monkeypatch, tmp_path, [])
     assert llm.count_tokens("x" * 30) == 30  # the reader's tokenizer, not the estimate of 10
@@ -171,6 +173,7 @@ def test_a_router_counts_with_the_jobs_own_model(monkeypatch, tmp_path):
     assert both.system == 20 and asked[-1]["model"] == "tealeaves-reader-alt"  # the first model counts
 
 
+@pytest.mark.usefixtures("server_here")
 def test_a_failed_count_is_estimated_for_a_while_then_asked_again(monkeypatch, tmp_path):
     from tealeaves import llm as llm_mod
     now = [1000.0]

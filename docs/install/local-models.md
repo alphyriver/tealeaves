@@ -68,27 +68,28 @@ TEALEAVES__LLM__MODEL_SERVER__URL=http://192.168.1.20:8080
 - `LLM_API_BASE` ends in `/v1`. After `openai/`, each model is an id your server lists at `/v1/models`.
 - The readers need at least 16,384 tokens of context, set on your server.
 - The embedding model must give 1024-dimension vectors, as bge-m3 does, and be served with embeddings on
-  (`--embeddings` for llama-server).
+    (`--embeddings` for llama-server).
 - If the server needs a key, put it in `secrets/model_server_api_key`.
 - `TEALEAVES__LLM__MODEL_SERVER__URL` is the same server, with or without `/v1`. Each model job records which models it
-  had: llama-server in router mode gives the settings that pick the weights and shape the output, a single-model
-  llama-server gives size, parameter count and quantisation, and other servers may give only the model id.
-- Keep it on your own network. When the reader's address is outside it, the app treats that model as an outside one: it
-  reads stand-ins only, and nothing is sent to an outside model or the reviewing model
-  ([privacy](../reference/privacy.md#how-pseudonymising-works)).
+    had: llama-server in router mode gives the settings that pick the weights and shape the output, a single-model
+    llama-server gives size, parameter count and quantisation, and other servers may give only the model id.
+- Keep it on your own network, and the model gateway too. When the reader's address or the gateway's is outside it, the app treats that model as an outside one: it
+    reads stand-ins only, and nothing is sent to an outside model or the reviewing model. When the embedding model's address
+    or the gateway's is outside it, nothing is sent to that model, so questions and search by meaning are off
+    ([privacy](../reference/privacy.md#how-pseudonymising-works)).
 
 ### With app/docker-compose.yml
 
 1. Copy `litellm/config.openai-compatible.yaml`, or edit it in place: set each `api_base` and `model` as above, and keep
-   the aliases.
+    the aliases.
 2. In `.env`: `LITELLM_CONFIG=./litellm/config.openai-compatible.yaml`.
 3. In `config/config.yaml`:
-   ```yaml
-   llm:
-     model_server:
-       kind: openai
-       url: http://192.168.1.20:8080
-   ```
+    ```yaml
+    llm:
+      model_server:
+        kind: openai
+        url: http://192.168.1.20:8080
+    ```
 4. `docker compose up -d`, without `--profile ollama`.
 
 A LiteLLM file of your own isn't covered by the commit a run records, so each model job also records which model every

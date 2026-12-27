@@ -32,12 +32,12 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 
 - **Exposure.** It listens on 127.0.0.1 until you set `API_BIND`. Put it behind an HTTPS [reverse proxy](../guides/reverse-proxy.md) before you open it to the network.
 - **Sign-in.** Every page needs a session: either the built-in admin (`secrets/admin_password`) or single sign-on with an allowed group or user.
-  - The session token is random, sent in an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` over HTTPS), and stored only as its hash.
-  - Password tries are limited to 5 a username and 20 an address in 15 minutes. Behind a proxy, `API_TRUSTED_PROXIES` makes the address the client's, not the proxy's (#211).
+    - The session token is random, sent in an `HttpOnly`, `SameSite=Lax` cookie (also `Secure` over HTTPS), and stored only as its hash.
+    - Password tries are limited to 5 a username and 20 an address in 15 minutes. Behind a proxy, `API_TRUSTED_PROXIES` makes the address the client's, not the proxy's (#211).
 - **Requests that skip the proxy.** With `API_TRUSTED_PROXIES` and `API_AUTH_HEADER` set, anything that didn't come through the proxy gets 403 (`api/guard.py`).
 - **Every response:**
-  - a Content-Security-Policy (scripts only from `/static`, no framing);
-  - `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
+    - a Content-Security-Policy (scripts only from `/static`, no framing);
+    - `X-Content-Type-Options: nosniff` and `Referrer-Policy: same-origin`.
 - **Forms:** they post only to tealeaves. A redirect after sign-in stays on the site.
 - **User role:** pages that change anything are admin only.
 
@@ -46,9 +46,9 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 - **Exposure.** It listens on 127.0.0.1 until you set `MCP_BIND`. With `MCP_ALLOWED_HOSTS` set, other `Host` headers are refused (DNS rebinding).
 - **Tokens.** Each token is 256 random bits, stored as its hash and compared in constant time. A token lists and calls only the tools in its scope.
 - **Limits:**
-  - each token has a rate limit;
-  - each address may present 20 wrong or missing tokens in 15 minutes, then waits (#211);
-  - `MCP_TRUSTED_PROXIES` makes that address the client's behind a proxy.
+    - each token has a rate limit;
+    - each address may present 20 wrong or missing tokens in 15 minutes, then waits (#211);
+    - `MCP_TRUSTED_PROXIES` makes that address the client's behind a proxy.
 - **Records.** Every call is recorded with its token, refused and failed calls too.
 - **What it sends:** names and identifiers become stand-ins, and every response is written to the outbound log.
 
@@ -86,9 +86,9 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 
 - **Secrets.** Each service mounts only the secret files it reads (#208). The MCP server, the one other apps talk to, can't read the Telegram keys, `session.key`, the outside model's key or the admin password.
 - **Privileges:**
-  - the app images run as uid 10001, not root;
-  - every container drops all Linux capabilities and can't gain privileges; Postgres adds back four it needs to own its data directory (#209);
-  - the web app, the MCP server and the importer run on a read-only root filesystem.
+    - the app images run as uid 10001, not root;
+    - every container drops all Linux capabilities and can't gain privileges; Postgres adds back four it needs to own its data directory (#209);
+    - the web app, the MCP server and the importer run on a read-only root filesystem.
 - **Build checks.** CI audits dependencies, scans the images and the repository for secrets, and runs CodeQL on every pull request.
 
 ## What is left to you
@@ -108,11 +108,11 @@ Replace the secret, then do what the table says:
 - **With `app/docker-compose.yml`**, replace the file in `app/secrets/`, and keep group 10001 and mode 640.
 - **With `docker-compose.yml`**, a secret that comes from elsewhere is a file in `secrets/`: change it, then run `docker compose up -d` and `docker compose restart`. One that tealeaves made is kept in the `keys` volume and never replaced from `secrets/`, so write the new value there:
 
-  ```bash
-  printf '%s' 'the-new-value' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/admin_password'
-  ```
+    ```bash
+    printf '%s' 'the-new-value' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/admin_password'
+    ```
 
-  This works for `admin_password`, `grafana_db_password`, `postgres_password`, `mcp_token`, `litellm_master_key`, `session.key` and `pseudonym.key`. Your shell keeps the line in its history, so remove it there.
+    This works for `admin_password`, `grafana_db_password`, `postgres_password`, `mcp_token`, `litellm_master_key`, `session.key` and `pseudonym.key`. Your shell keeps the line in its history, so remove it there.
 
 A file the app reads at each use takes effect at once; one read at start needs that service restarted.
 

@@ -1,1 +1,5 @@
 blank_issues_enabled: true   # trackers and plans are written freehand
+contact_links:
+  - name: Security problem
+    url: https://github.com/kissahq/tealeaves/security/advisories/new
+    about: Report it privately here, not in an issue. Never attach real chats.
