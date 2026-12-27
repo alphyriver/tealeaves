@@ -1,0 +1,3 @@
+# What builds the docs website (zensical.toml, #380), locked with hashes into docs.txt by tools/lock.sh. Kept apart from
+# pyproject.toml, because the app doesn't use it.
+zensical>=0.1.8

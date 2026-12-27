@@ -25,26 +25,26 @@ TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://192.168.1.10:8428
 ```
 
 - The dashboards go back years, so it needs a long retention, for example `-retentionPeriod=100y`. Metrics older than the
-  retention are dropped on import.
+    retention are dropped on import.
 - The worker sends the figures again only when they change. After pointing tealeaves at a new or emptied VictoriaMetrics,
-  send them all once with `docker compose exec worker python -m tealeaves push-metrics`.
+    send them all once with `docker compose exec worker python -m tealeaves push-metrics`.
 
 ## Your own Grafana
 
-The files are in [`app/grafana`](../../app/grafana) in the repository.
+The files are in [`app/grafana`](https://github.com/kissahq/tealeaves/tree/main/app/grafana) in the repository.
 
 1. Install the Business Charts plugin: `grafana cli plugins install volkovlabs-echarts-panel`, or
-   `GF_INSTALL_PLUGINS=volkovlabs-echarts-panel` on the container. It draws the radar and calendar panels; everything
-   else is built in.
+    `GF_INSTALL_PLUGINS=volkovlabs-echarts-panel` on the container. It draws the radar and calendar panels; everything
+    else is built in.
 2. Copy `provisioning/datasources/tealeaves.yaml` and `provisioning/dashboards/tealeaves.yaml` into Grafana's
-   provisioning folders, and `dashboards/*.json` into the folder the second file names
-   (`/var/lib/grafana/dashboards/tealeaves`).
+    provisioning folders, and `dashboards/*.json` into the folder the second file names
+    (`/var/lib/grafana/dashboards/tealeaves`).
 3. Give Grafana these environment variables:
-   - `TEALEAVES_VM_URL`: your VictoriaMetrics address.
-   - `TEALEAVES_PG_HOST`: `127.0.0.1:5433` if Grafana runs on the same host. If it runs in a container or on another
-     machine, set `POSTGRES_BIND` in `.env` to an address it can reach and use that. With `app/docker-compose.yml`, change
-     the address in the postgres service's `ports` instead.
+    - `TEALEAVES_VM_URL`: your VictoriaMetrics address.
+    - `TEALEAVES_PG_HOST`: `127.0.0.1:5433` if Grafana runs on the same host. If it runs in a container or on another
+        machine, set `POSTGRES_BIND` in `.env` to an address it can reach and use that. With `app/docker-compose.yml`, change
+        the address in the postgres service's `ports` instead.
 4. Give it the password of the role it signs in with, `grafana_ro`. Mount the file at
-   `/run/secrets/tealeaves/grafana_db_password`, or replace the `$__file{...}` line with the password itself.
-   - With `docker-compose.yml`: `docker compose exec api cat /run/secrets/tealeaves/grafana_db_password` prints it.
-   - With `app/docker-compose.yml`: it is `secrets/grafana_db_password`.
+    `/run/secrets/tealeaves/grafana_db_password`, or replace the `$__file{...}` line with the password itself.
+    - With `docker-compose.yml`: `docker compose exec api cat /run/secrets/tealeaves/grafana_db_password` prints it.
+    - With `app/docker-compose.yml`: it is `secrets/grafana_db_password`.

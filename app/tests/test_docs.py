@@ -2,10 +2,12 @@
 the app or a workflow names is a page, and docs/README.md lists every page. No database needed."""
 import re
 import subprocess
+import tomllib
 from pathlib import Path
 from urllib.parse import unquote
 
 import pytest
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 DOCS = ROOT / "docs"
@@ -125,3 +127,94 @@ def test_every_step_of_a_start_says_what_to_expect(name):
         assert re.search(r"\bshould\b|\bthen (shows?|list)\b|Status shows", " ".join(step.split())), step.splitlines()[0]
     if name == "install":
         assert len(steps) == 4 and len(_prose(DOCS / "install" / "install.md").split()) < 400
+
+# ------------------------------------------------------------------------------------- the docs website (#380)
+
+REPO_LINK = re.compile(r"https://github\.com/kissahq/tealeaves/(?:blob|tree)/main/([^)#\s\"]+)")
+SITE_PAGES = [name for name in PAGES if name.startswith("docs/")]
+
+
+def _site() -> dict:
+    return tomllib.loads((ROOT / "zensical.toml").read_text(encoding="utf-8"))["project"]
+
+
+@pytest.mark.parametrize("name", SITE_PAGES)
+def test_a_link_out_of_the_docs_goes_to_the_file_on_github(name):
+    """The website holds only docs/, so a relative link to anything else would lead nowhere there."""
+    page = ROOT / name
+    out = [link for link in _links(_prose(page)) if not re.match(r"[a-z][a-z0-9+.-]*:|//|#", link)
+           and DOCS not in (page.parent / unquote(link.partition("#")[0])).resolve().parents]
+    assert not out, "link these as https://github.com/kissahq/tealeaves/blob/main/..."
+    assert all((ROOT / path).exists() for path in REPO_LINK.findall(page.read_text(encoding="utf-8")))
+
+
+def _list_problems(text: str) -> list[str]:
+    """Where the website would show a list differently from GitHub: what belongs to an item is indented by four spaces a
+    level, and a blank line comes before a list, and before an item that follows one with a blank line in it."""
+    item = re.compile(r" *([-*+]|\d+[.)]) +\S")
+    bad, fence, in_list, loose, before = [], False, False, False, ""
+    for n, line in enumerate(text.split("\n"), 1):
+        opens = line.lstrip().startswith("```")
+        if not fence and line.strip() and not line.lstrip().startswith("<"):
+            if (len(line) - len(line.lstrip(" "))) % 4:
+                bad.append(f"line {n}: indent by four spaces a level")
+            if item.match(line):
+                if before.strip() and not before.startswith("#") and (loose or not in_list):
+                    bad.append(f"line {n}: put a blank line before this item")
+                in_list, loose = True, False
+            elif not before.strip() and not line.startswith(" "):
+                in_list = False
+        loose = loose or not line.strip()
+        fence, before = fence != opens, line
+    return bad
+
+
+@pytest.mark.parametrize("name", SITE_PAGES)
+def test_lists_are_written_so_that_the_website_shows_them_as_github_does(name):
+    assert not _list_problems((ROOT / name).read_text(encoding="utf-8"))
+
+
+def test_a_list_the_website_would_break_is_found():
+    assert not _list_problems("Text\n\n1. One\n\n    ```bash\n  x\n    ```\n\n2. Two\n    - a\n    - b\n3. Three\n")
+    assert _list_problems("1. One\n\n   ```bash\n   x\n   ```\n")[0] == "line 3: indent by four spaces a level"
+    assert _list_problems("Text\n- one\n") == ["line 2: put a blank line before this item"]
+    assert _list_problems("1. One\n\n    More\n2. Two\n") == ["line 4: put a blank line before this item"]
+
+
+def test_the_website_has_every_page_in_a_menu():
+    menus = {title: pages for entry in _site()["nav"] for title, pages in entry.items()}
+    assert menus.pop("Home") == "README.md" and set(map(str.lower, menus)) == FOLDERS
+    listed = [page for pages in menus.values() for page in pages]
+    here = {p.relative_to(DOCS).as_posix() for folder in FOLDERS for p in (DOCS / folder).glob("*.md")}
+    assert set(listed) == here and len(listed) == len(here)
+
+
+def test_the_website_asks_no_other_site_for_anything():
+    site = _site()
+    assert site["theme"]["font"] is False and "repo_url" not in site and "analytics" not in site["extra"]
+    assert not any(k in site for k in ("extra_javascript", "plugins"))
+    css = (DOCS / "assets" / "site.css").read_text()
+    assert "//" not in re.sub(r"/\*.*?\*/", "", css, flags=re.S) and "@import" not in css
+
+
+def test_the_website_has_the_apps_font_and_logo():
+    static, assets = ROOT / "app/tealeaves/api/static", DOCS / "assets"
+    for name in ("fonts/newsreader-latin-opsz-normal.woff2", "fonts/OFL.txt", "favicon.svg"):
+        assert (assets / name).read_bytes() == (static / name).read_bytes(), f"copy the app's {name} again"
+    drawn = [re.findall(r' d="([^"]+)"', path.read_text())
+             for path in (static / "logo.svg", ROOT / "docs-site/partials/logo.html")]
+    assert drawn[0] == drawn[1] and len(drawn[0]) == 3
+
+
+def test_only_a_release_publishes_the_website_and_only_one_job_gets_the_token():
+    text = {p.name: p.read_text() for p in (ROOT / ".github/workflows").glob("*.yml")}
+    assert [name for name in text if "CLOUDFLARE" in text[name]] == ["release.yml"]
+    jobs = yaml.safe_load(text["release.yml"])["jobs"]
+    assert [name for name, job in jobs.items() if "CLOUDFLARE_API_TOKEN" in str(job)] == ["publish-docs-site"]
+    job = jobs["publish-docs-site"]
+    assert job["environment"]["name"] == "docs-site" and job["permissions"] == {"contents": "read"}
+    assert job["environment"]["url"] == _site()["site_url"]
+    assert "zensical" not in str(job)   # built in a job of its own, which never sees the token
+    assert re.fullmatch(r"wrangler@\d+\.\d+\.\d+", job["env"]["WRANGLER"])
+    assert "refs/heads/main" in jobs["docs-site"]["if"] and "refs/tags/" in str(jobs["docs-site"]["steps"])
+    assert "docs_tag == 'main' && 'preview'" in str(job)   # unreleased pages never replace the site

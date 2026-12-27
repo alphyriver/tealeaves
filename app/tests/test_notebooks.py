@@ -83,9 +83,9 @@ def test_agreement_report(conn):
     text = agreement.report(conn)
     assert f"Check status as of run {run}," in text and ": 2 agree, 1 disagree, 1 not checked yet." in text
     assert "| openness | rho 0.61 | 9 people |" in text and "| extraversion | rho 0.55 | 9 people |" in text
-    assert "| Models disagree | style | kappa 0.21 | 7 people |" in text
-    assert "| AI, not checked |  |  |  |" in text and "Messages, words" not in text
-    assert text.count("| Models agree |") == 2
+    assert "| Models disagreed on sampled examples | style | kappa 0.21 | 7 people |" in text
+    assert "| Model, not checked |  |  |  |" in text and "Messages, words" not in text
+    assert text.count("| Models agreed on sampled examples |") == 2
     assert text.index("| Openness |") < text.index("| Extraversion |") < text.index("| Closeness |")
     conn.execute("RESET ROLE")
     conn.execute("DELETE FROM metric_status")

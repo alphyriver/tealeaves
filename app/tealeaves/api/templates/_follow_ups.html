@@ -1,0 +1,5 @@
+{# Follow-ups as suggestions (#288): a model found them, so each says who would act and leads to the conversation to check. #}
+{% from "_conversation.html" import read_it %}{% from "_coverage.html" import loop_read %}
+{% macro how_found() %}Suggestions, newest conversation first. A model found them in excerpts of your conversations, so one may be wrong or already settled: read the conversation before you act on it.{% endmacro %}
+
+{% macro follow_up(o) %}<li class="{{ 'theirs' if not o.mine }}">{{ o.text }} <span class="muted" style="display:block">With <a href="/people/{{ o.pid }}">{{ o.name }}</a>{% if o.at %}, {{ o.at.strftime('%-d %b %Y') }}{% endif %}. Next step: {{ 'you' if o.mine else o.name }}.</span>{{ loop_read(o.read) }}{{ read_it(o.sid, o.at) }}</li>{% endmacro %}
