@@ -196,8 +196,9 @@ rich root rush sale sang sharp shell short small sterling strong summer target t
 weeks wise
 """.split())
 TITLES = frozenset({"mr", "ms", "dr", "st"})  # two-letter parts of a display name that aren't names
-# The app's own line headers in conversation text ("[Day 3 Sun 18:00]"), whose day stays as written.
-LINE_HEADER_RE = re.compile(r"^\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
+# The app's own line headers in conversation text ("[Day 3 Sun 18:00]", with "#12 " before it where a job numbers the
+# messages), whose day stays as written.
+LINE_HEADER_RE = re.compile(r"^(?:#\d+ )?\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
 # What comes before the first word of a line or a sentence: nothing but signs, a reference ("[S3]", "S3 (with Self):"), or the app's
 # header and speaker; or the end of the sentence before, which the dot of a title isn't.
 _STARTS_RE = re.compile(r"(?:^(?:\W*S\d+\b(?: \([^)]*\):)?)?|" + LINE_HEADER_RE.pattern + r" [^:]+:|(?<!\bmr)(?<!\bms)(?<!\bdr)(?<!\bst)(?<!\bmrs)"

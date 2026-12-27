@@ -451,26 +451,32 @@ def _topics(conn, pid: int, read: Read, n: int = 10, text: bool = True) -> list[
              "last_seen_days_ago": (today - datetime.fromisoformat(p["last_seen"])).days} for p, _fid in rows]
 
 
+_LOOP_STATUS = """CASE WHEN u.id IS NULL THEN f.payload->>'status' WHEN u.state IN ('done', 'elsewhere') THEN 'done'
+                       ELSE 'open' END"""
+
+
 def _loops(conn, pid: int | None, owner: str, status: str, me: int, text: bool = True) -> list[dict]:
-    """Open loops; text=False leaves each loop's words out (#234)."""
+    """Open loops; text=False leaves each loop's words out (#234). What the owner decided about one outranks the model
+    (#289): kept or snoozed is open, done or handled elsewhere is done, and a dismissed one was never a follow-up."""
     rows = conn.execute(
-        f"""SELECT f.person_id, f.payload, s.started_at, f.input_ref->'read', f.id FROM findings f
+        f"""SELECT f.person_id, f.payload, s.started_at, f.input_ref->'read', {_LOOP_STATUS}, f.id FROM findings f
+           LEFT JOIN follow_ups u ON u.id = f.follow_up_id
            LEFT JOIN sessions s ON s.id = f.session_id
            JOIN persons p ON p.id = f.person_id AND NOT p.excluded
              AND NOT {_LOOP_LEFT_OUT}
-           WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL
+           WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND u.state IS DISTINCT FROM 'dismissed'
              AND (%s::bigint IS NULL OR f.person_id = %s)
              AND (%s = 'any' OR f.payload->>'owner' = %s)
-             AND (%s = 'any' OR f.payload->>'status' = %s)
+             AND (%s = 'any' OR {_LOOP_STATUS} = %s)
            ORDER BY s.started_at""",
         (pid, pid, owner, owner, status, status)).fetchall()
     today = datetime.now(timezone.utc)
     return [{"person_id": p, "finding_id": fid, **({"text": pl.get("text")} if text else {}),
              "owed_by": "Self" if pl.get("owner") == "me" else "them",
-             "kind": pl.get("kind"), "status": pl.get("status"),
+             "kind": pl.get("kind"), "status": now,
              "age_days": (today - started).days if started else None,
              "conversation_messages": (read or {}).get("original"), "messages_read": (read or {}).get("sent")}
-            for p, pl, started, read, fid in rows]
+            for p, pl, started, read, now, fid in rows]
 
 
 def _tokenise_ids(conn, c, items: list[dict], read: Read) -> list[dict]:
@@ -630,8 +636,9 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
 
 @server.tool(description="Open loops (promises, questions, plans) with who owes them, oldest first. person: token or "
                          "all. owner: me (Self owes), them, or any. status: open, done, dropped or any. 20 come a "
-                         "page; pass next_cursor as cursor for the next. messages_read below conversation_messages means "
-                         "the middle of that conversation wasn't read, so a later change may be missing. Each loop's "
+                         "page; pass next_cursor as cursor for the next. They are what a model found in the conversations it "
+                         "last read; follow-ups that Self wrote, or keeps from before those, aren't among them. "
+                         "messages_read below conversation_messages means the middle of that conversation wasn't read, so a later change may be missing. Each loop's "
                          "words come only while every privacy check passes; else withheld says why.")
 def open_loops(person: str = "all", owner: str = "any", status: str = "open", cursor: str = "") -> dict:
     with db.tx() as conn:
