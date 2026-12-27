@@ -808,6 +808,12 @@ def _fake_embedder(monkeypatch, vector=None, fail=False):
         def __init__(self, c, conn=None):
             self.http = Http()
 
+        def embed_identity(self):
+            return "ollama/bge-m3", "aaaa"
+
+        def embed_on_your_network(self):
+            pass
+
         def embed(self, texts):
             if fail:
                 raise tealeaves.llm.ModelServerDown("down")
@@ -818,6 +824,7 @@ def _fake_embedder(monkeypatch, vector=None, fail=False):
 
 def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, gate_open, monkeypatch):
     from mcp.server.mcpserver.exceptions import ToolError
+    import tealeaves.llm
     from tealeaves.mcp_server import server, tokens
     far = _session(conn, conn.execute("SELECT chat_id FROM sessions").fetchone()[0])
     _finding(conn, "summary", {"summary": "talked about work"}, archive["ana"], far)
@@ -829,6 +836,7 @@ def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, 
                  (far, json.dumps([1.0] + [0.0] * 1023)))  # another model's vectors are never compared
     conn.commit()
     _fake_embedder(monkeypatch)
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__MODELS__EMBED", "bge-m3")
     out = server.search(query="  a dinner   plan ")
     _no_names(out)
     assert out["query"] == "a dinner plan" and out["total"] == 2
@@ -838,6 +846,15 @@ def test_search_finds_the_closest_summaries_with_the_local_model(archive, conn, 
     conn.execute("UPDATE embeddings SET finding_id = NULL WHERE ref_id = %s AND model = 'bge-m3'", (far,))
     conn.commit()
     assert server.search(query="a dinner plan")["total"] == 1
+    assert "embedding model changed" not in str(server.search(query="a dinner plan"))
+    # Another model behind the same name: none of the earlier one's vectors is compared with the query's (#390).
+    monkeypatch.setattr(tealeaves.llm.LLM, "embed_identity", lambda self: ("openai/another", None))
+    out = server.search(query="a dinner plan")
+    assert out["total"] == 0 and "embedding model changed, so conversations are being indexed again" in out["notes"]
+    with monkeypatch.context() as m:
+        m.setenv("TEALEAVES__ANALYSIS__EMBEDDINGS", "false")
+        assert "embedding model changed and indexing is off" in server.search(query="a dinner plan")["notes"]
+    monkeypatch.setattr(tealeaves.llm.LLM, "embed_identity", lambda self: ("ollama/bge-m3", "aaaa"))
     tid, _v = tokens.create(conn, "text", ["search"])
     conn.commit()
     caller = tokens.Caller(tid, "text", ("search",))

@@ -29,7 +29,7 @@ class _Http:
 def fake_llm(monkeypatch):
     """worker.LLM builds a stand-in model; the list holds every one the worker made."""
     from test_cov_llm_jobs import FakeLLM
-    from tealeaves import runs, worker
+    from tealeaves import embedding, runs, worker
     made = []
 
     def build(c, conn=None):
@@ -39,6 +39,7 @@ def fake_llm(monkeypatch):
         return llm
 
     monkeypatch.setattr(worker, "LLM", build)
+    monkeypatch.setattr(embedding, "LLM", build)
     monkeypatch.setattr(runs, "model_server_models", lambda c: {"kind": "ollama", "models": {"qwen": "abc"}})
     monkeypatch.setattr(runs, "litellm_routes", lambda c: [{"alias": "local-reader", "model": "ollama/qwen"}])
     return made
