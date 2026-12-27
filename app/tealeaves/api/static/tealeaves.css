@@ -158,7 +158,7 @@ label { cursor: pointer; }
 .loops li.theirs::before { background: var(--hojicha); }
 /* What you decide about a follow-up (#289): your choices under it, what you decided, and a message that may settle it. */
 .loops li.none::before { display: none; }
-.fu-acts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.4rem 0.75rem; margin: 0.35rem 0 0.5rem; font: 0.9rem/1.5 var(--sans); }
+.fu-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0.35rem 0 0.5rem; font: 0.9rem/1.5 var(--sans); }
 .fu-acts > form { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; }
 .fu-acts button, .fu-later button { font-size: 0.85rem; padding: 0.3rem 0.7rem; min-height: 34px; }
 .fu-acts > .folded { margin: 0; }
