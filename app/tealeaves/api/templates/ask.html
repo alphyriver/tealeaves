@@ -1,6 +1,6 @@
 {% extends "base.html" %}{% from "_notice.html" import notice, embedding_refused %}{% block title %}Ask{% endblock %}
 {% macro state(r) -%}
-{%- if r.state == 'answered' %}Answered{% elif r.state == 'answering' %}Being answered{% elif r.state == 'waiting' %}{{ 'Waiting for ' ~ hold.by ~ ' to end' if hold else 'Waiting for the name-detection model' if unchecked else 'Waiting for the model' }}{% else %}Not answered{% endif -%}
+{%- if r.state == 'answered' %}Answered{% elif r.state == 'answering' %}Being answered{% elif r.state == 'waiting' %}{{ 'Waiting for ' ~ hold.by ~ ' to end' if hold else 'Waiting for the name check' if unchecked else 'Waiting for the model' }}{% else %}Not answered{% endif -%}
 {%- endmacro %}
 {% block body %}
 {% if error %}<p class="bad" role="alert">{{ error }}</p>{% endif %}

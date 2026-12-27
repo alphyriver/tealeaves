@@ -318,9 +318,12 @@ def were_outside(conn, c) -> str | None:
 
 
 def names_ready(conn, c) -> bool:
-    """Whether the names service can read a text now, or isn't used at all."""
+    """Whether what finds names can read a text now: Presidio in this process, and the names service. One that is
+    switched off doesn't count."""
     from . import names
 
+    if PROCESS in _presidio_check(conn, c).get("where", ()):
+        return False
     if _name_model_check(conn, c)[0]["state"] in ("outside", "down"):
         return False
     detector = names.for_anonymiser(c)

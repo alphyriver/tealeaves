@@ -117,6 +117,37 @@ def test_a_job_for_the_outside_model_waits_and_goes_on_by_itself(conn, fake_llm,
     assert conn.execute("SELECT status FROM jobs WHERE id = %s", (job,)).fetchone()[0] == "done" and sent() == 1
 
 
+@pytest.mark.parametrize("this_text", [False, True], ids=["Presidio is down", "one text it can't read"])
+def test_your_own_model_outside_your_network_waits_too(conn, fake_llm, secrets, monkeypatch, this_text):
+    """Its text leaves the network as well (#467), so without Presidio nothing is sent. The job waits and uses up no try;
+    a text that Presidio alone can't read fails, and holds nothing else back."""
+    monkeypatch.setattr(gate, "reader_outside", lambda c: True)
+    monkeypatch.setattr(an.name_model, "for_anonymiser", lambda c: FindsNothing())
+    monkeypatch.setattr(gate, "_name_model_check", lambda conn, c: ({"state": "ok"}, None))
+    monkeypatch.setattr(FindsNothing, "reads", lambda self: True, raising=False)
+    chat_id, _pid = _seed(conn, sessions=1)
+    _engine(monkeypatch, Broken())
+    if this_text:
+        monkeypatch.setattr(an, "presidio_works", lambda: True)
+    job = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    conn.commit()
+    _run_once(conn, "gpu")
+    assert not [call for llm in fake_llm for call in llm.calls]
+    status, attempts = conn.execute("SELECT status, attempts FROM jobs WHERE id = %s", (job,)).fetchone()
+    assert gate.unchecked(conn) is not this_text
+    if this_text:
+        return
+    assert (status, attempts) == ("pending", 0)
+    c = cfg.Config.load(conn)
+    gate.clear_unchecked(conn, c)
+    assert gate.unchecked(conn)      # the names service answers, but Presidio still doesn't work
+    _engine(monkeypatch, QuietPresidio())
+    gate.note_presidio(conn, c, None)
+    conn.commit()
+    gate.clear_unchecked(conn, c)
+    assert not gate.unchecked(conn)  # so the job goes on
+
+
 def test_only_the_process_it_fails_in_can_say_it_works(conn, archive, monkeypatch):
     c = cfg.Config.load(conn)
     monkeypatch.setattr(gate, "PROCESS", "worker")

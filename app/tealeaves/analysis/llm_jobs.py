@@ -23,7 +23,7 @@ from .. import ask as ask_store
 from .. import db, eligible, embedding, jobs
 from ..llm import LLMError, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
-from ..privacy.anonymiser import Anonymiser, PresidioUnavailable
+from ..privacy.anonymiser import Anonymiser, PresidioFailed, PresidioUnavailable
 from ..privacy.names import NO_ANSWER_RE, NameModelUnavailable
 from . import budget as tb
 from . import retrieval
@@ -208,6 +208,10 @@ class Ctx:
                 if gate.names_ready(self.conn, self.c):  # so it is this text: it fails as one the model can't answer does
                     raise LLMError(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
                 raise NamesUnchecked(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
+            except PresidioUnavailable as e:  # the same, for the other name finder (#454)
+                raise NamesUnchecked(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
+            except PresidioFailed as e:  # this text alone
+                raise LLMError(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
             system, user = clean.payload["system"], clean.payload["user"]
         res = self.llm.complete_json(job_type, [{"role": "system", "content": system},
                                                 {"role": "user", "content": user}], schema, route="local")

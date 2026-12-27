@@ -341,7 +341,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
         gate.note_unchecked(conn)
         conn.commit()
-        log.warning("[%s] %s job %s waits for the names service", queue, job_type, job_id)
+        log.warning("[%s] %s job %s waits for what finds names", queue, job_type, job_id)
     except PlaceUnknown as e:  # the gateway answered, and other models may too: only this job waits, for a while (#408)
         conn.rollback()
         over = jobs.waited_for_address(conn, job_id)
