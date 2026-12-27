@@ -382,7 +382,7 @@ def test_batches_are_small_enough_to_answer_inside_the_timeout(monkeypatch):
     assert names._batches([]) == []
 
 
-def test_remote_detector_asks_the_service_in_batches(monkeypatch):
+def test_remote_detector_asks_the_service_in_batches(monkeypatch, server_here):
     import httpx
     sent = []
 
@@ -404,7 +404,7 @@ def test_remote_detector_asks_the_service_in_batches(monkeypatch):
     _Resp({"wrong": []}),                     # not an answer at all
     ConnectionError("refused"),               # not running
 ])
-def test_remote_detector_raises_without_the_text_when_the_service_fails(monkeypatch, answer):
+def test_remote_detector_raises_without_the_text_when_the_service_fails(monkeypatch, server_here, answer):
     import httpx
 
     def post(url, json, timeout, **way):

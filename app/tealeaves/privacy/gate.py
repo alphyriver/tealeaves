@@ -34,6 +34,7 @@ import ssl
 import threading
 import time
 from datetime import datetime, timezone
+from fnmatch import fnmatchcase
 from urllib.parse import urlparse
 
 log = logging.getLogger(__name__)
@@ -138,10 +139,11 @@ def _place_from_routes(routes: list[dict], alias: str) -> str:
 
 def _reader_from_routes(routes: list[dict], alias: str) -> str:
     """_place_from_routes for your own model, which still reads when it is outside, only never a name: so one whose
-    address the gateway doesn't show, or that only a route such as "*" can reach, counts as outside (#467). absent when
-    no route can reach it: that counts as outside too, but nothing was read there."""
+    address the gateway doesn't show, or that it doesn't list, counts as outside (#467). absent when it isn't listed and
+    no route such as "*" takes it outside either: that counts as outside too, but nothing was read there."""
     if not any(r.get("alias") == alias for r in routes):
-        return "outside" if any("*" in str(r.get("alias")) for r in routes) else "absent"
+        taken = [route_place(r) for r in routes if "*" in str(r.get("alias")) and fnmatchcase(alias, str(r["alias"]))]
+        return "absent" if _strictest(taken or ["lan"]) == "lan" else "outside"
     place = _place_from_routes(routes, alias)
     return "outside" if place == "unlisted" else place
 
@@ -233,6 +235,8 @@ def record_place(conn, c) -> str | None:
     elif place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
         place = "unknown"
     read, place = place != "absent", "outside" if place == "absent" else place
+    if place == "unknown" and _kept(conn, PLACE_KEY, base, alias) == "outside":
+        place = "outside"  # it can't be told now, so it stays outside until the gateway says otherwise (#467)
     _keep(conn, PLACE_KEY, place, base, alias, read)
     return place
 
@@ -268,7 +272,10 @@ def reader_place(c) -> str:
         said = _reader_by_gateway(c, key[1]) if cfg.read_secret("litellm_master_key", required=False) else None
         if said == "lan" and gateway_place(c) != "lan":
             said = "unknown"
-        place = "outside" if said == "absent" else said or _recorded_place(c)
+        place = "outside" if said == "absent" else said
+        if place in (None, "unknown"):  # as record_place has it
+            before = _recorded_place(c)
+            place = before if place is None or before == "outside" else place
         place = place if place in ("lan", "outside") else "unknown"
     with _PLACE_LOCK:
         _PLACE[key] = (place, time.monotonic())
@@ -283,8 +290,10 @@ def were_outside(conn, c) -> bool:
     """Whether your own model runs at an outside address or did once, or the embedding model read text at one (#403)."""
     from .. import config as cfg
 
-    return bool(cfg.get_state(conn, WAS_OUTSIDE_KEY) or reader_outside(c)
-                or (cfg.get_state(conn, PLACE_KEY) or {}).get("place") in OUTSIDE)
+    if cfg.get_state(conn, WAS_OUTSIDE_KEY):
+        return True
+    rec = cfg.get_state(conn, PLACE_KEY) or {}
+    return rec.get("read", True) and (rec.get("place") in OUTSIDE or reader_outside(c))
 
 
 # ---------------------------------------------------------------- models that read names (#408)

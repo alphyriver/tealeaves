@@ -316,8 +316,10 @@ class RemoteDetector:
         way = straight()
         out: list[list[tuple[int, int, float]]] = []
         for group in _batches(texts):
-            if address_place(self.url) == "outside":  # the texts hold every name there is to find (#467)
-                raise NameModelUnavailable(f"the names service at {self.url} is outside your network, so nothing is sent to it")
+            if (place := address_place(self.url)) != "lan":  # the texts hold every name there is to find (#467)
+                raise NameModelUnavailable(f"the names service at {self.url} " + (
+                    "is outside your network, so nothing is sent to it" if place == "outside"
+                    else "isn't answering: its address can't be looked up"))
             try:
                 r = httpx.post(self.url + "/find", json={"texts": group}, timeout=self.timeout, **way)
                 r.raise_for_status()
