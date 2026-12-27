@@ -2,7 +2,8 @@
 
 Asking queues an `ask` job on the GPU queue, ahead of the background model jobs (PRIORITY); the job (analysis.llm_jobs.job_ask)
 finds the conversation summaries closest to the question and has your own model answer from them. The answer is a
-finding of kind 'answer'. Nothing here is sent out: the job runs on the local route only.
+finding of kind 'answer'. Nothing here is sent out: the job runs on the local route only, and a question isn't taken
+while the embedding model, which reads it, isn't on your network (#408).
 """
 from __future__ import annotations
 
@@ -12,6 +13,7 @@ from . import config as cfg
 from . import eligible, embedding, jobs
 from .analysis.sessions import SESSION_MESSAGES, SUMMARY_READ
 from .llm import embed_alias
+from .privacy import gate
 
 MAX_QUESTION = 500     # characters in a question
 FIRST_ROWS = 8         # questions listed under the form before "See all"
@@ -37,7 +39,10 @@ def _day(value: str | date | None, what: str) -> date | None:
 def ask(conn, question: str, person_id: str | int | None = None, date_from: str | date | None = None,
         date_to: str | date | None = None) -> int:
     """Store a question and queue its job. Returns the question's id. Raises QuestionError for a question that is
-    empty or too long, a person who can't be asked about, or dates out of order."""
+    empty or too long, a person who can't be asked about, dates out of order, or an embedding model that isn't on your
+    network."""
+    if gate.embedding_refused(conn, cfg.Config.load(conn)):
+        raise QuestionError("Questions can't be answered now, so this one wasn't saved. The notice below says why.")
     text = " ".join((question or "").split())
     if not text:
         raise QuestionError("Type a question first.")

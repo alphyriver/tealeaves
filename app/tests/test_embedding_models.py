@@ -621,3 +621,28 @@ def test_the_worker_notices_another_model_by_itself(conn, chat, monkeypatch):
 @needs_db
 def test_the_dashboards_role_cant_read_the_models(conn):
     assert conn.execute("SELECT has_table_privilege('grafana_ro', 'embedding_models', 'SELECT')").fetchone()[0] is False
+
+@needs_db
+def test_a_model_outside_your_network_takes_no_place_in_the_record(conn, chat, monkeypatch):
+    """Nothing may be sent to it (#408), so the index that there is stays, and no indexing is queued to be refused."""
+    import time
+    from types import SimpleNamespace
+
+    from tealeaves import config as cfg, embedding
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.privacy import gate
+    c = _cfg()
+    llm_jobs.job_embed_sessions(_ctx(conn, llm=Embedder()), {})
+    before = embedding.current(conn)
+    conn.execute("DELETE FROM embeddings")  # something is waiting to be indexed
+    cfg.set_state(conn, gate.EMBED_KEY, {"place": "outside", "base_url": c.get("llm.base_url"), "alias": "local-embed",
+                                         "at": time.time()})
+    conn.commit()
+    llm = Embedder(NEW)
+    llm.http = SimpleNamespace(close=lambda: None)
+    monkeypatch.setattr(embedding, "LLM", lambda c, conn=None: llm)
+    embedding.check(conn, c)
+    assert embedding.current(conn) == before and _waiting(conn) == []
+    cfg.set_state(conn, gate.EMBED_KEY, None)
+    embedding.check(conn, c)
+    assert embedding.current(conn) != before and _waiting(conn)

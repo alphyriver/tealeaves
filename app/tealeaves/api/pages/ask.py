@@ -8,6 +8,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import ask as ask_store, config as cfg, db, embedding, llm as llm_client
+from ...privacy import gate
 from .shared import render, _tz_name
 from .status import _gpu_paused
 
@@ -39,10 +40,12 @@ def _ask_form(request: Request, error: str | None = None, deleted: str | None = 
         replaced = reachable < summarised and embedding.being_replaced(conn, alias)
         # questions run on the GPU queue: while a one-off job holds it, say so where a question waits
         hold = _gpu_paused(conn, tz) if any(r["state"] == "waiting" for r in rows) else None
+        refused = gate.embedding_refused(conn, c)  # nothing is sent to the embedding model (#408)
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
     page = render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
-                  summarised=summarised, kept_out=kept_out, replaced=replaced, indexing=indexing, error=error, deleted=deleted, hold=hold,
+                  summarised=summarised, kept_out=kept_out, replaced=replaced, indexing=indexing, refused=refused, error=error,
+                  deleted=deleted, hold=hold,
                   form=draft or {"q": "", "person": "", "date_from": "", "date_to": ""})
     page.status_code = status
     return page

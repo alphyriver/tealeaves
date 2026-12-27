@@ -18,6 +18,7 @@ import psycopg
 
 from . import config as cfg, jobs, logs
 from .llm import LLM, LLMError, ModelServerDown, embed_alias
+from .privacy import gate
 
 log = logging.getLogger(__name__)
 DIMENSIONS = 1024  # of the vector column
@@ -76,8 +77,12 @@ def resolve(conn, llm, queue: bool = True) -> int:
         return before
     conn.execute("SELECT pg_advisory_xact_lock(%s)", (RECORD_LOCK,))
     before = current(conn)  # another process may have recorded it while this one waited
+    c = cfg.Config.load(conn)
+    if before is not None and gate.embedding_refused(conn, c):  # nothing is sent to that model (#408), so the index stays
+        conn.commit()
+        return before
     first = conn.execute("SELECT NOT EXISTS (SELECT 1 FROM embedding_models)").fetchone()[0]
-    c, same_alias = cfg.Config.load(conn), _for(conn, before, llm.embed_alias)
+    same_alias = _for(conn, before, llm.embed_alias)
     if model is None and same_alias:
         found = before
     elif same_alias and _name_learnt(conn, before, llm.embed_alias, model, revision):
@@ -218,7 +223,8 @@ def check(conn, c) -> None:
     the new index before anyone searches, and an index that isn't whole is carried on with. A gateway that doesn't
     answer is asked again next time, and nothing that it or the model server says stops the worker's other work. With
     indexing off it still looks: a question or an AI client's search compares with the vectors there are."""
-    llm, indexing = LLM(c, conn), c.get("analysis.embeddings", True)
+    llm = LLM(c, conn)
+    indexing = c.get("analysis.embeddings", True) and not gate.embedding_refused(conn, c)  # nothing is sent then (#408)
     try:
         resolve(conn, llm, queue=indexing)
         if indexing:

@@ -750,6 +750,7 @@ def _seed_sessions(conn, n_sessions=2, per_session=6):
     return sids
 
 
+@pytest.mark.usefixtures("models_here")
 def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkeypatch, capsys):
     import tealeaves.llm
     from tealeaves import checks
@@ -791,6 +792,7 @@ def test_model_bakeoff_puts_both_models_on_the_checks_page(conn, secrets, monkey
     assert seen[0][1][1]["content"].count("Ana Example") == 3
 
 
+@pytest.mark.usefixtures("models_here")
 def test_model_bakeoff_with_nothing_valid_says_so(conn, secrets, monkeypatch):
     import tealeaves.llm
     _seed_sessions(conn)
@@ -820,6 +822,7 @@ def test_python_dash_m_runs_main(tmp_path, monkeypatch, capsys):
     assert _last_json(capsys.readouterr().out)["chats"] == 18
 
 
+@pytest.mark.usefixtures("models_here")
 def test_slots_check_compares_one_at_a_time_with_several_at_once(conn, secrets, monkeypatch, capsys):
     import tealeaves.__main__ as cli
     import tealeaves.llm
@@ -855,6 +858,7 @@ def test_slots_check_compares_one_at_a_time_with_several_at_once(conn, secrets, 
     assert e.value.code == 1 and "Some answers changed: keep analysis.model_slots at 1." in capsys.readouterr().out
 
 
+@pytest.mark.usefixtures("models_here")
 def test_slots_check_needs_conversations_and_reads_no_gpu_quietly(conn, secrets, monkeypatch):
     import subprocess
     import tealeaves.__main__ as cli
