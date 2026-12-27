@@ -133,6 +133,7 @@ class Ctx:
         self.me_name = row[0]
         self._anon = None
         self.slow: list[ModelTooSlow] = []  # the slow answers of this try, for a job that carries on after one
+        self.group_later = False  # topics stay ungrouped for now, and the worker is to see to them again (#408, #472)
 
     @property
     def anon(self) -> Anonymiser:
@@ -877,10 +878,11 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     _one_at_a_time(ctx, pid)
     _store(ctx, kind="topic", job_key=_job_key("topics", f"person:{pid}", "all", model, version),
            supersede_prefix=f"topics|person:{pid}|", rows=rows)
-    if stopped:  # noted last, as another job slot may hold this person's topics while it marks the model server up
-        if isinstance(stopped, ModelServerDown):
-            health.mark_down(ctx.conn, str(stopped), stopped.gateway)
+    # Every job locks these in the same order: a person's topics, the note, the model server.
+    if stopped or ctx.group_later:
         gate.note_skipped(ctx.conn)
+    if isinstance(stopped, ModelServerDown):
+        health.mark_down(ctx.conn, str(stopped), stopped.gateway)
     out = {"person_id": pid, "topics": len(rows), "fit": f"{len(batches)} call{'s' if len(batches) != 1 else ''}"}
     if not_grouped:
         out["grouped"] = f"{len(rows)} topics left ungrouped: {not_grouped}"
@@ -929,9 +931,12 @@ def _group_stored(ctx: Ctx, pid: int) -> dict:
     if len(topics) > topic_groups.max_topics(ctx.c):
         try:
             topics, grouped, not_grouped = _group_topics(ctx, topics, pid, wait=True)
-        except (ExtraCheckUnavailable, NameModelUnavailable) as e:  # it waits for the privacy checks, however long
-            raise outbound.GateShut(str(e)) from e
+        except (ExtraCheckUnavailable, NameModelUnavailable) as e:
+            if gate.status(ctx.conn, ctx.c)["open"]:  # one text it can't read: a try like any other, or it never ends
+                raise
+            raise outbound.GateShut(str(e)) from e  # it waits for the privacy checks, however long
         if not_grouped:
+            gate.note_skipped(ctx.conn)
             return out | {"skipped": f"{len(topics)} topics left ungrouped: {not_grouped}"}
         fit |= grouped
         out["grouped"] = f"{len(stored)} topics grouped into {len(topics)}"
@@ -961,7 +966,7 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
     if they weren't: when the names can't be embedded the topics stay as they were, and the fit note says so in
     counts only. When the address of the embedding model can't be looked up, they are stored like that too and grouped
     later (_group_stored), as a job that waited would have every summary read again; with wait, for a job that read none,
-    the job waits, or is tried again when the embedding call fails, and once more later when it still does."""
+    the job waits, or is tried again when the embedding call fails."""
     names = sorted(merged, key=lambda n: (-len(merged[n]), n))  # largest first, then by name: the same order each time
     try:
         vectors, made_by = [], set()
@@ -974,15 +979,14 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
     except (NotOnYourNetwork, PlaceUnknown) as e:
         if wait and isinstance(e, PlaceUnknown):
             raise
-        gate.note_skipped(ctx.conn)  # the worker has them grouped once it may (#408)
+        ctx.group_later = True  # the caller notes it once they are stored, and the worker groups them once it may (#408)
         return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
     except LLMError as e:
         ctx.carry_on(e)
         may_pass = isinstance(e, (ModelTooSlow, ModelChanged)) or e.status and (e.status in (408, 429) or e.status >= 500)
-        if wait and not (may_pass and _last_try(ctx)):  # tried again like any job
+        if wait:  # tried again like any job, and shown as failed after the last try
             raise
-        if may_pass:
-            gate.note_skipped(ctx.conn)
+        ctx.group_later = bool(may_pass)
         # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
         return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (
             f"the model gateway answered {e.status})" if e.status else "the embedding call failed)")

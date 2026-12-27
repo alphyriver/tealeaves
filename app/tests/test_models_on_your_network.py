@@ -865,7 +865,6 @@ def test_topics_are_kept_too_when_something_stops_the_naming_of_their_groups(con
                                            (llm_mod.ModelChanged("the embedding model changed"), True),
                                            (llm_mod.LLMError("busy", status=429), True), (llm_mod.LLMError("no", status=400), False)])
 def test_topics_are_grouped_later_when_the_embedding_call_fails_for_now(conn, wire, monkeypatch, error, passes):
-    from tealeaves.analysis import llm_jobs
     _chat_id, pid = _chat(conn)
 
     def fails(self, texts):
@@ -874,18 +873,11 @@ def test_topics_are_grouped_later_when_the_embedding_call_fails_for_now(conn, wi
     out, asked = _topics_run(conn, pid)
     assert "couldn't be embedded" in out["grouped"] and asked == ["topics"]
     assert bool(cfg.get_state(conn, gate.SKIPPED_KEY)) is passes
-    # the job that groups them later is tried three times, and leaves the note again when it fails for now
+    # the job that groups them later fails like any other, so it is tried three times and then shows as failed
     cfg.set_state(conn, gate.SKIPPED_KEY, None)
-    monkeypatch.setattr(llm_jobs, "_last_try", lambda ctx: False)
     with pytest.raises(llm_mod.LLMError):
         _topics_run(conn, pid, group=True)
-    monkeypatch.setattr(llm_jobs, "_last_try", lambda ctx: True)
-    if passes:
-        assert "left ungrouped" in _topics_run(conn, pid, group=True)[0]["skipped"]
-    else:
-        with pytest.raises(llm_mod.LLMError):
-            _topics_run(conn, pid, group=True)
-    assert bool(cfg.get_state(conn, gate.SKIPPED_KEY)) is passes
+    assert not cfg.get_state(conn, gate.SKIPPED_KEY)
 
 
 @needs_db
@@ -901,6 +893,32 @@ def test_grouping_later_waits_for_the_privacy_checks(conn, wire, monkeypatch, er
         raise error
     with pytest.raises(outbound.GateShut, match=str(error)):
         _topics_run(conn, pid, group=True, meanwhile=stops)
+    # While every check passes it is one text that can't be read, so the try counts: a job that waited would be let go
+    # at once, and ask the outside model for the other groups again each time.
+    monkeypatch.setattr(gate, "status", lambda conn, c: {"open": True})
+    with pytest.raises(type(error)):
+        _topics_run(conn, pid, group=True, meanwhile=stops)
+
+
+@needs_db
+def test_topics_take_their_locks_in_one_order(conn, wire, monkeypatch):
+    """A person's topics, the note, the model server: two job slots that took them in another order would stop each other."""
+    from tealeaves import health
+    from tealeaves.analysis import llm_jobs
+    _chat_id, pid = _chat(conn)
+    order = []
+    for where, name in ((llm_jobs, "_one_at_a_time"), (gate, "note_skipped"), (health, "mark_down")):
+        monkeypatch.setattr(where, name, lambda *a, _was=getattr(where, name), _name=name: (order.append(_name), _was(*a))[1])
+    wire.info = SLOW[0]
+    _topics_run(conn, pid)
+    assert order == ["_one_at_a_time", "note_skipped", "mark_down"]
+    wire.info, order[:] = None, []
+
+    def fails(self, texts):
+        raise llm_mod.LLMError("busy", status=429)
+    monkeypatch.setattr(llm_mod.LLM, "embed", fails)
+    _topics_run(conn, pid)
+    assert order == ["_one_at_a_time", "note_skipped"]
 
 
 @needs_db
@@ -985,7 +1003,6 @@ def test_grouping_later_is_tried_again_when_the_names_cant_be_embedded(conn, wir
     def broken(self, texts):
         raise llm_mod.LLMError("the model is still loading", status=500)
     monkeypatch.setattr(llm_mod.LLM, "embed", broken)
-    monkeypatch.setattr("tealeaves.analysis.llm_jobs._last_try", lambda ctx: False)
     with pytest.raises(llm_mod.LLMError):
         _topics_run(conn, pid, group=True)
 
