@@ -9,7 +9,8 @@
     release notes name in yours.
 
     From 0.13.0 on, the images come from `ghcr.io/kissahq/tealeaves`. The new file has that address. In a compose file of
-    your own, change it from `ghcr.io/alphyriver/tealeaves` when you move to 0.13.0, and not before.
+    your own, or in `TEALEAVES_IMAGE` in an [older install](older-installs.md), change it from
+    `ghcr.io/alphyriver/tealeaves` when you move to 0.13.0, and not before.
 
     Releases before 0.13.0 called the file `compose.yaml`. If yours has that name, delete it once the new one is there, or
     Docker Compose keeps using it. Nothing else changes: the containers, volumes and `.env` stay the same.
