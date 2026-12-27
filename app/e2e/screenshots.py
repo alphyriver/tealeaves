@@ -494,6 +494,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chat-dark", f"/chats/{chat}", {"dark": True}),
         ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
         ("chat-delete", f"/chats/{chat}/delete", {}),
+        ("person-forget", f"/people/{mei}", {"open": "#forget > summary"}),
         ("import-history", "/import/history", {}),
         ("import", "/import", {"telegram": "logged_in"}),
         ("import-dark", "/import", {"telegram": "logged_in", "dark": True}),
