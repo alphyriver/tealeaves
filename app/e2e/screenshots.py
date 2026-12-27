@@ -127,7 +127,7 @@ def _embedding(place: str | None) -> None:
 
 
 def _unchecked(on: bool) -> None:
-    """Text for your own model, at an outside address, that waits for the name checks (#467)."""
+    """Text for your own model, at an outside address, that waits for the names service (#467)."""
     from tealeaves import db
     from tealeaves.privacy import gate
     with db.tx() as conn:
@@ -537,6 +537,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
+        ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         ("chats", "/chats", {}),

@@ -22,7 +22,7 @@ from .. import ask as ask_store
 from .. import db, eligible, embedding, jobs
 from ..llm import LLMError, ModelServerDown, ModelTooSlow, NamesUnchecked, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
-from ..privacy.anonymiser import Anonymiser, UnreadableFinds
+from ..privacy.anonymiser import Anonymiser
 from ..privacy.names import NameModelUnavailable
 from . import budget as tb
 from . import retrieval
@@ -186,7 +186,9 @@ class Ctx:
             try:
                 clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
                                                sweep=False)
-            except (NameModelUnavailable, UnreadableFinds) as e:  # only for one outside your network
+            except NameModelUnavailable as e:  # only for one outside your network
+                if gate.names_ready(self.conn, self.c):
+                    raise  # the service is fine, so it is this text: the try counts
                 raise NamesUnchecked(f"nothing was sent to your own model, which counts as outside your network: {e}") from e
             system, user = clean.payload["system"], clean.payload["user"]
         res = self.llm.complete_json(job_type, [{"role": "system", "content": system},

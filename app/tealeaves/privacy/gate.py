@@ -48,8 +48,7 @@ PLACE_RULES = 2  # which rules a record was made by: before #467, more addresses
 WAS_OUTSIDE_KEY = "models_were_outside"  # when one of the two was first known to have read at an outside address (#403)
 OUTSIDE = ("outside", "gateway")  # the places in either record that are outside your network
 SKIPPED_KEY = "embedding_skipped"  # when summaries or topic names last went without the embedding model (#408)
-UNCHECKED_KEY = "own_model_unchecked"  # when your own model last wasn't sent a text, for want of the name checks (#467)
-UNCHECKED_SHOWN = 300  # the pages say so this long after the last time: the worker tries once a minute
+UNCHECKED_KEY = "own_model_unchecked"  # set while your own model, outside your network, waits for the names service (#467)
 RECORD_REFRESH_SECONDS = 600  # the worker rewrites an unchanged record this often, so readers can tell it's current
 RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the worker has stopped or can't see it
 _PLACE: dict = {}
@@ -316,18 +315,28 @@ def were_outside(conn, c) -> str | None:
     return "may" if rec.get("place") in OUTSIDE or reader_outside(c) else None
 
 
+def names_ready(conn, c) -> bool:
+    """Whether the names service can read a text now, or isn't used at all."""
+    return _name_model_check(conn, c)[0]["state"] not in ("outside", "down")
+
+
 def note_unchecked(conn) -> None:
-    """A text for your own model, which is outside your network, couldn't be read for names first (#467)."""
+    """Your own model is outside your network and the names service can't read a text for it, so its jobs wait (#467)."""
     from .. import config as cfg
 
     cfg.set_state(conn, UNCHECKED_KEY, time.time())
 
 
-def unchecked(conn, seconds: float) -> bool:
-    """Whether that last happened less than seconds ago."""
+def unchecked(conn) -> bool:
     from .. import config as cfg
 
-    return 0 <= time.time() - float(cfg.get_state(conn, UNCHECKED_KEY) or 0) < seconds
+    return cfg.get_state(conn, UNCHECKED_KEY) is not None
+
+
+def clear_unchecked(conn, c) -> None:
+    """The worker's part, once a minute: those jobs go on once the service answers or your own model isn't outside."""
+    if unchecked(conn) and (not reader_outside(c) or names_ready(conn, c)):
+        conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{UNCHECKED_KEY}",))
 
 
 # ---------------------------------------------------------------- models that read names (#408)

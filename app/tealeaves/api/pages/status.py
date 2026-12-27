@@ -18,7 +18,8 @@ router = APIRouter()
 
 def _problems(conn, tz) -> list[dict]:
     """What has paused work and needs saying (#56): Telegram signed out, Telegram asking to wait, a one-off job
-    holding the GPU (#78), the model server not answering, an embedding model that isn't on your network (#408)."""
+    holding the GPU (#78), the model server not answering, your own model waiting for the names service (#467), an
+    embedding model that isn't on your network (#408)."""
     out = []
     now = datetime.now(tz)
     if tg.signed_out_at(conn) and tg.state(tg.DbStore(conn)) != "logged_in":
@@ -40,7 +41,7 @@ def _problems(conn, tz) -> list[dict]:
         out.append({"kind": "model", "since": ms["down_since"].astimezone(tz),
                     "last_ok": _since_day(ms["last_ok"].astimezone(tz), now) if ms["last_ok"] else None})
     c = cfg.Config.load(conn)
-    if gate.unchecked(conn, gate.UNCHECKED_SHOWN):
+    if gate.unchecked(conn):
         out.append({"kind": "unchecked"})
     if c.get("analysis.embeddings", True) and (why := gate.embedding_refused(conn, c)):
         out.append({"kind": "embedding", "why": why})

@@ -499,6 +499,7 @@ def test_your_own_model_outside_waits_for_a_names_service_that_cant_read_first(c
     """A names service outside your network is sent nothing, so what your own model reads would keep the names that only
     it finds. At home your own model goes on without it, as before (#467)."""
     from tealeaves import ask, jobs, worker
+    from tealeaves.privacy import names
     way, _find = proxied
     real = cfg.read_secret
     monkeypatch.setattr(cfg, "read_secret", lambda name, required=True: "sk-test" if name == "litellm_master_key" else real(name, required))
@@ -515,7 +516,7 @@ def test_your_own_model_outside_waits_for_a_names_service_that_cant_read_first(c
     def run():
         gate._forget_place()
         conn.execute("UPDATE jobs SET run_after = now()")
-        conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{gate.UNCHECKED_KEY}",))  # a minute later
+        worker._pass("cpu", conn, True, False, {"budget_checked": 0.0, "embedding_checked": time.time()})  # its minute check
         conn.commit()
         worker.loop("gpu", threading.Event(), once=True)
         return conn.execute("SELECT status, last_error FROM jobs WHERE type = 'session_summary' ORDER BY id").fetchone()
@@ -524,29 +525,38 @@ def test_your_own_model_outside_waits_for_a_names_service_that_cant_read_first(c
         status, why = run()
         assert status == "pending" and "nothing was sent to your own model" in why and "is outside your network" in why
     assert asked() == 0 and "/find" not in way["straight"] + way["by proxy"]
-    assert conn.execute("SELECT count(*) FROM analysis_runs WHERE status = 'held'").fetchone() == (4,)  # one a minute for both
+    assert conn.execute("SELECT count(*) FROM analysis_runs WHERE status = 'held'").fetchone() == (1,)  # not again and again
     from fastapi.testclient import TestClient
 
     from tealeaves.api.app import app
     with TestClient(app) as client:
-        assert "Questions and summaries wait for the name checks." in client.get("/status").text
+        assert "Questions and summaries wait for the name-detection model." in client.get("/status").text
         qid = ask.ask(conn, "when did they last talk about lunch?")
         conn.commit()
-        assert "Waiting for the name checks:" in client.get(f"/ask/{qid}").text
+        assert "Waiting for the name-detection model:" in client.get(f"/ask/{qid}").text
+        assert "Waiting for the name-detection model" in client.get("/ask").text
     wire.at["local-reader"] = HOME
     assert run()[0] == "done" and asked() > 0
-    assert not gate.unchecked(conn, gate.UNCHECKED_SHOWN)
+    assert not gate.unchecked(conn)
+    wire.at["local-reader"] = AWAY  # and the service is back, but fails on one text: only that job fails, after its tries
+    conn.execute("UPDATE settings SET value = %s WHERE key = 'anonymiser.name_model.url'", ('"http://192.168.1.21:8082"',))
+    conn.execute("DELETE FROM findings WHERE kind = 'summary'")
+    conn.execute("UPDATE jobs SET status = 'pending', attempts = 2 WHERE type = 'session_summary'")
+    monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": True})
+    status, why = run()
+    assert status == "failed" and "the name model at" in why and not gate.unchecked(conn)
 
 
 @needs_db
-def test_your_own_model_outside_waits_while_a_saved_find_cant_be_read(conn, wire, monkeypatch):
+def test_your_own_model_outside_gets_nothing_while_a_saved_find_cant_be_read(conn, wire, monkeypatch):
+    from tealeaves.privacy.anonymiser import UnreadableFinds
     _seed(conn)
     conn.execute("INSERT INTO pseudonyms (kind, real_value_enc, real_value_hash, token, source) "
                  "VALUES ('person', 'made with another key', 'x', 'Person_900', 'presidio')")
     conn.commit()
     ctx, asked = _llm_ctx(conn, analysis__own_model_reads="stand_ins"), lambda: wire.paths() & {"/v1/chat/completions"}
     monkeypatch.setattr(gate, "reader_place", lambda c: "outside")
-    with pytest.raises(llm_mod.NamesUnchecked, match="1 saved finds can't be decrypted"):
+    with pytest.raises(UnreadableFinds, match="1 saved finds can't be decrypted"):
         ctx.run("session_summary", "", f"{SECRET} said hello", [])
     assert not asked()
     monkeypatch.setattr(gate, "reader_place", lambda c: "lan")

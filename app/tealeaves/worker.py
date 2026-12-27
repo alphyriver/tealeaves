@@ -263,6 +263,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         if time.time() - state.get("started", 0) < SETTLE_FOR and not push.settled(conn, c):
             _settle_figures(conn, c)
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
+        gate.clear_unchecked(conn, c)
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
         # What went without the embedding model while nothing was sent to it (#408). The note goes only if it is still
@@ -279,7 +280,7 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
     leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
-    if gate.unchecked(conn, health.RETRY_SECONDS):  # one try a minute for all of them, not for each (#467)
+    if gate.unchecked(conn):  # they would only be refused, one after another (#467)
         leave = tuple(set(leave) | {t for t in jobs.CHAT_TYPES if cfg.route(c, t) == "local"})
     if models_only:
         leave = tuple(set(leave) | (jobs.GPU_TYPES - jobs.CHAT_TYPES))
@@ -331,13 +332,13 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         jobs.hold(conn, job_id, "waiting_gate", str(e))
         conn.commit()
         log.info("[%s] %s %s", queue, job_type, e)
-    except NamesUnchecked as e:  # your own model is outside, and the text couldn't be read for names first (#467)
+    except NamesUnchecked as e:  # your own model is outside, and the names service can't read text for it now (#467)
         conn.rollback()
         finish_run(conn, run_id, "held", {"reason": str(e)})
         jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
         gate.note_unchecked(conn)
         conn.commit()
-        log.warning("[%s] %s job %s waits for the name checks", queue, job_type, job_id)
+        log.warning("[%s] %s job %s waits for the names service", queue, job_type, job_id)
     except PlaceUnknown as e:  # the gateway answered, and other models may too: only this job waits, for a while (#408)
         conn.rollback()
         over = jobs.waited_for_address(conn, job_id)
