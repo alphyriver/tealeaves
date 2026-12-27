@@ -114,7 +114,7 @@ def test_an_address_that_cant_be_looked_up_now_waits_and_one_that_is_none_doesnt
     wire.at |= {"local-embed": "http://[fd00::5:8080/v1", "local-reader": "http://[fd00::5:8080/v1"}
     with pytest.raises(llm_mod.NotOnYourNetwork, match="doesn't say where"):
         llm_mod.LLM(_cfg()).embed([SECRET])
-    assert SECRET not in wire.bodies() and gate.reader_place(_cfg()) == "unknown"
+    assert SECRET not in wire.bodies() and gate.reader_place(_cfg()) == "outside"
 
 
 def test_the_gateway_is_told_never_to_fall_back_to_another_model(wire):
@@ -125,6 +125,41 @@ def test_the_gateway_is_told_never_to_fall_back_to_another_model(wire):
     client.chat(client.outside_alias, [{"role": "user", "content": "Person_001"}])
     asked = [json.loads(body) for method, _url, body in wire.sent if method == "POST"]
     assert [a.get("disable_fallbacks") for a in asked] == [True, True, True]
+
+
+@pytest.mark.parametrize("answers, refused", [
+    (["198.18.0.42"], True), (["fc00::2a"], True), (["198.18.0.42", "192.168.1.20"], True), (["192.168.1.20"], False)])
+def test_a_proxy_tools_fake_address_isnt_your_network(wire, monkeypatch, answers, refused):
+    """In "fake IP" mode every public name resolves to an address from a range that Python calls private (#467)."""
+    monkeypatch.setattr(gate.socket, "getaddrinfo", lambda host, *a, **kw: [(2, 1, 6, "", (ip, 0)) for ip in answers])
+    wire.at |= {"local-embed": "https://api.example.com/v1", "local-reader": "https://api.example.com/v1"}
+    gate._forget_place()
+    client = llm_mod.LLM(_cfg())
+    if refused:
+        with pytest.raises(llm_mod.NotOnYourNetwork, match="outside your network"):
+            client.embed([SECRET])
+        assert SECRET not in wire.bodies() and gate.reader_place(_cfg()) == "outside"
+    else:
+        assert len(client.embed([SECRET])) == 1
+    gate._forget_place()
+
+
+def test_an_ollama_model_whose_address_a_credential_may_hold_gets_nothing(wire):
+    def answer(**params):
+        wire.info = httpx.Response(200, json={"data": [
+            {"model_name": "local-embed", "litellm_params": {"model": "ollama/bge-m3", **params}}]})
+    for own in ({}, {"api_base": HOME}):  # a base_url in the credential goes before the model's own api_base
+        answer(litellm_credential_name="my-server", **own)
+        with pytest.raises(llm_mod.NotOnYourNetwork, match="doesn't say where the model local-embed runs"):
+            llm_mod.LLM(_cfg()).embed([SECRET])
+    for away in ({"api_base": HOME, "base_url": AWAY}, {"custom_llm_provider": "openai"}, {"use_litellm_proxy": True}):
+        answer(**away)
+        with pytest.raises(llm_mod.NotOnYourNetwork, match="outside your network"):
+            llm_mod.LLM(_cfg()).embed([SECRET])
+    assert SECRET not in wire.bodies()
+    for known in ({}, {"api_base": HOME}):
+        answer(**known)
+        assert len(llm_mod.LLM(_cfg()).embed([SECRET])) == 1
 
 
 def test_an_alias_with_two_places_counts_as_outside(wire):
@@ -185,6 +220,18 @@ def test_your_own_model_reads_stand_ins_behind_a_gateway_outside_your_network(co
     rows = dict((what, now) for what, now, _keys in settings_page.server_rows(_cfg(), "gateway"))
     assert "the gateway is at an address outside your network, so it reads stand-ins only" in rows["Summary model"]
     assert "the gateway is at an address outside your network, so nothing is sent" in rows["Outside and embedding models"]
+
+
+@needs_db
+@pytest.mark.parametrize("params", [
+    {"model": "ollama_chat/x", "litellm_credential_name": "my-server"},
+    {"model": "openai/x", "api_base": HOME, "fallbacks": [{"model": "openai/y", "api_base": AWAY}]}])
+def test_your_own_model_reads_stand_ins_when_its_text_may_go_elsewhere(conn, wire, params):
+    from tealeaves.analysis import llm_jobs
+    wire.info = httpx.Response(200, json={"data": [{"model_name": "local-reader", "litellm_params": params}]})
+    chat_id, pid = _seed(conn, name=SECRET, body_me=f"hi {SECRET}")
+    llm_jobs.job_session_summary(_llm_ctx(conn), {"chat_id": chat_id})
+    assert "/v1/chat/completions" in wire.paths() and "Person_" in wire.bodies() and SECRET not in wire.bodies()
 
 
 def _served_at(url):

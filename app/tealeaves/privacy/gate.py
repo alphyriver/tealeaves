@@ -12,7 +12,7 @@ measurement on your own chats (`anonymiser-eval --archive`).
 - name_model: the name-detection model is switched on and answering.
 - extra_check: the extra check (the local model's sweep) is on and the model server is answering.
 - reader: your own model is on this network. If the model gateway sends local-reader to an address that isn't
-  loopback, private or link-local, or the gateway itself is at such an address, the app treats it as outside: your own
+  on a home network (HOME_NETWORKS), or the gateway itself is at such an address, the app treats it as outside: your own
   model reads stand-ins only, the extra check doesn't run (it would show that model what the other passes missed), and
   the gate stays shut.
 
@@ -46,12 +46,28 @@ RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the wor
 _PLACE: dict = {}
 _PLACE_LOCK = threading.Lock()
 GROUPS_KEY = "name_model_groups"  # in app state: what names-train --groups measured (#316)
-LOCAL_PROVIDERS = ("ollama/", "ollama_chat/")  # LiteLLM sends these to localhost when no address is given
+LOCAL_PROVIDERS = ("ollama", "ollama_chat")  # LiteLLM sends these to localhost when no address is given
+
+
+# What a home network uses (#467), and nothing else: Python's is_private is also true of ranges kept for tests and
+# documentation. A proxy tool in "fake IP" mode answers the name of any public server with one of those, most often from
+# 198.18.0.0/15. Of fc00::/7 only fd00::/8 counts, the half that networks may give themselves, without the one range in
+# it that a proxy tool's documentation gives as its example, and without Tailscale's, whose 100.64.0.0/10 doesn't count
+# either.
+HOME_NETWORKS = [ipaddress.ip_network(n) for n in (
+    "127.0.0.0/8", "::1/128", "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "fd00::/8", "169.254.0.0/16", "fe80::/10",
+    "0.0.0.0/8", "::/128")]  # the last two are this machine, or its host as some Docker apps for the Mac name it
+NOT_HOME = [ipaddress.ip_network(n) for n in ("fdfe:dcba:9876::/48", "fd7a:115c:a1e0::/48")]
+
+
+def _at_home(address) -> bool:
+    address = getattr(address, "ipv4_mapped", None) or address
+    return any(address in n for n in HOME_NETWORKS) and not any(address in n for n in NOT_HOME)
 
 
 def _host_place(host: str | None) -> str:
-    """lan when every address host has is loopback, private or link-local, outside when any isn't, unknown when it
-    can't be looked up."""
+    """lan when every address host has is on a home network, outside when any isn't, unknown when it can't be looked
+    up."""
     if not host:
         return "unknown"
     try:
@@ -61,19 +77,26 @@ def _host_place(host: str | None) -> str:
             addrs = [ipaddress.ip_address(info[4][0].split("%")[0]) for info in socket.getaddrinfo(host, None)]
         except (OSError, ValueError):
             return "unknown"
-    if addrs and all(a.is_loopback or a.is_private or a.is_link_local for a in addrs):
+    if addrs and all(map(_at_home, addrs)):
         return "lan"
     return "outside"
 
 
 def route_place(route: dict | None) -> str:
-    """Where one LiteLLM route sends requests: lan, outside or unknown (no route)."""
+    """Where one LiteLLM route sends requests: lan, outside, unknown (no route, or an address that can't be looked up)
+    or unlisted. It is unlisted when it has a stored credential: that can hold an address too, which /model/info doesn't
+    show and LiteLLM can use before the route's own (#467). And when it has fallbacks of its own: LiteLLM follows those for
+    chat even when a request says disable_fallbacks. A base_url can only make it stricter: LiteLLM goes by it for
+    chat, before api_base, and leaves it out for embeddings."""
     if not route:
         return "unknown"
-    base = route.get("api_base")
-    if not base:
-        return "lan" if str(route.get("model") or "").startswith(LOCAL_PROVIDERS) else "outside"
-    return address_place(base)
+    places = [address_place(route[k]) for k in ("api_base", "base_url") if route.get(k)]
+    if route.get("credential") or route.get("fallbacks"):
+        places.append("unlisted")
+    elif not route.get("api_base"):
+        provider = route.get("provider") or str(route.get("model") or "").partition("/")[0]
+        places.append("lan" if provider in LOCAL_PROVIDERS else "outside")
+    return _strictest(places)
 
 
 def address_place(url: str) -> str:
@@ -86,11 +109,20 @@ def address_place(url: str) -> str:
     return _host_place(host)
 
 
+def _strictest(places: list[str]) -> str:
+    """One place for all of them: lan only when every one is. unknown when there are none."""
+    return next((p for p in ("outside", "unlisted", "unknown") if p in places), "lan" if places else "unknown")
+
+
 def _place_from_routes(routes: list[dict], alias: str) -> str:
-    places = [route_place(r) for r in routes if r.get("alias") == alias]
-    if "outside" in places or "unlisted" in places:
-        return "outside" if "outside" in places else "unlisted"
-    return "lan" if places and all(p == "lan" for p in places) else "unknown"
+    return _strictest([route_place(r) for r in routes if r.get("alias") == alias])
+
+
+def _reader_from_routes(routes: list[dict], alias: str) -> str:
+    """_place_from_routes for your own model, which still reads when it is outside, only never a name: so one whose
+    address the gateway doesn't show counts as outside (#467)."""
+    place = _place_from_routes(routes, alias)
+    return "outside" if place == "unlisted" else place
 
 
 def gateway_place(c) -> str:
@@ -142,7 +174,7 @@ def record_place(conn, c) -> str | None:
     elif (routes := runs.litellm_routes(c)) is None:
         return None
     else:
-        place = _place_from_routes(routes, alias)
+        place = _reader_from_routes(routes, alias)
         if place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
             place = "unknown"
     _keep(conn, PLACE_KEY, place, base, alias)
@@ -179,7 +211,7 @@ def reader_place(c) -> str:
         place = "outside"
     else:
         routes = runs.litellm_routes(c) if cfg.read_secret("litellm_master_key", required=False) else None
-        place = _recorded_place(c) if routes is None else _place_from_routes(routes, key[1])
+        place = _recorded_place(c) if routes is None else _reader_from_routes(routes, key[1])
         if routes is not None and gateway_place(c) != "lan" and place == "lan":  # the record has this in it already
             place = "unknown"
         place = place if place in ("lan", "outside") else "unknown"
@@ -430,9 +462,10 @@ REASONS = {
     ("name_model", "off"): "the name model is off",
     ("name_model", "down"): "the name model isn't answering",
     ("extra_check", "off"): "the extra check is off",
-    ("extra_check", "outside"): "your own model is at an outside address, so the extra check doesn't run",
+    ("extra_check", "outside"): "your own model is at an outside address, or its address isn't known, so the "
+                                "extra check doesn't run",
     ("extra_check", "down"): "your model isn't answering, so the extra check can't run",
-    ("reader", "outside"): "your own model is at an outside address",
+    ("reader", "outside"): "your own model is at an outside address, or the model gateway doesn't show its address",
     ("reader", "unknown"): "where your own model runs couldn't be checked",
 }
 

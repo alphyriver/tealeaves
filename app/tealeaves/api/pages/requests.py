@@ -171,15 +171,15 @@ def _gate_rows(st: dict, tz) -> list[dict]:
         elif key == "extra_check":
             what = "Extra check"
             detail = {"off": "Off in Settings, under Privacy checks.",
-                      "outside": "Off: your own model is at an outside address, so it never reads what the other "
-                                 "passes missed.",
+                      "outside": "Off: your own model is at an outside address, or its address isn't known, so it "
+                                 "never reads what the other passes missed.",
                       "down": "Off: your model isn't answering.",
                       "ok": "On: your own model reads each payload after the replacements."}[state]
         else:
             what = "Your own model"
             detail = {"lan": "On this network.",
-                      "outside": "At an outside address, so it is treated as outside: it reads stand-ins only "
-                                 "and the extra check doesn't run.",
+                      "outside": "At an outside address, or one that the model gateway doesn't show, so it is "
+                                 "treated as outside: it reads stand-ins only and the extra check doesn't run.",
                       "unknown": "Where it runs couldn't be checked: the model gateway didn't answer."}[state]
         rows.append({"ok": ch["ok"], "what": what, "detail": detail})
     return rows

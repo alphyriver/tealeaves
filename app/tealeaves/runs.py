@@ -155,7 +155,8 @@ def model_server_models(c) -> dict[str, Any] | None:
 def litellm_routes(c) -> list[dict[str, Any]] | None:
     """Which model each alias (local-reader, ...) goes to, read from LiteLLM. litellm/config.yaml is covered
     by code_version, but a config of your own (LITELLM_CONFIG) is not, so the run records the routes.
-    Only the alias, model and server address are kept; keys are never read back. None if LiteLLM is down."""
+    Only the alias, model, provider, server address, and whether a stored credential (never its name) and fallbacks of its
+    own are set are kept; keys are never read back. None if LiteLLM is down."""
     try:
         return read_routes(c)
     except Exception:
@@ -180,8 +181,16 @@ def read_routes(c) -> list[dict[str, Any]] | None:
     for d in said.get("data", []):
         params = d.get("litellm_params") or {}
         route = {"alias": d.get("model_name"), "model": params.get("model")}
-        if params.get("api_base"):
-            route["api_base"] = params["api_base"]
+        for k in ("api_base", "base_url"):  # LiteLLM takes either
+            if params.get(k):
+                route[k] = params[k]
+        # A provider set apart from the model's name goes before it, and use_litellm_proxy before both
+        if provider := "litellm_proxy" if params.get("use_litellm_proxy") else params.get("custom_llm_provider"):
+            route["provider"] = provider
+        if params.get("litellm_credential_name"):  # that there is one, which may hold an address; not its name
+            route["credential"] = True
+        if any("fallback" in k and v and isinstance(v, (list, dict)) for k, v in params.items()):
+            route["fallbacks"] = True
         routes.append(route)
     return sorted(routes, key=lambda x: (str(x["alias"]), str(x["model"])))
 

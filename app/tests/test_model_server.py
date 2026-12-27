@@ -136,14 +136,27 @@ def test_litellm_routes_keep_alias_model_and_base_only(monkeypatch, secrets):
     seen = make_calls(monkeypatch)
     seen.routes["http://litellm:4000/model/info"] = {"data": [
         {"model_name": "local-reader", "litellm_params": {"model": "openai/local-reader",
-                                                          "api_base": "http://llama:8080/v1", "api_key": "sk-leak"}},
-        {"model_name": "outside-reader", "litellm_params": {"model": "anthropic/claude-sonnet-5-5"}},
+                                                          "api_base": "http://llama:8080/v1",
+                                                          "base_url": "http://llama:8080", "api_key": "sk-leak"}},
+        {"model_name": "outside-reader", "litellm_params": {"model": "anthropic/claude-sonnet-5-5",
+                                                            "litellm_credential_name": "my-account"}},
+        {"model_name": "renamed", "litellm_params": {"model": "ollama/x", "custom_llm_provider": "openai"}},
+        {"model_name": "sent-on", "litellm_params": {"model": "ollama/x", "use_litellm_proxy": True}},
+        {"model_name": "with-a-spare", "litellm_params": {
+            "model": "ollama/x", "fallbacks": [{"model": "openai/y", "api_base": "https://spare.example"}]}},
+        {"model_name": "with-none", "litellm_params": {"model": "ollama/x", "fallbacks": [], "fallback_on_x": True}},
     ]}
     out = runs.litellm_routes(Config(DEFAULTS))
     assert out == [
-        {"alias": "local-reader", "model": "openai/local-reader", "api_base": "http://llama:8080/v1"},
-        {"alias": "outside-reader", "model": "anthropic/claude-sonnet-5-5"},
+        {"alias": "local-reader", "model": "openai/local-reader", "api_base": "http://llama:8080/v1",
+         "base_url": "http://llama:8080"},
+        {"alias": "outside-reader", "model": "anthropic/claude-sonnet-5-5", "credential": True},
+        {"alias": "renamed", "model": "ollama/x", "provider": "openai"},
+        {"alias": "sent-on", "model": "ollama/x", "provider": "litellm_proxy"},
+        {"alias": "with-a-spare", "model": "ollama/x", "fallbacks": True},
+        {"alias": "with-none", "model": "ollama/x"},
     ]
+    assert "my-account" not in repr(out)
     assert seen[0][1] == {"Authorization": "Bearer sk-master"}
     assert "sk-leak" not in repr(out)
 
