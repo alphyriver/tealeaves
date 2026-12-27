@@ -15,7 +15,7 @@ downloads PyTorch for CUDA 13.2, about 3 GB.
 
 1. Get the code and go to the `docker` folder:
     ```bash
-    git clone https://github.com/alphyriver/tealeaves.git
+    git clone https://github.com/kissahq/tealeaves.git
     cd tealeaves/docker
     cp example.env .env
     ```
@@ -34,5 +34,5 @@ downloads PyTorch for CUDA 13.2, about 3 GB.
     in the checkout.
 4. Sign in, as in the last step of [installing](../install/install.md).
 
-After changing the code, run step 3 again. To look at a page on invented data, the [demo](https://github.com/alphyriver/tealeaves/blob/main/README.md#try-it-with-demo-data)
+After changing the code, run step 3 again. To look at a page on invented data, the [demo](https://github.com/kissahq/tealeaves/blob/main/README.md#try-it-with-demo-data)
 is quicker, and [development](development.md) has the tests.
