@@ -152,7 +152,7 @@ def test_a_gateway_whose_own_address_cant_be_looked_up_gets_no_names(wire, monke
     """Behind a proxy the name may never resolve here, and a request still goes through: the gateway then says that the
     model is on the network, and nobody knows whose network the text crosses to get there."""
     monkeypatch.setenv("LLM_BASE_URL", "http://gateway.internal:4000/v1")
-    with pytest.raises(llm_mod.NotOnYourNetwork, match="the address of the model gateway, which passes text on to the "
+    with pytest.raises(llm_mod.PlaceUnknown, match="the address of the model gateway, which passes text on to the "
                                                        "model local-embed, can't be looked up from here"):
         llm_mod.LLM(_cfg()).embed([SECRET])
     assert wire.paths() == {"/model/info"} and SECRET not in wire.bodies()
@@ -321,7 +321,7 @@ def test_a_question_doesnt_wait_for_ever(conn, wire):
     ([], False),
 ])
 def test_only_the_present_wait_counts(conn, runs, over):
-    from tealeaves import jobs, worker
+    from tealeaves import jobs
     job = jobs.enqueue(conn, "ask", {})
     for why, minutes in reversed(runs):
         reason = {"place": "the address of the model x can't be looked up from here", "budget": "over budget"}[why]
@@ -330,7 +330,7 @@ def test_only_the_present_wait_counts(conn, runs, over):
                      (job, minutes, json.dumps({"reason": reason})))
     conn.execute("""INSERT INTO analysis_runs (kind, job_id, status, code_version, config_hash, config)
                     VALUES ('ask', %s, 'running', '', '', '{}')""", (job,))
-    assert worker._long_unknown(conn, job) is over
+    assert jobs.waited_for_address(conn, job) is over
 
 
 @needs_db
@@ -377,14 +377,16 @@ def test_topics_stay_ungrouped(conn, wire):
     assert SECRET not in wire.bodies() and "/v1/embeddings" not in wire.paths()
 
 
-def _topics_run(conn, pid, llm=None, **scope):
+def _topics_run(conn, pid, meanwhile=None, topics_max=1, **scope):
     from tealeaves.analysis import llm_jobs
     ctx = _llm_ctx(conn)
-    ctx.c = _cfg(analysis__topics_max=1)
+    ctx.c = _cfg(analysis__topics_max=topics_max, analysis__routes={"topics": "outside"})
     asked = []
 
     def run(job_type, system, user, person_ids, schema=None, answer_schema=None, session_ids=()):
         asked.append(schema or "topics")
+        if meanwhile:
+            meanwhile()
         if schema == "topic_group":
             return {"name": "trips"}, "outside", "m"
         refs = sorted({w.rstrip(":") for w in user.split() if w[:1] == "S" and w[1:].isdigit()})
@@ -417,7 +419,7 @@ def test_topics_left_ungrouped_are_grouped_later_without_asking_for_them_again(c
         _topics_run(conn, pid, group=True)
     wire.at["local-embed"] = AWAY
     out, asked = _topics_run(conn, pid, group=True)
-    assert "left ungrouped" in out["grouped"] and asked == [] and len(names()) == 4
+    assert "left ungrouped" in out["skipped"] and asked == [] and len(names()) == 4
     wire.at["local-embed"] = HOME
     out, asked = _topics_run(conn, pid, group=True)
     assert out["grouped"] == "4 topics grouped into 1" and asked == ["topic_group"] and names() == ["trips"]
@@ -427,6 +429,43 @@ def test_topics_left_ungrouped_are_grouped_later_without_asking_for_them_again(c
     assert "grouping_failed" not in fit and fit["grouped_from"] == 4 and "+topic_group" in version
     assert route == "outside" and len(sids) == 4
     assert "made again" in _topics_run(conn, pid, group=True)[0]["skipped"]
+
+
+@needs_db
+def test_grouping_later_never_puts_older_topics_back(conn, wire):
+    _chat_id, pid = _chat(conn)
+    wire.at["local-embed"] = AWAY
+    _topics_run(conn, pid)
+    wire.at["local-embed"] = HOME
+    made_again = lambda: conn.execute("""UPDATE findings SET superseded_by = id WHERE kind = 'topic'""")  # noqa: E731
+    out, _asked = _topics_run(conn, pid, meanwhile=made_again, group=True)  # by a job in another model slot
+    assert out == {"person_id": pid, "skipped": "the topics were made again meanwhile"}
+    conn.execute("UPDATE findings SET superseded_by = NULL WHERE kind = 'topic'")
+    out, asked = _topics_run(conn, pid, topics_max=15, group=True)  # the setting was raised: nothing to group
+    assert "few enough" in out["skipped"] and out["topics"] == 4 and asked == []
+
+
+@needs_db
+def test_a_grouping_that_waited_too_long_is_queued_again_once_the_model_is_back(conn, wire):
+    import threading
+
+    from tealeaves import jobs, worker
+    _chat_id, pid = _chat(conn)
+    wire.at["local-embed"] = AWAY
+    _topics_run(conn, pid)
+    conn.execute("UPDATE findings SET route = 'local' WHERE kind = 'topic'")
+    conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{gate.SKIPPED_KEY}",))
+    conn.execute("INSERT INTO settings (key, value, source) VALUES ('analysis.topics_max', '1', 'ui')")
+    wire.at["local-embed"] = "http://embedder.internal:8080/v1"
+    jobs.enqueue(conn, "topics", {"person_id": pid, "group": True})
+    conn.commit()
+    for _ in range(3):
+        worker.loop("gpu", threading.Event(), once=True)
+        conn.execute("UPDATE jobs SET run_after = now()")
+        conn.execute("UPDATE analysis_runs SET started_at = started_at - interval '31 minutes'")
+        conn.commit()
+    assert conn.execute("SELECT status FROM jobs WHERE type = 'topics'").fetchone()[0] == "failed"
+    assert cfg.get_state(conn, gate.SKIPPED_KEY)
 
 
 @needs_db
@@ -447,7 +486,7 @@ def test_a_newer_note_isnt_taken_away_with_an_earlier_one(conn, wire, monkeypatc
 
 
 @needs_db
-def test_long_jobs_read_a_spread_when_nothing_can_be_matched(conn, wire):
+def test_long_jobs_read_a_spread_when_nothing_can_be_matched(conn, wire, monkeypatch):
     from test_retrieval import _sessions_with_vectors
     from tealeaves.analysis import retrieval
     retrieval._query_cache.clear()
@@ -457,8 +496,16 @@ def test_long_jobs_read_a_spread_when_nothing_can_be_matched(conn, wire):
     assert len(chosen) == 4 and note["by_match"] == 0 and note["spread"] == 4
     assert "/v1/embeddings" not in wire.paths()
     wire.at["local-embed"] = "http://embedder.internal:8080/v1"
+    from tealeaves import jobs
+    from tealeaves.analysis import llm_jobs
+    ctx = _llm_ctx(conn)
+    ctx.c, ctx.job_id = _cfg(analysis__retrieval=True, analysis__retrieval_sessions=10), 1
+    many = [(n, *sessions[0][1:]) for n in range(20)]
     with pytest.raises(llm_mod.PlaceUnknown):  # back in a moment, so the job waits for a better choice
-        retrieval.choose(conn, llm_mod.LLM(_cfg()), "open_loops", sessions, 4)
+        llm_jobs._pick(ctx, "open_loops", many, None)
+    monkeypatch.setattr(jobs, "waited_for_address", lambda conn, job_id: True)  # for an hour, not for ever
+    chosen, note = llm_jobs._pick(ctx, "open_loops", many, None)
+    assert len(chosen) == 10 and note["by_match"] == 0
 
 
 @needs_db

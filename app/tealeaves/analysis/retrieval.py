@@ -60,16 +60,18 @@ def spread(items: list, n: int) -> list:
     return [items[round(i * step)] for i in range(n)]
 
 
-def choose(conn, llm, job_type: str, sessions: list[tuple], n: int) -> tuple[list[tuple], dict]:
+def choose(conn, llm, job_type: str, sessions: list[tuple], n: int,
+           match: bool = True) -> tuple[list[tuple], dict]:
     """sessions: (session id, started_at, ...) in time order. Returns the chosen ones, still in time order, and a
-    note of how they were chosen. Fewer than n sessions are all kept."""
+    note of how they were chosen. Fewer than n sessions are all kept. Without match,
+    and when the embedding model is refused, all of them are an even spread. PlaceUnknown is the caller's to wait on."""
     if len(sessions) <= n:
         return sessions, {"how": "all", "read": len(sessions), "of": len(sessions)}
     want_match = n // 2
     ids = [s[0] for s in sessions]
     try:
-        query = _query_vector(llm, job_type)
-    except NotOnYourNetwork:  # an address that can't be looked up right now makes the job wait instead
+        query = _query_vector(llm, job_type) if match else None
+    except NotOnYourNetwork:
         query = None
     rows = conn.execute(
         """SELECT e.ref_id FROM embeddings e

@@ -415,7 +415,13 @@ def _pick(ctx: Ctx, job_type: str, sessions: list, newest: int | None) -> tuple[
     """The sessions a job reads: with retrieval on (#87), those closest to what it looks for plus a spread over
     the window; otherwise the newest `newest` (all when None)."""
     if retrieval.on(ctx.c):
-        return retrieval.choose(ctx.conn, ctx.llm, job_type, sessions, retrieval.limit(ctx.c))
+        n = retrieval.limit(ctx.c)
+        try:
+            return retrieval.choose(ctx.conn, ctx.llm, job_type, sessions, n)
+        except PlaceUnknown:  # back in a moment, most often: a reading is worth the wait, but not worth going without
+            if not jobs.waited_for_address(ctx.conn, ctx.job_id):
+                raise
+            return retrieval.choose(ctx.conn, ctx.llm, job_type, sessions, n, match=False)
     return (sessions[-newest:] if newest else sessions), None
 
 
@@ -638,24 +644,32 @@ def _group_stored(ctx: Ctx, pid: int) -> dict:
     """Group topics that were stored ungrouped while their names couldn't be embedded (#408). It reads the stored topics
     and no summaries, so the model that found them, which may be the outside one, isn't asked for them again."""
     stored = ctx.conn.execute(
-        """SELECT payload->>'name', input_ref->'session_ids', input_ref->'fit', route, model, prompt_version, job_key
+        """SELECT id, payload->>'name', input_ref->'session_ids', input_ref->'fit', route, model, prompt_version, job_key
            FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
              AND input_ref->'fit' ? 'grouping_failed' ORDER BY id""", (pid,)).fetchall()
-    if not stored:
-        return {"person_id": pid, "topics": 0, "skipped": "no topics to group: they were made again meanwhile"}
-    _name, _sids, fit, route, model, version, job_key = stored[0]
+    if not stored or stored[0][4] != ctx.route("topics"):
+        return {"person_id": pid, "skipped": "no topics to group: they were made again meanwhile, or are about to be"}
+    _id, _name, _sids, fit, route, model, version, job_key = stored[0]
     started_of = {sid: started for sid, started, _ in _person_sessions(ctx, pid, None, None)}
-    topics = {name: left for name, sids, *_ in stored if (left := {s for s in sids if s in started_of})}
+    topics = {name: left for _id, name, sids, *_ in stored if (left := {s for s in sids if s in started_of})}
     fit = {k: v for k, v in fit.items() if k != "grouping_failed"}
+    out = {"person_id": pid}
     if len(topics) > topic_groups.max_topics(ctx.c):
         topics, grouped, not_grouped = _group_topics(ctx, topics, pid, wait=True)
         if not_grouped:
-            return {"person_id": pid, "topics": len(topics), "grouped": f"{len(topics)} topics left ungrouped: {not_grouped}"}
+            return out | {"skipped": f"{len(topics)} topics left ungrouped: {not_grouped}"}
         fit |= grouped
+        if (named_by := ctx.model_for(route)) != model:
+            fit["grouped_by"] = named_by
+    else:
+        out["skipped"] = "few enough to need no grouping now"  # so no model was asked
     _still_there(ctx, set().union(*topics.values()))
+    if len(ctx.conn.execute("SELECT id FROM findings WHERE id = ANY(%s) AND superseded_by IS NULL FOR UPDATE",
+                            ([r[0] for r in stored],)).fetchall()) < len(stored):  # another job slot was faster
+        return {"person_id": pid, "skipped": "the topics were made again meanwhile"}
     _store(ctx, kind="topic", job_key=job_key, supersede_prefix=f"topics|person:{pid}|",
            rows=_topic_rows(pid, topics, started_of, fit, route=route, model=model, version=version))
-    return {"person_id": pid, "topics": len(topics), "grouped": f"{len(stored)} topics grouped into {len(topics)}"}
+    return out | {"topics": len(topics), "grouped": f"{len(stored)} topics grouped into {len(topics)}"}
 
 
 def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = False) -> tuple[dict[str, set[int]], dict, str]:

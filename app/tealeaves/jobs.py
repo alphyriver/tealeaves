@@ -217,3 +217,20 @@ def gpu_hold(conn) -> dict | None:
 
 def gpu_running(conn) -> int:
     return conn.execute("SELECT count(*) FROM jobs WHERE queue = 'gpu' AND status = 'running'").fetchone()[0]
+
+
+PLACE_WAIT = timedelta(hours=1)  # a job waits this long for a model's address that can't be looked up, then fails and says so
+
+
+def waited_for_address(conn, job_id: int) -> bool:
+    """Whether this job has found a model's address missing for PLACE_WAIT: it is then no container being replaced. Only
+    the present wait counts: not one before a try that ended in another way, as before Try again on Status, nor one from
+    before a stop as long as the wait itself, such as a night with the server off."""
+    now = since = datetime.now(timezone.utc)
+    for started, held in conn.execute(
+            """SELECT started_at, status = 'held' AND coalesce(result->>'reason', '') LIKE '%%be looked up from here%%'
+               FROM analysis_runs WHERE job_id = %s AND status <> 'running' ORDER BY id DESC""", (job_id,)):
+        if not held or since - started >= PLACE_WAIT:
+            break
+        since = started
+    return now - since >= PLACE_WAIT

@@ -234,12 +234,12 @@ def network_place(c, alias: str) -> str:
 def require_on_network(c, alias: str) -> None:
     """Return only when the model gateway says that alias runs on your network, asked now and never remembered, as a
     changed address must hold from the next call on. NotOnYourNetwork otherwise. For what may pass by itself the job
-    waits, as it does for any model that can't be reached: PlaceUnknown when the address can't be looked up now, and
+    waits, as it does for any model that can't be reached: PlaceUnknown when an address can't be looked up now, and
     ModelServerDown when the gateway doesn't answer."""
     from ..llm import NotOnYourNetwork, PlaceUnknown
 
     if (place := network_place(c, alias)) != "lan":
-        raise (PlaceUnknown if place == "unknown" else NotOnYourNetwork)(
+        raise (PlaceUnknown if place in ("unknown", "gateway_unknown") else NotOnYourNetwork)(
             "nothing was sent, because " + WHY[place].format(alias))
 
 

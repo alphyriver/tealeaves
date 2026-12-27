@@ -13,7 +13,6 @@ import logging
 import threading
 import time
 import traceback
-from datetime import datetime, timedelta, timezone
 
 from . import config as cfg
 from . import check_jobs, check_status, db, health, jobs, logs, rebuild, runs
@@ -277,23 +276,6 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
     return "ran"
 
 
-PLACE_WAIT = timedelta(hours=1)  # a job waits this long for a model's address that can't be looked up, then fails and says so
-
-
-def _long_unknown(conn, job_id: int) -> bool:
-    """Whether this job has found a model's address missing for PLACE_WAIT: it is then no container being replaced. Only
-    the present wait counts: not one before a try that ended in another way, as before Try again on Status, nor one from
-    before a stop as long as the wait itself, such as a night with the server off."""
-    now = since = datetime.now(timezone.utc)
-    for started, held in conn.execute(
-            """SELECT started_at, status = 'held' AND coalesce(result->>'reason', '') LIKE '%%be looked up from here%%'
-               FROM analysis_runs WHERE job_id = %s AND status <> 'running' ORDER BY id DESC""", (job_id,)):
-        if not held or since - started >= PLACE_WAIT:
-            break
-        since = started
-    return now - since >= PLACE_WAIT
-
-
 def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
     """Run one claimed job and record how it ended. A failure of the job itself is recorded here; only a failure to
     record it (the database gone) is raised."""
@@ -326,10 +308,11 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         log.info("[%s] %s %s", queue, job_type, e)
     except PlaceUnknown as e:  # the gateway answered, and other models may too: only this job waits, for a while (#408)
         conn.rollback()
-        over = _long_unknown(conn, job_id)
+        over = jobs.waited_for_address(conn, job_id)
         finish_run(conn, run_id, "failed" if over else "held", {"error" if over else "reason": str(e)})
         if over:
             jobs.finish(conn, job_id, "failed", str(e))
+            gate.note_skipped(conn)  # what it was to do is seen to again once the model is back, such as grouping topics
         else:
             jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
         conn.commit()
