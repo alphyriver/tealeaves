@@ -145,9 +145,22 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                          " of people the name model never saw in training" if ch.get("held_out") else "")
                 detail = (f"{ch['recall']:.1%} of {ch['mentions']:,} names{whose}{lower}, measured {when} with "
                           f"{ch['measured']}. Needs {ch['need']:.0%}.")
+                if ch.get("no_revision"):
+                    detail += (" Your model server doesn't say which weights it runs, so other weights under the same name "
+                               "aren't noticed.")
+                other = {"unknown_models": " It was measured before this version of tealeaves, or while your own model "
+                                           "changed, so it isn't known which models it was measured with.",
+                         "other_reader": " Your own model, which makes the extra check, is another one now.",
+                         "other_versions": " Presidio, spaCy or one of its models is another version now."}.get(state)
+                if state == "unknown_reader":
+                    detail += (" Which model is behind your own model's name couldn't be checked: the model gateway or "
+                               "the model server didn't say. This is checked again every minute.")
+                elif other and not ch.get("groups"):
+                    detail += other + " On the server, run anonymiser-eval --archive again."
                 if ch.get("groups"):
+                    detail += other + again if other else ""
                     detail += " This measures the way the model is trained, not these exact weights."
-                    detail += {"other_model": " The names service runs another model, threshold or training now. If you "
+                    detail += {"other_model": " The names service runs another model, version, threshold or training now. If you "
                                               "have just trained it again, restart the names service; if not, train "
                                               "it again on the server with names-train --replace --groups.",
                                "other_settings": " The Presidio or regions setting, or the model that makes the "
@@ -157,7 +170,7 @@ def _gate_rows(st: dict, tz) -> list[dict]:
                                           "anonymiser.name_model.kind: gliner in config.yaml.",
                                "old": f" It is older than {ch.get('days')} days." + again}.get(state, "")
                 elif state == "other_model":
-                    detail += (" The names service runs another model, threshold or training now; run "
+                    detail += (" The names service runs another model, version, threshold or training now; run "
                                "anonymiser-eval --archive again.")
                 elif state == "other_settings":
                     detail += (" It was measured before this version of tealeaves, or the Presidio or regions setting, or "
