@@ -113,6 +113,25 @@ def test_a_sign_on_secret_in_a_file_needs_no_session_key(conn, secrets):
     assert "session.key" not in _items(conn)
 
 
+def test_a_sign_on_secret_the_server_names_is_listed_and_one_it_doesnt_use_isnt(conn, secrets, monkeypatch):
+    monkeypatch.setenv("TEALEAVES_OIDC_ISSUER", "https://id.example.com")
+    monkeypatch.setenv("TEALEAVES_OIDC_CLIENT_SECRET_FILE", str(secrets / "mine"))
+    (secrets / "oidc_client_secret").write_text("7")
+    assert "secrets" not in _items(conn)
+    (secrets / "mine").write_text("7")
+    assert "This install uses oidc_client_secret." in _items(conn)["secrets"].text
+
+
+def test_a_good_backup_counts_after_many_failed_tries(conn, secrets):
+    conn.execute("INSERT INTO backups (status, started_at, finished_at, bytes) "
+                 "VALUES ('done', now() - interval '80 days', now() - interval '80 days', 5)")
+    conn.execute("INSERT INTO backups (status, started_at, finished_at) SELECT 'failed', now() - n * interval '1 day', now() "
+                 "FROM generate_series(1, 60) n")
+    conn.commit()
+    page = _client().get("/status/recovery").text
+    assert "The newest good backup is from" in page and "There is no good backup yet" not in page
+
+
 def test_the_private_key_is_said_to_exist_only_once_a_backup_was_made(conn, secrets):
     assert "No backup is made until there is a key pair" in _items(conn)["backup_key"].text
     conn.execute("INSERT INTO backups (status, finished_at) VALUES ('done', now())")

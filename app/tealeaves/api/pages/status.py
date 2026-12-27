@@ -70,7 +70,9 @@ def _backup(conn, tz) -> dict:
     if not rows:
         return {"kind": "none"}
     now = datetime.now(tz)
-    good = next((r for r in rows if r[0] == "done"), None)
+    good = next((r for r in rows if r[0] == "done"), None) or conn.execute(  # or before all of those
+        """SELECT status, started_at, finished_at, bytes, error, false FROM backups WHERE status = 'done'
+           ORDER BY started_at DESC, id DESC LIMIT 1""").fetchone()
     out = {"last_ok": _day_and_time(good[2].astimezone(tz), now) if good else None,
            "size": _size(good[3] or 0) if good else None}
     newest = next((r for r in rows if r[0] != "running" or r[5]), None)  # a try that has ended

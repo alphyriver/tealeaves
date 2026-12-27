@@ -49,7 +49,8 @@ def items(conn, c) -> list[Item]:
              "the private key off this server, as no backup can be opened without it."),
         _key("pseudonym.key", "The key to the stand-ins", older,
              "It turns the stand-ins used so far, such as Person_001, back into names. Without it your chats still "
-             "read as before, but those stand-ins can't be turned back.")]
+             "read as before, but those stand-ins can't be turned back, and nothing goes to an outside model or a "
+             "connected app while the names found so far can't be read.")]
     saved = [x for x, there in (("the Telegram login", tg.state(tg.DbStore(conn)) == "logged_in"),
                                 ("the single sign-on secret", _saved_sign_on(conn))) if there]
     if saved:
@@ -73,8 +74,8 @@ def items(conn, c) -> list[Item]:
                         "as safe as that bucket."))
     if names_train.trained_here(conn, c):
         out.append(Item("name_model", "The name model",
-                        "It was trained on your chats and is on this server only. Copy the models volume, or train it "
-                        "again after a restore." + (" Until then, nothing with free text leaves the server."
+                        "One trained on your chats is kept in the models volume on this server. Copy that volume, or "
+                        "train a model again after a restore." + (" Until then, nothing with free text leaves the server."
                                                     if names_train.in_use(c) else "")))
     return out
 
@@ -96,8 +97,11 @@ def _keys_from_others(c) -> list[str]:
     can't tell whether there is a key."""
     models = {"outside_model_api_key": cfg.outside_enabled(c),
               "model_server_api_key": c.get("llm.model_server.kind") == "openai"}
-    seen = [n for n in keys.OUTSIDE if n != "backup_age_recipient" and (models.get(n) or cfg.read_secret(n, required=False))]
-    return [f"{n} (if you gave one)" if n in models and not cfg.read_secret(n, required=False) else n for n in seen]
+
+    def there(name):   # single sign-on's setup can name a file of its own for its secret
+        return auth.file_secret(auth.deploy_oidc()) if name == "oidc_client_secret" else cfg.read_secret(name, required=False)
+    return [n if there(n) else f"{n} (if you gave one)" for n in keys.OUTSIDE
+            if n != "backup_age_recipient" and (there(n) or models.get(n))]
 
 
 def _saved_sign_on(conn) -> bool:
