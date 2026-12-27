@@ -1120,8 +1120,6 @@ def job_ask(ctx: Ctx, scope: dict) -> dict:
                          (scope["question_id"],)).fetchone()
     if q is None:
         return {"skipped": "the question was deleted"}
-    if ctx.route("ask") != "local":
-        raise ValueError("questions are answered by your own model only: set analysis.routes.ask to local")
     question, pid, start, end = q
     version, template = load_prompt("ask")
     system = fill(template, owner=ctx.me_name)
