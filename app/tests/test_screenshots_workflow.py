@@ -38,6 +38,6 @@ def test_every_browser_check_runs_in_a_part_that_exists():
     for step in part["steps"]:
         for check in re.findall(r"python -m e2e\.(\w+)", str(step.get("run"))):
             run[check] = re.findall(r"matrix\.part == '(\w+)'", step["if"])
-    checks = {p.stem for p in (WORKFLOW.parents[2] / "app" / "e2e").glob("*.py")} - {"__init__", "seed"}
+    checks = {p.stem for p in (WORKFLOW.parents[2] / "app" / "e2e").glob("*.py") if "__main__" in p.read_text()} - {"seed"}
     assert set(run) == checks and all(len(p) == 1 and p[0] in names for p in run.values())
     assert {p[0] for p in run.values()} == names
