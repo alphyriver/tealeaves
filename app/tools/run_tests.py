@@ -16,7 +16,9 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
 APP = Path(__file__).resolve().parents[1]
-ALONE = {"test_settings_writes.py"}  # reads how far the whole server has written, so it runs after the others
+# After the others, one at a time: the first reads how far the whole server has written, and the second drops a database
+# while every migrate() looks at all of them.
+ALONE = {"test_settings_writes.py", "test_cov_db.py"}
 SECONDS = {"test_check_status.py": 54, "test_run_pins.py": 31, "test_person_order.py": 20, "test_names_train.py": 15,
            "test_danger_style.py": 14, "test_cov_cli.py": 13, "test_ask.py": 11}  # the slow ones; the rest go by size
 
@@ -57,9 +59,13 @@ def main(argv=None) -> int:
     for old in APP.glob(".coverage.shard*"):
         old.unlink()
 
+    # The role for Grafana belongs to the server, so on a new one, shards that migrate at once would each try to make it.
+    subprocess.run([sys.executable, "-c", "from tealeaves import db; db.migrate()"], cwd=APP, check=True)
+    databases = [database(url, f"shard{i}") for i in range(len(groups) + 1)]
+
     def start(i: int, group: list[Path]) -> tuple[subprocess.Popen, Path]:
         log = APP / f".shard{i}.log"
-        env = {**os.environ, "DATABASE_URL": database(url, f"shard{i}"), "COVERAGE_FILE": str(APP / f".coverage.shard{i}")}
+        env = {**os.environ, "DATABASE_URL": databases[i], "COVERAGE_FILE": str(APP / f".coverage.shard{i}")}
         with open(log, "w") as f:
             return subprocess.Popen([sys.executable, "-m", "pytest", "-ra", "-p", "no:cacheprovider", "--cov", "--cov-report=",
                                      "--cov-fail-under=0", *(str(x.relative_to(APP)) for x in group)],

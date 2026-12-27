@@ -17,6 +17,12 @@ def test_only_a_job_that_installs_nothing_gets_the_key():
     assert not any(word in str(save) for word in ("pip ", "npm ", "setup-python", "actions/checkout"))
 
 
+def test_nothing_is_saved_without_the_pictures_of_the_pages():
+    """The other parts can deliver when that one stopped early, and the folder they'd replace holds the last good ones."""
+    save = yaml.safe_load(WORKFLOW.read_text())["jobs"]["save"]["steps"][-1]["run"].splitlines()
+    assert [line for line in save if not line.startswith("#")][0] == "[ -f screenshots/index.md ] || exit 0"
+
+
 def test_the_required_check_passes_only_when_every_part_did():
     jobs = yaml.safe_load(WORKFLOW.read_text())["jobs"]
     whole = jobs["screenshots"]

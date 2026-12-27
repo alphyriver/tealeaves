@@ -154,7 +154,8 @@ jobs:
           PR_NUMBER: ${{ github.event.pull_request.number }}
           BRANCH: ${{ github.ref_name }}
         run: |
-          [ -n "$(ls screenshots/*.png 2>/dev/null)" ] || exit 0
+          # The folder is replaced whole, so without the pictures' own part (its list is index.md) it stays as it was.
+          [ -f screenshots/index.md ] || exit 0
           if [ -z "$DEPLOY_KEY" ]; then   # Dependabot's runs get no secrets; the artifact above has the pictures
             echo "No key for the screenshots repository, so these weren't committed there." >> "$GITHUB_STEP_SUMMARY"
             exit 0
