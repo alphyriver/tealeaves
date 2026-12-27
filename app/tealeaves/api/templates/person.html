@@ -8,7 +8,7 @@
 <div><p class="what">{% if s %}{{ s.summary }}{% else %}<span class="muted">{{ 'Not summarised yet.' if c[5] else 'Not summarised.' }}</span>{% endif %}</p>
 <p class="topics">{{ n }} message{{ 's' if n != 1 }}{% if s and s.mood %}, {{ s.mood }}{% endif %}{% if s and s.topics %}. {{ s.topics|join(', ') }}{% endif %}. {% if s %}{{ summary_read(read) }}{% endif %} {{ read_it(sid, started) }}</p></div>
 </div>{% endmacro %}
-{% macro follow_up(o) %}<li class="{{ 'theirs' if not o.mine }}">{{ o.text }}{% if o.at or o.plan %} <span class="muted" style="display:block">{{ 'A possible plan' if o.plan }}{% if o.at %}{{ ', from ' if o.plan else 'From ' }}{{ o.at.strftime('%-d %b %Y') }}{% set age = (p.today - o.at.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% endif %}</span>{% endif %}{{ loop_read(o.read) }}{{ read_it(o.sid, o.at) }}</li>{% endmacro %}
+{% macro follow_up(o) %}<li class="{{ 'theirs' if not o.mine }}">{{ o.text }}{% if o.at or o.plan %} <span class="muted" style="display:block">{{ 'A possible plan' if o.plan }}{% if o.at %}{{ ', from ' if o.plan else 'From ' }}{{ o.at.strftime('%-d %b %Y') }}{% set age = (p.today - o.at.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% endif %}</span>{% else %}<br>{% endif %}{{ loop_read(o.read) }}{{ read_it(o.sid, o.at) }}</li>{% endmacro %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 {{ said(note, p.id) }}
