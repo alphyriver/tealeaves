@@ -7,7 +7,7 @@ SQLSTATE for a database error) and the code it went through. The whole message i
 it to signed-in users: a job's last_error, an import's error, a run's details.
 
 An address in the settings may have a name and password in it (http://user:password@host). httpx logs every request
-with its whole address and quotes it in its errors, so no_password() takes them out of every log line (setup()) and
+with its whole address and quotes it in its errors, so clean_addresses() takes them out of every log line (setup()) and
 of the errors that are kept (#479).
 """
 from __future__ import annotations
@@ -33,7 +33,7 @@ def _word(m: re.Match) -> str:
     return word[:start + 3] + word[at + 1:] if 0 <= start < at else word
 
 
-def no_password(text: str) -> str:
+def clean_addresses(text: str) -> str:
     """The text with the name and password taken out of every address in it."""
     return _QUOTED.sub(r"\1", _WORD.sub(_word, text))
 
@@ -49,20 +49,20 @@ def _record(*args, **kwargs) -> logging.LogRecord:
     """A log record without the passwords of addresses, in its message and its traceback."""
     r = logging.LogRecord(*args, **kwargs)
     if r.exc_info:
-        r.exc_text = no_password(logging.Formatter().formatException(r.exc_info))  # formatters use it as it is
+        r.exc_text = clean_addresses(logging.Formatter().formatException(r.exc_info))  # formatters use it as it is
     if r.name == "uvicorn.access":  # a request to this app, whose formatter needs the arguments
         return r
     try:
         said = r.getMessage()
     except Exception:  # arguments that don't fit: logging reports it when it writes the line
         return r
-    if (clean := no_password(said)) != said:
+    if (clean := clean_addresses(said)) != said:
         r.msg, r.args = clean, ()
     return r
 
 
 def _uncaught(kind, e, tb) -> None:
-    sys.stderr.write(no_password("".join(traceback.format_exception(kind, e, tb))))
+    sys.stderr.write(clean_addresses("".join(traceback.format_exception(kind, e, tb))))
 
 
 def _uncaught_in_thread(args) -> None:

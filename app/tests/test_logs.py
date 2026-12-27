@@ -113,7 +113,7 @@ def server():
 ])
 def test_no_password_takes_it_out_of_addresses_only(text, clean):
     from tealeaves import logs
-    assert logs.no_password(text) == clean
+    assert logs.clean_addresses(text) == clean
 
 
 @pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
@@ -210,7 +210,7 @@ def test_the_names_service_is_named_without_its_password():
 def test_a_long_text_is_read_in_one_go(text):
     from tealeaves import logs
     began = time.monotonic()
-    assert logs.no_password(text) == text
+    assert logs.clean_addresses(text) == text
     assert time.monotonic() - began < 2
 
 
@@ -220,7 +220,7 @@ def test_what_psycopg_says_of_a_password_it_cannot_read_is_left_out():
     for password in ("hunter2%zz", "hun ter2%zz", "hunter2%00"):
         with pytest.raises(psycopg.Error) as e:
             psycopg.connect(f"postgresql://ada:{password}@127.0.0.1:9/x")
-        assert "ter2" in str(e.value) and "ter2" not in logs.no_password(str(e.value))
+        assert "ter2" in str(e.value) and "ter2" not in logs.clean_addresses(str(e.value))
 
 
 def test_the_error_that_ends_a_thread_has_no_password(log, capsys):
