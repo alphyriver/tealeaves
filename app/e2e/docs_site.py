@@ -71,9 +71,9 @@ def main(argv=None) -> int:
                 page.keyboard.press("/")
                 page.keyboard.type("reverse proxy")
                 try:
-                    # in the results only: the home page behind them has the same link
-                    page.locator('[data-md-component="search"] a[href*="guides/reverse-proxy"]:visible >> nth=0').wait_for(
-                        timeout=10_000)
+                    # the first of the results: the home page behind them has the same link
+                    page.get_by_role("listbox", name="Search results").locator(
+                        'a[aria-posinset="1"][href*="guides/reverse-proxy"]').wait_for(timeout=10_000)
                 except Exception as e:  # any reason: the page then says what it shows instead
                     problems.append(f"the search ({where}) doesn't find the reverse proxy guide: {type(e).__name__}")
                 page.screenshot(path=str(out / f"docs-search{'-dark' if scheme == 'dark' else ''}-{width_name}.png"))
