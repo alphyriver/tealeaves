@@ -3,7 +3,8 @@
 # be removed in a later release, and the release notes will say so (docs/install/older-installs.md has the move).
 #   docker compose --profile ollama up -d     core stack with the bundled Ollama (uses your existing VictoriaMetrics and Grafana)
 #   docker compose up -d                      core stack with a model server of your own (see litellm/config.openai-compatible.yaml)
-#   add --profile obs                         to also start a VictoriaMetrics and Grafana of its own
+#   add --profile obs                         to also start a VictoriaMetrics and Grafana of its own, and set
+#                                             TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://victoriametrics:8428
 # Secrets live in ./secrets (see tools/make_secrets.sh). Nothing listens outside the LAN unless you publish it.
 # Released images: TEALEAVES_IMAGE=ghcr.io/kissahq/tealeaves/app TEALEAVES_TAG=X.Y.Z docker compose pull, then
 # up -d --no-build (docs/install/older-installs.md). Left unset, the images are built here as
