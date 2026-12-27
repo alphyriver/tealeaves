@@ -151,8 +151,9 @@ def test_a_saved_place_is_still_a_place(conn):
 def test_an_everyday_word_in_a_loose_find_stays_elsewhere(conn):
     conn.execute("INSERT INTO persons (display_name) VALUES ('Zorbina')")
     a = _anon(conn, "zorbina omg", "zorbina monday", "zorbina grandma", "zorbina quellmark")
-    texts = ["zorbina omg", "zorbina monday", "zorbina grandma", "zorbina quellmark", "omg quellmark, see grandma on monday"]
-    out = a._clean_all(texts, False, True, set(), own={texts[-1]: frozenset({"Grandma"})})
+    texts = ["zorbina omg", "zorbina monday", "zorbina grandma", "zorbina quellmark", "About Grandma", "omg quellmark, see grandma on monday"]
+    out = a._clean_all(texts, False, True, set(), own={"About Grandma": frozenset({"Grandma"})})
+    assert out["About Grandma"][1] == "About Grandma"
     assert out[texts[-1]][1] == "omg [NAME], see grandma on monday"
 
 

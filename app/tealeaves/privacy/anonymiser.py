@@ -882,8 +882,8 @@ class Anonymiser:
         connected app can hold a hundred of them; what any check finds in one is replaced in all. seen: the
         capitalised words replaced so far that aren't ordinary words in lower case either, which are then replaced
         however they are written, as a topic is all in lower case; the ones found here are added. own: for a text of the
-        app's own, the capitalised words in it that are the app's (caps_spans); its lower-case words all stay. numbered: filled with {[NAME_1]: word}, so that each word
-        can be told apart and put back; without it each is [NAME]."""
+        app's own, the capitalised words in it that are the app's (caps_spans); its lower-case words all stay. numbered:
+        filled with {[NAME_1]: word}, so that each word can be told apart and put back; without it each is [NAME]."""
         tokens = {word.lower(): token for token, word in (numbered or {}).items()}
 
         def number(word: str) -> str:
