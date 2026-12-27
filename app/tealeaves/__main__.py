@@ -273,7 +273,9 @@ def cmd_anonymiser_eval(a):
             # a model loaded here on the GPU waits for an empty GPU queue and holds it while it reads (#78)
             hold = (names_train.holding_gpu(conn, "name model check", wait=not a.no_wait) if on_gpu
                     else contextlib.nullcontext())
-            passes = gate.passes(c)
+            passes, made_with = gate.passes(c), gate.made_with(c)
+            if not a.no_sweep and not made_with["reader"]:
+                print(gate.UNKNOWN_READER)
             with hold as keep:
                 detector, split, model = _name_detector(conn, c, kind)
                 try:
@@ -284,9 +286,13 @@ def cmd_anonymiser_eval(a):
                              f"answers")
                 problem = gate.archive_problem(conn, model) if model else None
             conn.rollback()  # nothing found here is kept
+            if not a.no_sweep and gate.made_with(c, fresh=True) != made_with:
+                sys.exit("anonymiser-eval: stopped, and nothing was saved: another model was put behind your own model's "
+                         "name while it ran, or which one it is couldn't be told. Run it again")
             with db.tx() as c2:
                 cfg.set_state(c2, "anonymiser_archive_recall",
-                              {**r, "at": time.time(), "sweep": not a.no_sweep, "model": model, "passes": passes})
+                              {**r, "at": time.time(), "sweep": not a.no_sweep, "model": model, "passes": passes,
+                               "made_with": made_with})
         if not r["mentions"]:
             print(f"no message mentions any of {r['names']} contacts' first names or nicknames")
             sys.exit(0)

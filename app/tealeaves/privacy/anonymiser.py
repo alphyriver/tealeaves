@@ -389,6 +389,16 @@ def _build_presidio():
         return None
 
 
+# What Presidio's finds depend on beside its settings (#457).
+_DETECTORS = ("presidio-analyzer", "spacy", "en-core-web-sm", "zh-core-web-sm")
+
+
+@functools.lru_cache(maxsize=1)
+def detector_versions() -> dict[str, str | None]:
+    """{package: version} of what finds names here beside the models; None for one that isn't installed."""
+    return {name: name_model.version(name) for name in _DETECTORS}
+
+
 def shared_presidio():
     """This process's Presidio engine, built on first use; None when Presidio isn't installed."""
     with _PRESIDIO_LOCK:
@@ -1018,12 +1028,21 @@ _SWEEP_CACHE: OrderedDict[tuple, str] = OrderedDict()
 _SWEEP_LOCK = threading.Lock()
 
 
-def _sweep_key(llm, text: str) -> tuple:
-    """The same text read by the same model gives the same answer. A real client is known by its gateway and model;
-    any other object by itself (the key holds it, so its id can't be reused while the answer is cached)."""
+def _sweep_key(llm, text: str) -> tuple | None:
+    """The same text read by the same model gives the same answer. A real client is known by its gateway, its model's name
+    and the model behind that name (#457); any other object by itself (the key holds it, so its id can't be reused while
+    the answer is cached). None when the model behind the name can't be told now: an answer could be another model's."""
     alias = getattr(llm, "local_alias", None)
-    who = ("model", getattr(llm, "base", None), alias) if alias else ("object", llm)
-    return who, text
+    if not alias:
+        return ("object", llm), text
+    behind = ()
+    if (c := getattr(llm, "c", None)) is not None:
+        from . import gate
+        now = gate.reader_model(c)
+        if now is None:
+            return None
+        behind = (now["model"], now["revision"])
+    return ("model", getattr(llm, "base", None), alias, *behind), text
 
 
 def _sweep_cache_clear() -> None:
@@ -1060,7 +1079,7 @@ def _sweep_cached(llm, text: str) -> list[dict]:
 def _sweep_piece(llm, text: str) -> list[dict]:
     key = _sweep_key(llm, text)
     with _SWEEP_LOCK:
-        raw = _SWEEP_CACHE.get(key)
+        raw = _SWEEP_CACHE.get(key) if key else None
         if raw is not None:
             _SWEEP_CACHE.move_to_end(key)
     if raw is None:
@@ -1075,7 +1094,8 @@ def _sweep_piece(llm, text: str) -> list[dict]:
             log.warning("the extra check didn't answer: %s", logs.what(e))
             raise SweepFailed(logs.what(e)) from None
         with _SWEEP_LOCK:
-            _SWEEP_CACHE[key] = raw
+            if key:
+                _SWEEP_CACHE[key] = raw
             while len(_SWEEP_CACHE) > SWEEP_CACHE_SIZE:
                 _SWEEP_CACHE.popitem(last=False)
     try:

@@ -16,7 +16,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 
 from tealeaves import config as cfg
-from tealeaves.privacy import gate, names, names_train
+from tealeaves.privacy import anonymiser, gate, names, names_train
 
 pytestmark = pytest.mark.skipif(not os.environ.get("DATABASE_URL"), reason="needs DATABASE_URL (Postgres)")
 
@@ -185,10 +185,13 @@ def _key(monkeypatch):
     monkeypatch.setattr(names_train, "forgotten_key", lambda: KEY)
 
 
+MADE_WITH = {"reader": {"model": "ollama/qwen3:14b", "revision": None}, "parts": anonymiser.detector_versions()}
+
+
 def _measured(conn, **over):
     r = {"mentions": 400, "capitalised": 100, "missed_with_model_caps": 8, "missed_with_model_caps_lower": 6,
          "held_out_mentions": 120, "held_out_missed": 2, "sweep": True, "model": TRAINED, "at": time.time(),
-         "passes": gate.passes(_cfg(name_model={"enabled": True})), **over}
+         "passes": gate.passes(_cfg(name_model={"enabled": True})), "made_with": MADE_WITH, **over}
     cfg.set_state(conn, "anonymiser_archive_recall", r)
     cfg.set_state(conn, "archive_id", "archive-a")  # the archive TRAINED was trained on
     names_train.keep_unseen(conn, KEY, TRAINED["trained_at"], {"espie"})
@@ -324,7 +327,7 @@ def _in_groups(conn, c, **over):
     _measured(conn, model=GROUPED, held_out_mentions=None, held_out_missed=None)  # anonymiser-eval on those weights
     cfg.set_state(conn, gate.GROUPS_KEY, {
         "held_out_mentions": 120, "held_out_missed": 2, "sweep": True, "model": GROUPED, "at": time.time(),
-        "passes": gate.passes(c), **over})
+        "passes": gate.passes(c), "made_with": MADE_WITH, **over})
 
 
 def test_weights_measured_in_groups_go_by_the_figure_from_their_training(conn, monkeypatch):
@@ -591,7 +594,7 @@ def test_gate_rows_say_each_state():
         {"key": "extra_check", "ok": False, "state": "down"},
         {"key": "reader", "ok": False, "state": "outside"}]}, ZoneInfo("Asia/Singapore"))
     details = [r["detail"] for r in rows]
-    assert details.pop(0).endswith("The names service runs another model, threshold or training now; run "
+    assert details.pop(0).endswith("The names service runs another model, version, threshold or training now; run "
                                    "anonymiser-eval --archive again.")
     assert details[0].startswith("90.0% of 80 names of people the name model never saw in training, measured ")
     assert "with trained, v1" in details[0] and "at least 100 names" in details[0]
@@ -601,6 +604,24 @@ def test_gate_rows_say_each_state():
     assert details[5].startswith("Off: your own model is at an outside address")
     assert details[6] == "Off: your model isn't answering."
     assert details[7].startswith("At an outside address, or the model gateway doesn't list it or doesn't show its address, so it is treated")
+
+
+@pytest.mark.parametrize("groups", [False, True])
+def test_gate_rows_say_which_model_changed(groups):
+    from zoneinfo import ZoneInfo
+
+    from tealeaves.api.pages.requests import _gate_rows
+    ch = {"key": "recall", "ok": False, "recall": 0.96, "mentions": 200, "need": 0.95, "lower_recall": None,
+          "at": datetime.now(timezone.utc) - timedelta(days=1), "measured": "trained, v1", "held_out": True,
+          **({"groups": 5} if groups else {})}
+    told = {state: _gate_rows({"checks": [{**ch, "state": state}]}, ZoneInfo("Asia/Singapore"))[0]["detail"]
+            for state in ("unknown_models", "unknown_reader", "other_reader", "other_versions")}
+    assert "isn't known which models it was measured with" in told["unknown_models"]
+    assert "Your own model, which makes the extra check, is another one now." in told["other_reader"]
+    assert "is another version now" in told["other_versions"] and "couldn't be checked" in told["unknown_reader"]
+    for state, detail in told.items():
+        again = "names-train" if groups else "anonymiser-eval --archive again"
+        assert (again in detail) == (state != "unknown_reader"), state
 
 
 def test_settings_say_why_an_outside_reader_reads_stand_ins(conn, monkeypatch):
@@ -637,6 +658,81 @@ def test_the_worker_records_the_place_only_when_it_changes_or_is_old(conn, monke
     cfg.set_state(conn, gate.PLACE_KEY, {**cfg.get_state(conn, gate.PLACE_KEY), "place": "lan"})
     _routes(monkeypatch, [{"alias": "*", "model": "ollama/*"}])
     assert gate.record_place(conn, c) == "outside"   # it answered, and doesn't list the model (#467)
+
+
+def _served(monkeypatch, *digests):
+    from tealeaves import runs
+    left = list(digests)
+    monkeypatch.setattr(runs, "model_server_models", lambda c: None if left[0] is None else {
+        "kind": "ollama", "models": {"qwen3:14b": left[0]}})
+
+
+def test_another_model_behind_the_same_name_shuts_the_gate_until_measured_again(conn, monkeypatch):
+    """#457: the name and the settings stay, but what reads isn't what was measured."""
+    from zoneinfo import ZoneInfo
+
+    from tealeaves.api.pages.requests import _gate_rows
+    c = _all_good(monkeypatch)
+    _served(monkeypatch, "aaa")
+
+    def measure():
+        _measured(conn, made_with=gate.made_with(c, fresh=True))
+        conn.commit()
+
+    def state():
+        gate._forget_place()
+        return _by_key(gate.status(conn, c))["recall"].get("state")
+
+    measure()
+    assert gate.reasons(gate.status(conn, c)) == []
+    _served(monkeypatch, "bbb")   # pulled again: the same name with other weights
+    st = (gate._forget_place(), gate.status(conn, c))[1]
+    assert gate.reasons(st) == ["names caught on your own chats were measured while your own model was another one"]
+    detail = _gate_rows(st, ZoneInfo("Asia/Singapore"))[0]["detail"]
+    assert detail.endswith("Your own model, which makes the extra check, is another one now. On the server, run "
+                           "anonymiser-eval --archive again.")
+    measure()
+    assert gate.reasons(gate.status(conn, c)) == []
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/other"}])   # the name is routed elsewhere
+    assert state() == "other_reader"
+    measure()
+    real = anonymiser.detector_versions()
+    monkeypatch.setattr(anonymiser, "detector_versions", lambda: {**real, "spacy": "0.0.1"})
+    assert state() == "other_versions"
+
+
+def test_the_worker_records_which_model_is_behind_the_name(conn, monkeypatch):
+    c = _cfg()
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen3:14b"}])
+    _served(monkeypatch, "aaa")
+    first = {"model": "ollama/qwen3:14b", "revision": "aaa"}
+    assert gate.record_reader(conn, c) == first
+    writes = []
+    real_set = cfg.set_state
+    monkeypatch.setattr(cfg, "set_state", lambda cn, k, v: writes.append(k) or real_set(cn, k, v))
+    assert gate.record_reader(conn, c) == first and writes == []
+    _served(monkeypatch, None)   # the model server is busy: still the weights it had
+    assert gate.record_reader(conn, c) == first and writes == []
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/other"}])
+    assert gate.record_reader(conn, c) == {"model": "ollama/other", "revision": None} and writes == [gate.READER_KEY]
+    _routes(monkeypatch, None)
+    assert gate.record_reader(conn, c) is None and len(writes) == 1
+    conn.commit()
+
+    def read(**rec):   # as the web app, which holds no key for the gateway
+        cfg.set_state(conn, gate.READER_KEY, {"model": "m", "revision": "1", "base_url": c.get("llm.base_url"),
+                                              "alias": "local-reader", "at": time.time(), **rec})
+        conn.commit()
+        gate._forget_place()
+        return gate.reader_model(c)
+
+    assert read() == {"model": "m", "revision": "1"}
+    assert read(at=time.time() - gate.RECORD_MAX_SECONDS - 5) is None
+    assert read(alias="another") is None and read(base_url="http://other") is None
+    from tealeaves import db
+    monkeypatch.setattr(db, "tx", lambda: 1 / 0)
+    gate._forget_place()
+    assert gate.reader_model(c) is None
 
 
 def test_without_the_gateways_key_the_place_comes_from_the_workers_record(conn, monkeypatch):
