@@ -26,6 +26,8 @@ from pathlib import Path
 
 from pydantic import BaseModel
 
+from .. import logs
+
 log = logging.getLogger(__name__)
 
 LABEL = "person"  # GLiNER's label for the names it is asked to find
@@ -337,7 +339,7 @@ class RemoteDetector:
 
     def __init__(self, url: str, timeout: float = 60.0):
         self.url = url.rstrip("/")
-        self.name = self.url
+        self.name = logs.plain_address(self.url)
         self.timeout = timeout
 
     def health(self) -> dict:
@@ -383,7 +385,7 @@ class RemoteDetector:
                     raise ValueError("an answer for each text was expected")
                 got = [[(int(s), int(e), float(p)) for s, e, p in row] for row in spans]
             except Exception as e:
-                raise NameModelUnavailable(f"the name model at {self.url} didn't answer ({type(e).__name__})") from None
+                raise NameModelUnavailable(f"the name model at {self.name} didn't answer ({type(e).__name__})") from None
             out += got
         return out
 

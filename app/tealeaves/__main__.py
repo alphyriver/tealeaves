@@ -27,17 +27,12 @@ import argparse
 import asyncio
 import contextlib
 import json
-import logging
 import os
 import random
 import signal
 import sys
 import time
 from pathlib import Path
-
-
-def _setup_logging():
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 
 
 def cmd_migrate(a):
@@ -232,7 +227,7 @@ def _name_detector(conn, c, kind: str):
             sys.exit(f"anonymiser-eval: the names service at {detector.url} is outside your network, so nothing is sent to it")
         h = detector.health()
         if not h.get("ok"):
-            sys.exit(f"anonymiser-eval: the names service at {detector.url} isn't answering")
+            sys.exit(f"anonymiser-eval: the names service at {detector.name} isn't answering")
         model = {k: v for k, v in h.items() if k != "ok"}
     else:
         try:
@@ -861,8 +856,9 @@ def cmd_config_env(a):
 
 def main(argv=None):
     from . import config as cfg
+    from . import logs
 
-    _setup_logging()
+    logs.setup()
     cfg.take_compose_settings()
     p = argparse.ArgumentParser(prog="tealeaves", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
