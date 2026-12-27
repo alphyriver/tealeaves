@@ -441,6 +441,10 @@ p.aside { margin: 0.5rem 0 0; }
 .danger-zone { margin-top: 3.5rem; padding-top: 1rem; border-top: 1px solid var(--ume); max-width: 48rem; }
 .danger-zone h2 { margin: 0 0 0.25rem; font-size: 1.5rem; }
 .confirm .stack label b { font-weight: 600; }
+#forget { margin-bottom: 1rem; }  /* room between it and the link below, to press either */
+.confirm h2, #forget h3 { margin: 1.25rem 0 0.25rem; font: 1.2rem/1.3 var(--serif); font-style: normal; }
+.confirm ul, #forget ul { margin: 0 0 1rem; max-width: var(--measure); }
+.confirm li, #forget li { overflow-wrap: anywhere; }
 
 p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); font: 1.05rem/1.5 var(--serif); color: var(--ink); max-width: var(--measure); }
 .everyone-table .msgs { min-width: 12rem; }
