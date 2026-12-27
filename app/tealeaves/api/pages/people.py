@@ -191,9 +191,12 @@ def _people_note(conn, c: cfg.Config, request: Request) -> dict | None:
     address."""
     q = request.query_params
     count = lambda key: next(iter(_ids([q.get(key, "")])), 0)  # noqa: E731
-    return people_actions.note(conn, c, q.get("done", ""), _ids(q.get("ids", "").split(".")),
+    note = people_actions.note(conn, c, q.get("done", ""), _ids(q.get("ids", "").split(".")),
                                _ids(q.get("tracked_before", "").split(".")), count("same"), count("out"),
                                count("missing"))
+    if note and (msg := q.get("msg")):  # said there and not at the top, as the browser goes to the note (#430)
+        note["left"] = [*note["left"], msg]
+    return note
 
 
 def _people_back(back: str, **said) -> str:
@@ -266,17 +269,8 @@ def merge_selected_now(id: list[str] = Form([]), keep: int = Form(0), name: str 
     except (LookupError, ValueError):  # someone changed since the page was drawn: nothing is merged, look again
         return RedirectResponse("/people/merge?" + urlencode({"id": ids, "back": back, "changed": 1}, doseq=True),
                                 status_code=303)
-    _forget_series(c, res["gone"])
-    return RedirectResponse(_people_back(back, done="merge", ids=[res["kept"]]), status_code=303)
-
-
-def _forget_series(c: cfg.Config, gone: list[int]) -> None:
-    """Delete the VictoriaMetrics series of people merged into someone else, once that is saved."""
-    for pid in gone:
-        try:
-            push.forget_person(c, pid)
-        except Exception as e:
-            log.warning("could not delete VictoriaMetrics series: %s", e)
+    left = push.forget_people(c, res["gone"], "the merged people's old figures")
+    return RedirectResponse(_people_back(back, done="merge", ids=[res["kept"]], msg=left.strip()), status_code=303)
 
 
 TRAIT_NAMES = {
@@ -470,12 +464,9 @@ def forget(pid: int, confirm: str = Form("")):
             return _go(f"/people/{pid}?error=You+can%27t+forget+yourself.", "/people")
         except LookupError:
             return RedirectResponse("/people?error=No+such+person.", status_code=303)
-    try:
-        push.forget_person(c, pid)
-    except Exception as e:
-        log.warning("could not delete VictoriaMetrics series: %s", e)
+    still_there = push.forget_people(c, [pid])
     msg = (f"Forgotten. {res['messages']} messages and everything made from them are deleted, "
-           "and later imports leave this person out." + leftovers.words(left))
+           "and later imports leave this person out." + still_there + leftovers.words(left))
     return RedirectResponse("/people?msg=" + quote_plus(msg), status_code=303)
 
 
@@ -524,6 +515,7 @@ def merge_people(pid: int, other: int, name: str = Form("")):
             res = people_merge.merge(conn, keep, gone, name or None)
         except (LookupError, ValueError):
             return _go(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."), "/people")
-    _forget_series(c, [gone])
+    left = push.forget_people(c, [gone], "the merged person's old figures")
     msg = f"Merged into {res['name']}. Figures are counted again{', and the profile is rebuilt' if res.get('rebuild') else ''}."
+    msg += left
     return RedirectResponse(f"/people/{keep}?msg=" + quote_plus(msg), status_code=303)
