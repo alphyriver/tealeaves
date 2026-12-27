@@ -190,9 +190,9 @@ def test_the_database_is_the_default_and_needs_nothing_else(tmp_path, monkeypatc
 
 @pytest.mark.parametrize("s3_keys, secret_files, missing", [
     ({"endpoint": "http://s3.test"}, ("s3_access_key", "s3_secret_key"), "storage.s3.bucket is not set"),
-    ({"endpoint": "http://s3.test", "bucket": "pictures"}, ("s3_access_key",), "the secret file s3_secret_key is"),
-    ({}, (), "storage.s3.endpoint, storage.s3.bucket, the secret file s3_access_key and the secret file "
-             "s3_secret_key are not set"),
+    ({"endpoint": "http://s3.test", "bucket": "pictures"}, ("s3_access_key",), "the key S3_SECRET_KEY is"),
+    ({}, (), "storage.s3.endpoint, storage.s3.bucket, the key S3_ACCESS_KEY and the key S3_SECRET_KEY "
+             "are not set"),
 ])
 def test_half_set_s3_is_reported_and_pictures_pause(tmp_path, monkeypatch, secrets, caplog,  # noqa: F811
                                                     s3_keys, secret_files, missing):
@@ -381,7 +381,8 @@ def test_deletes_wait_while_s3_is_not_set_and_status_says_why(conn, fake_s3, tmp
     conn.commit()
     page = _client().get("/status").text
     assert "1 profile picture waits to be deleted from S3." in page
-    assert "S3 is no longer set up in config.yaml and the secrets folder, so they wait until it is." in page
+    assert "S3 is no longer fully set up, so they wait until it is" in page
+    assert "its two keys are lines in .env: S3_ACCESS_KEY and S3_SECRET_KEY." in page
     assert pid
 
 
@@ -390,7 +391,8 @@ def test_status_says_when_s3_is_asked_for_but_not_set(conn, tmp_path, monkeypatc
     _config(tmp_path, monkeypatch, s3={"endpoint": "http://s3.test"})
     page = _client().get("/status").text
     assert "Profile pictures are paused." in page
-    assert "storage.s3.bucket, the secret file s3_access_key and the secret file s3_secret_key are not set" in page
+    assert "storage.s3.bucket, the key S3_ACCESS_KEY and the key S3_SECRET_KEY are not set" in page
+    assert "its two keys are lines in .env: S3_ACCESS_KEY and S3_SECRET_KEY." in page
 
 
 @needs_db

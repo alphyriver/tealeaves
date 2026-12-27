@@ -46,7 +46,8 @@ def test_without_keys_the_page_says_where_each_goes_and_which_is_missing(conn, t
     """#401: the page alone gets someone with a new install to the phone number."""
     monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
     page = _client().get("/import").text
-    assert page.count("Not found</span>") == 2 and "docker compose up -d" in page and "session.key" not in page
+    assert page.count('<span class="named-tag"><code>TELEGRAM_API_') == 2   # a name and its tag wrap together
+    assert page.count("Not found</span></span>") == 2 and "docker compose up -d" in page and "session.key" not in page
     assert '<a href="/import#telegram">Load this page again.</a>' in page and 'name="phone"' not in page
     (tmp_path / "telegram_api_id").write_text("abc")
     (tmp_path / "telegram_api_hash").write_text("0a1b")

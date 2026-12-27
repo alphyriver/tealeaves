@@ -6,7 +6,7 @@ the built-in admin, with single sign-on, or keep both.
 ## The built-in admin
 
 The account `admin` signs in with `ADMIN_PASSWORD` from `.env`, which needs at least 12 characters. To change it, change the line
-and run `docker compose up -d`.
+and run `docker compose up -d`. A shorter one isn't used: the one from before still works, and `docker compose logs keys` says so.
 
 - If the line is empty, a password is made on the first start. This prints the one in use:
 

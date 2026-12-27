@@ -170,6 +170,16 @@ def test_only_the_keys_service_gets_the_keys_from_env():
         assert filled_in == (KEYS if name == "keys" else set()), name
 
 
+def test_no_page_sends_you_to_a_secrets_folder():
+    """#369: a new install has none. A key is a line in .env, and only Import's folded part for app/docker-compose.yml
+    names files, by their paths."""
+    pages = [*(APP / "tealeaves" / "api").rglob("*.html"), *(APP / "tealeaves" / "api").rglob("*.py"), APP / "tealeaves" / "photos.py"]
+    assert len(pages) > 40
+    assert not [p.name for p in pages if "secrets folder" in p.read_text() or "secret file s3" in p.read_text()]
+    named = {p.name for p in pages if p.suffix == ".html" and re.search(r"(?<!run/)secrets/", p.read_text())}
+    assert named == {"import.html"}
+
+
 def test_every_setting_can_come_from_the_environment_that_runs_compose():
     """#369: env_file passes on .env only. A name without a value takes it from the environment as well, which a deploy
     tool may use instead of a file. A new config key needs its name here."""

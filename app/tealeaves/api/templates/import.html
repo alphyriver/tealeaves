@@ -6,7 +6,7 @@
 {{ problems(paused, 'telegram') }}
 {% if not creds %}
 <p><b>Telegram API access isn't set up.</b> Telegram gives each app that reads chats two keys of its own. Until this server has them, chats come in as uploaded exports only.</p>
-<p>{% for name, state in keys.items() %}<code>{{ name }}</code> {% if state == 'found' %}<span class="tag agree">Found</span>{% elif state == 'wrong' %}<span class="tag">Not a number</span>{% else %}<span class="tag">Not found</span>{% endif %}{{ ' ' if not loop.last }}{% endfor %}</p>
+<p>{% for name, state in keys.items() %}<span class="named-tag"><code>{{ name }}</code> {% if state == 'found' %}<span class="tag agree">Found</span>{% elif state == 'wrong' %}<span class="tag">Not a number</span>{% else %}<span class="tag">Not found</span>{% endif %}</span>{{ ' ' if not loop.last }}{% endfor %}</p>
 <ol class="numbered">
 <li><p>Create an app at <a href="https://my.telegram.org/apps" rel="noreferrer">my.telegram.org</a>, with any name and the platform "Other". It then shows an <i>api_id</i>, which is a number, and an <i>api_hash</i>.</p></li>
 <li><div><p>On the server, open <code>.env</code> in the folder with your <code>docker-compose.yml</code>. Fill in these two lines, and remove the <code>#</code> in front of them.</p>

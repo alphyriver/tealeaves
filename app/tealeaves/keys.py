@@ -7,7 +7,8 @@ admin_password, PSEUDONYM_KEY for pseudonym.key), or else from a file in S. The 
 
 - A secret tealeaves can make itself (GENERATED: passwords and the two Fernet keys) is made once, if D has none or only
   an empty file. One you give is used instead, for a restore. After that it is never changed, because the database was
-  set up with it. The admin password is the exception: one given in the environment always becomes the one in use.
+  set up with it. The admin password is the exception: one given in the environment becomes the one in use, unless it
+  is too short to sign in with and the one in use isn't, so a slip in .env locks nobody out.
 - A secret that comes from outside (OUTSIDE: the Telegram app's id and hash, single sign-on, S3, model keys, the MCP
   server token) is copied each time, so a changed value reaches D on the next start, and one taken out of the
   environment is emptied. A file taken out of S leaves D as it is. Without a value D holds an empty file: every service
@@ -78,6 +79,7 @@ class Prepared:
     given: list[str] = field(default_factory=list)   # from the environment
     empty: list[str] = field(default_factory=list)
     kept: list[str] = field(default_factory=list)    # given, but another one is in use and can't be changed here
+    short: bool = False                              # ADMIN_PASSWORD is too short, and the one from before is kept
 
 
 def _read(p: Path) -> str | None:
@@ -123,6 +125,9 @@ def prepare(dest: Path, source: Path | None = None, group: int | None = None,
             continue
         if have and name != "admin_password":
             out.kept.append(name)  # made once: never changed again
+            continue
+        if have and len(value) < MIN_PASSWORD <= len(have):
+            out.short = True  # nobody could sign in with it
             continue
         given = value or (_read(source / name) if source else None)
         _write(dest / name, given or make(), group)
@@ -170,7 +175,9 @@ def main(dest: str, source: str | None = None, group: int | None = None, folders
         print(f"{', '.join(env_name(n) for n in done.kept)}: another value is in use since the first start, and is kept. "
               "docs/reference/threat-model.md says how to replace one.")
     if "admin_password" in done.given and len(_read(Path(dest) / "admin_password") or "") < MIN_PASSWORD:
-        print(f"ADMIN_PASSWORD is shorter than {MIN_PASSWORD} characters, so signing in with it is refused.")
+        print(f"ADMIN_PASSWORD is shorter than {MIN_PASSWORD} characters, so signing in with it is refused. Set a longer one.")
+    if done.short:
+        print(f"ADMIN_PASSWORD is shorter than {MIN_PASSWORD} characters, so it isn't used. The one from before still works.")
     if done.made and "pseudonym.key" in done.made:
         print("Back up pseudonym.key somewhere safe: without it the pseudonym table can't be read.")
     return 0

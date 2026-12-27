@@ -116,6 +116,8 @@ Replace the secret, then do what the table says:
 
     This works for `grafana_db_password`, `postgres_password`, `litellm_master_key`, `session.key` and `pseudonym.key`. Your shell keeps the line in its history, so remove it there. If `.env` has a line for the same key, change it too.
 
+A new `ADMIN_PASSWORD` under 12 characters isn't used: the one from before still works, and `docker compose logs keys` says so.
+
 For the ones made on the first start, and with `app/docker-compose.yml`, a file the app reads at each use takes effect at once; one read at start needs that service restarted.
 
 | Secret | After replacing it |
@@ -131,3 +133,29 @@ For the ones made on the first start, and with `app/docker-compose.yml`, a file 
 | `pseudonym.key` | Don't, unless it leaked: the stand-ins' real values can't be read with a new key, so names can't be shown again until you re-import into a fresh database. |
 | `backup_age_recipient` | The next backup uses the new public key. Keep the old private key for the backups made before. |
 | `s3_access_key`, `s3_secret_key` | Make the new key at the S3 server, replace both files, then remove the old key there. Read at each use, so no restart is needed. The pictures' own keys are in the database and don't change. |
+
+### Putting an earlier pseudonym.key back
+
+After a move or a restore without your copy of the key, tealeaves runs with a new `pseudonym.key`. The names it saved before
+can't be read then. The Names found page, under Requests, says how many, and nothing goes to the reviewing model or a connected app
+until they can. If you have a copy of the earlier key, put it back:
+
+1. Print the key in use now and keep it until everything works. What was saved with it since can't be read with the earlier
+    one.
+
+    ```bash
+    docker compose exec api cat /run/secrets/tealeaves/pseudonym.key
+    ```
+
+2. Write the earlier key where the keys are kept, then restart the services that read it:
+
+    ```bash
+    printf '%s' 'the-earlier-key' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/pseudonym.key'
+    docker compose restart api mcp worker
+    ```
+
+    Changing `PSEUDONYM_KEY` in `.env` isn't enough, because a key that was made is never replaced from there. If the line has a
+    value, change it too, so that the two agree. With `app/docker-compose.yml`, replace the file `app/secrets/pseudonym.key`
+    instead.
+
+3. Open Names found again. The message about finds that can't be read should be gone.

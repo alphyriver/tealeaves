@@ -293,18 +293,47 @@ def test_keys_takes_secrets_from_the_environment_and_these_win(tmp_path, capsys)
     assert again == keys.Prepared()
 
     # a changed value takes effect, also of the admin password; the other made ones are kept, and the log says so
-    env |= {"S3_ACCESS_KEY": "new", "PSEUDONYM_KEY": "another", "ADMIN_PASSWORD": "short"}
+    env |= {"S3_ACCESS_KEY": "new", "PSEUDONYM_KEY": "another", "ADMIN_PASSWORD": "another long one"}
     keys.main(str(dest), str(src), env=env)
     out = capsys.readouterr().out
-    assert (dest / "s3_access_key").read_text() == "new" and (dest / "admin_password").read_text() == "short"
+    assert (dest / "s3_access_key").read_text() == "new" and (dest / "admin_password").read_text() == "another long one"
     assert (dest / "pseudonym.key").read_text() == "restored-key"
-    assert "PSEUDONYM_KEY: another value is in use" in out and "ADMIN_PASSWORD is shorter than 12 characters" in out
+    assert "PSEUDONYM_KEY: another value is in use" in out and "ADMIN_PASSWORD" not in out
 
     # taken out of the environment: the folder's value again, or none; the admin password stays, so sign-in still works
     keys.prepare(dest, src, env={"TELEGRAM_API_HASH": "h"})
-    assert (dest / "s3_access_key").read_text() == "from the folder" and (dest / "admin_password").read_text() == "short"
+    assert (dest / "s3_access_key").read_text() == "from the folder" and (dest / "admin_password").read_text() == "another long one"
     keys.prepare(dest, src, env={})
     assert (dest / "telegram_api_hash").read_text() == "" and (dest / keys.FROM_ENV).read_text() == ""
+
+
+def test_a_too_short_admin_password_never_replaces_one_that_works(tmp_path, capsys, monkeypatch):
+    """A slip in .env mustn't lock the admin out: which password signs in, not only what the log says."""
+    from tealeaves import auth
+    dest = tmp_path / "keys"
+    monkeypatch.setenv("SECRETS_DIR", str(dest))
+
+    def start(password: str) -> str:
+        assert keys.main(str(dest), env={"ADMIN_PASSWORD": password}) == 0
+        return capsys.readouterr().out
+
+    # the first start, with nothing to fall back on: refused, and the sign-in page says what to do
+    assert "signing in with it is refused" in start("short") and auth.builtin_password() is None
+    assert "signing in with it is refused" in start("tiny") and auth.builtin_password() is None
+    assert "shorter" not in start("a long password") and auth.builtin_password() == "a long password"
+    # one that works is in use: it stays, at every start until the line is put right
+    for _ in range(2):
+        out = start("short")
+        assert "ADMIN_PASSWORD is shorter than 12 characters, so it isn't used. The one from before still works." in out
+        assert "a long password" not in out and auth.builtin_password() == "a long password"
+    assert "shorter" not in start("a new long password") and auth.builtin_password() == "a new long password"
+    # one made on the first start is kept the same way
+    dest = tmp_path / "made"
+    monkeypatch.setenv("SECRETS_DIR", str(dest))
+    start("")
+    made = auth.builtin_password()
+    start("short")
+    assert made and auth.builtin_password() == made
 
 
 def test_keys_writes_over_a_file_a_running_service_has_mounted(tmp_path):

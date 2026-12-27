@@ -4,6 +4,7 @@ Needs DATABASE_URL (see conftest.py)."""
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
 
 import pytest
 
@@ -261,6 +262,9 @@ def test_saved_finds_another_key_saved_are_counted_with_the_way_out(conn, key):
     page = _client().get("/requests/names").text
     assert 'data-key="unreadable-finds"' in page and "1 saved find is encrypted with a different pseudonym.key" in page
     assert "retire them below" in page
+    steps = "Putting an earlier pseudonym.key back"     # the steps it names are there
+    assert f"{steps} in docs/reference/threat-model.md" in page
+    assert f"### {steps}\n" in (Path(__file__).parents[2] / "docs" / "reference" / "threat-model.md").read_text()
     page = _flat(_client().get("/requests").text)
     assert "1 can't be read with this pseudonym.key" in page and "Fix the names found" in page
 
