@@ -15,7 +15,7 @@ if [ ! -s "$DATA/PG_VERSION" ]; then
     if [ -s "$old/PG_VERSION" ] && [ "$(cat "$old/PG_VERSION")" = 16 ]; then
       say "Stopped: the data in $old is from Postgres 16, which this version of tealeaves can't read."
       say "Nothing was changed. Run tealeaves 0.11.0 first, the last version that upgrades this data, then this one."
-      say "The steps: https://github.com/alphyriver/tealeaves/blob/v0.11.0/docs/upgrading-postgres.md"
+      say "The steps: https://github.com/kissahq/tealeaves/blob/v0.11.0/docs/upgrading-postgres.md"
       exit 1
     fi
   done
