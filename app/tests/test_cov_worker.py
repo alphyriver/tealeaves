@@ -41,7 +41,7 @@ def fake_llm(monkeypatch):
     monkeypatch.setattr(worker, "LLM", build)
     monkeypatch.setattr(embedding, "LLM", build)
     monkeypatch.setattr(runs, "model_server_models", lambda c: {"kind": "ollama", "models": {"qwen": "abc"}})
-    monkeypatch.setattr(runs, "litellm_routes", lambda c: [{"alias": "local-reader", "model": "ollama/qwen"}])
+    monkeypatch.setattr(runs, "read_routes", lambda c: [{"alias": "local-reader", "model": "ollama/qwen"}])
     return made
 
 
