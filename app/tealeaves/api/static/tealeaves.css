@@ -864,7 +864,7 @@ body.read-only main form[method="post"], body.read-only main [hx-post] { display
 .recover p { margin: 0.2rem 0 0; font-size: 0.93rem; color: var(--ink-soft); }
 .recover pre { margin: 0.5rem 0 0; padding: 0.6rem 0.75rem; overflow-wrap: anywhere; }
 .recover pre code { padding: 0; }
-.recover-tried { align-items: end; }
+.recover-tried { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: end; }
 .recover-tried .field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
 
 /* Overview, the home page (#222): rows with one action each, and one line per change with its tag. */
