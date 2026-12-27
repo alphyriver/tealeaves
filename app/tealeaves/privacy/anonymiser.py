@@ -184,6 +184,16 @@ CHAT_WORD_RE = re.compile(r"(?:h[aeiu]){2,}h?|a+w+|o+h+|h+m+|e+h+|(?:ok)+|k+|lo+
 CAPS_WORDS_KEPT = frozenset({"the", "and", "can"})
 # Short words for a day, a month or a chat particle that are also surnames or given names: replaced when capitalised.
 CAPS_NAME_WORDS = frozenset({"sun", "jun", "sia", "ma"})
+# Everyday words that are also surnames or given names (the common names that SCOWL has among its everyday words too, without
+# those that are mostly names). Replaced when capitalised, but a capital at the start of a sentence says too little about
+# the same word in lower case: that stays, unless a check that reads the sentence finds it to be a name.
+EVERYDAY_NAMES = frozenset("""
+apple art autumn bass battle beach bean beard bend best bill bond brain branch carrier case chance charity cheer closure
+colon cotton craft cruise dial dodge dole dot drew dusty enterprise flowers forest gap glass golden good guy ham hay head
+holder innocent king lane lean little love miles moon noble normal onion pace page peace petty post powers prince rather
+rich root rush sale sang sharp shell short small sterling strong summer target temple ups urban wake wall walls waters
+weeks wise
+""".split())
 TITLES = frozenset({"mr", "ms", "dr", "st"})  # two-letter parts of a display name that aren't names
 # The app's own line headers in conversation text ("[Day 3 Sun 18:00]"), whose day stays as written.
 LINE_HEADER_RE = re.compile(r"^\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
@@ -645,6 +655,11 @@ class Anonymiser:
         self._ask_name_model([text])
         return self._found.get(text, [])
 
+    def new_request(self) -> None:
+        """Forget which capitalised words earlier payloads had replaced: what follows has nothing to do with them, and
+        would otherwise come out differently after another payload than on its own."""
+        self._capitalised.clear()
+
     # ---------- core ----------
     def _known_spans(self, text: str) -> list[tuple[int, int, str, str, str]]:
         """The part of _spans that needs no detection: contacts' names and saved finds."""
@@ -747,8 +762,8 @@ class Anonymiser:
         """clean_steps for each text. The extra check reads short ones together, several to a request, as an answer to a
         connected app can hold a hundred of them; what any check finds in one is replaced in all. seen: the
         capitalised words replaced so far that aren't ordinary words in lower case either, which are then replaced
-        however they are written, as a topic is all in lower case; the ones found here are added. own: for a text, the
-        capitalised words in it that are the app's (caps_spans). numbered: filled with {[NAME_1]: word}, so that each word
+        however they are written, as a topic is all in lower case; the ones found here are added. own: for a text of the
+        app's own, the capitalised words in it that are the app's (caps_spans); its lower-case words all stay. numbered: filled with {[NAME_1]: word}, so that each word
         can be told apart and put back; without it each is [NAME]."""
         out = {}
         for text in dict.fromkeys(texts):
@@ -758,8 +773,11 @@ class Anonymiser:
         if self.swept:
             if self.before_the_wait:
                 self.before_the_wait()
-            finds = [f for piece in _together([cleaned for cleaned, _reps in out.values() if cleaned.strip()])
-                     for f in self._sweep_finds(piece)]
+            finds, self.sweep_down = [], None
+            for piece in _together([cleaned for cleaned, _reps in out.values() if cleaned.strip()]):
+                finds += self._sweep_finds(piece)
+                if self.sweep_down:  # each piece could wait as long again, for a payload that is refused anyway
+                    break
             spans = {text: self._sweep_spans(cleaned, finds) for text, (cleaned, _reps) in out.items()}
             for text, (cleaned, reps) in out.items():
                 cleaned, more = self._apply(cleaned, spans[text])
@@ -778,14 +796,14 @@ class Anonymiser:
             for s, e, *_ in spans:
                 word = re.split("['’]", out[text][0][s:e])[0].lower()
                 if len(word) > 2 and word not in COMMON_WORDS and word not in CAPS_NAME_WORDS \
-                        and word not in ORDINARY_ENGLISH and not refused_find(word, self.loc):
+                        and word not in EVERYDAY_NAMES and word not in ORDINARY_ENGLISH and not refused_find(word, self.loc):
                     seen.add(word)
         again = _again_re(seen) if seen else None
         tokens = {word.lower(): token for token, word in (numbered or {}).items()}
         done = {}
         for text, (cleaned, reps) in out.items():
             extra = found[text]
-            if again:
+            if again and text not in (own or {}):  # "warmth" there is a key the answer must have
                 kept = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE, self.loc.place_re, APP_RE)
                         for m in r.finditer(cleaned)]
                 extra = extra + [(m.start(), m.end(), "name", "[NAME]", "caps") for m in again.finditer(cleaned)

@@ -203,6 +203,19 @@ def drop_unsendable(conn, bid: int) -> int:
         (bid,)).rowcount
 
 
+def still_open(conn, tasks: list[dict]) -> bool:
+    """Whether each task from next_tasks may still go out: its item is there, and nobody and no chat in it has been
+    left out since."""
+    ids = sorted({int(TASK_RE.fullmatch(t["task"]).group(1)) for t in tasks})
+    rows = conn.execute("SELECT id, batch_id, person_ids FROM check_items WHERE id = ANY(%s)", (ids,)).fetchall()
+    # Locked until this commits, so that a Forget starting now waits
+    conn.execute("SELECT 1 FROM persons WHERE id = ANY(%s) ORDER BY id FOR SHARE",
+                 (sorted({p for r in rows for p in r[2] or ()}),))
+    for bid in {r[1] for r in rows}:
+        drop_unsendable(conn, bid)
+    return conn.execute("SELECT count(*) FROM check_items WHERE id = ANY(%s)", (ids,)).fetchone()[0] == len(ids)
+
+
 def _names(conn, person_ids: list[int], me: int) -> list[str]:
     """Display names that must not be in a task: the people in it and you. The importer's "Unknown 123"
     placeholder is no name."""
@@ -332,6 +345,7 @@ def next_tasks(ctx, batch_id: int | None = None, limit: int = 3, kind: Kind | No
                 continue
             sources = _sources(ctx.conn, item)
             raw = _raw_task(ctx, job, item, look)
+            ctx.anon.new_request()  # a task you approved must come out the same whichever came before it
             clean = ctx.anon.pseudonymise(raw, purpose="mcp:check_next",
                                           keep=FIXED_FIELDS, every_check=True)
             # The conversation's layout must come through as it was (#132): a stand-in that ate a line header, a
