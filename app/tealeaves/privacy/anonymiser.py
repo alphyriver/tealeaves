@@ -401,10 +401,11 @@ def shared_presidio():
 
 
 def presidio_works() -> bool:
-    """Whether this process's Presidio reads a text, tried on a made-up one."""
+    """Whether this process's Presidio reads a text, tried on made-up ones: Chinese has a model of its own."""
     try:
         engine = shared_presidio()
-        presidio_finds(engine, "Ana met Ben in the park.", ["PERSON"])
+        for text in ("Ana met Ben in the park.", "小明在公园见了小红。"):
+            presidio_finds(engine, text, ["PERSON"])
     except PresidioFailed:
         return False
     return engine is not None
@@ -421,6 +422,7 @@ class PresidioUnavailable(RuntimeError):
 
 PRESIDIO_ENTITIES = ("PERSON", "LOCATION", "ORGANIZATION", "EMAIL_ADDRESS", "PHONE_NUMBER", "URL")
 PRESIDIO_MIN_SCORE = 0.5  # Presidio finds below this score are not counted
+NOT_STARTED = "it couldn't be started"
 PRESIDIO_RETRY_SECONDS = 300  # an engine that couldn't be built is tried again this much later
 
 
@@ -500,6 +502,7 @@ class Anonymiser:
         self._names: list[tuple[re.Pattern, str, str]] | None = None
         self.presidio_down: str | None = None  # why Presidio didn't read a text, once it hasn't (#454)
         self._presidio_read = False  # whether it read one of this payload's
+        self._leaves = False         # whether this payload would leave the server
 
     # ---------- tokens ----------
     def _next_token(self, prefix: str) -> str:
@@ -643,7 +646,7 @@ class Anonymiser:
             return None
         engine = shared_presidio()
         if engine is None:
-            self.presidio_down = "it couldn't be started"
+            self.presidio_down = NOT_STARTED
         return engine
 
     def _presidio_finds(self, text: str) -> list:
@@ -659,17 +662,27 @@ class Anonymiser:
         return finds
 
     def _check_presidio(self) -> None:
-        """For a payload that would leave: an error when Presidio didn't read all of it. When it reads a made-up text,
-        only this payload is at fault: that is no reason to hold back every other text, so the gate isn't told."""
+        """For a payload that would leave: an error when Presidio didn't read all of it. When it failed here but reads a
+        made-up text, only this payload is at fault: that is no reason to hold back every other text, so the gate isn't
+        told."""
         from . import gate
 
         if self.presidio_down:
-            if presidio_works():
+            if not presidio_works():
+                gate.note_presidio(self.conn, self.c, self.presidio_down)
+            elif self.presidio_down != NOT_STARTED:  # else it has started since, and can read this one next time
                 raise PresidioFailed(f"the name finder (Presidio) can't read this text: {self.presidio_down}")
-            gate.note_presidio(self.conn, self.c, self.presidio_down)
             raise PresidioUnavailable(f"the name finder (Presidio) isn't working: {self.presidio_down}")
         if self._presidio_read:
             gate.note_presidio(self.conn, self.c, None)
+
+    def stop_without_presidio(self) -> None:
+        """For a measurement, after each message: stop when Presidio doesn't work, as the counts would say that the
+        checks missed what one of them never read (#454). A message that it can't read counts without it, which can
+        only make the share caught too low."""
+        if self.presidio_down and not presidio_works():
+            raise PresidioUnavailable(f"the name finder (Presidio) isn't working: {self.presidio_down}")
+        self.presidio_down = None
 
     # ---------- the name-detection model (#67) ----------
     def _ask_name_model(self, texts: list[str]) -> None:
@@ -799,6 +812,8 @@ class Anonymiser:
         out = {}
         for text in dict.fromkeys(texts):
             out[text] = self._apply(text, self._spans(text))
+        if self._leaves:
+            self._check_presidio()  # before the extra check, which can take minutes
         new = len(out) > 1 and any(r.source in ("presidio", "name_model") for _cleaned, reps in out.values() for r in reps)
         self.swept = sweep and self.llm is not None and not self._reader_outside()
         if self.swept:
@@ -943,7 +958,7 @@ class Anonymiser:
         self.name_model_down = None  # each payload tries the name model and the extra check again
         self.sweep_down = None
         self.presidio_down, self._presidio_read = None, False
-        leaves = purpose.startswith(name_model.LEAVES_SERVER)
+        leaves = self._leaves = purpose.startswith(name_model.LEAVES_SERVER)
         self._ask_name_model(list(strings(payload)))
         if self.name_model_down and leaves:
             raise name_model.NameModelUnavailable(self.name_model_down)
@@ -959,8 +974,6 @@ class Anonymiser:
         # the key can't read, which can't be replaced (#251).
         if self.name_model_down and leaves:
             raise name_model.NameModelUnavailable(self.name_model_down)
-        if leaves:
-            self._check_presidio()
         if self.sweep_down and leaves:
             raise ExtraCheckUnavailable(self.sweep_down)
         if self.unreadable_finds and leaves:

@@ -163,7 +163,8 @@ def test_the_flagger_unites_presidio_the_capitalised_word_pass_and_a_model_witho
     assert f.engine.langs[-1] == "zh"
     assert f.spans("   ") == []
     monkeypatch.setattr(an, "shared_presidio", lambda: _Presidio(["quintessa"], fail=True))
-    assert names_train.Flagger().spans("ask quintessa") == []  # Presidio failing is not a find
+    # What Presidio failed on could hold any name, so no word of it is taught as an ordinary one ("ask" is refused).
+    assert names_train.Flagger().spans("ask quintessa") == [(4, 13)]
     assert names_train.Flagger(presidio=False).engine is None
 
 

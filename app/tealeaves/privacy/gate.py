@@ -33,6 +33,7 @@ import os
 import socket
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from urllib.parse import urlparse
 
@@ -408,41 +409,39 @@ def forgotten_since(conn, serving: dict | None) -> int:
 
 # ---------------------------------------------------------------- the name finder (#454)
 
-PRESIDIO_KEY = "presidio_down"   # in app state: which process it doesn't work in, and since when
+PRESIDIO_KEY = "presidio_down."  # in app state, with the process it doesn't work in: since when, and why
 PRESIDIO_AGAIN_SECONDS = 300     # that process tries it again this often
 PRESIDIO_MAX_SECONDS = 900       # after this long without a word from it, the record doesn't count: it has stopped
+PROCESSES = {"worker": "worker", "mcp": "MCP server", "other": "command that was run"}
+PROCESS = "other"                # which of them this one is, set as it starts
+RUN = uuid.uuid4().hex           # tells a record of this run from one made before a restart
 
 
 def note_presidio(conn, c, down: str | None) -> None:
     """Keep that Presidio didn't work here for a text that would leave (why, without any of the text), or that it did.
-    Only the process that reads the text knows, and the Requests page is another. Written in a transaction of its own:
-    after a failure the caller's work is undone, and after a success it can go on for minutes with the row locked."""
+    Only the process that reads the text knows, and the Requests page is another; each has a record of its own. Written
+    in a transaction of its own: after a failure the caller's work is undone, and after a success it can go on for
+    minutes with the row locked."""
     from .. import config as cfg
     from .. import db
 
-    if down:
-        with db.tx() as own:
-            cfg.set_state(own, PRESIDIO_KEY, {"at": time.time(), "by": socket.gethostname(), "why": down})
-    elif c.get("anonymiser.presidio", True) and (rec := cfg.get_state(conn, PRESIDIO_KEY)) \
-            and rec.get("by") == socket.gethostname():
-        with db.tx() as own:
-            cfg.set_state(own, PRESIDIO_KEY, None)
+    key = PRESIDIO_KEY + PROCESS
+    if not c.get("anonymiser.presidio", True) or not (down or cfg.get_state(conn, key)):
+        return
+    with db.tx() as own:
+        cfg.set_state(own, key, {"at": time.time(), "run": RUN, "why": down} if down else None)
 
 
 def try_presidio(conn, c) -> None:
     """For the worker and the MCP server, now and then: where it didn't work, try it again, so that what waits for it goes
-    on once it does."""
+    on once it does. A record from before a restart is tried at once."""
     from .. import config as cfg
-    from .. import db
     from .anonymiser import presidio_works
 
-    rec = cfg.get_state(conn, PRESIDIO_KEY)
-    if not rec or rec.get("by") != socket.gethostname() or not c.get("anonymiser.presidio", True) \
-            or time.time() - float(rec.get("at") or 0) < PRESIDIO_AGAIN_SECONDS:
-        return
-    now = None if presidio_works() else {**rec, "at": time.time()}
-    with db.tx() as own:
-        cfg.set_state(own, PRESIDIO_KEY, now)
+    rec = cfg.get_state(conn, PRESIDIO_KEY + PROCESS)
+    if rec and c.get("anonymiser.presidio", True) \
+            and (rec.get("run") != RUN or time.time() - rec["at"] >= PRESIDIO_AGAIN_SECONDS):
+        note_presidio(conn, c, None if presidio_works() else rec["why"])
 
 
 def _presidio_check(conn, c) -> dict:
@@ -451,9 +450,9 @@ def _presidio_check(conn, c) -> dict:
 
     if not c.get("anonymiser.presidio", True):
         return {"key": "presidio", "ok": True, "state": "off"}
-    rec = cfg.get_state(conn, PRESIDIO_KEY)
-    down = bool(rec) and time.time() - float(rec.get("at") or 0) <= PRESIDIO_MAX_SECONDS
-    return {"key": "presidio", "ok": not down, "state": "down" if down else "ok"}
+    recs = {p: cfg.get_state(conn, PRESIDIO_KEY + p) for p in PROCESSES}
+    down = [p for p, rec in recs.items() if rec and time.time() - rec["at"] <= PRESIDIO_MAX_SECONDS]
+    return {"key": "presidio", "ok": not down, "state": "down" if down else "ok", "where": down}
 
 
 def _name_model_check(conn, c) -> tuple[dict, dict | None]:

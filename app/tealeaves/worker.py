@@ -382,6 +382,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
 
 
 def main(once: bool = False) -> None:
+    gate.PROCESS = "worker"
     db.wait_for_db()
     db.migrate()
     # The only worker takes back every job a stopped worker left running; with another worker about, only old ones.

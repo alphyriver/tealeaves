@@ -278,8 +278,10 @@ class Flagger:
         result = []
         for text, by_model in zip(texts, found):
             out = [(s, e) for s, e, *_rest in an.caps_spans(text, self.loc)]
-            with contextlib.suppress(an.PresidioFailed):  # then the others alone say what is left out of the lesson
+            try:
                 out += [(r.start, r.end) for r in an.presidio_finds(self.engine, text, ["PERSON"])]
+            except an.PresidioFailed:  # any word could be a name, so none is taught as an ordinary one (#454)
+                out += [m.span() for m in re.finditer(r"\w+", text)]
             out += [(s, e) for s, e, _p in by_model]
             guarded = [(m.start(), m.end()) for r in (self.loc.place_re, an.APP_RE) for m in r.finditer(text)]
             result.append([(s, e) for s, e in out if not an.refused_find(text[s:e], self.loc) and not an._inside(s, e, guarded)])
@@ -781,6 +783,7 @@ def measure_groups(conn, c, groups: list[Group], llm, keys, keep=None) -> dict:
             before = [f.lower() for f in pattern.findall(body)]
             anon.sweep_down = None
             cleaned, _ = anon.clean_text(body, **gate.EVERY_CHECK)
+            anon.stop_without_presidio()
             out["mentions"] += sum(1 for f in before if f in g.names)
             here = Counter(f for f in before if f in g.names)
             # A name that wasn't there before is what is left of a longer one replaced by half: missed too.
@@ -911,6 +914,8 @@ def _run(conn, c, st: Settings, target: Path, replace: bool, printer, gpu) -> di
         extra = gate._extra_check(conn, c, gate.reader_place(c))
         if not extra["ok"]:
             raise SystemExit(f"measuring in groups needs the extra check: {gate.REASONS['extra_check', extra['state']]}")
+        if c.get("anonymiser.presidio", True) and not an.presidio_works():
+            raise SystemExit("measuring in groups needs the name finder: Presidio is on, and it isn't working")
         keys, passes = an.Keyring.load(), gate.passes(c)
         # each message has at least one name, so this many messages hold the mentions the gate needs, if any do
         least = int(c.get("anonymiser.gate.min_mentions") or 100)
