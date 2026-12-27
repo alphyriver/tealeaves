@@ -210,7 +210,7 @@ def _requests(on: bool) -> None:
                             VALUES (now() - %s * interval '5 hours', 'outside', 'outside:person_labels', 'demo-sent', %s, %s,
                                     %s, %s, %s)""",
                          (i + 1, 1400 + 130 * (i % 7), "preview" if i % 3 == 0 else "job_type_approval",
-                          outbound.describe("outside:person_labels", None, {"summaries": 40 + 9 * (i % 5), "sample_messages": 150}), 5600, 2 if i % 4 == 1 else 0))
+                          outbound.describe("outside:person_labels", None, {"summaries": 40 + 9 * (i % 5), "messages": 150}), 5600, 2 if i % 4 == 1 else 0))
 
 
 LONG_NAMES = ("Maximiliana-Konstantina Featherstonehaugh-Cholmondeley van der Westhuizen",
