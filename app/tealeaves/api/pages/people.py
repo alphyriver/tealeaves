@@ -366,6 +366,8 @@ def person(request: Request, pid: int):
         to_read = row[2] or not c.get("analysis.tracked_only_llm", True)
         left_off = None if row[3] else conn.execute(
             f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ}, %s AND NOT {tiny.skipped_sql(c)}
+                       AND EXISTS (SELECT 1 FROM messages m WHERE m.chat_id = s.chat_id AND m.body <> ''
+                                   AND m.sent_at BETWEEN s.started_at AND s.ended_at)
                FROM sessions s
                JOIN chats ch ON ch.id = s.chat_id
                LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
@@ -374,6 +376,11 @@ def person(request: Request, pid: int):
         recent = [r for r in recent if not left_off or r[3] != left_off[3]][:RECENT_ROWS]
         shown = [r[3] for r in ([left_off] if left_off else []) + recent]
         tz = cfg.tz(c)
+        # every day on the page is one of yours, as on the conversation's own page; the database answers in its own zone
+        left_off = left_off and (left_off[0].astimezone(tz), *left_off[1:])
+        recent = [(r[0].astimezone(tz), *r[1:]) for r in recent]
+        for o in (o for g in follow_ups for o in g["rows"]):
+            o["at"] = o["at"] and o["at"].astimezone(tz)
         picture = photos.shown(conn, c, [pid]).get(pid)
         today = datetime.now(tz).date()
         monthly = figures.person_monthly(conn, pid, today)

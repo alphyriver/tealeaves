@@ -160,3 +160,45 @@ def test_only_the_model_that_rated_is_credited_with_the_five_traits(conn, ana, m
 
     assert "Made by local-reader" in shown(3)
     assert "Made by local-reader" not in shown(None)
+
+
+@needs_db
+def test_a_conversation_with_no_text_never_waits_for_a_summary(conn, ana):
+    sid = conn.execute("""SELECT s.id FROM sessions s JOIN chats ch ON ch.id = s.chat_id
+                          WHERE ch.counterpart_person_id = %s ORDER BY s.started_at DESC LIMIT 1""", (ana,)).fetchone()[0]
+    conn.execute("DELETE FROM findings WHERE kind = 'summary' AND session_id = %s", (sid,))
+    conn.commit()
+    c = _client()
+    assert "Not summarised yet." in _part(c.get(f"/people/{ana}").text, "left-off")
+    conn.execute("""UPDATE messages m SET body = NULL FROM sessions s WHERE s.id = %s AND m.chat_id = s.chat_id
+                    AND m.sent_at BETWEEN s.started_at AND s.ended_at""", (sid,))   # stickers and photos only
+    conn.commit()
+    first = _part(c.get(f"/people/{ana}").text, "left-off")
+    assert "Not summarised." in first and "yet" not in first
+
+
+@needs_db
+def test_every_day_is_in_your_time_zone(conn, ana, monkeypatch):
+    """A conversation late in the evening in UTC is on the next day in Singapore, whatever the database's own zone is."""
+    _loop(conn, ana)
+    conn.execute("""UPDATE sessions s SET started_at = date_trunc('day', s.started_at AT TIME ZONE 'UTC') AT TIME ZONE 'UTC'
+                    + interval '23 hours' FROM chats ch WHERE ch.id = s.chat_id AND ch.counterpart_person_id = %s""", (ana,))
+    conn.commit()
+    day = conn.execute("""SELECT to_char(max(s.started_at) AT TIME ZONE 'Asia/Singapore', 'FMDD Mon YYYY') FROM sessions s
+                          JOIN chats ch ON ch.id = s.chat_id WHERE ch.counterpart_person_id = %s""", (ana,)).fetchone()[0]
+    before = conn.execute("""SELECT to_char(max(s.started_at) AT TIME ZONE 'UTC', 'FMDD Mon YYYY') FROM sessions s
+                             JOIN chats ch ON ch.id = s.chat_id WHERE ch.counterpart_person_id = %s""", (ana,)).fetchone()[0]
+    monkeypatch.setenv("TEALEAVES__TIMEZONE", "Asia/Singapore")
+    page = _client().get(f"/people/{ana}").text
+    first = _part(page, "left-off")
+    assert day in first and before not in first
+    assert day in _part(page, "follow-ups") and before not in _part(page, "follow-ups")
+
+
+def test_a_section_is_agreed_on_only_when_every_reading_in_it_was_compared(monkeypatch):
+    from tealeaves import check_status
+    agreed = {"status": "agree", "figure": {"checks": []}}
+    some = {k: agreed for k in check_status.STYLE}
+    for statuses, tag in ((some, "Model, not checked"), ({**some, "interests": agreed, "values": agreed}, "Models agreed on sampled examples")):
+        monkeypatch.setattr(check_status, "latest", lambda conn, tz=None, s=statuses: s)
+        assert check_status.person_lines(None)["traits"]["tag"][0] == tag
