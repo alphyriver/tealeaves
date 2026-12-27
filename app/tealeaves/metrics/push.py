@@ -183,15 +183,22 @@ def _take_back(conn, url: str, people: set[int], before: dict | None) -> None:
 
 
 def _send(conn, http, url: str, lines: list[str], people: set[int] = frozenset()) -> None:
-    """people: whose figures the lines hold. They are noted first, so that forgetting one of them meanwhile deletes them."""
+    """people: whose figures the lines hold. They are noted before, as the worker may stop on the way, and again after, as
+    forgetting one of them meanwhile takes the note out and may be done before the figures land: then ask_again finds
+    them."""
     before = _note_sent(conn, url, people)
     try:
         r = http.post(f"{url}/api/v1/import/prometheus", content="\n".join(lines).encode())
     except (httpx.ConnectError, httpx.ConnectTimeout):  # nothing got there: a mistyped address isn't remembered
         _take_back(conn, url, people, before)
         raise
+    except httpx.HTTPError:
+        _note_sent(conn, url, people)
+        raise
     if 400 <= r.status_code < 500:
         _take_back(conn, url, people, before)
+    else:
+        _note_sent(conn, url, people)
     r.raise_for_status()
 
 

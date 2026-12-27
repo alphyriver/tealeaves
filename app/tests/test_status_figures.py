@@ -422,6 +422,7 @@ def test_someone_forgotten_while_a_push_is_on_its_way(conn, monkeypatch, answers
         if "import" in url and not noted:
             noted.append(cfg.get_state(conn, push.SENT_TO))
             conn.execute("UPDATE persons SET forgotten_at = now() WHERE id = %s", (pid,))
+            push._keep_left(conn, "http://first:8428", {pid}, [])  # deleted, before the figures land
         if not answers and data and "person=" in data["match[]"]:
             return httpx.Response(500, request=httpx.Request("POST", url))
         return servers.answer("POST", url, params or data)
