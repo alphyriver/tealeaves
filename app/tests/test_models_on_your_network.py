@@ -370,6 +370,22 @@ def test_an_older_record_doesnt_outlive_an_answer(conn, monkeypatch, said, place
 
 
 @needs_db
+def test_a_model_that_isnt_listed_read_nothing_whatever_the_gateway_says_next(conn, monkeypatch):
+    says = [httpx.Response(200, json={"data": []})]
+
+    def get(url, **kw):
+        says[0].request = httpx.Request("GET", url)
+        return says[0]
+    monkeypatch.setattr(httpx, "get", get)
+    c = _cfg()
+    assert gate.record_place(conn, c) == "outside" and not gate.were_outside(conn, c)
+    says[0] = httpx.Response(403)
+    assert gate.record_place(conn, c) == "outside" and not gate.were_outside(conn, c)
+    monkeypatch.setattr(gate, "reader_outside", lambda c: True)
+    assert gate.were_outside(conn, _cfg(analysis={"models": {"local": "another"}}))  # the record isn't about this one
+
+
+@needs_db
 @pytest.mark.parametrize("answer", [httpx.Response(403), httpx.Response(200, json={}), None])
 def test_a_model_outside_stays_outside_until_the_gateway_says_otherwise(conn, monkeypatch, answer):
     """Not knowing where it runs mustn't let it read names again."""

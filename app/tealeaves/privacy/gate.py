@@ -227,6 +227,8 @@ def record_place(conn, c) -> str | None:
     """The worker's part (#102): read the gateway's routes and record where your own model runs, for the web app and
     the MCP server, which hold no key for the gateway. None, and nothing written, when the gateway doesn't answer here
     either: the last record then ages out to unknown."""
+    from .. import config as cfg
+
     base, alias = _whose(c)
     if gateway_outside(c):
         place = "outside"
@@ -236,7 +238,8 @@ def record_place(conn, c) -> str | None:
         place = "unknown"
     read, place = place != "absent", "outside" if place == "absent" else place
     if place == "unknown" and _kept(conn, PLACE_KEY, base, alias) == "outside":
-        place = "outside"  # it can't be told now, so it stays outside until the gateway says otherwise (#467)
+        # it can't be told now, so it stays outside until the gateway says otherwise (#467)
+        place, read = "outside", cfg.get_state(conn, PLACE_KEY).get("read", True)
     _keep(conn, PLACE_KEY, place, base, alias, read)
     return place
 
@@ -293,7 +296,10 @@ def were_outside(conn, c) -> bool:
     if cfg.get_state(conn, WAS_OUTSIDE_KEY):
         return True
     rec = cfg.get_state(conn, PLACE_KEY) or {}
-    return rec.get("read", True) and (rec.get("place") in OUTSIDE or reader_outside(c))
+    if rec.get("place") in OUTSIDE and rec.get("read", True):
+        return True
+    # A current record that says it read nothing there holds: the worker asks once a minute
+    return not (_kept(conn, PLACE_KEY, *_whose(c)) and not rec.get("read", True)) and reader_outside(c)
 
 
 # ---------------------------------------------------------------- models that read names (#408)
