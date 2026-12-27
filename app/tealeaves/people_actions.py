@@ -113,16 +113,17 @@ def _left(same: int, out: int, missing: int, action: str) -> list[str]:
     return said
 
 
-def note(conn, c: cfg.Config, done: str, ids, tracked=(), same: int = 0, out: int = 0, missing: int = 0) -> dict | None:
+def note(conn, c: cfg.Config, done: str, ids, tracked=(), same: int = 0, out: int = 0, missing: int = 0,
+         gone=()) -> dict | None:
     """What the page says after an action: {"says", "people" (the first three), "more", "next", "left", "undo"}. Only
     people who are in that state now are named, so an old address never says something that has since been undone.
-    None when there is nothing to say."""
+    gone: who was merged away and left figures somewhere. None when there is nothing to say."""
     if done in PLAIN:
         return {"says": PLAIN[done], "people": [], "more": 0, "next": "", "left": [], "undo": None, "acted": False}
     if done == "merge":
         row = conn.execute("SELECT id, display_name FROM persons WHERE id = ANY(%s) AND forgotten_at IS NULL",
                            (list(ids),)).fetchone()
-        behind = push.left_behind(conn)
+        behind = push.left_behind(conn, gone)
         return row and {"says": "Merged into", "people": [{"id": row[0], "name": row[1]}], "more": 0,
                         "next": "Figures are counted again.", "left": [behind] if behind else [], "undo": None, "acted": True}
     if done not in SETS:

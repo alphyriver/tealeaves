@@ -193,7 +193,7 @@ def _people_note(conn, c: cfg.Config, request: Request) -> dict | None:
     count = lambda key: next(iter(_ids([q.get(key, "")])), 0)  # noqa: E731
     return people_actions.note(conn, c, q.get("done", ""), _ids(q.get("ids", "").split(".")),
                                _ids(q.get("tracked_before", "").split(".")), count("same"), count("out"),
-                               count("missing"))
+                               count("missing"), _ids(q.get("gone", "").split(".")))
 
 
 def _people_back(back: str, **said) -> str:
@@ -266,8 +266,9 @@ def merge_selected_now(id: list[str] = Form([]), keep: int = Form(0), name: str 
     except (LookupError, ValueError):  # someone changed since the page was drawn: nothing is merged, look again
         return RedirectResponse("/people/merge?" + urlencode({"id": ids, "back": back, "changed": 1}, doseq=True),
                                 status_code=303)
-    push.forget_people(c, res["gone"])  # what it couldn't delete is said by people_actions.note
-    return RedirectResponse(_people_back(back, done="merge", ids=[res["kept"]]), status_code=303)
+    left = push.forget_people(c, res["gone"])  # said by people_actions.note
+    return RedirectResponse(_people_back(back, done="merge", ids=[res["kept"]], gone=left and res["gone"]),
+                            status_code=303)
 
 
 TRAIT_NAMES = {

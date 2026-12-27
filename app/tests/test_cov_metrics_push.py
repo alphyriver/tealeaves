@@ -34,9 +34,9 @@ class FakeHTTP:
     def __exit__(self, *exc):
         return False
 
-    def post(self, url, params=None, content=None, timeout=None):
+    def post(self, url, params=None, content=None, data=None, timeout=None):
         path = url[len(URL):]
-        self.posts.append((path, params, content.decode() if content else None))
+        self.posts.append((path, params or data, content.decode() if content else None))
         if path in self.raise_on:
             raise httpx.ConnectError("down", request=httpx.Request("POST", url))
         return httpx.Response(self.status.get(path, 204), request=httpx.Request("POST", url))

@@ -175,8 +175,8 @@ class Servers:
     def __exit__(self, *exc):
         return False
 
-    def post(self, url, params=None, content=None, timeout=None):
-        return self.answer("POST", url, params)
+    def post(self, url, params=None, content=None, data=None, timeout=None):
+        return self.answer("POST", url, params or data)
 
     def answer(self, method, url, params=None):
         at, path = url.split("/", 3)[2], url.split("/", 3)[3]
@@ -251,14 +251,49 @@ def test_a_new_address_gets_the_figures_without_an_import(conn, monkeypatch):
     c = cfg.Config.load(conn)
     assert push.due(conn, c)
     assert push.push(conn, c)["rollups"] == "sent" and not push.due(conn, c)  # the same figures, at another server
-    assert cfg.get_state(conn, push.SENT_TO) == ["http://first:8428", "http://second:8428"]  # no password kept
+    assert list(cfg.get_state(conn, push.SENT_TO)) == ["http://first:8428", "http://second:8428"]  # no password kept
 
 
-def _forget(conn, name):
+def test_an_address_keeps_whose_figures_it_got(conn, monkeypatch):
+    from tealeaves import config as cfg, worker
+    from tealeaves.metrics import push
+    _chat, pid = _seed(conn, sessions=3)
+    conn.execute("UPDATE persons SET tracked = true WHERE id = %s", (pid,))
+    monkeypatch.setenv("TEALEAVES__METRICS__MIN_MESSAGES_FOR_SERIES", "1")
+    servers = Servers(monkeypatch, "first:8428")
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://first:8428")
+    c = cfg.Config.load(conn)
+    worker.h_rollups(conn, c, None, {})
+    push.push(conn, c)
+    assert cfg.get_state(conn, push.SENT_TO) == {"http://first:8428": [pid]}
+    conn.execute("UPDATE persons SET tracked = false WHERE id = %s", (pid,))
+    delete = servers.post
+    monkeypatch.setattr(servers, "post", lambda url, *a, **kw: httpx.Response(403, request=httpx.Request("POST", url))
+                        if "delete" in url else delete(url, *a, **kw), raising=False)
+    push.push(conn, c, force=True)  # the old ones couldn't be deleted first, so theirs are still there
+    assert cfg.get_state(conn, push.SENT_TO) == {"http://first:8428": [pid]}
+    monkeypatch.setattr(servers, "post", delete)
+    push.push(conn, c, force=True)
+    assert cfg.get_state(conn, push.SENT_TO) == {"http://first:8428": []}
+
+
+def _sent(conn, **people):
+    """Note that these addresses were sent these people's figures: ids, or None where nobody noted whose."""
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    cfg.set_state(conn, push.SENT_TO, {f"http://{at}:8428": ids for at, ids in people.items()})
+    conn.commit()
+
+
+def _forget(conn, name, *sent_to):
     from urllib.parse import parse_qs, urlsplit
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
     pid = conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (name,)).fetchone()[0]
+    if sent_to:
+        from tealeaves import config as cfg
+        from tealeaves.metrics import push
+        cfg.set_state(conn, push.SENT_TO, cfg.get_state(conn, push.SENT_TO) | {f"http://{at}:8428": [pid] for at in sent_to})
     conn.commit()
     res = TestClient(app).post(f"/people/{pid}/forget", data={"confirm": "forget"}, follow_redirects=False)
     assert conn.execute("SELECT forgotten_at IS NOT NULL FROM persons WHERE id = %s", (pid,)).fetchone()[0]
@@ -274,18 +309,19 @@ def test_forgetting_someone_deletes_their_figures_where_they_were_sent_before(co
         push.push(conn, cfg.Config.load(conn))
     conn.commit()
     monkeypatch.delenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL")
-    pid, said = _forget(conn, "Ana Example")
+    assert _forget(conn, "Nobody Example")[1].endswith("leave this person out.") and servers.forgotten() == []
+    pid, said = _forget(conn, "Ana Example", "first", "second")
     assert [at for at, _ in servers.forgotten()] == ["first:8428", "second:8428"]
     assert f'person="p{pid:03d}"' in servers.forgotten()[0][1] and said.endswith("leave this person out.")
     servers.up.remove("first:8428")
-    pid, said = _forget(conn, "Ben Example")
+    pid, said = _forget(conn, "Ben Example", "first", "second")
     assert servers.forgotten()[-1][0] == "second:8428"
     assert "Still there: their figures" in said and "http://first:8428 didn't answer" in said and "second" not in said
     assert f'{{job=~"tealeaves_.*",person="p{pid:03d}"}}' in said and "Ben" not in said
 
 
 @pytest.mark.parametrize("selected", [True, False])
-def test_figures_left_after_a_merge_are_said_and_asked_for_again(conn, monkeypatch, selected):
+def test_figures_left_after_a_merge_are_said_once_and_asked_for_again(conn, monkeypatch, selected):
     """Someone merged away has no page any more, so nobody could ask for their figures later."""
     from fastapi.testclient import TestClient
     from tealeaves import config as cfg
@@ -295,9 +331,9 @@ def test_figures_left_after_a_merge_are_said_and_asked_for_again(conn, monkeypat
     monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://first:8428")
     push.push(conn, cfg.Config.load(conn))
     monkeypatch.delenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL")
-    keep, gone = (conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (n,)).fetchone()[0]
-                  for n in ("Ann Example", "Ann E"))
-    conn.commit()
+    keep, gone, third = (conn.execute("INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (n,)).fetchone()[0]
+                         for n in ("Ann Example", "Ann E", "Ann Ex"))
+    _sent(conn, first=[keep, gone])
     servers.up.clear()
     client = TestClient(app)
     if selected:
@@ -309,10 +345,30 @@ def test_figures_left_after_a_merge_are_said_and_asked_for_again(conn, monkeypat
     assert f'person="p{gone:03d}"' in page
     assert cfg.get_state(conn, push.LEFT) == {"http://first:8428": [gone]}
     conn.rollback()
+    # not of the first one's figures were ever there: nothing is asked or said again
+    page = html.unescape(client.post("/people/merge", data={"id": [keep, third], "keep": keep, "back": ""}).text)
+    assert "Merged into" in page and "Still there" not in page
+    ben, said = _forget(conn, "Ben Example", "first")
+    assert f'person="p{ben:03d}"' in said and f"p{gone:03d}" not in said  # hers were said once
     servers.up.add("first:8428")
-    ben, said = _forget(conn, "Ben Example")
-    assert f'person=~"p{gone:03d}|p{ben:03d}"' in servers.forgotten()[-1][1] and "Still there" not in said
-    assert cfg.get_state(conn, push.LEFT) == {} and push.left_behind(conn) == ""
+    cat, said = _forget(conn, "Cat Example", "first")
+    assert f'person=~"p{gone:03d}|p{ben:03d}|p{cat:03d}"' in servers.forgotten()[-1][1] and "Still there" not in said
+    assert cfg.get_state(conn, push.LEFT) == {} and push.left_behind(conn, [gone]) == ""
+
+
+def test_nothing_is_kept_or_said_of_an_address_that_no_push_got_to(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    Servers(monkeypatch, "first:8428")
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://frist:8428")  # a typing mistake
+    c = cfg.Config.load(conn)
+    with pytest.raises(httpx.ConnectError):
+        push.push(conn, c)
+    conn.rollback()
+    assert "Still there" not in _forget(conn, "Ana Example")[1]  # before any push got anywhere
+    _sent(conn, first=[8])
+    assert push.forget_people(c, [7, 8]) == ""
+    assert cfg.get_state(conn, push.LEFT) is None and cfg.get_state(conn, push.SENT_TO) == {"http://first:8428": []}
 
 
 def test_figures_left_are_asked_for_again_wherever_they_are(conn, monkeypatch):
@@ -321,19 +377,19 @@ def test_figures_left_are_asked_for_again_wherever_they_are(conn, monkeypatch):
     servers = Servers(monkeypatch)
     monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://first:8428")
     c = cfg.Config.load(conn)
+    _sent(conn, first=[7, 8, 9, *range(100, 121)], second=[9])
     said = push.forget_people(c, list(range(100, 121)))
     assert "the series that the api container's log names" in said and "p100" not in said
-    said = push.forget_people(c, [7])  # its own series are still named, with 21 more
-    assert "their figures and those of 21 people from before" in said
-    assert 'person="p007"} and the series that the api container\'s log names' in said
+    said = push.forget_people(c, [7])  # only its own series, as the others were said before
+    assert "Still there: their figures for" in said and 'delete the series {job=~"tealeaves_.*",person="p007"} in it' in said
     push.forget_people(c, [8])  # by difference: another one at the same time doesn't take 7 away
     assert cfg.get_state(conn, push.LEFT) == {"http://first:8428": [7, 8, *range(100, 121)]}
     conn.rollback()
-    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://second:8428")  # and nothing ever got to the first
+    monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://second:8428")
     servers.up |= {"first:8428", "second:8428"}
     assert push.forget_people(cfg.Config.load(conn), [9]) == ""
-    assert [at for at, _ in servers.forgotten()] == ["second:8428", "first:8428"]
-    assert "p007" in servers.forgotten()[1][1] and "p007" not in servers.forgotten()[0][1]
+    assert [at for at, _ in servers.forgotten()] == ["first:8428", "second:8428"]
+    assert "p007" in servers.forgotten()[0][1] and "p007" not in servers.forgotten()[1][1]
     assert cfg.get_state(conn, push.LEFT) == {}
 
 
@@ -343,11 +399,13 @@ def test_a_push_that_replaces_the_figures_ends_what_was_left_there(conn, monkeyp
     servers = Servers(monkeypatch)
     monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://first:8428")
     c = cfg.Config.load(conn)
+    _sent(conn, first=[7, 8])
     push.forget_people(c, [7])
-    assert push.left_behind(conn).startswith("Still there: old figures of people who are gone")
+    assert push.left_behind(conn, [7]).startswith("Still there: the merged people's old figures")
+    assert push.left_behind(conn, [8]) == ""
     servers.up.add("first:8428")
     push.push(conn, c)
-    assert cfg.get_state(conn, push.LEFT) == {} and push.left_behind(conn) == ""
+    assert cfg.get_state(conn, push.LEFT) == {} and push.left_behind(conn, [7]) == ""
 
 
 @pytest.mark.parametrize("proof, said", [("a finished push", False), ("a fingerprint", True)])
@@ -369,6 +427,7 @@ def test_a_finished_push_is_no_proof_where_the_address_is_set_to_nothing(conn, m
 def test_a_push_that_stops_on_the_way_is_remembered_too(conn, monkeypatch):
     from tealeaves import config as cfg
     from tealeaves.metrics import push
+    conn.execute("DELETE FROM jobs")  # a finished push of another test would say that some were sent before
     servers = Servers(monkeypatch)
     monkeypatch.setenv("TEALEAVES__METRICS__VICTORIAMETRICS_URL", "http://first:8428")
 
@@ -381,12 +440,14 @@ def test_a_push_that_stops_on_the_way_is_remembered_too(conn, monkeypatch):
     assert stops(httpx.ConnectError("")) is None  # a mistyped address: nothing ever got there
     servers.up.add("first:8428")
 
-    def slow(url, params=None, content=None, timeout=None):
+    def slow(url, params=None, content=None, data=None, timeout=None):
         if "import" in url:
             raise httpx.ReadTimeout("no answer yet")
-        return servers.answer("POST", url, params)
+        if "delete" in url:  # so what was there before stays too
+            return httpx.Response(403, request=httpx.Request("POST", url))
+        return servers.answer("POST", url, params or data)
     monkeypatch.setattr(servers, "post", slow, raising=False)
-    assert stops(httpx.ReadTimeout("")) == ["http://first:8428"]
+    assert stops(httpx.ReadTimeout("")) == {"http://first:8428": []}
 
 
 @pytest.mark.parametrize("url", ["", "http://own:8428"])
@@ -404,22 +465,48 @@ def test_figures_from_before_addresses_were_noted_are_looked_for_at_the_stacks_o
     if url:  # noted from now on, and the stack's own, down at the time, is still looked for
         push.push(conn, cfg.Config.load(conn))
         conn.commit()
-        assert cfg.get_state(conn, push.SENT_TO) == [url]
+        assert cfg.get_state(conn, push.SENT_TO) == {url: []}
         servers.up.add(STACK)
         servers.sent.clear()
         assert "Still there" not in _forget(conn, "Cat Example")[1]
-        assert [at for at, _ in servers.forgotten()] == ["own:8428", STACK]
+        assert [at for at, _ in servers.forgotten()] == [STACK]  # nobody has figures at the other
 
 
-def test_several_people_at_once_are_one_request(conn, monkeypatch):
-    from tealeaves.metrics import push
+def test_many_people_at_once_are_asked_for_in_batches(conn, monkeypatch):
+    """A big group's members in one address were refused before they were sent, and so was every later request."""
     from tealeaves import config as cfg
-    Servers(monkeypatch)
+    from tealeaves.metrics import push
+    servers = Servers(monkeypatch)
     c = cfg.Config({"metrics": {"victoriametrics_url": "http://first:8428"}})
+    _sent(conn, first=None)  # an earlier version didn't note whose
     assert push.forget_people(c, []) == ""
     assert '{job=~"tealeaves_.*",person=~"p003|p014"}' in push.forget_people(c, [3, 14])
-    many = push.forget_people(c, list(range(2, 1200)))
+    everyone = list(range(100, 9100))
+    many = push.forget_people(c, everyone)
     assert len(many) < 300 and "the api container's log names" in many
+    servers.up.add("first:8428")
+    tries = []
+
+    def post(url, params=None, content=None, data=None, timeout=None):
+        if "delete" in url:
+            assert params is None and len(data["match[]"]) < 8000
+            tries.append(data["match[]"])
+            if len(tries) == 2:
+                return httpx.Response(400, request=httpx.Request("POST", url))
+        return servers.answer("POST", url, params or data)
+    monkeypatch.setattr(servers, "post", post, raising=False)
+    assert push.forget_people(c, [20_000]) == ""  # the one refused holds others, who were said before
+    assert len(tries) == 19 and "p20000" in tries[-1]
+    assert cfg.get_state(conn, push.LEFT) == {"http://first:8428": everyone[498:998]}
+
+
+def test_an_address_that_doesnt_answer_is_asked_once(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.metrics import push
+    servers, tries = Servers(monkeypatch), []
+    monkeypatch.setattr(servers, "post", lambda url, **kw: tries.append(url) or servers.answer("POST", url), raising=False)
+    _sent(conn, first=None)
+    assert "Still there" in push.forget_people(cfg.Config({}), list(range(2, 2000))) and len(tries) == 1
 
 
 def test_a_failed_look_at_the_database_still_says_what_is_left(conn, monkeypatch):
