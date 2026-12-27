@@ -126,6 +126,16 @@ def _embedding(place: str | None) -> None:
                                                  "alias": c.get("analysis.models.embed"), "at": time.time()})
 
 
+def _unchecked(on: bool) -> None:
+    """Text for your own model, at an outside address, that waits for the names service (#467)."""
+    from tealeaves import db
+    from tealeaves.privacy import gate
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.UNCHECKED_KEY}",))
+        if on:
+            gate.note_unchecked(conn)
+
+
 _REAL_RECALL = []
 
 
@@ -270,6 +280,53 @@ def _requests(on: bool) -> None:
                                     %s, %s, %s)""",
                          (i + 1, 1400 + 130 * (i % 7), "preview" if i % 3 == 0 else "job_type_approval",
                           outbound.describe("outside:person_labels", {"system": "", "user": ""}), 5600, 2 if i % 4 == 1 else 0))
+
+
+def _imported(seeded: dict, how: str | None) -> None:
+    """The import a page is about (#404): the seed's own as one from before reasons were kept ("older"), or a first
+    Telegram pull with every kind of thing to say ("pull"), an upload that is still being read ("running"), or neither."""
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM imports WHERE file_name IN ('demo-report', 'demo-export.json')")
+        for pid, own in _REPORT.pop("renamed", {}).items():
+            conn.execute("UPDATE persons SET display_name = %s WHERE id = %s", (own, pid))
+        first = conn.execute("SELECT min(id) FROM imports").fetchone()[0]
+        kept = _REPORT.setdefault("seed", conn.execute("SELECT report FROM imports WHERE id = %s", (first,)).fetchone()[0])
+        conn.execute("UPDATE imports SET report = %s WHERE id = %s", (None if how == "older" else Jsonb(kept), first))
+        _REPORT["shown"] = first
+        if how == "running":
+            _REPORT["shown"] = conn.execute(
+                """INSERT INTO imports (platform, source, file_name, status, started_at) VALUES
+                   ('telegram', 'desktop_json', 'demo-export.json', 'running', now() - interval '4 minutes')
+                   RETURNING id""").fetchone()[0]
+        if how != "pull":
+            return
+        # Four people from the groups, as if they were two names that came in twice
+        four = conn.execute("""SELECT p.id, p.display_name FROM persons p JOIN messages m ON m.sender_person_id = p.id
+                               WHERE NOT m.is_me AND NOT p.tracked GROUP BY p.id ORDER BY count(*), p.id
+                               LIMIT 4""").fetchall()
+        _REPORT["renamed"] = dict(four)
+        twice = [[four[0][0], four[1][0]], [four[2][0], four[3][0]]]
+        for keeps, takes in twice:
+            conn.execute("""UPDATE persons SET display_name = (SELECT display_name FROM persons WHERE id = %s)
+                            WHERE id = %s""", (keeps, takes))
+        _REPORT["shown"] = conn.execute(
+            """INSERT INTO imports (platform, source, file_name, status, started_by, chats_total, chats_done, messages_new,
+                                    messages_updated, messages_seen, chats_skipped, started_at, finished_at, report)
+               VALUES ('telegram', 'api', 'demo-report', 'done', 'pull_now', 55, 55, 18412, 6, 18950, 14,
+                       now() - interval '26 hours', now() - interval '25 hours 18 minutes', %s) RETURNING id""",
+            (Jsonb({"read": {"direct": 32, "group": 9}, "first": "2019-03-02T09:00:00+00:00",
+                    "last": "2026-12-01T13:00:00+00:00", "group_limit": 50,
+                    "skipped": {"channel": 8, "group_size": 3, "bot": 1, "saved_messages": 1, "excluded": 1},
+                    "not_pulled": {"off": 23, "deleted": 1}, "history_from": "2019-01-01",
+                    "left_out": {"before": 240, "forgotten": 12},
+                    "unread": {"photo": 1204, "sticker": 610, "voice_message": 87, "video_file": 45, "file": 12, "poll": 2},
+                    "same_name": twice}),)).fetchone()[0]
+
+
+_REPORT = {}
 
 
 LONG_NAMES = ("Maximiliana-Konstantina Featherstonehaugh-Cholmondeley van der Westhuizen",
@@ -479,6 +536,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("recovery-s3-old-try", "/status/recovery", {"env": S3_ON, "s3_keys": True, "tried_days_ago": 230}),
         ("status-gpu-held", "/status", {"gpu_hold": True}),
         ("status-embedding-outside", "/status", {"embedding": "outside"}),
+        ("status-names-unchecked", "/status", {"unchecked": True}),
         ("people", "/people", {}),
         ("people-tracked-all", "/people?tracked=all#tracked", {}),
         ("people-dark", "/people", {"dark": True}),
@@ -526,6 +584,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-waiting", "/ask/2", {}),
         ("ask-gpu-held", "/ask", {"gpu_hold": True}),
         ("ask-waiting-gpu-held", "/ask/2", {"gpu_hold": True}),
+        ("ask-waiting-names-unchecked", "/ask/2", {"unchecked": True}),
         ("ask-all", "/ask/all", {}),
         ("conversation", f"/conversations/{seeded['conversation']}", {}),
         ("chats", "/chats", {}),
@@ -548,6 +607,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("person-forget", f"/people/{mei}", {"open": "#forget > summary"}),
         ("import-history", "/import/history", {}),
+        ("import-one", "/import/history/shown", {}),
+        ("import-one-pull", "/import/history/shown", {"imported": "pull"}),
+        ("import-one-pull-dark", "/import/history/shown", {"imported": "pull", "dark": True}),
+        ("import-one-running", "/import/history/shown", {"imported": "running"}),
+        ("import-names", "/import/history/shown/names", {"imported": "pull"}),
+        ("import-one-older", "/import/history/shown", {"imported": "older"}),
         ("import", "/import", {"telegram": "logged_in"}),
         ("import-dark", "/import", {"telegram": "logged_in", "dark": True}),
         ("import-nightly", "/import", {"telegram": "logged_in", "new_chats": True}),
@@ -574,6 +639,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("requests-sent-dark", "/requests/sent", {"requests": True, "dark": True}),
         ("requests-checks", "/requests/checks", {}),
         ("requests-checks-dark", "/requests/checks", {"dark": True}),
+        ("requests-checks-outside", "/requests/checks", {"reader": "outside"}),
         ("requests-checks-text", "/requests/checks?text=Lunch+with+Mei+Ling+Tan+at+noon%3F", {}),
         ("requests-names", "/requests/names", {}),
         ("requests-names-dark", "/requests/names", {"dark": True}),
@@ -599,7 +665,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
          {"dark": True, "choose": 'input[name="analysis.outside.enabled"][value=True]'}),
         ("settings-server", "/settings/server", {}),
         ("settings-server-dark", "/settings/server", {"dark": True}),
-        ("settings-server-outside", "/settings/server", {"reader": "outside"}),
+        ("settings-server-outside", "/settings/server", {"reader": "outside", "open": "#config-yaml > summary"}),
         ("settings-server-embedding-outside", "/settings/server", {"embedding": "outside", "open": "#config-yaml > summary"}),
         ("settings-analysis-env", "/settings/analysis", {"env": ENV_SET}),
         ("settings-importing-env", "/settings/importing", {"env": ENV_SET}),
@@ -672,6 +738,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
     _embedding(setup.get("embedding"))
+    _unchecked(bool(setup.get("unchecked")))
     _read_in_part(seeded, setup.get("read_in_part", False))
     _indexing_again(setup.get("indexing_again", False))
     _source_gone(seeded, setup.get("source_gone", False))
@@ -688,7 +755,8 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _uploaded(setup.get("uploaded", False))
     _requests(setup.get("requests", False))
     _long_names(seeded, setup.get("long_names", False))
-    return path.replace("/waiting/first", f"/waiting/{_first_waiting()}")
+    _imported(seeded, setup.get("imported"))
+    return path.replace("/waiting/first", f"/waiting/{_first_waiting()}").replace("/history/shown", f"/history/{_REPORT['shown']}")
 
 
 def arrange(page, setup: dict) -> None:

@@ -53,7 +53,7 @@ def test_empty_lists_are_left_out():
 def test_mcp_labels_say_what_each_evidence_session_was(conn):
     from psycopg.types.json import Jsonb
 
-    from tealeaves.mcp_server.server import _labels
+    from tealeaves.mcp_server.server import Read, _labels
     pid = conn.execute("INSERT INTO persons (display_name, tracked) VALUES ('Ana', true) RETURNING id").fetchone()[0]
     chat = conn.execute("""INSERT INTO chats (platform, platform_chat_id, kind, counterpart_person_id)
                            VALUES ('telegram', 'd1', 'direct', %s) RETURNING id""", (pid,)).fetchone()[0]
@@ -70,6 +70,6 @@ def test_mcp_labels_say_what_each_evidence_session_was(conn):
     finding("summary", {"summary": "Planned a trip to the coast."}, session=sid)
     finding("label", {"big_five": {"openness": {"score": 4, "confidence": 0.5, "evidence": [sid]}}, "values": []},
             person=pid)
-    out = _labels(conn, "label", pid)
+    out = _labels(conn, "label", pid, Read())
     assert out["evidence_sessions"] == {str(sid): {"days_ago": 12, "summary": "Planned a trip to the coast."}}
     assert "values" not in out["ratings"]
