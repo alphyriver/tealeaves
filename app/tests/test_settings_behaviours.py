@@ -32,6 +32,7 @@ def test_model_jobs_run_only_in_their_hours():
     from tealeaves.rebuild import in_llm_hours, parse_hours
     at = lambda h, m=0: datetime(2026, 12, 20, h, m)  # noqa: E731
     assert in_llm_hours(_cfg(), at(14)) and parse_hours("nonsense") is None
+    assert parse_hours(1320) is None and in_llm_hours(_cfg(llm_hours=1320), at(14))  # what YAML makes of 22:00
     night = _cfg(llm_hours="01:00-07:00")
     assert in_llm_hours(night, at(1)) and in_llm_hours(night, at(6, 59))
     assert not in_llm_hours(night, at(7)) and not in_llm_hours(night, at(0, 30))
@@ -91,10 +92,7 @@ def test_outside_the_hours_model_jobs_wait_and_the_rest_run(conn):
 @needs_db
 def test_the_rows_show_on_their_sections(conn):
     client = _client()
-    page = client.get("/settings/analysis").text
-    assert re.search(r'<option value="None" selected>Whenever there&#39;s work</option>', page)
-    client.post("/settings/analysis", data={"analysis.llm_hours": "01:00-07:00"})
-    assert 'value="01:00-07:00" selected>Only 01:00 to 07:00' in client.get("/settings/analysis").text
+    assert "Hours for analysis" in _text(client.get("/settings/schedules").text)
     assert "What your own model reads" in _text(client.get("/settings/sharing").text)
 
 

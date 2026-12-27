@@ -67,17 +67,59 @@ def test_every_backup_setting_reaches_the_backup_service(compose):
     assert all(f"`{n}`" in docs for n in settings)
 
 
-def _backup_once(tmp_path, **env) -> subprocess.CompletedProcess:
-    """The script's `once` in a folder of its own, with stand-ins for the database and age."""
+def _script(tmp_path, mode: str = "once", **env) -> dict:
+    """How to start the script in a folder of its own, with stand-ins for the database and age."""
     tools = tmp_path / "bin"
     tools.mkdir(exist_ok=True)
     for name, does in (("psql", "exit 0"), ("pg_dump", "echo dump"), ("age", 'cat > "$4"')):  # age -R key -o file
         (tools / name).write_text(f"#!/bin/sh\n{does}\n")
         (tools / name).chmod(0o755)
     (tmp_path / "key").write_text("age1synthetic\n")
-    return subprocess.run(["bash", str(APP / "postgres" / "backup.sh"), "once"], capture_output=True, text=True,
-                          env={"PATH": f"{tools}:{os.environ['PATH']}", "BACKUP_DIR": str(tmp_path / "backups"),
-                               "BACKUP_RECIPIENT_FILE": str(tmp_path / "key"), **env})
+    return {"args": ["bash", str(APP / "postgres" / "backup.sh"), mode], "text": True,
+            "env": {"PATH": f"{tools}:{os.environ['PATH']}", "BACKUP_DIR": str(tmp_path / "backups"),
+                    "BACKUP_RECIPIENT_FILE": str(tmp_path / "key"), **env}}
+
+
+def _backup_once(tmp_path, **env) -> subprocess.CompletedProcess:
+    return subprocess.run(**_script(tmp_path, **env), capture_output=True)
+
+
+@needs_db
+def test_the_service_says_when_it_runs_once_the_tables_are_there(tmp_path, conn):
+    """#396: its clock is TZ, not the app's time zone, so Settings shows what this service says of itself."""
+    script = (APP / "postgres" / "backup.sh").read_text()
+    statement = re.search(r"\ntell\(\) \{.*?<<'SQL'\n(.*?)SQL\n", script, re.S)[1]
+    from tealeaves import config as cfg
+
+    def tell(at, tz):
+        values = {"at": at, "tz": tz, "problem": "", "next": "1790000000", "known": "true", "then": "+0200", "later": "+0100"}
+        conn.execute(re.sub(r":'(\w+)'", r"%(\1)s::text", statement), values)
+    for at, tz in (("02:30", "Etc/UTC"), ("04:00", "Europe/Berlin"), ("04:00", "Europe/Berlin")):
+        tell(at, tz)
+        assert cfg.get_state(conn, "backup_schedule") == {
+            "at": at, "tz": tz, "next": 1790000000, "known": True, "offsets": ["+0200", "+0100"]}
+    # a setting it stops at takes the schedule's place, so Settings promises no backup that won't come
+    assert script.count(" refuse ") == 3
+    refuse = re.search(r"^refuse\(\) .*$", script, re.M)[0]
+    for mode, told in (("run", "told no\n"), ("once", "")):   # a one-off backup leaves the service's record alone
+        out = subprocess.run(["bash", "-euc", f'MODE={mode}; say() {{ :; }}; tell() {{ echo "told $1"; }}\n{refuse}\nrefuse no'],
+                             capture_output=True, text=True)
+        assert (out.returncode, out.stdout) == (1, told)
+    # it is said again every night, also when nothing changed, so that Settings can tell when the service is gone
+    conn.execute("UPDATE settings SET updated_at = now() - interval '9 days' WHERE key = 'state.backup_schedule'")
+    tell("04:00", "Europe/Berlin")
+    assert conn.execute("SELECT updated_at = now() FROM settings WHERE key = 'state.backup_schedule'").fetchone()[0]
+    # and it doesn't hold up the nights: the first try can come before the app has made the tables
+    assert re.search(r'while true; do\n.*record_schedule "\$next" 9>&- & recorder=\$!.*\n    sleep \$\(\(next - now\)\)\n    once', script, re.S)
+
+
+@pytest.mark.parametrize("tz, known", [("JST-9", True), ("<+09>-9", True), ("Nowhere/Town", False), ("Nowhere/Town3", False), ("A1", False)])
+def test_the_service_tells_a_zone_it_knows_from_one_date_takes_for_utc(tz, known):
+    """#396: date never complains. tools/check_backup.sh tries the zones that the image has."""
+    script = (APP / "postgres" / "backup.sh").read_text()
+    function = re.search(r"^zone_known\(\) \{.*?^\}", script, re.M | re.S)[0]
+    out = subprocess.run(["bash", "-uc", f"{function}\nzone_known"], env={**os.environ, "TZ": tz})
+    assert (out.returncode == 0) is known
 
 
 def _old_copies(tmp_path, n: int = 9) -> None:
@@ -112,6 +154,36 @@ def test_a_number_of_copies_that_makes_no_sense_stops_before_anything_is_deleted
     r = _backup_once(tmp_path, **{name: value})
     assert r.returncode == 1 and f"{name} must be a whole number" in r.stderr and f"not {value}" in r.stderr
     assert _kept(tmp_path) == (9, 9)
+
+
+@pytest.mark.parametrize("key", ["age1synthetic\n", ""], ids=["a backup", "a failed one"])
+def test_a_backup_by_hand_works_after_the_nightly_one(tmp_path, key):
+    """#468: the service that runs every night kept its lock, so `once` beside it was refused until a restart."""
+    start = _script(tmp_path, "run")
+    (tmp_path / "key").write_text(key)
+    # it waits for its first night no time at all, and then says that it waits for the next
+    (tmp_path / "bin" / "sleep").write_text(
+        f'#!/bin/sh\nif [ -e "{tmp_path}/slept" ]; then echo waiting; read -r _; else : > "{tmp_path}/slept"; fi\n')
+    (tmp_path / "bin" / "sleep").chmod(0o755)
+    with subprocess.Popen(**start, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL) as service:
+        try:
+            assert service.stdout.readline() == "waiting\n"
+            by_hand = _backup_once(tmp_path)
+        finally:
+            service.kill()
+            service.stdin.close()
+    assert by_hand.returncode == 0 and "backed up to" in by_hand.stderr, by_hand.stderr
+
+
+def test_a_backup_is_refused_while_another_one_runs(tmp_path):
+    start = _script(tmp_path)
+    (tmp_path / "bin" / "pg_dump").write_text("#!/bin/sh\necho dumping >&2\nread -r _\necho dump\n")
+    with subprocess.Popen(**start, stdin=subprocess.PIPE, stderr=subprocess.PIPE) as first:
+        assert first.stderr.readline() == "dumping\n"
+        second = _backup_once(tmp_path)
+        assert second.returncode == 1 and "another backup is running" in second.stderr
+        first.communicate("go on\n", timeout=30)
+    assert first.returncode == 0 and _kept(tmp_path) == (1, 1)
 
 
 def test_a_post_quantum_key_is_named_as_the_reason_and_the_docs_make_the_kind_that_works():
@@ -272,3 +344,17 @@ def test_starting_the_app_points_the_dashboards_role_at_its_views_after_a_restor
            JOIN pg_database d ON d.oid = s.setdatabase WHERE r.rolname = 'grafana_ro' AND d.datname = %s""",
         (name,)).fetchone()
     assert "search_path=grafana" in config
+
+
+def test_a_time_the_clocks_skip_still_has_its_night():
+    """date refuses 02:30 on the night the clocks go forward, which used to stop the service until the next day."""
+    script = (APP / "postgres" / "backup.sh").read_text()
+    moment = script[script.index("moment() {"):script.index("run() {")]
+
+    def at(day, time):
+        out = subprocess.run(["bash", "-euc", f'AT={time}\n{moment}\ndate -d "@$(moment {day})" "+%F %H:%M"'],
+                             capture_output=True, text=True, check=True, env={**os.environ, "TZ": "Europe/Berlin"})
+        return out.stdout.strip()
+    assert at("2026-03-28", "02:30") == "2026-03-28 02:30"
+    assert at("2026-03-29", "02:30") == "2026-03-29 01:30"   # an hour off, and not skipped
+    assert at("2026-10-25", "09:08") == "2026-10-25 09:08"

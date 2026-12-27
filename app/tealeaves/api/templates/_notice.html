@@ -7,13 +7,20 @@
 </div>
 {%- endmacro %}
 
-{# The problems that pause work, as notices: Telegram signed out, Telegram asking to wait, the model server down. #}
+{# Nothing is sent to an embedding model that isn't on your network (#408): why, and what brings it back. #}
+{% macro embedding_refused(title, why) -%}
+{{ notice(title, {'gateway': "The model gateway, which passes text on to the embedding model, is at an address outside your network.", 'gateway_unknown': "The model gateway, which passes text on to the embedding model, is at an address that can't be looked up from here, so it may be outside your network.", 'outside': "The embedding model runs at an address outside your network.", 'unlisted': "The model gateway doesn't say where the embedding model runs, so it may be outside your network.", 'unknown': "The embedding model's address can't be looked up from here, so it may be outside your network."}[why] ~ " It would read questions, summaries and topic names with the names in them, so nothing is sent to it. Use an embedding model on your own network to turn this back on.", '', 'embedding') }}
+{%- endmacro %}
+
+{# The problems that pause work, as notices: Telegram signed out, Telegram asking to wait, the model server down, the
+   embedding model outside your network. #}
 {% macro problems(list, here='') -%}
 {% for p in list %}
 {% if p.kind == 'signed_out' %}{% call notice("Telegram signed tealeaves out.", "Pulls are paused. This happens when the session is ended from another device or expires. Messages already pulled stay.", 'bad', 'signed-out') %}{% if here != 'telegram' %}<a class="button-link primary-link" href="/import#telegram">Log in again</a>{% else %}<span class="muted">Log in below to carry on.</span>{% endif %}{% endcall %}
 {% elif p.kind == 'flood' %}{{ notice("Waiting " ~ p.minutes ~ " minute" ~ ('s' if p.minutes != 1 else '') ~ ", as Telegram asked.", "Telegram limits how fast chats can be read. The pull carries on by itself at " ~ p.until ~ ".", '', 'flood') }}
 {% elif p.kind == 'gpu_hold' %}{{ notice("GPU jobs are paused for " ~ p.by ~ ".", "Questions, mood scoring, summaries and other jobs on the GPU wait until it ends, then carry on by themselves. If it stops without saying so, they carry on at " ~ p.until ~ " at the latest.", '', 'gpu-hold') }}
 {% elif p.kind == 'model' %}{% call notice("Summaries are paused: the model server isn't answering.", "Nothing is lost. Summaries carry on by themselves once the model server answers again. " ~ ("Last answer: " ~ p.last_ok ~ "." if p.last_ok else "It hasn't answered since this server started."), '', 'model') %}<form class="inline" method="post" action="/model-server/check"><button>Check again now</button></form>{% endcall %}
+{% elif p.kind == 'embedding' %}{{ embedding_refused("Questions and search by meaning are off.", p.why) }}
 {% endif %}
 {% endfor %}
 {%- endmacro %}

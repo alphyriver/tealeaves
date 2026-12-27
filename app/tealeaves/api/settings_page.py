@@ -1,4 +1,4 @@
-"""The settings page: five sections of settings in plain words, each with what it is set to now (#224).
+"""The settings page: six sections of settings in plain words, each with what it is set to now (#224).
 
 Every control writes one key in UI_KEYS (config.py). A value changed here wins over config.yaml from then on: the
 row says "Changed here", and one line per section counts them and offers to go back to config.yaml. A key set in the
@@ -10,17 +10,17 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
-from datetime import date
+from datetime import date, datetime
 from typing import Any
 
-from .. import config as cfg
+from .. import config as cfg, rebuild, schedules
 from ..privacy import outbound
 
 
 @dataclass
 class Field:
     key: str
-    kind: str              # text_list, int, date, bool, tick, choice, radio, time, telegram_id
+    kind: str              # text_list, int, date, bool, tick, choice, radio, time, hours, telegram_id
     label: str             # names the control for screen readers, and in "Changed here" notes
     unit: str = ""
     choices: tuple = ()    # (value, words) pairs for choice and radio, and for tick: ticked, then not
@@ -66,10 +66,8 @@ SECTIONS = [
             [Field("me.telegram_user_id", "telegram_id", "Telegram user id")]),
         Row("signin", "Sign-in", "Accounts that may open tealeaves, and the sign-in methods."),
     ]),
-    Section("importing", "Importing", "What tealeaves reads, from which chats, how far back and when.", [
+    Section("importing", "Importing", "What tealeaves reads, from which chats and how far back.", [
         Row("tg_chats", "Which chats", "Chosen chat by chat, with what happens when a new chat appears."),
-        Row("pull_time", "Daily pull", "When the Telegram pull runs each day, in this server's time zone.",
-            [Field("import.schedule", "time", "Daily pull time")]),
         Row("group_limit", "Largest group to analyse", "Groups with more members than this are left out.",
             [Field("filters.group_size_limit", "int", "Largest group to analyse", "members", low=2, high=100000)]),
         Row("also", "Also import", "Left out unless ticked.",
@@ -88,14 +86,22 @@ SECTIONS = [
             [Field("import.platforms.telegram.profile_pictures", "choice", "Profile pictures",
                    choices=((True, "On"), (False, "Off")))]),
     ]),
-    Section("analysis", "Analysis", "What the worker writes, for whom and when.", [
+    Section("schedules", "Schedules", "When each part runs, and in which time zone.", [
+        Row("time_zone", "Time zone", "Every date and time in tealeaves is in it, and so are the first two schedules below."),
+        Row("pull_time", "Daily pull",
+            "Fetches new messages of the chats you chose from Telegram. Mood scoring and the figures follow as soon as "
+            "messages come in, at any time of day.",
+            [Field("import.schedule", "time", "Daily pull time")]),
+        Row("llm_hours", "Hours for analysis",
+            "When jobs may ask a language model: summaries, ratings, topics, follow-ups and the questions you ask. Outside "
+            "these hours they wait, which leaves the graphics card free. The hours can go over midnight.",
+            [Field("analysis.llm_hours", "hours", "Hours for analysis")]),
+        Row("backups", "Backups", "An encrypted copy of the whole database, every night, by the backup service."),
+    ]),
+    Section("analysis", "Analysis", "What the worker writes, and for whom.", [
         Row("who", "Who gets summaries", "Everyone takes much longer.",
             [Field("analysis.tracked_only_llm", "choice", "Who gets summaries",
                    choices=((True, "Tracked people"), (False, "Everyone")))]),
-        Row("llm_hours", "When summaries run",
-            "Only overnight keeps the GPU free in the day. Imports and mood scoring run at any time.",
-            [Field("analysis.llm_hours", "choice", "When summaries run",
-                   choices=((None, "Whenever there's work"), ("01:00-07:00", "Only 01:00 to 07:00")))]),
         Row("events", "Life events in summaries",
             "Stays off until testing shows summaries with events are more accurate."),
         Row("gap", "Conversation gap",
@@ -170,8 +176,9 @@ SECTIONS = [
 BY_ID = {s.id: s for s in SECTIONS}
 # Sign-in, a page of its own under Account: its forms are in signin.py.
 SIGN_IN = Section("signin", "Sign-in", "Who can open tealeaves and how they prove it.", [])
-# Until 0.12.0 there were seven sections; their addresses lead to where the settings went.
-MOVED = {"you": "account", "schedule": "importing", "privacy": "sharing"}
+# Until 0.12.0 there were seven sections; their addresses lead to where the settings went. Schedules has a new address
+# because browsers keep the redirect of the old one, which led to Importing in 0.12.0.
+MOVED = {"you": "account", "schedule": "schedules", "privacy": "sharing"}
 CONFIRM = ("analysis.session_gap_hours", "analysis.own_model_reads")  # changes that rewrite summaries
 FIELDS = {f.key: f for s in SECTIONS for r in s.rows for f in r.fields}
 
@@ -191,6 +198,23 @@ def daily_time(cron: str | None) -> str | None:
     return f"{int(m[2]):02d}:{int(m[1]):02d}"
 
 
+HOURS = ("01:00", "07:00")  # what the page offers first
+
+
+def hours(value: Any) -> tuple[str, str] | None:
+    """"22:00-06:00" -> ("22:00", "06:00"); None for whenever there is work."""
+    found = rebuild.parse_hours(value)
+    return found and (f"{found[0]:%H:%M}", f"{found[1]:%H:%M}")
+
+
+def submitted(f: Field, form: Any) -> str | None:
+    """What a form holds for a control. The hours are three of them: whenever or only between, from, and to."""
+    raw = form.get(f.key)
+    if f.kind == "hours" and raw == "between":
+        return f"{form.get(f.key + '.from') or ''}-{form.get(f.key + '.to') or ''}"
+    return raw
+
+
 def words(f: Field, value: Any) -> str:
     """A stored value in the words the page uses for it."""
     if f.kind == "bool":
@@ -207,6 +231,8 @@ def words(f: Field, value: Any) -> str:
         return ", ".join(value) if value else "none"
     if f.kind == "time":
         return daily_time(value) or f"the schedule {value}"
+    if f.kind == "hours":
+        return "{} to {}".format(*hours(value)) if hours(value) else "whenever there's work"
     if f.kind == "telegram_id":
         return str(value) if value else "not set"
     return str(value)
@@ -268,6 +294,17 @@ def parse(f: Field, raw: str | None, now: Any) -> Any:
         if not m or int(m[1]) > 23 or int(m[2]) > 59:
             raise Invalid(f"{f.label}: enter a time such as 03:00.")
         return f"{int(m[2])} {int(m[1])} * * *"
+    if f.kind == "hours":
+        if raw == "any":
+            return now if hours(now) is None else None
+        picked = hours(raw)
+        if not picked:
+            raise Invalid(f"{f.label}: enter both times, such as 22:00 and 06:00.")
+        if hours(now) == picked:
+            return now
+        if picked[0] == picked[1]:
+            raise Invalid(f"{f.label}: the two times are the same. For the whole day, choose Whenever there's work.")
+        return "-".join(picked)
     if f.kind == "telegram_id":
         if not raw:
             return None
@@ -285,8 +322,17 @@ def summary(section: Section, c: cfg.Config, telegram: bool) -> str:
     if section.id == "importing":
         if not c.get("import.platforms.telegram.api_pull"):
             return "Pulled when you ask"
-        t = daily_time(c.get("import.schedule"))
-        return f"Daily at {t}" if t else f"On the schedule {c.get('import.schedule')}"
+        now = datetime.now(cfg.tz(c))
+        pull = schedules.next_pull(c, now)
+        if pull is None:
+            return "No pull by itself: its schedule can't be read"
+        if not telegram:
+            return "Pulls wait for Telegram"
+        if daily_time(schedules.pull_schedule(c)):
+            return "Pulled every day"
+        return f"Next pull {schedules.when(pull, now)}"
+    if section.id == "schedules":
+        return f"{cfg.tz_name(c)} time"
     if section.id == "analysis":
         return words(FIELDS["analysis.tracked_only_llm"], bool(c.get("analysis.tracked_only_llm", True)))
     if section.id == "sharing":
@@ -311,7 +357,9 @@ def _outside(c: cfg.Config) -> str:
     from ..privacy import gate
     if not gate.reader_outside(c):
         return ""
-    return ("; the gateway sends it to an address outside your network, so it reads stand-ins only, the extra "
+    where = ("the gateway is at an address outside your network" if gate.gateway_outside(c)
+             else "the gateway sends it to an address outside your network")
+    return (f"; {where}, so it reads stand-ins only, the extra "
             "check doesn't run and the reviewing model's label tasks wait")
 
 
@@ -321,8 +369,16 @@ def _regions(c: cfg.Config) -> str:
     return ", ".join(str(r) for r in regions) if regions else "none, only the general ones"
 
 
-def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
-    """Settings the server reads when it starts: (what, now, its config.yaml keys)."""
+NO_EMBEDDING = {"gateway": "; the gateway is at an address outside your network",
+                "gateway_unknown": "; the gateway's own address can't be looked up from here",
+                "outside": "; the gateway sends the embedding model to an address outside your network",
+                "unlisted": "; the gateway doesn't say where the embedding model runs",
+                "unknown": "; the embedding model's address can't be looked up from here"}
+
+
+def server_rows(c: cfg.Config, refused: str | None = None) -> list[tuple[str, str, tuple[str, ...]]]:
+    """Settings the server reads when it starts: (what, now, its config.yaml keys). refused: why nothing is sent to the
+    embedding model (gate.embedding_refused)."""
     ms = c.get("llm.model_server") or {}
     clf = c.get("analysis.classifier") or {}
     return [
@@ -330,7 +386,9 @@ def server_rows(c: cfg.Config) -> list[tuple[str, str, tuple[str, ...]]]:
         ("Country patterns the anonymiser runs", _regions(c), ("anonymiser.regions",)),
         ("Summary model", f"{c.get('analysis.models.local')}, through the model gateway" + _outside(c),
          ("analysis.models.local",)),
-        ("Outside and embedding models", f"{c.get('analysis.models.outside')}, {c.get('analysis.models.embed')}",
+        ("Outside and embedding models", f"{c.get('analysis.models.outside')}, {c.get('analysis.models.embed')}"
+         + (f"{NO_EMBEDDING[refused]}, so nothing is sent to it, and questions and search by meaning are off"
+            if refused else ""),
          ("analysis.models.outside", "analysis.models.embed")),
         ("Embeddings", "on" if c.get("analysis.embeddings", True) else "off", ("analysis.embeddings",)),
         ("Mood scoring model", f"{clf.get('sentiment_model') or clf.get('backend')}, device {clf.get('device')}",
