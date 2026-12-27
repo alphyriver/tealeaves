@@ -10,10 +10,14 @@ admin_password, PSEUDONYM_KEY for pseudonym.key), or else from a file in S. The 
   set up with it. The admin password is the exception: one given in the environment becomes the one in use, unless it
   is too short to sign in with and the one in use isn't, so a slip in .env locks nobody out.
 - A secret that comes from outside (OUTSIDE: the Telegram app's id and hash, single sign-on, S3, model keys, the MCP
-  server token) is copied each time, so a changed value reaches D on the next start, and one taken out of the
-  environment is emptied. A file taken out of S leaves D as it is. Without a value D holds an empty file: every service
-  mounts its secret files one by one (#208), so each has to exist, and an empty one counts as not set
+  server token) is copied each time, so a changed value reaches D on the next start. One that is set but empty in the
+  environment is removed. One that isn't set at all stays: a command run by hand, without a deploy tool's variables,
+  mustn't erase the keys. A file taken out of S leaves D as it is too. A key never given is an empty file in D: every
+  service mounts its secret files one by one (#208), so each has to exist, and an empty one counts as not set
   (config.read_secret).
+
+A value that can't be meant is refused before anything is written (problems): a comment in place of a value, or a
+PSEUDONYM_KEY or SESSION_KEY that isn't a Fernet key. A made secret is never replaced, so a wrong one would stay.
 
 Files are written owner and group read only (0640) in a folder only they can open (0750), with the group set to
 --group when given. Values are never printed or logged; the output names the files. --writable DIR also lets that
@@ -30,6 +34,8 @@ import secrets
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+
+from cryptography.fernet import Fernet
 
 from .auth import MIN_PASSWORD
 
@@ -63,8 +69,6 @@ OUTSIDE = (
     "s3_secret_key",
     "mcp_token",                  # the MCP server token, which every install had before 0.13.0 (#372); apps use tokens of
 )                                 # their own from the Apps page
-
-FROM_ENV = ".from-env"  # in D: the names of the secrets the environment gave, so one taken out of it can be emptied
 
 
 def env_name(name: str) -> str:
@@ -109,16 +113,44 @@ def _write(p: Path, value: str, group: int | None) -> None:
         raise
 
 
+def _is_fernet(value: str) -> bool:
+    try:
+        Fernet(value.encode())
+    except ValueError:
+        return False
+    return True
+
+
+def problems(dest: Path, source: Path | None, env: Mapping[str, str]) -> list[str]:
+    """What is wrong with the values given, by name and never by value."""
+    out = []
+    for name in (*GENERATED, *OUTSIDE):
+        value, where = env.get(env_name(name), "").strip(), env_name(name)
+        if value.startswith("#"):
+            out.append(f"{where} is a comment, not a value: it starts with a #")
+            continue
+        if GENERATED.get(name) is not _fernet:
+            continue
+        if not value and source and not _read(dest / name):  # a file is only used when there is no key yet
+            value, where = _read(source / name) or "", f"The file {name}"
+        if value and not _is_fernet(value):
+            out.append(f"{where} isn't a key tealeaves can use: copy it whole from the server that made it")
+    return out
+
+
 def prepare(dest: Path, source: Path | None = None, group: int | None = None,
             env: Mapping[str, str] | None = None) -> Prepared:
-    """Make, copy and set out the secret files in dest (see the module's docstring). Says which files it touched."""
+    """Make, copy and set out the secret files in dest (see the module's docstring). Says which files it touched. Raises
+    ValueError, with nothing written, for a value that can't be meant."""
+    env = env or {}
+    if wrong := problems(dest, source, env):
+        raise ValueError(". ".join(wrong) + ".")
     out = Prepared()
     dest.mkdir(parents=True, exist_ok=True)
     os.chmod(dest, 0o750)
     if group is not None:
         os.chown(dest, -1, group)
-    set_here = {n: v for n in (*GENERATED, *OUTSIDE) if (v := (env or {}).get(env_name(n), "").strip())}
-    before = set((_read(dest / FROM_ENV) or "").split())
+    set_here = {n: env[env_name(n)].strip() for n in (*GENERATED, *OUTSIDE) if env_name(n) in env}  # "" is there and empty
     for name, make in GENERATED.items():
         have, value = _read(dest / name), set_here.get(name)
         if have and (not value or value == have):
@@ -134,13 +166,11 @@ def prepare(dest: Path, source: Path | None = None, group: int | None = None,
         (out.given if value else out.copied if given else out.made).append(name)
     for name in OUTSIDE:
         given, have = set_here.get(name) or (_read(source / name) if source else None), _read(dest / name)
-        if given is None and (have is None or name in before):
+        if given is None and (have is None or name in set_here):
             given = ""
         if given is not None and given != have:
             _write(dest / name, given, group)
-            (out.given if name in set_here else out.copied if given else out.empty).append(name)
-    if before != set(set_here):
-        _write(dest / FROM_ENV, " ".join(sorted(set_here)), None)
+            (out.given if set_here.get(name) else out.copied if given else out.empty).append(name)
     return out
 
 
@@ -160,13 +190,18 @@ def writable(folder: Path, group: int | None) -> str | None:
 
 def main(dest: str, source: str | None = None, group: int | None = None, folders: list[str] | None = None,
          env: Mapping[str, str] | None = None) -> int:
-    done = prepare(Path(dest), Path(source) if source else None, group, env)
+    try:
+        done = prepare(Path(dest), Path(source) if source else None, group, env)
+    except ValueError as e:
+        print(f"{e} No key was changed. Correct it in .env, or where your deploy tool keeps it, and run docker compose up -d "
+              "again.")
+        return 1
     for folder in folders or ():
         if note := writable(Path(folder), group):
             print(note)
     for what, names in (("made", done.made), ("copied from " + (source or ""), done.copied),
                         ("set from the environment", done.given),
-                        ("left empty until you add it", done.empty)):
+                        ("empty until you add it", done.empty)):
         if names:
             print(f"{what}: {', '.join(names)}")
     if not (done.made or done.copied or done.given or done.empty):

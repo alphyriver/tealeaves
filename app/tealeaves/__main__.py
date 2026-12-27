@@ -808,7 +808,10 @@ def cmd_config_env(a):
 
 
 def main(argv=None):
+    from . import config as cfg
+
     _setup_logging()
+    cfg.take_compose_settings()
     p = argparse.ArgumentParser(prog="tealeaves", description=__doc__,
                                 formatter_class=argparse.RawDescriptionHelpFormatter)
     sub = p.add_subparsers(dest="cmd", required=True)

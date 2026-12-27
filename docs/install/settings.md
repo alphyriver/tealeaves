@@ -70,8 +70,11 @@ Passwords, tokens and API keys are lines in `.env` too. Each one is needed only 
 | `MCP_TOKEN` | One token for every AI client. Tokens made on the Apps page are better: one for each app |
 | `PSEUDONYM_KEY`, `SESSION_KEY`, `POSTGRES_PASSWORD`, `GRAFANA_DB_PASSWORD`, `GRAFANA_ADMIN_PASSWORD`, `LITELLM_MASTER_KEY` | Made on the first start. Set one only before that, to restore a copy or choose your own |
 
-- A key you add, change or remove takes effect with `docker compose up -d`. The admin password stays as it was when you
-    remove its line.
+- A key you add or change takes effect with `docker compose up -d`.
+- To remove a key, keep its line and leave it empty, as in `S3_ACCESS_KEY=`. A key whose line is missing stays as it is, so a
+    command you run by hand, without your deploy tool's variables, never erases one. The admin password can't be removed.
+- A value that can't be right stops the start before any key is changed: a comment in place of the value, or a
+    `PSEUDONYM_KEY` or `SESSION_KEY` that isn't whole. `docker compose logs keys` names the line.
 - The keys in the last row are made or read once. If you change one later, the one in use is kept, and
     `docker compose logs keys` says so. The [threat model](../reference/threat-model.md#rotating-secrets) says how to replace
     one.
@@ -96,7 +99,7 @@ Everything about an install is in `docker-compose.yml` and `.env`, and nothing a
 the two files can live in a repository, and any tool that runs Docker Compose can deploy them.
 
 - **Safe in git:** `docker-compose.yml`, and every setting in `.env`.
-- **Never in git:** the lines marked `KEY` in `example.env`. They are the ones in the [table above](#keys), except
+- **Never in git:** the lines under a `KEY` note in `example.env`. They are the ones in the [table above](#keys), except
     `BACKUP_AGE_RECIPIENT`, which is a public key.
 
 Leave the keys out of the `.env` in the repository, and let the deploy tool set them as environment variables with the same

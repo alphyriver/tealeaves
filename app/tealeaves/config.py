@@ -472,6 +472,20 @@ def _retired_as(dotted: str) -> str | None:
     return None
 
 
+COMPOSE_SETTINGS = "SETTINGS_FROM_COMPOSE"
+
+
+def take_compose_settings(environ=None) -> None:
+    """Settings set in the environment that runs Compose, which docker/docker-compose.yml passes on as NAME=value lines in
+    one variable (#369): each one with a value takes the place of the same name from .env. Compose can't do both itself: a
+    name listed without a value also hides the one in .env when Compose was given another --env-file."""
+    environ = os.environ if environ is None else environ
+    for m in re.finditer(r"^(TEALEAVES_[A-Z0-9_]+)=(.*(?:\n(?!TEALEAVES_[A-Z0-9_]+=).*)*)",
+                         environ.get(COMPOSE_SETTINGS) or "", re.M):
+        if value := m[2].strip():
+            environ[m[1]] = value
+
+
 def from_env(environ=None) -> EnvSettings:
     """The config keys the environment sets (TEALEAVES__*), read afresh each time: a few dictionary lookups."""
     environ = os.environ if environ is None else environ

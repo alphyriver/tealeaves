@@ -48,7 +48,8 @@ def test_without_keys_the_page_says_where_each_goes_and_which_is_missing(conn, t
     page = _client().get("/import").text
     assert page.count('<span class="named-tag"><code>TELEGRAM_API_') == 2   # a name and its tag wrap together
     assert page.count("Not found</span></span>") == 2 and "docker compose up -d" in page and "session.key" not in page
-    assert '<a href="/import#telegram">Load this page again.</a>' in page and 'name="phone"' not in page
+    # with a #, a link to the address the page already has only jumps; without one, a browser loads the page again
+    assert '<a href="/import">Load this page again.</a>' in page and 'name="phone"' not in page
     (tmp_path / "telegram_api_id").write_text("abc")
     (tmp_path / "telegram_api_hash").write_text("0a1b")
     page = _client().get("/import").text

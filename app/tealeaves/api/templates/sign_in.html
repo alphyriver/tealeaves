@@ -20,6 +20,7 @@ you are first.</p>{% endif %}
 </form>
 <p class="key">{% if builtin_ready %}The admin password is <code>ADMIN_PASSWORD</code> in the server's <code>.env</code>, if it has at least 12 characters. If that line is empty or shorter, this prints the one in use, on the server: <code>docker compose exec api cat /run/secrets/tealeaves/admin_password</code>
 {%- else %}The built-in admin has no password of at least 12 characters. Set <code>ADMIN_PASSWORD</code> in the server's <code>.env</code> and run <code>docker compose up -d</code>.{% endif %}</p>
+{% include "_password_elsewhere.html" %}
 {% elif not oidc_on %}
 <p class="bad">Nobody can sign in: the built-in admin and single sign-on are both off. On the server, run <code>tealeaves auth admin on</code>.</p>
 {% else %}

@@ -161,41 +161,81 @@ def test_only_the_keys_service_gets_the_keys_from_env():
     for name, s in _services().items():
         env = s.get("environment") or {}
         if name == "keys":
-            assert env == {k: f"${{{k}:-}}" for k in KEYS} and "--env" in s["command"]
+            # names only: ${NAME:-} would pass one that is set nowhere as empty, which removes the key
+            assert env == dict.fromkeys(KEYS) and "--env" in s["command"]
         elif s.get("env_file"):
             assert {k: env.get(k) for k in KEYS} == dict.fromkeys(KEYS, ""), name
         else:
             assert not KEYS & set(env), name
         filled_in = {k for k in KEYS if re.search(rf"(?<!\$)\$\{{?{k}\b", json.dumps(s))}  # $$NAME is the container's own
-        assert filled_in == (KEYS if name == "keys" else set()), name
+        assert not filled_in, name
 
 
 def test_no_page_sends_you_to_a_secrets_folder():
-    """#369: a new install has none. A key is a line in .env, and only Import's folded part for app/docker-compose.yml
-    names files, by their paths."""
+    """#369: a new install has none. A key is a line in .env, and only the folded parts for
+    app/docker-compose.yml, on Import and beside the admin password, name files, by their paths."""
     pages = [*(APP / "tealeaves" / "api").rglob("*.html"), *(APP / "tealeaves" / "api").rglob("*.py"), APP / "tealeaves" / "photos.py"]
     assert len(pages) > 40
     assert not [p.name for p in pages if "secrets folder" in p.read_text() or "secret file s3" in p.read_text()]
     named = {p.name for p in pages if p.suffix == ".html" and re.search(r"(?<!run/)secrets/", p.read_text())}
-    assert named == {"import.html"}
+    assert named == {"import.html", "_password_elsewhere.html"}
 
 
 def test_every_setting_can_come_from_the_environment_that_runs_compose():
-    """#369: env_file passes on .env only. A name without a value takes it from the environment as well, which a deploy
-    tool may use instead of a file. A new config key needs its name here."""
+    """#369: env_file passes on .env only, and a deploy tool may use the environment instead. So one variable holds a line
+    for each setting. A name listed without a value would hide the one in .env when Compose gets another --env-file. A
+    new config key needs its line here."""
     want = {cfg.env_name(k) for k in cfg.public_keys()} | set(auth.DEPLOY_KEYS.values())
     for name in ("api", "mcp", "importer", "worker", "names", "names-job"):
         env = _services()[name]["environment"]
-        assert {k for k, v in env.items() if v is None} == want, name
+        assert not [k for k, v in env.items() if v is None], name
+        lines = env[cfg.COMPOSE_SETTINGS].splitlines()
+        assert len(lines) == len(want) and set(lines) == {f"{k}=${{{k}-}}" for k in want}, name
+
+
+def test_a_setting_from_the_environment_wins_and_an_unset_one_leaves_env_alone():
+    env = {"TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ME__DISPLAY_NAME": "Me", cfg.COMPOSE_SETTINGS:
+           "TEALEAVES__ME__DISPLAY_NAME=Sam\nTEALEAVES__TIMEZONE=\nTEALEAVES__FILTERS__EXCLUDE=[a,\n b=c]\nPOSTGRES_HOST=x\n"
+           "TEALEAVES_OIDC_ISSUER=https://sign-in.example.net/?a=b\n"}
+    cfg.take_compose_settings(env)
+    assert env.pop(cfg.COMPOSE_SETTINGS) and env == {
+        "TEALEAVES__TIMEZONE": "Europe/Berlin", "TEALEAVES__ME__DISPLAY_NAME": "Sam",
+        "TEALEAVES__FILTERS__EXCLUDE": "[a,\n b=c]\nPOSTGRES_HOST=x", "TEALEAVES_OIDC_ISSUER": "https://sign-in.example.net/?a=b"}
+    env = {"TEALEAVES__TIMEZONE": "UTC"}  # the older install has no such variable
+    cfg.take_compose_settings(env)
+    assert env == {"TEALEAVES__TIMEZONE": "UTC"}
+
+
+def test_every_command_takes_the_settings_from_compose(monkeypatch, tmp_path, capsys):
+    from tealeaves.__main__ import main
+    monkeypatch.setenv(cfg.COMPOSE_SETTINGS, "TEALEAVES__ME__DISPLAY_NAME=Sam\n")
+    monkeypatch.setenv("TEALEAVES__ME__DISPLAY_NAME", "Me")   # .env's
+    monkeypatch.setenv("TEALEAVES_CONFIG", str(tmp_path / "none.yaml"))
+    monkeypatch.setattr("tealeaves.db.tx", lambda: (_ for _ in ()).throw(OSError("no database here")))
+    main(["config", "env"])
+    assert "TEALEAVES__ME__DISPLAY_NAME=Sam" in capsys.readouterr().out
+
+
+def test_no_line_of_the_example_env_turns_its_note_into_a_value():
+    """Compose reads what follows an = and spaces as the value, a # included, so a key's note there became the key."""
+    switched_on = re.findall(r"^#? ?([A-Z][A-Za-z0-9_]*)=(.*)$", ENV.read_text(), re.M)
+    assert len(switched_on) > 50
+    for name, value in switched_on:
+        assert not value.strip().startswith("#"), name
 
 
 def test_the_example_env_has_each_key_empty_and_marked_and_the_admin_password_near_the_top():
     text = ENV.read_text()
     top, rest = text.split("You don't need to change anything below.")
     lines = dict(re.findall(r"^#? ?([A-Z][A-Z0-9_]*)=(.*)$", text, re.M))
-    for k in KEYS - {"BACKUP_AGE_RECIPIENT", "ADMIN_PASSWORD"}:   # a public key, and the one line that isn't commented out
-        value, _, note = lines[k].partition("#")
-        assert not value.strip() and note.strip().startswith("KEY"), k
+    note = ""
+    for line in text.splitlines():
+        if not (m := re.match(r"#? ?([A-Z][A-Z0-9_]*)=", line)):
+            note = line if not note.startswith("# KEY") or line.startswith("# KEY") or not line.startswith("# ") else note
+        elif m[1] in KEYS - {"BACKUP_AGE_RECIPIENT"}:   # a public key
+            assert lines[m[1]] == "" and note.startswith("# KEY"), m[1]
+        else:
+            assert not note.startswith("# KEY"), m[1]
     assert re.findall(r"^[A-Z].*", text, re.M) == ["ADMIN_PASSWORD="]   # never a default password
     assert "ADMIN_PASSWORD=" in top and "TEALEAVES_TAG" in rest
 

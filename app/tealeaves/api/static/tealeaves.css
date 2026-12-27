@@ -827,6 +827,8 @@ main.door .lede { font-size: 1.15rem; }
 .door-form button, .door-form a.button-link { min-height: 2.75rem; width: 100%; justify-content: center; margin-top: 0.9rem; }
 .door-form a.button-link.primary { background: var(--sencha); border-color: var(--sencha); color: var(--paper); }
 .door-form .key { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--ink-soft); }
+.door-form .folded { font-size: 0.85rem; color: var(--ink-soft); }
+.door-form .folded code { overflow-wrap: anywhere; }
 .door-form .or { display: flex; align-items: center; gap: 0.75rem; margin: 1.25rem 0 0; color: var(--ink-soft); font-size: 0.9rem; }
 .door-form .or::before, .door-form .or::after { content: ""; flex: 1; border-top: 1px solid var(--vein); }
 .menu .who { margin-top: 0.9rem; padding-top: 0.9rem; border-top: 1px solid var(--vein); font-size: 0.85rem; color: var(--ink-soft); }

@@ -14,7 +14,7 @@
 TELEGRAM_API_HASH=your api_hash</pre></div></li>
 <li><div><p>In the same folder, run:</p>
 <pre>docker compose up -d</pre></div></li>
-<li><p><a href="/import#telegram">Load this page again.</a> It should ask for your phone number.</p></li>
+<li><p><a href="/import">Load this page again.</a> It should ask for your phone number.</p></li>
 </ol>
 <details class="folded"><summary>If you run app/docker-compose.yml</summary>
 <p>That file reads keys from files. Put the <i>api_id</i> in <code>app/secrets/telegram_api_id</code> and the <i>api_hash</i> in <code>app/secrets/telegram_api_hash</code>, then run <code>docker compose restart api importer</code> in <code>app/</code>.</p></details>

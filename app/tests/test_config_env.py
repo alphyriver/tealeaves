@@ -279,32 +279,70 @@ def test_keys_takes_secrets_from_the_environment_and_these_win(tmp_path, capsys)
     src.mkdir()
     (src / "s3_access_key").write_text("from the folder\n")
     (src / "telegram_api_id").write_text("111")
-    env = {"S3_ACCESS_KEY": " from-env ", "PSEUDONYM_KEY": "restored-key", "ADMIN_PASSWORD": "a long password",
+    restored, another = keys.GENERATED["pseudonym.key"](), keys.GENERATED["pseudonym.key"]()
+    env = {"S3_ACCESS_KEY": " from-env ", "PSEUDONYM_KEY": restored, "ADMIN_PASSWORD": "a long password",
            "S3_SECRET_KEY": "", "PATH": "/bin"}
     assert keys.main(str(dest), str(src), env=env) == 0
     out = capsys.readouterr().out
     assert (dest / "s3_access_key").read_text() == "from-env" and (dest / "telegram_api_id").read_text() == "111"
-    assert (dest / "pseudonym.key").read_text() == "restored-key"
+    assert (dest / "pseudonym.key").read_text() == restored
     assert (dest / "admin_password").read_text() == "a long password"
     assert "set from the environment: pseudonym.key, admin_password, s3_access_key" in out
-    assert not any(v in out for v in ("from-env", "restored-key", "a long password", "111"))
-    assert (dest / keys.FROM_ENV).read_text() == "admin_password pseudonym.key s3_access_key"
+    assert not any(v in out for v in ("from-env", restored, "a long password", "111"))
     again = keys.prepare(dest, src, env=env)
     assert again == keys.Prepared()
 
     # a changed value takes effect, also of the admin password; the other made ones are kept, and the log says so
-    env |= {"S3_ACCESS_KEY": "new", "PSEUDONYM_KEY": "another", "ADMIN_PASSWORD": "another long one"}
+    env |= {"S3_ACCESS_KEY": "new", "PSEUDONYM_KEY": another, "ADMIN_PASSWORD": "another long one"}
     keys.main(str(dest), str(src), env=env)
     out = capsys.readouterr().out
     assert (dest / "s3_access_key").read_text() == "new" and (dest / "admin_password").read_text() == "another long one"
-    assert (dest / "pseudonym.key").read_text() == "restored-key"
+    assert (dest / "pseudonym.key").read_text() == restored
     assert "PSEUDONYM_KEY: another value is in use" in out and "ADMIN_PASSWORD" not in out
 
-    # taken out of the environment: the folder's value again, or none; the admin password stays, so sign-in still works
-    keys.prepare(dest, src, env={"TELEGRAM_API_HASH": "h"})
-    assert (dest / "s3_access_key").read_text() == "from the folder" and (dest / "admin_password").read_text() == "another long one"
-    keys.prepare(dest, src, env={})
-    assert (dest / "telegram_api_hash").read_text() == "" and (dest / keys.FROM_ENV).read_text() == ""
+
+def test_only_an_empty_line_removes_a_key_and_a_missing_one_leaves_it(tmp_path, capsys):
+    """A command run by hand has none of a deploy tool's variables. It mustn't erase the keys the tool gave."""
+    dest = tmp_path / "keys"
+    given = {"S3_ACCESS_KEY": "s3", "BACKUP_AGE_RECIPIENT": "age1x", "TELEGRAM_API_HASH": "h", "MCP_TOKEN": "t",
+             "ADMIN_PASSWORD": "a long password"}
+    keys.main(str(dest), env=given)
+    before = {p.name: p.read_text() for p in dest.iterdir()}
+    capsys.readouterr()
+    keys.main(str(dest), env={})
+    assert "nothing changed" in capsys.readouterr().out
+    assert {p.name: p.read_text() for p in dest.iterdir()} == before and before["backup_age_recipient"] == "age1x"
+    keys.main(str(dest), env={"S3_ACCESS_KEY": "", "ADMIN_PASSWORD": "", "POSTGRES_PASSWORD": ""})
+    assert "empty until you add it: s3_access_key\n" in capsys.readouterr().out
+    after = {p.name: p.read_text() for p in dest.iterdir()}
+    assert after == before | {"s3_access_key": ""}   # and a made one can't be removed
+
+    # with a file in ./secrets, an empty line leaves the file's value, as example.env's lines are empty when switched on
+    src = tmp_path / "supplied"
+    src.mkdir()
+    (src / "s3_access_key").write_text("from the folder")
+    keys.main(str(dest), str(src), env={"S3_ACCESS_KEY": ""})
+    assert (dest / "s3_access_key").read_text() == "from the folder"
+
+
+def test_a_value_that_cant_be_meant_is_refused_by_name_before_anything_is_written(tmp_path, capsys):
+    """A made key is kept for good, so a comment or half a key from the first start would stay."""
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    fine = keys.GENERATED["session.key"]()
+    for env, said in (
+            ({"MCP_TOKEN": "# KEY, one token for every app"}, "MCP_TOKEN is a comment, not a value"),
+            ({"POSTGRES_PASSWORD": "#KEY"}, "POSTGRES_PASSWORD is a comment, not a value"),
+            ({"PSEUDONYM_KEY": fine[:-4], "SESSION_KEY": fine}, "PSEUDONYM_KEY isn't a key tealeaves can use"),
+            ({"SESSION_KEY": "a long password"}, "SESSION_KEY isn't a key tealeaves can use")):
+        assert keys.main(str(dest), str(src), env={"S3_ACCESS_KEY": "s3", **env}) == 1
+        out = capsys.readouterr().out
+        assert said in out and "No key was changed" in out and not dest.exists()
+        assert not any(v in out for v in (fine[:-4], "one token", "a long password", "s3,"))
+    (src / "pseudonym.key").write_text("half a key")   # a restore from a file is held to the same
+    assert keys.main(str(dest), str(src)) == 1 and "The file pseudonym.key isn't a key" in capsys.readouterr().out
+    assert keys.main(str(dest), str(src), env={"PSEUDONYM_KEY": fine}) == 0   # the environment wins, and a key in use
+    assert keys.main(str(dest), str(src)) == 0 and (dest / "pseudonym.key").read_text() == fine
 
 
 def test_a_too_short_admin_password_never_replaces_one_that_works(tmp_path, capsys, monkeypatch):
@@ -364,12 +402,13 @@ def test_a_new_install_has_no_server_token_and_an_old_one_keeps_its_own(tmp_path
 def test_keys_restores_a_made_secret_from_the_folder_and_prints_only_names(tmp_path, capsys):
     src = tmp_path / "supplied"
     src.mkdir()
-    (src / "pseudonym.key").write_text("restored-key\n")
+    restored = keys.GENERATED["pseudonym.key"]()
+    (src / "pseudonym.key").write_text(restored + "\n")
     assert keys.main(str(tmp_path / "keys"), str(src)) == 0
     out = capsys.readouterr().out
-    assert (tmp_path / "keys" / "pseudonym.key").read_text() == "restored-key"
+    assert (tmp_path / "keys" / "pseudonym.key").read_text() == restored
     assert "copied from" in out and "pseudonym.key" in out
-    assert "restored-key" not in out
+    assert restored not in out
     for name in keys.GENERATED:
         assert (tmp_path / "keys" / name).read_text().strip() not in out
     keys.main(str(tmp_path / "keys"), str(src))

@@ -96,7 +96,12 @@ folder may not be writable for user 999.
 
 **The admin password is lost, or is refused.** `docker compose exec api cat /run/secrets/tealeaves/admin_password` prints the one
 in use. To set another, change `ADMIN_PASSWORD` in `.env` (at least 12 characters) and run `docker compose up -d`.
-`docker compose logs keys` says when the one you set is too short.
+`docker compose logs keys` says when the one you set is too short. Two setups keep it elsewhere:
+
+- **With `app/docker-compose.yml`**, it is the file `app/secrets/admin_password`. Write another there, then run
+    `docker compose restart api` in `app/`.
+- **The demo** makes its own. In the `docker` folder, `docker compose -f docker-compose.demo.yml exec demo cat
+    /data/secrets/admin_password` prints it.
 
 **No admin can sign in**, for example because single sign-on is broken and the built-in admin is off. From the server, bring the
 built-in admin back:
