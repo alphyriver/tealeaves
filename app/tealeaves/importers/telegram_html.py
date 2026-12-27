@@ -25,7 +25,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
-from .common import ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import, write_chats
+from .common import ImportStats, ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import, write_chats
 
 log = logging.getLogger(__name__)
 
@@ -278,12 +278,13 @@ def import_dir(conn, root: Path, c: cfg.Config) -> dict:
         return {"import_id": iid, "status": "duplicate", "messages_new": 0}
     iid = start_import(conn, "telegram", "desktop_html", root.name, fh)
     conn.commit()
+    stats = ImportStats()
     try:
         tz = cfg.tz(c)
         chats, me_id = parse_html_export(root, tz, c.get("me.names") or [])
         if me_id is None:
             log.warning("HTML export: could not tell which sender is you; set me.names in the settings")
-        stats = write_chats(conn, "telegram", "desktop_html", chats, me_id, iid, c)
+        write_chats(conn, "telegram", "desktop_html", chats, me_id, iid, c, stats)
         finish_import(conn, iid, stats, "done")
         queue_post_import(conn, iid, stats)
         conn.commit()
@@ -292,6 +293,7 @@ def import_dir(conn, root: Path, c: cfg.Config) -> dict:
                 "chats_skipped": stats.chats_skipped, "owner_known": me_id is not None}
     except Exception as e:
         conn.rollback()
-        finish_import(conn, iid, None, "failed", repr(e)[:2000])
+        # The chats before the one that failed are stored, so they count
+        finish_import(conn, iid, stats if stats.chats or stats.skipped else None, "failed", repr(e)[:2000])
         conn.commit()
         raise
