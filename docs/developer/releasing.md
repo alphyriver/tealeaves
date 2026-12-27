@@ -4,9 +4,9 @@ A release is a version number, a git tag `vX.Y.Z` on main, a GitHub release, and
 
 | Image | What it is |
 |---|---|
-| `ghcr.io/alphyriver/tealeaves/app` | The `base` target: importer, API, MCP server |
-| `ghcr.io/alphyriver/tealeaves/app-gpu` | The `gpu` target: the worker, with PyTorch for CUDA 13.2 |
-| `ghcr.io/alphyriver/tealeaves/app-postgres` | Postgres 19 with pgvector (`app/postgres`, [Postgres](../install/postgres.md)) |
+| `ghcr.io/kissahq/tealeaves/app` | The `base` target: importer, API, MCP server |
+| `ghcr.io/kissahq/tealeaves/app-gpu` | The `gpu` target: the worker, with PyTorch for CUDA 13.2 |
+| `ghcr.io/kissahq/tealeaves/app-postgres` | Postgres 19 with pgvector (`app/postgres`, [Postgres](../install/postgres.md)) |
 
 Each app image has the commit it was built from baked in as `TEALEAVES_COMMIT`, so every analysis run records exactly which code produced it.
 
@@ -15,22 +15,29 @@ Each app image has the commit it was built from baked in as `TEALEAVES_COMMIT`, 
 Releases are made by [release-please](https://github.com/googleapis/release-please) from the commit messages on main, which follow [Conventional Commits](https://www.conventionalcommits.org/).
 
 1. You merge pull requests as usual. CI runs on each: unit tests, the version check, `docker compose config`, and a build of the base image. The **Security** workflow runs too (see [Security checks](#security-checks)).
-2. After each merge, the **Release** workflow runs the CI checks and the security checks on main and then release-please, which keeps one **release pull request** open, titled `chore(main): release X.Y.Z`. It picks the next version from the commit types since the last release, bumps the version in `app/pyproject.toml`, `app/tealeaves/__init__.py`, `app/docker-compose.yml`, `docker/docker-compose.yml` and `docker/example.env`, and adds the release notes to [CHANGELOG.md](../../CHANGELOG.md). Each later merge updates it.
+2. After each merge, the **Release** workflow runs the CI checks and the security checks on main and then release-please, which keeps one **release pull request** open, titled `chore(main): release X.Y.Z`. It picks the next version from the commit types since the last release, bumps the version in `app/pyproject.toml`, `app/tealeaves/__init__.py`, `app/docker-compose.yml`, `docker/docker-compose.yml`, `docker/example.env` and `zensical.toml`, and adds the release notes to [CHANGELOG.md on GitHub](https://github.com/kissahq/tealeaves/blob/main/CHANGELOG.md). Each later merge updates it.
 3. When you want to release, merge the release pull request. The workflow then:
-   - tags the commit `vX.Y.Z` and creates a draft GitHub release with those notes,
-   - builds the three images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
-   - builds them reproducibly (`SOURCE_DATE_EPOCH` fixed at 2025-01-01, timestamps rewritten), so a layer whose files didn't change keeps its digest and the server pulls only what changed: usually the app's code, a few MB, not the 7 GB PyTorch layer. The images' own creation date therefore reads 2025-01-01; the `org.opencontainers.image.created` label has the real time,
-   - adds the image digests to the notes, and `docker-compose.yml` and `example.env` for the [install guide](../install/install.md) (and the first also as `compose.yaml`, its name in 0.12.0), and publishes the release.
+    - tags the commit `vX.Y.Z` and creates a draft GitHub release with those notes,
+    - builds the three images from that commit, from scratch, and pushes them tagged `X.Y.Z`, `X.Y`, `latest` and `sha-<commit>`, with an SBOM and build provenance attached,
+    - builds them reproducibly (`SOURCE_DATE_EPOCH` fixed at 2025-01-01, timestamps rewritten), so a layer whose files didn't change keeps its digest and the server pulls only what changed: usually the app's code, a few MB, not the 7 GB PyTorch layer. The images' own creation date therefore reads 2025-01-01; the `org.opencontainers.image.created` label has the real time,
+    - adds the image digests to the notes, and `docker-compose.yml` and `example.env` for the [install guide](../install/install.md) (and the first also as `compose.yaml`, its name in 0.12.0), and publishes the release,
+    - builds the [docs website](https://tealeaves.pages.dev/) from the tag and publishes it.
 
 Nothing is released until you merge the release pull request, so you choose when. The release stays a draft until the images are pushed. If a run fails partway, re-run its failed jobs from the Actions tab; release-please won't make the release twice.
 
-The version check (`python3 app/tools/release.py check`) runs in CI and fails if those five files and `.release-please-manifest.json` disagree. Don't bump versions by hand.
+The version check (`python3 app/tools/release.py check`) runs in CI and fails if those six files and `.release-please-manifest.json` disagree. Don't bump versions by hand.
+
+## The docs website
+
+The Release workflow publishes it to Cloudflare Pages after each release, from the release's tag, so it describes the version people run and not `main`. The job uses the `docs-site` environment, which only `main` can use and which holds `CLOUDFLARE_ACCOUNT_ID` and `CLOUDFLARE_API_TOKEN` (a token that can only edit Pages). Without the token, the job says so and publishes nothing, and the release is out all the same.
+
+To publish it again, run the Release workflow by hand with the release's tag in `docs_tag`; nothing else runs then. With `main` there, it makes a preview at an address of its own, which the job's log shows, and the website stays as it is. The version of wrangler, Cloudflare's tool, is in the workflow; Dependabot doesn't update it.
 
 ## Security checks
 
 The **Security** workflow (`.github/workflows/security.yml`, #159) runs on every pull request and push to main, every Monday (new advisories appear without a code change), and inside the Release workflow, so nothing is released while it fails:
 
-- **Dependency audit:** `pip-audit` over the lock files (`app/requirements/image.txt`, `test.txt`, and `audit.txt`, its own tools). They are pinned with hashes, so nothing is resolved. Any known vulnerability fails, since PyPI advisories often carry no severity.
+- **Dependency audit:** `pip-audit` over the lock files (`app/requirements/image.txt`, `test.txt`, `audit.txt`, its own tools, and `docs.txt`, for the docs website). They are pinned with hashes, so nothing is resolved. Any known vulnerability fails, since PyPI advisories often carry no severity.
 - **Image scan:** Trivy over the base and Postgres images, built from the pull request. It fails on a HIGH or CRITICAL finding that has a fixed version; findings with no fix yet are counted in the job summary but don't fail. The Postgres image runs `apt-get upgrade` when it is built, so Debian's fixes since the base image are in. The GPU image is only built at release, so the Release workflow scans it after the push, as a report.
 - **Secret scan:** gitleaks over a pull request's own commits, or the whole history on main and on the weekly run. Found values are redacted in the log.
 
@@ -52,7 +59,9 @@ release-please reads the messages of the commits on main. Squash merging uses th
 
 Use **feat** for new features, new metrics, a database migration, or anything that changes results or needs a config change on the server, and **fix** or **docs** for changes that leave results and setup as they were. A scope is optional (`feat(import): ...`). A metric definition change also bumps its own version (for example `STATS_VERSION`), which run records keep separately.
 
-To release a specific version, put `Release-As: 0.3.0` in the body of a commit on main. A patch milestone such as 0.10.1 that carries a `feat` needs this, because release-please would otherwise make it the next minor version. To reword the notes, edit them in the release pull request's description just before you merge it, and in `CHANGELOG.md` on its branch to match. The GitHub release takes its notes from the description, and release-please rewrites both whenever another merge updates the pull request.
+Until 1.0.0 there are minor releases only, one for each milestone. release-please works out the number, so don't use its `Release-As` footer to choose another, and leave its files alone in other pull requests. 1.0.0 is the exception, because release-please stays below it whatever the commits are: when the owner decides to release it, `Release-As: 1.0.0` goes in the body of a commit on main. A milestone with one `feat` in it is a minor release; if the release pull request shows a patch number, nothing merged since the last release was a feature, and the owner decides whether to wait for one.
+
+To reword the notes, edit them in the release pull request's description just before you merge it, and in `CHANGELOG.md` on its branch to match. The GitHub release takes its notes from the description, and release-please rewrites both whenever another merge updates the pull request.
 
 The 0.7.0 notes need one such edit. Most of their entries were merged before the repository was rebuilt on 2026-12-21, so their `(#N)` numbers are from the earlier, private repository and link to nothing or the wrong item here. Just before merging the 0.7.0 release pull request, run `python3 app/tools/fix_changelog_links.py CHANGELOG.md` on its branch, and pass its description through the same script with `-` to read standard input. The script turns those numbers into "archived PR N" and leaves later ones as they are, and running it again changes nothing. Releases after 0.7.0 don't need it.
 
@@ -77,6 +86,8 @@ The repository is public and set up as below. The list says where each setting l
 - **Squash merging only, with the pull request title.** Settings > General > Pull Requests: squash merging is the only method, its commit title is the **Pull request title** and its message is blank, and branches are deleted after merging. Each merge leaves one conventional commit on main.
 - **main takes only pull requests with green checks.** Settings > Rules > Rulesets, the branch ruleset `main`: changes arrive only as squash-merged pull requests, with linear history, no force pushes and no deletion. Four checks must pass: **Tests and version check**, **Backup and restore**, **Base image builds** and **Page screenshots**. No approving review is required. Repository admins can bypass the ruleset, but only when merging a pull request.
 - **The release pull request and the required checks.** GitHub doesn't run CI on pull requests opened with a workflow's own token, so the release pull request gets none of the four checks. Either an admin merges it through the bypass, or a fine-grained personal access token is added as the secret `RELEASE_PLEASE_TOKEN`, limited to this repository with Contents and Pull requests read and write. The workflow uses that token in place of its own when it's there, and then CI runs on the release pull request. Either way, the Release workflow runs the checks on main again before release-please tags the release.
+- **Screenshots go to a repository of their own.** The Screenshots workflow commits to `tealeaves-screenshots` of the same owner, on `main`, with an SSH key: its public half is a deploy key with write access there, and its private half is the Actions secret `SCREENSHOTS_DEPLOY_KEY` here. It can write to nothing else. Without the secret, as in a fork, the pictures are only in the run's artifacts.
+- **The images are public.** An organisation's packages start private, so the first images published under a new owner can't be pulled by anyone else. Publish a [pre-release](#trying-a-release-before-it-is-published) first, then open the organisation's Packages page and, for each of `tealeaves/app`, `tealeaves/app-gpu` and `tealeaves/app-postgres`, choose Package settings > Change visibility > **Public**. `docker logout ghcr.io` and then `docker pull` shows that it worked. Do this before the release itself, which becomes the latest one as soon as its images are pushed.
 - **Release tags can't be moved or deleted.** Settings > Rules > Rulesets, the tag ruleset `release tags` on `refs/tags/v*`: updates, deletions and force pushes are blocked. Creating tags is allowed, because the Release and pre-release workflows create them.
 - **Releases are immutable.** Settings > General > Releases: release immutability is on. Once a release or pre-release is published, its tag and files can't change and its tag can't be used again; the notes stay editable. So a pre-release number is never reused: if a `-rc.N` run fails after its release was created, run the next number.
 - **Secret scanning with push protection.** Settings > Advanced Security: secret scanning is on, and push protection blocks a push that contains a recognised secret. Dependabot security updates are on, and CodeQL's default setup checks the Python, the JavaScript and the workflows on every pull request. Its checks aren't among the required four.

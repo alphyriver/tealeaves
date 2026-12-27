@@ -81,7 +81,7 @@ def test_an_install_that_had_data_never_sees_the_list_and_closing_it_puts_it_awa
 
 
 def test_each_state_says_what_it_waits_for_or_what_to_do(conn):
-    from tealeaves import health, jobs
+    from tealeaves import health, jobs, readiness
     assert _parts(conn)["chats"] == ("Not set up", "Nothing has come in yet.")
     assert _parts(conn)["mood"] == ("Waiting", "For your first chats.") and _parts(conn)["ask"] == ("Waiting", "For the first summaries.")
     _seeded(conn)
@@ -92,10 +92,9 @@ def test_each_state_says_what_it_waits_for_or_what_to_do(conn):
     _job(conn, "topics", "waiting_gate")
     assert _parts(conn)["readings"] == ("Waiting", "For every privacy check to pass.")
     _job(conn, "topics", "pending", "p")
-    assert _parts(conn)["readings"] == ("Waiting", "For the worker, which isn't running. Start the worker service.")
+    assert _parts(conn)["readings"] == ("Waiting", readiness.NO_WORKER)
     lock = jobs.take_worker_lock()
     assert lock is not None and _parts(conn)["readings"] == ("Waiting", "For the worker, which takes one job at a time.")
-    lock.close()
     _job(conn, "open_loops", "failed", "f")
     assert _parts(conn)["readings"] == ("Failed", "1 job failed. Status says why, and lets you try again.")
     _job(conn, "open_loops", "done", "f")  # the same work done since: nothing to look at
@@ -104,6 +103,57 @@ def test_each_state_says_what_it_waits_for_or_what_to_do(conn):
     assert _parts(conn)["readings"] == ("Waiting", "For the model server, which isn't answering. The worker tries it again every minute.")
     _job(conn, "session_summary", "running", "r")
     assert _parts(conn)["readings"] == ("Working", "Running now, with 1 more to go.")
+    lock.close()
+    assert _parts(conn)["readings"] == ("Waiting", readiness.NO_WORKER)  # it stopped in the middle of that job
+
+
+def test_a_waiting_job_says_what_really_holds_it(conn, monkeypatch):
+    from tealeaves import health, jobs, readiness
+    from tealeaves.privacy import gate
+    _seeded(conn)
+    conn.execute("DELETE FROM jobs")
+    _job(conn, "post_import", "pending", "i")  # the first step of a new chat, before there is a job for a model
+    assert _parts(conn)["mood"] == _parts(conn)["readings"] == ("Waiting", readiness.NO_WORKER)
+    monkeypatch.setattr(jobs, "worker_runs", lambda conn: True)
+    monkeypatch.setattr("tealeaves.rebuild.in_llm_hours", lambda c: False)
+    assert _parts(conn)["readings"][1].startswith("For the hours set for analysis") and "one job at a time" in _parts(conn)["mood"][1]
+    monkeypatch.setattr(gate, "unchecked", lambda conn: True)
+    assert _parts(conn)["readings"][1].startswith("For the name check") and "one job at a time" in _parts(conn)["mood"][1]
+    monkeypatch.setattr(jobs, "gpu_hold", lambda conn: {"by": "training"})
+    assert "has the GPU" in _parts(conn)["readings"][1] and "has the GPU" in _parts(conn)["mood"][1]
+    conn.execute("DELETE FROM jobs")
+    assert _parts(conn)["readings"][0] == _parts(conn)["ask"][0] == "Ready"
+    _job(conn, "ask", "failed", "a")
+    assert _parts(conn)["ask"][0] == "Failed"
+    _job(conn, "ask", "done", "b")  # another question, answered since
+    assert _parts(conn)["ask"][0] == "Ready"
+    health.mark_down(conn, "refused")
+    assert _parts(conn)["readings"][0] == _parts(conn)["ask"][0] == "Waiting"
+    assert _parts(conn)["mood"] == ("Waiting", "For new messages.")  # no language model is asked for it
+
+
+def test_models_at_an_outside_address_and_everyone_read(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves import db, readiness
+    from tealeaves.privacy import gate
+    conn.execute("INSERT INTO imports (platform, source, status) VALUES ('telegram', 'api', 'failed')")
+    assert _parts(conn)["chats"] == ("Failed", "The last import failed.")
+    db.note_first_start(conn)
+    cfg.set_state(conn, readiness.LIST, "open")
+    _seeded(conn)
+    monkeypatch.setattr(gate, "reader_outside", lambda c: True)
+    monkeypatch.setattr(gate, "embedding_refused", lambda conn, c: "outside")
+    got = _parts(conn)
+    assert got["outside"] == ("Turned off", readiness.OWN_OUTSIDE)
+    assert got["search"] == got["ask"] == ("Failed", readiness.REFUSED)
+    conn.execute("DELETE FROM jobs")
+    conn.execute("DELETE FROM findings")
+    conn.execute("UPDATE persons SET tracked = false")
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__TRACKED_ONLY_LLM", "false")
+    assert _parts(conn)["readings"] == ("Waiting", "For the worker to start.")
+    c = cfg.Config.load(conn)
+    steps = {s["key"]: s for s in readiness.setup(conn, c, lambda: readiness.parts(conn, c, NONE))["steps"]}
+    assert steps["track"]["done"] and "Everyone you talk to one to one is read" in steps["track"]["text"]
 
 
 def test_someone_to_track_and_a_switched_off_part_are_said(conn, monkeypatch):
@@ -126,6 +176,7 @@ def test_someone_to_track_and_a_switched_off_part_are_said(conn, monkeypatch):
 
 @pytest.mark.parametrize("backup, word, text", [
     ({"kind": "running"}, "Working", "The first backup is running now."),
+    ({"kind": "weekly", "last_ok": "today at 02:30", "error": "full"}, "Ready", "The last one finished today at 02:30. Its weekly copy"),
     ({"kind": "stale", "days": 9}, "Failed", "The newest one is 9 days old."),
     ({"kind": "failed", "error": "no space left"}, "Failed", "The last one failed: no space left.")])
 def test_backups_use_the_same_words(conn, backup, word, text):

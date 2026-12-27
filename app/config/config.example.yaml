@@ -6,7 +6,7 @@ me:
   display_name: "Me"            # your name as these pages show it; anything sent out says Self
   telegram_user_id: null        # only needed for single-chat exports; full exports carry it
   names: []                     # your display name(s), for group chats in HTML exports (no user ids there)
-timezone: UTC                   # an IANA name such as America/New_York, Europe/Berlin or Asia/Singapore
+# timezone: Europe/Berlin       # an IANA name such as America/New_York or Asia/Singapore; UTC while none is set
 
 import:
   inbox_dir: /data/inbox        # drop result.json, an export folder or its .zip here (./data/inbox on the server)
@@ -93,13 +93,15 @@ llm:
   # thinking: off                   # for a model that thinks by default
 
 metrics:
-  victoriametrics_url: http://victoriametrics:8428   # your existing VM, e.g. http://192.168.1.10:8428
+  victoriametrics_url: ""        # where the figures for the dashboards go, e.g. http://victoriametrics:8428 for the
+                                 # stack's own (--profile obs) or http://192.168.1.10:8428; empty sends nothing
 
 mcp:
   enabled: true
   # public_url: https://tealeaves-mcp.example.com/mcp   # the address apps use, shown on the Apps page
   # internal_url: http://mcp:8081   # where tealeaves reaches it inside the stack; the Apps page asks its /healthz
   calls_keep_days: 180          # each call's record (tool, token, size) is kept this long; 0 keeps them all (#252)
+  server_token: true            # whether the mcp_token secret, if there is one, works for apps; the Apps page can turn it off
 
 exports:
   runs_dir: /data/runs          # `tealeaves export-run N` and the Export button write Parquet files here (./data/runs on the server)

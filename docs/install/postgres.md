@@ -1,12 +1,12 @@
 # Postgres
 
-tealeaves keeps everything in one Postgres 19 database. The postgres service runs the tealeaves Postgres image (`app/postgres`, released as `ghcr.io/alphyriver/tealeaves/app-postgres`): Postgres 19 with pgvector, the roles a restore needs, and the tools the [nightly backup](../guides/backups.md) uses. Its data is in a Docker volume mounted at `/var/lib/postgresql`, and Postgres keeps its files in `19/docker` under that folder.
+tealeaves keeps everything in one Postgres 19 database. The postgres service runs the tealeaves Postgres image (`app/postgres`, released as `ghcr.io/kissahq/tealeaves/app-postgres`): Postgres 19 with pgvector, the roles a restore needs, and the tools the [nightly backup](../guides/backups.md) uses. Its data is in a Docker volume mounted at `/var/lib/postgresql`, and Postgres keeps its files in `19/docker` under that folder.
 
 ## Coming from 0.6.0 or older
 
 tealeaves 0.6.0 and older kept its data in Postgres 16, which Postgres 19 can't read. 0.11.0 is the last version that upgrades that data, so such an install takes two steps: first to 0.11.0, then to a newer version. An install that has run 0.6.1 or later was upgraded then, and needs nothing.
 
-1. Move to 0.11.0 and upgrade the data, as [its instructions](https://github.com/alphyriver/tealeaves/blob/v0.11.0/docs/upgrading-postgres.md) describe. They also cover rolling back.
+1. Move to 0.11.0 and upgrade the data, as [its instructions on GitHub](https://github.com/kissahq/tealeaves/blob/v0.11.0/docs/upgrading-postgres.md) describe. They also cover rolling back.
 2. Open tealeaves 0.11.0 and check that your chats are there.
 3. Update to the newer version as usual.
 

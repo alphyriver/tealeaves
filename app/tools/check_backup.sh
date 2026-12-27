@@ -3,9 +3,10 @@
 # the backups. Starts the tealeaves Postgres image with a synthetic export and embeddings, runs the backup service's
 # `once` with a key made here, decrypts the backup, restores it into a new database on the same server and checks
 # the row counts and the vector index; restores it again on a second, empty server, as on a new machine (#276), and
-# checks the dashboards' access, signing in, the counts and an import there; checks that old copies are pruned; then
-# checks that a night without a key, or with a post-quantum key, is recorded as failed and writes no file. Needs
-# docker and the app installed (pip install ".[test]"). Run from the app folder. PG_IMAGE skips the build.
+# checks the dashboards' access, signing in, the counts and an import there; checks that old copies are pruned and that
+# a backup by hand works after a nightly one; then checks that a night whose file can't be put in place, whose folder
+# can't be written, without a key, or with a post-quantum key, is recorded as failed and leaves the copies as they were. Needs docker and the app installed (pip install ".[test]"). Run from the app
+# folder. PG_IMAGE skips the build.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -14,7 +15,7 @@ WORK=$(mktemp -d)
 PORT=${PORT:-55433}
 PORT2=${PORT2:-$((PORT + 1))}   # the second, empty server
 cleanup() {
-  docker rm -fv "$RUN-db" "$RUN-new" >/dev/null 2>&1 || true
+  docker rm -fv "$RUN-db" "$RUN-new" "$RUN-nightly" >/dev/null 2>&1 || true
   docker network rm "$RUN" >/dev/null 2>&1 || true
   docker run --rm -v "$WORK:/work" --entrypoint rm "$PG_IMAGE" -rf /work/backups /work/key.txt >/dev/null 2>&1 || true
   rm -rf "$WORK"
@@ -152,6 +153,29 @@ DATABASE_URL=$NEW_URL python3 -m tealeaves import-file "$WORK/later.json" >/dev/
   || { echo "an import on the new server added no messages"; exit 1; }
 docker rm -fv "$RUN-new" >/dev/null
 
+echo "== The service says when it runs, by its own clock"
+# a zone this image has, one written as its own hours, and one it hasn't, though other systems do: that one is UTC here
+while read -r TZ_SET KNOWN READ_AS; do
+  psql_db tealeaves "DELETE FROM settings WHERE key = 'state.backup_schedule'" >/dev/null
+  docker run -d --name "$RUN-nightly" --network "$RUN" --user 999:999 --group-add 10001 -e PGHOST=postgres \
+    -e TZ="$TZ_SET" -e BACKUP_AT=04:15 -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
+    -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" \
+    -v "$WORK/backups:/backups" --entrypoint tealeaves-backup.sh "$PG_IMAGE" run >/dev/null
+  SAID=
+  for _ in $(seq 1 30); do
+    SAID=$(psql_db tealeaves "SELECT concat_ws(' ', value->>'at', value->>'tz', value->>'known',
+        to_char(to_timestamp((value->>'next')::bigint) AT TIME ZONE '$READ_AS', 'HH24:MI'))
+      FROM settings WHERE key = 'state.backup_schedule'")
+    [ -n "$SAID" ] && break; sleep 1
+  done
+  docker rm -fv "$RUN-nightly" >/dev/null
+  [ "$SAID" = "04:15 $TZ_SET $KNOWN 04:15" ] || { echo "the backup service didn't record when it runs at TZ=$TZ_SET: $SAID"; exit 1; }
+done <<'ZONES'
+Europe/Berlin true Europe/Berlin
+JST-9 true Asia/Tokyo
+US/Eastern false UTC
+ZONES
+
 echo "== Only the newest 7 daily and 4 weekly copies stay"
 in_backups '
   for d in 01 02 03 04 05 06 07 08; do touch -d "2026-01-$d" "/backups/daily/tealeaves-2026-01-$d-0230.dump.age"; done
@@ -166,6 +190,47 @@ echo "== A run stopped halfway leaves nothing behind"
 in_backups "su postgres -s /bin/sh -c 'umask 077; echo partial > /backups/daily/.tealeaves-2026-01-09-023000.dump.age.part'"
 backup
 in_backups "[ -z \"\$(find /backups/daily -name '*.part')\" ]" || { echo "a leftover .part file was kept"; exit 1; }
+
+echo "== A backup by hand beside the service, after its nightly one"
+# The service's own waiting: its first night comes at once, and the next as late as ever.
+printf '%s\n' '#!/bin/sh' '[ -e /tmp/slept ] && exec /usr/bin/sleep "$@"' ': > /tmp/slept' > "$WORK/sleep"
+chmod 755 "$WORK/sleep"
+docker run -d --name "$RUN-nightly" --network "$RUN" --user 999:999 --group-add 10001 -e PGHOST=postgres -e TZ=UTC \
+  -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
+  -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" \
+  -v "$WORK/secrets/backup_age_recipient:/run/secrets/tealeaves/backup_age_recipient:ro" \
+  -v "$WORK/sleep:/usr/local/bin/sleep:ro" \
+  -v "$WORK/backups:/backups" --entrypoint tealeaves-backup.sh "$PG_IMAGE" run >/dev/null
+nightly_done() { [[ "$(docker logs "$RUN-nightly" 2>&1)" == *"backed up to"* ]]; }
+for _ in $(seq 1 60); do nightly_done && break; sleep 1; done
+nightly_done || { docker logs "$RUN-nightly"; echo "the service made no nightly backup"; exit 1; }
+docker exec "$RUN-nightly" tealeaves-backup.sh once || { echo "a backup by hand was refused after the nightly one"; exit 1; }
+docker rm -fv "$RUN-nightly" >/dev/null
+
+echo "== Nights whose file can't be put in place, and whose folder can't be written"
+FILES=$(in_backups "find /backups -type f | wc -l")
+printf '%s\n' '#!/bin/sh' 'exit 1' > "$WORK/mv"
+chmod 755 "$WORK/mv"
+nightly_failed() {  # $1 the reason to be recorded, then what makes the service's first night fail
+  local why=$1 got=; shift
+  docker run -d --name "$RUN-nightly" --network "$RUN" --user 999:999 --group-add 10001 -e PGHOST=postgres -e TZ=UTC \
+    -e POSTGRES_PASSWORD_FILE=/run/secrets/tealeaves/postgres_password \
+    -v "$WORK/secrets/postgres_password:/run/secrets/tealeaves/postgres_password:ro" \
+    -v "$WORK/secrets/backup_age_recipient:/run/secrets/tealeaves/backup_age_recipient:ro" \
+    -v "$WORK/sleep:/usr/local/bin/sleep:ro" "$@" --entrypoint tealeaves-backup.sh "$PG_IMAGE" run >/dev/null
+  for _ in $(seq 1 60); do
+    got=$(psql_db tealeaves "SELECT status || ': ' || error FROM backups WHERE id > $LAST AND status <> 'running'")
+    [ -n "$got" ] && break; sleep 1
+  done
+  docker logs "$RUN-nightly" 2>&1 | tail -n 3
+  docker rm -fv "$RUN-nightly" >/dev/null
+  [ "$got" = "failed: $why" ] || { echo "the night was recorded as: ${got:-nothing}"; exit 1; }
+}
+LAST=$(psql_db tealeaves "SELECT max(id) FROM backups")
+nightly_failed "the finished backup couldn't be put in /backups/daily" -v "$WORK/backups:/backups" -v "$WORK/mv:/usr/local/bin/mv:ro"
+LAST=$(psql_db tealeaves "SELECT max(id) FROM backups")
+nightly_failed "/backups/.lock can't be written" -v "$WORK/backups:/backups:ro"
+[ "$(in_backups "find /backups -type f | wc -l")" = "$FILES" ] || { echo "a night that failed changed the copies"; exit 1; }
 
 echo "== A night without a key"
 : > "$WORK/secrets/backup_age_recipient"   # empty, as tools/make_secrets.sh leaves it
@@ -185,5 +250,5 @@ echo 'age1pq1qqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqqq' > "$WORK/s
 echo "Backup check passed: the backup is encrypted and only the postgres user's, kept daily and weekly, recorded with"
 echo "its size, restores to the same data with a working vector index, restores on a new, empty server where the"
 echo "dashboards read counts but no message text, signing in shows the counts and an import runs, old copies are"
-echo "pruned to 7 daily and 4 weekly, a run stopped halfway leaves nothing behind, and a night without a key, or with a"
-echo "post-quantum key, is recorded as failed with no file."
+echo "pruned to 7 daily and 4 weekly, a run stopped halfway leaves nothing behind, one by hand works after a nightly one,"
+echo "and a night that can't write its file, without a key, or with a post-quantum key, is recorded as failed with no file."

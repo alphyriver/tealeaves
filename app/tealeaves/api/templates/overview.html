@@ -5,7 +5,7 @@
 <p>tealeaves reads your chats on this server and draws how your conversations change over time. Start by connecting
 Telegram, or by uploading an export of one chat.</p>
 <div class="acts">{% if o.creds %}<a class="button-link primary-link" href="/import#telegram">Connect Telegram</a>{% endif %}<a class="button-link" href="/import#upload">Upload an export</a></div>
-{% if not o.creds %}<p class="muted">Connecting Telegram needs API access set up on the server first (see the README), so uploading an export is the way in for now.</p>{% endif %}
+{% if not o.creds %}<p class="muted">Connecting Telegram needs API access set up on the server first, so uploading an export is the way in for now. <a href="/import#telegram">Set up API access</a>.</p>{% endif %}
 </div>
 {% else %}
 <p class="lede" data-key="lede">What is left to follow up, what you last talked about, and what changed {% if o.first %}in the last 7 days{% else %}since you last looked, on {{ o.since.strftime('%A %-d %B') }}{% endif %}.</p>
@@ -47,7 +47,7 @@ Telegram, or by uploading an export of one chat.</p>
 <div class="titled"><h2 id="ov-recent">Recent conversations</h2>{% if o.recent|selectattr('summary')|list %}{{ tagged(o.checked.recent.tag) }}{% endif %}</div>
 <p class="key">The newest one-to-one conversation with each person you talked to last.</p>
 {% for r in o.recent %}<div class="ov-who"><a class="name" href="/people/{{ r.pid }}">{{ r.name }}</a>
-<div><p>{% if r.summary %}{{ r.summary }}{% elif r.tracked %}Not summarised yet.{% else %}Not summarised, as you don't track {{ r.name }}.{% endif %}</p><p class="muted">{{ r.at.strftime('%-d %b %Y') }}, {{ '{:,}'.format(r.messages) }} message{{ 's' if r.messages != 1 }}. {% if r.summary %}{{ summary_read(r.read) }}{% endif %} {{ read_it(r.sid, r.at) }}</p></div></div>
+<div><p>{% if r.summary %}{{ r.summary }}{% elif r.left_out %}Not summarised, as you don't track {{ r.name }}.{% elif r.coming %}Not summarised yet.{% else %}Not summarised.{% endif %}</p><p class="muted">{{ r.at.strftime('%-d %b %Y') }}, {{ '{:,}'.format(r.messages) }} message{{ 's' if r.messages != 1 }}. {% if r.summary %}{{ summary_read(r.read) }}{% endif %} {{ read_it(r.sid, r.at) }}</p></div></div>
 {% endfor %}
 </section>
 {% endif %}

@@ -66,7 +66,7 @@ main > table, main > form:has(table), main > .wide, main > .masthead { max-width
 .titlerow .actions { display: flex; gap: 0.5rem; flex-wrap: wrap; }
 
 /* Titles in the display cut; prose in the text cut. */
-h1, h2, h3 { font-family: var(--serif); font-weight: 400; color: var(--ink); }
+h1, h2, h3, .titled > h4 { font-family: var(--serif); font-weight: 400; color: var(--ink); }
 h1 { min-width: 0; overflow-wrap: anywhere; font-size: 3.75rem; line-height: 1.02; margin: 0; font-variation-settings: "opsz" 72; letter-spacing: -0.02em; }
 h2 { font-size: 1.875rem; line-height: 1.2; margin: 3.5rem 0 0.25rem; font-variation-settings: "opsz" 36; }
 h3 { font-size: 1.2rem; font-style: italic; margin: 1.75rem 0 0.5rem; }
@@ -100,6 +100,7 @@ table.runs td.acts { white-space: nowrap; }
 td.acts button.link { white-space: nowrap; }
 th[scope=row] { vertical-align: middle; border-bottom-color: var(--vein); }
 pre { white-space: pre-wrap; background: var(--paper-deep); padding: 0.9rem 1rem; border-radius: 4px; max-height: 480px; overflow: auto; font-size: 0.85rem; }
+pre code { padding: 0; }  /* the box is the pre's, and padding here moves only the first line */
 mark.tok { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 0.15em; }
 
 /* Controls. One kind of button; the primary action is filled sencha; one that deletes or cuts off is outlined in plum
@@ -126,7 +127,7 @@ a.button-link { display: inline-flex; align-items: center; min-height: 2.5rem; p
 a.button-link:hover { border-color: var(--sencha); color: var(--sencha); }
 a.button-link.danger { border-color: var(--ume); color: var(--ume); }  /* leads to the page that asks before it deletes */
 a.button-link.danger:hover { background: var(--ume); border-color: var(--ume); color: var(--paper); }
-input[type=checkbox], input[type=radio] { accent-color: var(--sencha); width: 18px; height: 18px; vertical-align: -0.2em; }
+input[type=checkbox], input[type=radio] { accent-color: var(--sencha); width: 18px; height: 18px; flex: none; vertical-align: -0.2em; }
 /* A box and its words are one thing to press: 24 px tall at least, and 44 px on a phone (below). */
 :where(label:has(> input:is([type=checkbox], [type=radio]))) { display: inline-block; padding-block: 0.15rem; }
 /* The browser's own file input, so the keyboard, a screen reader and the chosen file's name work as they do anywhere;
@@ -158,7 +159,7 @@ label { cursor: pointer; }
 .loops li.theirs::before { background: var(--hojicha); }
 /* What you decide about a follow-up (#289): your choices under it, what you decided, and a message that may settle it. */
 .loops li.none::before { display: none; }
-.fu-acts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.4rem 0.75rem; margin: 0.35rem 0 0.5rem; font: 0.9rem/1.5 var(--sans); }
+.fu-acts { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; margin: 0.35rem 0 0.5rem; font: 0.9rem/1.5 var(--sans); }
 .fu-acts > form { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; }
 .fu-acts button, .fu-later button { font-size: 0.85rem; padding: 0.3rem 0.7rem; min-height: 34px; }
 .fu-acts > .folded { margin: 0; }
@@ -205,9 +206,10 @@ table.facts td { overflow-wrap: anywhere; vertical-align: top; }
 .pair > section > h2:first-child { margin-top: 0; }
 /* A person's page (#286): each heading with the tag that says how it was made beside it, and the rest of it folded. */
 .titled { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.25rem 0.9rem; margin: 3.5rem 0 0.5rem; }
-.titled:has(> h3) { margin-top: 1.75rem; }
-.titled > h2, .titled > h3 { margin: 0; }
-section.wide > .pair { margin-top: 1rem; }
+.titled:has(> h3), .titled:has(> h4) { margin-top: 1.75rem; }
+.titled > h2, .titled > h3, .titled > h4 { margin: 0; }
+.titled > h4 { font-size: 1.05rem; font-style: italic; }
+section.wide > .pair, #wording > .pair { margin-top: 1rem; }
 .pair > div > h3:first-child, .pair > div > .titled:first-child, .ratings .titled:first-child { margin-top: 0; }
 #wording { margin-top: 2.5rem; }
 .howmade { margin-top: 0.5rem; }
@@ -439,8 +441,10 @@ p.aside { margin: 0.5rem 0 0; }
 /* Import (#223): a row a fact, with its action at the right, then the three steps of an export. */
 .addrow { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.6rem 1.5rem; max-width: 48rem; padding: 0.85rem 0; border-bottom: 1px solid var(--vein); }
 .addrow p { margin: 0; flex: 1 1 20rem; }
-.addrow + .folded, #pulls + .folded, .numbered + .key { margin-top: 1rem; }
+.addrow + .folded, #pulls + .folded, .numbered + .key, .numbered + p { margin-top: 1rem; }
 .folded + .muted { margin-top: 0.6rem; }
+.numbered + .folded { margin-top: 0.7rem; }
+.named-tag { white-space: nowrap; }  /* a name and its tag stay on one line */
 .addrow .tag { margin-right: 0.6rem; vertical-align: 1px; }
 .numbered { list-style: none; counter-reset: step; margin: 1rem 0 0; padding: 0; max-width: 48rem; border-top: 1px solid var(--vein); }
 .numbered li { counter-increment: step; display: grid; grid-template-columns: 2.5rem minmax(0, 1fr); padding: 0.9rem 0; border-bottom: 1px solid var(--vein); }
@@ -453,6 +457,10 @@ p.aside { margin: 0.5rem 0 0; }
 .danger-zone { margin-top: 3.5rem; padding-top: 1rem; border-top: 1px solid var(--ume); max-width: 48rem; }
 .danger-zone h2 { margin: 0 0 0.25rem; font-size: 1.5rem; }
 .confirm .stack label b { font-weight: 600; }
+#forget { margin-bottom: 1rem; }  /* room between it and the link below, to press either */
+.confirm h2, #forget h3 { margin: 1.25rem 0 0.25rem; font: 1.2rem/1.3 var(--serif); font-style: normal; }
+.confirm ul, #forget ul { margin: 0 0 1rem; max-width: var(--measure); }
+.confirm li, #forget li { overflow-wrap: anywhere; }
 
 p.everyone { margin: 0 0 2rem; padding: 0.9rem 1rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); font: 1.05rem/1.5 var(--serif); color: var(--ink); max-width: var(--measure); }
 .everyone-table .msgs { min-width: 12rem; }
@@ -526,7 +534,7 @@ a.button-link.primary-link:hover { filter: brightness(1.08); color: var(--paper)
 
 /* Life events */
 .eventform { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: 0.75rem 1rem; align-items: end; max-width: 54rem; margin: 0 0 0.6rem; }
-.eventform .field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
+.eventform .field { display: grid; grid-template-columns: minmax(0, 1fr); gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
 .eventform .field input, .eventform .field select { color: var(--ink); }
 .eventform .span2 { grid-column: span 2; }
 .eventform > button { justify-self: start; }
@@ -581,9 +589,12 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .settings .set .how p.default { font-size: 0.82rem; color: var(--ink-soft); }
 .settings .set .what p.default { font-size: 0.82rem; }
 .settings .set .what p.warn { color: var(--hojicha); }
+.settings .set .how p.warn { color: var(--ink); border-left-color: var(--hojicha); }  /* on the darker paper, brown words are too faint */
 .settings .tick { display: flex; gap: 0.5rem; align-items: center; min-height: 2.5rem; }
 .settings .tick.off { color: var(--ink-soft); }
 .settings .radios { border: 0; padding: 0; margin: 0; min-width: 0; }
+.settings .between { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; padding-left: 1.7rem; font-size: 0.93rem; }
+.settings .radios:has(input[value=any]:checked) .between { display: none; }  /* times count only with Only between */
 .settings .kv { display: grid; grid-template-columns: minmax(0, 1fr) 9rem; gap: 0.4rem 0.75rem; align-items: center; }
 .settings .kv label { font-size: 0.93rem; }
 .settings .kv .whole { grid-column: 1 / -1; }
@@ -591,6 +602,13 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .settings .save { margin: 1.25rem 0 0; }
 .settings .kv .tag { margin-left: 0; }
 /* What matters only while an outside model may be used is shown by the choice itself, so nothing waits for a save. */
+.settings .role .which { font: 1.1rem/1.35 var(--serif); overflow-wrap: anywhere; }
+.settings .role .how p.warn { color: var(--ume); }
+.settings .role p { overflow-wrap: anywhere; }  /* a variable of the environment has no space to break at */
+.settings .role .tag { margin-left: 0; }
+.settings .role details { margin-top: 0.5rem; }
+.settings .role summary { font-size: 0.93rem; }
+.settings .role pre { margin: 0.4rem 0; padding: 0.6rem 0.75rem; background: var(--paper-deep); border-radius: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings .until-yes { margin: 0; padding: 0.9rem 0 1.1rem 1.1rem; border-bottom: 1px solid var(--vein); font-size: 0.87rem; color: var(--ink-soft); }
 .settings .when-yes { padding-left: 1.1rem; border-left: 2px solid var(--vein); border-bottom: 1px solid var(--vein); }
 .settings .when-yes .set:last-child { border-bottom: 0; }
@@ -630,6 +648,11 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   .settings .back a::before { content: ""; width: 0.5rem; height: 0.5rem; border: solid; border-width: 0 0 1.5px 1.5px; transform: rotate(45deg); }
   .settings .set .how input:not([type=checkbox], [type=radio]), .settings .set .how select, .settings .tick { min-height: 44px; }
   .settings .set { grid-template-columns: minmax(0, 1fr); }
+  /* A model's state comes straight under its name here, before the steps, which are open when something is wrong. */
+  .settings .role .what { display: contents; }
+  .settings .role h3 { order: -2; }
+  .settings .role .how { order: -1; }
+  .settings .set.role .what > p, .settings .role .what > details { margin-top: 0; }
   .server-table thead { display: none; }
   .server-table tr { display: grid; padding: 0.5rem 0; border-bottom: 1px solid var(--vein); }
   .server-table th, .server-table td { border: 0; padding: 0.1rem 0; }
@@ -654,6 +677,7 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   main { padding: 1.5rem 1.25rem 3rem; border-left: 0; }
   h1 { font-size: 2.5rem; }
   h2 { font-size: 1.5rem; margin-top: 2.5rem; }
+  .titled:has(> h2) { margin-top: 2.5rem; }
   .lede { font-size: 1.0625rem; line-height: 1.5; margin-bottom: 1.75rem; }
   .profile .standfirst { font-size: 1.2rem; }
   .jump { display: flex; flex-wrap: wrap; align-items: center; gap: 0 0.85rem; font-size: 0.9rem; color: var(--ink-soft); border-block: 1px solid var(--vein); }
@@ -729,6 +753,7 @@ html:has(.savebar) { scroll-padding-bottom: 6rem; }  /* what the keyboard reache
   label:has(> input:is([type=checkbox], [type=radio])):not(.box) { padding-block: 0.7rem; }
   .revoke > summary { min-height: 44px; }
   summary { padding-block: 0.7rem; }
+  .numbered + .folded { margin-top: 0; }
   .revoke > summary, .menu summary { padding-block: 0; }
   .ask { grid-template-columns: minmax(0, 1fr); }
   .revoke form { margin-left: 0; }
@@ -848,6 +873,8 @@ main.door .lede { font-size: 1.15rem; }
 .door-form button, .door-form a.button-link { min-height: 2.75rem; width: 100%; justify-content: center; margin-top: 0.9rem; }
 .door-form a.button-link.primary { background: var(--sencha); border-color: var(--sencha); color: var(--paper); }
 .door-form .key { margin: 0.25rem 0 0; font-size: 0.85rem; color: var(--ink-soft); }
+.door-form .folded { font-size: 0.85rem; color: var(--ink-soft); }
+.door-form .folded code { overflow-wrap: anywhere; }
 .door-form .or { display: flex; align-items: center; gap: 0.75rem; margin: 1.25rem 0 0; color: var(--ink-soft); font-size: 0.9rem; }
 .door-form .or::before, .door-form .or::after { content: ""; flex: 1; border-top: 1px solid var(--vein); }
 .menu .who { margin-top: 0.9rem; padding-top: 0.9rem; border-top: 1px solid var(--vein); font-size: 0.85rem; color: var(--ink-soft); }
@@ -882,7 +909,18 @@ body.read-only main form[method="post"], body.read-only main [hx-post] { display
 .tagline { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; }
 .basis { font: 400 0.8rem/1.35 var(--sans); color: var(--ink-soft); text-wrap: balance; }
 .tag.model { border-color: var(--hojicha); color: var(--hojicha); }
+.tag.bad { border-color: var(--ume); color: var(--ume); }
 .tag.agree { border-color: var(--sencha); color: var(--sencha-deep); background: color-mix(in srgb, var(--sencha) 14%, var(--paper)); }
+
+/* The recovery checklist (#405): what the backup has, and what it doesn't. */
+.recover { list-style: none; margin: 0; padding: 0; max-width: 48rem; }
+.recover li { padding: 0.9rem 0; border-bottom: 1px solid var(--vein); }
+.recover h3 { margin: 0; font: 1.2rem/1.3 var(--serif); }
+.recover p { margin: 0.2rem 0 0; font-size: 0.93rem; color: var(--ink-soft); }
+.recover pre { margin: 0.5rem 0 0; padding: 0.6rem 0.75rem; overflow-wrap: anywhere; }
+.recover pre code { padding: 0; }
+.recover-tried { display: flex; flex-wrap: wrap; gap: 0.75rem 1rem; align-items: end; }
+.recover-tried .field { display: grid; gap: 0.25rem; font-size: 0.85rem; color: var(--ink-soft); }
 
 /* What is ready (#394): the setup list of a new install on the Overview, and the same words in a table on Status. */
 .tag.failed { border-color: var(--ume); color: var(--ume); }

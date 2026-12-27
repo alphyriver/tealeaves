@@ -8,7 +8,7 @@ from fastapi.responses import HTMLResponse
 
 from ... import config as cfg, db, follow_ups, photos, runs, traits
 from .. import figures
-from .follow_ups import note as decision_note
+from .follow_ups import local_days, note as decision_note
 from .people import _traits
 from .shared import _today, render
 
@@ -27,7 +27,7 @@ def you(request: Request):
         self_ = {"id": me, "name": name[0], "picture": photos.shown(conn, c, [me]).get(me)} if name else None
         today = datetime.now(tz).date()
         prof = conn.execute(
-            """SELECT payload, confidence, created_at FROM findings
+            f"""SELECT payload, confidence, created_at, {figures.SUMMARIES_READ} FROM findings
                WHERE kind = 'self_profile' AND superseded_by IS NULL ORDER BY created_at DESC LIMIT 1""").fetchone()
         made = runs._made(conn, """WHERE f.id = (SELECT id FROM findings WHERE kind = 'self_profile'
                                     AND superseded_by IS NULL ORDER BY created_at DESC LIMIT 1)""", (), tz)
@@ -40,11 +40,13 @@ def you(request: Request):
         if kept := follow_ups.counts(conn, today)["kept"]:  # what you kept comes before what a model suggests (#289)
             groups.insert(0, {"key": "kept", "name": follow_ups.SHOWS["kept"], "total": kept,
                               "rows": follow_ups.listed(conn, "kept", today, limit=figures.FOLLOW_UP_ROWS)})
+        for g in groups:
+            local_days(g["rows"], tz)
         decision = decision_note(conn, request)
     labels = prof[0] if prof else None
     big_five = [{"name": traits.TRAIT_NAMES[t], "score": v} for t, v in traits.model_big_five(labels).items()]
     return render(request, "you.html", self_=self_, labels=labels, confidence=prof[1] if prof else None,
-                  made_at=prof[2] if prof else None, made=made, summary=summary,
+                  made_at=prof[2] if prof else None, read=prof[3] if prof else None, made=made, summary=summary,
                   traits=_traits(labels) if labels else [], big_five=big_five,
                   by_contact=[x for x in (labels or {}).get("style_by_contact") or [] if isinstance(x, dict)][:8],
                   style=style, style_total=style_total, follow_ups=groups,
@@ -79,6 +81,7 @@ def you_follow_ups(request: Request, show: str = "", page: int = 1):
         at = _paged({**counts, **saved}[show] if show else sum(counts.values()), page)
         rows = (follow_ups.listed(conn, show, today, limit=figures.YOU_PAGE, offset=at["first"] - 1) if show in saved
                 else figures.follow_ups(conn, show, figures.YOU_PAGE, at["first"] - 1))
+        local_days(rows, cfg.tz(cfg.Config.load(conn)))
         decision = decision_note(conn, request)
     return render(request, "you_follow_ups.html", rows=rows, show=show, kinds=figures.FOLLOW_UPS, counts=counts,
                   saved=saved, shows=follow_ups.SHOWS, decision=decision, tomorrow=today + timedelta(days=1), **at)

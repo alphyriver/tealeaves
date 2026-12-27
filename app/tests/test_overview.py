@@ -7,6 +7,7 @@ Needs DATABASE_URL (see conftest.py); skipped without it.
 import os
 import re
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
 import pytest
 
@@ -90,7 +91,24 @@ def test_follow_ups_and_recent_conversations_come_first(conn):
     assert "See all 5 suggestions" in _flat(c.get("/").text)
 
 
+def test_days_are_in_your_time_zone(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from test_reading_pages import _seed
+    _seed(conn)
+    conn.execute("UPDATE sessions SET started_at = date_trunc('day', started_at, 'UTC') + interval '23 hours'")
+    at = conn.execute("SELECT max(started_at) FROM sessions").fetchone()[0].astimezone(timezone.utc)
+    monkeypatch.setattr(cfg, "tz", lambda c: ZoneInfo("Asia/Tokyo"))
+    conn.commit()
+    page = _client().get("/").text
+    recent = page.split('id="ov-recent"')[1].split("</section>")[0]
+    day = at + timedelta(days=1)
+    follow = page.split('id="ov-follow"')[1].split("</section>")[0]
+    for part in (recent, follow):
+        assert f"{day.day} {day:%b %Y}" in part and f"{at.day} {at:%b %Y}" not in part
+
+
 def test_the_first_screen_is_of_use_with_nothing_to_follow_up(conn):
+    from tealeaves import config as cfg
     from test_reading_pages import _seed
     _seed(conn)
     conn.execute("DELETE FROM findings WHERE kind = 'open_loop'")
@@ -106,9 +124,15 @@ def test_the_first_screen_is_of_use_with_nothing_to_follow_up(conn):
     conn.commit()
     recent = _client().get("/").text.split('id="ov-recent"')[1].split("</section>")[0]
     assert "Not summarised yet." in recent and "Model, not checked" not in recent  # nothing here was read by a model
+    conn.execute("UPDATE messages SET body = ''")  # pictures only: there is nothing to summarise, so none is coming
+    conn.commit()
+    assert "Not summarised." in _client().get("/").text and "Not summarised yet." not in _client().get("/").text
     conn.execute("UPDATE persons SET tracked = false")
     conn.commit()
     assert "Not summarised, as you don&#39;t track Ana." in _client().get("/").text.replace("n't", "n&#39;t")
+    cfg.set_ui_setting(conn, "analysis.tracked_only_llm", False)
+    conn.commit()
+    assert "as you don" not in _client().get("/").text.split('id="ov-recent"')[1].split("</section>")[0]
     conn.execute("UPDATE chats SET excluded = true")
     conn.commit()
     assert 'id="ov-recent"' not in _client().get("/").text

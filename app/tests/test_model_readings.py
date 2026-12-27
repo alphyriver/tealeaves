@@ -25,7 +25,7 @@ def _person(conn, name="Ana Lim", five=FIVE, closeness=None):
     if five is not None or closeness is not None:
         payload = {"big_five": {k: {"score": v, "confidence": 0.7} for k, v in (five or {}).items()}}
         if closeness is not None:
-            payload["closeness"] = {"score": closeness, "confidence": 0.6}
+            payload["closeness"] = {"score": closeness, "confidence": 0.6, "evidence": [7]}
         conn.execute("""INSERT INTO findings (kind, job_key, person_id, route, model, prompt_version, payload)
                         VALUES ('label', %s, %s, 'local', 'local-reader', 'v4', %s::jsonb)""",
                      (f"label|{pid}", pid, json.dumps(payload)))
@@ -50,7 +50,7 @@ def test_the_readings_name_each_rater_and_need_a_reading(conn):
     r = figures.model_readings(conn, pid, labels)
     assert [(t["name"], t["local"], t["reviewer"]) for t in r["five"]][:2] == [("Openness", 4.0, None),
                                                                             ("Conscientiousness", 3.0, None)]
-    assert r["closeness"] == {"local": 6.0, "confidence": 0.6, "reviewer": None} and r["reviewer"] is False
+    assert r["closeness"] == {"local": 6.0, "confidence": 0.6, "cites": 1, "reviewer": None} and r["reviewer"] is False
     _reviewer_rates(conn, pid, {**FIVE, "openness": 2, "closeness": 9})
     r = figures.model_readings(conn, pid, labels)
     assert r["five"][0]["reviewer"] == 2.0 and r["closeness"]["reviewer"] == 7.0  # kept on its 1 to 7 scale
@@ -64,7 +64,7 @@ def test_the_page_shows_the_models_reading_and_no_form_for_yours(conn):
     c = _client()
     page = c.get(f"/people/{pid}").text
     assert 'id="readings"' in page and "How the models read them" in page
-    assert "<b>5 of 7</b> by the local model, 60% confident." in page
+    assert "<b>5 of 7</b> by the local model, with 1 conversation as evidence." in page
     assert "<span>Openness</span><small>local model 4 of 5</small>" in page
     assert "How you see them" not in page and 'name="closeness"' not in page and 'name="tipi1"' not in page
     assert "Claude" not in page.split('id="readings"')[1].split("</section>")[0]  # The reviewing model hasn't rated Ana
@@ -80,7 +80,7 @@ def test_reviewers_ratings_show_beside_the_local_models(conn):
     page = _client().get(f"/people/{pid}").text
     assert "<span>Openness</span><small>local model 4, reviewing model 2 of 5</small>" in page
     assert '<i class="reviewer" style="left:25.0%"></i>' in page and "the diamond is the reviewing model" in page
-    assert "<b>4 of 7</b> by the local model, 60% confident. The reviewing model: 6 of 7." in page
+    assert "<b>4 of 7</b> by the local model, with 1 conversation as evidence. The reviewing model: 6 of 7." in page
     assert "(example-reviewer-1, as it reported itself)" in page
     assert 'data-status="unchecked">Model, not checked' in page  # one person rated: nothing compared yet
 

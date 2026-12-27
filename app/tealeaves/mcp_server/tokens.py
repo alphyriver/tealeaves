@@ -12,7 +12,8 @@ own ("Checks by the reviewing model"), and the server token doesn't get them: yo
 They were the work tools from migration 022 until 0.12.0 (#162); tokens given those keep them under the check names
 (migration 040), and the old names still answer, with a warning, until 0.13.0 (RETIRED_TOOLS).
 
-The token in secrets/mcp_token (TEALEAVES_MCP_TOKEN) still works, as "the server token", until it is removed.
+The mcp_token secret, which every install had before 0.13.0, still works as "the server token" until the Apps page turns
+it off (mcp.server_token, #372). New installs have none, unless MCP_TOKEN in .env gives one.
 """
 from __future__ import annotations
 
@@ -168,6 +169,13 @@ def lookup(conn, value: str) -> Caller | None:
     if not (hmac.compare_digest(current, h) or (prev and hmac.compare_digest(prev, h))):
         return None
     return Caller(tid, name, tuple(current_names(scope)))
+
+
+def stopped(conn, value: str) -> bool:
+    """Whether this value was a token's and no longer works: revoked, expired, or rotated out more than ROTATE_GRACE ago.
+    Only a token's last two values are kept, so one rotated out twice isn't known any more. Ask lookup() first."""
+    h = hash_value(value)
+    return bool(conn.execute("SELECT 1 FROM mcp_tokens WHERE token_hash = %s OR prev_hash = %s LIMIT 1", (h, h)).fetchone())
 
 
 def server_token_matches(value: str, secret: str | None) -> bool:

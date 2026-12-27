@@ -10,12 +10,13 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 
-from ... import check_status, config as cfg, db, eligible, people_actions, people_merge, photos, runs
+from ... import check_status, config as cfg, db, eligible, leftovers, people_actions, people_merge, photos, runs
+from ...analysis import tiny
 from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
 from ...privacy import forget as forget_store
 from .. import figures, overview
-from .follow_ups import note as decision_note
+from .follow_ups import local_days, note as decision_note
 from .shared import _go, _int_or_none, _page_of, _today, render, TRACKED_PEOPLE
 
 log = logging.getLogger(__name__)
@@ -191,9 +192,12 @@ def _people_note(conn, c: cfg.Config, request: Request) -> dict | None:
     address."""
     q = request.query_params
     count = lambda key: next(iter(_ids([q.get(key, "")])), 0)  # noqa: E731
-    return people_actions.note(conn, c, q.get("done", ""), _ids(q.get("ids", "").split(".")),
+    note = people_actions.note(conn, c, q.get("done", ""), _ids(q.get("ids", "").split(".")),
                                _ids(q.get("tracked_before", "").split(".")), count("same"), count("out"),
                                count("missing"))
+    if note and (msg := q.get("msg")):  # said there and not at the top, as the browser goes to the note (#430)
+        note["left"] = [*note["left"], msg]
+    return note
 
 
 def _people_back(back: str, **said) -> str:
@@ -266,17 +270,8 @@ def merge_selected_now(id: list[str] = Form([]), keep: int = Form(0), name: str 
     except (LookupError, ValueError):  # someone changed since the page was drawn: nothing is merged, look again
         return RedirectResponse("/people/merge?" + urlencode({"id": ids, "back": back, "changed": 1}, doseq=True),
                                 status_code=303)
-    _forget_series(c, res["gone"])
-    return RedirectResponse(_people_back(back, done="merge", ids=[res["kept"]]), status_code=303)
-
-
-def _forget_series(c: cfg.Config, gone: list[int]) -> None:
-    """Delete the VictoriaMetrics series of people merged into someone else, once that is saved."""
-    for pid in gone:
-        try:
-            push.forget_person(c, pid)
-        except Exception as e:
-            log.warning("could not delete VictoriaMetrics series: %s", e)
+    left = push.forget_people(c, res["gone"], "the merged people's old figures")
+    return RedirectResponse(_people_back(back, done="merge", ids=[res["kept"]], msg=left.strip()), status_code=303)
 
 
 TRAIT_NAMES = {
@@ -337,6 +332,7 @@ def person(request: Request, pid: int):
             (pid,)).fetchone()
         if row is None or pid == me:
             return RedirectResponse("/people?error=No+such+person.", status_code=303)
+        left = leftovers.can_stay(conn, cfg.Config.load(conn), person=True)
         stats = conn.execute(
             """SELECT count(m.id), count(m.id) FILTER (WHERE m.sender_person_id = %s),
                       min(m.sent_at), max(m.sent_at)
@@ -349,9 +345,10 @@ def person(request: Request, pid: int):
         topics = [p for (p,) in conn.execute(
             """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
                ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
+        saved = conn.execute("SELECT count(*) FROM follow_ups WHERE person_id = %s", (pid,)).fetchone()[0]
         follow_ups = figures.open_with(conn, pid, row[1], _today(conn))
         label = conn.execute(
-            """SELECT payload, confidence, created_at FROM findings
+            f"""SELECT payload, confidence, created_at, {figures.SUMMARIES_READ} FROM findings
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
                ORDER BY created_at DESC LIMIT 1""", (pid,)).fetchone()
         recent = conn.execute(
@@ -361,17 +358,31 @@ def person(request: Request, pid: int):
                  AND ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.CHAT}
                ORDER BY s.started_at DESC LIMIT {RECENT_ROWS + 1}""", (pid,)).fetchall()
         # where you left off (#286): the newest conversation, summarised or not; the recent ones are those before it.
-        # Neither shows a chat that is kept out or skipped, also when the person isn't
+        # A chat that is kept out counts for neither, as for the follow-ups.
+        c = cfg.Config.load(conn)
+        to_read = row[2] or not c.get("analysis.tracked_only_llm", True)
         left_off = None if row[3] else conn.execute(
-            f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ} FROM sessions s
+            f"""SELECT s.started_at, s.message_count, f.payload, s.id, {SUMMARY_READ}, %s AND {tiny.to_read_sql(c)}
+               FROM sessions s
                JOIN chats ch ON ch.id = s.chat_id
                LEFT JOIN findings f ON f.session_id = s.id AND f.kind = 'summary' AND f.superseded_by IS NULL
                WHERE ch.counterpart_person_id = %s AND ch.kind = 'direct' AND {eligible.CHAT}
-               ORDER BY s.started_at DESC, s.id DESC LIMIT 1""", (pid,)).fetchone()
+               ORDER BY s.started_at DESC, s.id DESC LIMIT 1""", (to_read, pid)).fetchone()
         recent = [r for r in recent if not left_off or r[3] != left_off[3]][:RECENT_ROWS]
+        # the lists of every conversation (#450): one for each one-to-one chat, as two of them can belong to one person after a merge
+        lists = conn.execute(
+            f"""SELECT ch.id, ch.title, max(s.started_at) FROM chats ch JOIN persons p ON p.id = ch.counterpart_person_id
+                JOIN sessions s ON s.chat_id = ch.id
+                WHERE p.id = %s AND ch.kind = 'direct' AND {eligible.CONVERSATION}
+                GROUP BY ch.id ORDER BY 3 DESC, 1""", (pid,)).fetchall()
         shown = [r[3] for r in ([left_off] if left_off else []) + recent]
-        c = cfg.Config.load(conn)
         tz = cfg.tz(c)
+        # every day on the page is one of yours, as on the conversation's own page; the database answers in its own zone
+        left_off = left_off and (left_off[0].astimezone(tz), *left_off[1:])
+        recent = [(r[0].astimezone(tz), *r[1:]) for r in recent]
+        lists = [(cid, title, at.astimezone(tz)) for cid, title, at in lists]
+        for g in follow_ups:
+            local_days(g["rows"], tz)
         picture = photos.shown(conn, c, [pid]).get(pid)
         today = datetime.now(tz).date()
         monthly = figures.person_monthly(conn, pid, today)
@@ -399,16 +410,16 @@ def person(request: Request, pid: int):
         "id": row[0], "name": row[1], "tracked": row[2], "excluded": row[3], "nicknames": row[4] or [],
         "picture": picture, "messages": total, "theirs": theirs, "first": first, "last": last, "last_ago": _ago(last, now),
         "sessions": sess[0], "i_started": sess[1],
-        "topics": topics, "follow_ups": follow_ups, "loops_read": loops_read,
-        "left_off": left_off, "recent": recent,
+        "topics": topics, "follow_ups": follow_ups, "saved": saved, "loops_read": loops_read,
+        "left_off": left_off, "recent": recent, "lists": lists,
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
-        "label_made": label[2] if label else None,
+        "label_made": label[2] if label else None, "label_read": label[3] if label else None,
         "traits": traits, "traits_span": _span([(t["name"], t["score"]) for t in traits]), "five_span": _span(five),
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
         "split": split, "today": today, "tomorrow": today + timedelta(days=1), "made": made, "readings": readings, "tie": tie, "wording": words,
         "emotions": emotions, "checked": checked,
     }
-    return render(request, "person.html", p=profile, note=note, decision=decision)
+    return render(request, "person.html", p=profile, note=note, decision=decision, left=left)
 
 
 @router.get("/people/{pid}/photo")
@@ -454,18 +465,16 @@ def forget(pid: int, confirm: str = Form("")):
         return _go(f"/people/{pid}?error=Type+forget+in+the+box+to+confirm.", "/people")
     with db.tx() as conn:
         c = cfg.Config.load(conn)
+        left = leftovers.can_stay(conn, c, person=True)
         try:
             res = forget_store.forget(conn, pid)
         except ValueError:
             return _go(f"/people/{pid}?error=You+can%27t+forget+yourself.", "/people")
         except LookupError:
             return RedirectResponse("/people?error=No+such+person.", status_code=303)
-    try:
-        push.forget_person(c, pid)
-    except Exception as e:
-        log.warning("could not delete VictoriaMetrics series: %s", e)
+    still_there = push.forget_people(c, [pid])
     msg = (f"Forgotten. {res['messages']} messages and everything made from them are deleted, "
-           "and later imports leave this person out.")
+           "and later imports leave this person out." + still_there + leftovers.words(left))
     return RedirectResponse("/people?msg=" + quote_plus(msg), status_code=303)
 
 
@@ -514,6 +523,7 @@ def merge_people(pid: int, other: int, name: str = Form("")):
             res = people_merge.merge(conn, keep, gone, name or None)
         except (LookupError, ValueError):
             return _go(f"/people/{pid}/merge?error=" + quote_plus("Those two can't be merged."), "/people")
-    _forget_series(c, [gone])
+    left = push.forget_people(c, [gone], "the merged person's old figures")
     msg = f"Merged into {res['name']}. Figures are counted again{', and the profile is rebuilt' if res.get('rebuild') else ''}."
+    msg += left
     return RedirectResponse(f"/people/{keep}?msg=" + quote_plus(msg), status_code=303)

@@ -345,7 +345,7 @@ def test_pages_show_runs_and_pin_them(seeded):
         "/runs?error=No+such+run."
 
     person = c.get(f"/people/{seeded['people']['Mei Ling Tan']}").text
-    assert person.count("data-made-by") == 6  # topics, follow-ups, summaries and the three groups of ratings
+    assert person.count("data-made-by") == 7  # topics, follow-ups, summaries, the three groups of ratings, interests and values
     assert "Made by local-reader (qwen2.5-14b-instruct) with prompt v1 in" in person
     assert "Counts from <a href=\"/runs/" in person
 

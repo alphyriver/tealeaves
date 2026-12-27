@@ -16,7 +16,7 @@ from zoneinfo import ZoneInfo
 
 from .. import config as cfg
 from .. import eligible
-from .. import follow_ups as saved
+from .. import follow_ups as decided
 from ..analysis import tiny
 from ..analysis.stats import month_start, week_start
 
@@ -355,16 +355,65 @@ def everyone_quieter(conn, today: date, tz: str, weeks: int = 52) -> str | None:
             "While that lasts, nobody is marked quieter than usual on their own.")
 
 
+PACE_SUMMARIES = 30  # the time left goes by the pace of at most this many of the newest summaries
+PAUSE_SECONDS = 600  # no summary being written for longer than this was a pause
+
+
+def _pace(conn, model: str) -> float:
+    """Summaries an hour while the model works, by the newest ones of the last three hours that this model wrote (#430),
+    and 0 until there are two.
+
+    Each has the time it was being written: from when its job started, or saved the summary before it, until it was saved
+    itself. Those side by side count once. A pause is time when none was being written, because the model was down, had
+    other work or had nothing to do, so nothing is guessed from how far apart they are. A short one counts, as it belongs
+    to the work. One being written now slows the pace once it takes longer than they usually do, until it is stuck."""
+    written = conn.execute(
+        """SELECT extract(epoch FROM now() - began)::float, extract(epoch FROM now() - saved)::float FROM (
+               SELECT f.model, f.created_at AS saved, coalesce(
+                          lag(f.created_at) OVER (PARTITION BY f.run_id ORDER BY f.created_at, f.id), r.started_at) AS began
+               FROM findings f JOIN analysis_runs r ON r.id = f.run_id
+               WHERE f.kind = 'summary' AND f.run_id IN (
+                   SELECT run_id FROM findings WHERE kind = 'summary' AND created_at > now() - interval '3 hours')) w
+           WHERE model = %s AND saved > now() - interval '3 hours' ORDER BY saved DESC LIMIT %s""",
+        (model, PACE_SUMMARIES + 1)).fetchall()
+    if len(written) > PACE_SUMMARIES:  # there are earlier ones: count from when the oldest of these was saved
+        start = written.pop()[1]
+        written = [(min(began, start), saved) for began, saved in written]
+    n = len(written)
+    if n < 2:
+        return 0.0
+    usual = sum(began - saved for began, saved in written) / n
+    seconds, upto = 0.0, None  # upto: how long ago the time counted so far ends
+    for began, saved in sorted(written, reverse=True):  # the earliest first
+        if upto is None or upto - began > PAUSE_SECONDS:
+            upto = began
+        seconds += max(0.0, upto - saved)
+        upto = min(upto, saved)
+    being_written = [since for (since,) in conn.execute(
+        """SELECT DISTINCT ON (j.id) extract(epoch FROM now() - greatest(r.started_at, (
+                      SELECT max(created_at) FROM findings WHERE run_id = r.id AND kind = 'summary')))::float
+           FROM jobs j JOIN analysis_runs r ON r.job_id = j.id AND r.started_at >= j.started_at
+           WHERE j.type = 'session_summary' AND j.status = 'running' ORDER BY j.id, r.id DESC""")]
+    late = min(being_written, default=0.0) - usual  # side by side, one late summary doesn't hold up the others
+    if 0 < late <= max(PAUSE_SECONDS, 5 * usual):
+        seconds += min(late, upto)  # what is newer than the newest summary: the rest is counted
+    return n * 3600 / max(seconds, 0.001)
+
+
 def pipeline(conn) -> dict:
     """The steps every import goes through, with how far each has got."""
-    msgs, scored, sess = conn.execute(
-        """SELECT (SELECT count(*) FROM messages),
-                  (SELECT count(DISTINCT message_id) FROM message_scores),
-                  (SELECT count(*) FROM sessions)""").fetchone()
+    msgs, sess = conn.execute("SELECT (SELECT count(*) FROM messages), (SELECT count(*) FROM sessions)").fetchone()
+    # Moods are scored for messages with text, in the chats you analyse (classifier.classify_pending), so only those
+    # count here: a photo or a voice message would leave the step short of its total for good (#430).
+    texts, scored = conn.execute(
+        """SELECT count(*), count(s.message_id) FROM messages m
+           JOIN chats ch ON ch.id = m.chat_id AND ch.skipped_reason IS NULL AND NOT ch.excluded
+           LEFT JOIN (SELECT DISTINCT message_id FROM message_scores) s ON s.message_id = m.id
+           WHERE m.body IS NOT NULL AND coalesce(m.media_type, '') <> 'service'""").fetchone()
     from ..analysis.llm_jobs import current_model
 
     c = cfg.Config.load(conn)
-    skipped_sql = tiny.skipped_sql(c)
+    skipped_sql, model = tiny.skipped_sql(c), current_model(c, "session_summary")
     # done: conversations whose summary is by the model in use now. older: those still showing a summary by an
     # earlier model (after a model change), which stays on the page until it is written again.
     want, done, older, tiny_n = conn.execute(
@@ -379,7 +428,7 @@ def pipeline(conn) -> dict:
                   count(*) FILTER (WHERE {skipped_sql})
            FROM sessions s JOIN chats ch ON ch.id = s.chat_id JOIN persons p ON p.id = ch.counterpart_person_id
            WHERE ch.kind = 'direct' AND NOT ch.excluded AND ch.skipped_reason IS NULL
-             AND p.tracked AND NOT p.excluded""", {"model": current_model(c, "session_summary")}).fetchone()
+             AND p.tracked AND NOT p.excluded""", {"model": model}).fetchone()
     tracked, profiled = conn.execute(
         """SELECT count(DISTINCT p.id), count(DISTINCT f.person_id) FROM persons p
            JOIN chats ch ON ch.counterpart_person_id = p.id AND ch.kind = 'direct'
@@ -397,8 +446,7 @@ def pipeline(conn) -> dict:
         arrived = conn.execute("SELECT count(*) FROM messages WHERE import_id = %s", (row[0],)).fetchone()[0]
         importing = {"id": row[0], "what": "Telegram pull" if row[1] == "api" else (row[2] or "upload"),
                      "new": arrived, "chats_total": row[3], "chats_done": row[4]}
-    per_hour = conn.execute(
-        """SELECT count(*) FROM findings WHERE kind = 'summary' AND created_at > now() - interval '1 hour'""").fetchone()[0]
+    per_hour = _pace(conn, model)
 
     def pct(a, b):
         return 100 if not b else min(100, round(a / b * 100))
@@ -411,8 +459,8 @@ def pipeline(conn) -> dict:
          "busy": bool(pending.get("post_import")) or importing is not None},
         {"name": "Split into conversations", "pct": 100 if sess or not msgs else 0, "note": f"{sess:,} conversations",
          "busy": bool(pending.get("post_import"))},
-        {"name": "Moods scored", "pct": pct(scored, msgs),
-         "note": ("All messages" if scored >= msgs else f"{scored:,} of {msgs:,}"
+        {"name": "Moods scored", "pct": pct(scored, texts),
+         "note": ("Every message with text" if scored >= texts else f"{scored:,} of {texts:,} messages with text"
                   + ("; the rest once the import ends" if importing else "")),
          "busy": bool(pending.get("classify"))},
         {"name": "Summarised", "pct": pct(done, want),
@@ -634,6 +682,14 @@ def _score(r, top: float) -> float | None:
     return max(1.0, min(top, float(v))) if isinstance(v, (int, float)) and not isinstance(v, bool) else None
 
 
+# How many conversations' summaries a profile was read from: those that fitted the model (#81), of those picked. None when
+# it read notes made from them instead and not every note fitted, as nothing then says how many conversations that leaves,
+# or no note was made.
+SUMMARIES_READ = """CASE WHEN (input_ref->'fit'->>'notes_kept')::int < (input_ref->'fit'->>'period_notes')::int
+                           OR ((input_ref->'fit') ? 'notes_kept' AND (input_ref->'fit'->>'period_notes')::int = 0) THEN NULL
+                    ELSE coalesce((input_ref->'fit'->'summaries'->>0)::int, jsonb_array_length(input_ref->'session_ids')) END"""
+
+
 def model_readings(conn, pid: int, labels: dict | None) -> dict | None:
     """The models' reading of a person for the top of their page (#39): the five traits and closeness from the
     local model's current label finding, and the reviewing model's from the newest trait rating it gave through the MCP work
@@ -651,6 +707,7 @@ def model_readings(conn, pid: int, labels: dict | None) -> dict | None:
     five = [t for t in five if t["local"] is not None or t["reviewer"] is not None]
     close = labels.get("closeness") if isinstance(labels.get("closeness"), dict) else {}
     closeness = {"local": _score(close, 7), "confidence": close.get("confidence"),
+                 "cites": len(set(close.get("evidence") or [])),
                  "reviewer": _score(reviewer.get("closeness"), 7)}
     if not five and closeness["local"] is None and closeness["reviewer"] is None:
         return None
@@ -767,26 +824,42 @@ OPEN_LOOPS = f"""FROM findings f JOIN persons p ON p.id = f.person_id LEFT JOIN 
                    AND (ch.id IS NULL OR {eligible.CHAT})"""
 
 
+def open_totals(conn, today: date, pids: list[int]) -> dict[int, tuple[int, int]]:
+    """{person: (how many follow-ups are open for you, how many for them)}: those you kept, and the suggestions. The one
+    count for every page that says how much is open with someone."""
+    kept = decided.kept_with(conn, today)
+    out = {pid: list(kept.get(pid, (0, 0))) for pid in pids}
+    for pid, mine, n in conn.execute(
+            f"""SELECT f.person_id, coalesce(f.payload->>'owner' = 'me', false), count(*) {OPEN_LOOPS} AND f.person_id = ANY(%s)
+                GROUP BY 1, 2""", (pids,)):
+        out[pid][0 if mine else 1] += n
+    return {pid: (mine, theirs) for pid, (mine, theirs) in out.items()}
+
+
 def open_with(conn, pid: int, name: str, today: date, limit: int = 20) -> list[dict]:
     """What is open with a person, by who would act next: your next step, then what you're waiting on, each
     {"name", "rows" (those you kept, then the suggestions, newest conversation first), "total", "none" (what to say
     when it is empty)}.
     Empty when nothing is open."""
-    out = []
+    out, totals = [], open_totals(conn, today, [pid])[pid]
     for mine, title, none in ((True, "Your next step", "Nothing for you to follow up was found."),
                               (False, "What you're waiting on", f"Nothing for {name} to follow up was found.")):
         rows = conn.execute(
-            f"""SELECT f.payload->>'text', s.started_at, f.input_ref->'read', s.id, count(*) OVER (), f.id,
-                       (f.payload->'messages'->>0)::bigint {OPEN_LOOPS} AND f.person_id = %s AND coalesce(f.payload->>'owner' = 'me', false) = %s
+            f"""SELECT f.payload->>'text', s.started_at, f.input_ref->'read', s.id,
+                       coalesce(f.payload->>'kind' = 'plan', false), f.id,
+                       (f.payload->'messages'->>0)::bigint {OPEN_LOOPS}
+                  AND f.person_id = %s AND coalesce(f.payload->>'owner' = 'me', false) = %s
                 ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s""", (pid, mine, limit)).fetchall()
-        kept = saved.listed(conn, "kept", today, pid, mine, limit)
+        kept = decided.listed(conn, "kept", today, pid, mine, limit)
         out.append({"name": title, "none": none,
-                    "total": saved.counts(conn, today, pid, mine)["kept"] + (rows[0][4] if rows else 0),
-                    "rows": (kept + [{"finding": fid, "text": t, "mine": mine, "at": at, "read": read, "sid": sid, "mid": mid}
-                                     for t, at, read, sid, _n, fid, mid in rows])[:limit]})
+                    "total": totals[0 if mine else 1],
+                    "rows": (kept + [{"finding": fid, "text": t, "mine": mine, "at": at, "read": read, "sid": sid,
+                                      "mid": mid, "plan": plan} for t, at, read, sid, plan, fid, mid in rows])[:limit]})
     return out if any(g["rows"] for g in out) else []
 
 
+# Suggested follow-ups, by what the model says each one is (#288): something you said you would do or were asked,
+# something you wait for, or a plan neither of you has settled. An older one without a kind counts as a promise.
 FOLLOW_UPS = {"offered": "You may have offered", "waiting": "You may be waiting for", "plans": "Possible plans"}
 FOLLOW_UP_GROUP = """CASE WHEN f.payload->>'kind' = 'plan' THEN 'plans' WHEN f.payload->>'owner' = 'me' THEN 'offered'
                           ELSE 'waiting' END"""

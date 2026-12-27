@@ -69,7 +69,7 @@ def known_keys() -> frozenset[str]:
     for fields in (checks.SESSION_FIELDS, checks.SHORT_FIELDS, checks.POLITENESS_FIELDS):
         keys |= {k for k, _ in fields}
     keys |= {k for k, _n, _t in checks.TRAIT_FIELDS}
-    return frozenset(keys)
+    return frozenset(keys - {"messages"})  # the ids of the messages a follow-up is from: evidence, which stays here
 
 
 class ExportError(ValueError):

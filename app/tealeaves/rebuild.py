@@ -21,7 +21,7 @@ CHATS_PER_JOB = 200
 
 def parse_hours(window: str | None) -> tuple[time, time] | None:
     """"01:00-07:00" -> (01:00, 07:00); None for unset or anything unreadable."""
-    m = re.fullmatch(r"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})", (window or "").strip())
+    m = re.fullmatch(r"(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})", window.strip() if isinstance(window, str) else "")  # YAML reads 22:00 as a number
     if not m or int(m[1]) > 23 or int(m[3]) > 23 or int(m[2]) > 59 or int(m[4]) > 59:
         return None
     return time(int(m[1]), int(m[2])), time(int(m[3]), int(m[4]))
