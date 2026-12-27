@@ -261,7 +261,7 @@ def test_pages_show_the_status_of_what_they_show(seeded):  # noqa: F811
     page = c.get(f"/people/{mei}").text
     assert '<p class="muted checked" data-status="disagree">Models agreed on sampled examples for 4 of 5; disagreed on emotional stability.' in page
     # the demo's politeness batch (#38): Claude follows the word list on your messages, less on theirs
-    assert ('<p class="muted checked" data-status="disagree">Models disagreed on sampled examples for politeness in English messages. '
+    assert ('<p class="muted checked" data-status="disagree">Models disagreed on sampled examples. '
             'The word list against the reviewing model, via MCP') in page
     assert ('<p class="muted checked" data-status="unchecked">Model, not checked: made by a classifier model' in page)
     assert "haven't been checked" not in page
