@@ -83,6 +83,7 @@ def test_a_route_without_an_address_is_local_only_for_ollama():
 
 def test_reader_place_reads_the_gateway_once_a_minute(monkeypatch):
     c = _cfg()
+    monkeypatch.setattr(gate, "_recorded_place", lambda c: "unknown")  # not what another test's worker recorded
     calls = _routes(monkeypatch, [{"alias": "local-reader", "model": "openai/x", "api_base": "http://127.0.0.1:1"},
                                   {"alias": "local-embed", "model": "openai/e", "api_base": "https://8.8.8.8"}])
     assert gate.reader_place(c) == "lan" and gate.reader_place(c) == "lan" and len(calls) == 1
