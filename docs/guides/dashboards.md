@@ -9,7 +9,13 @@ People appear by name, so decide who can open Grafana.
 
 ## With everything in the stack
 
-An install built from source, with `docker-compose.build.yml`, starts a VictoriaMetrics and a Grafana of its own with
+Nothing is sent until an address is set, and Status says so. For the stack's own VictoriaMetrics, set this in `.env`:
+
+```bash
+TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://victoriametrics:8428
+```
+
+An install built from source, with `docker-compose.build.yml`, then starts a VictoriaMetrics and a Grafana of its own with
 `--profile obs`. Open <http://127.0.0.1:3000> and sign in as `admin` with the password that
 `docker compose exec grafana cat /run/secrets/tealeaves/grafana_admin_password` prints.
 
@@ -26,8 +32,19 @@ TEALEAVES__METRICS__VICTORIAMETRICS_URL=http://192.168.1.10:8428
 
 - The dashboards go back years, so it needs a long retention, for example `-retentionPeriod=100y`. Metrics older than the
     retention are dropped on import.
-- The worker sends the figures again only when they change. After pointing tealeaves at a new or emptied VictoriaMetrics,
-    send them all once with `docker compose exec worker python -m tealeaves push-metrics`.
+- An install that sent figures with 0.12.0 or earlier and set no address goes on using the stack's own. To
+    stop it, set the address to nothing: `TEALEAVES__METRICS__VICTORIAMETRICS_URL=`.
+- The worker sends the figures again only when they change, and all of them when it starts with a new address. After
+    emptying a VictoriaMetrics, or with `metrics.push_after_import` off, send them all once with `docker compose exec worker python -m tealeaves push-metrics`.
+- Forgetting someone, deleting a chat or merging people deletes the figures of the people who are gone at every address that
+    figures of theirs were ever sent to, also after you change the address or take it out. When one doesn't answer, the page
+    says so once and names the series that are left. For 30 days, tealeaves tries again whenever it counts figures. tealeaves keeps no name or password of an earlier address, so one that asks for them is left to you. To delete
+    the series there yourself, with the series and the address from the message, and `-u name:password` if it asks:
+
+    ```sh
+    curl http://192.168.1.10:8428/api/v1/admin/tsdb/delete_series \
+      --data-urlencode 'match[]={job=~"tealeaves_.*",person="p017"}'
+    ```
 
 ## Your own Grafana
 

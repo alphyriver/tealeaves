@@ -10,7 +10,7 @@
 </div>{% endmacro %}
 {% macro follow_up(o) %}<li class="{{ 'theirs' if not o.mine }}">{{ o.text }}{% if o.at or o.plan %} <span class="muted" style="display:block">{{ 'A possible plan' if o.plan }}{% if o.at %}{{ ', from ' if o.plan else 'From ' }}{{ o.at.strftime('%-d %b %Y') }}{% set age = (p.today - o.at.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% endif %}</span>{% else %}<br>{% endif %}{{ loop_read(o.read) }}{{ read_it(o.sid, o.at) }}</li>{% endmacro %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
-{% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+{% if msg and not note %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 {{ said(note, p.id) }}
 {% set m = p.monthly %}
 <article class="profile">
