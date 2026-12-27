@@ -216,7 +216,7 @@ def test_with_everyone_kept_out_the_list_and_undo_are_still_there(conn, people):
     client = _client()
     res = _act(client, "exclude", *people.values())
     assert "You keep out everyone you have messages with." in res.text and "/people/undo" in res.text
-    assert '<option value="excluded">Kept out (6)</option>' in res.text
+    assert 'who=excluded#everyone">Kept out 6</a>' in res.text
 
 
 # ---------------------------------------------------------------- a selection that no longer fits
