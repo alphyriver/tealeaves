@@ -172,7 +172,8 @@ def read_routes(c) -> list[dict[str, Any]] | None:
     key = cfg.read_secret("litellm_master_key", required=False) or "sk-local"
     import httpx
 
-    r = httpx.get(f"{root}/model/info", headers={"Authorization": f"Bearer {key}"}, timeout=3)
+    from .privacy import gate
+    r = httpx.get(f"{root}/model/info", headers={"Authorization": f"Bearer {key}"}, timeout=3, trust_env=gate.by_proxy(root))
     r.raise_for_status()
     said = r.json()
     if not isinstance(said, dict):

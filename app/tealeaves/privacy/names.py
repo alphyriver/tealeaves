@@ -298,8 +298,10 @@ class RemoteDetector:
         """The service's /health answer ({"ok": ..., **identity}), or {"ok": False} when it doesn't answer."""
         import httpx
 
+        from .gate import address_place
+
         try:
-            r = httpx.get(self.url + "/health", timeout=min(self.timeout, 3.0))
+            r = httpx.get(self.url + "/health", timeout=min(self.timeout, 3.0), trust_env=address_place(self.url) == "outside")
             r.raise_for_status()
             got = r.json()
             return got if isinstance(got, dict) else {"ok": False}
@@ -309,10 +311,15 @@ class RemoteDetector:
     def find(self, texts: list[str]) -> list[list[tuple[int, int, float]]]:
         import httpx
 
+        from .gate import address_place
+
+        # Text with names never goes through a proxy that the environment names, unless the service is outside your network
+        # itself. One that can't be looked up from here doesn't answer then (#467).
+        proxied = address_place(self.url) == "outside"
         out: list[list[tuple[int, int, float]]] = []
         for group in _batches(texts):
             try:
-                r = httpx.post(self.url + "/find", json={"texts": group}, timeout=self.timeout)
+                r = httpx.post(self.url + "/find", json={"texts": group}, timeout=self.timeout, trust_env=proxied)
                 r.raise_for_status()
                 spans = r.json()["spans"]
                 if len(spans) != len(group):

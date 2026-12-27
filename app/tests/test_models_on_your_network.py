@@ -247,14 +247,69 @@ def test_text_is_counted_by_the_model_server_only_on_your_network(wire, monkeypa
     assert wire.sent == []
     now = [1000.0]
     monkeypatch.setattr(llm_mod.time, "monotonic", lambda: now[0])
-    looked = []
-    monkeypatch.setattr(gate, "address_place", lambda url: looked.append(url) or "unknown")
+    looked, place = [], gate.address_place
+    monkeypatch.setattr(gate, "address_place", lambda url: place(url) if "models" not in url else looked.append(url) or "unknown")
     unknown = llm_mod.LLM(_served_at("http://models.internal:8080"))
     assert unknown.count_tokens(SECRET) == llm_mod.estimate_tokens(SECRET) == unknown.count_tokens(SECRET)
     assert len(looked) == 1 and wire.sent == []  # estimated for a minute, then looked up again
     now[0] += llm_mod.TOKENIZE_RETRY_SECONDS
     unknown.count_tokens(SECRET)
     assert len(looked) == 2 and SECRET not in wire.bodies()
+
+
+@pytest.fixture()
+def proxied(wire, monkeypatch):
+    """The addresses that were asked past the proxy, and by way of it, with one named in the environment."""
+    from tealeaves.privacy import names
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy", "NO_PROXY", "no_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ALL_PROXY", "http://proxy.example:3128")
+    monkeypatch.setenv("HTTP_PROXY", "http://proxy.example:3128")
+    way = {"straight": [], "by proxy": []}
+
+    def handle(transport, request):
+        request.read()
+        by = type(transport._pool).__name__ == "HTTPProxy"
+        way["by proxy" if by else "straight"].append(request.url.path)
+        if request.url.path == "/find":
+            return httpx.Response(200, json={"spans": [[]]})
+        return wire(request)
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", handle)
+    return way, lambda url: names.RemoteDetector(url).find([SECRET])
+
+
+def test_text_for_a_model_on_your_network_goes_past_a_proxy(proxied):
+    """A proxy that the environment names may be anywhere, and would read the names in the text (#467)."""
+    way, find = proxied
+    client = llm_mod.LLM(_served_at("http://192.168.1.20:8080"))
+    client.embed([SECRET])
+    client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
+    client.count_tokens(SECRET)
+    find("http://192.168.1.21:8082")
+    find("http://names.internal:8082")  # one that can't be looked up isn't sent text by way of the proxy either
+    assert way["by proxy"] == []
+    assert {"/model/info", "/v1/embeddings", "/v1/chat/completions", "/tokenize", "/find"} <= set(way["straight"])
+
+
+def test_a_gateway_outside_your_network_may_need_the_proxy(proxied, monkeypatch):
+    way, _find = proxied
+    monkeypatch.setenv("LLM_BASE_URL", "http://8.8.8.8:4000/v1")
+    client = llm_mod.LLM(_cfg())
+    client.chat(client.local_alias, [{"role": "user", "content": "Person_001"}])
+    assert way == {"straight": [], "by proxy": ["/v1/chat/completions"]}
+
+
+def test_a_gateway_that_can_be_looked_up_later_is_asked_past_the_proxy_from_then_on(proxied, monkeypatch):
+    way, _find = proxied
+    monkeypatch.setenv("LLM_BASE_URL", "http://gateway.internal:4000/v1")
+    client = llm_mod.LLM(_cfg())
+    client.chat(client.local_alias, [{"role": "user", "content": "Person_001"}])
+    assert way["straight"] == []
+    monkeypatch.setattr(gate.socket, "getaddrinfo", lambda host, *a, **kw: [(2, 1, 6, "", ("172.18.0.4", 0))])
+    way["by proxy"].clear()
+    client.embed([SECRET])
+    client.chat(client.local_alias, [{"role": "user", "content": SECRET}])
+    assert way["by proxy"] == []
 
 
 # ---------------------------------------------------------------- the jobs

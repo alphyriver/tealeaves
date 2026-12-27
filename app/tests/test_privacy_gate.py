@@ -471,11 +471,11 @@ def test_remote_detector_health(monkeypatch):
 
     det = names.RemoteDetector("http://names:8082", timeout=60)
     seen = []
-    monkeypatch.setattr(httpx, "get", lambda url, timeout: seen.append((url, timeout)) or R({"ok": True}))
+    monkeypatch.setattr(httpx, "get", lambda url, timeout, trust_env: seen.append((url, timeout)) or R({"ok": True}))
     assert det.health() == {"ok": True} and seen == [("http://names:8082/health", 3.0)]
-    monkeypatch.setattr(httpx, "get", lambda url, timeout: R(["not", "a", "dict"]))
+    monkeypatch.setattr(httpx, "get", lambda url, timeout, trust_env: R(["not", "a", "dict"]))
     assert det.health() == {"ok": False}
-    monkeypatch.setattr(httpx, "get", lambda url, timeout: R({}, 503))
+    monkeypatch.setattr(httpx, "get", lambda url, timeout, trust_env: R({}, 503))
     assert det.health() == {"ok": False}
 
 

@@ -100,8 +100,8 @@ class LLM:
         self.base = os.environ.get("LLM_BASE_URL") or c.get("llm.base_url")
         key = cfg.read_secret("litellm_master_key", required=False) or "sk-local"
         self.timeout = float(c.get("llm.timeout_seconds") or 600)
-        self.http = httpx.Client(base_url=self.base, timeout=self.timeout,
-                                 headers={"Authorization": f"Bearer {key}"})
+        self._key = key
+        self.http = self._gateway(direct=self._gateway_here())
         self.local_alias = c.get("analysis.models.local") or "local-reader"
         self.outside_alias = c.get("analysis.models.outside") or "outside-reader"
         self.embed_alias = embed_alias(c)
@@ -119,6 +119,26 @@ class LLM:
         self._tokenize_after = 0.0          # after a failed count, estimate until then (#186)
         self._counts_here: bool | None = None  # whether the model server is on your network, once looked up (#408)
 
+    # ---------------------------------------------------------------- the way to the gateway
+
+    def _gateway_here(self) -> bool:
+        from .privacy import gate
+        return gate.gateway_place(self.c) == "lan"
+
+    def _gateway(self, direct: bool) -> httpx.Client:
+        self._direct = direct
+        return httpx.Client(base_url=self.base, timeout=self.timeout, trust_env=not direct,
+                            headers={"Authorization": f"Bearer {self._key}"})
+
+    def _post(self, path: str, body: dict, direct: bool) -> httpx.Response:
+        """direct: past any proxy that HTTP_PROXY or ALL_PROXY names, for a gateway on your network: a proxy elsewhere
+        would read the names in the text (#467). It can change while this runs, as when a name can't be looked up at
+        first."""
+        if direct != self._direct:
+            self.http.close()
+            self.http = self._gateway(direct)
+        return self.http.post(path, json=body)
+
     # ---------------------------------------------------------------- context size and token counts (#81)
 
     def _server_root(self) -> str | None:
@@ -134,12 +154,13 @@ class LLM:
 
     def _server_get(self, path: str):
         from . import config as cfg_mod
+        from .privacy import gate
         root = self._server_root()
         if not root:
             return None
         key = cfg_mod.read_secret("model_server_api_key", required=False)
         try:
-            r = httpx.get(root + path, timeout=5, headers={"Authorization": f"Bearer {key}"} if key else {})
+            r = httpx.get(root + path, timeout=5, trust_env=gate.by_proxy(root), headers={"Authorization": f"Bearer {key}"} if key else {})
             r.raise_for_status()
             return r.json()
         except Exception:
@@ -250,7 +271,7 @@ class LLM:
                 if server_model:
                     body["model"] = server_model
                 try:
-                    r = httpx.post(root + "/tokenize", json=body, timeout=10,
+                    r = httpx.post(root + "/tokenize", json=body, timeout=10, trust_env=False,  # on your network
                                    headers={"Authorization": f"Bearer {key}"} if key else {})
                     if r.status_code == 404:
                         self._tokenize = False  # not this server: estimate from here on
@@ -340,7 +361,7 @@ class LLM:
         for attempt in range(3):
             t0 = time.monotonic()
             try:
-                r = self.http.post("/chat/completions", json=body)
+                r = self._post("/chat/completions", body, direct=self._gateway_here())
             except httpx.ReadTimeout as e:  # asked once: another wait as long would hold up the jobs behind this one
                 raise self._no_answer(e, local) from e
             except httpx.HTTPError as e:
@@ -416,7 +437,8 @@ class LLM:
         gate.require_on_network(self.c, self.embed_alias)
         t0 = time.monotonic()
         try:
-            r = self.http.post("/embeddings", json={"model": self.embed_alias, "input": texts, "disable_fallbacks": True})
+            r = self._post("/embeddings", {"model": self.embed_alias, "input": texts, "disable_fallbacks": True},
+                           direct=True)
         except httpx.ReadTimeout as e:
             raise self._no_answer(e) from e
         except httpx.HTTPError as e:

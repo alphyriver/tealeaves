@@ -43,7 +43,7 @@ def make_calls(monkeypatch) -> Seen:
     seen = Seen()
     seen.routes = {}
 
-    def fake_get(url, headers=None, timeout=None):
+    def fake_get(url, headers=None, timeout=None, trust_env=True):
         seen.append((url, headers or {}))
         if url not in seen.routes:
             raise httpx.ConnectError("unreachable")

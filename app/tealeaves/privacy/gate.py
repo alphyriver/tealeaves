@@ -109,6 +109,12 @@ def address_place(url: str) -> str:
     return _host_place(host)
 
 
+def by_proxy(url: str) -> bool:
+    """httpx's trust_env for a request to url: whether it may go through a proxy that the environment names. Never to an
+    address on your network, as the proxy may be elsewhere and would read what is sent (#467)."""
+    return address_place(url) != "lan"
+
+
 def _strictest(places: list[str]) -> str:
     """One place for all of them: lan only when every one is. unknown when there are none."""
     return next((p for p in ("outside", "unlisted", "unknown") if p in places), "lan" if places else "unknown")
