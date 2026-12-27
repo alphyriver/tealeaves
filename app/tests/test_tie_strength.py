@@ -198,7 +198,7 @@ def test_the_person_page_shows_it_beside_the_models_closeness(conn):
     assert "Tie strength from your messages: <b>1st of 4</b>" in html
     assert "Once 10 people have the local model's closeness reading" in html and "0 so far" in html
     assert "hasn't read how close you and Person 0 are yet" in html
-    assert 'data-status="descriptive">Descriptive: counted exactly from the messages' in html
+    assert 'data-status="descriptive">Counted exactly from the messages' in html
     _read_closeness(conn, pid, 5)
     conn.commit()
     html = _client().get(f"/people/{pid}").text
