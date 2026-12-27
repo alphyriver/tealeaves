@@ -442,6 +442,15 @@ def _source_gone(seeded: dict, on: bool) -> None:
                      (on, seeded["people"]["Mei Ling Tan"], on))
 
 
+def _nothing_open(seeded: dict, on: bool) -> None:
+    """Every follow-up settled, as when nothing is left to do (#287), or open again."""
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("""UPDATE findings SET payload = payload || jsonb_build_object('status', %s::text)
+                        WHERE kind = 'open_loop' AND payload->>'status' <> %s""", (("done", "done") if on else ("open", "open")))
+        conn.execute("UPDATE follow_ups SET state = %s WHERE id = ANY(%s)", ("done" if on else "kept", seeded["follow_ups"]["kept"]))
+
+
 def _keep_out(chat_id: int, out: bool) -> None:
     """One chat kept out, as choosing Keep out does it, or let in again."""
     from tealeaves import db
@@ -564,6 +573,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
     edit_event = f"/events?edit={seeded['event']}"
     return [
         ("overview", "/", {}),
+        ("overview-dark", "/", {"dark": True}),
+        ("overview-nothing-open", "/", {"nothing_open": True}),
         ("overview-jobs-waiting", "/", {"held": (("person_labels", "waiting_budget", 9000), ("topics", "waiting_budget", 9000),
                                                  ("open_loops", "waiting_gate", None))}),
         ("status", "/status", {}),
@@ -797,6 +808,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _read_in_part(seeded, setup.get("read_in_part", False))
     _indexing_again(setup.get("indexing_again", False))
     _source_gone(seeded, setup.get("source_gone", False))
+    _nothing_open(seeded, setup.get("nothing_open", False))
     _keep_out(seeded["chat"], setup.get("keep_out", False))
     _skip_group(setup.get("skip_group"))
     _held(setup.get("held", ()))

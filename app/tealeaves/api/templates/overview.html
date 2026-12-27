@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% from "_notice.html" import problems %}{% from "_runs.html" import tagged %}{% block title %}Overview{% endblock %}{% block body %}
+{% extends "base.html" %}{% from "_notice.html" import problems %}{% from "_runs.html" import tagged, titled %}{% from "_follow_ups.html" import decided, follow_up, how_found %}{% from "_conversation.html" import read_it %}{% from "_coverage.html" import summary_read %}{% block title %}Overview{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% if msg %}<p class="ok" role="status">{{msg}}</p>{% endif %}
 {% if not o.messages %}
 <div class="firstrun" data-key="lede"><p class="title">Nothing has been read yet.</p>
@@ -8,20 +8,49 @@ Telegram, or by uploading an export of one chat.</p>
 {% if not o.creds %}<p class="muted">Connecting Telegram needs API access set up on the server first, so uploading an export is the way in for now. <a href="/import#telegram">Set up API access</a>.</p>{% endif %}
 </div>
 {% else %}
-<p class="lede" data-key="lede">{% if o.first %}What changed in the last 7 days, and what is waiting for you.{% else %}What changed since you last looked, on {{ o.since.strftime('%A %-d %B') }}, and what is waiting for you.{% endif %}</p>
+<p class="lede" data-key="lede">What is left to follow up, what you last talked about, and what changed {% if o.first %}in the last 7 days{% else %}since you last looked, on {{ o.since.strftime('%A %-d %B') }}{% endif %}.</p>
 {% endif %}
 {{ problems(paused) }}
 
+{{ decided(decision, '/') }}
 <div class="overview">
+{% if o.messages %}
+<section aria-labelledby="ov-follow" data-key="follow-ups">
+<h2 id="ov-follow">Follow-ups</h2>
+{% set kept, suggested = o.follow_ups.kept, o.follow_ups.suggested %}
+{% macro some(name, group, href, all, made=none) %}<div>{{ titled('h3', name, made) }}
+{% if made %}<p class="key">{{ how_found() }}</p>{% endif %}
+<ul class="loops" aria-label="{{ name }}">
+{% for f in group.rows %}{{ follow_up(f, '/', o.tomorrow) }}
+{% endfor %}</ul>
+{% if group.total > group.rows|length %}<p class="key"><a href="{{ href }}">See all {{ '{:,}'.format(group.total) }}<span class="visually-hidden"> {{ all }}</span></a></p>{% endif %}</div>{% endmacro %}
+{% if kept.rows or suggested.rows %}<div class="pair">
+{% if kept.rows %}{{ some('Kept by you', kept, '/you/follow-ups?show=kept', 'you kept') }}{% endif %}
+{% if suggested.rows %}{{ some('Suggestions', suggested, '/you/follow-ups', 'suggestions', o.checked.loops) }}{% endif %}
+</div>
+{% else %}<p class="muted">Nothing is left open. To save something yourself, press Follow up beside a message in a conversation.</p>{% endif %}
+</section>
+
+{% if o.recent %}
+<section aria-labelledby="ov-recent" data-key="recent">
+<div class="titled"><h2 id="ov-recent">Recent conversations</h2>{% if o.recent|selectattr('summary')|list %}{{ tagged(o.checked.recent.tag) }}{% endif %}</div>
+<p class="key">The newest one-to-one conversation with each person you talked to last.</p>
+{% for r in o.recent %}<div class="ov-who"><a class="name" href="/people/{{ r.pid }}">{{ r.name }}</a>
+<div><p>{% if r.summary %}{{ r.summary }}{% elif r.left_out %}Not summarised, as you don't track {{ r.name }}.{% elif r.coming %}Not summarised yet.{% else %}Not summarised.{% endif %}</p><p class="muted">{{ r.at.strftime('%-d %b %Y') }}, {{ '{:,}'.format(r.messages) }} message{{ 's' if r.messages != 1 }}. {% if r.summary %}{{ summary_read(r.read) }}{% endif %} {{ read_it(r.sid, r.at) }}</p></div></div>
+{% endfor %}
+</section>
+{% endif %}
+{% endif %}
+
+{% if o.waiting or o.new_chats %}
 <section aria-labelledby="ov-waiting" data-key="waiting">
 <h2 id="ov-waiting">Waiting for you</h2>
-{% if o.waiting or o.new_chats %}
 <p class="key">Each of these stays here until you act on it.</p>
 {% for w in o.waiting %}<div class="ov-row" data-row="{{ w.key }}"><p>{{ w.text }}</p><a class="button-link{{ ' primary-link' if w.primary }}" href="{{ w.href }}">{{ w.action }}</a></div>
 {% endfor %}
 {% if o.new_chats %}<div class="ov-row" data-row="new-chats"><p>{{ o.new_chats }} new chat{{ 's' if o.new_chats != 1 }} on Telegram {{ 'are' if o.new_chats != 1 else 'is' }} waiting for you to say whether to pull {{ 'them' if o.new_chats != 1 else 'it' }}.</p><a class="button-link" href="/chats#new">Decide about {{ o.new_chats }} chat{{ 's' if o.new_chats != 1 }}</a></div>{% endif %}
-{% else %}<p class="muted">Nothing is waiting for you.</p>{% endif %}
 </section>
+{% endif %}
 
 <section aria-labelledby="ov-since" data-key="since">
 <h2 id="ov-since">{{ 'In the last 7 days' if o.first else 'Since your last visit' }}</h2>
@@ -37,7 +66,7 @@ Telegram, or by uploading an export of one chat.</p>
 
 <section aria-labelledby="ov-chats" data-key="chats">
 <h2 id="ov-chats">Your chats</h2>
-<p>{% if o.chats %}{{ o.chats.text }}{% else %}No chats have come in yet.{% endif %} <a href="/chats">See your chats</a></p>
+<p>{% if o.chats %}{{ o.chats.text }}{% else %}No chats have come in yet.{% endif %}{% if o.chats and o.chats.old %} <a href="/import">Bring in new messages</a>{% endif %} <a href="/chats">See your chats</a></p>
 </section>
 
 <p class="ov-system{{ ' bad' if not o.system.ok }}" data-key="system">{{ o.system.text }}{% for href, words in o.system.links %} <a href="{{ href }}">{{ words }}</a>{% endfor %} <a href="/status">See Status</a></p>
