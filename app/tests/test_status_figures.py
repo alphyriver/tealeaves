@@ -685,7 +685,7 @@ def test_the_worker_waits_for_a_server_that_starts_after_it(conn, monkeypatch):
     conn.commit()
     monkeypatch.setattr(worker.time, "sleep", lambda s: None)
     monkeypatch.setattr(worker.gate, "record_place", lambda conn, c: None)
-    long_ago = {"budget_checked": 0.0, "started": time.time() - 3600}
+    long_ago = {"budget_checked": 0.0, "embedding_checked": time.time(), "started": time.time() - 3600}
     monkeypatch.setattr(worker.jobs, "claim", lambda *a: None)
     worker._pass("cpu", conn, True, False, dict(long_ago))
     assert push.address(conn, cfg.Config.load(conn)) == ""  # looked for long enough; the next import looks again
