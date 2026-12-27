@@ -273,10 +273,11 @@ def cmd_anonymiser_eval(a):
             # a model loaded here on the GPU waits for an empty GPU queue and holds it while it reads (#78)
             hold = (names_train.holding_gpu(conn, "name model check", wait=not a.no_wait) if on_gpu
                     else contextlib.nullcontext())
-            passes, made_with = gate.passes(c), gate.made_with(c)
-            if not a.no_sweep and not made_with["reader"]:
-                print(gate.UNKNOWN_READER)
+            passes = gate.passes(c)
             with hold as keep:
+                made_with = gate.made_with(c, fresh=True)  # now, as the wait for the GPU can be long
+                if not a.no_sweep and not made_with["reader"]:
+                    print(gate.UNKNOWN_READER)
                 detector, split, model = _name_detector(conn, c, kind)
                 try:
                     r = _archive_recall(conn, c, None if a.no_sweep else LLM(c, conn), a.n, detector=detector,

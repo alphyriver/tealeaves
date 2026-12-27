@@ -1026,6 +1026,7 @@ SWEEP_OVERLAP = 500
 SWEEP_CACHE_SIZE = 4096
 _SWEEP_CACHE: OrderedDict[tuple, str] = OrderedDict()
 _SWEEP_LOCK = threading.Lock()
+_SWEEP_BEHIND: dict = {}  # {gateway and name: the model last seen behind it}
 
 
 def _sweep_key(llm, text: str) -> tuple | None:
@@ -1041,8 +1042,13 @@ def _sweep_key(llm, text: str) -> tuple | None:
         now = gate.reader_model(c)
         if now is None:
             return None
-        behind = (now["model"], now["revision"])
-    return ("model", getattr(llm, "base", None), alias, *behind), text
+        behind = tuple(now.values())
+    who = ("model", getattr(llm, "base", None), alias)
+    with _SWEEP_LOCK:
+        if _SWEEP_BEHIND.setdefault(who, behind) != behind:
+            _SWEEP_CACHE.clear()  # it changed a while before this was seen, so the last answers may be the new model's
+            _SWEEP_BEHIND[who] = behind
+    return (*who, behind), text
 
 
 def _sweep_cache_clear() -> None:
@@ -1093,8 +1099,9 @@ def _sweep_piece(llm, text: str) -> list[dict]:
         except Exception as e:  # not cached: the next time this text comes up, the sweep is tried again
             log.warning("the extra check didn't answer: %s", logs.what(e))
             raise SweepFailed(logs.what(e)) from None
+        same = key is not None and _sweep_key(llm, text) == key  # not if the model was seen to change meanwhile
         with _SWEEP_LOCK:
-            if key:
+            if same:
                 _SWEEP_CACHE[key] = raw
             while len(_SWEEP_CACHE) > SWEEP_CACHE_SIZE:
                 _SWEEP_CACHE.popitem(last=False)

@@ -7,7 +7,9 @@ check that a re-cased or half-replaced name isn't caught, and the Privacy and Se
 
 Needs DATABASE_URL (see conftest.py); skipped without it.
 """
+import hashlib
 import html
+import json
 import os
 import re
 import time
@@ -185,7 +187,9 @@ def _key(monkeypatch):
     monkeypatch.setattr(names_train, "forgotten_key", lambda: KEY)
 
 
-MADE_WITH = {"reader": {"model": "ollama/qwen3:14b", "revision": None}, "parts": anonymiser.detector_versions()}
+WHERE = hashlib.sha256(json.dumps([["", "", ""]]).encode()).hexdigest()[:12]   # a route with no address of its own
+MADE_WITH = {"reader": {"model": "ollama/qwen3:14b", "route": WHERE, "revision": None},
+             "parts": anonymiser.detector_versions()}
 
 
 def _measured(conn, **over):
@@ -695,17 +699,46 @@ def test_another_model_behind_the_same_name_shuts_the_gate_until_measured_again(
     assert gate.reasons(gate.status(conn, c)) == []
     _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/other"}])   # the name is routed elsewhere
     assert state() == "other_reader"
+    _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen3:14b", "api_base": "http://10.0.0.9:11434"}])
+    assert state() == "other_reader"   # the same name at another address
     measure()
     real = anonymiser.detector_versions()
     monkeypatch.setattr(anonymiser, "detector_versions", lambda: {**real, "spacy": "0.0.1"})
     assert state() == "other_versions"
 
 
+def test_a_model_server_that_doesnt_say_which_weights_it_has(conn, monkeypatch):
+    """#457: a measurement made then counts while that stays so, and the page says what isn't noticed."""
+    from zoneinfo import ZoneInfo
+
+    from tealeaves.api.pages.requests import _gate_rows
+    c = _all_good(monkeypatch)
+    _served(monkeypatch, None)
+    _measured(conn)
+    st = gate.status(conn, c)
+    assert gate.reasons(st) == []
+    assert "doesn't say which weights it runs" in _gate_rows(st, ZoneInfo("Asia/Singapore"))[0]["detail"]
+    gate._forget_place()
+    _served(monkeypatch, "aaa")   # now it says, but nobody knows what it had then
+    assert _by_key(gate.status(conn, c))["recall"]["state"] == "unknown_models"
+    _measured(conn, made_with=gate.made_with(c, fresh=True))
+    st = gate.status(conn, c)
+    assert gate.reasons(st) == [] and "which weights" not in _gate_rows(st, ZoneInfo("Asia/Singapore"))[0]["detail"]
+    gate._forget_place()
+    _served(monkeypatch, None)   # it stopped saying, and nothing recorded what it had
+    assert _by_key(gate.status(conn, c))["recall"]["state"] == "unknown_reader"
+    c.data["llm"] = {**c.data["llm"], "model_server": {"kind": "other"}}
+    from tealeaves import runs
+    monkeypatch.undo()
+    monkeypatch.setattr(runs, "litellm_routes", lambda c: [{"alias": "local-reader", "model": "openai/x"}])
+    assert gate.record_reader(conn, c)["revision"] is None   # a kind it doesn't know doesn't stop the worker
+
+
 def test_the_worker_records_which_model_is_behind_the_name(conn, monkeypatch):
     c = _cfg()
     _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/qwen3:14b"}])
     _served(monkeypatch, "aaa")
-    first = {"model": "ollama/qwen3:14b", "revision": "aaa"}
+    first = {"model": "ollama/qwen3:14b", "route": WHERE, "revision": "aaa"}
     assert gate.record_reader(conn, c) == first
     writes = []
     real_set = cfg.set_state
@@ -713,20 +746,24 @@ def test_the_worker_records_which_model_is_behind_the_name(conn, monkeypatch):
     assert gate.record_reader(conn, c) == first and writes == []
     _served(monkeypatch, None)   # the model server is busy: still the weights it had
     assert gate.record_reader(conn, c) == first and writes == []
+    old = cfg.get_state(conn, gate.READER_KEY)   # but not for good: they could be others by now
+    real_set(conn, gate.READER_KEY, {**old, "seen": time.time() - gate.RECORD_MAX_SECONDS - 5})
+    assert gate.record_reader(conn, c) == {**first, "revision": None} and writes == [gate.READER_KEY]
+    assert gate.record_reader(conn, c) == {**first, "revision": None}
     _routes(monkeypatch, [{"alias": "local-reader", "model": "ollama/other"}])
-    assert gate.record_reader(conn, c) == {"model": "ollama/other", "revision": None} and writes == [gate.READER_KEY]
+    assert gate.record_reader(conn, c)["model"] == "ollama/other" and writes == [gate.READER_KEY] * 2
     _routes(monkeypatch, None)
-    assert gate.record_reader(conn, c) is None and len(writes) == 1
+    assert gate.record_reader(conn, c) is None and len(writes) == 2
     conn.commit()
 
     def read(**rec):   # as the web app, which holds no key for the gateway
-        cfg.set_state(conn, gate.READER_KEY, {"model": "m", "revision": "1", "base_url": c.get("llm.base_url"),
+        cfg.set_state(conn, gate.READER_KEY, {"model": "m", "route": "w", "revision": "1", "base_url": c.get("llm.base_url"),
                                               "alias": "local-reader", "at": time.time(), **rec})
         conn.commit()
         gate._forget_place()
         return gate.reader_model(c)
 
-    assert read() == {"model": "m", "revision": "1"}
+    assert read() == {"model": "m", "route": "w", "revision": "1"}
     assert read(at=time.time() - gate.RECORD_MAX_SECONDS - 5) is None
     assert read(alias="another") is None and read(base_url="http://other") is None
     from tealeaves import db

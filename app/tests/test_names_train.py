@@ -1086,11 +1086,16 @@ def test_a_figure_in_groups_says_which_model_made_the_extra_check(conn, tmp_path
     assert cfg.get_state(conn, gate.GROUPS_KEY)["made_with"]["reader"] == {"model": "ollama/reader", "revision": "aaa"}
     monkeypatch.setattr(gate, "reader_model", lambda c: {"model": "ollama/reader", "revision": "bbb"})
     assert gate._recall_check(conn, c, _serving(out))["state"] == "other_reader"
-    answers = iter(["aaa", "bbb"])
-    monkeypatch.setattr(gate, "reader_model", lambda c: {"model": "ollama/reader", "revision": next(answers, "bbb")})
+    answers = iter(["aaa", "bbb", "ccc"])   # when training starts, when measuring starts, and at its end
+    monkeypatch.setattr(gate, "reader_model", lambda c: {"model": "ollama/reader", "revision": next(answers, "ccc")})
     _meta, printed = _run_groups(conn, c, out, replace=True)
+    assert cfg.get_state(conn, gate.GROUPS_KEY)["made_with"] is None
     assert any("another model was put behind" in line for line in printed) and out.exists()
     assert gate._recall_check(conn, c, _serving(out))["state"] == "unknown_models"
+    answers = iter(["aaa"])   # another model while it trained: only the new one measured
+    monkeypatch.setattr(gate, "reader_model", lambda c: {"model": "ollama/reader", "revision": next(answers, "bbb")})
+    _run_groups(conn, c, out, replace=True)
+    assert cfg.get_state(conn, gate.GROUPS_KEY)["made_with"]["reader"]["revision"] == "bbb"
     monkeypatch.setattr(gate, "reader_model", lambda c: None)
     assert gate.UNKNOWN_READER in _run_groups(conn, c, out, replace=True)[1]
 
