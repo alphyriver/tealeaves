@@ -60,8 +60,8 @@ def test_waiting_rows_have_one_action_each(conn):
     page = _client().get("/").text
     flat = _flat(page)
     assert "1 request to the outside model is waiting for your OK. Review requests" in flat
-    assert "1 thing you said you would do is older than two weeks. See what's left open" in flat
-    assert 'href="/requests#waiting">Review requests' in page and 'href="/you/owed">See what' in page
+    assert "1 thing you may have offered to do is more than two weeks old. See your follow-ups" in flat
+    assert 'href="/requests#waiting">Review requests' in page and 'href="/you/follow-ups?show=offered">See your' in page
     assert "send the file" not in page  # counts only on the Overview
 
 
@@ -158,7 +158,7 @@ def test_every_count_of_follow_ups_leaves_out_a_chat_kept_out(conn):
 
     def counts():
         rows = [w["text"] for w in overview.waiting(conn, None, now) if w["key"] == "loops"]
-        return len(rows), figures.owed(conn)[1], figures.open_with(conn, ana)[1]
+        return len(rows), figures.follow_up_counts(conn)["offered"], figures.open_with(conn, ana)[1]
 
     assert counts() == (1, 1, 1)
     for column, out, back in (("excluded", "true", "false"), ("skipped_reason", "'size'", "NULL")):
