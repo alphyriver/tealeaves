@@ -168,7 +168,7 @@ class Selection(Checks):
 
         p.route(ACT, lambda r: (p.wait_for_timeout(400), r.continue_()))
         p.get_by_role("button", name="Track", exact=True).dblclick()
-        p.wait_for_selector("#done")
+        p.wait_for_selector("#done:focus")  # a script moves the focus there once the page is in
         p.unroute(ACT)
         self.check("two quick presses send it once", len(sent) == 1, sent)
         said = p.locator("#done").inner_text()
