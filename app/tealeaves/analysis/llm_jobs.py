@@ -20,7 +20,7 @@ from psycopg.types.json import Jsonb
 from .. import config as cfg
 from .. import ask as ask_store
 from .. import db, eligible, jobs
-from ..llm import LLMError, ModelServerDown, ModelTooSlow
+from ..llm import LLMError, ModelServerDown, ModelTooSlow, NotOnYourNetwork
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
 from . import budget as tb
@@ -639,6 +639,8 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict
         vectors = []
         for i in range(0, len(names), 32):
             vectors += ctx.llm.embed(names[i:i + 32])
+    except NotOnYourNetwork as e:
+        return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
     except LLMError as e:
         ctx.carry_on(e)
         # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
@@ -1036,7 +1038,8 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
 def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
     """Embed each current summary that has no vector made from it (#278): new ones, and those written again since
     their vector was made, by another reader model or prompt. A vector records the summary it was made from, and
-    replaces the conversation's older one; a summary deleted meanwhile gets none."""
+    replaces the conversation's older one; a summary deleted meanwhile gets none. With the embedding model outside your
+    network nothing is sent, and the job ends there: the worker queues it again once the model is on it (#408)."""
     rows = ctx.conn.execute(
         """SELECT f.id, f.session_id, f.payload->>'summary' FROM findings f
            WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
@@ -1046,7 +1049,10 @@ def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
     n = 0
     for i in range(0, len(rows), 32):
         batch = rows[i:i + 32]
-        vecs = ctx.llm.embed([t or "" for _f, _s, t in batch])
+        try:
+            vecs = ctx.llm.embed([t or "" for _f, _s, t in batch])
+        except NotOnYourNetwork as e:
+            return {"embedded": n, "skipped": str(e)}
         for (fid, sid, _t), v in zip(batch, vecs):
             if len(v) != 1024:
                 raise ValueError(f"embedding model returned {len(v)} dimensions; the schema expects 1024 (bge-m3)")

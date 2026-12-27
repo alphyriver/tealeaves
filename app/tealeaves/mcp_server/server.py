@@ -803,10 +803,13 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
         pid, error = _who(conn, c, person)
         if error:
             return _respond("search", error)
-        from ..llm import LLM
+        from ..llm import LLM, NotOnYourNetwork
         llm = LLM(c, conn)
         try:
-            vector = llm.embed([query])[0]  # the local model only: the query never leaves this server
+            vector = llm.embed([query])[0]  # only to an embedding model on this network (#408)
+        except NotOnYourNetwork:
+            raise Refused("Search can't run: the embedding model isn't on this server's network, so nothing is sent "
+                          "to it.") from None
         except Exception as e:
             raise Refused(f"The search model isn't answering, so search can't run now ({type(e).__name__}).") from None
         finally:

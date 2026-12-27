@@ -16,7 +16,7 @@ import traceback
 from . import config as cfg
 from . import check_jobs, check_status, db, health, jobs, logs, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
-from .llm import LLM, ModelServerDown, ModelTooSlow, embed_alias
+from .llm import LLM, ModelServerDown, ModelTooSlow, NotOnYourNetwork, embed_alias
 from .metrics import push
 from .privacy import gate, outbound
 
@@ -82,8 +82,9 @@ def h_metrics_push(conn, c, job_id, scope):
 
 
 def _queue_indexing(conn, c) -> None:
-    """Index summaries that have no vector made from them, at start: after the upgrade that records which summary a
-    vector was made from (#278), nothing else would until the next import."""
+    """Index summaries that have no vector made from them: at start, as after the upgrade that records which summary a
+    vector was made from (#278) nothing else would until the next import, and once the embedding model is on your
+    network again (#408)."""
     if c.get("analysis.embeddings", True) and conn.execute(
             """SELECT 1 FROM findings f WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
                  SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
@@ -231,7 +232,10 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
             log.info("the outside model budget has room again: %s waiting requests queued", n)
         if (n := outbound.release_gate_waits(conn, c)):
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
-        gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
+        refused = gate.embedding_refused(conn, c)
+        gate.record_place(conn, c)  # where your models run, for the web app and MCP server (#102)
+        if refused and not gate.embedding_refused(conn, c):
+            _queue_indexing(conn, c)  # the summaries that waited while nothing was sent to the embedding model (#408)
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
     leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)
@@ -302,6 +306,12 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         finish_run(conn, run_id, "held", {"reason": str(e)})
         jobs.hold(conn, job_id, "waiting_budget", str(e), budget_tokens=e.tokens)
         conn.commit()
+    except NotOnYourNetwork as e:  # trying again would only be refused again (#408)
+        conn.rollback()
+        finish_run(conn, run_id, "failed", {"error": str(e)})
+        jobs.finish(conn, job_id, "failed", str(e))
+        conn.commit()
+        log.warning("[%s] %s job %s failed: %s", queue, job_type, job_id, e)
     except Exception as e:
         if conn.broken:  # the database went away mid-job: loop() reconnects and puts the job back
             raise

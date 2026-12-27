@@ -1,0 +1,323 @@
+"""Models that read names must be on your network (#408): the embedding model, model-bakeoff's and slots-check's
+models, and the model server's token counter. Every request the app makes is recorded here in place of being sent, so
+each test can say what left: with a model at an outside address, or one the gateway doesn't place, nothing that holds
+a word of the chats. Invented names only. The database tests need DATABASE_URL (see conftest.py).
+"""
+import json
+import time
+
+import httpx
+import pytest
+
+from test_cov_llm_jobs import _cfg, _ctx, _seed, _summarise, needs_db
+
+from tealeaves import config as cfg
+from tealeaves import llm as llm_mod
+from tealeaves.privacy import gate
+
+HOME, AWAY = "http://192.168.1.20:8080/v1", "https://8.8.8.8/v1"
+SECRET = "Wilhelmina Quaresma"  # an invented name in every text that must stay here
+
+
+class Wire:
+    """What the app puts on the network, answered as the model gateway and a model server would."""
+
+    def __init__(self, embed=HOME, reader=HOME, alt=HOME):
+        self.sent, self.at = [], {"local-embed": embed, "local-reader": reader, "local-reader-alt": alt}
+        self.info = None  # an answer of its own to /model/info: a response, or an exception to raise
+
+    def __call__(self, request):
+        body = request.content.decode()
+        self.sent.append((request.method, str(request.url), body))
+        path = request.url.path
+        if path == "/model/info":
+            if isinstance(self.info, Exception):
+                raise self.info
+            if self.info is not None:
+                return self.info
+            return httpx.Response(200, json={"data": [
+                {"model_name": alias, "litellm_params": {"model": f"openai/{alias}", "api_base": base}}
+                for alias, base in self.at.items() if base]})
+        if path == "/v1/embeddings":
+            n = len(json.loads(body)["input"])
+            return httpx.Response(200, json={"data": [{"index": i, "embedding": [1.0] + [0.0] * 1023}
+                                                      for i in range(n)]})
+        if path == "/v1/chat/completions":
+            return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps(
+                {"summary": "they talked", "mood": "warm"})}}]})
+        if path == "/tokenize":
+            return httpx.Response(200, json={"tokens": [1, 2, 3]})
+        return httpx.Response(404)
+
+    def bodies(self):
+        return "\n".join(body for _method, _url, body in self.sent)
+
+    def paths(self):
+        return {httpx.URL(url).path for _method, url, _body in self.sent}
+
+
+@pytest.fixture()
+def wire(monkeypatch, tmp_path):
+    w = Wire()
+    monkeypatch.setattr(httpx.HTTPTransport, "handle_request", lambda self, request: (request.read(), w(request))[1])
+    monkeypatch.setenv("SECRETS_DIR", str(tmp_path))
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:4000/v1")
+    (tmp_path / "litellm_master_key").write_text("k")
+    from cryptography.fernet import Fernet
+    (tmp_path / "pseudonym.key").write_text(Fernet.generate_key().decode())
+    return w
+
+
+REFUSED = [("outside", {"local-embed": AWAY}, "runs at an address outside your network"),
+           ("no address given", {"local-embed": ""}, "doesn't say where the model local-embed runs")]
+
+
+# ---------------------------------------------------------------- the client
+
+def test_text_is_embedded_on_your_network_and_the_place_is_asked_each_time(wire):
+    client = llm_mod.LLM(_cfg())
+    assert len(client.embed([SECRET, "b"])) == 2
+    wire.at["local-embed"] = AWAY  # moved meanwhile: the next call already keeps the text here
+    wire.sent.clear()
+    with pytest.raises(llm_mod.NotOnYourNetwork, match="nothing was sent, because the model local-embed runs at an "
+                                                       "address outside your network"):
+        client.embed([SECRET])
+    assert wire.paths() == {"/model/info"} and SECRET not in wire.bodies()
+
+
+@pytest.mark.parametrize("answer, error, says", [
+    (httpx.Response(200, json={"data": []}), llm_mod.NotOnYourNetwork, "doesn't say where"),
+    (httpx.Response(200, json=["odd"]), llm_mod.NotOnYourNetwork, "doesn't say where"),
+    (httpx.Response(200, text="not json"), llm_mod.NotOnYourNetwork, "doesn't say where"),
+    (httpx.Response(401), llm_mod.NotOnYourNetwork, "doesn't say where"),
+    (httpx.Response(404), llm_mod.NotOnYourNetwork, "doesn't say where"),
+    (httpx.Response(503), llm_mod.ModelServerDown, "isn't answering \\(503\\)"),
+    (httpx.ConnectError("no"), llm_mod.ModelServerDown, "isn't answering: ConnectError"),
+])
+def test_nothing_is_embedded_while_the_place_isnt_known(wire, answer, error, says):
+    wire.info = answer
+    with pytest.raises(error, match=says) as e:
+        llm_mod.LLM(_cfg()).embed([SECRET])
+    assert type(e.value) is error and wire.paths() == {"/model/info"} and SECRET not in wire.bodies()
+
+
+def test_an_address_that_cant_be_looked_up_waits_and_two_places_count_as_outside(wire):
+    wire.at["local-embed"] = "http://embedder.internal:8080/v1"  # no such name here (conftest.py)
+    with pytest.raises(llm_mod.ModelServerDown, match="can't be looked up"):
+        llm_mod.LLM(_cfg()).embed([SECRET])
+    wire.info = httpx.Response(200, json={"data": [
+        {"model_name": "local-embed", "litellm_params": {"model": "openai/e", "api_base": base}}
+        for base in (HOME, AWAY)]})
+    with pytest.raises(llm_mod.NotOnYourNetwork, match="outside your network"):
+        llm_mod.LLM(_cfg()).embed([SECRET])
+    assert SECRET not in wire.bodies()
+
+
+def _served_at(url):
+    return _cfg(llm__model_server={"kind": "openai", "url": url, "ids": {}})
+
+
+def test_text_is_counted_by_the_model_server_only_on_your_network(wire, monkeypatch):
+    here = llm_mod.LLM(_served_at("http://192.168.1.20:8080"))
+    assert here.count_tokens(SECRET) == 3 and SECRET in wire.bodies()
+    wire.sent.clear()
+    away = llm_mod.LLM(_served_at("https://8.8.8.8/v1"))
+    assert away.count_tokens(SECRET) == llm_mod.estimate_tokens(SECRET) == away.count_tokens(SECRET)
+    assert wire.sent == []
+    now = [1000.0]
+    monkeypatch.setattr(llm_mod.time, "monotonic", lambda: now[0])
+    looked = []
+    monkeypatch.setattr(gate, "address_place", lambda url: looked.append(url) or "unknown")
+    unknown = llm_mod.LLM(_served_at("http://models.internal:8080"))
+    assert unknown.count_tokens(SECRET) == llm_mod.estimate_tokens(SECRET) == unknown.count_tokens(SECRET)
+    assert len(looked) == 1 and wire.sent == []  # estimated for a minute, then looked up again
+    now[0] += llm_mod.TOKENIZE_RETRY_SECONDS
+    unknown.count_tokens(SECRET)
+    assert len(looked) == 2 and SECRET not in wire.bodies()
+
+
+# ---------------------------------------------------------------- the jobs
+
+def _llm_ctx(conn, **kw):
+    return _ctx(conn, llm=llm_mod.LLM(_cfg(**kw), conn), c=_cfg(**kw))
+
+
+def _chat(conn, **kw):
+    """A summarised chat whose summaries hold the name, with nothing indexed."""
+    chat_id, pid = _seed(conn, **kw)
+    _summarise(conn, chat_id)
+    conn.execute("""UPDATE findings SET payload = payload || jsonb_build_object('summary', %s::text)
+                    WHERE kind = 'summary'""", (f"{SECRET} planned lunch.",))
+    conn.execute("DELETE FROM jobs")
+    conn.commit()
+    return chat_id, pid
+
+
+@needs_db
+@pytest.mark.parametrize("case, at, says", REFUSED)
+def test_summaries_arent_indexed_and_the_job_ends_there(conn, wire, case, at, says):
+    from tealeaves.analysis import llm_jobs
+    _chat(conn)
+    wire.at |= at
+    out = llm_jobs.job_embed_sessions(_llm_ctx(conn), {})
+    assert out["embedded"] == 0 and says in out["skipped"] and SECRET not in wire.bodies()
+    assert conn.execute("SELECT count(*) FROM embeddings").fetchone()[0] == 0
+    wire.at |= {"local-embed": HOME}
+    assert llm_jobs.job_embed_sessions(_llm_ctx(conn), {}) == {"embedded": 4} and SECRET in wire.bodies()
+
+
+def _place(conn, **rec):
+    cfg.set_state(conn, gate.PLACE_KEY, {
+        "place": "lan", "base_url": _cfg().get("llm.base_url"), "alias": "local-reader", "embed_alias": "local-embed",
+        "embed_place": "lan", "embed_listed": True, "at": time.time(), **rec})
+    conn.commit()
+
+
+@needs_db
+@pytest.mark.parametrize("case, at, says", REFUSED)
+def test_a_question_fails_at_once_and_says_why(conn, wire, monkeypatch, case, at, says):
+    import threading
+
+    from tealeaves import ask, worker
+    _chat(conn)
+    qid = ask.ask(conn, f"When did I last see {SECRET}?")
+    conn.commit()
+    wire.at |= at
+    assert worker.loop("gpu", threading.Event(), once=True) == 1  # one try, not three
+    conn.commit()
+    q = ask.get(conn, qid)
+    assert q["state"] == "failed" and q["attempts"] == 1 and says in q["error"]
+    assert conn.execute("SELECT status FROM analysis_runs WHERE kind = 'ask'").fetchone()[0] == "failed"
+    assert SECRET not in wire.bodies()
+
+
+@needs_db
+def test_topics_stay_ungrouped(conn, wire):
+    from tealeaves.analysis import llm_jobs
+    _chat(conn)
+    ctx = _llm_ctx(conn)
+    topics = {f"{SECRET} {i}": {i} for i in range(20)}
+    wire.at["local-embed"] = AWAY
+    merged, note, why = llm_jobs._group_topics(ctx, topics, 1)
+    assert merged is topics and note == {"grouping_failed": 20} and "outside your network" in why
+    assert SECRET not in wire.bodies() and "/v1/embeddings" not in wire.paths()
+
+
+@needs_db
+def test_long_jobs_read_a_spread_when_nothing_can_be_matched(conn, wire):
+    from test_retrieval import _sessions_with_vectors
+    from tealeaves.analysis import retrieval
+    retrieval._query_cache.clear()
+    sessions = _sessions_with_vectors(conn)
+    wire.at["local-embed"] = AWAY
+    chosen, note = retrieval.choose(conn, llm_mod.LLM(_cfg()), "open_loops", sessions, 4)
+    assert len(chosen) == 4 and note["by_match"] == 0 and note["spread"] == 4
+    assert "/v1/embeddings" not in wire.paths()
+
+
+@needs_db
+def test_a_connected_apps_search_is_refused(conn, wire, gate_open, monkeypatch):
+    from tealeaves.mcp_server import server
+    _chat(conn)
+    wire.at["local-embed"] = AWAY
+    with pytest.raises(server.Refused, match="embedding model isn't on this server's network, so nothing is sent"):
+        server.search(query=f"dinner with {SECRET}")
+    assert SECRET not in wire.bodies()
+
+
+# ---------------------------------------------------------------- the commands
+
+@needs_db
+@pytest.mark.parametrize("command, at", [
+    (["model-bakeoff", "-n", "2"], {"local-reader": AWAY}), (["model-bakeoff", "-n", "2"], {"local-reader-alt": AWAY}),
+    (["slots-check", "-n", "2"], {"local-reader": AWAY}), (["slots-check", "-n", "2"], {"local-reader": ""}),
+])
+def test_a_command_that_sends_conversations_as_they_are_stops_first(conn, wire, monkeypatch, command, at):
+    from tealeaves.__main__ import main
+    monkeypatch.setattr(cfg.Config, "load", classmethod(lambda cls, conn=None: _served_at("https://8.8.8.8")))
+    _seed(conn, body_me=SECRET, start=None)
+    conn.execute("UPDATE sessions SET message_count = 6")
+    conn.commit()
+    wire.at |= at
+    with pytest.raises(SystemExit, match=f"{command[0]}: nothing was sent, because .*each model must be on your network"):
+        main(command)
+    assert SECRET not in wire.bodies() and wire.paths() == {"/model/info"}
+
+
+@needs_db
+def test_a_model_that_moves_out_during_a_bakeoff_gets_nothing_more(conn, wire, monkeypatch):
+    from tealeaves.__main__ import main
+    _seed(conn, body_me=SECRET)
+    conn.execute("UPDATE sessions SET message_count = 6")
+    conn.commit()
+    asked = []
+    real = gate.require_on_network
+
+    def moving(c, alias):
+        asked.append(alias)
+        if len(asked) == 4:  # both at the start, then the first conversation
+            wire.at["local-reader"] = AWAY
+        return real(c, alias)
+
+    monkeypatch.setattr(gate, "require_on_network", moving)
+    with pytest.raises(SystemExit, match="outside your network"):
+        main(["model-bakeoff", "-n", "2"])
+    assert [p for _m, p, _b in wire.sent].count("http://127.0.0.1:4000/v1/chat/completions") == 1
+
+
+# ---------------------------------------------------------------- the worker's record, and what the pages say
+
+@needs_db
+def test_the_worker_records_where_the_embedding_model_runs_and_indexes_once_it_is_back(conn, wire, monkeypatch):
+    from tealeaves import worker
+    _chat(conn)
+    c = cfg.Config.load(conn)
+    waiting = lambda: [r[0] for r in conn.execute("SELECT type FROM jobs WHERE status = 'pending'")]  # noqa: E731
+
+    def minute():
+        worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
+        return gate.embedding_refused(conn, c)
+
+    assert gate.embedding_refused(conn, c) is None  # nothing recorded yet: the calls look for themselves
+    assert minute() is None and waiting() == []
+    wire.at["local-embed"] = AWAY
+    assert minute() == "outside" and waiting() == []
+    wire.at["local-embed"] = ""
+    assert minute() == "unlisted"
+    wire.at["local-embed"] = "http://embedder.internal:8080/v1"
+    assert minute() is None  # it can't be looked up: the jobs wait, as for a model server that is down
+    conn.execute("DELETE FROM jobs")
+    wire.at["local-embed"] = AWAY
+    assert minute() == "outside"
+    wire.at["local-embed"] = HOME
+    assert minute() is None and waiting() == ["embed_sessions"]
+    _place(conn, embed_place="outside", embed_alias="another")
+    assert gate.embedding_refused(conn, c) is None  # about another model
+    _place(conn, embed_place="outside", at=time.time() - gate.RECORD_MAX_SECONDS - 5)
+    assert gate.embedding_refused(conn, c) is None  # the worker stopped recording
+
+
+@needs_db
+@pytest.mark.parametrize("rec, says", [({"embed_place": "outside"}, "runs at an address outside your network"),
+                                       ({"embed_place": "unknown", "embed_listed": False}, "say where the embedding model")])
+def test_status_ask_and_settings_say_why(conn, rec, says):
+    from fastapi.testclient import TestClient
+    from tealeaves.api.app import app
+    _chat(conn)
+    _place(conn, **rec)
+    client = TestClient(app)
+    status = client.get("/status").text
+    assert "Questions and search by meaning are off." in status and says in status
+    page = client.get("/ask").text
+    assert "Questions can&#39;t be answered now." in page and says in page
+    assert '<button class="primary" disabled>Ask</button>' in page and "once the worker has indexed them" not in page
+    refused = client.post("/ask", data={"question": "When did we plan lunch?"})
+    assert refused.status_code == 422 and "this one wasn&#39;t saved" in refused.text
+    assert "When did we plan lunch?" in refused.text  # what was typed is kept in the form
+    assert conn.execute("SELECT count(*) FROM questions").fetchone()[0] == 0
+    server = client.get("/settings/server").text
+    assert "nothing is sent to it, and questions and search by meaning are off" in server
+    _place(conn)
+    assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/server").text
+    page = client.get("/ask").text
+    assert '<button class="primary">Ask</button>' in page and "once the worker has indexed them" in page

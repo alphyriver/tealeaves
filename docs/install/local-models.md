@@ -74,7 +74,8 @@ TEALEAVES__LLM__MODEL_SERVER__URL=http://192.168.1.20:8080
     had: llama-server in router mode gives the settings that pick the weights and shape the output, a single-model
     llama-server gives size, parameter count and quantisation, and other servers may give only the model id.
 - Keep it on your own network. When the reader's address is outside it, the app treats that model as an outside one: it
-    reads stand-ins only, and nothing is sent to an outside model or the reviewing model
+    reads stand-ins only, and nothing is sent to an outside model or the reviewing model. When the embedding model's address
+    is outside it, nothing is sent to that model, so questions and search by meaning are off
     ([privacy](../reference/privacy.md#how-pseudonymising-works)).
 
 ### With app/docker-compose.yml

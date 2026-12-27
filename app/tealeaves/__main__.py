@@ -386,6 +386,20 @@ def cmd_names_train(a):
             sys.exit("names-train needs the GPU image (PyTorch and transformers)")
 
 
+def _on_your_network(command: str, c, *aliases: str) -> None:
+    """Stop a command that sends conversations as they are, before it sends one to a model that isn't on your network
+    (#408)."""
+    from .llm import LLMError
+    from .privacy import gate
+
+    for alias in dict.fromkeys(aliases):
+        try:
+            gate.require_on_network(c, alias)
+        except LLMError as e:
+            sys.exit(f"{command}: {e}. It sends conversations with the names in them, so each model must be on your "
+                     "network.")
+
+
 def cmd_model_bakeoff(a):
     """#82: run the same conversations through two local models, put both summaries on the Checks page as a blind
     model comparison (#50), and score each model against the conversations the reviewing model labelled there. Conversations are
@@ -408,6 +422,7 @@ def cmd_model_bakeoff(a):
             ctx = llm_jobs.Ctx(conn, c, llm, job_id=0)
         except llm_jobs.NoOwner as e:
             sys.exit(f"model-bakeoff: {e}")
+        _on_your_network("model-bakeoff", c, a.model_a, a.model_b)
         check_jobs.start(conn, c)  # The reviewing model's labels, where that is on: a batch for each kind that has none
         conn.commit()
         waiting = [b for b in check_jobs.unfinished(conn) if b["kind"] == "session_labels"]
@@ -458,6 +473,7 @@ def cmd_model_bakeoff(a):
         for side in ("a", "b"):
             llm.unload_models()
             for sid, user in prompts:
+                _on_your_network("model-bakeoff", c, sides[side]["label"])  # asked each time: it can run for hours
                 t0 = time.time()
                 sides[side]["calls"] += 1
                 try:
@@ -641,6 +657,7 @@ def cmd_slots_check(a):
             ctx = llm_jobs.Ctx(conn, c, llm, job_id=0)
         except llm_jobs.NoOwner as e:
             sys.exit(f"slots-check: {e}")
+        _on_your_network("slots-check", c, llm.local_alias)
         slots = a.slots or max(2, model_slots(c))
         _version, template = llm_jobs.load_prompt("session_summary")
         system = llm_jobs.fill(template, owner=ctx.me_name)
