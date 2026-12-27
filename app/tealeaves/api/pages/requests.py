@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import config as cfg, db
 from ...privacy import gate, outbound
-from ...privacy.anonymiser import Anonymiser
+from ...privacy.anonymiser import Anonymiser, Keyring
 from .. import overview
 from .shared import _int_or_none, render
 
@@ -280,9 +280,13 @@ def _ordinary_finds(conn, c) -> dict:
     """The saved finds that are only ordinary English words (#138): the words replaced everywhere, for you to check,
     and how many are retired. Shown on this server only."""
     try:
+        Keyring.load()
+    except Exception:  # none, or one that was cut short when it was put back
+        return {"words": [], "active": 0, "retired": 0, "unreadable": 0, "no_key": True}
+    try:
         anon = Anonymiser(conn, c)
         active, retired = anon.ordinary_finds(), anon.ordinary_finds(retired=True)
-    except Exception:  # no key, so nothing saved can be read
+    except Exception:
         return {"words": [], "active": 0, "retired": 0, "unreadable": 0}
     return {"words": sorted({v.lower() for _i, _s, v in active}), "active": len(active), "retired": len(retired),
             "unreadable": anon.unreadable_finds}

@@ -271,6 +271,19 @@ def test_saved_finds_another_key_saved_are_counted_with_the_way_out(conn, key):
     assert "1 can't be read with this pseudonym.key" in page and "Fix the names found" in page
 
 
+def test_a_key_that_was_not_copied_whole_is_named(conn, key, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.privacy import anonymiser as an
+    an.Anonymiser(conn, cfg.Config.load(conn), name_detector=None).token_for("person", "Zorbelina", "presidio")
+    conn.commit()
+    read = cfg.read_secret
+    monkeypatch.setattr(cfg, "read_secret", lambda name, *a, **k: read(name, *a, **k)[:-2] if name == "pseudonym.key" else
+                        read(name, *a, **k))
+    page = _client().get("/requests/names").text
+    assert 'data-key="no-key"' in page and "How to put the earlier key back" in page
+    assert 'data-key="unreadable-finds"' not in page and 'action="/requests/names/unreadable"' not in page   # nothing to retire
+
+
 def test_only_the_finds_that_cant_be_read_are_retired(conn, key):
     """#251: after the earlier key is put back, those saved with the newer one are in the way. Another saved the same day
     can be read, so it is still replaced everywhere."""

@@ -159,7 +159,8 @@ until they can. If you have a copy of the earlier key, put it back:
     value, change it too, so that the two agree. With `app/docker-compose.yml`, replace the file `app/secrets/pseudonym.key`
     instead.
 
-3. Open Names found again. If the message about finds that can't be read is gone, you are done.
-4. If it is still there, it counts what was saved with the newer key, which can't be read now, and nothing goes out until that is
+3. Open Names found again. If there is no message about the key, you are done. If it says that no key works,
+   write the key again: it wasn't copied whole.
+4. If it says that finds can't be read, it counts what was saved with the newer key, which can't be read now, and nothing goes out until that is
     retired. Press **Retire the finds that can't be read** there. Those names are replaced in every text again once a check
     finds them.

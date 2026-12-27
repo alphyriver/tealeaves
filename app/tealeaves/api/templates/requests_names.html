@@ -8,8 +8,9 @@
 <tr><th>Found by</th><th class="size">Replaced everywhere</th><th class="size">Retired</th><th>Latest</th></tr>
 {% for f in finds %}<tr><td class="name lead">{{ f.what }}</td><td class="size" data-label="Replaced everywhere">{{ "{:,}".format(f.active) }}</td><td class="size" data-label="Retired">{{ "{:,}".format(f.retired) }}</td><td class="when" data-label="Latest">{{ f.last.strftime('%-d %b %Y') if f.last else 'None yet' }}</td></tr>{% endfor %}
 </table>
-{% if ordinary.unreadable %}<p class="bad" role="alert" data-key="unreadable-finds">{{ "{:,}".format(ordinary.unreadable) }} saved find{{ ' is' if ordinary.unreadable == 1 else 's are' }} encrypted with a different pseudonym.key and can't be read, so {{ 'it' if ordinary.unreadable == 1 else 'they' }} can't be replaced. Put the earlier pseudonym.key back or, if it is gone, retire {{ 'it' if ordinary.unreadable == 1 else 'them' }}. Until then nothing goes to the reviewing model or a connected app.</p>
-<details class="folded"><summary>How to put the earlier key back</summary>
+{% if ordinary.no_key %}<p class="bad" role="alert" data-key="no-key">There is no pseudonym.key that works, so no saved find can be read and nothing that needs stand-ins goes out. If you just put a key back, check that you copied all of it: 44 characters, with the = at the end.</p>
+{% elif ordinary.unreadable %}<p class="bad" role="alert" data-key="unreadable-finds">{{ "{:,}".format(ordinary.unreadable) }} saved find{{ ' is' if ordinary.unreadable == 1 else 's are' }} encrypted with a different pseudonym.key and can't be read, so {{ 'it' if ordinary.unreadable == 1 else 'they' }} can't be replaced. Put the earlier pseudonym.key back or, if it is gone, retire {{ 'it' if ordinary.unreadable == 1 else 'them' }}. Until then nothing goes to the reviewing model or a connected app.</p>{% endif %}
+{% if ordinary.unreadable or ordinary.no_key %}<details class="folded"><summary>How to put the earlier key back</summary>
 <p>You need your copy of the earlier key. Run these in the folder with your <code>docker-compose.yml</code>.</p>
 <ol class="numbered">
 <li><div><p>Print the key in use now, and keep it until everything works:</p>
@@ -18,11 +19,11 @@
 <pre>printf '%s' 'the-earlier-key' | docker compose run --rm -T --entrypoint sh keys -c 'cat > /keys/pseudonym.key'
 docker compose restart api mcp worker</pre>
 <p>If <code>PSEUDONYM_KEY</code> in <code>.env</code> has a value, change that too, so that the two agree.</p></div></li>
-<li><p><a href="/requests/names">Load this page again.</a> If the message above is gone, you are done.</p></li>
-<li><p>If it is still there, it counts what was saved with the newer key, which can't be read now. Retire that with the button below.</p></li>
+<li><p><a href="/requests/names">Load this page again.</a> If there is no message above, you are done. If it says that no key works, write the key again.</p></li>
+<li><p>If it says that finds can't be read, it counts what was saved with the newer key, which can't be read now. Retire that with the button below.</p></li>
 </ol>
-<p>With <code>app/docker-compose.yml</code>, step 2 is different: replace the file <code>app/secrets/pseudonym.key</code>, then restart the same services in <code>app/</code>.</p></details>
-<form method="post" action="/requests/names/unreadable" class="stack"><p class="key">Retire only what no key you have can read. {{ 'Its name is' if ordinary.unreadable == 1 else 'Their names are' }} no longer replaced in every text until a check finds {{ 'it' if ordinary.unreadable == 1 else 'them' }} again.</p>
+<p>With <code>app/docker-compose.yml</code>, step 2 is different: replace the file <code>app/secrets/pseudonym.key</code>, then restart the same services in <code>app/</code>.</p></details>{% endif %}
+{% if ordinary.unreadable %}<form method="post" action="/requests/names/unreadable" class="stack"><p class="key">Retire only what no key you have can read. {{ 'Its name is' if ordinary.unreadable == 1 else 'Their names are' }} no longer replaced in every text until a check finds {{ 'it' if ordinary.unreadable == 1 else 'them' }} again.</p>
 <div><button>Retire the find{{ 's' if ordinary.unreadable != 1 }} that can't be read</button></div></form>{% endif %}
 <h2 id="batch">Retire a batch of finds</h2>
 <p class="key">For when a check started replacing ordinary words. The finds from that check saved on or after a day are no longer replaced everywhere, and a check that finds one again still replaces it there. Restore them the same way.</p>
