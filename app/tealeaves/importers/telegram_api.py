@@ -203,6 +203,8 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
         # Deleted chats, and direct chats with someone you forgot, are not fetched at all.
         deleted = {r[0] for r in conn.execute(
             "SELECT platform_chat_id FROM chats WHERE platform = 'telegram' AND deleted_at IS NOT NULL")}
+        kept_out = {r[0] for r in conn.execute(
+            "SELECT platform_chat_id FROM chats WHERE platform = 'telegram' AND excluded AND deleted_at IS NULL")}
         suppressed = {r[0] for r in conn.execute(
             "SELECT platform_user_id FROM handles WHERE platform = 'telegram' AND platform_user_id LIKE 'forgotten:%'")}
         async with TelegramClient(StringSession(load_session(conn)), api_id, api_hash,
@@ -213,9 +215,16 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
             me_id = f"user{me.id}"
 
             def _wanted(ent) -> bool:
+                return _left_alone(ent) is None
+
+            def _left_alone(ent) -> str | None:
+                """Why this pull doesn't ask for a chat: off (not switched on), deleted or forgotten."""
                 pid = _peer_id(ent)
-                return wanted(mode, pid, include, exclude) and pid not in deleted and not (
-                    _kind(ent) == "direct" and suppression_key("telegram", f"user{ent.id}") in suppressed)
+                if pid in deleted:
+                    return "deleted"
+                if _kind(ent) == "direct" and suppression_key("telegram", f"user{ent.id}") in suppressed:
+                    return "forgotten"
+                return None if wanted(mode, pid, include, exclude) else "off"
 
             # The whole chat list first, so Status can say how many chats this pull covers.
             dialogs = [d async for d in client.iter_dialogs()]
@@ -240,6 +249,7 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                 record_dialog(conn, pid, kind, title or None, count, getattr(dialog, "date", None))
                 conn.commit()
                 if not want:
+                    total.not_pulled[_left_alone(ent)] += 1
                     continue
                 conn.execute("UPDATE imports SET current_chat = %s, chats_done = %s WHERE id = %s", (pid, done, iid))
                 conn.commit()
@@ -249,10 +259,11 @@ async def pull(conn, c: cfg.Config, started_by: str | None = None) -> dict:
                                   counterpart_platform_id=f"user{ent.id}" if kind == "direct" else None,
                                   counterpart_name=title)
                 # Record skipped chats without fetching any messages.
-                if (kind in ("channel", "bot", "saved")) or (kind == "group" and count is not None and count > limit):
-                    s = write_chats(conn, "telegram", "api", [base], me_id, iid, c)
-                    total.chats_skipped += s.chats_skipped
+                if (kind in ("channel", "bot", "saved") or pid in kept_out
+                        or (kind == "group" and count is not None and count > limit)):
+                    total.add(write_chats(conn, "telegram", "api", [base], me_id, iid, c))
                     continue
+                total.chats[pid] = kind  # read, whether or not there is anything new in it
                 # Start from the newest message older than the recheck window, so edits made in the
                 # last few days are fetched again and update the stored copy.
                 row = conn.execute(
@@ -414,8 +425,4 @@ def _cancel_on_sigterm():
 
 def _write_page(conn, base: ParsedChat, page, me_id, iid, c, total: ImportStats) -> None:
     pc = ParsedChat(**{**base.__dict__, "messages": page})
-    s = write_chats(conn, "telegram", "api", [pc], me_id, iid, c)
-    total.messages_new += s.messages_new
-    total.messages_seen += s.messages_seen
-    total.messages_updated += s.messages_updated
-    total.changed_chat_ids |= s.changed_chat_ids
+    total.add(write_chats(conn, "telegram", "api", [pc], me_id, iid, c))

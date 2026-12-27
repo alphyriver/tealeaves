@@ -9,8 +9,11 @@ from __future__ import annotations
 import hashlib
 import logging
 import re
+from collections import Counter
 from dataclasses import dataclass, field, replace
 from datetime import datetime
+
+from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import db, jobs, people_merge
@@ -62,6 +65,60 @@ class ImportStats:
     messages_updated: int = 0
     chats_skipped: int = 0
     changed_chat_ids: set = field(default_factory=set)
+    # For the import's own page (#404): report() makes counts of these, so no title or name is stored with an import.
+    chats: dict = field(default_factory=dict)            # {platform chat id: kind} of the chats it read
+    skipped: dict = field(default_factory=dict)          # {platform chat id: why} of the chats it skipped
+    not_pulled: Counter = field(default_factory=Counter)  # chats Telegram listed that weren't asked for, by why
+    unread: Counter = field(default_factory=Counter)     # content of the added messages that isn't text, by kind
+    left_out: Counter = field(default_factory=Counter)   # messages of the chats it read that weren't stored, by why
+    first: datetime | None = None                        # the oldest and the newest message it saw
+    last: datetime | None = None
+    history_from: str | None = None                      # the setting that left older messages out, as it was
+    new_people: set = field(default_factory=set)
+
+    def saw(self, at: datetime) -> None:
+        self.first = min(self.first or at, at)
+        self.last = max(self.last or at, at)
+
+    def add(self, other: "ImportStats") -> None:
+        """Take in what another part of the same import did: a pull writes a page of messages at a time."""
+        for name in ("messages_new", "messages_seen", "messages_updated"):
+            setattr(self, name, getattr(self, name) + getattr(other, name))
+        self.changed_chat_ids |= other.changed_chat_ids
+        self.new_people |= other.new_people
+        self.chats |= other.chats
+        self.skipped |= other.skipped
+        self.chats_skipped = len(self.skipped)
+        for name in ("not_pulled", "unread", "left_out"):
+            getattr(self, name).update(getattr(other, name))
+        for at in (other.first, other.last):
+            if at:
+                self.saw(at)
+        self.history_from = other.history_from or self.history_from
+
+    def report(self, conn) -> dict:
+        """What is stored with the import: counts, dates and reasons, and the ids of people with the same name."""
+        read = Counter(kind for pid, kind in self.chats.items() if pid not in self.skipped)
+        over = [why for why in self.skipped.values() if why.startswith("group_size>")]
+        return {"read": dict(read), "first": self.first and self.first.isoformat(),
+                "last": self.last and self.last.isoformat(),
+                "skipped": dict(Counter(why.partition(">")[0] for why in self.skipped.values())),
+                "group_limit": int(over[0].partition(">")[2]) if over else None,
+                "not_pulled": dict(self.not_pulled), "unread": dict(self.unread), "left_out": dict(self.left_out),
+                "history_from": self.history_from, "same_name": same_name(conn, self.new_people)}
+
+
+def same_name(conn, new_people: set) -> list[list[int]]:
+    """The people an import added who have the name of someone else, with everyone of that name: two people, or one who
+    came in twice, as an HTML export knows people only by name."""
+    if not new_people:
+        return []
+    return [r[0] for r in conn.execute(
+        """SELECT array_agg(p.id ORDER BY p.id) FROM persons p
+           WHERE p.forgotten_at IS NULL AND p.id IS DISTINCT FROM %s
+             AND lower(p.display_name) IN (SELECT lower(display_name) FROM persons WHERE id = ANY(%s))
+           GROUP BY lower(p.display_name) HAVING count(*) > 1 ORDER BY lower(p.display_name)""",
+        (db.me_person_id(conn), list(new_people)))]
 
 
 def phone_hash(phone: str, salt: str) -> str:
@@ -76,6 +133,7 @@ class PersonResolver:
         self.me_platform_id = me_platform_id
         self.me_person_id = me_person_id
         self.cache: dict[str, int] = {}
+        self.added: set[int] = set()  # people this import met for the first time
         if me_platform_id:
             # An earlier import may have made your id someone else's; that person was you.
             people_merge.claim_own_handle(conn, platform, me_platform_id, me_person_id)
@@ -113,6 +171,7 @@ class PersonResolver:
             "INSERT INTO persons (display_name) VALUES (%s) RETURNING id", (display,)
         ).fetchone()[0]
         self._link(platform_user_id, pid, None)
+        self.added.add(pid)
         return pid
 
 
@@ -206,24 +265,31 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             counterpart = resolver.resolve(pc.counterpart_platform_id, pc.counterpart_name or pc.title)
         if counterpart in forgotten:  # a direct chat with someone you forgot is never stored
             stats.chats_skipped += 1
+            stats.skipped[pc.platform_chat_id] = "forgotten"
             log.info("skipping a direct chat with a forgotten person")
             continue
         chat_id, reason = upsert_chat(conn, platform, pc, c, excluded_chat_ids, counterpart)
         if reason:
             stats.chats_skipped += 1
+            stats.skipped[pc.platform_chat_id] = reason
             log.info("skipping chat %s (%s): %s", pc.title, pc.kind, reason)
             continue
+        stats.chats[pc.platform_chat_id] = pc.kind
 
         members: dict[int, list[datetime]] = {}
         changed = False
         for m in pc.messages:
             if history_from and m.sent_at.astimezone(tz).date().isoformat() < str(history_from):
+                stats.left_out["before"] += 1
+                stats.history_from = str(history_from)
                 continue
             sender = resolver.resolve(m.sender_platform_id, m.sender_name)
             if sender in forgotten:  # their messages in group chats are left out
+                stats.left_out["forgotten"] += 1
                 continue
             is_me = sender is not None and sender == me_pid
             stats.messages_seen += 1
+            stats.saw(m.sent_at)
             row = conn.execute(
                 """INSERT INTO messages (chat_id, platform_message_id, sender_person_id, is_me, sent_at, edited_at,
                                          body, word_count, reply_to_message_id, forwarded, media_type, import_id)
@@ -240,6 +306,8 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             if row is not None:
                 if row[0]:
                     stats.messages_new += 1
+                    if m.media_type and m.media_type != "service":
+                        stats.unread[m.media_type] += 1
                 else:
                     stats.messages_updated += 1
                     _mark_recompute(conn, chat_id, m.platform_message_id)
@@ -267,6 +335,7 @@ def write_chats(conn, platform: str, source: str, chats: list[ParsedChat], me_pl
             conn.execute("INSERT INTO import_chats (import_id, chat_id) VALUES (%s, %s) ON CONFLICT DO NOTHING",
                          (import_id, chat_id))
         conn.commit()
+    stats.new_people = resolver.added
     return stats
 
 
@@ -329,8 +398,9 @@ def finish_import(conn, import_id: int, stats: ImportStats | None, status: str, 
     s = stats or ImportStats()
     conn.execute(
         """UPDATE imports SET finished_at = now(), messages_new = %s, messages_seen = %s, messages_updated = %s,
-                  chats_skipped = %s, status = %s, error = %s WHERE id = %s""",
-        (s.messages_new, s.messages_seen, s.messages_updated, s.chats_skipped, status, error, import_id),
+                  chats_skipped = %s, status = %s, error = %s, report = %s WHERE id = %s""",
+        (s.messages_new, s.messages_seen, s.messages_updated, s.chats_skipped, status, error,
+         Jsonb(s.report(conn)) if stats else None, import_id),
     )
     # Its post-import work goes by stats.changed_chat_ids (queue_post_import), so the record kept for recovery goes.
     conn.execute("DELETE FROM import_chats WHERE import_id = %s", (import_id,))

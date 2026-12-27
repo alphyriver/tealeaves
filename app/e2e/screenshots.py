@@ -201,6 +201,40 @@ def _requests(on: bool) -> None:
                           f"How someone comes across: {20 + i % 9} messages", 5600, 2 if i % 4 == 1 else 0))
 
 
+def _imported(seeded: dict, how: str | None) -> None:
+    """The import a page is about (#404): the seed's own as one from before reasons were kept ("older"), or a first
+    Telegram pull with every kind of thing to say ("pull"), or neither."""
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM imports WHERE file_name = 'demo-report'")
+        conn.execute("DELETE FROM persons WHERE nicknames = '{demo-twice}'")
+        first = conn.execute("SELECT min(id) FROM imports").fetchone()[0]
+        kept = _REPORT.setdefault("seed", conn.execute("SELECT report FROM imports WHERE id = %s", (first,)).fetchone()[0])
+        conn.execute("UPDATE imports SET report = %s WHERE id = %s", (None if how == "older" else Jsonb(kept), first))
+        _REPORT["shown"] = first
+        if how != "pull":
+            return
+        twice = [[conn.execute("INSERT INTO persons (display_name, nicknames) VALUES (%s, '{demo-twice}') RETURNING id",
+                               (name,)).fetchone()[0] for _ in range(2)] for name in ("Alex Lim", "Sam Wong")]
+        _REPORT["shown"] = conn.execute(
+            """INSERT INTO imports (platform, source, file_name, status, started_by, chats_total, chats_done, messages_new,
+                                    messages_updated, messages_seen, chats_skipped, started_at, finished_at, report)
+               VALUES ('telegram', 'api', 'demo-report', 'done', 'pull_now', 55, 55, 18412, 6, 18950, 14,
+                       now() - interval '26 hours', now() - interval '25 hours 18 minutes', %s) RETURNING id""",
+            (Jsonb({"read": {"direct": 32, "group": 9}, "first": "2019-03-02T09:00:00+00:00",
+                    "last": "2026-12-01T13:00:00+00:00", "group_limit": 50,
+                    "skipped": {"channel": 8, "group_size": 3, "bot": 1, "saved_messages": 1, "excluded": 1},
+                    "not_pulled": {"off": 23, "deleted": 1}, "history_from": "2019-01-01",
+                    "left_out": {"before": 240, "forgotten": 12},
+                    "unread": {"photo": 1204, "sticker": 610, "voice_message": 87, "video_file": 45, "file": 12, "poll": 2},
+                    "same_name": twice}),)).fetchone()[0]
+
+
+_REPORT = {}
+
+
 LONG_NAMES = ("Maximiliana-Konstantina Featherstonehaugh-Cholmondeley van der Westhuizen",
               "averyveryverylongaddresswithoutasinglespace@mail.example.org")
 _SHORT_NAMES = {}
@@ -435,6 +469,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("import-history", "/import/history", {}),
+        ("import-one", "/import/history/shown", {}),
+        ("import-one-pull", "/import/history/shown", {"imported": "pull"}),
+        ("import-one-pull-dark", "/import/history/shown", {"imported": "pull", "dark": True}),
+        ("import-one-older", "/import/history/shown", {"imported": "older"}),
         ("import", "/import", {"telegram": "logged_in"}),
         ("import-dark", "/import", {"telegram": "logged_in", "dark": True}),
         ("import-nightly", "/import", {"telegram": "logged_in", "new_chats": True}),
@@ -554,7 +592,8 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _uploaded(setup.get("uploaded", False))
     _requests(setup.get("requests", False))
     _long_names(seeded, setup.get("long_names", False))
-    return path.replace("/waiting/first", f"/waiting/{_first_waiting()}")
+    _imported(seeded, setup.get("imported"))
+    return path.replace("/waiting/first", f"/waiting/{_first_waiting()}").replace("/history/shown", f"/history/{_REPORT['shown']}")
 
 
 def arrange(page, setup: dict) -> None:

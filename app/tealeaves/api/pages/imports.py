@@ -12,8 +12,8 @@ from urllib.parse import quote_plus, urlencode
 from fastapi import APIRouter, Form, Request, UploadFile
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import auth, config as cfg, db, logs, telegram_account as tg
-from .. import overview
+from ... import auth, config as cfg, db, logs, runs, telegram_account as tg
+from .. import import_report, overview
 from .shared import render
 from .status import _day_and_time, _problems
 
@@ -25,21 +25,23 @@ IMPORTS_PAGE = 50
 IMPORT_SHOWS = {"all": "", "pulls": "WHERE i.source = 'api'", "uploads": "WHERE i.source <> 'api'"}
 
 
-def _imports(conn, limit: int, offset: int = 0, show: str = "all") -> list[dict]:
-    """Imports newest first, as dicts. A running import carries what it has stored so far (its own totals are
+def _imports(conn, limit: int, offset: int = 0, show: str = "all", iid: int | None = None) -> list[dict]:
+    """Imports newest first, as dicts, or only iid. A running import carries what it has stored so far (its own totals are
     written only when it ends) and, for a Telegram pull, the name of the chat it is on."""
     cur = conn.execute(
         f"""SELECT i.id, i.source, i.file_name, i.started_at, i.finished_at, i.messages_new, i.messages_updated,
-                   i.chats_skipped, i.status, i.error, i.started_by, i.chats_total, i.chats_done, d.title AS chat, i.current_chat AS current,
+                   i.messages_seen, i.report, i.chats_skipped, i.status, i.error, i.started_by, i.chats_total, i.chats_done, d.title AS chat, i.current_chat AS current,
                    CASE WHEN i.status = 'running'
                         THEN (SELECT count(*) FROM messages m WHERE m.import_id = i.id) END AS arrived
             FROM imports i LEFT JOIN telegram_dialogs d ON d.platform_chat_id = i.current_chat
-            {IMPORT_SHOWS[show]} ORDER BY i.id DESC LIMIT %s OFFSET %s""", (limit, offset))
+            {IMPORT_SHOWS[show] if iid is None else "WHERE i.id = %(iid)s"}
+            ORDER BY i.id DESC LIMIT %(limit)s OFFSET %(offset)s""", {"limit": limit, "offset": offset, "iid": iid})
     names = [c.name for c in cur.description]
     tz = cfg.tz(cfg.Config.load(conn))
     rows = [dict(zip(names, r)) for r in cur.fetchall()]
     for r in rows:  # shown in the configured timezone, not the database's
-        r["started_at"] = r["started_at"] and r["started_at"].astimezone(tz)
+        for key in ("started_at", "finished_at"):
+            r[key] = r[key] and r[key].astimezone(tz)
     return rows
 
 
@@ -64,6 +66,20 @@ def import_history(request: Request, page: int = 1, show: str = "all"):
     return render(request, "import_history.html", imports=rows, total=total, page=page, pages=pages, show=show,
                   first=(page - 1) * IMPORTS_PAGE + 1, last=(page - 1) * IMPORTS_PAGE + len(rows),
                   last_pull=last_pull, pull_waiting=pull_waiting)
+
+
+@router.get("/import/history/{iid}", response_class=HTMLResponse)
+def one_import(request: Request, iid: int):
+    """One import (#404): what it read, added and skipped, and why, as it was counted when it ended."""
+    with db.tx() as conn:
+        found = _imports(conn, 1, iid=iid)
+        if not found:
+            return RedirectResponse("/import/history", status_code=303)
+        i = found[0]
+        r = import_report.view(conn, i["report"], cfg.tz(cfg.Config.load(conn)))
+    return render(request, "import_one.html", i=i, r=r, took=runs.took(i["started_at"], i["finished_at"]),
+                  stopped=(i["error"] or "").startswith("interrupted"), rows=import_report.SAME_NAME_ROWS,
+                  already=max(0, i["messages_seen"] - i["messages_new"] - i["messages_updated"]))
 
 
 @router.get("/import", response_class=HTMLResponse)
