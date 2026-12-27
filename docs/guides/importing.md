@@ -7,7 +7,7 @@ be used together. WhatsApp and Instagram exports are planned.
 
 1. In Telegram Desktop, open Settings, Advanced, Export Telegram data.
 2. Tick personal chats and private groups, choose **Machine-readable JSON**, and set the dates to all time. Leave photos,
-   videos and files unticked to keep it small. Tick "Account information" too, so the export says which messages are yours.
+    videos and files unticked to keep it small. Tick "Account information" too, so the export says which messages are yours.
 3. On the Import page, upload `result.json`, or the export's folder as a `.zip`. The importer picks it up within a minute.
 
 Importing the same export again does nothing, and a newer one adds only new and edited messages. From a zip, only the chat
@@ -33,13 +33,13 @@ tealeaves can also read your chats through Telegram's own API, signed in as you.
 are only read, never sent or marked as read.
 
 1. Create an app at <https://my.telegram.org> (any name, platform "Other"). Save its api_id and api_hash in
-   `secrets/telegram_api_id` and `secrets/telegram_api_hash`, then run `docker compose up -d` and
-   `docker compose restart api importer`.
+    `secrets/telegram_api_id` and `secrets/telegram_api_hash`, then run `docker compose up -d` and
+    `docker compose restart api importer`.
 2. On the Import page, enter your phone number, the code Telegram sends to your app, and your two-step verification
-   password if you have one. It goes straight to Telegram and isn't stored.
+    password if you have one. It goes straight to Telegram and isn't stored.
 3. Press **Get my chat list**, then switch on each chat to pull on the Chats page. A switch saves as you press it. To
-   keep a chat out, select it there or open its own page. A chat kept out keeps what is stored, but is left out of the
-   analysis, and no import adds to it. You also choose there what happens when a new chat appears.
+    keep a chat out, select it there or open its own page. A chat kept out keeps what is stored, but is left out of the
+    analysis, and no import adds to it. You also choose there what happens when a new chat appears.
 4. Press **Pull now**, or **Pull each night** for a run at 03:00 (`import.schedule`).
 
 Each pull fetches messages newer than the last one stored and looks at the last 7 days again for edits. It also fetches the

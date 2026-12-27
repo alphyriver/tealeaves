@@ -297,19 +297,21 @@ def compute(conn) -> dict[str, dict]:
 
 def latest(conn, tz=None) -> dict[str, dict]:
     """{metric key: {"status", "figure", "run_id", "batch_id", "at", "checked"}}: the newest stored row of each metric.
-    "checked" is the day of the last check it rests on, in tz when given: when the reviewing model finished the batch
-    behind the figure, or last labelled a conversation; None with nothing compared. "at" is only when the row changed,
+    "checked" is the day of the last check it rests on, in tz when given: when the reviewing model gave its last answer in
+    the batch behind the figure, or in a finished batch of conversation labels; None with nothing compared. A batch's own
+    finish is no measure: it also finishes when what was left unanswered is taken out. "at" is only when the row changed,
     so a later check that gave the same figure leaves it behind."""
     rows = conn.execute(
         """SELECT DISTINCT ON (metric) metric, status, figure, run_id, batch_id, at FROM metric_status
            ORDER BY metric, id DESC""").fetchall()
-    finished = dict(conn.execute("SELECT id, finished_at FROM check_batches WHERE finished_at IS NOT NULL").fetchall())
+    answered = dict(conn.execute("""SELECT batch_id, max(answered_at) FROM check_items WHERE answered_at IS NOT NULL
+                                    GROUP BY batch_id""").fetchall())
     labelled = agreement.last_labelled(conn)
     out = {}
     for metric, status, figure, run_id, batch_id, at in rows:
         when = None
         if (figure or {}).get("rater"):
-            when = max((finished.get(c["batch"]) if "batch" in c else labelled) or at for c in figure["checks"])
+            when = max((answered.get(c["batch"]) if "batch" in c else labelled) or at for c in figure["checks"])
             when = (when.astimezone(tz) if tz else when).date()
         out[metric] = {"status": status, "figure": figure, "run_id": run_id, "batch_id": batch_id, "at": at,
                        "checked": when}

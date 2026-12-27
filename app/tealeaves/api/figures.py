@@ -783,6 +783,8 @@ def open_with(conn, pid: int, name: str, limit: int = 20) -> list[dict]:
     return out if any(g["rows"] for g in out) else []
 
 
+# Your follow-ups, by what the model says each one is (#288): something you said you would do or were asked, something
+# you wait for, or a plan neither of you has settled. An older one without a kind counts as a promise.
 FOLLOW_UPS = {"offered": "You offered", "waiting": "Waiting for a reply", "plans": "Possible plans"}
 FOLLOW_UP_GROUP = """CASE WHEN f.payload->>'kind' = 'plan' THEN 'plans' WHEN f.payload->>'owner' = 'me' THEN 'offered'
                           ELSE 'waiting' END"""

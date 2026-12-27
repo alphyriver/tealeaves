@@ -35,6 +35,13 @@ def test_old_commit_is_pointed_at_its_rewritten_twin_and_its_number_archived():
     assert fcl.fix(fixed, history()) == (fixed, [])     # a second run changes nothing
 
 
+def test_entries_written_under_an_earlier_owner_are_fixed_too():
+    line = entry("the People page", 63, OLD, scope="ui").replace("/kissahq/", "/alphyriver/")
+    fixed, unresolved = fcl.fix("## [0.6.0](x) (2026-12-20)\n" + line, history())
+    assert unresolved == []
+    assert f"(archived PR 63) ([bbbbbbb]({R}/commit/{NEW}))" in fixed
+
+
 def test_numbers_merged_after_the_rebuild_keep_their_links():
     line = entry("a You page", 42, LATER)
     text = "## [0.7.0](x) (2026-12-21)\n" + line + entry("the People page", 63, NEW, scope="ui")
