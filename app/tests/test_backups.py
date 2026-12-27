@@ -84,6 +84,44 @@ def _backup_once(tmp_path, **env) -> subprocess.CompletedProcess:
     return subprocess.run(**_script(tmp_path, **env), capture_output=True)
 
 
+@needs_db
+def test_the_service_says_when_it_runs_once_the_tables_are_there(tmp_path, conn):
+    """#396: its clock is TZ, not the app's time zone, so Settings shows what this service says of itself."""
+    script = (APP / "postgres" / "backup.sh").read_text()
+    statement = re.search(r"\ntell\(\) \{.*?<<'SQL'\n(.*?)SQL\n", script, re.S)[1]
+    from tealeaves import config as cfg
+
+    def tell(at, tz):
+        values = {"at": at, "tz": tz, "problem": "", "next": "1790000000", "known": "true", "then": "+0200", "later": "+0100"}
+        conn.execute(re.sub(r":'(\w+)'", r"%(\1)s::text", statement), values)
+    for at, tz in (("02:30", "Etc/UTC"), ("04:00", "Europe/Berlin"), ("04:00", "Europe/Berlin")):
+        tell(at, tz)
+        assert cfg.get_state(conn, "backup_schedule") == {
+            "at": at, "tz": tz, "next": 1790000000, "known": True, "offsets": ["+0200", "+0100"]}
+    # a setting it stops at takes the schedule's place, so Settings promises no backup that won't come
+    assert script.count(" refuse ") == 3
+    refuse = re.search(r"^refuse\(\) .*$", script, re.M)[0]
+    for mode, told in (("run", "told no\n"), ("once", "")):   # a one-off backup leaves the service's record alone
+        out = subprocess.run(["bash", "-euc", f'MODE={mode}; say() {{ :; }}; tell() {{ echo "told $1"; }}\n{refuse}\nrefuse no'],
+                             capture_output=True, text=True)
+        assert (out.returncode, out.stdout) == (1, told)
+    # it is said again every night, also when nothing changed, so that Settings can tell when the service is gone
+    conn.execute("UPDATE settings SET updated_at = now() - interval '9 days' WHERE key = 'state.backup_schedule'")
+    tell("04:00", "Europe/Berlin")
+    assert conn.execute("SELECT updated_at = now() FROM settings WHERE key = 'state.backup_schedule'").fetchone()[0]
+    # and it doesn't hold up the nights: the first try can come before the app has made the tables
+    assert re.search(r'while true; do\n.*record_schedule "\$next" 9>&- & recorder=\$!.*\n    sleep \$\(\(next - now\)\)\n    once', script, re.S)
+
+
+@pytest.mark.parametrize("tz, known", [("JST-9", True), ("<+09>-9", True), ("Nowhere/Town", False), ("Nowhere/Town3", False), ("A1", False)])
+def test_the_service_tells_a_zone_it_knows_from_one_date_takes_for_utc(tz, known):
+    """#396: date never complains. tools/check_backup.sh tries the zones that the image has."""
+    script = (APP / "postgres" / "backup.sh").read_text()
+    function = re.search(r"^zone_known\(\) \{.*?^\}", script, re.M | re.S)[0]
+    out = subprocess.run(["bash", "-uc", f"{function}\nzone_known"], env={**os.environ, "TZ": tz})
+    assert (out.returncode == 0) is known
+
+
 def _old_copies(tmp_path, n: int = 9) -> None:
     for folder in ("daily", "weekly"):
         (tmp_path / "backups" / folder).mkdir(parents=True)
@@ -306,3 +344,17 @@ def test_starting_the_app_points_the_dashboards_role_at_its_views_after_a_restor
            JOIN pg_database d ON d.oid = s.setdatabase WHERE r.rolname = 'grafana_ro' AND d.datname = %s""",
         (name,)).fetchone()
     assert "search_path=grafana" in config
+
+
+def test_a_time_the_clocks_skip_still_has_its_night():
+    """date refuses 02:30 on the night the clocks go forward, which used to stop the service until the next day."""
+    script = (APP / "postgres" / "backup.sh").read_text()
+    moment = script[script.index("moment() {"):script.index("run() {")]
+
+    def at(day, time):
+        out = subprocess.run(["bash", "-euc", f'AT={time}\n{moment}\ndate -d "@$(moment {day})" "+%F %H:%M"'],
+                             capture_output=True, text=True, check=True, env={**os.environ, "TZ": "Europe/Berlin"})
+        return out.stdout.strip()
+    assert at("2026-03-28", "02:30") == "2026-03-28 02:30"
+    assert at("2026-03-29", "02:30") == "2026-03-29 01:30"   # an hour off, and not skipped
+    assert at("2026-10-25", "09:08") == "2026-10-25 09:08"

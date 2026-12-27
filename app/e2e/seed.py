@@ -16,7 +16,7 @@ from pathlib import Path
 
 from e2e import demo_conversations as demo
 from tealeaves import config as cfg
-from tealeaves import db, runs, synth
+from tealeaves import db, runs, schedules, synth
 from tealeaves.analysis.sessions import build_sessions
 from tealeaves.analysis.stats import STATS_VERSION, rebuild_rollups
 from tealeaves.importers import telegram_desktop
@@ -437,6 +437,11 @@ def seed(today: date | None = None) -> dict:
         conn.execute("""INSERT INTO backups (status, started_at, finished_at, file, bytes)
                         VALUES ('done', now() - interval '6 hours 4 minutes', now() - interval '6 hours',
                                 'tealeaves-demo.dump.age', 1288490189)""")
+
+        tonight = datetime.now(timezone.utc).replace(hour=2, minute=30, second=0, microsecond=0)
+        tonight += timedelta(days=tonight <= datetime.now(timezone.utc))
+        cfg.set_state(conn, schedules.BACKUP, {"at": "02:30", "tz": "UTC", "known": True, "next": int(tonight.timestamp()),
+                                               "offsets": ["+0000", "+0000"]})
 
         # Saved finds (#132, #138): two ordinary words a check took for names, and a made-up name it got right.
         from tealeaves.privacy.anonymiser import Anonymiser
