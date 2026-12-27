@@ -128,6 +128,18 @@ def pack(blocks: list[str], budget: Budget, sep: str = "\n\n", max_blocks: int |
     return chunks
 
 
+def pieces(items: list, render, budget: Budget, most: int) -> list[tuple[list, str]]:
+    """All of items in order, in pieces of at most `most` whose rendering fits: [(items, rendering)]. For a job that has to
+    read everything, where keep_ends would leave the middle out. An item too long for a call of its own is cut."""
+    text = render(items)
+    if len(items) == 1:
+        return [(items, shorten(text, budget))]
+    if len(items) <= most and budget.fits(text):
+        return [(items, text)]
+    half = len(items) // 2
+    return pieces(items[:half], render, budget, most) + pieces(items[half:], render, budget, most)
+
+
 def shorten(text: str, budget: Budget, note: str = " […]") -> str:
     """Cut text from the end until it fits: the last resort for a single message longer than a whole window."""
     if budget.fits(text):

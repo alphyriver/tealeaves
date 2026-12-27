@@ -13,7 +13,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from .. import config as cfg
-from .common import ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import, write_chats
+from .common import ImportStats, ParsedChat, ParsedMessage, finish_import, queue_post_import, start_import, write_chats
 
 log = logging.getLogger(__name__)
 
@@ -154,6 +154,7 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
 
     iid = start_import(conn, "telegram", "desktop_json", path.name, fh)
     conn.commit()
+    stats = ImportStats()
     try:
         data = json.loads(path.read_text(encoding="utf-8"))
         tz = cfg.tz(c)
@@ -161,7 +162,7 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
         if me_id is None:
             log.warning("no account owner id in the export and me.telegram_user_id not set: "
                         "your own messages cannot be told apart")
-        stats = write_chats(conn, "telegram", "desktop_json", chats, me_id, iid, c)
+        write_chats(conn, "telegram", "desktop_json", chats, me_id, iid, c, stats)
         finish_import(conn, iid, stats, "done")
         queue_post_import(conn, iid, stats)
         conn.commit()
@@ -170,6 +171,7 @@ def import_file(conn, path: Path, c: cfg.Config) -> dict:
                 "chats_skipped": stats.chats_skipped}
     except Exception as e:  # record the failure, then re-raise
         conn.rollback()
-        finish_import(conn, iid, None, "failed", repr(e)[:2000])
+        # The chats before the one that failed are stored, so they count
+        finish_import(conn, iid, stats if stats.chats or stats.skipped else None, "failed", repr(e)[:2000])
         conn.commit()
         raise

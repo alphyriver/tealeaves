@@ -253,11 +253,13 @@ def _requests(on: bool) -> None:
     waiting = [("topics", "outside", {
                     "system": fill(load_prompt("topics")[1], owner="Self", other="Person_001"),
                     "user": "\n".join(f"S{n} ({demo.starts(c, EXPORT_END):%Y-%m}): {demo.stand_ins(c['summary'])} "
-                                      f"[topics: {', '.join(c['topics'])}]" for n, c in enumerate(demo.of("Mei Ling Tan"), start=1))}),
+                                      f"[topics: {', '.join(c['topics'])}]" for n, c in enumerate(demo.of("Mei Ling Tan"), start=1))},
+                {"summaries": len(demo.of("Mei Ling Tan"))}),
                ("session_summary", "outside", {
                     "system": fill(load_prompt("session_summary")[1], owner="Self"),
-                    "user": "\n".join(f"[{line['at']}] {line['from']}: {line['text']}" for line in talks[0])}),
-               ("check_labels", "mcp", {"conversations": [{"messages": lines[:6]} for lines in talks[:4]]})]
+                    "user": "\n".join(f"[{line['at']}] {line['from']}: {line['text']}" for line in talks[0])},
+                {"messages": len(talks[0])}),
+               ("check_labels", "mcp", {"conversations": [{"messages": lines[:6]} for lines in talks[:4]]}, None)]
     with db.tx() as conn:
         conn.execute("DELETE FROM outbound_pending")
         conn.execute("DELETE FROM jobs WHERE dedupe_key LIKE 'demo-request-%'")
@@ -265,13 +267,14 @@ def _requests(on: bool) -> None:
         outbound.revoke_type(conn, "person_labels")
         if not on:
             return
-        for i, (kind, to, body) in enumerate(waiting):
+        for i, (kind, to, body, holds) in enumerate(waiting):
             job = conn.execute("""INSERT INTO jobs (queue, type, scope, dedupe_key, status) VALUES
                                   ('gpu', %s, '{}', %s, 'awaiting_approval') RETURNING id""",
                                (kind, f"demo-request-{i}")).fetchone()[0]
             conn.execute("""INSERT INTO outbound_pending (job_id, job_type, destination, payload, replacements, created_at)
                             VALUES (%s, %s, %s, %s, %s, now() - interval '40 minutes')""",
-                         (job, kind, to, Jsonb({"hash": f"demo-{i}", "body": body}), Jsonb([{"token": "Person_001"}])))
+                         (job, kind, to, Jsonb({"hash": f"demo-{i}", "body": body, **({"holds": holds} if holds else {})}),
+                          Jsonb([{"token": "Person_001"}])))
         outbound.approve_type(conn, "person_labels")
         for i in range(60):
             conn.execute("""INSERT INTO outbound_log (at, destination, purpose, payload_hash, token_count, approved_by,
@@ -279,7 +282,54 @@ def _requests(on: bool) -> None:
                             VALUES (now() - %s * interval '5 hours', 'outside', 'outside:person_labels', 'demo-sent', %s, %s,
                                     %s, %s, %s)""",
                          (i + 1, 1400 + 130 * (i % 7), "preview" if i % 3 == 0 else "job_type_approval",
-                          outbound.describe("outside:person_labels", {"system": "", "user": ""}), 5600, 2 if i % 4 == 1 else 0))
+                          outbound.describe("outside:person_labels", None, {"summaries": 40 + 9 * (i % 5), "messages": 150}), 5600, 2 if i % 4 == 1 else 0))
+
+
+def _imported(seeded: dict, how: str | None) -> None:
+    """The import a page is about (#404): the seed's own as one from before reasons were kept ("older"), or a first
+    Telegram pull with every kind of thing to say ("pull"), an upload that is still being read ("running"), or neither."""
+    from psycopg.types.json import Jsonb
+
+    from tealeaves import db
+    with db.tx() as conn:
+        conn.execute("DELETE FROM imports WHERE file_name IN ('demo-report', 'demo-export.json')")
+        for pid, own in _REPORT.pop("renamed", {}).items():
+            conn.execute("UPDATE persons SET display_name = %s WHERE id = %s", (own, pid))
+        first = conn.execute("SELECT min(id) FROM imports").fetchone()[0]
+        kept = _REPORT.setdefault("seed", conn.execute("SELECT report FROM imports WHERE id = %s", (first,)).fetchone()[0])
+        conn.execute("UPDATE imports SET report = %s WHERE id = %s", (None if how == "older" else Jsonb(kept), first))
+        _REPORT["shown"] = first
+        if how == "running":
+            _REPORT["shown"] = conn.execute(
+                """INSERT INTO imports (platform, source, file_name, status, started_at) VALUES
+                   ('telegram', 'desktop_json', 'demo-export.json', 'running', now() - interval '4 minutes')
+                   RETURNING id""").fetchone()[0]
+        if how != "pull":
+            return
+        # Four people from the groups, as if they were two names that came in twice
+        four = conn.execute("""SELECT p.id, p.display_name FROM persons p JOIN messages m ON m.sender_person_id = p.id
+                               WHERE NOT m.is_me AND NOT p.tracked GROUP BY p.id ORDER BY count(*), p.id
+                               LIMIT 4""").fetchall()
+        _REPORT["renamed"] = dict(four)
+        twice = [[four[0][0], four[1][0]], [four[2][0], four[3][0]]]
+        for keeps, takes in twice:
+            conn.execute("""UPDATE persons SET display_name = (SELECT display_name FROM persons WHERE id = %s)
+                            WHERE id = %s""", (keeps, takes))
+        _REPORT["shown"] = conn.execute(
+            """INSERT INTO imports (platform, source, file_name, status, started_by, chats_total, chats_done, messages_new,
+                                    messages_updated, messages_seen, chats_skipped, started_at, finished_at, report)
+               VALUES ('telegram', 'api', 'demo-report', 'done', 'pull_now', 55, 55, 18412, 6, 18950, 14,
+                       now() - interval '26 hours', now() - interval '25 hours 18 minutes', %s) RETURNING id""",
+            (Jsonb({"read": {"direct": 32, "group": 9}, "first": "2019-03-02T09:00:00+00:00",
+                    "last": "2026-12-01T13:00:00+00:00", "group_limit": 50,
+                    "skipped": {"channel": 8, "group_size": 3, "bot": 1, "saved_messages": 1, "excluded": 1},
+                    "not_pulled": {"off": 23, "deleted": 1}, "history_from": "2019-01-01",
+                    "left_out": {"before": 240, "forgotten": 12},
+                    "unread": {"photo": 1204, "sticker": 610, "voice_message": 87, "video_file": 45, "file": 12, "poll": 2},
+                    "same_name": twice}),)).fetchone()[0]
+
+
+_REPORT = {}
 
 
 LONG_NAMES = ("Maximiliana-Konstantina Featherstonehaugh-Cholmondeley van der Westhuizen",
@@ -299,10 +349,11 @@ def _long_names(seeded: dict, on: bool) -> None:
                 conn.execute(f"UPDATE {table} SET {column} = %s WHERE {key} = %s", (name if on else own, pid))
 
 
-def _first_waiting() -> int:
+def _waiting(n: int) -> int:
     from tealeaves import db
     with db.tx() as conn:
-        return (conn.execute("SELECT min(id) FROM outbound_pending").fetchone()[0] or 0)
+        row = conn.execute("SELECT id FROM outbound_pending ORDER BY id OFFSET %s LIMIT 1", (n,)).fetchone()
+        return row[0] if row else 0
 
 
 def _kept_out(on: bool) -> None:
@@ -510,6 +561,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("you-dark", "/you", {"dark": True}),
         ("you-follow-ups", "/you/follow-ups", {}),
         ("you-follow-ups-dark", "/you/follow-ups?show=waiting", {"dark": True}),
+        ("you-follow-ups-kept", "/you/follow-ups?show=kept", {}),  # with one a later message may have settled (#289)
+        ("you-follow-ups-kept-dark", "/you/follow-ups?show=kept", {"dark": True}),
+        ("you-follow-ups-snoozed", "/you/follow-ups?show=snoozed", {}),
+        ("you-follow-ups-closed", "/you/follow-ups?show=closed", {}),
+        ("follow-up-new", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {}),
+        ("follow-up-new-dark", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {"dark": True}),
         ("you-style", "/you/style", {}),
         ("person-read-in-part", f"/people/{mei}", {"read_in_part": True}),
         ("person-source-gone", f"/people/{mei}", {"source_gone": True}),
@@ -560,6 +617,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chat-delete", f"/chats/{chat}/delete", {}),
         ("person-forget", f"/people/{mei}", {"open": "#forget > summary"}),
         ("import-history", "/import/history", {}),
+        ("import-one", "/import/history/shown", {}),
+        ("import-one-pull", "/import/history/shown", {"imported": "pull"}),
+        ("import-one-pull-dark", "/import/history/shown", {"imported": "pull", "dark": True}),
+        ("import-one-running", "/import/history/shown", {"imported": "running"}),
+        ("import-names", "/import/history/shown/names", {"imported": "pull"}),
+        ("import-one-older", "/import/history/shown", {"imported": "older"}),
         ("import", "/import", {"telegram": "logged_in"}),
         ("import-dark", "/import", {"telegram": "logged_in", "dark": True}),
         ("import-nightly", "/import", {"telegram": "logged_in", "new_chats": True}),
@@ -581,6 +644,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
                                              "env": {"TEALEAVES__ANALYSIS__OUTSIDE__ENABLED": "true",
                                                      "TEALEAVES__ANALYSIS__OUTSIDE__MONTHLY_TOKEN_BUDGET": "30000"}}),
         ("requests-preview", "/requests/waiting/first", {"requests": True}),
+        ("requests-preview-conversation", "/requests/waiting/second", {"requests": True}),
         ("requests-preview-dark", "/requests/waiting/first", {"requests": True, "dark": True}),
         ("requests-sent", "/requests/sent", {"requests": True}),
         ("requests-sent-dark", "/requests/sent", {"requests": True, "dark": True}),
@@ -702,7 +766,10 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _uploaded(setup.get("uploaded", False))
     _requests(setup.get("requests", False))
     _long_names(seeded, setup.get("long_names", False))
-    return path.replace("/waiting/first", f"/waiting/{_first_waiting()}")
+    _imported(seeded, setup.get("imported"))
+    for n, which in enumerate(("first", "second")):
+        path = path.replace(f"/waiting/{which}", f"/waiting/{_waiting(n)}")
+    return path.replace("/history/shown", f"/history/{_REPORT['shown']}")
 
 
 def arrange(page, setup: dict) -> None:
