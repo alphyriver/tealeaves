@@ -209,15 +209,23 @@ def _imported(seeded: dict, how: str | None) -> None:
     from tealeaves import db
     with db.tx() as conn:
         conn.execute("DELETE FROM imports WHERE file_name = 'demo-report'")
-        conn.execute("DELETE FROM persons WHERE nicknames = '{demo-twice}'")
+        for pid, own in _REPORT.pop("renamed", {}).items():
+            conn.execute("UPDATE persons SET display_name = %s WHERE id = %s", (own, pid))
         first = conn.execute("SELECT min(id) FROM imports").fetchone()[0]
         kept = _REPORT.setdefault("seed", conn.execute("SELECT report FROM imports WHERE id = %s", (first,)).fetchone()[0])
         conn.execute("UPDATE imports SET report = %s WHERE id = %s", (None if how == "older" else Jsonb(kept), first))
         _REPORT["shown"] = first
         if how != "pull":
             return
-        twice = [[conn.execute("INSERT INTO persons (display_name, nicknames) VALUES (%s, '{demo-twice}') RETURNING id",
-                               (name,)).fetchone()[0] for _ in range(2)] for name in ("Alex Lim", "Sam Wong")]
+        # Four people from the groups, as if they were two names that came in twice
+        four = conn.execute("""SELECT p.id, p.display_name FROM persons p JOIN messages m ON m.sender_person_id = p.id
+                               WHERE NOT m.is_me AND NOT p.tracked GROUP BY p.id ORDER BY count(*), p.id
+                               LIMIT 4""").fetchall()
+        _REPORT["renamed"] = dict(four)
+        twice = [[four[0][0], four[1][0]], [four[2][0], four[3][0]]]
+        for keeps, takes in twice:
+            conn.execute("""UPDATE persons SET display_name = (SELECT display_name FROM persons WHERE id = %s)
+                            WHERE id = %s""", (keeps, takes))
         _REPORT["shown"] = conn.execute(
             """INSERT INTO imports (platform, source, file_name, status, started_by, chats_total, chats_done, messages_new,
                                     messages_updated, messages_seen, chats_skipped, started_at, finished_at, report)
