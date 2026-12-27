@@ -45,6 +45,8 @@ Nothing has been read yet. The first import is listed below as it runs.
 {%- elif backup.kind == 'running' %}The first database backup is running now. 
 {%- elif backup.kind == 'none' %}No backup has run yet. The backup service makes an encrypted copy of the database every night once it has a public key to encrypt with. 
 {%- endif %} A backup holds the database only.{% if not (request.state.account and request.state.account.access == 'user') %} <a href="/status/recovery">See what else a recovery needs</a>{% endif %}</p>{% endif %}
+{% if not zone_set %}<p class="key" data-key="zone">Every date and time is in UTC, because no time zone is set. To use your own, such as <code>Europe/Berlin</code>, set <code>TEALEAVES__TIMEZONE</code> in <code>.env</code> and run <code>docker compose up -d</code>, or set <code>timezone</code> in <code>config.yaml</code> and restart tealeaves.</p>{% endif %}
+{% if not sends_figures and not fresh %}<p class="key" data-key="figures-off">Sending figures to Grafana is off, because no address is set for them. The pages here don't need it.</p>{% endif %}
 
 {% if failed %}
 <section class="wide" data-key="attention">

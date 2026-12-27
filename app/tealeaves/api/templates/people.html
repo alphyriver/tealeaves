@@ -1,7 +1,7 @@
 {% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_pager.html" import pager, pager_of %}{% from "_notice.html" import notice %}{% from "_avatar.html" import avatar %}{% from "_runs.html" import tagged %}{% from "_people_actions.html" import bar, box, said %}
 {% block title %}People{% endblock %}{% block body %}
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
-{% if msg %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
+{% if msg and not note %}<p class="ok">{{msg}}</p>{% endif %}{% if error %}<p class="bad">{{error}}</p>{% endif %}
 {% if with_messages %}
 <p class="lede">You track {{ tracked_total }} {{ 'person' if tracked_total == 1 else 'people' }}, out of {{ "{:,}".format(with_messages) }} you have messages with.
 Tracked people get summaries and a profile; everyone else is counted, so you can see who to track next.</p>
