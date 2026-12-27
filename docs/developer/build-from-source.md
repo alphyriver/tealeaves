@@ -14,25 +14,25 @@ downloads PyTorch for CUDA 13.2, about 3 GB.
 ## From a checkout to a running app
 
 1. Get the code and go to the `docker` folder:
-   ```bash
-   git clone https://github.com/alphyriver/tealeaves.git
-   cd tealeaves/docker
-   cp example.env .env
-   ```
+    ```bash
+    git clone https://github.com/alphyriver/tealeaves.git
+    cd tealeaves/docker
+    cp example.env .env
+    ```
 2. In `.env`, add the line that makes Compose read both files, so the commands in the other guides work as they are
-   written:
-   ```bash
-   COMPOSE_FILE=docker-compose.yml:docker-compose.build.yml
-   ```
-   The rest of `.env` is as in [any install](../install/settings.md).
+    written:
+    ```bash
+    COMPOSE_FILE=docker-compose.yml:docker-compose.build.yml
+    ```
+    The rest of `.env` is as in [any install](../install/settings.md).
 3. Build and start:
-   ```bash
-   TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build   # records the commit on every analysis run
-   docker compose --profile ollama up -d
-   ```
-   `--profile obs` starts a VictoriaMetrics and also a Grafana with the [dashboards](../guides/dashboards.md), which are
-   in the checkout.
+    ```bash
+    TEALEAVES_COMMIT=$(git rev-parse HEAD) docker compose build   # records the commit on every analysis run
+    docker compose --profile ollama up -d
+    ```
+    `--profile obs` starts a VictoriaMetrics and also a Grafana with the [dashboards](../guides/dashboards.md), which are
+    in the checkout.
 4. Sign in, as in the last step of [installing](../install/install.md).
 
-After changing the code, run step 3 again. To look at a page on invented data, the [demo](../../README.md#try-it-with-demo-data)
+After changing the code, run step 3 again. To look at a page on invented data, the [demo](https://github.com/alphyriver/tealeaves/blob/main/README.md#try-it-with-demo-data)
 is quicker, and [development](development.md) has the tests.

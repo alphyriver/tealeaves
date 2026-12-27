@@ -9,7 +9,7 @@ The account `admin` signs in with the password in the `admin_password` secret, w
 The last step of [installing](../install/install.md) shows how to read it.
 
 - To choose your own (at least 12 characters), put it in `secrets/admin_password`. With `docker-compose.yml`, do this before the
-  first start: a password already made is kept.
+    first start: a password already made is kept.
 - Nobody types a password into a setup page, and none is stored in the database.
 
 ## Single sign-on
@@ -17,14 +17,14 @@ The last step of [installing](../install/install.md) shows how to read it.
 Any OpenID Connect provider works.
 
 1. In the provider, make a client for tealeaves: confidential or public, with the scopes `openid profile email` and the
-   redirect URI that Settings, Account, Sign-in shows.
+    redirect URI that Settings, Account, Sign-in shows.
 2. In Settings, Account, Sign-in, fill in the issuer URL, the client ID, the client secret (empty for a public client),
-   and the group or user that may sign in. Save, then press Test sign-in.
+    and the group or user that may sign in. Save, then press Test sign-in.
 3. Sign in through the provider. A new account waits until an admin lets it in: sign in as `admin`, open Settings,
-   Account, Sign-in, and choose Make admin, Make user or Turn away. A user reads every page but the admin ones and changes
-   nothing.
+    Account, Sign-in, and choose Make admin, Make user or Turn away. A user reads every page but the admin ones and changes
+    nothing.
 4. If you like, turn the built-in admin off on the same page. That is allowed only while a single sign-on account is an
-   admin, so you can't lock yourself out.
+    admin, so you can't lock yourself out.
 
 The client secret is stored encrypted with `session.key`. A `secrets/oidc_client_secret` file, if there is one, is used
 instead. The sign-in uses the authorization code flow with PKCE, and checks the ID token's signature, issuer, audience,
@@ -63,11 +63,11 @@ docker compose exec api python -m tealeaves auth admin on          # bring the b
 ## How long a sign-in lasts
 
 - A session ends after 7 days without use (`auth.session_days`), and never lasts longer than 30 days
-  (`auth.session_max_days`), so the provider checks the account and its groups again.
+    (`auth.session_max_days`), so the provider checks the account and its groups again.
 - Turning single sign-on off ends its sessions. A page left open after its session ends stops refreshing and says so, with
-  a link back to it after signing in.
+    a link back to it after signing in.
 - Signing out ends the session in tealeaves only. The provider's own session stays, so single sign-on comes straight back
-  in.
+    in.
 - Connected apps keep their own tokens and don't sign in.
 
 ## Limits on wrong tries

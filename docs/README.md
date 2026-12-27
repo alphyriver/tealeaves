@@ -1,6 +1,6 @@
 # tealeaves docs
 
-New here? Try the [demo](../README.md#try-it-with-demo-data), then follow [installing](install/install.md) from an empty
+New here? Try the [demo](https://github.com/alphyriver/tealeaves/blob/main/README.md#try-it-with-demo-data), then follow [installing](install/install.md) from an empty
 folder to your first imported chats. The guides cover the rest, one at a time.
 
 ## Install
@@ -38,7 +38,7 @@ folder to your first imported chats. The guides cover the rest, one at a time.
 | [Threat model](reference/threat-model.md) | What tealeaves protects, from whom, what is left to you, replacing secrets |
 | [Metrics reference](reference/metrics-reference.md) | Every metric and rating, the research behind it, how far to trust it |
 | [What 1.x keeps stable](reference/stability.md) | Config keys, migrations and MCP tools, and how one is retired |
-| [Release notes](../CHANGELOG.md) | What each release changed |
+| [Release notes](https://github.com/alphyriver/tealeaves/blob/main/CHANGELOG.md) | What each release changed |
 
 ## Developer
 

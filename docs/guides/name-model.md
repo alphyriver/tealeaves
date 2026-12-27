@@ -22,48 +22,49 @@ A string counts as caught only if neither it nor any word of it of three or more
 [Singapore patterns](../reference/privacy.md#patterns-for-a-country), whatever your own setting.
 
 The invented lines can't show how it does on your chats. For that, write a file in the same format as
-[`anonymiser_testset.jsonl`](../../app/tests/anonymiser_testset.jsonl), keep it on the server and add its path to the
+[`anonymiser_testset.jsonl`](https://github.com/alphyriver/tealeaves/blob/main/app/tests/anonymiser_testset.jsonl), keep it on the server and add its path to the
 command, or measure on your own archive as below. To see what one line looks like after pseudonymising, open **Test
 the checks** on the Requests page.
 
 ## Train it
 
 1. **Measure a baseline.** GLiNER is an off-the-shelf model, downloaded once into the models volume:
-   ```bash
-   docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model gliner
-   ```
-   It prints how many of your contacts' names it finds when they are treated as unknown names: on its own, with the other
-   passes, and written in lower case. It also counts the ordinary English words it replaces by mistake.
+    ```bash
+    docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model gliner
+    ```
+    It prints how many of your contacts' names it finds when they are treated as unknown names: on its own, with the other
+    passes, and written in lower case. It also counts the ordinary English words it replaces by mistake.
 2. **Train once:**
-   ```bash
-   docker compose --profile train run --rm names-job
-   ```
-   Your contacts' names, nicknames and usernames in your messages are the examples, so you label nothing. It holds 20% of
-   your contacts out, fine-tunes a small multilingual model on the GPU, prints how many names of the held-out people it
-   finds, and writes the weights to `/models/names/v1`. If you have few chats, [train in groups](#with-few-chats) instead.
+    ```bash
+    docker compose --profile train run --rm names-job
+    ```
+    Your contacts' names, nicknames and usernames in your messages are the examples, so you label nothing. It holds 20% of
+    your contacts out, fine-tunes a small multilingual model on the GPU, prints how many names of the held-out people it
+    finds, and writes the weights to `/models/names/v1`. If you have few chats, [train in groups](#with-few-chats) instead.
 3. **Compare it with the baseline:**
-   ```bash
-   docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model trained
-   ```
+    ```bash
+    docker compose --profile train run --rm names-job anonymiser-eval --archive --name-model trained
+    ```
 4. **Turn it on.** Add the lines to `.env`, with `gliner` in place of `trained` if the baseline did better:
-   ```bash
-   TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED=true
-   TEALEAVES__ANONYMISER__NAME_MODEL__KIND=trained
-   ```
-   ```bash
-   docker compose --profile names up -d      # with the other profiles you use
-   ```
-   If you set them in `config.yaml`, also run `docker compose restart worker api mcp`.
+    ```bash
+    TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED=true
+    TEALEAVES__ANONYMISER__NAME_MODEL__KIND=trained
+    ```
+    ```bash
+    docker compose --profile names up -d      # with the other profiles you use
+    ```
+    If you set them in `config.yaml`, also run `docker compose restart worker api mcp`.
 
-   The service runs on the processor and reads the models volume read-only. While it is on and doesn't answer, nothing
-   that would leave the server is sent.
+    The service runs on the processor and reads the models volume read-only. While it is on and doesn't answer, nothing
+    that would leave the server is sent.
+
 5. **Measure with everything on:**
-   ```bash
-   docker compose exec worker python -m tealeaves anonymiser-eval --archive
-   ```
-   Requests go out only once this catches 95% of at least 100 names (`anonymiser.gate.min_recall` and `min_mentions`). For a
-   trained model, only the names it never saw in training count. **Test the checks** on the Requests page lists every check and
-   what is missing.
+    ```bash
+    docker compose exec worker python -m tealeaves anonymiser-eval --archive
+    ```
+    Requests go out only once this catches 95% of at least 100 names (`anonymiser.gate.min_recall` and `min_mentions`). For a
+    trained model, only the names it never saw in training count. **Test the checks** on the Requests page lists every check and
+    what is missing.
 
 The measurement counts for 30 days. Measure again after that, and after you train again, switch models, or change the
 threshold, Presidio, the regions or your own model.
@@ -97,8 +98,8 @@ holds what it learned from their name.
 
 - It runs in a container of its own, with its own memory limit (`NAMES_JOB_MEMORY`, 10 GB by default).
 - It waits until no job is waiting for the GPU, then holds the GPU while it trains and measures, so questions, summaries and
-  mood scoring wait. Status and Ask say so. Stopping the job (`docker stop`) lets go of the GPU and leaves no
-  half-written weights. If it is killed, for example when it runs out of memory, the hold runs out by itself three hours
-  after its last epoch, and the next run clears what was left. `--no-wait` stops instead of waiting.
+    mood scoring wait. Status and Ask say so. Stopping the job (`docker stop`) lets go of the GPU and leaves no
+    half-written weights. If it is killed, for example when it runs out of memory, the hold runs out by itself three hours
+    after its last epoch, and the next run clears what was left. `--no-wait` stops instead of waiting.
 - Words that Presidio or the capitalised-word pass read as a name, but that aren't your contacts', are left out of training,
-  so other people's names aren't taught as ordinary words. `--flag-with-gliner` adds what GLiNER finds to those.
+    so other people's names aren't taught as ordinary words. `--flag-with-gliner` adds what GLiNER finds to those.

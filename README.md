@@ -49,7 +49,7 @@ The demo shows what is already in its database: the worker, the local model and 
 
 ## Docs
 
-All the docs are listed in [`docs/README.md`](docs/README.md):
+**[tealeaves.pages.dev](https://tealeaves.pages.dev/)** has all the docs for the newest release, with menus and a search. The same pages are here on GitHub:
 
 - [Install](docs/README.md#install): requirements, the first start, settings, local models, updating
 - [Guides](docs/README.md#guides): importing, signing in, a reverse proxy, backups, AI clients, troubleshooting
