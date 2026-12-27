@@ -845,9 +845,10 @@ def _clean_labels(res: dict, ref_map: dict[str, int], min_disagreements_ok: bool
             out["humour_styles"].update({"evidence": ev, "support": "experimental"})
     ch = res.get("conflict_handling")
     if min_disagreements_ok and isinstance(ch, dict) and str(ch.get("style", "")).strip().lower() in CONFLICT_STYLES:
-        ev = [ref_map[e] for e in ch.get("evidence", []) if e in ref_map]
+        ev = list(dict.fromkeys(ref_map[e] for e in ch.get("evidence", []) if e in ref_map))
         conf = _share(ch.get("confidence", 0.3))
         if ev and conf is not None:
+            conf = min(conf, CONF_CAP_BY_EVIDENCE.get(len(ev), CONF_CAP_MAX))
             out["conflict_handling"] = {"style": str(ch["style"]).strip().lower(), "confidence": round(conf, 2),
                                         "evidence": ev, "support": "weak"}
     raw = res.get("interests")

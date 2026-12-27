@@ -51,7 +51,8 @@ def test_the_line_says_what_it_rests_on_and_the_details_whose_number_it_is(conn)
 @pytest.mark.parametrize("fit, said", [
     ({"summaries": [2, 3]}, "they wrote and the summaries of 2 conversations"),             # only the newest fitted
     ({"summaries": [3, 3], "period_notes": 2, "notes_kept": 2}, "they wrote and the summaries of 3 conversations"),
-    ({"summaries": [3, 3], "period_notes": 2, "notes_kept": 1}, "they wrote")])             # nothing says how many are in one
+    ({"summaries": [3, 3], "period_notes": 2, "notes_kept": 1}, "they wrote"),              # nothing says how many are in one
+    ({"summaries": [3, 3], "period_notes": 0, "notes_kept": 0}, "they wrote")])             # too long, and no note came of them
 def test_only_the_conversations_the_model_read_are_counted(conn, fit, said):
     pid = _person(conn, closeness=4)
     conn.execute("""UPDATE findings SET confidence = 0, input_ref = %s::jsonb,

@@ -634,8 +634,10 @@ def _score(r, top: float) -> float | None:
 
 
 # How many conversations' summaries a profile was read from: those that fitted the model (#81), of those picked. None when
-# it read notes made from them instead and not every note fitted, as nothing then says how many conversations that leaves.
-SUMMARIES_READ = """CASE WHEN (input_ref->'fit'->>'notes_kept')::int < (input_ref->'fit'->>'period_notes')::int THEN NULL
+# it read notes made from them instead and not every note fitted, as nothing then says how many conversations that leaves,
+# or no note was made.
+SUMMARIES_READ = """CASE WHEN (input_ref->'fit'->>'notes_kept')::int < (input_ref->'fit'->>'period_notes')::int
+                           OR ((input_ref->'fit') ? 'notes_kept' AND (input_ref->'fit'->>'period_notes')::int = 0) THEN NULL
                     ELSE coalesce((input_ref->'fit'->'summaries'->>0)::int, jsonb_array_length(input_ref->'session_ids')) END"""
 
 
