@@ -148,6 +148,28 @@ def test_a_gateway_outside_your_network_makes_every_model_outside(wire, monkeypa
     assert gate.reader_place(_cfg()) == "lan"
 
 
+def test_a_gateway_whose_own_address_cant_be_looked_up_gets_no_names(wire, monkeypatch):
+    """Behind a proxy the name may never resolve here, and a request still goes through: the gateway then says that the
+    model is on the network, and nobody knows whose network the text crosses to get there."""
+    monkeypatch.setenv("LLM_BASE_URL", "http://gateway.internal:4000/v1")
+    with pytest.raises(llm_mod.NotOnYourNetwork, match="the address of the model gateway, which passes text on to the "
+                                                       "model local-embed, can't be looked up from here"):
+        llm_mod.LLM(_cfg()).embed([SECRET])
+    assert wire.paths() == {"/model/info"} and SECRET not in wire.bodies()
+    gate._forget_place()
+    assert gate.reader_place(_cfg()) == "unknown"
+    gate._forget_place()
+
+
+@needs_db
+def test_the_record_for_the_pages_says_so_too(conn, wire, monkeypatch):
+    monkeypatch.setenv("LLM_BASE_URL", "http://gateway.internal:4000/v1")
+    assert gate.record_place(conn, _cfg()) == "unknown" and gate.record_embedding(conn, _cfg()) == "gateway_unknown"
+    assert gate.embedding_refused(conn, _cfg()) == "gateway_unknown"
+    monkeypatch.setenv("LLM_BASE_URL", "http://127.0.0.1:4000/v1")
+    assert gate.record_place(conn, _cfg()) == "lan" and gate.record_embedding(conn, _cfg()) == "lan"
+
+
 @needs_db
 def test_your_own_model_reads_stand_ins_behind_a_gateway_outside_your_network(conn, wire, monkeypatch):
     from tealeaves import worker
@@ -272,14 +294,43 @@ def test_a_question_doesnt_wait_for_ever(conn, wire):
     conn.execute("UPDATE jobs SET created_at = now() - interval '2 days'")  # held for something else until now
     conn.commit()
     wire.at["local-embed"] = "http://embedder.internal:8080/v1"
-    worker.loop("gpu", threading.Event(), once=True)
-    assert ask.get(conn, qid)["state"] == "waiting"
-    conn.execute("UPDATE jobs SET run_after = now()")
-    conn.execute("UPDATE analysis_runs SET started_at = now() - interval '61 minutes'")
-    conn.commit()
+    for _ in range(2):
+        worker.loop("gpu", threading.Event(), once=True)
+        assert ask.get(conn, qid)["state"] == "waiting"
+        conn.execute("UPDATE jobs SET run_after = now()")
+        conn.execute("UPDATE analysis_runs SET started_at = started_at - interval '31 minutes'")
+        conn.commit()
     worker.loop("gpu", threading.Event(), once=True)
     q = ask.get(conn, qid)
     assert q["state"] == "failed" and "can't be looked up from here" in q["error"]
+    from tealeaves.api.pages import status
+    job = conn.execute("SELECT job_id FROM questions WHERE id = %s", (qid,)).fetchone()[0]
+    status.retry_job(job)  # Try again: a wait of its own, however long ago the first one began
+    conn.commit()
+    worker.loop("gpu", threading.Event(), once=True)
+    assert ask.get(conn, qid)["state"] == "waiting"
+
+
+@needs_db
+@pytest.mark.parametrize("runs, over", [
+    ([("place", 61)], False),                       # nothing tried for an hour: the server was off
+    ([("place", 20), ("place", 40), ("place", 61)], True),
+    ([("place", 20), ("place", 40), ("place", 59)], False),
+    ([("place", 20), ("budget", 40), ("place", 61)], False),  # held for something else in between
+    ([("place", 5), ("place", 90), ("place", 100)], False),  # a stop between two waits
+    ([], False),
+])
+def test_only_the_present_wait_counts(conn, runs, over):
+    from tealeaves import jobs, worker
+    job = jobs.enqueue(conn, "ask", {})
+    for why, minutes in reversed(runs):
+        reason = {"place": "the address of the model x can't be looked up from here", "budget": "over budget"}[why]
+        conn.execute("""INSERT INTO analysis_runs (kind, job_id, status, code_version, config_hash, config, started_at, result)
+                        VALUES ('ask', %s, 'held', '', '', '{}', now() - make_interval(mins => %s), %s)""",
+                     (job, minutes, json.dumps({"reason": reason})))
+    conn.execute("""INSERT INTO analysis_runs (kind, job_id, status, code_version, config_hash, config)
+                    VALUES ('ask', %s, 'running', '', '', '{}')""", (job,))
+    assert worker._long_unknown(conn, job) is over
 
 
 @needs_db
@@ -326,28 +377,56 @@ def test_topics_stay_ungrouped(conn, wire):
     assert SECRET not in wire.bodies() and "/v1/embeddings" not in wire.paths()
 
 
-@needs_db
-def test_topics_left_ungrouped_are_made_again_once_the_model_is_back(conn, wire):
-    from tealeaves import worker
+def _topics_run(conn, pid, llm=None, **scope):
     from tealeaves.analysis import llm_jobs
+    ctx = _llm_ctx(conn)
+    ctx.c = _cfg(analysis__topics_max=1)
+    asked = []
+
+    def run(job_type, system, user, person_ids, schema=None, answer_schema=None, session_ids=()):
+        asked.append(schema or "topics")
+        if schema == "topic_group":
+            return {"name": "trips"}, "outside", "m"
+        refs = sorted({w.rstrip(":") for w in user.split() if w[:1] == "S" and w[1:].isdigit()})
+        return {"topics": [f"{SECRET} {r}" for r in refs],
+                "sessions": [{"ref": r, "topics": [i]} for i, r in enumerate(refs)]}, "outside", "m"
+    ctx.run = run
+    return llm_jobs.job_topics(ctx, {"person_id": pid, **scope}), asked
+
+
+@needs_db
+def test_topics_left_ungrouped_are_grouped_later_without_asking_for_them_again(conn, wire):
+    """After an address that couldn't be looked up for a moment, also with topics from the outside model."""
+    from tealeaves import worker
     _chat_id, pid = _chat(conn)
-    other = conn.execute("INSERT INTO persons (display_name) VALUES ('Orla Brandt') RETURNING id").fetchone()[0]
-    for person, route, fit in ((pid, "local", {"grouping_failed": 20}), (other, "outside", {"grouping_failed": 20})):
-        conn.execute("""INSERT INTO findings (kind, person_id, route, model, prompt_version, job_key, input_ref, payload)
-                        VALUES ('topic', %s, %s, 'm', 'topics.v4', %s, %s, '{"name": "x"}')""",
-                     (person, route, f"topics|person:{person}|all", json.dumps({"fit": fit})))
-    wire.at["local-embed"] = "http://embedder.internal:8080/v1"
-    llm_jobs._group_topics(_llm_ctx(conn), {f"{SECRET} {i}": {i} for i in range(20)}, pid)
+    c = _cfg(analysis__routes={"topics": "outside"})
+    names = lambda: [r[0] for r in conn.execute(  # noqa: E731
+        "SELECT payload->>'name' FROM findings WHERE kind = 'topic' AND superseded_by IS NULL ORDER BY id")]
     queued = lambda: [r for r in conn.execute("SELECT type, scope FROM jobs WHERE type = 'topics'")]  # noqa: E731
+    wire.at["local-embed"] = "http://embedder.internal:8080/v1"
+    out, asked = _topics_run(conn, pid)
+    assert "left ungrouped" in out["grouped"] and asked == ["topics"] and len(names()) == 4
+    conn.commit()
     worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
-    assert queued() == []
+    assert queued() == [] and cfg.get_state(conn, gate.SKIPPED_KEY)
+    worker._queue_ungrouped(conn, _cfg())
+    assert queued() == []  # the route changed since: the run that makes them again groups them
+    worker._queue_ungrouped(conn, c)
+    assert queued() == [("topics", {"person_id": pid, "group": True})]
+    with pytest.raises(llm_mod.PlaceUnknown):  # it read nothing yet, so it waits
+        _topics_run(conn, pid, group=True)
+    wire.at["local-embed"] = AWAY
+    out, asked = _topics_run(conn, pid, group=True)
+    assert "left ungrouped" in out["grouped"] and asked == [] and len(names()) == 4
     wire.at["local-embed"] = HOME
-    worker._pass("cpu", conn, True, False, {"budget_checked": 0.0})
-    assert queued() == [("topics", {"person_id": pid})]  # not the outside model's, which would be paid again
-    assert cfg.get_state(conn, gate.SKIPPED_KEY) is None
-    conn.execute("DELETE FROM jobs")
-    worker._queue_ungrouped(conn, _cfg(analysis__routes={"topics": "outside"}))
-    assert queued() == []  # nor where the outside model would make them now
+    out, asked = _topics_run(conn, pid, group=True)
+    assert out["grouped"] == "4 topics grouped into 1" and asked == ["topic_group"] and names() == ["trips"]
+    fit, version, route, sids = conn.execute(
+        """SELECT input_ref->'fit', prompt_version, route, input_ref->'session_ids' FROM findings
+           WHERE kind = 'topic' AND superseded_by IS NULL""").fetchone()
+    assert "grouping_failed" not in fit and fit["grouped_from"] == 4 and "+topic_group" in version
+    assert route == "outside" and len(sids) == 4
+    assert "made again" in _topics_run(conn, pid, group=True)[0]["skipped"]
 
 
 @needs_db
@@ -377,6 +456,9 @@ def test_long_jobs_read_a_spread_when_nothing_can_be_matched(conn, wire):
     chosen, note = retrieval.choose(conn, llm_mod.LLM(_cfg()), "open_loops", sessions, 4)
     assert len(chosen) == 4 and note["by_match"] == 0 and note["spread"] == 4
     assert "/v1/embeddings" not in wire.paths()
+    wire.at["local-embed"] = "http://embedder.internal:8080/v1"
+    with pytest.raises(llm_mod.PlaceUnknown):  # back in a moment, so the job waits for a better choice
+        retrieval.choose(conn, llm_mod.LLM(_cfg()), "open_loops", sessions, 4)
 
 
 @needs_db

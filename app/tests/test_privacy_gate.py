@@ -40,6 +40,9 @@ def _routes(monkeypatch, routes, key=True):
 
     read_secret.__wrapped__ = real
     monkeypatch.setattr(cfg, "read_secret", read_secret)
+    look_up = gate.socket.getaddrinfo
+    monkeypatch.setattr(gate.socket, "getaddrinfo", lambda host, *a, **kw: [(2, 1, 6, "", ("172.18.0.2", 0))]
+                        if host == "litellm" else look_up(host, *a, **kw))  # the stack's own gateway
     return calls
 
 

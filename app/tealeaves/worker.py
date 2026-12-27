@@ -13,6 +13,7 @@ import logging
 import threading
 import time
 import traceback
+from datetime import datetime, timedelta, timezone
 
 from . import config as cfg
 from . import check_jobs, check_status, db, health, jobs, logs, rebuild, runs
@@ -223,14 +224,14 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
 
 
 def _queue_ungrouped(conn, c) -> None:
-    """Make the topics again that stayed ungrouped because their names couldn't be embedded (#408). Only those your own
-    model made and would make again: the outside model isn't asked, or paid, a second time."""
-    if cfg.route(c, "topics") != "local":
-        return
+    """Group the topics that stayed ungrouped because their names couldn't be embedded (#408). The job starts from the
+    stored topics, so no model reads the summaries a second time. Topics of another route than the one set now wait
+    for the run that makes them again."""
     for (pid,) in conn.execute(
             """SELECT DISTINCT person_id FROM findings WHERE kind = 'topic' AND superseded_by IS NULL
-                 AND route = 'local' AND input_ref->'fit' ? 'grouping_failed' ORDER BY person_id""").fetchall():
-        jobs.enqueue(conn, "topics", {"person_id": pid}, priority=90)
+                 AND route = %s AND input_ref->'fit' ? 'grouping_failed' ORDER BY person_id""",
+            (cfg.route(c, "topics"),)).fetchall():
+        jobs.enqueue(conn, "topics", {"person_id": pid, "group": True}, priority=90)
 
 
 def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
@@ -276,15 +277,21 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
     return "ran"
 
 
-PLACE_WAIT = "1 hour"  # a job waits this long for a model's address that can't be looked up, then fails and says so
+PLACE_WAIT = timedelta(hours=1)  # a job waits this long for a model's address that can't be looked up, then fails and says so
 
 
 def _long_unknown(conn, job_id: int) -> bool:
-    """Whether this job has found a model's address missing for PLACE_WAIT: it is then no container being replaced."""
-    return conn.execute(
-        """SELECT min(started_at) < now() - %s::interval FROM analysis_runs
-           WHERE job_id = %s AND status = 'held' AND result->>'reason' LIKE '%%be looked up from here%%'""",
-        (PLACE_WAIT, job_id)).fetchone()[0] or False
+    """Whether this job has found a model's address missing for PLACE_WAIT: it is then no container being replaced. Only
+    the present wait counts: not one before a try that ended in another way, as before Try again on Status, nor one from
+    before a stop as long as the wait itself, such as a night with the server off."""
+    now = since = datetime.now(timezone.utc)
+    for started, held in conn.execute(
+            """SELECT started_at, status = 'held' AND coalesce(result->>'reason', '') LIKE '%%be looked up from here%%'
+               FROM analysis_runs WHERE job_id = %s AND status <> 'running' ORDER BY id DESC""", (job_id,)):
+        if not held or since - started >= PLACE_WAIT:
+            break
+        since = started
+    return now - since >= PLACE_WAIT
 
 
 def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:

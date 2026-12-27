@@ -551,6 +551,8 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
         return {"skipped": "not tracked or excluded"}
+    if scope.get("group"):
+        return _group_stored(ctx, pid)
     version, template = load_prompt("topics")
     sessions = _person_sessions(ctx, pid, None, None)  # whole history, from summaries only
     if not sessions:  # nothing left to read (a chat excluded, say): earlier topics are retired (#238)
@@ -604,15 +606,7 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         merged, grouped, not_grouped = _group_topics(ctx, merged, pid)
         fit |= grouped
     started_of = {sid: started for sid, started, _ in sessions}
-    row_version = f"{version}+{grouped['group_prompt']}" if grouped.get("group_prompt") else version
-    rows = []
-    for name, sids in merged.items():
-        times = sorted(started_of[s] for s in sids)
-        rows.append({"person_id": pid, "route": route, "model": model, "prompt_version": row_version,
-                     "window_start": times[0], "window_end": times[-1],
-                     "input_ref": {"session_ids": sorted(sids), "fit": fit},
-                     "payload": {"name": name, "session_ids": sorted(sids), "count": len(sids),
-                                 "first_seen": times[0].isoformat(), "last_seen": times[-1].isoformat()}})
+    rows = _topic_rows(pid, merged, started_of, fit, route=route, model=model, version=version)
     _still_there(ctx, ref_map.values())
     _store(ctx, kind="topic", job_key=_job_key("topics", f"person:{pid}", "all", model, version),
            supersede_prefix=f"topics|person:{pid}|", rows=rows)
@@ -626,20 +620,62 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
     return out
 
 
-def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int) -> tuple[dict[str, set[int]], dict, str]:
+def _topic_rows(pid: int, topics: dict[str, set[int]], started_of: dict, fit: dict, *, route, model, version) -> list[dict]:
+    if fit.get("group_prompt"):
+        version = f"{version}+{fit['group_prompt']}"
+    rows = []
+    for name, sids in topics.items():
+        times = sorted(started_of[s] for s in sids)
+        rows.append({"person_id": pid, "route": route, "model": model, "prompt_version": version,
+                     "window_start": times[0], "window_end": times[-1],
+                     "input_ref": {"session_ids": sorted(sids), "fit": fit},
+                     "payload": {"name": name, "session_ids": sorted(sids), "count": len(sids),
+                                 "first_seen": times[0].isoformat(), "last_seen": times[-1].isoformat()}})
+    return rows
+
+
+def _group_stored(ctx: Ctx, pid: int) -> dict:
+    """Group topics that were stored ungrouped while their names couldn't be embedded (#408). It reads the stored topics
+    and no summaries, so the model that found them, which may be the outside one, isn't asked for them again."""
+    stored = ctx.conn.execute(
+        """SELECT payload->>'name', input_ref->'session_ids', input_ref->'fit', route, model, prompt_version, job_key
+           FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
+             AND input_ref->'fit' ? 'grouping_failed' ORDER BY id""", (pid,)).fetchall()
+    if not stored:
+        return {"person_id": pid, "topics": 0, "skipped": "no topics to group: they were made again meanwhile"}
+    _name, _sids, fit, route, model, version, job_key = stored[0]
+    started_of = {sid: started for sid, started, _ in _person_sessions(ctx, pid, None, None)}
+    topics = {name: left for name, sids, *_ in stored if (left := {s for s in sids if s in started_of})}
+    fit = {k: v for k, v in fit.items() if k != "grouping_failed"}
+    if len(topics) > topic_groups.max_topics(ctx.c):
+        topics, grouped, not_grouped = _group_topics(ctx, topics, pid, wait=True)
+        if not_grouped:
+            return {"person_id": pid, "topics": len(topics), "grouped": f"{len(topics)} topics left ungrouped: {not_grouped}"}
+        fit |= grouped
+    _still_there(ctx, set().union(*topics.values()))
+    _store(ctx, kind="topic", job_key=job_key, supersede_prefix=f"topics|person:{pid}|",
+           rows=_topic_rows(pid, topics, started_of, fit, route=route, model=model, version=version))
+    return {"person_id": pid, "topics": len(topics), "grouped": f"{len(stored)} topics grouped into {len(topics)}"}
+
+
+def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = False) -> tuple[dict[str, set[int]], dict, str]:
     """Group a person's topics when there are more than analysis.topics_max (#69): embed the names, cluster them
     (topic_groups.cluster), and name each group of two or more with one call that reads only the group's topic
     names: no one's name is in the prompt. Each conversation keeps at most TOPICS_PER_SESSION groups, the largest.
     Returns the grouped topics and what to record in the fit note: how many topics there were, and how many group
     names the model couldn't give (those groups take their largest topic's name), and why the topics weren't grouped,
     if they weren't: when the names can't be embedded the topics stay as they were, and the fit note says so in
-    counts only."""
+    counts only. When the address of the embedding model can't be looked up, they are stored like that too and grouped
+    later (_group_stored), as a job that waited would have every summary read again; with wait, for a job that read none,
+    the job waits."""
     names = sorted(merged, key=lambda n: (-len(merged[n]), n))  # largest first, then by name: the same order each time
     try:
         vectors = []
         for i in range(0, len(names), 32):
             vectors += ctx.llm.embed(names[i:i + 32])
     except (NotOnYourNetwork, PlaceUnknown) as e:
+        if wait and isinstance(e, PlaceUnknown):
+            raise
         gate.note_skipped(ctx.conn)  # the worker has them grouped once it may (#408)
         return merged, {"grouping_failed": len(merged)}, f"the topic names couldn't be embedded ({e})"
     except LLMError as e:

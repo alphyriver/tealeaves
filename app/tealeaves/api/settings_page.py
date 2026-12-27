@@ -324,6 +324,7 @@ def _regions(c: cfg.Config) -> str:
 
 
 NO_EMBEDDING = {"gateway": "; the gateway is at an address outside your network",
+                "gateway_unknown": "; the gateway's own address can't be looked up from here",
                 "outside": "; the gateway sends the embedding model to an address outside your network",
                 "unlisted": "; the gateway doesn't say where the embedding model runs",
                 "unknown": "; the embedding model's address can't be looked up from here"}

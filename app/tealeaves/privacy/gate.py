@@ -93,11 +93,14 @@ def _place_from_routes(routes: list[dict], alias: str) -> str:
     return "lan" if places and all(p == "lan" for p in places) else "unknown"
 
 
+def gateway_place(c) -> str:
+    """Where the model gateway itself is, as address_place says it. Everything a model reads goes through it, so a model
+    behind it is on your network only when the gateway is too, whatever address it gives for the model (#408)."""
+    return address_place(str(os.environ.get("LLM_BASE_URL") or c.get("llm.base_url") or ""))
+
+
 def gateway_outside(c) -> bool:
-    """Whether the model gateway itself is at an address outside your network. Everything a model reads goes through it,
-    so every model behind it then counts as outside, wherever it sends them on to (#408)."""
-    base = os.environ.get("LLM_BASE_URL") or c.get("llm.base_url") or ""
-    return bool(base) and address_place(str(base)) == "outside"
+    return gateway_place(c) == "outside"
 
 
 def _whose(c) -> tuple[str, str]:
@@ -140,6 +143,8 @@ def record_place(conn, c) -> str | None:
         return None
     else:
         place = _place_from_routes(routes, alias)
+        if place == "lan" and gateway_place(c) != "lan":  # it answered, but nobody here can say where it is
+            place = "unknown"
     _keep(conn, PLACE_KEY, place, base, alias)
     return place
 
@@ -175,6 +180,8 @@ def reader_place(c) -> str:
     else:
         routes = runs.litellm_routes(c) if cfg.read_secret("litellm_master_key", required=False) else None
         place = _recorded_place(c) if routes is None else _place_from_routes(routes, key[1])
+        if routes is not None and gateway_place(c) != "lan" and place == "lan":  # the record has this in it already
+            place = "unknown"
         place = place if place in ("lan", "outside") else "unknown"
     with _PLACE_LOCK:
         _PLACE[key] = (place, time.monotonic())
@@ -189,14 +196,17 @@ def reader_outside(c) -> bool:
 
 WHY = {"gateway": "the model gateway, which passes text on to the model {}, is at an address outside your network",
        "outside": "the model {} runs at an address outside your network",
+       "gateway_unknown": "the address of the model gateway, which passes text on to the model {}, can't be looked up "
+                          "from here, so it may be outside your network",
        "unlisted": "the model gateway doesn't say where the model {} runs",
        "unknown": "the address of the model {} can't be looked up from here, so it may be outside your network"}
 
 
 def network_place(c, alias: str) -> str:
     """Where a model that would read names runs, asked of the gateway now: lan, outside, gateway (the gateway itself is
-    outside), unlisted (the gateway answers and gives no address, or none that can be read) or unknown (it gives an address that can't be looked up
-    here). ModelServerDown when the gateway doesn't answer."""
+    outside), gateway_unknown (it answers, but its own address can't be looked up here, as behind a proxy), unlisted (it
+    gives no address, or none that can be read) or unknown (it gives an address that can't be looked up here).
+    ModelServerDown when the gateway doesn't answer."""
     import httpx
 
     from .. import runs
@@ -214,6 +224,8 @@ def network_place(c, alias: str) -> str:
         raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
     except Exception:  # an answer that isn't a list of models
         return "unlisted"
+    if (at := gateway_place(c)) != "lan":  # looked up after it answered, so a gateway that was starting is there by now
+        return "gateway" if at == "outside" else "gateway_unknown"
     if not any(r.get("alias") == alias for r in routes or []):
         return "unlisted"
     return _place_from_routes(routes, alias)
@@ -254,8 +266,8 @@ def note_skipped(conn) -> None:
 
 
 def embedding_refused(conn, c) -> str | None:
-    """Why the pages say that nothing is sent to the embedding model, from the worker's record: gateway, outside,
-    unlisted or unknown, as network_place says it, or None. None too without a current record, as before the worker has
+    """Why the pages say that nothing is sent to the embedding model, from the worker's record: gateway,
+    gateway_unknown, outside, unlisted or unknown, as network_place says it, or None. None too without a current record, as before the worker has
     looked: each call looks for itself."""
     from ..llm import embed_alias
 
