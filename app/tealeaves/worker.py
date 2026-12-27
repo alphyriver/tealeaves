@@ -223,8 +223,8 @@ def loop(queue: str, stop: threading.Event, once: bool = False, models_only: boo
 
 
 def _queue_ungrouped(conn, c) -> None:
-    """Group the topics that stayed ungrouped because their names couldn't be embedded (#408). The job starts from the
-    stored topics, so no model reads the summaries a second time. Topics of another route than the one set now wait
+    """Group the topics that stayed ungrouped because a model or the gate wasn't there for it (#408, #472). The job starts
+    from the stored topics, so no model reads the summaries a second time. Topics of another route than the one set now wait
     for the run that makes them again."""
     for (pid,) in conn.execute(
             """SELECT DISTINCT person_id FROM findings WHERE kind = 'topic' AND superseded_by IS NULL
@@ -288,7 +288,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
         finish_run(conn, run_id, "done", res)
         jobs.finish(conn, job_id, "done")
-        if job_type in jobs.MODEL_TYPES and "skipped" not in (res or {}):  # one that stopped early may have asked no model
+        # One that stopped early may have asked no model, or none that answered
+        if job_type in jobs.MODEL_TYPES and not {"skipped", "model_server"} & {*(res or {})}:
             health.mark_ok(conn)
         conn.commit()
         log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)

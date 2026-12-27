@@ -19,10 +19,11 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, eligible, jobs
+from .. import db, eligible, health, jobs
 from ..llm import LLMError, ModelServerDown, ModelTooSlow, NotOnYourNetwork, PlaceUnknown
 from ..privacy import gate, outbound
-from ..privacy.anonymiser import Anonymiser
+from ..privacy.anonymiser import Anonymiser, ExtraCheckUnavailable
+from ..privacy.names import NameModelUnavailable
 from . import budget as tb
 from . import retrieval
 from . import tiny
@@ -607,9 +608,19 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         raise ctx.none_worked("topics: no call gave topics; " + "; ".join(failed))
     fit: dict = {"batches": len(batches), **({"failed": failed_calls} if failed else {})}
     grouped: dict = {}
-    not_grouped = ""
+    not_grouped, stopped = "", False
     if len(merged) > topic_groups.max_topics(ctx.c):
-        merged, grouped, not_grouped = _group_topics(ctx, merged, pid)
+        try:
+            merged, grouped, not_grouped = _group_topics(ctx, merged, pid)
+        except NOT_NOW as e:
+            if ctx.route("topics") != "outside":
+                raise
+            # The outside model was paid for these, so they are kept, and a job of their own groups them (#472)
+            grouped, not_grouped = {"grouping_failed": len(merged)}, f"that waits ({e})"
+            gate.note_skipped(ctx.conn)
+            if isinstance(e, ModelServerDown):
+                health.mark_down(ctx.conn, str(e), e.gateway)
+            stopped = True
         fit |= grouped
     started_of = {sid: started for sid, started, _ in sessions}
     rows = _topic_rows(pid, merged, started_of, fit, route=route, model=model, version=version)
@@ -624,7 +635,14 @@ def job_topics(ctx: Ctx, scope: dict) -> dict:
         out["grouped"] = f"{grouped['grouped_from']} topics grouped into {len(rows)}"
     if failed:
         out |= {"failed_calls": failed_calls, "errors": failed}
+    if stopped:
+        out["model_server"] = "not sure"  # so that this job doesn't mark it up
     return out
+
+
+# What an outage does to the call that names a group. The gate shuts too when the gateway doesn't say where a model runs.
+# A request that waits for your approval, or for the next month's budget, holds the whole job as before.
+NOT_NOW = (ModelServerDown, outbound.GateShut, ExtraCheckUnavailable, NameModelUnavailable)
 
 
 def _topic_rows(pid: int, topics: dict[str, set[int]], started_of: dict, fit: dict, *, route, model, version) -> list[dict]:
@@ -702,6 +720,8 @@ def _group_topics(ctx: Ctx, merged: dict[str, set[int]], pid: int, wait: bool = 
         ctx.carry_on(e)
         if wait:  # tried again like any job
             raise
+        if isinstance(e, ModelTooSlow) or e.status and (e.status in (408, 429) or e.status >= 500):  # it may pass
+            gate.note_skipped(ctx.conn)
         # Only the gateway's status goes into the result, never its reply, which can repeat what it was sent (#64).
         return merged, {"grouping_failed": len(merged)}, "the topic names couldn't be embedded (" + (
             f"the model gateway answered {e.status})" if e.status else "the embedding call failed)")

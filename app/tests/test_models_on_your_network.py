@@ -379,10 +379,10 @@ def test_topics_stay_ungrouped(conn, wire):
     assert SECRET not in wire.bodies() and "/v1/embeddings" not in wire.paths()
 
 
-def _topics_run(conn, pid, meanwhile=None, topics_max=1, **scope):
+def _topics_run(conn, pid, meanwhile=None, topics_max=1, route="outside", **scope):
     from tealeaves.analysis import llm_jobs
     ctx = _llm_ctx(conn)
-    ctx.c = _cfg(analysis__topics_max=topics_max, analysis__routes={"topics": "outside"})
+    ctx.c = _cfg(analysis__topics_max=topics_max, analysis__routes={"topics": route})
     asked = []
 
     def run(job_type, system, user, person_ids, schema=None, answer_schema=None, session_ids=()):
@@ -396,6 +396,89 @@ def _topics_run(conn, pid, meanwhile=None, topics_max=1, **scope):
                 "sessions": [{"ref": r, "topics": [i]} for i, r in enumerate(refs)]}, "outside", "m"
     ctx.run = run
     return llm_jobs.job_topics(ctx, {"person_id": pid, **scope}), asked
+
+
+SLOW = [httpx.ReadTimeout("slow"), httpx.Response(429), httpx.Response(503)]
+
+
+@needs_db
+@pytest.mark.parametrize("answer", SLOW)
+def test_the_outside_model_is_asked_once_when_the_gateway_is_slow_at_the_last_step(conn, wire, answer):
+    """Its topics are paid for, so they are stored and grouped later (#472)."""
+    from tealeaves import worker
+    _chat_id, pid = _chat(conn)
+    wire.info = answer
+    out, asked = _topics_run(conn, pid)
+    assert "left ungrouped: that waits" in out["grouped"] and asked == ["topics"]
+    assert out["topics"] == 4 and cfg.get_state(conn, gate.SKIPPED_KEY)
+    with pytest.raises(llm_mod.ModelServerDown):  # the grouping job read nothing yet, so it waits like any other
+        _topics_run(conn, pid, group=True)
+    wire.info = None
+    worker._queue_ungrouped(conn, _cfg(analysis__routes={"topics": "outside"}))
+    assert conn.execute("SELECT count(*) FROM jobs WHERE type = 'topics'").fetchone()[0] == 1
+    out, asked = _topics_run(conn, pid, group=True)
+    assert out["grouped"] == "4 topics grouped into 1" and asked == ["topic_group"]
+
+
+def _stops():
+    from tealeaves.privacy import anonymiser, names, outbound
+    return [(llm_mod.ModelServerDown("the model gateway isn't answering", gateway=True), True),
+            (outbound.GateShut("the privacy checks don't pass"), False),
+            (anonymiser.ExtraCheckUnavailable("the extra check"), False), (names.NameModelUnavailable("no answer"), False)]
+
+
+@needs_db
+@pytest.mark.parametrize("error, down", _stops(), ids=lambda v: type(v).__name__)
+def test_topics_are_kept_too_when_something_stops_the_naming_of_their_groups(conn, wire, error, down):
+    from tealeaves import health
+    _chat_id, pid = _chat(conn)
+    calls = []
+
+    def stops():
+        calls.append(1)
+        if len(calls) == 2:
+            raise error
+    out, asked = _topics_run(conn, pid, meanwhile=stops)
+    assert "left ungrouped: that waits" in out["grouped"] and asked == ["topics", "topic_group"]
+    assert out["topics"] == 4 and cfg.get_state(conn, gate.SKIPPED_KEY)
+    assert bool(health.waiting(conn)) is down and "model_server" in out  # the worker doesn't mark it up
+
+
+@needs_db
+@pytest.mark.parametrize("error, passes", [(llm_mod.ModelTooSlow("no answer in 600 s"), True),
+                                           (llm_mod.LLMError("busy", status=429), True), (llm_mod.LLMError("no", status=400), False)])
+def test_topics_are_grouped_later_when_the_embedding_call_fails_for_now(conn, wire, monkeypatch, error, passes):
+    _chat_id, pid = _chat(conn)
+
+    def fails(self, texts):
+        raise error
+    monkeypatch.setattr(llm_mod.LLM, "embed", fails)
+    out, asked = _topics_run(conn, pid)
+    assert "couldn't be embedded" in out["grouped"] and asked == ["topics"]
+    assert bool(cfg.get_state(conn, gate.SKIPPED_KEY)) is passes
+
+
+@needs_db
+def test_a_group_name_that_waits_for_your_approval_holds_the_job_as_before(conn, wire):
+    from tealeaves.privacy import outbound
+    _chat_id, pid = _chat(conn)
+    calls = []
+
+    def held():
+        calls.append(1)
+        if len(calls) == 2:
+            raise outbound.HeldForApproval(1)
+    with pytest.raises(outbound.HeldForApproval):
+        _topics_run(conn, pid, meanwhile=held)
+
+
+@needs_db
+def test_your_own_model_reads_again_when_the_gateway_is_slow(conn, wire):
+    """That costs nothing, and the job waits with the others until the server is back."""
+    _chat_id, pid = _chat(conn)
+    wire.info = SLOW[0]
+    with pytest.raises(llm_mod.ModelServerDown):
+        _topics_run(conn, pid, route="local")
 
 
 @needs_db
