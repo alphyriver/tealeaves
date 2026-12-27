@@ -29,7 +29,7 @@ about a key tealeaves doesn't read, such as a misspelling.
 
 Every key can also be set in the server's environment, under a name that follows the key: `TEALEAVES__`, then the
 key in capitals with each dot written as a double underscore, so `storage.photos` is `TEALEAVES__STORAGE__PHOTOS`
-and `analysis.session_gap_hours` is `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS` ([installing](../install/settings.md#settings)). These names are kept
+and `analysis.session_gap_hours` is `TEALEAVES__ANALYSIS__SESSION_GAP_HOURS` ([settings](../install/settings.md#settings)). These names are kept
 with the keys: when a key is retired, its old name keeps working in the environment too, for as long as in
 `config.yaml`. The environment wins over the Settings page and `config.yaml`; the log and Status say when it uses a
 retired name, a name tealeaves doesn't read, or a value a key can't take.
@@ -44,7 +44,7 @@ Some keys take a map or list of your own: `llm.model_server.ids` (any alias), `f
 - filters: `filters.exclude`, `filters.group_size_limit`, `filters.history_from`, `filters.include_bots`, `filters.include_channels`, `filters.include_saved_messages`
 - import: `import.edit_recheck_days`, `import.inbox_dir`, `import.inbox_poll_seconds`, `import.max_extract_bytes`, `import.platforms.telegram.api_pull`, `import.platforms.telegram.profile_pictures`, `import.platforms.telegram.selection`, `import.schedule`
 - llm: `llm.base_url`, `llm.cache_prompt`, `llm.json_schema`, `llm.model_server.ids`, `llm.model_server.kind`, `llm.model_server.url`, `llm.rating_temperature`, `llm.temperature`, `llm.thinking`, `llm.timeout_seconds`
-- mcp: `mcp.calls_keep_days`, `mcp.enabled`, `mcp.internal_url`, `mcp.public_url`, `mcp.rate_limit_per_minute`
+- mcp: `mcp.calls_keep_days`, `mcp.enabled`, `mcp.internal_url`, `mcp.public_url`, `mcp.rate_limit_per_minute`, `mcp.server_token`
 - me: `me.display_name`, `me.names`, `me.telegram_user_id`
 - metrics: `metrics.min_messages_for_series`, `metrics.push_after_import`, `metrics.victoriametrics_url`
 - storage: `storage.photos`, `storage.s3.bucket`, `storage.s3.endpoint`, `storage.s3.prefix`, `storage.s3.region`

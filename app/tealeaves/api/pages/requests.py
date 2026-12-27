@@ -11,7 +11,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import config as cfg, db
 from ...privacy import gate, outbound
-from ...privacy.anonymiser import Anonymiser
+from ...privacy.anonymiser import Anonymiser, Keyring
 from .. import overview
 from .shared import _int_or_none, render
 
@@ -283,9 +283,13 @@ def _ordinary_finds(conn, c) -> dict:
     """The saved finds that are only ordinary English words (#138): the words replaced everywhere, for you to check,
     and how many are retired. Shown on this server only."""
     try:
+        Keyring.load()
+    except Exception:  # none, or one that was cut short when it was put back
+        return {"words": [], "active": 0, "retired": 0, "unreadable": 0, "no_key": True}
+    try:
         anon = Anonymiser(conn, c)
         active, retired = anon.ordinary_finds(), anon.ordinary_finds(retired=True)
-    except Exception:  # no key, so nothing saved can be read
+    except Exception:
         return {"words": [], "active": 0, "retired": 0, "unreadable": 0}
     return {"words": sorted({v.lower() for _i, _s, v in active}), "active": len(active), "retired": len(retired),
             "unreadable": anon.unreadable_finds}
@@ -311,6 +315,20 @@ def requests_ordinary_names(action: str = Form(...)):
     else:
         msg = (f"Restored {n:,} saved find{'s' if n != 1 else ''} that {'are' if n != 1 else 'is an'} ordinary "
                f"word{'s' if n != 1 else ''}. They are replaced in every text again.")
+    return RedirectResponse("/requests/names?msg=" + quote_plus(msg), status_code=303)
+
+
+@router.post("/requests/names/unreadable")
+def requests_unreadable_names():
+    """Retire just the saved finds that the key in use can't decrypt. Going by the day they were saved would also retire
+    names that can be read (#251)."""
+    with db.tx() as conn:
+        ids = Anonymiser(conn, cfg.Config.load(conn)).unreadable_ids()
+        conn.execute("UPDATE pseudonyms SET retired_at = now() WHERE id = ANY(%s)", (ids,))
+    n = len(ids)
+    msg = (f"Retired {n:,} saved find{'s' if n != 1 else ''} that can't be read. A check that finds "
+           f"{'one of those names' if n != 1 else 'that name'} again saves it with the key in use."
+           if n else "Every saved find can be read, so none was retired.")
     return RedirectResponse("/requests/names?msg=" + quote_plus(msg), status_code=303)
 
 

@@ -251,7 +251,7 @@ def test_keys_makes_the_secrets_it_can_once_and_sets_out_the_rest(tmp_path):
     assert sorted(done.made) == sorted(keys.GENERATED) and done.copied == ["s3_access_key"]
     assert set(done.empty) == set(keys.OUTSIDE) - {"s3_access_key"}
     assert _mode(dest) == 0o750
-    assert {p.name for p in dest.iterdir()} == set(keys.GENERATED) | set(keys.OUTSIDE)  # no temp file left behind
+    assert {p.name for p in dest.iterdir()} == set(keys.GENERATED) | set(keys.OUTSIDE) | {keys.FROM_ENV}  # no temp file left behind
     assert all(_mode(p) == 0o640 for p in dest.iterdir())
     from cryptography.fernet import Fernet
     Fernet((dest / "pseudonym.key").read_text().encode())  # a real key
@@ -273,15 +273,309 @@ def test_keys_makes_the_secrets_it_can_once_and_sets_out_the_rest(tmp_path):
     assert (dest / "pseudonym.key").read_text() == before["pseudonym.key"]
 
 
+def test_keys_takes_secrets_from_the_environment_and_these_win(tmp_path, capsys):
+    """#369: every key can be a line in .env. The names are the files' in capitals."""
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    (src / "s3_access_key").write_text("from the folder\n")
+    (src / "telegram_api_id").write_text("111")
+    restored, another = keys.GENERATED["pseudonym.key"](), keys.GENERATED["pseudonym.key"]()
+    env = {"S3_ACCESS_KEY": " from-env ", "PSEUDONYM_KEY": restored, "ADMIN_PASSWORD": "a long password",
+           "S3_SECRET_KEY": "", "PATH": "/bin"}
+    assert keys.main(str(dest), str(src), env=env) == 0
+    out = capsys.readouterr().out
+    assert (dest / "s3_access_key").read_text() == "from-env" and (dest / "telegram_api_id").read_text() == "111"
+    assert (dest / "pseudonym.key").read_text() == restored
+    assert (dest / "admin_password").read_text() == "a long password"
+    assert "set from the environment: pseudonym.key, admin_password, s3_access_key" in out
+    assert not any(v in out for v in ("from-env", restored, "a long password", "111"))
+    again = keys.prepare(dest, src, env=env)
+    assert again == keys.Prepared(unused=["s3_access_key"])
+
+    # a changed value takes effect, also of the admin password; the other made ones are kept, and the log says so
+    env |= {"S3_ACCESS_KEY": "new", "PSEUDONYM_KEY": another, "ADMIN_PASSWORD": "another long one"}
+    keys.main(str(dest), str(src), env=env)
+    out = capsys.readouterr().out
+    assert (dest / "s3_access_key").read_text() == "new" and (dest / "admin_password").read_text() == "another long one"
+    assert (dest / "pseudonym.key").read_text() == restored
+    assert "PSEUDONYM_KEY: another value is in use" in out and "ADMIN_PASSWORD" not in out
+
+
+def test_only_an_empty_line_removes_a_key_and_a_missing_one_leaves_it(tmp_path, capsys):
+    """A command run by hand has none of a deploy tool's variables. It mustn't erase the keys the tool gave."""
+    dest = tmp_path / "keys"
+    given = {"S3_ACCESS_KEY": "s3", "BACKUP_AGE_RECIPIENT": "age1x", "TELEGRAM_API_HASH": "h", "MCP_TOKEN": "t",
+             "ADMIN_PASSWORD": "a long password"}
+    keys.main(str(dest), env=given)
+    before = {p.name: p.read_text() for p in dest.iterdir()}
+    capsys.readouterr()
+    keys.main(str(dest), env={})
+    assert "nothing changed" in capsys.readouterr().out
+    assert {p.name: p.read_text() for p in dest.iterdir()} == before and before["backup_age_recipient"] == "age1x"
+    keys.main(str(dest), env={"S3_ACCESS_KEY": "", "ADMIN_PASSWORD": "", "POSTGRES_PASSWORD": ""})
+    assert "removed: s3_access_key\n" in capsys.readouterr().out
+    after = {p.name: p.read_text() for p in dest.iterdir()}
+    assert after == before | {"s3_access_key": ""}   # and a made one can't be removed
+
+    # A file in ./secrets doesn't keep it: the line is what .env and the docs say removes a key. Nor does it bring it back.
+    src = tmp_path / "supplied"
+    src.mkdir()
+    (src / "mcp_token").write_text("t")
+    for env in ({"MCP_TOKEN": ""}, {"MCP_TOKEN": ""}, {}):
+        keys.main(str(dest), str(src), env=env)
+        out = capsys.readouterr().out
+        assert (dest / "mcp_token").read_text() == "" and ("removed: mcp_token\n" in out) == ("nothing changed" not in out)
+        assert "in the secrets folder but not used: mcp_token. Each of these" in out
+
+
+def test_an_upgraded_install_loses_a_key_kept_as_a_file_when_its_line_is_empty(tmp_path):
+    """The key came from the file only, before there was a line for it, so nothing is on record yet."""
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    (src / "mcp_token").write_text("from the folder")
+    keys.prepare(dest, src)
+    done = keys.prepare(dest, src, env={"MCP_TOKEN": ""})
+    assert (dest / "mcp_token").read_text() == "" and done.removed == done.unused == ["mcp_token"] and not done.empty
+    assert keys.prepare(dest, src, env={}).unused == ["mcp_token"] and (dest / "mcp_token").read_text() == ""
+    # Before the key ever had a value, an empty line is only a line nobody filled in: a file made later is used.
+    keys.prepare(dest, src, env={"S3_ACCESS_KEY": ""})
+    (src / "s3_access_key").write_text("new")
+    assert keys.prepare(dest, src, env={}).copied == ["s3_access_key"]
+
+
+def test_the_log_names_every_file_that_isnt_used_and_putting_its_value_on_the_line_uses_it(tmp_path, capsys):
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    (src / "mcp_token").write_text("right")
+    keys.main(str(dest), str(src), env={"MCP_TOKEN": "", "S3_ACCESS_KEY": "s3"})   # a first start with a line nobody filled in
+    out = capsys.readouterr().out
+    assert "but not used: mcp_token." in out and "mcp_token" not in out.split("empty until you add it:")[1].split("\n")[0]
+    keys.main(str(dest), str(src), env={"MCP_TOKEN": "right"})
+    assert (dest / "mcp_token").read_text() == "right" and "not used" not in capsys.readouterr().out
+    # An empty file that turns up beside a key from the environment is one of the empty ones older installs have.
+    (src / "s3_access_key").write_text("")
+    keys.main(str(dest), str(src), env={})
+    assert (dest / "s3_access_key").read_text() == "s3" and "but not used: s3_access_key." in capsys.readouterr().out
+
+
+def test_an_older_file_never_wins_over_the_key_the_environment_gave_last(tmp_path, capsys):
+    """An upgraded install still has its files, and a deploy tool gives newer keys. A command run by hand, without the
+    tool's variables, mustn't bring the old ones back: a retired token would work again."""
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    old = {"s3_access_key": "old-s3", "mcp_token": "old-token", "backup_age_recipient": "age1old", "telegram_api_id": "id-111"}
+    for name, value in old.items():
+        (src / name).write_text(value)
+
+    def used():
+        return {n: (dest / n).read_text() for n in old}
+    keys.main(str(dest), str(src), env={})
+    assert used() == old
+    tool = {"S3_ACCESS_KEY": "new-s3", "MCP_TOKEN": "new-token", "BACKUP_AGE_RECIPIENT": "age1new"}
+    new = {"s3_access_key": "new-s3", "mcp_token": "new-token", "backup_age_recipient": "age1new", "telegram_api_id": "id-111"}
+    keys.main(str(dest), str(src), env=tool)
+    capsys.readouterr()
+    assert used() == new and keys.main(str(dest), str(src), env={}) == 0 and used() == new
+    assert "nothing changed" in capsys.readouterr().out
+    kept = (dest / keys.FROM_ENV).read_text()
+    assert "s3_access_key" in kept and not any(v in kept for v in (*old.values(), *new.values()))
+    assert stat.S_IMODE((dest / keys.FROM_ENV).stat().st_mode) == 0o640
+
+    # an empty line removes the key, and the old file doesn't come back after it either
+    keys.main(str(dest), str(src), env={**tool, "MCP_TOKEN": ""})
+    keys.main(str(dest), str(src), env={})
+    assert used() == new | {"mcp_token": ""}
+    # a file that is changed counts again, and from then on as files do
+    (src / "s3_access_key").write_text("newest-s3")
+    (src / "mcp_token").write_text("file-token")
+    keys.main(str(dest), str(src), env={})
+    assert used() == new | {"s3_access_key": "newest-s3", "mcp_token": "file-token"}
+    (src / "s3_access_key").write_text("old-s3")
+    keys.main(str(dest), str(src), env={})
+    assert used()["s3_access_key"] == "old-s3" and used()["backup_age_recipient"] == "age1new"
+    # a key given while there was no file, or before the folder came back: the file that turns up may be as old as any
+    keys.main(str(dest), str(src), env={**tool, "OIDC_CLIENT_SECRET": "new-oidc"})
+    away = src.rename(tmp_path / "away")
+    for env in ({}, tool, {}):
+        keys.main(str(dest), str(src), env=env)
+    away.rename(src)
+    (src / "oidc_client_secret").write_text("old-oidc")
+    capsys.readouterr()
+    for _ in range(2):
+        keys.main(str(dest), str(src), env={})
+        assert used() == new and (dest / "oidc_client_secret").read_text() == "new-oidc"
+        assert "but not used: backup_age_recipient, oidc_client_secret, s3_access_key, mcp_token." in capsys.readouterr().out
+    (src / "oidc_client_secret").write_text("newest-oidc")   # until it is changed there
+    keys.main(str(dest), str(src), env={})
+    assert (dest / "oidc_client_secret").read_text() == "newest-oidc"
+    # a record that can't be read is made again
+    (dest / keys.FROM_ENV).write_text("{half")
+    keys.main(str(dest), str(src), env=tool)
+    keys.main(str(dest), str(src), env={})
+    assert used()["s3_access_key"] == "new-s3"
+    # and until then no file that differs from its key counts: any of them may be the old one
+    keys.main(str(dest), str(src), env={**tool, "MCP_TOKEN": ""})
+    was = used()
+    (dest / keys.FROM_ENV).write_text("{half")
+    for _ in range(2):
+        keys.main(str(dest), str(src), env={})
+        assert used() == was and was["mcp_token"] == ""
+    (src / "s3_secret_key").write_text("a new one")   # a key it never had isn't one of those
+    keys.main(str(dest), str(src), env={})
+    assert (dest / "s3_secret_key").read_text() == "a new one"
+
+
+def test_a_value_that_cant_be_meant_is_refused_by_name_before_anything_is_written(tmp_path, capsys):
+    """A made key is kept for good, so a comment or half a key from the first start would stay."""
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    fine = keys.GENERATED["session.key"]()
+    for env, said in (
+            ({"MCP_TOKEN": "# KEY, one token for every app"}, "MCP_TOKEN is a comment, not a value"),
+            ({"POSTGRES_PASSWORD": "#"}, "POSTGRES_PASSWORD is a comment, not a value"),
+            ({"PSEUDONYM_KEY": fine[:-4], "SESSION_KEY": fine}, "PSEUDONYM_KEY isn't a key tealeaves can use"),
+            ({"SESSION_KEY": "a long password"}, "SESSION_KEY isn't a key tealeaves can use")):
+        assert keys.main(str(dest), str(src), env={"S3_ACCESS_KEY": "s3", **env}) == 1
+        out = capsys.readouterr().out
+        assert said in out and "No key was changed" in out and not dest.exists()
+        assert not any(v in out for v in (fine[:-4], "one token", "a long password", "s3,"))
+    (src / "pseudonym.key").write_text("half a key")   # a restore from a file is held to the same
+    assert keys.main(str(dest), str(src)) == 1 and "The file pseudonym.key isn't a key" in capsys.readouterr().out
+    assert keys.main(str(dest), str(src), env={"PSEUDONYM_KEY": fine}) == 0   # the environment wins, and a key in use
+    assert keys.main(str(dest), str(src)) == 0 and (dest / "pseudonym.key").read_text() == fine
+    assert keys.main(str(dest), env={"ADMIN_PASSWORD": "#a-long-password"}) == 0   # quoted in .env, and no comment
+    assert (dest / "admin_password").read_text() == "#a-long-password"
+
+
+def test_a_supplied_key_file_is_found_under_either_name_and_one_it_may_not_read_is_named(tmp_path, capsys, monkeypatch):
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    saved = keys.GENERATED["pseudonym.key"]()
+    (src / "pseudonym_key").write_text(saved)   # as config.read_secret also finds it
+    assert keys.main(str(dest), str(src)) == 0 and (dest / "pseudonym.key").read_text() == saved
+
+    def refuse(where):
+        def read(p, real=keys._read):
+            if p.parent == where:
+                raise PermissionError(13, "Permission denied", str(p))
+            return real(p)
+        return read
+    capsys.readouterr()
+    with monkeypatch.context() as m:   # the service has no capabilities, so it needs the folder's group
+        m.setattr(keys, "_read", refuse(src))
+        assert keys.main(str(tmp_path / "new"), str(src)) == 1
+        out = capsys.readouterr().out
+        assert "may not read the secrets folder: it stopped at pseudonym.key" in out and "chgrp -R 10001 secrets" in out
+        m.setattr(keys, "_read", refuse(dest))
+        with pytest.raises(PermissionError):   # its own volume: not something the reader can mend that way
+            keys.main(str(dest), str(src))
+
+
+def test_a_too_short_admin_password_never_replaces_one_that_works(tmp_path, capsys, monkeypatch):
+    """A slip in .env mustn't lock the admin out: which password signs in, not only what the log says."""
+    from tealeaves import auth
+    dest = tmp_path / "keys"
+    monkeypatch.setenv("SECRETS_DIR", str(dest))
+
+    def start(password: str) -> str:
+        assert keys.main(str(dest), env={"ADMIN_PASSWORD": password}) == 0
+        return capsys.readouterr().out
+
+    # the first start, with nothing to fall back on: refused, and the sign-in page says what to do
+    assert "signing in with it is refused" in start("short") and auth.builtin_password() is None
+    assert "signing in with it is refused" in start("tiny") and auth.builtin_password() is None
+    assert "shorter" not in start("a long password") and auth.builtin_password() == "a long password"
+    # one that works is in use: it stays, at every start until the line is put right
+    for _ in range(2):
+        out = start("short")
+        assert "ADMIN_PASSWORD is shorter than 12 characters, so it isn't used. The one from before still works." in out
+        assert "a long password" not in out and auth.builtin_password() == "a long password"
+    assert "shorter" not in start("a new long password") and auth.builtin_password() == "a new long password"
+    # one made on the first start is kept the same way
+    dest = tmp_path / "made"
+    monkeypatch.setenv("SECRETS_DIR", str(dest))
+    start("")
+    made = auth.builtin_password()
+    start("short")
+    assert made and auth.builtin_password() == made
+
+
+def test_keys_writes_over_a_file_a_running_service_has_mounted(tmp_path):
+    """#374: a mounted file is followed by its inode, so a rename would leave the service with the old one."""
+    dest = tmp_path / "keys"
+    keys.prepare(dest, env={"S3_ACCESS_KEY": "a much longer value"})
+    with (dest / "s3_access_key").open() as mounted:
+        keys.prepare(dest, env={"S3_ACCESS_KEY": "short"})
+        assert mounted.read() == "short"
+    assert _mode(dest / "s3_access_key") == 0o640
+
+
+def test_a_new_install_has_no_server_token_and_an_old_one_keeps_its_own(tmp_path):
+    """#372: apps use tokens from the Apps page. An emptied file stays empty: it was made again on every start before."""
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    keys.prepare(dest, src)
+    assert (dest / "mcp_token").read_text() == ""
+    (dest / "mcp_token").write_text("made before 0.13.0")
+    keys.prepare(dest, src)
+    assert (dest / "mcp_token").read_text() == "made before 0.13.0"
+    (src / "mcp_token").write_text("")
+    for _ in range(2):
+        keys.prepare(dest, src)
+        assert (dest / "mcp_token").read_text() == ""
+
+
+@pytest.mark.parametrize("token,file", [("in use", "retired"), ("in use", ""), ("in use", None), ("", "retired")])
+def test_the_update_from_0_12_keeps_the_server_token_in_use(tmp_path, capsys, token, file):
+    """0.12 used secrets/mcp_token on its first start only. The token was replaced in the volume since, so the file may
+    hold a retired one."""
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    for folder in (dest, src):
+        folder.mkdir()
+    (dest / "mcp_token").write_text(token)
+    (dest / "s3_access_key").write_text("old")
+    (src / "s3_access_key").write_text("new")   # 0.12 copied this one on every start, so a file that differs is newer
+    if file is not None:
+        (src / "mcp_token").write_text(file)
+    for n in range(3):
+        if n == 1 and file is None:   # the folder was away for the first run
+            (src / "mcp_token").write_text("retired")
+        keys.main(str(dest), str(src), env={})
+        assert (dest / "mcp_token").read_text() == token and (dest / "s3_access_key").read_text() == "new"
+        assert ("but not used: mcp_token." in capsys.readouterr().out) == (src / "mcp_token").exists()
+    (src / "mcp_token").write_text("changed")
+    assert keys.prepare(dest, src, env={}).copied == ["mcp_token"] and (dest / "mcp_token").read_text() == "changed"
+
+
+def test_a_server_token_file_that_was_in_use_still_counts_after_the_update(tmp_path):
+    """On the update it says what is in use, and on a new install there is no other token."""
+    for had in ("same", None):
+        dest, src = tmp_path / f"keys-{had}", tmp_path / f"supplied-{had}"
+        for folder in (dest, src):
+            folder.mkdir()
+        if had:
+            (dest / "mcp_token").write_text(had)
+        (src / "mcp_token").write_text("same")
+        assert not keys.prepare(dest, src, env={}).unused and (dest / "mcp_token").read_text() == "same"
+        (src / "mcp_token").write_text("newer")
+        assert keys.prepare(dest, src, env={}).copied == ["mcp_token"] and (dest / "mcp_token").read_text() == "newer"
+    # a line in .env says what is meant, on the first run too
+    dest = tmp_path / "keys-line"
+    dest.mkdir()
+    (dest / "mcp_token").write_text("in use")
+    assert keys.prepare(dest, src, env={"MCP_TOKEN": "given"}).given == ["mcp_token"]
+
+
 def test_keys_restores_a_made_secret_from_the_folder_and_prints_only_names(tmp_path, capsys):
     src = tmp_path / "supplied"
     src.mkdir()
-    (src / "pseudonym.key").write_text("restored-key\n")
+    restored = keys.GENERATED["pseudonym.key"]()
+    (src / "pseudonym.key").write_text(restored + "\n")
     assert keys.main(str(tmp_path / "keys"), str(src)) == 0
     out = capsys.readouterr().out
-    assert (tmp_path / "keys" / "pseudonym.key").read_text() == "restored-key"
+    assert (tmp_path / "keys" / "pseudonym.key").read_text() == restored
     assert "copied from" in out and "pseudonym.key" in out
-    assert "restored-key" not in out
+    assert restored not in out
     for name in keys.GENERATED:
         assert (tmp_path / "keys" / name).read_text().strip() not in out
     keys.main(str(tmp_path / "keys"), str(src))

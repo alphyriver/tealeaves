@@ -104,9 +104,9 @@ A Telegram Desktop export holds no profile pictures, so people known only from o
 ### Keeping them in S3 (optional)
 
 By default the pictures are in the database. With `storage.photos: s3` (config.yaml, with `storage.s3.endpoint` and
-`bucket`, and the keys in `secrets/s3_access_key` and `secrets/s3_secret_key`), they go to an S3-compatible bucket
+`bucket`, and the keys `S3_ACCESS_KEY` and `S3_SECRET_KEY`), they go to an S3-compatible bucket
 instead. These can also be set in the server's environment (`TEALEAVES__STORAGE__PHOTOS=s3` and so on,
-[installing](../install/settings.md#settings)). While S3 is asked for but any of the four is missing, pictures pause: none is fetched or
+[settings](../install/settings.md#settings)). While S3 is asked for but any of the four is missing, pictures pause: none is fetched or
 shown, so pages show initials, and none is deleted, so a key file missing for a moment doesn't empty the bucket.
 Status says what is missing.
 
@@ -144,9 +144,9 @@ The server keeps what you import (messages, chat titles, people's names, usernam
 | Secrets as files with tight permissions, mounted read-only, each service getting only the files it reads | Built (`tools/make_secrets.sh`, #208) |
 | Web app only reachable through your [reverse proxy](../guides/reverse-proxy.md) (`API_TRUSTED_PROXIES`, `API_AUTH_HEADER`) | Built; off until you set them |
 | Telegram login session encrypted | Built (only if you turn on the API pull) |
-| Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them ([backups](../guides/backups.md)) | Built; each night fails, and Status says so, until `secrets/backup_age_recipient` holds the public key |
+| Nightly `pg_dump` backups encrypted with age to a public key, so the server can't read them ([backups](../guides/backups.md)) | Built; each night fails, and Status says so, until `BACKUP_AGE_RECIPIENT` holds the public key |
 
-Back up `secrets/pseudonym.key` and `secrets/session.key` separately. Without them the pseudonym table and the Telegram login can't be read.
+Back up `pseudonym.key` and `session.key` separately ([how](../guides/backups.md#keeping-the-keys)). Without them the pseudonym table and the Telegram login can't be read.
 
 ## Forgetting someone
 
