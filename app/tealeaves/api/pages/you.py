@@ -26,7 +26,7 @@ def you(request: Request):
         self_ = {"id": me, "name": name[0], "picture": photos.shown(conn, c, [me]).get(me)} if name else None
         today = datetime.now(tz).date()
         prof = conn.execute(
-            """SELECT payload, confidence, created_at, jsonb_array_length(input_ref->'session_ids') FROM findings
+            f"""SELECT payload, confidence, created_at, {figures.SUMMARIES_READ} FROM findings
                WHERE kind = 'self_profile' AND superseded_by IS NULL ORDER BY created_at DESC LIMIT 1""").fetchone()
         made = runs._made(conn, """WHERE f.id = (SELECT id FROM findings WHERE kind = 'self_profile'
                                     AND superseded_by IS NULL ORDER BY created_at DESC LIMIT 1)""", (), tz)

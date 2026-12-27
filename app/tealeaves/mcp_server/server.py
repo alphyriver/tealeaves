@@ -46,7 +46,8 @@ log = logging.getLogger(__name__)
 
 INSTRUCTIONS = """Access to the owner's personal chat analysis. People appear as stable tokens such as Person_017;
 the owner is Self. Tokens are stable across conversations. Ratings are model guesses from text with evidence, not
-measurements, and a confidence is the number the model gave itself, not a measured chance of being right; compare a person with their own past rather than with others. With the check tools,
+measurements, and a confidence is the number the model gave itself, held lower where little backs the rating, not a
+measured chance of being right; compare a person with their own past rather than with others. With the check tools,
 check the local model's work: check_list, then check_next for tasks and check_submit for each answer, following
 each task's instructions and answer_schema, until check_next has nothing left."""
 
@@ -371,9 +372,10 @@ def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
             "evidence_sessions": sessions,
             "note": "Each evidence number is a session; evidence_sessions says when it was and what it was about. "
                     "Ratings describe how this person writes. A confidence (0-1) is the number the model gave itself, "
-                    "not a measured chance of being right. It is capped by how "
-                    "many sessions back a rating (one: 0.5, two: 0.7), and a quote is shown only if it was "
-                    "found word for word in their messages."}
+                    f"not a measured chance of being right. It is held to {llm_jobs.CONF_CAP_BY_EVIDENCE[1]} where one session backs a "
+                    f"rating, {llm_jobs.CONF_CAP_BY_EVIDENCE[2]} where two do, {llm_jobs.CONF_CAP_BAD_QUOTE} where its quote wasn't found word "
+                    f"for word in their messages, and {llm_jobs.CONF_CAP_MAX} at most; such a quote isn't shown. overall_confidence "
+                    "is the average over the ratings."}
 
 
 # Topics whose conversations include one in a chat kept out since: left out until the topics job has run again (#307).

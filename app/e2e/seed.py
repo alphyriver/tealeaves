@@ -162,10 +162,10 @@ def seed(today: date | None = None) -> dict:
         def finding(kind, pid, chat_id, payload, session_id=None, run=None, read=None):
             conn.execute(
                 """INSERT INTO findings (kind, job_key, person_id, chat_id, session_id, route, model, prompt_version,
-                                         payload, run_id, input_ref)
-                   VALUES (%s, %s, %s, %s, %s, 'local', 'local-reader', 'v1', %s::jsonb, %s, %s::jsonb)""",
+                                         payload, run_id, input_ref, confidence)
+                   VALUES (%s, %s, %s, %s, %s, 'local', 'local-reader', 'v1', %s::jsonb, %s, %s::jsonb, %s)""",
                 (kind, f"{kind}|{pid}|{session_id}", pid, chat_id, session_id, json.dumps(payload), run,
-                 json.dumps({"session_ids": read}) if read else None))
+                 json.dumps({"session_ids": read}) if read else None, payload.get("confidence")))
 
         talks = {}  # each written conversation with its id, newest first for each person
         for name, (pid, chat_id) in people.items():

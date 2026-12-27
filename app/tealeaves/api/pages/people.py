@@ -351,7 +351,7 @@ def person(request: Request, pid: int):
                ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
         follow_ups = figures.open_with(conn, pid, row[1])
         label = conn.execute(
-            """SELECT payload, confidence, created_at, jsonb_array_length(input_ref->'session_ids') FROM findings
+            f"""SELECT payload, confidence, created_at, {figures.SUMMARIES_READ} FROM findings
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
                ORDER BY created_at DESC LIMIT 1""", (pid,)).fetchone()
         recent = conn.execute(

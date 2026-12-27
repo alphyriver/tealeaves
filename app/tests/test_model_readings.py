@@ -64,7 +64,7 @@ def test_the_page_shows_the_models_reading_and_no_form_for_yours(conn):
     c = _client()
     page = c.get(f"/people/{pid}").text
     assert 'id="readings"' in page and "How the models read them" in page
-    assert "<b>5 of 7</b> by the local model, based on 1 conversation." in page
+    assert "<b>5 of 7</b> by the local model, with 1 conversation as evidence." in page
     assert "<span>Openness</span><small>local model 4 of 5</small>" in page
     assert "How you see them" not in page and 'name="closeness"' not in page and 'name="tipi1"' not in page
     assert "Claude" not in page.split('id="readings"')[1].split("</section>")[0]  # The reviewing model hasn't rated Ana
@@ -80,7 +80,7 @@ def test_reviewers_ratings_show_beside_the_local_models(conn):
     page = _client().get(f"/people/{pid}").text
     assert "<span>Openness</span><small>local model 4, reviewing model 2 of 5</small>" in page
     assert '<i class="reviewer" style="left:25.0%"></i>' in page and "the diamond is the reviewing model" in page
-    assert "<b>4 of 7</b> by the local model, based on 1 conversation. The reviewing model: 6 of 7." in page
+    assert "<b>4 of 7</b> by the local model, with 1 conversation as evidence. The reviewing model: 6 of 7." in page
     assert "(example-reviewer-1, as it reported itself)" in page
     assert 'data-status="unchecked">Model, not checked' in page  # one person rated: nothing compared yet
 

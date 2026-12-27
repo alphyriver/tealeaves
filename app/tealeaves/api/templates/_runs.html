@@ -44,12 +44,12 @@
 <div class="titled"><{{ level }}>{{ title }}</{{ level }}>{% if c %}{{ tagged(c.tag) }}{% endif %}</div>
 {%- endmacro %}
 
-{# The number a model gives its own reading (#402). Only in the details, and never as a percentage: that reads as a chance of being right. #}
-{% macro own_confidence(value) -%}
-{%- if value is not none %}<p class="muted" data-own-confidence>The model's own confidence: {{ '%g'|format(value|round(2)) }}, on a scale from 0 to 1. This isn't a measured chance of being right.</p>{% endif -%}
+{# The number a model gives its own reading (#402), as the app keeps it: held lower where little backs the reading. For several ratings it is their average, which is 0 when none was kept. Only in the details, and never as a percentage: that reads as a chance of being right. #}
+{% macro own_confidence(value, average=false) -%}
+{%- if value or (value is not none and not average) %}<p class="muted" data-own-confidence>The model's own confidence{% if average %}, averaged over its ratings{% endif %}: {{ '%g'|format(value|round(2)) }}, on a scale from 0 to 1, and held lower where little backs a reading. This isn't a measured chance of being right.</p>{% endif -%}
 {%- endmacro %}
 
 {# The rest of what the tag stands for, folded: the model, prompt and runs, what the check compared, and the model's own confidence where it gave one. #}
-{% macro how_made(title, made, c, own=none) -%}
-<details class="folded howmade"><summary>How this was made<span class="visually-hidden">: {{ title }}</span></summary>{{ made_by(made) }}{{ checked(c) }}{{ own_confidence(own) }}</details>
+{% macro how_made(title, made, c, own=none, average=false) -%}
+<details class="folded howmade"><summary>How this was made<span class="visually-hidden">: {{ title }}</span></summary>{{ made_by(made) }}{{ checked(c) }}{{ own_confidence(own, average) }}</details>
 {%- endmacro %}

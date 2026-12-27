@@ -74,7 +74,7 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 <ul class="loops">{% for x in by_contact %}<li><b>{{ x.person }}</b>: {{ x.note }}</li>{% endfor %}</ul>
 {% endif %}
 <p class="muted">{% if labels.words_in_window %}Read from {{ '{:,}'.format(labels.words_in_window) }} words you wrote{% else %}Read from your messages{% endif %}{% if read %} and the summaries of {{ '{:,}'.format(read) }} conversation{{ 's' if read != 1 }}{% endif %}{% if made_at and not made %}, on {{ made_at.strftime('%-d %B %Y') }}{% endif %}. These figures describe; they haven't been checked against your labels yet.</p>
-{{ how_made('How you come across', made, none, confidence) }}
+{{ how_made('How you come across', made, none, confidence, true) }}
 {% else %}
 <p class="key">The local model hasn't written your profile yet. It does so after your conversations are summarised, once it has at least a couple of thousand words of yours to read.</p>
 {% endif %}
