@@ -38,8 +38,12 @@ class Changed(ValueError):
 _SHOW = {"kept": "(u.state = 'kept' OR (u.state = 'snoozed' AND u.snoozed_until <= %(today)s))",
          "snoozed": "(u.state = 'snoozed' AND u.snoozed_until > %(today)s)",
          "closed": "u.state IN ('done', 'elsewhere', 'dismissed')"}
-_FROM = f"""FROM follow_ups u JOIN persons p ON p.id = u.person_id JOIN chats ch ON ch.id = u.chat_id
-            WHERE {eligible.PERSON} AND {eligible.CHAT} AND (%(pid)s::bigint IS NULL OR u.person_id = %(pid)s)
+# Its chat isn't kept out, or after a merge the other copy of that chat, which has the same message, isn't (link_copies).
+_IN_CHAT = f"""EXISTS (SELECT 1 FROM chats ch WHERE {eligible.CHAT} AND (ch.id = u.chat_id OR ch.id IN (
+                 SELECT m.chat_id FROM follow_up_messages l JOIN messages m ON m.id = l.message_id
+                 WHERE l.follow_up_id = u.id AND l.role = 'source')))"""
+_FROM = f"""FROM follow_ups u JOIN persons p ON p.id = u.person_id
+            WHERE {eligible.PERSON} AND {_IN_CHAT} AND (%(pid)s::bigint IS NULL OR u.person_id = %(pid)s)
               AND (%(mine)s::boolean IS NULL OR (u.owner = 'me') = %(mine)s)"""
 # The conversation a message is in now: conversations are grouped again after an import, messages stay.
 _SESSION = """SELECT s.id FROM sessions s WHERE s.chat_id = m.chat_id AND m.sent_at BETWEEN s.started_at AND s.ended_at
@@ -73,8 +77,9 @@ def listed(conn, show: str, today: date, pid: int | None = None, mine: bool | No
             FROM (SELECT u.* {_FROM} AND {_SHOW[show]} ORDER BY {order} LIMIT %(limit)s OFFSET %(offset)s) u
             JOIN persons p ON p.id = u.person_id
             LEFT JOIN LATERAL (SELECT m.id AS mid, m.sent_at AS at, ({_SESSION}) AS sid FROM follow_up_messages l
-                                 JOIN messages m ON m.id = l.message_id
-                               WHERE l.follow_up_id = u.id AND l.role = 'source' ORDER BY m.sent_at DESC, m.id DESC
+                                 JOIN messages m ON m.id = l.message_id JOIN chats ch ON ch.id = m.chat_id AND {eligible.CHAT}
+                               WHERE l.follow_up_id = u.id AND l.role = 'source'
+                               ORDER BY m.chat_id = u.chat_id DESC, m.sent_at DESC, m.id DESC
                                LIMIT 1) source ON true
             LEFT JOIN LATERAL (SELECT m.id AS mid, m.sent_at AS at, ({_SESSION}) AS sid, l.says, m.body, m.is_me
                                FROM follow_up_messages l JOIN messages m ON m.id = l.message_id
@@ -203,12 +208,14 @@ def still_open(conn, follow_up_id: int, message_id: int) -> None:
 
 def match(conn, pid: int) -> int:
     """Link this person's current suggestions to the saved follow-ups they are, so they aren't suggested again.
-    A pair shares a source message and the one to act, and says the same thing (_alike), the two people's names aside;
-    each saved one takes at most one suggestion, the closest in words, so two follow-ups from one message stay two. Where
-    a model named no message for one of the two, as before the prompt asked for it, the same conversation is enough.
+    A pair shares a source message and the one to act, and says the same thing (_alike), the two people's names and
+    nicknames aside, as a merge leaves the other entry's name there;
+    each saved one takes at most one suggestion of a conversation, the closest in words, so two follow-ups from one message
+    stay two, and one whose chat is here twice (link_copies) is known in both. Where a model
+    named no message for one of the two, as before the prompt asked for it, the same conversation is enough.
     Returns how many were linked."""
-    names = {w for (name,) in conn.execute("SELECT display_name FROM persons WHERE id = %s OR id = %s",
-                                           (pid, db.me_person_id(conn))) for w in _words(name)}
+    names = {w for row in conn.execute("SELECT display_name, nicknames FROM persons WHERE id = %s OR id = %s",
+                                       (pid, db.me_person_id(conn))) for name in (row[0], *(row[1] or ())) for w in _words(name)}
     saved = conn.execute(
         f"""SELECT u.id, u.owner, u.text, u.named, array_agg(l.message_id), array_agg(({_SESSION})) FROM follow_ups u
            JOIN follow_up_messages l ON l.follow_up_id = u.id AND l.role = 'source' JOIN messages m ON m.id = l.message_id
@@ -222,16 +229,42 @@ def match(conn, pid: int) -> int:
         for uid, its_owner, its_text, named, sources, sids in saved:
             together = set(_ids(messages)) & set(sources) if named and _ids(messages) else sid is not None and sid in sids
             if owner == its_owner and together and (near := _alike(text, its_text, names)):
-                pairs.append((-near, uid, fid))
-    taken: set[tuple[str, int]] = set()
+                pairs.append((-near, uid, fid, sid))
+    taken: set[tuple] = set()
     linked = 0
-    for _near, uid, fid in sorted(pairs):
-        if ("saved", uid) in taken or ("found", fid) in taken:
+    for _near, uid, fid, sid in sorted(pairs, key=lambda p: p[:3]):
+        if ("saved", uid, sid) in taken or ("found", fid) in taken:
             continue
-        taken |= {("saved", uid), ("found", fid)}
+        taken |= {("saved", uid, sid), ("found", fid)}
         conn.execute("UPDATE findings SET follow_up_id = %s WHERE id = %s", (uid, fid))
         linked += 1
     return linked
+
+
+def decided(conn, pids: list[int]) -> dict[str, int]:
+    """How many follow-ups were saved for these people, and how many of those have no message left to be known by (lost):
+    a run can't tell that a suggestion is one of them."""
+    total, lost = conn.execute(
+        """SELECT count(*), count(*) FILTER (WHERE NOT EXISTS (SELECT 1 FROM follow_up_messages l
+                                                              WHERE l.follow_up_id = u.id AND l.role = 'source'))
+           FROM follow_ups u WHERE u.person_id = ANY(%s)""", (pids,)).fetchone()
+    return {"total": total, "lost": lost}
+
+
+def link_copies(conn, pid: int) -> int:
+    """After a merge the same chat can be here twice, once from an export and once from a pull. Link each saved follow-up
+    of this person to the same message in the other copy: sent at the same second by the same side, with the very same
+    text. Returns how many links were added."""
+    return conn.execute(
+        """INSERT INTO follow_up_messages (follow_up_id, message_id, role)
+           SELECT DISTINCT u.id, twin.id, 'source' FROM follow_ups u
+           JOIN follow_up_messages l ON l.follow_up_id = u.id AND l.role = 'source'
+           JOIN messages m ON m.id = l.message_id
+           JOIN chats ch ON ch.counterpart_person_id = u.person_id AND ch.kind = 'direct' AND ch.id <> m.chat_id
+           JOIN messages twin ON twin.chat_id = ch.id AND twin.is_me = m.is_me AND twin.body = m.body
+             AND date_trunc('second', twin.sent_at) = date_trunc('second', m.sent_at)
+           WHERE u.person_id = %s AND m.body <> ''
+           ON CONFLICT DO NOTHING""", (pid,)).rowcount
 
 
 def to_check(conn, pid: int) -> list[dict]:
@@ -240,10 +273,9 @@ def to_check(conn, pid: int) -> list[dict]:
     return [{"id": r[0], "text": r[1], "mine": r[2], "from": r[3], "checked_to": r[4], "sids": r[5]} for r in conn.execute(
         f"""SELECT u.id, u.text, u.owner = 'me', max(m.sent_at), u.checked_to,
                   array_remove(array_agg(DISTINCT ({_SESSION})), NULL) FROM follow_ups u
-           JOIN chats ch ON ch.id = u.chat_id AND {eligible.CHAT}
            LEFT JOIN follow_up_messages l ON l.follow_up_id = u.id AND l.role = 'source'
            LEFT JOIN messages m ON m.id = l.message_id
-           WHERE u.person_id = %s AND u.state IN ('kept', 'snoozed') GROUP BY u.id ORDER BY u.id""", (pid,)).fetchall()]
+           WHERE u.person_id = %s AND u.state IN ('kept', 'snoozed') AND {_IN_CHAT} GROUP BY u.id ORDER BY u.id""", (pid,)).fetchall()]
 
 
 def possibly(conn, follow_up_id: int, message_id: int, says: str, model: str, version: str, run_id: int | None) -> bool:

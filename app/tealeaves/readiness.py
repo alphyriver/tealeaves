@@ -1,0 +1,223 @@
+"""What is ready and what isn't (#394), in one set of words for the Overview's setup list and Status: not set up, turned
+off, ready, working, waiting (and for what) or failed (and what to do).
+
+Everything here is worked out from what is stored, so a step is ticked because it has happened, never because someone
+pressed it. The setup list is for a new install: db.migrate() notes at the first start whether there was anything in the
+archive, and an install that already had data never sees it.
+"""
+from __future__ import annotations
+
+import os
+
+from . import config as cfg, db, health, jobs, model_download, rebuild
+from . import telegram_account as tg
+from .privacy import gate
+
+STATES = {"unset": "Not set up", "off": "Turned off", "ready": "Ready", "working": "Working", "waiting": "Waiting",
+          "failed": "Failed"}
+LIST = db.SETUP_LIST  # in app state: open or closed
+
+READINGS = ("session_summary", "topics", "open_loops", "person_labels", "self_profile")
+HELD = {"awaiting_approval": "your OK", "waiting_budget": "the outside model budget", "waiting_gate": "every privacy check to pass"}
+ZONE = "If that isn't your time zone, set TEALEAVES__TIMEZONE in .env, or timezone in config.yaml."
+OWN_OUTSIDE = ("No job goes to the outside model. Your own model is at an address outside your network, so it gets stand-ins, "
+               "never names.")
+REFUSED = "The search model doesn't count as being on your network, so nothing is sent to it. The notice on Status says why."
+LEFT_OUT = "Left out of the demo on purpose: it shows invented data that was read beforehand."
+
+
+def demo() -> bool:
+    """Whether this is the demo (docker-compose.demo.yml), which runs the web app alone."""
+    return os.environ.get("TEALEAVES_DEMO") == "1"
+
+
+def _part(key: str, name: str, state: str, text: str, href: str = "", action: str = "") -> dict:
+    return {"key": key, "name": name, "state": state, "word": STATES[state], "text": text, "href": href, "action": action}
+
+
+def _count(n: int, one: str) -> str:
+    return f"{n:,} {one}{'' if n == 1 else 's'}"
+
+
+NO_WORKER = "For the worker, which doesn't seem to run. Check the worker service."
+NEW_CHATS = ("post_import", "track_changed")  # what queues the first jobs of a chat, or of someone just tracked
+
+
+def _downloading(conn) -> str:
+    """What a language model's jobs wait for while the bundled Ollama downloads one (#369), or ""."""
+    now = model_download.state(conn)
+    if not now:
+        return ""
+    return ("For a model that couldn't be downloaded. The notice on Status says why, and the worker tries again every minute."
+            if now["error"] else "For a model that is being downloaded. The notice on Status says how far it is.")
+
+
+def _held_up(conn, c, model: bool) -> str:
+    """What the next job waits for now. model: whether it asks a language model."""
+    if not jobs.worker_runs(conn):
+        return NO_WORKER
+    if jobs.gpu_hold(conn):
+        return "For another job that has the GPU to itself. Then it goes on by itself."
+    if model and gate.unchecked(conn):
+        return "For the name check, which reads every text before it goes to your model outside your network."
+    if model and not rebuild.in_llm_hours(c):
+        return f"For the hours set for analysis, {c.get('analysis.llm_hours')}."
+    return "For the worker, which takes one job at a time."
+
+
+def _work(conn, c, types: tuple[str, ...], ready: str | None, first: str, stopped: str, model: bool = True,
+          newest: bool = False) -> tuple[str, str]:
+    """(state, what it means) of a feature some jobs make. ready: what to say when it has made something, None when it
+    hasn't; first: what it waits for before there is any job. stopped: why no model answers now, or "". newest: a job that
+    went well settles every failed one before it, as a question does; otherwise only the same job does."""
+    n = dict(conn.execute(
+        """SELECT status, count(*) FROM jobs f WHERE type = ANY(%s) AND status <> 'done'
+             AND NOT (status = 'failed' AND EXISTS (SELECT 1 FROM jobs d WHERE d.id > f.id AND d.status = 'done'
+                                                      AND (d.dedupe_key = f.dedupe_key OR %s AND d.type = f.type)))
+           GROUP BY 1""", (list(types), newest)).fetchall())
+    if n.get("running"):
+        if not jobs.worker_runs(conn):  # it stopped in the middle, and the next one takes the job up again
+            return "waiting", NO_WORKER
+        return "working", f"Running now{', with ' + format(n['pending'], ',') + ' more to go' if n.get('pending') else ''}."
+    if stopped:
+        return "waiting", stopped
+    if n.get("failed"):
+        return "failed", f"{_count(n['failed'], 'job')} failed. Status says why, and lets you try again."
+    if n.get("pending"):
+        return "waiting", _held_up(conn, c, model)
+    held = next((HELD[s] for s in HELD if n.get(s)), None)
+    if held:
+        return "waiting", f"For {held}."
+    return ("ready", ready) if ready is not None else ("waiting", first)
+
+
+def parts(conn, c, backup: dict) -> list[dict]:
+    """Every part of the app that has to be set up or needs a model, with its state. backup: where the backups stand, from
+    the Status page."""
+    messages, scored, tracked, summaries, indexed, asked, importing = conn.execute(
+        """SELECT (SELECT count(*) FROM messages), EXISTS (SELECT 1 FROM message_scores),
+                  EXISTS (SELECT 1 FROM persons p WHERE p.tracked AND NOT p.excluded AND p.forgotten_at IS NULL
+                            AND p.id IS DISTINCT FROM (SELECT (value #>> '{}')::bigint FROM settings WHERE key = 'state.me_person_id')),
+                  (SELECT count(*) FROM findings WHERE kind = 'summary' AND superseded_by IS NULL),
+                  EXISTS (SELECT 1 FROM embeddings), EXISTS (SELECT 1 FROM jobs WHERE type = 'ask' AND status = 'done'),
+                  EXISTS (SELECT 1 FROM imports WHERE status = 'running')""").fetchone()
+    down = _downloading(conn) or ("For the model server, which isn't answering. The worker tries it again every minute."
+                                  if health.state(conn)["down_since"] else "")
+    away, every = demo(), not c.get("analysis.tracked_only_llm", True)
+    refused = c.get("analysis.embeddings", True) and gate.embedding_refused(conn, c)
+    out = []
+
+    def add(key, name, state, text, href="", action=""):
+        out.append(_part(key, name, state, text, href, action))
+
+    def left_out(key, name):
+        out.append(_part(key, name, "off", LEFT_OUT))
+
+    if importing:
+        add("chats", "Your chats", "working", "An import is running.", "/import", "See the import")
+    elif tg.signed_out_at(conn) and tg.state(tg.DbStore(conn)) != "logged_in":
+        add("chats", "Your chats", "failed", "Telegram signed tealeaves out, so nothing new comes in.", "/import#telegram", "Log in again")
+    elif messages:
+        add("chats", "Your chats", "ready", f"{_count(messages, 'message')} read.", "/import", "Bring in more")
+    else:
+        failed = conn.execute("SELECT status = 'failed' FROM imports ORDER BY id DESC LIMIT 1").fetchone()
+        if failed and failed[0]:
+            add("chats", "Your chats", "failed", "The last import failed.", "/import", "See why, and try again")
+        else:
+            add("chats", "Your chats", "unset", "Nothing has come in yet.", "/import", "Bring in a chat")
+
+    if away:
+        left_out("mood", "Mood of each message")
+        left_out("readings", "Summaries, topics, follow-ups and profiles")
+        left_out("search", "Search by meaning")
+        left_out("ask", "Answers to your questions")
+    else:
+        add("mood", "Mood of each message", *_work(conn, c, (*NEW_CHATS, "classify"), "New messages are scored as they come in." if scored else None,
+                                                   "For new messages." if messages else "For your first chats.", "", model=False))
+        add("readings", "Summaries, topics, follow-ups and profiles", *_work(
+            conn, c, (*NEW_CHATS, *READINGS), f"{_count(summaries, 'summary').replace('summarys', 'summaries')} written." if summaries else None,
+            "For someone to track." if messages and not tracked and not every else "For your first chats." if not messages
+            else "For the worker to start." if every else "For the worker to start on the people you track.", down),
+            *(("/people", "Choose people to track") if messages and not tracked and not every else ()))
+        if not c.get("analysis.embeddings", True):
+            add("search", "Search by meaning", "off", "The server's settings turn it off (analysis.embeddings). Search still finds words.")
+        elif refused:
+            add("search", "Search by meaning", "failed", REFUSED)
+        else:
+            add("search", "Search by meaning", *_work(conn, c, ("embed_sessions",), "Summaries are indexed as they are written." if indexed else None,
+                                                      "For the first summaries.", down))
+        add("ask", "Answers to your questions", *(("failed", REFUSED) if refused else _work(
+            conn, c, ("ask",), "Ask reads the summaries that fit a question." if summaries or asked else None,
+            "For the first summaries.", down, newest=True)))
+    add("outside", "Outside model", *(("ready", "On for the jobs you chose. Each one still passes the privacy checks first.")
+                                      if cfg.outside_enabled(c) else ("off", OWN_OUTSIDE if gate.reader_outside(c) else "Nothing goes to an outside model.")),
+        "/settings/sharing", "See what may leave")
+
+    if away:
+        left_out("backups", "Backups")
+    else:
+        state, text = {
+            "none": ("unset", "No backup has run yet. The backup service makes an encrypted copy every night once it has a public key to encrypt with."),
+            "running": ("working", "The first backup is running now."),
+            "ok": ("ready", f"The last one finished {backup.get('last_ok')}."),
+            "weekly": ("ready", f"The last one finished {backup.get('last_ok')}. Its weekly copy went wrong and is tried again tonight."),
+            "stale": ("failed", f"The newest one is {backup.get('days')} days old. Check that the backup service is running."),
+            "failed": ("failed", f"The last one failed: {backup.get('error')}. The backup service's log says more."),
+        }[backup["kind"]]
+        add("backups", "Backups", state, text)
+    return out
+
+
+def setup(conn, c, found) -> dict | None:
+    """The steps of a new install, for the Overview: {"steps", "done", "demo"}, or None once every step is done or the
+    list is closed, and on an install that had data before there was a list. found: asked for parts() only while there is a list to show."""
+    away = demo()
+    stands = cfg.get_state(conn, LIST)
+    if stands == "closed" or (stands is None and not away and conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]):
+        return None
+    by = {p["key"]: p for p in found()}
+    names = c.get("me.names") or []
+    who = bool(names or c.get("me.telegram_user_id") or tg.state(tg.DbStore(conn)) == "logged_in")
+    tracked, first = conn.execute(
+        """SELECT EXISTS (SELECT 1 FROM persons p WHERE p.tracked AND NOT p.excluded AND p.forgotten_at IS NULL
+                            AND p.id IS DISTINCT FROM (SELECT (value #>> '{}')::bigint FROM settings WHERE key = 'state.me_person_id')),
+                  (SELECT ch.counterpart_person_id FROM findings f JOIN chats ch ON ch.id = f.chat_id
+                   WHERE f.kind = 'summary' AND f.superseded_by IS NULL ORDER BY f.id LIMIT 1)""").fetchone()
+    every = not c.get("analysis.tracked_only_llm", True)
+    chats, readings, backups = by["chats"], by["readings"], by["backups"]
+    came_in = chats["state"] == "ready" or conn.execute("SELECT EXISTS (SELECT 1 FROM messages)").fetchone()[0]
+    answered = health.state(conn)["last_ok"] is not None or first is not None
+
+    def step(key, name, done, part_state, text, href="", action=""):
+        return {**_part(key, name, "ready" if done else part_state, text, "" if done else href, "" if done else action), "done": done}
+
+    steps = [
+        step("who", "Say who you are", who, "unset",
+             f"Every date and hour is counted in {cfg.tz_name(c)}. {ZONE}"
+             if who else "Your names tell tealeaves which messages are yours. Every date and hour is counted in "
+             f"{cfg.tz_name(c)}; {ZONE[0].lower() + ZONE[1:]}", "/settings/account", "Enter your names"),
+        step("chats", "Bring in a first chat", came_in, chats["state"],
+             chats["text"] if came_in or chats["state"] != "unset" else
+             "Start with the chat of one person you know well. It is quick to read, and you see what the pages show "
+             "before you bring in a large archive.", "/import", "Bring in a chat"),
+        step("track", "Choose whom to track", tracked or every, "unset",
+             "Everyone you talk to one to one is read, as the server's settings say (analysis.tracked_only_llm)." if every else
+             "Conversations with the people you track are summarised and described." if tracked else
+             "Only people you track are read by a model. One person is enough to start with.", "/people", "Choose a person"),
+        step("models", "See that the models answer", answered, "off" if away else readings["state"] if readings["state"] in ("failed", "working") else "waiting",
+             "The local model has answered." if answered else LEFT_OUT if away else readings["text"] if readings["state"] == "failed" else
+             _downloading(conn) or ("For the model server, which isn't answering. Check that it runs and has the model." if health.state(conn)["down_since"] else
+              "For the first job. The worker calls the model once there is someone to describe."), "/status", "See Status"),
+        step("summary", "Read a first summary", first is not None, readings["state"] if readings["state"] != "ready" else "waiting",
+             "Conversations are summarised as they come in." if first is not None else readings["text"],
+             "/status", "See Status"),
+        step("backups", "Set up backups", backups["state"] == "ready", backups["state"], backups["text"]),
+    ]
+    if all(s["done"] for s in steps) and not away:
+        cfg.set_state(conn, LIST, "closed")  # done for good: untracking someone later doesn't bring it back
+        return None
+    return {"steps": steps, "done": sum(s["done"] for s in steps), "demo": away, "first": first}
+
+
+def close(conn) -> None:
+    cfg.set_state(conn, LIST, "closed")

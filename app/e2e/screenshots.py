@@ -9,6 +9,7 @@ PNG per page and width, and index.md listing them with any page wider than the p
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import socket
 import sys
@@ -165,12 +166,18 @@ def _measured_in_groups(on: bool) -> None:
 
 def _backup(state: str) -> None:
     """The newest backup try: "ok" (last night's, from the seed) or "failed" (a try after it that failed, #4), or "weekly"
-    (one whose weekly copy went wrong, #470); or "quiet", a backup service that hasn't said a word for five days (#396)."""
+    (one whose weekly copy went wrong, #470); or "quiet", a backup service that hasn't said a word for five days (#396);
+    or "none", as on a new install (#394)."""
     from tealeaves import db
     with db.tx() as conn:
         conn.execute("DELETE FROM backups WHERE status = 'failed'")
         conn.execute("UPDATE settings SET updated_at = now() - make_interval(days => %s) WHERE key = 'state.backup_schedule'",
                      (5 if state == "quiet" else 0,))
+        if state == "none":
+            conn.execute("DELETE FROM backups")
+        elif not conn.execute("SELECT EXISTS (SELECT 1 FROM backups)").fetchone()[0]:
+            conn.execute("""INSERT INTO backups (status, started_at, finished_at, bytes)
+                            VALUES ('done', now() - interval '6 hours', now() - interval '6 hours', 48000000)""")
         if state == "failed":
             conn.execute("""INSERT INTO backups (status, started_at, finished_at, error)
                             VALUES ('failed', now() - interval '20 minutes', now() - interval '19 minutes',
@@ -445,6 +452,18 @@ def _read_in_part(seeded: dict, on: bool) -> None:
                      (on, Jsonb({"person_id": mei, "read": {"conversations": 8, "in_part": 1}}), str(mei)))
 
 
+def _merged(seeded: dict, on: bool) -> None:
+    """The record of a merge of two entries into Mei (#406), or none."""
+    from tealeaves import db
+    entries = [{"name": "Mei Ling Tan", "kept": True, "by_id": True, "messages": 1240, "chats": 3},
+               {"name": "Mei Ling", "kept": False, "by_id": False, "messages": 318, "chats": 1}]
+    with db.tx() as conn:
+        conn.execute("DELETE FROM person_merges")
+        if on:
+            conn.execute("INSERT INTO person_merges (person_id, merged_at, entries) VALUES (%s, now() - interval '9 days', %s)",
+                         (seeded["people"]["Mei Ling Tan"], json.dumps(entries)))
+
+
 def _source_gone(seeded: dict, on: bool) -> None:
     """What Mei's chat left open for you, with the conversation it is from gone (#285), or there."""
     from tealeaves import db
@@ -462,6 +481,14 @@ def _nothing_open(seeded: dict, on: bool) -> None:
         conn.execute("""UPDATE findings SET payload = payload || jsonb_build_object('status', %s::text)
                         WHERE kind = 'open_loop' AND payload->>'status' <> %s""", (("done", "done") if on else ("open", "open")))
         conn.execute("UPDATE follow_ups SET state = %s WHERE id = ANY(%s)", ("done" if on else "kept", seeded["follow_ups"]["kept"]))
+
+
+def _setup_list(on: bool) -> None:
+    """The setup list of a new install (#394), or an install that was set up before there was one."""
+    from tealeaves import config as cfg
+    from tealeaves import db, readiness
+    with db.tx() as conn:
+        cfg.set_state(conn, readiness.LIST, "open" if on else "closed")
 
 
 def _keep_out(chat_id: int, out: bool) -> None:
@@ -593,6 +620,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("overview", "/", {}),
         ("overview-dark", "/", {"dark": True}),
         ("overview-nothing-open", "/", {"nothing_open": True}),
+        ("overview-setting-up", "/", {"setup_list": True, "backup": "none"}),
+        ("overview-setting-up-dark", "/", {"setup_list": True, "backup": "none", "dark": True}),
         ("overview-jobs-waiting", "/", {"held": (("person_labels", "waiting_budget", 9000), ("topics", "waiting_budget", 9000),
                                                  ("open_loops", "waiting_gate", None))}),
         ("status", "/status", {}),
@@ -683,6 +712,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("chat-older", f"/chats/{chat}?page=2", {}),  # the second page of its conversations (#450)
         ("chat-kept-out", f"/chats/{chat}", {"keep_out": True}),
         ("chat-delete", f"/chats/{chat}/delete", {}),
+        ("person-merged", f"/people/{mei}", {"merged": True, "open": "[data-key=merges] > summary"}),
         ("person-forget", f"/people/{mei}", {"open": "#forget > summary"}),
         ("import-history", "/import/history", {}),
         ("import-one", "/import/history/shown", {}),
@@ -830,6 +860,8 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _read_in_part(seeded, setup.get("read_in_part", False))
     _indexing_again(setup.get("indexing_again", False))
     _source_gone(seeded, setup.get("source_gone", False))
+    _setup_list(setup.get("setup_list", False))
+    _merged(seeded, setup.get("merged", False))
     _nothing_open(seeded, setup.get("nothing_open", False))
     _keep_out(seeded["chat"], setup.get("keep_out", False))
     _skip_group(setup.get("skip_group"))
