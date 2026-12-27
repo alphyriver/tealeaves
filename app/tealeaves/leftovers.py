@@ -37,7 +37,7 @@ def _holds(folder, pattern: str = "*") -> bool:
 def can_stay(conn, c, person: bool = False) -> list[Left]:
     """What can stay after a chat is deleted, or after a person is forgotten."""
     out = []
-    if _any(conn, "SELECT 1 FROM backups WHERE status = 'done'"):
+    if _any(conn, "SELECT 1 FROM backups WHERE status IN ('done', 'running')"):  # one being made has it already
         out.append(Left("backups", "Backups made before now. Restoring one brings all of this back.",
                         "If you restore a backup made before now, do this again."))
     inbox = Path(c.get("import.inbox_dir") or "/data/inbox")
@@ -61,18 +61,12 @@ def can_stay(conn, c, person: bool = False) -> list[Left]:
                                 "called back from here."))
     if person:
         out.append(Left("mentions", "Other people's messages that mention them, and what was made from those messages."))
-    if _trained(conn, c):
+    if names_train.trained_here(conn, c):
         out.append(Left("name_model", "What the name-detection model learned from names in your chats, until it is trained "
                                       "again.", "Train the name-detection model again: docker compose --profile train run --rm names-job "
                         f"names-train --replace{' --groups' if _in_groups(conn) else ''}. Then restart it, as it keeps the old "
                         "one until then: docker compose --profile names restart names."))
     return out
-
-
-def _trained(conn, c) -> bool:
-    """Whether a name model was trained on these chats: a training run left its record, or one is in use."""
-    return bool(cfg.get_state(conn, names_train.UNSEEN_KEY) or cfg.get_state(conn, gate.GROUPS_KEY)) or bool(
-        c.get("anonymiser.name_model.enabled") and (c.get("anonymiser.name_model.kind") or "trained") == "trained")
 
 
 def _in_groups(conn) -> bool:

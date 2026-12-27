@@ -73,6 +73,12 @@ def test_only_what_applies_to_this_install_is_listed(conn, ana, tmp_path):
     assert [x.key for x in leftovers.can_stay(conn, c, person=True)] == [*keys[:5], "mentions", "name_model"]
 
 
+def test_the_first_backup_counts_while_it_is_being_made(conn, ana):
+    from tealeaves import config as cfg, leftovers
+    conn.execute("INSERT INTO backups (status) VALUES ('running')")
+    assert [x.key for x in leftovers.can_stay(conn, cfg.Config.load(conn))] == ["backups"]
+
+
 def test_an_upload_is_named_whichever_import_stored_the_messages_and_also_when_it_failed(conn, ana, tmp_path):
     from tealeaves import config as cfg, leftovers
     c = cfg.Config.load(conn)
@@ -115,9 +121,10 @@ def test_a_model_trained_in_groups_is_trained_in_groups_again(conn, ana):
 def test_a_name_model_in_use_counts_as_trained_and_one_trained_on_no_chats_doesnt(conn, ana, monkeypatch):
     from pathlib import Path
     from tealeaves import leftovers
+    from tealeaves.privacy import names_train
     on = {"anonymiser__name_model__enabled": True}
-    assert leftovers._trained(conn, _cfg(**on)) and not leftovers._trained(conn, _cfg())
-    assert not leftovers._trained(conn, _cfg(**on, anonymiser__name_model__kind="gliner"))
+    assert names_train.trained_here(conn, _cfg(**on)) and not names_train.trained_here(conn, _cfg())
+    assert not names_train.trained_here(conn, _cfg(**on, anonymiser__name_model__kind="gliner"))
 
     def closed(self, pattern):
         raise PermissionError
