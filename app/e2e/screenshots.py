@@ -354,6 +354,40 @@ def _env(values: dict | None) -> None:
     os.environ.update(values or {})
 
 
+_CONFIG_PATH = []
+
+
+def _models(state: str | None) -> None:
+    """What the worker read from the model gateway, for the Models page (#391), on an install with one .env: "ready",
+    or "wrong", where the reader isn't on the model server, another embedding model waits for a restart, and the app
+    waits longer than the gateway. None: no record, as the seed left it."""
+    from tealeaves import config as cfg
+    from tealeaves import db, models
+    if not _CONFIG_PATH:
+        _CONFIG_PATH.append(os.environ["TEALEAVES_CONFIG"])
+    os.environ["TEALEAVES_CONFIG"] = _CONFIG_PATH[0]
+    for name in ("LLM_READER", "LLM_EMBED"):
+        os.environ.pop(name, None)
+    with db.tx() as conn:
+        conn.execute("DELETE FROM settings WHERE key IN (%s, 'llm.timeout_seconds') AND source <> 'yaml'",
+                     (f"state.{models.KEY}",))
+        conn.execute("DELETE FROM llm_usage WHERE job_type = 'embed'")
+        if state is None:
+            return
+        del os.environ["TEALEAVES_CONFIG"]
+        os.environ["LLM_READER"] = "ollama_chat/qwen2.5:14b"
+        routes = [{"alias": a, "model": model, "place": "outside" if a == "outside-reader" else "lan",
+                   "has": None if a == "outside-reader" else True} for a, (_line, model) in models.LINES.items()]
+        for alias, kind in (("local-reader", "session_summary"), ("local-embed", "embed")):
+            conn.execute("""INSERT INTO llm_usage (route, model, job_type, valid)
+                            VALUES ('local', %s, %s, true)""", (alias, kind))
+        if state == "wrong":
+            routes[0]["has"] = False
+            os.environ["LLM_EMBED"] = "ollama/another-embedder"
+            cfg.set_ui_setting(conn, "llm.timeout_seconds", 900)
+        cfg.set_state(conn, models.KEY, {"routes": routes, "server": "ollama", "at": time.time()})
+
+
 def _oidc(on: bool) -> None:
     from tealeaves import db
     with db.tx() as conn:
@@ -470,6 +504,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-sharing-yes", "/settings/sharing", {"choose": 'input[name="analysis.outside.enabled"][value=True]'}),
         ("settings-sharing-yes-dark", "/settings/sharing",
          {"dark": True, "choose": 'input[name="analysis.outside.enabled"][value=True]'}),
+        ("settings-models", "/settings/models", {"models": "ready"}),
+        ("settings-models-dark", "/settings/models", {"models": "ready", "dark": True}),
+        ("settings-models-wrong", "/settings/models", {"models": "wrong"}),
+        ("settings-models-new", "/settings/models", {}),
         ("settings-server", "/settings/server", {}),
         ("settings-server-dark", "/settings/server", {"dark": True}),
         ("settings-server-outside", "/settings/server", {"reader": "outside"}),
@@ -546,6 +584,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _oidc(setup.get("oidc", False))
     _deploy(setup.get("deploy", False))
     _env(setup.get("env"))
+    _models(setup.get("models"))
     _new_chats(setup.get("new_chats", False))
     _kept_out(setup.get("kept_out", False))
     _uploaded(setup.get("uploaded", False))

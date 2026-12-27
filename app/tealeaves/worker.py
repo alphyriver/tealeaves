@@ -14,7 +14,7 @@ import time
 import traceback
 
 from . import config as cfg
-from . import check_jobs, check_status, db, health, jobs, logs, rebuild, runs
+from . import check_jobs, check_status, db, health, jobs, logs, models, rebuild, runs
 from .analysis import classifier, llm_jobs, sessions, stats
 from .llm import LLM, ModelServerDown, ModelTooSlow, embed_alias
 from .metrics import push
@@ -231,7 +231,9 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
             log.info("the outside model budget has room again: %s waiting requests queued", n)
         if (n := outbound.release_gate_waits(conn, c)):
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
-        gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
+        if (routes := runs.litellm_routes(c)) is not None:
+            gate.record_place(conn, c, routes)  # where your own model runs, for the web app and MCP server (#102)
+            models.record(conn, c, routes)      # which model each name goes to, for the Models page (#391)
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
     leave = () if rebuild.in_llm_hours(c) and not health.waiting(conn) else tuple(jobs.MODEL_TYPES)

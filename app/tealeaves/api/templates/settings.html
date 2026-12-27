@@ -2,8 +2,8 @@
 {% set msg = request.query_params.get('msg') %}{% set error = request.query_params.get('error') %}
 {% set signin_page = sec.id == 'signin' %}
 <div class="settings wide{{ ' index' if index }}">
-<p class="lede on-wide">How tealeaves imports, analyses and shares, in five sections. Changes apply from the next run.</p>
-<p class="lede on-phone">Five sections. Each shows what is set now.</p>
+<p class="lede on-wide">How tealeaves imports, analyses and shares, in six sections. Changes apply from the next run.</p>
+<p class="lede on-phone">Six sections. Each shows what is set now.</p>
 <div class="settings-body">
 <nav class="sections" aria-label="Settings sections"><ul>
 {% for s in sections %}<li><a href="/settings/{{ s.id }}"{% if s.id == sec.id or (signin_page and s.id == 'account') %} aria-current="{{ 'true' if signin_page else 'page' }}"{% endif %}>
@@ -59,7 +59,8 @@
 <p>{{ r.explain }}
 {%- if r.id == 'asking' %} <a href="/requests#approved">See or stop {{ approved ~ ' approval' ~ ('s' if approved != 1) if approved else 'approvals' }}</a>
 {%- elif r.id == 'budget' %} Used this month: {{ '{:,}'.format(used) }} tokens.
-{%- elif r.id == 'length' and short_effect %} {{ short_effect }}{% endif %}</p>
+{%- elif r.id == 'length' and short_effect %} {{ short_effect }}
+{%- elif r.id == 'timeout' %} <a href="/settings/models#timeout">See which limit applies</a>{% endif %}</p>
 {% if r.id == 'pull_time' and sp.daily_time(values[r.fields[0].key]) is none %}<p>config.yaml runs it on the schedule <code>{{ values[r.fields[0].key] }}</code>. Pick a time to run it once a day instead.</p>{% endif %}
 {% for f in r.fields if f.key in env %}<p>{% if not one %}{{ f.label }}: set{% else %}Set{% endif %} in the server's environment (<code>{{ env[f.key] }}</code>), so it can't be changed here.</p>{% endfor %}
 </div>
@@ -85,6 +86,7 @@
 {%- endmacro %}
 
 {% if signin_page %}{% include "_settings_signin.html" %}
+{% elif sec.id == 'models' %}{% include "_settings_models.html" %}
 {% else %}<form method="post" action="/settings/{{ sec.id }}" data-savebar>
 {% for r in sec.rows if not r.less and not r.outside %}{{ row(r) }}
 {% if r.id == 'outside' %}{# CSS shows one or the other by the choice above, so it works without scripts and before a save. #}
@@ -113,5 +115,5 @@ underscore. Passwords and keys are files in the secrets folder and never show he
 </section>
 </div>
 </div>
-{% if not signin_page %}<script src="{{ asset('settings.js') }}" defer></script>{% endif %}
+{% if not signin_page and sec.id != 'models' %}<script src="{{ asset('settings.js') }}" defer></script>{% endif %}
 {% endblock %}

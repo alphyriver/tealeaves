@@ -21,7 +21,8 @@ TARGET = "/run/secrets/tealeaves/"
 POSTGRES_CAPS = {"CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE"}
 READ_ONLY = {"api", "mcp", "importer"}
 # .env lines the app is meant to read, beside TEALEAVES__*: the sign-in proxy and MCP host checks
-PASSED_ON = {"API_TRUSTED_PROXIES", "API_AUTH_HEADER", "MCP_ALLOWED_HOSTS", "MCP_TRUSTED_PROXIES"}
+PASSED_ON = {"API_TRUSTED_PROXIES", "API_AUTH_HEADER", "MCP_ALLOWED_HOSTS", "MCP_TRUSTED_PROXIES",
+             "LLM_READER"}  # the Models page shows the gateway's own lines, with the same meaning (#391)
 
 
 def _doc() -> dict:

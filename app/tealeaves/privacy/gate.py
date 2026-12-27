@@ -79,15 +79,16 @@ def _whose(c) -> tuple[str, str]:
     return str(c.get("llm.base_url") or ""), str(c.get("analysis.models.local") or "local-reader")
 
 
-def record_place(conn, c) -> str | None:
+def record_place(conn, c, routes: list[dict] | None = None) -> str | None:
     """The worker's part (#102): read the gateway's routes and record where your own model runs, for the web app and
     the MCP server, which hold no key for the gateway. Writes only when the place changes or the record is
     RECORD_REFRESH_SECONDS old, so the database isn't written every minute. None, and nothing written, when the
-    gateway doesn't answer here either: the last record then ages out to unknown."""
+    gateway doesn't answer here either: the last record then ages out to unknown. routes: runs.litellm_routes, when
+    the caller has just read it."""
     from .. import config as cfg
     from .. import runs
 
-    routes = runs.litellm_routes(c)
+    routes = runs.litellm_routes(c) if routes is None else routes
     if routes is None:
         return None
     base, alias = _whose(c)

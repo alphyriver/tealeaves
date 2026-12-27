@@ -572,6 +572,12 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .settings .save { margin: 1.25rem 0 0; }
 .settings .kv .tag { margin-left: 0; }
 /* What matters only while an outside model may be used is shown by the choice itself, so nothing waits for a save. */
+.settings .role .which { font: 1.1rem/1.35 var(--serif); overflow-wrap: anywhere; }
+.settings .role .how p.warn { color: var(--ume); }
+.settings .role .tag { margin-left: 0; }
+.settings .role details { margin-top: 0.5rem; }
+.settings .role summary { font-size: 0.93rem; }
+.settings .role pre { margin: 0.4rem 0; padding: 0.6rem 0.75rem; background: var(--paper-deep); border-radius: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }
 .settings .until-yes { margin: 0; padding: 0.9rem 0 1.1rem 1.1rem; border-bottom: 1px solid var(--vein); font-size: 0.87rem; color: var(--ink-soft); }
 .settings .when-yes { padding-left: 1.1rem; border-left: 2px solid var(--vein); border-bottom: 1px solid var(--vein); }
 .settings .when-yes .set:last-child { border-bottom: 0; }
@@ -855,6 +861,7 @@ body.read-only main form[method="post"], body.read-only main [hx-post] { display
 .tag { display: inline-flex; align-items: center; font: 500 0.75rem/1 var(--sans); padding: 0.3rem 0.6rem;
   border-radius: 999px; border: 1px solid var(--ink-soft); color: var(--ink-soft); white-space: nowrap; }
 .tag.model { border-color: var(--hojicha); color: var(--hojicha); }
+.tag.bad { border-color: var(--ume); color: var(--ume); }
 .tag.agree { border-color: var(--sencha); color: var(--sencha-deep); background: color-mix(in srgb, var(--sencha) 14%, var(--paper)); }
 
 /* Overview, the home page (#222): rows with one action each, and one line per change with its tag. */

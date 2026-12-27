@@ -18,7 +18,8 @@ Paths and commands are for an [install](install.md) with `docker-compose.yml` an
 | The name-detection model | Finding names before anything leaves ([guide](../guides/name-model.md)) | A service of its own, on the processor. Training it is meant for a GPU |
 
 The app never names a model itself. It asks LiteLLM, the model gateway in the stack, for one of the names in brackets,
-and the `LLM_*` lines in `.env` say which model that is.
+and the `LLM_*` lines in `.env` say which model that is. **Settings, Models** shows which model does each job, whether it
+works, and the line that changes it.
 
 ## The bundled Ollama
 
@@ -131,7 +132,8 @@ Without one, the command still gives the speed and the failed answers.
 
 To switch, set `LLM_READER` in `.env` to the better model and run `docker compose up -d --force-recreate litellm`: the
 gateway reads the `LLM_*` lines only when its container is made. With `app/docker-compose.yml`, change the `local-reader`
-line in LiteLLM's file and run `docker compose restart litellm`. Summaries are then made again with the new model.
+line in LiteLLM's file and run `docker compose restart litellm`. New summaries then come from the new model; those already
+written stay.
 
 ## Faster mood scoring
 

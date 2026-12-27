@@ -55,15 +55,16 @@ def test_numbers_take_their_unit_and_commas():
 
 
 @needs_db
-def test_five_sections_and_the_first_opens_on_a_computer(conn):
+def test_six_sections_and_the_first_opens_on_a_computer(conn):
     client = _client()
     page = client.get("/settings").text
     nav = page.split('aria-label="Settings sections"')[1].split("</nav>")[0]
     assert re.findall(r'<span class="name">([^<]+)</span>', nav) == [
-        "Account", "Importing", "Analysis", "Sharing", "Server"]
+        "Account", "Importing", "Analysis", "Sharing", "Models", "Server"]
     assert re.findall(r'<span class="sum">([^<]+)</span>', nav) == [  # what each is set to now
-        "No names, Telegram not connected", "Pulled when you ask", "Tracked people", "Outside model off", "Mostly in config.yaml"]
-    assert 'class="settings wide index"' in page and "Your names" in page and "in five sections" in page
+        "No names, Telegram not connected", "Pulled when you ask", "Tracked people", "Outside model off",
+        "qwen2.5:14b writes summaries", "Mostly in config.yaml"]
+    assert 'class="settings wide index"' in page and "Your names" in page and "in six sections" in page
     page = _text(client.get("/settings/sharing").text)
     for words in ["Sending to an outside model", "No, everything stays here", "Asking before a send",
                   "Where each job runs", "Privacy checks",
