@@ -316,7 +316,6 @@ class LLM:
             root = self._server_root()
             if root and self._counts_on_your_network(root):
                 from . import config as cfg_mod
-                from .privacy import gate
                 key = cfg_mod.read_secret("model_server_api_key", required=False)
                 body = {"content": text}
                 server_model = self.server_id(model or self.local_alias)
