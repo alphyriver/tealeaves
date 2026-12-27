@@ -150,7 +150,7 @@ Back up `secrets/pseudonym.key` and `secrets/session.key` separately. Without th
 
 ## Forgetting someone
 
-The People page's Forget action deletes everything about a person and keeps them out of later imports. It can't be undone.
+The People page's Forget action deletes everything about a person and keeps them out of later imports. It can't be undone. The page lists what it removes and what can stay, such as earlier backups, before you confirm, and afterwards says what is left for you to do.
 
 - Your direct chats with them are deleted as deleting a chat does (below): both sides of the conversation, its conversations, summaries, embeddings and rollups. Each leaves a nameless stub so imports skip it.
 - Their messages in group chats are deleted, with their scores and embeddings. The summaries of the group conversations they took part in go too, and those conversations are rebuilt from what is left.
@@ -180,7 +180,9 @@ While a one-to-one chat is kept out, your own profile is also left out when it r
 
 ## Deleting a chat
 
-Delete, on a chat's own page, removes its messages and everything made from them: scores, conversations, summaries, embeddings, the chat's rollups, the answers to your questions that read its conversations, and the requests on the Requests page made from its conversations, waiting or decided. For a one-to-one chat, the person's labels, topics and open loops and your own profile go too when they read it, baselines kept by a pinned run included, and are made again from what is left. Metrics are recalculated without it. People who appear in no other chat are deleted with it, including their notes, nicknames and profile picture. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes before you type *delete*. It can't be undone.
+Delete, on a chat's own page, removes its messages and everything made from them: scores, conversations, summaries, embeddings, the chat's rollups, the answers to your questions that read its conversations, and the requests on the Requests page made from its conversations, waiting or decided. For a one-to-one chat, the person's labels, topics and open loops and your own profile go too when they read it, baselines kept by a pinned run included, and are made again from what is left. Metrics are recalculated without it. The figures that earlier runs kept for comparison, about a person or your whole archive, are numbers only and stay until those runs are cleared. People who appear in no other chat are deleted with it, including their notes, nicknames and profile picture. That is how a contact stored twice (once from an uploaded export, which knows senders only by name, and once from the Telegram pull) loses the duplicate. The confirmation page lists who goes, and what can stay, before you type *delete*. It can't be undone.
+
+Neither reaches a copy made earlier: a backup (restoring one brings the data back), an export file you uploaded (it stays in the inbox's `done` folder, or in `failed` if its import stopped), results you exported to files, what was already sent to an outside model or read by a connected AI client, and what your own models read at an outside address, which can include names. Both confirmations list the ones that apply to your install.
 
 By default a stub of the chat stays so that later pulls and uploads skip it. The stub holds only the chat's platform id and kind: no title, members or messages. The Chats page lists it without its title too, under Kept out, where "Include again" lets it back in. Untick "Keep it out of future imports" to drop the chat completely, so that the next import that includes it brings it back. Once every chat from an upload is deleted, uploading the same file again imports it instead of reporting a duplicate.
 
