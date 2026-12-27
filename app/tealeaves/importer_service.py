@@ -133,7 +133,8 @@ def scan_inbox(c: cfg.Config) -> list[dict]:
                 _record_refused(path, e)
             dest = inbox / "failed" / f"{stamp}-{path.name}"
             shutil.move(str(path), str(dest))
-            Path(str(dest) + ".error").write_text(repr(e))
+            # As in the log: a database error quotes the row it refused, and the note stays when the export is deleted
+            Path(str(dest) + ".error").write_text(logs.what(e))
     return results
 
 
