@@ -21,7 +21,7 @@ from .. import config as cfg
 from .. import ask as ask_store
 from .. import db, eligible, jobs
 from ..llm import LLMError, ModelServerDown, ModelTooSlow, NotOnYourNetwork
-from ..privacy import outbound
+from ..privacy import gate, outbound
 from ..privacy.anonymiser import Anonymiser
 from . import budget as tb
 from . import retrieval
@@ -1052,6 +1052,7 @@ def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
         try:
             vecs = ctx.llm.embed([t or "" for _f, _s, t in batch])
         except NotOnYourNetwork as e:
+            cfg.set_state(ctx.conn, gate.SKIPPED_KEY, True)
             return {"embedded": n, "skipped": str(e)}
         for (fid, sid, _t), v in zip(batch, vecs):
             if len(v) != 1024:

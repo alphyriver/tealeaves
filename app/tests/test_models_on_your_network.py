@@ -69,7 +69,8 @@ def wire(monkeypatch, tmp_path):
 
 
 REFUSED = [("outside", {"local-embed": AWAY}, "runs at an address outside your network"),
-           ("no address given", {"local-embed": ""}, "doesn't say where the model local-embed runs")]
+           ("no address given", {"local-embed": ""}, "doesn't say where the model local-embed runs"),
+           ("no such name here", {"local-embed": "http://embedder.internal:8080/v1"}, "can't be looked up from here")]
 
 
 # ---------------------------------------------------------------- the client
@@ -101,10 +102,7 @@ def test_nothing_is_embedded_while_the_place_isnt_known(wire, answer, error, say
     assert type(e.value) is error and wire.paths() == {"/model/info"} and SECRET not in wire.bodies()
 
 
-def test_an_address_that_cant_be_looked_up_waits_and_two_places_count_as_outside(wire):
-    wire.at["local-embed"] = "http://embedder.internal:8080/v1"  # no such name here (conftest.py)
-    with pytest.raises(llm_mod.ModelServerDown, match="can't be looked up"):
-        llm_mod.LLM(_cfg()).embed([SECRET])
+def test_an_alias_with_two_places_counts_as_outside(wire):
     wire.info = httpx.Response(200, json={"data": [
         {"model_name": "local-embed", "litellm_params": {"model": "openai/e", "api_base": base}}
         for base in (HOME, AWAY)]})
@@ -167,9 +165,8 @@ def test_summaries_arent_indexed_and_the_job_ends_there(conn, wire, case, at, sa
 
 
 def _place(conn, **rec):
-    cfg.set_state(conn, gate.PLACE_KEY, {
-        "place": "lan", "base_url": _cfg().get("llm.base_url"), "alias": "local-reader", "embed_alias": "local-embed",
-        "embed_place": "lan", "embed_listed": True, "at": time.time(), **rec})
+    cfg.set_state(conn, gate.EMBED_KEY, {"place": "lan", "base_url": _cfg().get("llm.base_url"), "alias": "local-embed",
+                                         "at": time.time(), **rec})
     conn.commit()
 
 
@@ -220,7 +217,7 @@ def test_a_connected_apps_search_is_refused(conn, wire, gate_open, monkeypatch):
     from tealeaves.mcp_server import server
     _chat(conn)
     wire.at["local-embed"] = AWAY
-    with pytest.raises(server.Refused, match="embedding model isn't on this server's network, so nothing is sent"):
+    with pytest.raises(server.Refused, match="Search can't run: nothing was sent, because the model local-embed"):
         server.search(query=f"dinner with {SECRET}")
     assert SECRET not in wire.bodies()
 
@@ -245,7 +242,8 @@ def test_a_command_that_sends_conversations_as_they_are_stops_first(conn, wire, 
 
 
 @needs_db
-def test_a_model_that_moves_out_during_a_bakeoff_gets_nothing_more(conn, wire, monkeypatch):
+@pytest.mark.parametrize("command, checks", [("model-bakeoff", 2), ("slots-check", 1)])
+def test_a_model_that_moves_out_meanwhile_gets_nothing_more(conn, wire, monkeypatch, command, checks):
     from tealeaves.__main__ import main
     _seed(conn, body_me=SECRET)
     conn.execute("UPDATE sessions SET message_count = 6")
@@ -255,21 +253,44 @@ def test_a_model_that_moves_out_during_a_bakeoff_gets_nothing_more(conn, wire, m
 
     def moving(c, alias):
         asked.append(alias)
-        if len(asked) == 4:  # both at the start, then the first conversation
+        if len(asked) == checks + 2:  # the checks at the start, then the first conversation
             wire.at["local-reader"] = AWAY
         return real(c, alias)
 
     monkeypatch.setattr(gate, "require_on_network", moving)
-    with pytest.raises(SystemExit, match="outside your network"):
-        main(["model-bakeoff", "-n", "2"])
+    with pytest.raises(SystemExit, match=f"{command}: .*outside your network"):
+        main([command, "-n", "2"])
     assert [p for _m, p, _b in wire.sent].count("http://127.0.0.1:4000/v1/chat/completions") == 1
+
+
+@needs_db
+def test_a_gateway_that_misses_one_answer_doesnt_end_a_bakeoff(conn, wire, monkeypatch, capsys):
+    """Nothing is sent for that conversation, which counts as failed, and the others are compared."""
+    from tealeaves.__main__ import main
+    _seed(conn, body_me=SECRET)
+    conn.execute("UPDATE sessions SET message_count = 6")
+    conn.commit()
+    asked = []
+    real = gate.require_on_network
+
+    def once(c, alias):
+        asked.append(alias)
+        if len(asked) == 3:
+            raise llm_mod.ModelServerDown("the model gateway isn't answering (502)")
+        return real(c, alias)
+
+    monkeypatch.setattr(gate, "require_on_network", once)
+    main(["model-bakeoff", "-n", "2"])
+    assert conn.execute("SELECT count(*) FROM check_items").fetchone()[0] == 1
 
 
 # ---------------------------------------------------------------- the worker's record, and what the pages say
 
 @needs_db
 def test_the_worker_records_where_the_embedding_model_runs_and_indexes_once_it_is_back(conn, wire, monkeypatch):
-    from tealeaves import worker
+    import threading
+
+    from tealeaves import health, jobs, worker
     _chat(conn)
     c = cfg.Config.load(conn)
     waiting = lambda: [r[0] for r in conn.execute("SELECT type FROM jobs WHERE status = 'pending'")]  # noqa: E731
@@ -285,22 +306,33 @@ def test_the_worker_records_where_the_embedding_model_runs_and_indexes_once_it_i
     wire.at["local-embed"] = ""
     assert minute() == "unlisted"
     wire.at["local-embed"] = "http://embedder.internal:8080/v1"
-    assert minute() is None  # it can't be looked up: the jobs wait, as for a model server that is down
-    conn.execute("DELETE FROM jobs")
-    wire.at["local-embed"] = AWAY
-    assert minute() == "outside"
+    assert minute() == "unknown"
+    wire.info = httpx.Response(401)
+    assert minute() == "unlisted"
+    wire.info = httpx.Response(502)
+    assert minute() == "unlisted"  # no answer: the record stands until it is too old
+    wire.info = None
+    jobs.enqueue(conn, "embed_sessions", {})
+    conn.commit()
+    assert worker.loop("gpu", threading.Event(), once=True) == 1 and waiting() == []  # nothing sent, and not tried again
+    assert health.state(conn)["last_ok"] is None  # no model answered
+    conn.execute("DELETE FROM settings WHERE key = %s", (f"state.{gate.EMBED_KEY}",))  # the record went meanwhile
+    conn.commit()
     wire.at["local-embed"] = HOME
     assert minute() is None and waiting() == ["embed_sessions"]
-    _place(conn, embed_place="outside", embed_alias="another")
+    conn.execute("DELETE FROM jobs")
+    assert minute() is None and waiting() == []  # once
+    _place(conn, place="outside", alias="another")
     assert gate.embedding_refused(conn, c) is None  # about another model
-    _place(conn, embed_place="outside", at=time.time() - gate.RECORD_MAX_SECONDS - 5)
+    _place(conn, place="outside", at=time.time() - gate.RECORD_MAX_SECONDS - 5)
     assert gate.embedding_refused(conn, c) is None  # the worker stopped recording
 
 
 @needs_db
-@pytest.mark.parametrize("rec, says", [({"embed_place": "outside"}, "runs at an address outside your network"),
-                                       ({"embed_place": "unknown", "embed_listed": False}, "say where the embedding model")])
-def test_status_ask_and_settings_say_why(conn, rec, says):
+@pytest.mark.parametrize("rec, says", [({"place": "outside"}, "runs at an address outside your network"),
+                                       ({"place": "unlisted"}, "say where the embedding model"),
+                                       ({"place": "unknown"}, "be looked up from here")])
+def test_status_ask_and_settings_say_why(conn, monkeypatch, rec, says):
     from fastapi.testclient import TestClient
     from tealeaves.api.app import app
     _chat(conn)
@@ -317,6 +349,9 @@ def test_status_ask_and_settings_say_why(conn, rec, says):
     assert conn.execute("SELECT count(*) FROM questions").fetchone()[0] == 0
     server = client.get("/settings/server").text
     assert "nothing is sent to it, and questions and search by meaning are off" in server
+    monkeypatch.setenv("TEALEAVES__ANALYSIS__EMBEDDINGS", "false")  # switched off: nothing is missing, so no notice
+    assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/server").text
+    monkeypatch.delenv("TEALEAVES__ANALYSIS__EMBEDDINGS")
     _place(conn)
     assert "search by meaning are off" not in client.get("/status").text + client.get("/settings/server").text
     page = client.get("/ask").text

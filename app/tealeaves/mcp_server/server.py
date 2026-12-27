@@ -807,9 +807,8 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
         llm = LLM(c, conn)
         try:
             vector = llm.embed([query])[0]  # only to an embedding model on this network (#408)
-        except NotOnYourNetwork:
-            raise Refused("Search can't run: the embedding model isn't on this server's network, so nothing is sent "
-                          "to it.") from None
+        except NotOnYourNetwork as e:
+            raise Refused(f"Search can't run: {e}.") from None
         except Exception as e:
             raise Refused(f"The search model isn't answering, so search can't run now ({type(e).__name__}).") from None
         finally:

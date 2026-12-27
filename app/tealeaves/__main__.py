@@ -386,6 +386,9 @@ def cmd_names_train(a):
             sys.exit("names-train needs the GPU image (PyTorch and transformers)")
 
 
+NAMES_READ = "It sends conversations with the names in them, so each model must be on your network."
+
+
 def _on_your_network(command: str, c, *aliases: str) -> None:
     """Stop a command that sends conversations as they are, before it sends one to a model that isn't on your network
     (#408)."""
@@ -396,8 +399,7 @@ def _on_your_network(command: str, c, *aliases: str) -> None:
         try:
             gate.require_on_network(c, alias)
         except LLMError as e:
-            sys.exit(f"{command}: {e}. It sends conversations with the names in them, so each model must be on your "
-                     "network.")
+            sys.exit(f"{command}: {e}. {NAMES_READ}")
 
 
 def cmd_model_bakeoff(a):
@@ -413,7 +415,8 @@ def cmd_model_bakeoff(a):
     from .analysis import llm_jobs
     from .analysis.sessions import session_messages
     from .analysis.text import language
-    from .llm import LLM, _strip_fences
+    from .llm import LLM, NotOnYourNetwork, _strip_fences
+    from .privacy import gate
 
     with db.connect() as conn:
         c = cfg.Config.load(conn)
@@ -473,10 +476,10 @@ def cmd_model_bakeoff(a):
         for side in ("a", "b"):
             llm.unload_models()
             for sid, user in prompts:
-                _on_your_network("model-bakeoff", c, sides[side]["label"])  # asked each time: it can run for hours
                 t0 = time.time()
                 sides[side]["calls"] += 1
                 try:
+                    gate.require_on_network(c, sides[side]["label"])  # asked each time: it can run for hours (#408)
                     text, _ = llm.chat(sides[side]["label"], [{"role": "system", "content": system},
                                                               {"role": "user", "content": user}],
                                        schema=llm_jobs.SCHEMAS["session_summary"], max_tokens=bud.answer)
@@ -484,6 +487,9 @@ def cmd_model_bakeoff(a):
                     if not isinstance(res, dict) or not checks.summary_text(res):
                         raise ValueError("not a summary")
                     outputs[side][sid] = res
+                except NotOnYourNetwork as e:
+                    llm.unload_models()
+                    sys.exit(f"model-bakeoff: {e}. {NAMES_READ}")
                 except Exception:
                     sides[side]["failed"] += 1
                 took = time.time() - t0
@@ -647,7 +653,8 @@ def cmd_slots_check(a):
     from .analysis import budget as tb
     from .analysis import llm_jobs
     from .analysis.sessions import session_messages
-    from .llm import LLM
+    from .llm import LLM, NotOnYourNetwork
+    from .privacy import gate
     from .worker import model_slots
 
     with db.connect() as conn:
@@ -680,16 +687,20 @@ def cmd_slots_check(a):
     schema = llm_jobs.SCHEMAS["session_summary"]
 
     def ask(msgs):
+        gate.require_on_network(c, llm.local_alias)  # each time, as in model-bakeoff (#408)
         return llm.chat(llm.local_alias, msgs, temperature=0, schema=schema, max_tokens=bud.answer)[0]
 
     before = _gpu_memory()
     t0 = time.time()
-    one = [ask(m) for m in prompts]
-    serial = time.time() - t0
-    t0 = time.time()
-    with ThreadPoolExecutor(max_workers=slots) as pool:
-        many = list(pool.map(ask, prompts))
-    parallel = time.time() - t0
+    try:
+        one = [ask(m) for m in prompts]
+        serial = time.time() - t0
+        t0 = time.time()
+        with ThreadPoolExecutor(max_workers=slots) as pool:
+            many = list(pool.map(ask, prompts))
+        parallel = time.time() - t0
+    except NotOnYourNetwork as e:
+        sys.exit(f"slots-check: {e}. {NAMES_READ}")
     after = _gpu_memory()
     same = sum(x == y for x, y in zip(one, many))
     print(f"{len(prompts)} conversations, summarised at temperature 0 by {llm.local_alias}.")

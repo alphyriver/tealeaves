@@ -99,13 +99,11 @@ def _embedding(place: str | None) -> None:
     from tealeaves import db
     from tealeaves.privacy import gate
     with db.tx() as conn:
-        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.PLACE_KEY}",))
+        conn.execute("DELETE FROM settings WHERE key = %s AND source = 'state'", (f"state.{gate.EMBED_KEY}",))
         if place:
             c = cfg.Config.load(conn)
-            cfg.set_state(conn, gate.PLACE_KEY, {
-                "place": "lan", "base_url": c.get("llm.base_url"), "alias": c.get("analysis.models.local"),
-                "embed_alias": c.get("analysis.models.embed"), "embed_place": place, "embed_listed": True,
-                "at": time.time()})
+            cfg.set_state(conn, gate.EMBED_KEY, {"place": place, "base_url": c.get("llm.base_url"),
+                                                 "alias": c.get("analysis.models.embed"), "at": time.time()})
 
 
 _REAL_RECALL = []

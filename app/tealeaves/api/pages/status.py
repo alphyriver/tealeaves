@@ -38,7 +38,8 @@ def _problems(conn, tz) -> list[dict]:
     if ms["down_since"]:
         out.append({"kind": "model", "since": ms["down_since"].astimezone(tz),
                     "last_ok": _since_day(ms["last_ok"].astimezone(tz), now) if ms["last_ok"] else None})
-    if why := gate.embedding_refused(conn, cfg.Config.load(conn)):
+    c = cfg.Config.load(conn)
+    if c.get("analysis.embeddings", True) and (why := gate.embedding_refused(conn, c)):
         out.append({"kind": "embedding", "why": why})
     return out
 

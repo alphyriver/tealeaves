@@ -22,7 +22,7 @@ def _settings(request: Request, section: str, index: bool):
         c = cfg.Config.load(conn)
         sources = dict(conn.execute("SELECT key, source FROM settings").fetchall())
         telegram = tg.state(tg.DbStore(conn)) == "logged_in"
-        refused = gate.embedding_refused(conn, c)
+        refused = gate.embedding_refused(conn, c) if c.get("analysis.embeddings", True) else None
         signin_ctx = signin.settings_context(request, conn, cfg.tz(c)) if section == "signin" else None
         ctx = {"approved": len(outbound.approved_types(conn)), "used": outbound.month_tokens(conn),
                "short_effect": tiny.effect_words(conn, c) if section == "analysis" else "",

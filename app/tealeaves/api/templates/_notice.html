@@ -9,7 +9,7 @@
 
 {# Nothing is sent to an embedding model that isn't on your network (#408): why, and what brings it back. #}
 {% macro embedding_refused(title, why) -%}
-{{ notice(title, ("The embedding model runs at an address outside your network." if why == 'outside' else "The model gateway doesn't say where the embedding model runs, so it may be outside your network.") ~ " It would read questions, summaries and topic names with the names in them, so nothing is sent to it. Use an embedding model on your own network to turn this back on.", '', 'embedding') }}
+{{ notice(title, {'outside': "The embedding model runs at an address outside your network.", 'unlisted': "The model gateway doesn't say where the embedding model runs, so it may be outside your network.", 'unknown': "The embedding model's address can't be looked up from here, so it may be outside your network."}[why] ~ " It would read questions, summaries and topic names with the names in them, so nothing is sent to it. Use an embedding model on your own network to turn this back on.", '', 'embedding') }}
 {%- endmacro %}
 
 {# The problems that pause work, as notices: Telegram signed out, Telegram asking to wait, the model server down, the

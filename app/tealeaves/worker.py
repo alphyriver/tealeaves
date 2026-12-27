@@ -232,9 +232,9 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
             log.info("the outside model budget has room again: %s waiting requests queued", n)
         if (n := outbound.release_gate_waits(conn, c)):
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
-        refused = gate.embedding_refused(conn, c)
-        gate.record_place(conn, c)  # where your models run, for the web app and MCP server (#102)
-        if refused and not gate.embedding_refused(conn, c):
+        gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
+        if gate.record_embedding(conn, c) == "lan" and cfg.get_state(conn, gate.SKIPPED_KEY):
+            cfg.set_state(conn, gate.SKIPPED_KEY, False)
             _queue_indexing(conn, c)  # the summaries that waited while nothing was sent to the embedding model (#408)
         conn.commit()
     # Model jobs wait outside analysis.llm_hours, and for a minute at a time while the model server is down.
@@ -270,7 +270,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         res = run_job(conn, c, llm, job_id, job_type, scope, run_id=run_id)
         finish_run(conn, run_id, "done", res)
         jobs.finish(conn, job_id, "done")
-        if job_type in jobs.MODEL_TYPES:
+        if job_type in jobs.MODEL_TYPES and "skipped" not in (res or {}):  # one that stopped early may have asked no model
             health.mark_ok(conn)
         conn.commit()
         log.info("[%s] %s %s done in %.1fs: %s", queue, job_type, scope, time.time() - t0, res)

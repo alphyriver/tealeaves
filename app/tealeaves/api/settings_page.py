@@ -322,7 +322,8 @@ def _regions(c: cfg.Config) -> str:
 
 
 NO_EMBEDDING = {"outside": "; the gateway sends the embedding model to an address outside your network",
-                "unlisted": "; the gateway doesn't say where the embedding model runs"}
+                "unlisted": "; the gateway doesn't say where the embedding model runs",
+                "unknown": "; the embedding model's address can't be looked up from here"}
 
 
 def server_rows(c: cfg.Config, refused: str | None = None) -> list[tuple[str, str, tuple[str, ...]]]:
