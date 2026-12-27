@@ -539,6 +539,8 @@ def _models(state: str | None) -> None:
     with db.tx() as conn:
         conn.execute("DELETE FROM settings WHERE key IN (%s, 'llm.timeout_seconds') AND source <> 'yaml'",
                      (f"state.{models.KEY}",))
+        conn.execute("DELETE FROM settings WHERE key = 'state.model_tests'")
+        conn.execute("DELETE FROM jobs WHERE type = 'model_test'")
         conn.execute("DELETE FROM llm_usage WHERE job_type = 'embed'")
         if state is None:
             return
@@ -557,6 +559,32 @@ def _models(state: str | None) -> None:
             os.environ["LLM_EMBED"] = "ollama/another-embedder"
             cfg.set_ui_setting(conn, "llm.timeout_seconds", 900)
         cfg.set_state(conn, models.KEY, {"routes": routes, "server": "ollama", "at": time.time()})
+        if state in ("tested", "test-failed"):
+            _model_tests(conn, routes, failed=state == "test-failed")
+
+
+def _model_tests(conn, routes: list[dict], failed: bool) -> None:
+    """The last test of the reading and the search model (#392): both passed, or the reading model's context is too
+    small. The search model is being tested again in the second."""
+    from tealeaves import config as cfg
+    from tealeaves import model_test, models
+    start = [("address", True, "The model server at ollama:11434 answers."), ("key", True, "It asks for no key."),
+             ("model", True, "It has qwen2.5:14b."), ("place", True, "It runs on your own network."),
+             ("answers", True, "It answered in 6 seconds."), ("job", True, "It wrote a summary of an invented conversation.")]
+    full = (("context", False, "It read only 4,096 tokens of a request of 13,926, so long conversations would be cut without "
+             "a word. Give the model a context of 16,384 tokens on its server, or set TEALEAVES__ANALYSIS__CONTEXT_TOKENS in "
+             ".env to what it has, so that the app sends less.") if failed else
+            ("context", True, "It read a request of 13,931 tokens in 21 seconds."))
+    c, out = cfg.Config.load(conn), {}
+    for role, steps in (("reader", [*start, full]), ("embeddings", [
+            *start[:2], ("model", True, "It has bge-m3."), start[3], ("answers", True, "It answered in under a second."),
+            ("job", True, "Its answer has the 1,024 dimensions the search index needs.")])):
+        t = model_test.Test()
+        t.steps = [model_test.Step(*s) for s in steps]
+        out[role] = t.result(model_test.about(c, role, models.by_name(routes)))
+    cfg.set_state(conn, model_test.KEY, out)
+    if failed:
+        model_test.ask(conn, "embeddings")
 
 
 def _oidc(on: bool) -> None:
@@ -729,6 +757,9 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("settings-models-word-list", "/settings/models",
          {"models": "ready", "open": "#sentiment summary", "env": {"TEALEAVES__ANALYSIS__CLASSIFIER__BACKEND": "lexicon",
           "TEALEAVES__ANONYMISER__NAME_MODEL__ENABLED": "true", "TEALEAVES__ANONYMISER__NAME_MODEL__KIND": "gliner"}}),
+        ("settings-models-tested", "/settings/models", {"models": "tested", "open": "#reader .tested summary"}),
+        ("settings-models-test-failed", "/settings/models", {"models": "test-failed", "open": "#reader .tested summary"}),
+        ("status-model-test-failed", "/status", {"models": "test-failed"}),
         ("settings-server", "/settings/server", {}),
         ("settings-server-dark", "/settings/server", {"dark": True}),
         ("settings-models-outside", "/settings/models", {"models": "outside", "reader": "outside", "embedding": "outside"}),

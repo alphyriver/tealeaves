@@ -26,6 +26,7 @@ Nothing has been read yet. The first import is listed below as it runs.
 </p>
 {% endif %}
 {{ problems(paused) }}
+{% for r in tests %}{{ notice("The " ~ r.title|lower ~ " failed its test.", r.test.steps|selectattr('ok', 'false')|map(attribute='text')|first ~ " Settings, under Models, has every step and a button to test it again.", 'bad', 'test-' ~ r.id) }}{% endfor %}
 {% if collation %}{{ notice("The database's text indexes may sort in an old order.", "Postgres now runs on a newer system library than the one these databases were set up with (" ~ collation|join('; ') ~ "), so an index on text can give wrong answers, and Postgres warns on every connection. Rebuild the indexes once and record the new version, as Collation versions in docs/install/postgres.md shows.", 'bad', 'collation') }}{% endif %}
 {% set s3_keys = "files: s3_access_key and s3_secret_key in app/secrets. Restart api and importer after changing one." if older_install() else "lines in .env: S3_ACCESS_KEY and S3_SECRET_KEY." %}
 {% if pictures.problem %}{{ notice("Profile pictures are paused.", pictures.problem ~ ". Until it is, no picture is fetched or shown, so pages show initials, and the pictures already kept stay as they are. Settings for S3 go in config.yaml or the server's environment, and its two keys are " ~ s3_keys, '', 'pictures-place') }}{% endif %}

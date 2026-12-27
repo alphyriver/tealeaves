@@ -4,10 +4,10 @@ from __future__ import annotations
 from datetime import date, datetime
 from urllib.parse import quote_plus
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import config as cfg, db, jobs, models, photos, rebuild, schedules, telegram_account as tg
+from ... import config as cfg, db, jobs, model_test, models, photos, rebuild, schedules, telegram_account as tg
 from ...analysis import tiny
 from ...privacy import outbound
 from .. import guard, settings_page, signin
@@ -35,6 +35,8 @@ def _settings(request: Request, section: str, index: bool):
     now = datetime.now(cfg.tz(c))
     for role in ctx["roles"]:
         role.last = _day_and_time(role.last.astimezone(now.tzinfo), now) if role.last else None
+        if role.test:
+            role.test["when"] = _day_and_time(datetime.fromtimestamp(role.test["at"], now.tzinfo), now)
     fields = {f.key: f for r in sec.rows for f in r.fields}
     changed = {key: {"label": fields[key].label, "here": settings_page.words(fields[key], settings_page.current(c, fields[key])),
                      "yaml": settings_page.words(fields[key], theirs)}
@@ -97,6 +99,17 @@ def _after_settings(conn, section: str, changed) -> str:
     if "analysis.own_model_reads" in changed:
         notes += f" Summaries in {rebuild.resummarise_all(conn, after):,} chats are being written again."
     return notes
+
+
+@router.post("/settings/models/test")
+def test_model(role: str = Form("")):
+    """Ask the worker to test one model (#392)."""
+    with db.tx() as conn:
+        known = {r.id: r for r in models.roles(conn, cfg.Config.load(conn))}
+        if role not in known or not known[role].can_test:
+            return RedirectResponse("/settings/models?error=" + quote_plus("There is no model to test there."), status_code=303)
+        model_test.ask(conn, role)
+    return RedirectResponse(f"/settings/models#{known[role].id}", status_code=303)
 
 
 @router.post("/settings/{section}")

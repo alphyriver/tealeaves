@@ -127,6 +127,29 @@ long conversation may never get a summary.
 
 `app/docker-compose.yml` has no such setting for the worker, which needs a GPU there.
 
+## Test a model
+
+Settings, under Models, has **Test this model** beside each model. The same test as a command:
+
+```bash
+docker compose exec worker python -m tealeaves test-model            # the reading and the search model
+docker compose exec worker python -m tealeaves test-model reading    # or second, search, outside, mood, names
+```
+
+It sends invented text only, and says which step failed and what to change:
+
+- **The server answers:** the address, the key, whether the model is there, and whether the address is on your network.
+- **The model did the job:** a summary of an invented conversation in the form the app needs, with structured output
+    when that is on; a request as long as the app may send; and for the search model, 1,024 dimensions.
+
+The long request is there because some servers, Ollama for one, cut a request that is longer than the model's context
+and say nothing. On a processor that step can take minutes.
+
+The worker runs the test once the model has finished the job it is doing. It also tests the reading and the search model
+by itself when they are new or have changed, and Status says when one failed. It never does that for an address outside
+your network, so nothing goes to an outside model unless you ask for its test. That test is one invented conversation:
+it is in the list of what was sent on Requests, and counts towards the monthly budget.
+
 ## Compare two models
 
 A second reading model (`LLM_READER_ALT`) is only for this: you need one only to see whether another model reads your

@@ -291,22 +291,27 @@ class LLM:
             return OUTSIDE_CONTEXT_TOKENS
         alias = model or self.local_alias
         if alias not in self._contexts:
-            found = None
-            props = self._server_get("/props")
-            if isinstance(props, dict) and props.get("role") != "router":  # a router's /props speaks for no model
-                n = (props.get("default_generation_settings") or {}).get("n_ctx") or props.get("n_ctx")
-                found = int(n) if isinstance(n, (int, float)) and n > 0 else None
-            if found is None:
-                models = self._server_get("/v1/models")
-                data = [m for m in (models or {}).get("data", []) if isinstance(m, dict)] \
-                    if isinstance(models, dict) else []
-                wanted = self.server_id(alias) if data else None
-                mine = [m for m in data if m.get("id") == wanted]
-                if not mine and len(data) == 1 and not (isinstance(props, dict) and props.get("role") == "router"):
-                    mine = data  # a server with one model, under another name
-                found = self._window(mine[0]) if mine else None
-            self._contexts[alias] = found or int(self.c.get("analysis.context_tokens") or DEFAULT_CONTEXT_TOKENS)
+            self._contexts[alias] = (self.reported_context(alias)
+                                     or int(self.c.get("analysis.context_tokens") or DEFAULT_CONTEXT_TOKENS))
         return self._contexts[alias]
+
+    def reported_context(self, alias: str) -> int | None:
+        """Tokens per request the model server says one of your models takes, or None when it doesn't say."""
+        found = None
+        props = self._server_get("/props")
+        if isinstance(props, dict) and props.get("role") != "router":  # a router's /props speaks for no model
+            n = (props.get("default_generation_settings") or {}).get("n_ctx") or props.get("n_ctx")
+            found = int(n) if isinstance(n, (int, float)) and n > 0 else None
+        if found is None:
+            models = self._server_get("/v1/models")
+            data = [m for m in (models or {}).get("data", []) if isinstance(m, dict)] \
+                if isinstance(models, dict) else []
+            wanted = self.server_id(alias) if data else None
+            mine = [m for m in data if m.get("id") == wanted]
+            if not mine and len(data) == 1 and not (isinstance(props, dict) and props.get("role") == "router"):
+                mine = data  # a server with one model, under another name
+            found = self._window(mine[0]) if mine else None
+        return found
 
     def count_tokens(self, text: str, route: str = "local", model: str | None = None) -> int:
         """Tokens in text: the model server's own tokenizer where it has one (llama-server /tokenize) and is on your
@@ -456,7 +461,7 @@ class LLM:
             if r.status_code != 200:
                 if local and _unreachable(r.status_code, r.text):
                     raise ModelServerDown(f"the model server isn't answering (gateway said {r.status_code})")
-                raise LLMError(f"LiteLLM {r.status_code}: {logs.clean_addresses(r.text)[:500]}")
+                raise LLMError(f"LiteLLM {r.status_code}: {logs.clean_addresses(r.text)[:500]}", status=r.status_code)
             data = r.json()
             self.last_finish_reason = data["choices"][0].get("finish_reason")
             self.last_text = data["choices"][0]["message"]["content"] or ""

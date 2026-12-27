@@ -1168,7 +1168,8 @@ def _gone():
 def test_the_worker_records_where_the_embedding_model_runs_and_indexes_once_it_is_back(conn, wire, monkeypatch):
     import threading
 
-    from tealeaves import health, jobs, worker
+    from tealeaves import health, jobs, model_test, worker
+    monkeypatch.setattr(model_test, "after_change", lambda conn, c: None)  # it queues a test of each model (#392)
     _chat(conn)
     c = cfg.Config.load(conn)
     waiting = lambda: [r[0] for r in conn.execute("SELECT type FROM jobs WHERE status = 'pending'")]  # noqa: E731

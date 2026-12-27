@@ -611,6 +611,8 @@ h3.year { font-style: normal; font-size: 1.4rem; margin: 1.4rem 0 0.25rem; }
 .settings .role .how p.warn { color: var(--ume); }
 .settings .role p { overflow-wrap: anywhere; }  /* a variable of the environment has no space to break at */
 .settings .role .tag { margin-left: 0; }
+.settings .role .tested { display: grid; gap: 0.4rem; }
+.settings .role .tested ul { margin: 0.4rem 0 0; padding-left: 1.1rem; font-size: 0.85rem; overflow-wrap: anywhere; }
 .settings .role details { margin-top: 0.5rem; }
 .settings .role summary { font-size: 0.93rem; }
 .settings .role pre { margin: 0.4rem 0; padding: 0.6rem 0.75rem; background: var(--paper-deep); border-radius: 3px; white-space: pre-wrap; overflow-wrap: anywhere; }

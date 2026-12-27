@@ -205,7 +205,7 @@ def test_where_a_model_runs_is_said_as_the_privacy_checks_say_it(conn, one_env, 
     def kept(*routes):
         conn.execute("DELETE FROM settings")
         _record(conn, _cfg(), list(routes))
-        return models._routes(conn)[0]["local-reader"]
+        return {k: v for k, v in models._routes(conn)[0]["local-reader"].items() if k != "server"}
     at = ["lan"]
     monkeypatch.setattr(gate, "gateway_place", lambda c: at[0])
     assert kept(here) == {"alias": "local-reader", "model": "openai/reader:14b", "place": "lan", "has": True}
