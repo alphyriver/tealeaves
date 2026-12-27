@@ -59,7 +59,8 @@ def test_the_model_behind_an_alias_and_its_revision():
     served = {"kind": "ollama", "models": {"bge-m3:latest": "790764642607", "other:latest": "ffff"}}
     assert model_behind(routes, served, "local-embed") == ("ollama/bge-m3", "790764642607")
     assert model_behind(routes, None, "local-embed") == ("ollama/bge-m3", None)      # the server didn't answer
-    assert model_behind(None, served, "local-embed") == ("local-embed", None)        # the gateway doesn't say
+    assert model_behind(None, served, "local-embed") == (None, None)                 # the gateway doesn't say
+    assert model_behind(routes[1:], served, "local-embed") == (None, None)           # nor when its list lacks the alias
     two = routes + [{"alias": "local-embed", "model": "openai/second"}]              # one alias over two servers
     assert model_behind(two, None, "local-embed")[0] == "ollama/bge-m3 and openai/second"
     # Another server names its weights in fields; its settings, such as the context size, aren't part of a revision.
@@ -70,7 +71,8 @@ def test_the_model_behind_an_alias_and_its_revision():
     assert first and model_behind(routes, {"models": {"embedder": said}}, "local-embed")[1] == first
     meta = {"meta": {"n_params": 5, "size": 9, "n_ctx_train": 512}}
     assert model_behind(routes, {"models": {"served": meta}}, "local-embed", "served")[1] not in (None, first)
-    assert model_behind(routes, {"models": {"embedder": {}}}, "local-embed")[1] is None
+    for odd in ({}, {"meta": "text", "preset": ["x"]}, None):
+        assert model_behind(routes, {"models": {"embedder": odd}}, "local-embed") == ("openai/embedder", None)
 
 
 def test_the_client_tells_a_gateway_that_is_down_from_one_that_doesnt_say(monkeypatch):
@@ -79,24 +81,41 @@ def test_the_client_tells_a_gateway_that_is_down_from_one_that_doesnt_say(monkey
     from tealeaves.llm import LLM, ModelServerDown
     request = httpx.Request("GET", "http://gateway/model/info")
     monkeypatch.setattr(runs, "model_server_models", lambda c: {"models": {"bge-m3:latest": "abc", "mine": "def"}})
-    monkeypatch.setattr(runs, "read_routes", lambda c: [{"alias": "local-embed", "model": "ollama/bge-m3"}])
+    monkeypatch.setattr(runs, "read_routes", lambda c, timeout: [{"alias": "local-embed", "model": "ollama/bge-m3"}])
     assert LLM(_cfg()).embed_identity() == ("ollama/bge-m3", "abc")
     assert LLM(_cfg(llm__model_server__ids={"local-embed": "mine"})).embed_identity() == ("ollama/bge-m3", "def")
 
     def answers(error):
-        def read(c):
+        def read(c, timeout):
             raise error
         monkeypatch.setattr(runs, "read_routes", read)
         return LLM(_cfg()).embed_identity()
     refused = httpx.HTTPStatusError("no", request=request, response=httpx.Response(403, request=request))
-    assert answers(refused)[0] == "local-embed" and answers(ValueError("a web page"))[0] == "local-embed"
+    assert answers(refused) == answers(ValueError("a web page")) == answers(httpx.ReadTimeout("slow")) == (None, None)
     broken = httpx.HTTPStatusError("no", request=request, response=httpx.Response(502, request=request))
     for error in (broken, httpx.ConnectError("refused")):
         with pytest.raises(ModelServerDown):
             answers(error)
     monkeypatch.undo()
     monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(200, json=["x"], request=request))
-    assert LLM(_cfg(llm__model_server__kind="other")).embed_identity() == ("local-embed", None)
+    assert LLM(_cfg(llm__model_server__kind="other")).embed_identity() == (None, None)
+    listed = {"data": [{"model_name": "local-embed", "litellm_params": {"model": "ollama/bge-m3"}}]}
+    monkeypatch.setattr(httpx, "get", lambda *a, **kw: httpx.Response(200, json=listed, request=request))
+    assert LLM(_cfg(llm__model_server__kind="other")).embed_identity() == ("ollama/bge-m3", None)
+
+
+def test_a_slow_list_of_models_is_waited_for_and_then_not_as_long_again(monkeypatch):
+    import httpx
+    from tealeaves import llm
+    waited = []
+
+    def slow(url, headers, timeout):
+        waited.append(timeout)
+        raise httpx.ReadTimeout("slow")
+    monkeypatch.setattr(httpx, "get", slow)
+    client = llm.LLM(_cfg())
+    assert client.embed_identity() == client.embed_identity() == (None, None)
+    assert waited == [llm.ROUTES_TIMEOUT, llm.ROUTES_AGAIN_TIMEOUT] and waited[0] > 3
 
 
 # ---------------------------------------------------------------- after a change of model
@@ -196,6 +215,213 @@ def test_a_model_with_another_number_of_dimensions_is_refused_before_anything_is
         llm_jobs.job_embed_sessions(_ctx(conn, llm=Embedder(NEW, vector=[0.1] * 768)), {})
     conn.rollback()
     assert conn.execute("SELECT id, embedding_model_id, created_at FROM embeddings ORDER BY id").fetchall() == before
+
+
+# ---------------------------------------------------------------- when the gateway or the model server answers badly
+
+def _real(monkeypatch, answer, ids=None):
+    """An embedder whose embed_identity is the real one, over a gateway that answers its list of models with answer."""
+    import httpx
+    from tealeaves import runs
+    from tealeaves.llm import LLM
+    request = httpx.Request("GET", "http://gateway/model/info")
+
+    def get(url, headers=None, timeout=None):
+        if isinstance(answer, Exception):
+            raise answer
+        status, body = answer
+        return httpx.Response(status, content=body, request=request)
+    monkeypatch.setattr(httpx, "get", get)
+    monkeypatch.setattr(runs, "model_server_models", lambda c: None)
+    client, llm = LLM(_cfg()), Embedder()
+    llm.embed_identity = client.embed_identity
+    return llm
+
+
+def _named(model):
+    return 200, json.dumps({"data": [{"model_name": "local-embed", "litellm_params": {"model": model}}]}).encode()
+
+
+def _odd():
+    import httpx
+    return {"401": (401, b"{}"), "429": (429, b"{}"), "an empty list": (200, b'{"data": []}'),
+            "a list of strings": (200, b'{"data": ["local-embed"]}'), "strings at the top": (200, b'["local-embed"]'),
+            "null": (200, b'{"data": null}'), "no list": (200, b'{"error": "starting"}'), "a page": (200, b"<html>"),
+            "odd parameters": (200, b'{"data": [{"model_name": "local-embed", "litellm_params": "x"}]}'),
+            "another alias": (200, b'{"data": [{"model_name": "local-reader", "litellm_params": {"model": "x"}}]}'),
+            "a timeout": httpx.ReadTimeout("slow")}
+
+
+@needs_db
+@pytest.mark.parametrize("answer", _odd().values(), ids=_odd().keys())
+def test_an_answer_that_doesnt_name_the_model_leaves_the_one_in_use(conn, chat, monkeypatch, answer):
+    from tealeaves import ask, embedding
+    from tealeaves.analysis import llm_jobs
+    llm_jobs.job_embed_sessions(_ctx(conn, llm=Embedder()), {})
+    recorded = conn.execute("SELECT * FROM embedding_models").fetchall()
+    llm = _real(monkeypatch, answer)
+    qid = ask.ask(conn, "lunch")
+    llm_jobs.job_ask(_ctx(conn, llm=llm), {"question_id": qid})
+    assert len(ask.get(conn, qid)["read"]) == 4 and ask.get(conn, qid)["fit"]["not_indexed"] == 0
+    assert llm_jobs.job_embed_sessions(_ctx(conn, llm=llm), {}) == {"embedded": 0}
+    embedding.resolve(conn, _real(monkeypatch, _named(OLD[0])))   # and once it answers again
+    assert conn.execute("SELECT * FROM embedding_models").fetchall() == recorded and _waiting(conn) == []
+
+
+@needs_db
+def test_a_model_that_was_never_named_keeps_its_vectors_when_it_gets_a_name(conn, chat, monkeypatch):
+    from tealeaves import embedding
+    from tealeaves.analysis import llm_jobs
+    llm_jobs.job_embed_sessions(_ctx(conn, llm=_real(monkeypatch, (401, b"{}"))), {})
+    assert set(_models(conn).values()) == {"local-embed"}   # the alias, as nothing else is known
+    first = embedding.current(conn)
+    assert embedding.resolve(conn, Embedder(OLD)) == first and set(_models(conn).values()) == {OLD[0]}
+    assert _waiting(conn) == [] and embedding.resolve(conn, Embedder(NEW)) != first and _waiting(conn) == [(55,)]
+
+
+@needs_db
+def test_an_upgrade_while_the_gateway_doesnt_name_the_model_goes_by_the_last_run(conn, chat, monkeypatch):
+    from tealeaves import embedding
+    _chat_id, _pid, sids = chat
+    _index(conn, sids)
+    _run(conn, OLD[0], 2)
+    _run(conn, None, 1)
+    conn.execute("UPDATE embeddings SET created_at = now() - interval '90 minutes'")
+    conn.commit()
+    embedding.resolve(conn, _real(monkeypatch, _odd()["another alias"]))
+    assert set(_models(conn).values()) == {OLD[0]} and _waiting(conn) == []
+
+
+@needs_db
+def test_two_readers_at_the_same_moment_record_one_model(conn, chat):
+    """The MCP server holds no key for the model server, so it may read no revision while the worker reads one."""
+    from tealeaves import db, embedding
+    with_revision, without = Embedder(OLD), Embedder((OLD[0], None))
+    results, together = {}, threading.Barrier(2)
+
+    def read(name, llm):
+        real = llm.embed_identity
+
+        def identity():
+            together.wait(10)
+            return real()
+        llm.embed_identity = identity
+        with db.connect() as own:
+            results[name] = embedding.resolve(own, llm)
+    readers = [threading.Thread(target=read, args=a) for a in (("worker", with_revision), ("mcp", without))]
+    for r in readers:
+        r.start()
+    for r in readers:
+        r.join(20)
+    assert conn.execute("SELECT name, revision FROM embedding_models").fetchall() in ([OLD], [(OLD[0], None)])
+    assert len(set(results.values())) == 1
+    del with_revision.embed_identity, without.embed_identity
+    conn.execute("DELETE FROM jobs")   # the first reading's: nothing was indexed yet
+    for llm in (with_revision, without, with_revision):   # whoever came first, neither starts the index again
+        assert embedding.resolve(conn, llm) == results["worker"]
+    assert conn.execute("SELECT name, revision FROM embedding_models").fetchall() == [OLD] and _waiting(conn) == []
+
+
+@needs_db
+def test_the_second_of_two_readers_waits_for_the_first(conn, chat):
+    from tealeaves import db, embedding
+    with db.connect() as first, db.connect() as second:
+        first.execute("SELECT pg_advisory_xact_lock(%s)", (embedding.RECORD_LOCK,))
+        row = embedding._record(first, *OLD)
+        first.execute("UPDATE embedding_models SET current_since = now() WHERE id = %s", (row,))
+        got = []
+        waits = threading.Thread(target=lambda: got.append(embedding.resolve(second, Embedder((OLD[0], None)))))
+        waits.start()
+        waits.join(0.5)
+        assert waits.is_alive() and got == []
+        first.commit()
+        waits.join(10)
+        assert got == [row]
+    # the row with the revision comes before one without
+    bare = conn.execute("INSERT INTO embedding_models (name, current_since) VALUES (%s, now()) RETURNING id",
+                        (OLD[0],)).fetchone()[0]
+    assert embedding.find(conn, *OLD) == row != bare
+
+
+@needs_db
+def test_the_worker_queues_an_indexing_that_failed_for_good(conn, chat, monkeypatch):
+    from tealeaves import embedding, jobs
+    monkeypatch.setattr(Embedder, "http", type("Http", (), {"close": lambda self: None})(), raising=False)
+    monkeypatch.setattr(embedding, "LLM", lambda c, conn=None: Embedder(NEW))
+    embedding.resolve(conn, Embedder())
+    embedding.check(conn, _cfg())
+    assert _waiting(conn) == [(55,)]
+    job = conn.execute("UPDATE jobs SET status = 'running' RETURNING id").fetchone()[0]
+    embedding.check(conn, _cfg())   # the same model again: nothing changed, and that one is at work
+    assert _waiting(conn) == []
+    jobs.fail(conn, job, jobs.MAX_TRIES, "the model stopped")
+    embedding.check(conn, _cfg())
+    embedding.check(conn, _cfg())
+    assert _waiting(conn) == [(55,)]
+    conn.execute("DELETE FROM jobs")
+    conn.execute("DELETE FROM findings")   # nothing to index
+    embedding.check(conn, _cfg())
+    assert _waiting(conn) == []
+
+
+@needs_db
+def test_a_long_index_carries_on_at_the_priority_it_was_started_with(conn, chat, monkeypatch):
+    from tealeaves import jobs
+    from tealeaves.analysis import llm_jobs
+    monkeypatch.setattr(llm_jobs, "INDEX_AT_ONCE", 3)
+
+    def index(priority, model):
+        job = jobs.enqueue(conn, "embed_sessions", {}, priority=priority)
+        conn.execute("UPDATE jobs SET status = 'running' WHERE id = %s", (job,))
+        ctx = _ctx(conn, llm=Embedder(model))
+        ctx.job_id = job
+        assert llm_jobs.job_embed_sessions(ctx, {}) == {"embedded": 3}
+        left = _waiting(conn)
+        conn.execute("DELETE FROM jobs")
+        return left
+    assert index(55, OLD) == [(55,)]
+    conn.execute("DELETE FROM embeddings")
+    assert index(95, OLD) == [(95,)]
+    assert llm_jobs.job_embed_sessions(_ctx(conn, llm=Embedder()), {}) == {"embedded": 1}   # the whole index
+    assert index(95, NEW) == [(55,)]   # it is what found another model: the rest goes before the jobs that rank by it
+
+
+@needs_db
+def test_an_upgrade_reads_the_runs_by_the_servers_own_name_for_the_model(conn, chat, monkeypatch):
+    """llm.model_server.ids: the server has the model under another name than the gateway routes to."""
+    from tealeaves import config as cfg, embedding
+    _chat_id, _pid, sids = chat
+    _index(conn, sids)
+    monkeypatch.setattr(cfg.Config, "load", classmethod(lambda cls, conn=None: _cfg(
+        llm__model_server__ids={"local-embed": "mine"})))
+    for revision, ago in (("aaaa", 4), ("bbbb", 1)):
+        conn.execute("""INSERT INTO analysis_runs (kind, code_version, config_hash, config, models, started_at, status)
+                        VALUES ('embed_sessions', 'v', 'h', '{}', %s, now() - %s * interval '1 hour', 'done')""",
+                     (json.dumps({"litellm": [{"alias": "local-embed", "model": OLD[0]}],
+                                  "model_server": {"kind": "openai", "models": {"mine": revision}}}), ago))
+    conn.execute("UPDATE embeddings SET created_at = now() - interval '3 hours' WHERE ref_id = ANY(%s)", (sids[:3],))
+    conn.commit()
+    now = embedding.resolve(conn, Embedder((OLD[0], "bbbb")))
+    of = dict(conn.execute("SELECT ref_id, embedding_model_id FROM embeddings").fetchall())
+    assert of[sids[3]] == now and {of[s] for s in sids[:3]} == {embedding.find(conn, OLD[0], "aaaa")} != {now}
+
+
+@needs_db
+def test_whatever_goes_wrong_in_the_workers_look_is_logged_and_no_lost_database(conn, monkeypatch, caplog):
+    import psycopg
+    from tealeaves import embedding
+    monkeypatch.setattr(Embedder, "http", type("Http", (), {"close": lambda self: None})(), raising=False)
+    monkeypatch.setattr(embedding, "LLM", lambda c, conn=None: Embedder())
+
+    def fails(error):
+        def identity(self):
+            raise error
+        monkeypatch.setattr(Embedder, "embed_identity", identity)
+        embedding.check(conn, _cfg())
+    fails(TypeError("an answer of another shape"))
+    assert "couldn't look which embedding model is in place: TypeError" in caplog.text
+    with pytest.raises(psycopg.OperationalError):   # a database that is gone is the loop's to mend
+        fails(psycopg.OperationalError("gone"))
 
 
 # ---------------------------------------------------------------- vectors from before the upgrade

@@ -19,6 +19,8 @@ from . import config as cfg
 
 log = logging.getLogger(__name__)
 TOKENIZE_RETRY_SECONDS = 60  # after a failed /tokenize, estimate this long before asking again (#186)
+ROUTES_TIMEOUT = 15        # for the gateway's list of models, which can be slow while it embeds or starts (#390)
+ROUTES_AGAIN_TIMEOUT = 3   # and once it was slower than that: the same client doesn't wait as long again
 
 
 class LLMError(RuntimeError):
@@ -100,6 +102,7 @@ class LLM:
         self._contexts: dict[str, int] = {}   # window per model alias (#187)
         self._server_ids: dict[str, str | None] = {}
         self._litellm: list | None = None
+        self._routes_timeout = ROUTES_TIMEOUT
         self._tokenize: bool | None = None  # None: not tried yet; False: the server has no /tokenize
         self._tokenize_after = 0.0          # after a failed count, estimate until then (#186)
 
@@ -379,27 +382,29 @@ class LLM:
                                                                "Reply with only the corrected JSON."}]
         raise LLMError(f"{job_type}: output did not match schema after retry: {last_err}")
 
-    def embed_identity(self) -> tuple[str, str | None]:
-        """(model, revision) behind the embedding alias now (runs.model_behind). A gateway that doesn't answer raises
-        ModelServerDown, as the model behind it isn't known then; one that answers but doesn't list its models (another
-        gateway, or a key that may not ask) leaves the alias as the name."""
+    def embed_identity(self) -> tuple[str | None, str | None]:
+        """(model, revision) behind the embedding alias now (runs.model_behind). (None, None) when the gateway answers
+        but doesn't name it: another gateway, a key that may not ask, a list without the alias (as while it starts), or
+        one that takes too long. A gateway that doesn't answer raises ModelServerDown."""
         from . import runs
         try:
-            routes = runs.read_routes(self.c)
+            routes = runs.read_routes(self.c, timeout=self._routes_timeout)
+        except httpx.TimeoutException:  # slow to list its models isn't down: the embedding call itself tells that
+            self._routes_timeout = ROUTES_AGAIN_TIMEOUT
+            return None, None
         except httpx.HTTPStatusError as e:
             if e.response.status_code >= 500:
                 raise ModelServerDown(f"the model gateway isn't answering ({e.response.status_code})") from e
-            routes = None
+            return None, None
         except httpx.HTTPError as e:
             raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}") from e
         except ValueError:
-            routes = None
+            return None, None
         try:
             served = runs.model_server_models(self.c)
         except ValueError:  # a kind of server it doesn't know
             served = None
-        given = (self.c.get("llm.model_server.ids") or {}).get(self.embed_alias)
-        return runs.model_behind(routes, served, self.embed_alias, str(given) if given else None)
+        return runs.model_behind(routes, served, self.embed_alias, runs.server_id(self.c, self.embed_alias))
 
     def embed(self, texts: list[str]) -> list[list[float]]:
         t0 = time.monotonic()

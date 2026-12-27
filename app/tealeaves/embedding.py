@@ -6,19 +6,24 @@ that made it: the one the gateway routes the alias to and, where the model serve
 weights. A search uses only the vectors of the model that made the question's own vector.
 
 resolve() reads the model in place. When it isn't the one used last, it becomes the current one and the index is made
-again in the background, one conversation at a time. Pages, which hold no key for the gateway, go by the last one read.
+again in the background, one conversation at a time. Only a gateway that names another model changes it: an answer that
+doesn't name one, or a list that takes too long, leaves the one read last. Pages, which hold no key for the gateway, go
+by that one too.
 """
 from __future__ import annotations
 
 import logging
 
-from . import config as cfg, jobs
+import psycopg
+
+from . import config as cfg, jobs, logs
 from .llm import LLM, LLMError, ModelServerDown
 
 log = logging.getLogger(__name__)
 DIMENSIONS = 1024  # of the vector column
 PRIORITY = 55      # before the jobs that rank by the vectors
 CHECK_SECONDS = 300  # how often the worker looks for another model behind the alias; a search looks each time
+RECORD_LOCK = 0x7EA1E3BD  # one process at a time records a model (pg_advisory_xact_lock)
 
 # The model used last, as a subquery. NULL before the first reading, like a vector no model is recorded for yet, so
 # compare with IS NOT DISTINCT FROM.
@@ -36,22 +41,22 @@ def name(conn, model_id: int) -> str:
 
 def find(conn, model: str, revision: str | None) -> int | None:
     """The recorded model that this is. A server that gives no revision now (busy, or it never does) is taken to have
-    the one last used under that name, so a missed answer doesn't start the whole index again."""
+    the one last used under that name, so a missed answer doesn't start the whole index again. The row with this very
+    revision comes before one that has none."""
     row = conn.execute(
         """SELECT id FROM embedding_models WHERE name = %(n)s AND (%(r)s::text IS NULL OR revision IS NULL
                                                                   OR revision = %(r)s)
-           ORDER BY current_since DESC NULLS LAST, id DESC LIMIT 1""", {"n": model, "r": revision}).fetchone()
+           ORDER BY revision = %(r)s DESC NULLS LAST, current_since DESC NULLS LAST, id DESC LIMIT 1""", {"n": model, "r": revision}).fetchone()
     return row[0] if row else None
 
 
 def _record(conn, model: str, revision: str | None) -> int:
-    """find(), or a new row. A revision learnt later is added to the row that had none."""
+    """find(), or a new row. A revision learnt later is added to the row that had none. Call it with RECORD_LOCK held: two
+    processes that read different things at once would otherwise each add a row."""
     found = find(conn, model, revision)
     if found is None:
         return conn.execute(
-            """INSERT INTO embedding_models (name, revision) VALUES (%s, %s)
-               ON CONFLICT (name, revision) DO UPDATE SET name = EXCLUDED.name RETURNING id""",
-            (model, revision)).fetchone()[0]
+            "INSERT INTO embedding_models (name, revision) VALUES (%s, %s) RETURNING id", (model, revision)).fetchone()[0]
     if revision is not None:
         conn.execute("UPDATE embedding_models SET revision = %s WHERE id = %s AND revision IS NULL", (revision, found))
     return found
@@ -59,42 +64,74 @@ def _record(conn, model: str, revision: str | None) -> int:
 
 def resolve(conn, llm, queue: bool = True) -> int:
     """The id of the model behind the alias now, recorded as the current one; a change queues the indexing (not with
-    queue=False, for the indexing itself). Raises ModelServerDown when the gateway
-    doesn't answer: which vectors may be used isn't known then. A change is committed at once, so that no other session
-    waits on it while this one's model call runs."""
+    queue=False, for the indexing itself). A gateway that answers without naming the model leaves the one recorded.
+    Raises ModelServerDown when the gateway doesn't answer: which vectors may be used isn't known then. A change is
+    committed at once, so that no other session waits on it while this one's model call runs."""
     model, revision = llm.embed_identity()
     before = current(conn)
-    if (found := find(conn, model, revision)) is not None and found == before and (
-            revision is None or conn.execute("SELECT revision FROM embedding_models WHERE id = %s",
-                                             (found,)).fetchone()[0] is not None):
-        return found
+    if before is not None and (model is None or _is(conn, before, model, revision)):
+        return before
+    conn.execute("SELECT pg_advisory_xact_lock(%s)", (RECORD_LOCK,))
+    before = current(conn)  # another process may have recorded it while this one waited
     first = conn.execute("SELECT NOT EXISTS (SELECT 1 FROM embedding_models)").fetchone()[0]
-    found = _record(conn, model, revision)
+    c = cfg.Config.load(conn)
+    if model is None and before is not None:
+        found = before
+    elif before is not None and _name_learnt(conn, before, llm.embed_alias, model, revision):
+        found = before
+    else:
+        if model is None:  # nothing to go by but the last indexing run's record, or the alias itself
+            model, revision = _last_run(conn, c, llm.embed_alias) or (llm.embed_alias, None)
+        found = _record(conn, model, revision)
     if first:
-        _adopt(conn, llm.embed_alias, found)
+        _adopt(conn, c, llm.embed_alias, found)
     if found != before:
         conn.execute("UPDATE embedding_models SET current_since = clock_timestamp() WHERE id = %s", (found,))
         if before is not None:
             log.warning("the embedding model is now %s; the search index is made again with it", model)
-        if queue and cfg.Config.load(conn).get("analysis.embeddings", True) and unindexed(conn, llm.embed_alias):
+        if queue and c.get("analysis.embeddings", True) and unindexed(conn, llm.embed_alias):
             jobs.enqueue(conn, "embed_sessions", {}, priority=PRIORITY)
     conn.commit()
     return found
 
 
-def _adopt(conn, alias: str, now: int) -> None:
-    """Once, after the upgrade: give the vectors made before this their model. Each indexing run recorded which model
-    the alias went to, so a vector made by another one is told apart and made again. One with no such record is
-    taken to be the current model's: nothing says otherwise, and an upgrade shouldn't make everyone index again."""
+def _is(conn, model_id: int, model: str, revision: str | None) -> bool:
+    """Whether a recorded model is this one, with nothing left to learn about it."""
+    has = conn.execute("SELECT name, revision FROM embedding_models WHERE id = %s", (model_id,)).fetchone()
+    return has[0] == model and (revision is None or has[1] == revision)
+
+
+def _name_learnt(conn, model_id: int, alias: str, model: str | None, revision: str | None) -> bool:
+    """A model recorded under the alias, because the gateway had never named it, gets its name once the gateway does.
+    Nothing says that it is another one, so its vectors stay in use."""
+    if model is None or model == alias or not _is(conn, model_id, alias, None) or find(conn, model, revision):
+        return False
+    conn.execute("UPDATE embedding_models SET name = %s, revision = %s WHERE id = %s", (model, revision, model_id))
+    return True
+
+
+def _runs(conn, c, alias: str) -> list[tuple]:
+    """(start, the next one's start, model, revision) of each indexing run that recorded which model the alias went to."""
     from . import runs
     rows = conn.execute(
         """SELECT started_at, lead(started_at, 1, now()) OVER (ORDER BY started_at), models
            FROM analysis_runs WHERE kind = 'embed_sessions' ORDER BY started_at""").fetchall()
-    for start, end, models in rows:
-        routes, served = (models or {}).get("litellm"), (models or {}).get("model_server")
-        if not routes:
-            continue
-        made_by = _record(conn, *runs.model_behind(routes, served, alias))
+    known = [(start, end, *runs.model_behind(m.get("litellm"), m.get("model_server"), alias, runs.server_id(c, alias)))
+             for start, end, m in ((start, end, models or {}) for start, end, models in rows)]
+    return [r for r in known if r[2] is not None]
+
+
+def _last_run(conn, c, alias: str) -> tuple[str, str | None] | None:
+    known = _runs(conn, c, alias)
+    return known[-1][2:] if known else None
+
+
+def _adopt(conn, c, alias: str, now: int) -> None:
+    """Once, after the upgrade: give the vectors made before this their model. Each indexing run recorded which model
+    the alias went to, so a vector made by another one is told apart and made again. One with no such record is
+    taken to be the current model's: nothing says otherwise, and an upgrade shouldn't make everyone index again."""
+    for start, end, model, revision in _runs(conn, c, alias):
+        made_by = _record(conn, model, revision)
         if made_by != now:
             conn.execute("""UPDATE embeddings SET embedding_model_id = %s WHERE scope = 'session' AND model = %s
                               AND embedding_model_id IS NULL AND created_at >= %s AND created_at <= %s""",
@@ -139,15 +176,30 @@ def being_replaced(conn, alias: str) -> bool:
         (alias,)).fetchone() is not None
 
 
+def queue_missing(conn, alias: str) -> None:
+    """Queue the indexing when a conversation has no vector and no indexing waits or runs: a job that failed for good, or
+    one that a stopped worker lost, would leave search without them."""
+    if unindexed(conn, alias) and not conn.execute(
+            "SELECT 1 FROM jobs WHERE type = 'embed_sessions' AND status NOT IN ('done', 'failed') LIMIT 1").fetchone():
+        jobs.enqueue(conn, "embed_sessions", {}, priority=PRIORITY)
+
+
 def check(conn, c) -> None:
     """The worker's look at the model behind the alias, at its start and every few minutes: a change of model starts
-    the new index before anyone searches. A gateway that doesn't answer is asked again next time."""
+    the new index before anyone searches, and an index that isn't whole is carried on with. A gateway that doesn't
+    answer is asked again next time, and nothing that it or the model server says stops the worker's other work."""
     if not c.get("analysis.embeddings", True):
         return
     llm = LLM(c, conn)
     try:
         resolve(conn, llm)
+        queue_missing(conn, llm.embed_alias)
     except ModelServerDown:
         conn.rollback()
+    except psycopg.Error:
+        raise
+    except Exception as e:
+        conn.rollback()
+        log.warning("couldn't look which embedding model is in place: %s", logs.what(e))
     finally:
         llm.http.close()

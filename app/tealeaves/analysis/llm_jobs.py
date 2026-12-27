@@ -1037,6 +1037,9 @@ def job_self_profile(ctx: Ctx, scope: dict) -> dict:
 
 # ---------------------------------------------------------------- embeddings
 
+INDEX_AT_ONCE = 500  # conversations one indexing job takes; the next one carries on
+
+
 def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
     """Embed each current summary that has no vector made from it (#278) by the embedding model in place (#390): new
     ones, those written again since their vector was made, by another reader model or prompt, and all of them once
@@ -1048,7 +1051,7 @@ def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
            WHERE f.kind = 'summary' AND f.superseded_by IS NULL AND NOT EXISTS (
              SELECT 1 FROM embeddings e WHERE e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
                AND e.finding_id = f.id AND e.embedding_model_id = %s)
-           ORDER BY f.id LIMIT 500""", (ctx.llm.embed_alias, model)).fetchall()
+           ORDER BY f.id LIMIT %s""", (ctx.llm.embed_alias, model, INDEX_AT_ONCE)).fetchall()
     n = 0
     for i in range(0, len(rows), 32):
         batch = rows[i:i + 32]
@@ -1062,8 +1065,12 @@ def job_embed_sessions(ctx: Ctx, scope: dict) -> dict:
                        created_at = now()""",
                 (sid, ctx.llm.embed_alias, json.dumps(v), made_by, fid)).rowcount
         ctx.conn.commit()
-    if len(rows) == 500:
-        jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=90)
+    if len(rows) == INDEX_AT_ONCE:
+        # The rest keeps this one's place, before the jobs that rank by the vectors when it was put there (#390), and
+        # takes that place when this one is what found another model.
+        own = ctx.conn.execute("SELECT priority FROM jobs WHERE id = %s", (ctx.job_id,)).fetchone()
+        again = embedding.PRIORITY if embedding.being_replaced(ctx.conn, ctx.llm.embed_alias) else 95
+        jobs.enqueue(ctx.conn, "embed_sessions", {}, priority=min(own[0] if own else 95, again))
     return {"embedded": n}
 
 
