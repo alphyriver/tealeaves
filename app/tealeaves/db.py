@@ -6,6 +6,7 @@ import os
 import time
 from contextlib import contextmanager
 from importlib import resources
+from urllib.parse import quote
 
 import psycopg
 from psycopg import sql
@@ -24,7 +25,7 @@ def dsn() -> str:
     port = os.environ.get("POSTGRES_PORT", "5432")
     user = os.environ.get("POSTGRES_USER", "tealeaves")
     db = os.environ.get("POSTGRES_DB", "tealeaves")
-    return f"postgresql://{user}:{password}@{host}:{port}/{db}"
+    return f"postgresql://{quote(user, safe='')}:{quote(password, safe='')}@{host}:{port}/{db}"  # yours may have an @ or a /
 
 
 def connect(autocommit: bool = False) -> psycopg.Connection:

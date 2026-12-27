@@ -11,7 +11,7 @@ A refused answer is recorded in mcp_calls as refused, with the reason.
 
 Each app has its own token, made on the Apps page (tokens.py): a token lists and calls only the tools
 in its scope, and every call is recorded in mcp_calls with the token that made it, refused and failed calls too.
-The token in secrets/mcp_token still works as the server token, with every tool, until it is removed.
+The mcp_token secret, if there is one, works as the server token, until the Apps page turns it off.
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ import logging
 import os
 import time
 from collections import deque
+from collections.abc import Callable
 from datetime import date, datetime, timedelta, timezone
 
 import anyio
@@ -919,6 +920,7 @@ for _old, _new in tokens.RETIRED_TOOLS.items():
 
 FAILED_TOKENS = 20         # wrong or missing tokens from one address in FAILED_WINDOW, then that address waits (#211)
 FAILED_WINDOW = 15 * 60    # seconds, as for password tries
+TURNED_OFF = "turned off"
 
 
 class TokenAuth:
@@ -928,7 +930,7 @@ class TokenAuth:
     is the client's (from X-Forwarded-For) and one client's wrong tokens don't lock out the rest. The caller is
     known to the tools for the length of the request."""
 
-    def __init__(self, app, server_token: str | None, per_minute: int, trusted: list[guard.Network] | None = None):
+    def __init__(self, app, server_token: Callable[[], str | None], per_minute: int, trusted: list[guard.Network] | None = None):
         self.app = app
         self.server_token = server_token
         self.per_minute = per_minute
@@ -944,8 +946,12 @@ class TokenAuth:
             recent.popleft()
         return recent
 
-    def _who(self, value: str) -> tokens.Caller | None:
-        if tokens.server_token_matches(value, self.server_token):
+    def _who(self, value: str) -> tokens.Caller | str | None:
+        """The token's caller, None for one nobody has, or TURNED_OFF for the server token when it doesn't work."""
+        if tokens.server_token_matches(value, self.server_token()):  # read at each call: the file can change (#374)
+            with db.tx() as conn:
+                if not cfg.Config.load(conn).get("mcp.server_token", True):  # turned off on the Apps page (#372)
+                    return TURNED_OFF
             return tokens.Caller(None, tokens.SERVER_TOKEN, tokens.SERVER_TOOLS)  # newer and check tools: page tokens only
         if not value.startswith(tokens.PREFIX):
             return None
@@ -964,6 +970,8 @@ class TokenAuth:
         auth = dict(scope.get("headers") or []).get(b"authorization", b"").decode("latin-1")
         value = auth[7:].strip() if auth[:7].lower() == "bearer " else ""
         caller = await anyio.to_thread.run_sync(self._who, value) if value else None
+        if caller == TURNED_OFF:  # not a guess: an app that still has it mustn't lock out the others at its address
+            return await JSONResponse({"error": "unauthorised"}, status_code=401)(scope, receive, send)
         if caller is None:
             refused.append(now)
             if len(refused) == FAILED_TOKENS:
@@ -1034,7 +1042,6 @@ def build_app():
     from mcp.server.transport_security import TransportSecuritySettings
 
     c = cfg.Config.load()
-    token = cfg.read_secret("mcp_token", required=False)  # optional once apps use tokens from the page
     allowed = [h.strip() for h in os.environ.get("MCP_ALLOWED_HOSTS", "").split(",") if h.strip()]
     security = TransportSecuritySettings(enable_dns_rebinding_protection=bool(allowed),
                                          allowed_hosts=allowed, allowed_origins=[])
@@ -1053,7 +1060,8 @@ def build_app():
         return JSONResponse({"ok": True})
 
     app = Starlette(routes=[Route("/healthz", healthz), Mount("/", app=mcp_app)], lifespan=lifespan)
-    app.add_middleware(TokenAuth, server_token=token, per_minute=int(c.get("mcp.rate_limit_per_minute") or 60),
+    app.add_middleware(TokenAuth, server_token=lambda: cfg.read_secret("mcp_token", required=False),
+                       per_minute=int(c.get("mcp.rate_limit_per_minute") or 60),
                        trusted=guard.parse_networks(os.environ.get("MCP_TRUSTED_PROXIES")))
     return app
 

@@ -10,7 +10,7 @@ import os
 from dataclasses import dataclass
 from datetime import date
 
-from . import auth, config as cfg, keys, photos, telegram_account as tg
+from . import auth, config as cfg, keys, photos, schedules, telegram_account as tg
 from .privacy import names_train
 
 KEY = "restore_tried"      # in app state: the day a restore was last tried, as the owner recorded it
@@ -29,11 +29,8 @@ class Item:
 
 def items(conn, c) -> list[Item]:
     """What this install needs, in the order the checklist shows it: what the backup has first."""
-    # app/docker-compose.yml, whose settings can be in config.yaml too. The demo names one, but has none.
-    named = "TEALEAVES_CONFIG" in os.environ
-    own_yaml = named and cfg.config_path().exists()
-    own_routes = named and bool((os.environ.get("LITELLM_CONFIG") or "").strip())  # a new install may still have the line
-    older = own_yaml or own_routes
+    older = cfg.older_install()
+    own_yaml = older and cfg.config_path().exists()   # its settings can be there too
     out = [Item("database", "Your chats, and what was made from them",
                 "Messages, people, conversations, summaries, follow-ups, accounts and the settings changed in the app, "
                 "as they were when the backup was made.", held=True)]
@@ -47,7 +44,7 @@ def items(conn, c) -> list[Item]:
              "place, or set BACKUP_DIR in .env to a disk that is itself backed up elsewhere."),
         Item("backup_key", "The private key that opens the backups",
              "You made it when you set up backups. It isn't on this server, and no backup can be opened without it."
-             if conn.execute("SELECT EXISTS (SELECT 1 FROM backups WHERE status = 'done')").fetchone()[0] else
+             if conn.execute(f"SELECT EXISTS (SELECT 1 FROM backups WHERE {schedules.BACKED_UP})").fetchone()[0] else
              "No backup is made until there is a key pair: docs/guides/backups.md has the steps under Setting it up. Keep "
              "the private key off this server, as no backup can be opened without it."),
         _key("pseudonym.key", "The key to the stand-ins", older,
@@ -60,13 +57,18 @@ def items(conn, c) -> list[Item]:
         out.append(_key("session.key", "The key to saved logins", older,
                         f"The backup has {' and '.join(saved)}, encrypted with this key. Without it, set "
                         f"{'them' if len(saved) > 1 else 'it'} up again."))
+    if c.get("mcp.server_token", True) and cfg.read_secret("mcp_token", required=False):
+        # tealeaves made it on installs from before 0.13.0 (#372), so no service can give it again
+        out.append(_key("mcp_token", "The server token", older,
+                        "Apps that use it can't connect after a restore without it. You can also give each a token of its own on "
+                        "the Apps page: the backup has what those need."))
     out.append(Item("env", "The .env file" + (" and config.yaml" if own_yaml else ""),
                     ("They are in the install folder, config.yaml in its config folder" if own_yaml else "It is in the install folder")
-                    + ". What is set there is in no backup: which models are used, the address of the app and the time "
+                    + f". What is set there is in no backup: {'' if older else 'your keys, '}which models are used, the address of the app and the time "
                     "zone, for example." + (" If you changed the model gateway's file, or set LITELLM_CONFIG in .env to "
                                             "one of your own, keep that too: it says where each model runs. It is in "
                                             "the litellm folder unless you moved it." if older else "")))
-    if given := _keys_from_others(c):
+    if given := _keys_from_others(c, older):
         out.append(Item("secrets", "Keys from other services",
                         f"This install uses {', '.join(given)}. Keep a copy, or get each one again from the service "
                         "it is for."))
@@ -95,8 +97,8 @@ def _key(name: str, title: str, older: bool, text: str) -> Item:
                 command=f"docker compose exec api cat {file}")
 
 
-def _keys_from_others(c) -> list[str]:
-    """The keys that came from a service. The web app isn't given the two for models, so those go by the settings, which
+def _keys_from_others(c, older: bool) -> list[str]:
+    """The keys that came from a service, by the name each has in .env, or as a file on an older install. The web app isn't given the two for models, so those go by the settings, which
     can't tell whether there is a key."""
     # The kind of server only says who is asked about a model's weights: the gateway uses the key whatever it is.
     own_server = any((os.environ.get(x) or "").strip() for x in ("LLM_API_BASE", "LITELLM_CONFIG"))
@@ -105,8 +107,8 @@ def _keys_from_others(c) -> list[str]:
 
     def there(name):   # single sign-on's setup can name a file of its own for its secret
         return auth.file_secret(auth.deploy_oidc()) if name == "oidc_client_secret" else cfg.read_secret(name, required=False)
-    return [n if there(n) else f"{n} (if you gave one)" for n in keys.OUTSIDE
-            if n != "backup_age_recipient" and (there(n) or models.get(n))]
+    return [(n if older else keys.env_name(n)) + ("" if there(n) else " (if you gave one)") for n in keys.OUTSIDE
+            if n not in ("backup_age_recipient", "mcp_token") and (there(n) or models.get(n))]
 
 
 def _saved_sign_on(conn) -> bool:

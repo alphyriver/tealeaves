@@ -18,8 +18,7 @@ Free text, such as a conversation or a summary, goes out only while every privac
 1. Choose the model with `LLM_OUTSIDE` in `.env`. Any model LiteLLM supports works, written as its
     [provider and model](https://docs.litellm.ai/docs/providers), such as `openai/<model>`, `anthropic/<model>` or
     `mistral/<model>`. With `app/docker-compose.yml`, change the `outside-reader` lines in LiteLLM's file instead.
-2. Put that provider's API key in `secrets/outside_model_api_key`, then run `docker compose up -d` and
-    `docker compose up -d --force-recreate litellm`, so the model gateway reads both.
+2. Set that provider's API key as `OUTSIDE_MODEL_API_KEY` in `.env`, then run `docker compose up -d`.
 3. In Settings, Sharing, set Sending to an outside model to Yes, then choose which jobs it does under Where each job runs.
     A monthly budget limits the tokens.
 4. The first request of each kind waits on the Requests page. Preview shows exactly what would be sent. Approve sends it,
@@ -51,8 +50,9 @@ From another device, put the MCP server [behind your reverse proxy](reverse-prox
 - Rotate gives a token a new value; the old one works for 10 more minutes. Revoke stops it at once.
 - To have the Apps page ask the server whether it is up each time it opens, set
     `TEALEAVES__MCP__INTERNAL_URL=http://mcp:8081`.
-- tealeaves also makes one token by itself, the `mcp_token` secret, which the Apps page calls "the server token". It has the
-    read tools that existed before tokens were made on the page. You don't need to hand it out: use tokens from the page.
+- An install made before 0.13.0 also has one token that every app can share, which the Apps page calls "the server token". It
+    has the read tools that existed before tokens were made on the page. Once each app has a token of its own, press **Turn
+    off** beside it. A new install has none, unless you set `MCP_TOKEN` in `.env`.
 
 The tools and their parameters are listed in [what 1.x keeps stable](../reference/stability.md#mcp-tools).
 

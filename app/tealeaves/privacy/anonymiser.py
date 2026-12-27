@@ -818,6 +818,17 @@ class Anonymiser:
         return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, _minted=True)
 
     # ---------- local display ----------
+    def unreadable_ids(self) -> list[int]:
+        """The saved finds replaced everywhere that this pseudonym.key can't decrypt: another one saved them (#251)."""
+        out = []
+        for pid, enc in self.conn.execute("SELECT id, real_value_enc FROM pseudonyms WHERE source IN ('presidio', "
+                                          "'llm_sweep', 'name_model') AND retired_at IS NULL ORDER BY id"):
+            try:
+                self.keys.dec(enc)
+            except Exception:
+                out.append(pid)
+        return out
+
     def ordinary_finds(self, retired: bool = False) -> list[tuple[int, str, str]]:
         """(id, source, value) of the saved finds, replaced everywhere or retired, that are only ordinary English
         words (#138). Values are decrypted here for the Requests page only and never leave the server."""

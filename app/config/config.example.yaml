@@ -100,6 +100,7 @@ mcp:
   # public_url: https://tealeaves-mcp.example.com/mcp   # the address apps use, shown on the Apps page
   # internal_url: http://mcp:8081   # where tealeaves reaches it inside the stack; the Apps page asks its /healthz
   calls_keep_days: 180          # each call's record (tool, token, size) is kept this long; 0 keeps them all (#252)
+  server_token: true            # whether the mcp_token secret, if there is one, works for apps; the Apps page can turn it off
 
 exports:
   runs_dir: /data/runs          # `tealeaves export-run N` and the Export button write Parquet files here (./data/runs on the server)
