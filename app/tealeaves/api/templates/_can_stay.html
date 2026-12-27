@@ -1,0 +1,5 @@
+{# What a delete can't reach (#403), beside what it removes. left: leftovers.can_stay. heading: the level that
+comes next on the page. #}
+{% if left %}<{{ heading }}>This can stay</{{ heading }}>
+<ul data-key="can-stay">{% for x in left %}<li>{{ x.text }}</li>{% endfor %}</ul>
+{% else %}<p data-key="can-stay">No backup, export or request sent out is on record here.</p>{% endif %}
