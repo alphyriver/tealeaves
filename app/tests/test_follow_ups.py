@@ -663,7 +663,7 @@ def test_a_check_you_decline_leaves_the_search_for_new_ones_to_go_on(conn, tmp_p
     send = outbound.send_to_outside
 
     def too_big(*a, **k):
-        if a[-1] is True or k.get("optional"):
+        if k.get("optional"):
             raise outbound.OverBudget(60_000, 0, 30_000)
         return send(*a, **k)
     monkeypatch.setattr(outbound, "send_to_outside", too_big)

@@ -70,7 +70,7 @@ def _sample(conn, c, text: str):
         if not row:
             return None
         text = row[0]
-    clean = Anonymiser(conn, c).pseudonymise(text, purpose="preview", sweep=False)
+    clean = Anonymiser(conn, c).pseudonymise(text, purpose="preview", sweep=False, caps=True)
     return {"stored": text, "sent": clean.payload, "replaced": len(clean.replacements)}
 
 
@@ -162,6 +162,8 @@ def _gate_rows(st: dict, tz) -> list[dict]:
             detail = {"off": "Off. Train it, start the names service and turn on anonymiser.name_model in "
                              "config.yaml.",
                       "down": "On, but the names service isn't answering.",
+                      "outside": "On, but the names service is at an address outside your network, so it is sent "
+                                 "nothing. Set anonymiser.name_model.url in config.yaml to one on your network.",
                       "ok": f"On and answering ({ch.get('model')})."}[state]
             if ch.get("forgotten_since"):
                 n = ch["forgotten_since"]
@@ -171,16 +173,17 @@ def _gate_rows(st: dict, tz) -> list[dict]:
         elif key == "extra_check":
             what = "Extra check"
             detail = {"off": "Off in Settings, under Privacy checks.",
-                      "outside": "Off: your own model is at an outside address, so it never reads what the other "
-                                 "passes missed.",
+                      "outside": "Off: your own model is at an outside address, or its address isn't known, so it "
+                                 "never reads what the other passes missed.",
                       "down": "Off: your model isn't answering.",
                       "ok": "On: your own model reads each payload after the replacements."}[state]
         else:
             what = "Your own model"
             detail = {"lan": "On this network.",
-                      "outside": "At an outside address, so it is treated as outside: it reads stand-ins only "
-                                 "and the extra check doesn't run.",
-                      "unknown": "Where it runs couldn't be checked: the model gateway didn't answer."}[state]
+                      "outside": "At an outside address, or the model gateway doesn't list it or doesn't show its address, so it is "
+                                 "treated as outside: it reads stand-ins only and the extra check doesn't run.",
+                      "unknown": "Where it runs couldn't be checked: the model gateway didn't answer, refused to say or "
+                                 "gave no list of models, or an address can't be looked up."}[state]
         rows.append({"ok": ch["ok"], "what": what, "detail": detail})
     return rows
 
@@ -194,10 +197,8 @@ def _checks_now(c, st: dict, tz) -> str:
         test = f"The last test, on {when}, caught {round(recall['recall'] * n):,} of {n:,} names."
     else:
         test = "They haven't been tested on your own chats yet."
-    on = {k: bool(c.get(f"anonymiser.{k}")) for k in ("llm_sweep", "llm_sweep_mcp")}
-    where = ("on" if all(on.values()) else "off" if not any(on.values())
-             else f"{'on' if on['llm_sweep'] else 'off'} for the outside model and "
-                  f"{'on' if on['llm_sweep_mcp'] else 'off'} for connected apps")
+    where = ("off, so no text from your conversations leaves" if not c.get("anonymiser.llm_sweep") else "on"
+             if c.get("anonymiser.llm_sweep_mcp") else "on for text, and off for answers with figures only")
     return f"{test} The extra check is {where}."
 
 

@@ -39,7 +39,7 @@ from . import names as name_model
 log = logging.getLogger(__name__)
 
 SELF_TOKEN = "Self"
-TOKEN_RE = re.compile(r"\b(?:Person|Place|Org|Handle|Name)_\d{3,}\b|\bSelf\b|\[[A-Z_]+\]")
+TOKEN_RE = re.compile(r"\b(?:Person|Place|Org|Handle|Name)_\d{3,}\b|\bSelf\b|\[[A-Z_]+\d*\]")
 
 SG_TOWNS = {
     "ang mo kio", "bedok", "bishan", "boon lay", "bukit batok", "bukit merah", "bukit panjang", "bukit timah",
@@ -152,7 +152,7 @@ def refused_find(surface: str, loc: "Locale | None" = None) -> bool:
             or all(w in STOPWORDS for w in s.split()))
 
 
-# The capitalised-word pass (#60), for conversation text that goes to the reviewing model: a capitalised word that isn't known
+# The capitalised-word pass (#60), for all text from your conversations that leaves (gate.EVERY_CHECK): a capitalised word that isn't known
 # to be an ordinary word may be the name of someone who isn't a contact, so it becomes [NAME]. Recall matters more
 # than precision here: an ordinary word replaced costs a label little, a name sent out can't be taken back.
 # Any letters, accented ones too (Zoë, José); caps_spans keeps those that start upper case and aren't all capitals.
@@ -184,10 +184,30 @@ CHAT_WORD_RE = re.compile(r"(?:h[aeiu]){2,}h?|a+w+|o+h+|h+m+|e+h+|(?:ok)+|k+|lo+
 CAPS_WORDS_KEPT = frozenset({"the", "and", "can"})
 # Short words for a day, a month or a chat particle that are also surnames or given names: replaced when capitalised.
 CAPS_NAME_WORDS = frozenset({"sun", "jun", "sia", "ma"})
+# Everyday words that are also surnames or given names (the common names that SCOWL has among its everyday words too, without
+# those that are mostly names). Replaced when capitalised, but a capital at the start of a sentence says too little about
+# the same word in lower case: that stays, unless it has a capital elsewhere too ("dinner with Drew") or a check that reads
+# the sentence finds it to be a name.
+EVERYDAY_NAMES = frozenset("""
+apple art autumn bass battle beach bean beard bend best bill bond brain branch carrier case chance charity cheer closure
+colon cotton craft cruise dial dodge dole dot drew dusty enterprise flowers forest gap glass golden good guy ham hay head
+holder innocent king lane lean little love miles moon noble normal onion pace page peace petty post powers prince rather
+rich root rush sale sang sharp shell short small sterling strong summer target temple ups urban wake wall walls waters
+weeks wise
+""".split())
 TITLES = frozenset({"mr", "ms", "dr", "st"})  # two-letter parts of a display name that aren't names
 # The app's own line headers in conversation text ("[Day 3 Sun 18:00]", with "#12 " before it where a job numbers the
 # messages), whose day stays as written.
 LINE_HEADER_RE = re.compile(r"^(?:#\d+ )?\[(?:Day -?\d+|\d{4}-\d{2}-\d{2}) [A-Z][a-z]{2} \d{1,2}:\d{2}\]", re.MULTILINE)
+# What comes before the first word of a line or a sentence: nothing but signs, a reference ("[S3]", "S3 (with Self):"), or the app's
+# header and speaker; or the end of the sentence before, which the dot of a title isn't.
+_STARTS_RE = re.compile(r"(?:^(?:\W*S\d+\b(?: \([^)]*\):)?)?|" + LINE_HEADER_RE.pattern + r" [^:]+:|(?<!\bmr)(?<!\bms)(?<!\bdr)(?<!\bst)(?<!\bmrs)"
+                        r"(?<!\bprof)[.!?\u2026\u3002\uff01\uff1f])\W*$", re.IGNORECASE)
+
+
+def starts_sentence(text: str, s: int) -> bool:
+    """Whether the word at s is the first of its line or sentence, where any word has a capital."""
+    return _STARTS_RE.search(text[text.rfind("\n", 0, s) + 1:s]) is not None
 
 
 def structure_kept(raw: str, clean: str) -> bool:
@@ -291,6 +311,10 @@ class CleanPayload:
     payload: object
     replacements: list[dict]
     purpose: str
+    # Whether it was made with every check that the measurement counts (gate.EVERY_CHECK): the doors in outbound.py ask
+    # for it before text from your conversations goes out (#453).
+    every_check: bool = False
+    names: dict[str, str] = field(default_factory=dict, repr=False)  # what each [NAME_1] stands for; it never leaves
     _minted: bool = field(default=False, repr=False)
 
     def json(self) -> str:
@@ -298,6 +322,10 @@ class CleanPayload:
 
     def hash(self) -> str:
         return hashlib.sha256(self.json().encode()).hexdigest()
+
+    def put_back(self, text: str) -> str:
+        """An outside model's answer with each [NAME_1] as the word it stood for, for showing it here."""
+        return re.sub(r"\[NAME_\d+\]", lambda m: self.names.get(m.group(0).upper(), m.group(0)), text, flags=re.I)
 
 
 class Keyring:
@@ -416,11 +444,12 @@ def presidio_finds(engine, text: str, entities) -> list:
     return [r for r in results if r.score >= PRESIDIO_MIN_SCORE]
 
 
-def caps_spans(text: str, loc: Locale = GENERAL) -> list[tuple]:
+def caps_spans(text: str, loc: Locale = GENERAL, own: frozenset[str] = frozenset()) -> list[tuple]:
     """[NAME] for each capitalised word that isn't a stand-in, a known ordinary word (the common-words list,
     stopwords, the app's own wording, a town or country, a day, a month or a chat word) or part of a town name. A
     word that is also a common name (COMMON_WORDS: Grace, Mark, Will) is replaced even so. A word with 's or 't
-    goes by the word before the apostrophe, and the whole of it is replaced (#60)."""
+    goes by the word before the apostrophe, and the whole of it is replaced (#60). own: words of the app's own text in
+    it, spelled as there, which stay."""
     protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
     guarded = [(m.start(), m.end()) for r in (loc.place_re, APP_RE) for m in r.finditer(text)]
     spans = []
@@ -430,7 +459,7 @@ def caps_spans(text: str, loc: Locale = GENERAL) -> list[tuple]:
         if not word[0].isupper() or not any(ch.islower() for ch in word[1:]):
             continue  # lower case, all capitals or a script without case: left to the other passes
         w = word.lower()
-        if any(s < pe and e > ps for ps, pe in protected) or _inside(s, e, guarded) or w in CAPS_ALLOW \
+        if word in own or any(s < pe and e > ps for ps, pe in protected) or _inside(s, e, guarded) or w in CAPS_ALLOW \
                 or w in CAPS_WORDS_KEPT or CHAT_WORD_RE.fullmatch(w):
             continue
         name_like = w in COMMON_WORDS or w in CAPS_NAME_WORDS
@@ -439,6 +468,12 @@ def caps_spans(text: str, loc: Locale = GENERAL) -> list[tuple]:
             continue
         spans.append((s, e, "name", "[NAME]", "caps"))
     return spans
+
+
+def _again_re(words) -> re.Pattern:
+    """Any of these words, written in any case."""
+    return re.compile(r"(?<![\w@#/])(?:" + "|".join(map(re.escape, sorted(words, key=len, reverse=True)))
+                      + r")(?![^\W\d_])", re.IGNORECASE)
 
 
 _FROM_CONFIG = object()
@@ -456,6 +491,9 @@ class Anonymiser:
         self.name_detector = name_model.for_anonymiser(c) if name_detector is _FROM_CONFIG else name_detector
         self.name_model_down: str | None = None  # why the name model didn't answer, once it hasn't
         self.sweep_down: str | None = None  # why the extra check didn't answer, once it hasn't (#251)
+        self.swept = False  # whether the last texts went through the extra check
+        self.before_the_wait = None  # called before your own model reads them, which can take minutes
+        self._capitalised: set[str] = set()  # words that the capitalised-word pass replaced in an earlier payload
         self.unreadable_finds = 0  # saved finds the key can't decrypt: they can't be replaced (#251)
         self._found: dict[str, list[tuple[int, int, float]]] = {}  # the name model's spans per text, this payload
         self._names: list[tuple[re.Pattern, str, str]] | None = None
@@ -628,10 +666,24 @@ class Anonymiser:
         self._ask_name_model([text])
         return self._found.get(text, [])
 
+    def new_request(self) -> None:
+        """Forget which capitalised words earlier payloads had replaced: what follows has nothing to do with them, and
+        would otherwise come out differently after another payload than on its own."""
+        self._capitalised.clear()
+
     # ---------- core ----------
+    def _known_spans(self, text: str) -> list[tuple[int, int, str, str, str]]:
+        """The part of _spans that needs no detection: contacts' names and saved finds."""
+        protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
+        guarded = [(m.start(), m.end()) for r in (self.loc.place_re, APP_RE) for m in r.finditer(text)]
+        return [(m.start(), m.end(), "person", tok, src) for pat, tok, src in self._known_names()
+                for m in pat.finditer(text)
+                if not any(m.start() < pe and m.end() > ps for ps, pe in protected)
+                and not (src == "saved" and _inside(m.start(), m.end(), guarded))]
+
     def _spans(self, text: str) -> list[tuple[int, int, str, str, str]]:
         """(start, end, kind, replacement, source) for every detection, overlaps not yet resolved."""
-        spans = []
+        spans = self._known_spans(text)
         # Stand-ins already in place, and the app's own line headers ("[Day 3 Sun 18:00]"): nothing replaces them.
         protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
         # No saved, Presidio or sweep find counts wholly inside a town or country name (the last word of a two-word
@@ -643,10 +695,6 @@ class Anonymiser:
         def free(s, e):
             return not any(s < pe and e > ps for ps, pe in protected)
 
-        for pat, tok, src in self._known_names():
-            for m in pat.finditer(text):
-                if free(m.start(), m.end()) and not (src == "saved" and _inside(m.start(), m.end(), guarded)):
-                    spans.append((m.start(), m.end(), "person", tok, src))
         # A town of a region that is switched on becomes a stable place stand-in, one per town however it is written
         # (#130, #204). Countries stay as written.
         for m in (self.loc.town_re.finditer(text) if self.loc.town_re else ()):
@@ -712,18 +760,78 @@ class Anonymiser:
         return "".join(out), reps
 
     def clean_text(self, text: str, sweep: bool, caps: bool = False) -> tuple[str, list[Replacement]]:
-        cleaned, reps = self._apply(text, self._spans(text))
-        if sweep and self.llm is not None and cleaned.strip() and not self._reader_outside():
-            extra = self._llm_sweep(cleaned)
-            if extra:
-                cleaned, more = self._apply(cleaned, extra)
-                reps += more
-        if caps:
-            extra = caps_spans(cleaned, self.loc)
-            if extra:
-                cleaned, more = self._apply(cleaned, extra)
-                reps += more
+        _before, cleaned, reps = self.clean_steps(text, sweep, caps)
         return cleaned, reps
+
+    def clean_steps(self, text: str, sweep: bool, caps: bool = False) -> tuple[str, str, list[Replacement]]:
+        """(text after every check but the capitalised words, text after that one too, the replacements)."""
+        return self._clean_all([text], sweep, caps, set())[text]
+
+    def _clean_all(self, texts: list[str], sweep: bool, caps: bool, seen: set[str],
+                   own: dict[str, frozenset[str]] | None = None, numbered: dict[str, str] | None = None
+                   ) -> dict[str, tuple[str, str, list[Replacement]]]:
+        """clean_steps for each text. The extra check reads short ones together, several to a request, as an answer to a
+        connected app can hold a hundred of them; what any check finds in one is replaced in all. seen: the
+        capitalised words replaced so far that aren't ordinary words in lower case either, which are then replaced
+        however they are written, as a topic is all in lower case; the ones found here are added. own: for a text of the
+        app's own, the capitalised words in it that are the app's (caps_spans); its lower-case words all stay. numbered: filled with {[NAME_1]: word}, so that each word
+        can be told apart and put back; without it each is [NAME]."""
+        out = {}
+        for text in dict.fromkeys(texts):
+            out[text] = self._apply(text, self._spans(text))
+        new = len(out) > 1 and any(r.source in ("presidio", "name_model") for _cleaned, reps in out.values() for r in reps)
+        self.swept = sweep and self.llm is not None and not self._reader_outside()
+        if self.swept:
+            if self.before_the_wait:
+                self.before_the_wait()
+            finds, self.sweep_down = [], None
+            for piece in _together([cleaned for cleaned, _reps in out.values() if cleaned.strip()]):
+                finds += self._sweep_finds(piece)
+                if self.sweep_down:  # each piece could wait as long again, for a payload that is refused anyway
+                    break
+            spans = {text: self._sweep_spans(cleaned, finds) for text, (cleaned, _reps) in out.items()}
+            for text, (cleaned, reps) in out.items():
+                cleaned, more = self._apply(cleaned, spans[text])
+                out[text] = (cleaned, reps + more)
+            new = new or bool(finds)
+        if new:  # as saved finds are matched: another text can have it in lower case, or be one where it was missed
+            self._names = None
+            for text, (cleaned, reps) in out.items():
+                cleaned, more = self._apply(cleaned, self._known_spans(cleaned))
+                out[text] = (cleaned, reps + more)
+        if not caps:
+            return {text: (cleaned, cleaned, reps) for text, (cleaned, reps) in out.items()}
+        found = {text: caps_spans(cleaned, self.loc, (own or {}).get(text, frozenset()))
+                 for text, (cleaned, _reps) in out.items()}
+        for text, spans in found.items():
+            for s, e, *_ in spans:
+                word = re.split("['’]", out[text][0][s:e])[0].lower()
+                if len(word) > 2 and word not in COMMON_WORDS and word not in CAPS_NAME_WORDS \
+                        and word not in ORDINARY_ENGLISH and not refused_find(word, self.loc) \
+                        and not (word in EVERYDAY_NAMES and starts_sentence(out[text][0], s)):
+                    seen.add(word)
+        again = _again_re(seen) if seen else None
+        tokens = {word.lower(): token for token, word in (numbered or {}).items()}
+        done = {}
+        for text, (cleaned, reps) in out.items():
+            extra = found[text]
+            if again and text not in (own or {}):  # "warmth" there is a key the answer must have
+                kept = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE, self.loc.place_re, APP_RE)
+                        for m in r.finditer(cleaned)]
+                extra = extra + [(m.start(), m.end(), "name", "[NAME]", "caps") for m in again.finditer(cleaned)
+                                 if not any(m.start() < e and m.end() > s for s, e in kept + [x[:2] for x in found[text]])]
+            if numbered is not None:  # the word alone, so that "Zorbina's" and "Zorbina" are one
+                named = []
+                for s, _e, kind, _token, source in sorted(extra):
+                    word = re.split("['’]", cleaned[s:_e])[0]
+                    if word.lower() not in tokens:
+                        tokens[word.lower()] = f"[NAME_{len(tokens) + 1}]"
+                        numbered[tokens[word.lower()]] = word
+                    named.append((s, s + len(word), kind, tokens[word.lower()], source))
+                extra = named
+            capped, more = self._apply(cleaned, extra) if extra else (cleaned, [])
+            done[text] = (cleaned, capped, reps + more)
+        return done
 
     def _reader_outside(self) -> bool:
         """The extra check never runs when your own model is at an outside address (#3): it would show that model
@@ -732,11 +840,15 @@ class Anonymiser:
 
         return gate.reader_outside(self.c)
 
-    def _llm_sweep(self, text: str) -> list[tuple]:
+    def _sweep_finds(self, text: str) -> list[dict]:
         try:
-            finds = _sweep_cached(self.llm, text)
+            return _sweep_cached(self.llm, text)
         except SweepFailed as e:  # pseudonymise() refuses a payload that would leave the server without it (#251)
             self.sweep_down = str(e)
+            return []
+
+    def _sweep_spans(self, text: str, finds: list[dict]) -> list[tuple]:
+        if not finds:
             return []
         spans = []
         protected = [(m.start(), m.end()) for r in (TOKEN_RE, LINE_HEADER_RE) for m in r.finditer(text)]
@@ -761,17 +873,31 @@ class Anonymiser:
         return spans
 
     def pseudonymise(self, payload, purpose: str, sweep: bool | None = None,
-                     keep: frozenset[str] = frozenset(), caps: bool = False) -> CleanPayload:
+                     keep: frozenset[str] = frozenset(), every_check: bool = False, caps: bool = False,
+                     own: dict[str, frozenset[str]] | None = None, numbered: bool = False) -> CleanPayload:
         """Every string in payload with stand-ins. keep: dict keys, at any depth, whose values are the app's own fixed
         text with no names in it (instructions, an answer schema) and pass through unchanged, so a find that is an
-        everyday word can't alter them (#56). The caller checks those values hold no names. caps: also replace
-        capitalised words that aren't known ordinary words with [NAME] (#60), for conversation text.
+        everyday word can't alter them (#56). The caller checks those values hold no names.
+
+        every_check: for text that the privacy gate lets out, such as conversations and what was written from them. It
+        gets every check that the measurement behind the gate counts, whatever the settings say (gate.EVERY_CHECK, #453):
+        the extra check, and capitalised words that aren't known ordinary words become [NAME] (#60). When one of them
+        can't run, nothing is made. caps: the last of them alone, for showing you here what would go out. own: {dict key: capitalised words in its value that are the app's own}. numbered: each
+        of those words gets a [NAME_1] of its own, which put_back() turns back in the answer.
 
         With the name model switched on (#67), every string is first read by it in one request. If it doesn't
-        answer, before or while the payload is cleaned, a payload that would leave the server (an MCP answer, an outside model
-        job) raises NameModelUnavailable rather than go out without it; local uses (the text you try on Privacy checks, your own model)
-        go on without it."""
-        if sweep is None:
+        answer, before or while the payload is cleaned, a payload that would leave the server (an MCP answer, an outside
+        model job, or one for your own model while that is outside) raises NameModelUnavailable rather than go out
+        without it; local uses (the text you try on Privacy checks, your own model on your network) go on without it."""
+        from . import gate
+
+        if every_check:
+            sweep, caps = gate.EVERY_CHECK["sweep"], gate.EVERY_CHECK["caps"]
+            if self.name_detector is None:
+                raise name_model.NameModelUnavailable("the name model is off")
+            if self.llm is None or self._reader_outside():
+                raise ExtraCheckUnavailable("your own model can't read it")
+        elif sweep is None:
             sweep = bool(self.c.get("anonymiser.llm_sweep_mcp" if purpose.startswith("mcp")
                                     else "anonymiser.llm_sweep"))
         reps: list[Replacement] = []
@@ -789,7 +915,7 @@ class Anonymiser:
 
         def walk(v):
             if isinstance(v, str):
-                t, r = self.clean_text(v, sweep, caps)
+                _before, t, r = done[v]
                 reps.extend(r)
                 return t
             if isinstance(v, dict):
@@ -800,10 +926,15 @@ class Anonymiser:
 
         self.name_model_down = None  # each payload tries the name model and the extra check again
         self.sweep_down = None
-        leaves = purpose.startswith(name_model.LEAVES_SERVER)
+        leaves = purpose.startswith(name_model.LEAVES_SERVER) or (purpose.startswith("local:") and gate.reader_outside(self.c))
         self._ask_name_model(list(strings(payload)))
         if self.name_model_down and leaves:
             raise name_model.NameModelUnavailable(self.name_model_down)
+        words: dict[str, str] = {}
+        done = self._clean_all(list(strings(payload)), sweep, caps, self._capitalised,
+                               {payload[k]: w for k, w in (own or {}).items()}, words if numbered else None)
+        if every_check and sweep and not self.swept:  # where your own model runs has changed meanwhile
+            raise ExtraCheckUnavailable("your own model can't read it")
         cleaned = walk(payload)
         self._found.clear()
         # Again after cleaning: if anything asked the model while cleaning and it failed, those strings were cleaned
@@ -815,7 +946,8 @@ class Anonymiser:
             raise ExtraCheckUnavailable(self.sweep_down)
         if self.unreadable_finds and leaves:
             raise UnreadableFinds(f"{self.unreadable_finds} saved finds can't be decrypted with this pseudonym.key")
-        return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, _minted=True)
+        return CleanPayload(cleaned, [r.as_dict() for r in reps], purpose, every_check=every_check,
+                            names=words, _minted=True)
 
     # ---------- local display ----------
     def unreadable_ids(self) -> list[int]:
@@ -927,6 +1059,17 @@ def _sweep_key(llm, text: str) -> tuple:
 def _sweep_cache_clear() -> None:
     with _SWEEP_LOCK:
         _SWEEP_CACHE.clear()
+
+
+def _together(texts: list[str]) -> list[str]:
+    """The texts, short ones joined line by line up to SWEEP_CHARS, so that the extra check reads them in few requests."""
+    out: list[str] = []
+    for text in texts:
+        if out and len(out[-1]) + 1 + len(text) <= SWEEP_CHARS:
+            out[-1] += "\n" + text
+        else:
+            out.append(text)
+    return out
 
 
 def _sweep_cached(llm, text: str) -> list[dict]:

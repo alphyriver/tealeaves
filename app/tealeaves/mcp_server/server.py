@@ -23,6 +23,7 @@ import os
 import time
 from collections import deque
 from collections.abc import Callable
+from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta, timezone
 
 import anyio
@@ -178,18 +179,69 @@ def _combine(rows) -> dict:
     return out
 
 
-def _respond(tool: str, payload, keep: frozenset[str] = frozenset()) -> dict:
-    """keep: fields of the app's own fixed text that go out unchanged (Anonymiser.pseudonymise)."""
+@dataclass
+class Read:
+    """What an answer was made from, looked up again just before it goes out."""
+    people: set[int] = field(default_factory=set)
+    findings: set[int] = field(default_factory=set)
+    events: set[int] = field(default_factory=set)   # life events
+    labels: list[tuple[list[int], int | None]] = field(default_factory=list)  # (conversations, person) as _left_out takes
+    tasks: list[dict] = field(default_factory=list)  # check tasks
+
+
+def _left_out(conn, sessions: list[int], pid: int | None) -> bool:
+    """eligible.rests_on_left_out for a reading made from these conversations; pid None for your own profile."""
+    return conn.execute(f"SELECT {eligible.rests_on_left_out('%(ids)s::bigint[]', '%(pid)s::bigint')}",
+                        {"ids": sessions, "pid": pid}).fetchone()[0]
+
+
+def _still_there(conn, read: Read) -> bool:
+    """Whether nobody and nothing the answer was made from was forgotten, deleted or kept out since it was read. The
+    people stay locked until this commits, so that a Forget starting now waits until the answer is logged."""
+    people = sorted(read.people)
+    if len(conn.execute("SELECT id FROM persons WHERE id = ANY(%s) AND NOT excluded AND forgotten_at IS NULL "
+                        "ORDER BY id FOR SHARE", (people,)).fetchall()) != len(people):
+        return False
+    found = conn.execute(
+        f"""SELECT count(*) FROM findings f WHERE f.id = ANY(%s) AND NOT CASE f.kind
+              WHEN 'topic' THEN {_TOPIC_LEFT_OUT} WHEN 'open_loop' THEN {_LOOP_LEFT_OUT}
+              WHEN 'summary' THEN {eligible.read_left_out("ARRAY[f.session_id]")} ELSE false END""",
+        (sorted(read.findings),)).fetchone()[0]
+    events = conn.execute("SELECT count(*) FROM annotations WHERE id = ANY(%s)", (sorted(read.events),)).fetchone()[0]
+    return (found == len(read.findings) and events == len(read.events)
+            and not any(_left_out(conn, ids, pid) for ids, pid in read.labels)
+            and (not read.tasks or check_jobs.still_open(conn, read.tasks)))
+
+
+def _respond(tool: str, payload, keep: frozenset[str] = frozenset(), text: bool = True, read: Read | None = None) -> dict:
+    """keep: fields of the app's own fixed text that go out unchanged (Anonymiser.pseudonymise). text: whether the
+    answer has any words from your conversations, or written from them. It then gets every check that the measurement
+    behind the privacy gate counts (#453), and False is only for figures, dates and the app's own words. read: what it
+    was made from, which an answer with text must say: your own model can take minutes over it, and by then the gate may
+    have shut or someone in it may have been forgotten."""
+    if text and read is None:
+        raise PermissionError("an answer with text must say what it was made from")
     caller = tokens.CURRENT.get()
     with db.tx() as conn:
         c = cfg.Config.load(conn)
-        anon = Anonymiser(conn, c, llm=_sweep_llm(c, conn))
-        clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep)
+        llm = _sweep_llm(c, conn, text)
+        anon = Anonymiser(conn, c, llm=llm)
+        anon.before_the_wait = conn.commit  # new stand-ins, which other work would wait for while your model reads
+        try:
+            clean = anon.pseudonymise(payload, purpose=f"mcp:{tool}", keep=keep, every_check=text)
+        finally:
+            if llm is not None:
+                llm.http.close()
         size = len(clean.json().encode())
         if size > MAX_REPLY_CHARS:  # refused before the sent log: it never leaves
             raise TooLong(f"The answer is {size} characters, over the {MAX_REPLY_CHARS} one reply may hold. Ask for "
                           "less: a shorter window, fewer metrics or people, or the next page.")
-        oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None)
+        if text or (read and read.tasks):
+            _gate(conn, cfg.Config.load(conn))  # before any lock: it asks the names service
+        if read and not _still_there(conn, read):
+            raise Refused("Someone or something in this answer was removed or changed in tealeaves while it was being "
+                          "made. Ask again.")
+        oid = outbound.log_mcp(conn, clean, tool, caller.id if caller else None, text=text)
     state = _CALL.get()
     if state is not None:
         state.update(outbound_id=oid, size=size)
@@ -214,8 +266,8 @@ def _page(items: list, cursor: str | int | None, size: int = PAGE) -> tuple[list
     return page, (str(start + size) if start + size < len(items) else None)
 
 
-def _sweep_llm(c, conn):
-    if not c.get("anonymiser.llm_sweep_mcp"):
+def _sweep_llm(c, conn, text: bool = False):
+    if not text and not c.get("anonymiser.llm_sweep_mcp"):
         return None
     from ..llm import LLM
     return LLM(c, conn)
@@ -340,23 +392,25 @@ def _numbers_only(v):
     return v
 
 
-def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
+def _labels(conn, kind: str, pid: int, read: Read, text: bool = True) -> dict | None:
     """The latest labels of a kind for a person. text=False (the privacy gate is shut, #234): no quotes, summaries
     or other words the model wrote, only scores, confidences, evidence and when. None too when it read a conversation
     in a chat kept out since (#307): its scores were made from all it read, so none of it can be told apart."""
     row = conn.execute(
-        """SELECT payload, confidence, route, model, prompt_version, created_at, input_ref FROM findings
+        """SELECT payload, confidence, route, model, prompt_version, created_at, input_ref, id FROM findings
            WHERE kind = %s AND person_id = %s AND superseded_by IS NULL ORDER BY id DESC LIMIT 1""",
         (kind, pid)).fetchone()
     if not row:
         return None
-    payload, conf, route, model, version, created, read = row
+    payload, conf, route, model, version, created, source, fid = row
     ids: set[int] = set()
     _evidence_ids(payload, ids)
-    every = sorted(ids | set((read or {}).get("session_ids") or []))
-    if conn.execute(f"SELECT {eligible.rests_on_left_out('%(ids)s::bigint[]', '%(pid)s::bigint')}",
-                    {"ids": every, "pid": pid if kind == "label" else None}).fetchone()[0]:
+    every = sorted(ids | set((source or {}).get("session_ids") or []))
+    about = pid if kind == "label" else None
+    if _left_out(conn, every, about):
         return None
+    read.findings.add(fid)
+    read.labels.append((every, about))
     now = datetime.now(timezone.utc)
     sessions = {}
     for sid, started, summary in conn.execute(
@@ -371,7 +425,7 @@ def _labels(conn, kind: str, pid: int, text: bool = True) -> dict | None:
             "prompt_version": version, "days_since_made": (now - created).days,
             "evidence_sessions": sessions,
             "note": "Each evidence number is a session; evidence_sessions says when it was and what it was about. "
-                    "Ratings describe how this person writes, with confidence 0-1. Confidence is capped by how "
+                    "Each rating says how this person writes, with confidence 0-1. Confidence is capped by how "
                     "many sessions back a rating (one: 0.5, two: 0.7), and a quote is shown only if it was "
                     "found word for word in their messages."}
 
@@ -385,15 +439,16 @@ _LOOP_LEFT_OUT = eligible.rests_on_left_out(f"(ARRAY[f.session_id] || {eligible.
                                             "f.person_id")
 
 
-def _topics(conn, pid: int, n: int = 10, text: bool = True) -> list[dict]:
+def _topics(conn, pid: int, read: Read, n: int = 10, text: bool = True) -> list[dict]:
     """A person's busiest topics; text=False leaves the names out (#234)."""
     rows = conn.execute(
-        f"""SELECT payload FROM findings f WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
+        f"""SELECT payload, id FROM findings f WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
              AND NOT {_TOPIC_LEFT_OUT}
            ORDER BY (payload->>'count')::int DESC LIMIT %s""", (pid, n)).fetchall()
+    read.findings.update(fid for _p, fid in rows)
     today = datetime.now(timezone.utc)
     return [{**({"topic": p["name"]} if text else {}), "sessions": p["count"],
-             "last_seen_days_ago": (today - datetime.fromisoformat(p["last_seen"])).days} for (p,) in rows]
+             "last_seen_days_ago": (today - datetime.fromisoformat(p["last_seen"])).days} for p, _fid in rows]
 
 
 _LOOP_STATUS = """CASE WHEN u.id IS NULL THEN f.payload->>'status' WHEN u.state IN ('done', 'elsewhere') THEN 'done'
@@ -404,7 +459,7 @@ def _loops(conn, pid: int | None, owner: str, status: str, me: int, text: bool =
     """Open loops; text=False leaves each loop's words out (#234). What the owner decided about one outranks the model
     (#289): kept or snoozed is open, done or handled elsewhere is done, and a dismissed one was never a follow-up."""
     rows = conn.execute(
-        f"""SELECT f.person_id, f.payload, s.started_at, f.input_ref->'read', {_LOOP_STATUS} FROM findings f
+        f"""SELECT f.person_id, f.payload, s.started_at, f.input_ref->'read', {_LOOP_STATUS}, f.id FROM findings f
            LEFT JOIN follow_ups u ON u.id = f.follow_up_id
            LEFT JOIN sessions s ON s.id = f.session_id
            JOIN persons p ON p.id = f.person_id AND NOT p.excluded
@@ -416,19 +471,22 @@ def _loops(conn, pid: int | None, owner: str, status: str, me: int, text: bool =
            ORDER BY s.started_at""",
         (pid, pid, owner, owner, status, status)).fetchall()
     today = datetime.now(timezone.utc)
-    return [{"person_id": p, **({"text": pl.get("text")} if text else {}),
+    return [{"person_id": p, "finding_id": fid, **({"text": pl.get("text")} if text else {}),
              "owed_by": "Self" if pl.get("owner") == "me" else "them",
              "kind": pl.get("kind"), "status": now,
              "age_days": (today - started).days if started else None,
              "conversation_messages": (read or {}).get("original"), "messages_read": (read or {}).get("sent")}
-            for p, pl, started, read, now in rows]
+            for p, pl, started, read, now, fid in rows]
 
 
-def _tokenise_ids(conn, c, items: list[dict]) -> list[dict]:
+def _tokenise_ids(conn, c, items: list[dict], read: Read) -> list[dict]:
+    """_loops' items as they go out: the person's token for the ids, which are noted in read."""
     anon = Anonymiser(conn, c)
     for it in items:
+        read.findings.add(it.pop("finding_id"))
         pid = it.pop("person_id", None)
         if pid is not None:
+            read.people.add(pid)
             it["person"] = anon.person_token(pid)
     return items
 
@@ -475,7 +533,7 @@ def list_people(tracked_only: bool = True, limit: int = 100, cursor: str = "") -
                   for pid, plats, n, g, last, tracked, direct, _total in rows]
         total = rows[0][7] if rows else 0
     people, more = _page(people, cursor)
-    return _respond("list_people", {"people": people, "total": total, "self": "Self", "next_cursor": more})
+    return _respond("list_people", {"people": people, "total": total, "self": "Self", "next_cursor": more}, text=False)
 
 
 @server.tool(description="Profile of one person (token from list_people) over the last window_days: metric "
@@ -487,8 +545,9 @@ def person_profile(person: str, window_days: int = 180) -> dict:
         pid = _resolve(conn, c, person)
         me = db.me_person_id(conn)
         if pid is None or pid == me:
-            return _respond("person_profile", {"error": "unknown person token"})
+            return _respond("person_profile", {"error": "unknown person token"}, text=False)
         since = _since(window_days)
+        read = Read(people={pid})
         withheld = _withheld(conn, c)
         last = conn.execute(
             f"""SELECT max(m.sent_at) FROM messages m JOIN chats ch ON ch.id = m.chat_id
@@ -501,13 +560,13 @@ def person_profile(person: str, window_days: int = 180) -> dict:
                             "initiation_ratio = share of sessions Self started; word_share = Self's share of words. "
                             "Ratios are worked out from the window's totals; reply latency is the median of weekly "
                             "medians, each week weighted by its replies.",
-            "labels": _labels(conn, "label", pid, text=not withheld),
-            "topics": _topics(conn, pid, text=not withheld),
-            "open_loops": _tokenise_ids(conn, c, _loops(conn, pid, "any", "open", me, text=not withheld)),
+            "labels": _labels(conn, "label", pid, read, text=not withheld),
+            "topics": _topics(conn, pid, read, text=not withheld),
+            "open_loops": _tokenise_ids(conn, c, _loops(conn, pid, "any", "open", me, text=not withheld), read),
         }
         if withheld:
             payload["withheld"] = withheld
-    return _respond("person_profile", payload, keep=_WITHHELD_KEEP)
+    return _respond("person_profile", payload, keep=_WITHHELD_KEEP, text=not withheld, read=read)
 
 
 @server.tool(description="Profile of Self (the archive owner) over the last window_days: metrics, labels with "
@@ -525,20 +584,21 @@ def self_profile(window_days: int = 180, compare_with: list[str] | None = None) 
         if compare_with:
             wanted = {p for p in (_resolve(conn, c, t) for t in compare_with) if p}
         shift = _style_shift(conn, anon, since, wanted)
+        read = Read(people={anon.person_for_token(t) for t in shift})
         payload = {
             "person": "Self", "window_days": window_days,
             "metrics_all_chats_sent_side": {k: v for k, v in _summary(conn, "all", None, since).items() if "sent" in k or k in ("sessions",)},
-            "labels": _labels(conn, "self_profile", me, text=not withheld),
+            "labels": _labels(conn, "self_profile", me, read, text=not withheld),
             "style_shift_by_contact": shift,
             "style_notes": "Over the same window_days. Each *_diff is Self's value with that contact minus Self's "
                            "average with everyone in the window. Contacts with fewer than 5 messages from Self in "
                            "the window are left out. " + _FORMALITY_NOTES[
                                check_status.formality_source(check_status.latest(conn))],
-            "owes": _tokenise_ids(conn, c, _loops(conn, None, "me", "open", me, text=not withheld)),
+            "owes": _tokenise_ids(conn, c, _loops(conn, None, "me", "open", me, text=not withheld), read),
         }
         if withheld:
             payload["withheld"] = withheld
-    return _respond("self_profile", payload, keep=_WITHHELD_KEEP)
+    return _respond("self_profile", payload, keep=_WITHHELD_KEEP, text=not withheld, read=read)
 
 
 @server.tool(description="Time series from the rollups. metrics: names such as messages.sent, sentiment_mean.received, "
@@ -556,7 +616,7 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
             pid = _resolve(conn, c, person)
             scope = "person"
             if pid is None:
-                return _respond("get_metrics", {"error": "unknown person token"})
+                return _respond("get_metrics", {"error": "unknown person token"}, text=False)
         if period not in ("day", "week", "month", "quarter"):
             period = "week"
         since = _since(window_days)
@@ -571,7 +631,7 @@ def get_metrics(metrics: list[str], person: str = "all", window_days: int = 365,
         series: dict[str, list] = {}
         for metric, start, value in rows:
             series.setdefault(metric, []).append({"days_ago": (today - start).days, "value": round(value, 4)})
-    return _respond("get_metrics", {"person": person, "period": period, "series": series})
+    return _respond("get_metrics", {"person": person, "period": period, "series": series}, text=False)
 
 
 @server.tool(description="Open loops (promises, questions, plans) with who owes them, oldest first. person: token or "
@@ -588,17 +648,18 @@ def open_loops(person: str = "all", owner: str = "any", status: str = "open", cu
         if person != "all":
             pid = _resolve(conn, c, person)
             if pid is None:
-                return _respond("open_loops", {"error": "unknown person token"})
+                return _respond("open_loops", {"error": "unknown person token"}, text=False)
         owner = owner if owner in ("me", "them", "any") else "any"
         status = status if status in ("open", "done", "dropped", "any") else "open"
         withheld = _withheld(conn, c)
         found = _loops(conn, pid, owner, status, me, text=not withheld)
         page, more = _page(found, cursor)
-        loops = _tokenise_ids(conn, c, page)
+        read = Read()
+        loops = _tokenise_ids(conn, c, page, read)
     payload = {"loops": loops, "total": len(found), "next_cursor": more}
     if withheld:
         payload["withheld"] = withheld
-    return _respond("open_loops", payload, keep=_WITHHELD_KEEP)
+    return _respond("open_loops", payload, keep=_WITHHELD_KEEP, text=not withheld, read=read)
 
 
 IMPORT_SOURCES = {"api": "Telegram pull", "desktop_json": "Telegram Desktop export", "backup": "backup"}
@@ -655,7 +716,7 @@ def import_status() -> dict:
         "notes": "Times are hours ago. Job types are tealeaves' own names for its analysis steps. A failed job's "
                  "error isn't given: it can hold text from the chats.",
     }
-    return _respond("import_status", payload, keep=frozenset({"notes"}))
+    return _respond("import_status", payload, keep=frozenset({"notes"}), text=False)
 
 
 # ---- free text with stand-ins (#1): summaries, topics, life events, search ----
@@ -734,10 +795,10 @@ def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> d
         _gate(conn, c)
         pid, error = _who(conn, c, person)
         if error:
-            return _respond("summaries", error)
+            return _respond("summaries", error, text=False)
         now = datetime.now(timezone.utc)
         rows = conn.execute(
-            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary', {SUMMARY_READ}
+            f"""SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary', {SUMMARY_READ}, f.id
                   {_SUMMARY_FROM}
                   AND s.started_at >= %s ORDER BY s.started_at DESC, s.id DESC LIMIT 2000""",
             (pid, pid, now - timedelta(days=max(1, min(int(window_days), MAX_WINDOW_DAYS))))).fetchall()
@@ -745,7 +806,8 @@ def summaries(person: str = "all", window_days: int = 30, cursor: str = "") -> d
         anon = Anonymiser(conn, c)
         items = [_summary_item(c, anon, r, now) for r in page]
     return _respond("summaries", {"summaries": items, "total": len(rows), "next_cursor": more,
-                                  "window_days": window_days})
+                                  "window_days": window_days},
+                    read=Read(people={r[3] for r in page}, findings={r[-1] for r in page}))
 
 
 @server.tool(description="Topics the local model found in conversations, with stand-ins: each with its person, how "
@@ -758,10 +820,10 @@ def topics(person: str = "all", cursor: str = "") -> dict:
         _gate(conn, c)
         pid, error = _who(conn, c, person)
         if error:
-            return _respond("topics", error)
+            return _respond("topics", error, text=False)
         now = datetime.now(timezone.utc)
         rows = conn.execute(
-            f"""SELECT f.person_id, f.payload->>'name', (f.payload->>'count')::int, f.payload->>'last_seen'
+            f"""SELECT f.person_id, f.payload->>'name', (f.payload->>'count')::int, f.payload->>'last_seen', f.id
                FROM findings f JOIN persons p ON p.id = f.person_id
                WHERE f.kind = 'topic' AND f.superseded_by IS NULL AND NOT p.excluded AND p.forgotten_at IS NULL
                  AND p.tracked AND (%s::bigint IS NULL OR f.person_id = %s) AND NOT {_TOPIC_LEFT_OUT}
@@ -770,8 +832,9 @@ def topics(person: str = "all", cursor: str = "") -> dict:
         anon = Anonymiser(conn, c)
         items = [{"person": anon.person_token(p), "topic": name, "conversations": n,
                   **{f"last_{k}": v for k, v in _when(c, datetime.fromisoformat(last) if last else None, now).items()}}
-                 for p, name, n, last in page]
-    return _respond("topics", {"topics": items, "total": len(rows), "next_cursor": more})
+                 for p, name, n, last, _fid in page]
+    return _respond("topics", {"topics": items, "total": len(rows), "next_cursor": more},
+                    read=Read(people={r[0] for r in page}, findings={r[-1] for r in page}))
 
 
 @server.tool(description="Life events written in tealeaves, newest first, with stand-ins: when, what, and the person "
@@ -783,18 +846,19 @@ def life_events(person: str = "all", cursor: str = "") -> dict:
         _gate(conn, c)
         pid, error = _who(conn, c, person)
         if error:
-            return _respond("life_events", error)
+            return _respond("life_events", error, text=False)
         now = datetime.now(timezone.utc)
         rows = conn.execute(
-            """SELECT a.at, a.text, a.person_id FROM annotations a LEFT JOIN persons p ON p.id = a.person_id
+            """SELECT a.at, a.text, a.person_id, a.id FROM annotations a LEFT JOIN persons p ON p.id = a.person_id
                WHERE a.kind = 'life_event' AND (a.person_id IS NULL OR (NOT p.excluded AND p.forgotten_at IS NULL))
                  AND (%s::bigint IS NULL OR a.person_id = %s)
                ORDER BY a.at DESC, a.id DESC LIMIT 2000""", (pid, pid)).fetchall()
         page, more = _page(rows, cursor)
         anon = Anonymiser(conn, c)
         items = [{**_when(c, at, now), "event": text[:SUMMARY_CHARS],
-                  "person": anon.person_token(p) if p else None} for at, text, p in page]
-    return _respond("life_events", {"events": items, "total": len(rows), "next_cursor": more})
+                  "person": anon.person_token(p) if p else None} for at, text, p, _id in page]
+    return _respond("life_events", {"events": items, "total": len(rows), "next_cursor": more},
+                    read=Read(people={r[2] for r in page if r[2]}, events={r[-1] for r in page}))
 
 
 @server.tool(description="Search the conversation summaries by meaning (the local embedding model, not word match), "
@@ -810,7 +874,7 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
         _gate(conn, c)
         pid, error = _who(conn, c, person)
         if error:
-            return _respond("search", error)
+            return _respond("search", error, text=False)
         from ..llm import LLM, NotOnYourNetwork, PlaceUnknown
         llm = LLM(c, conn)
         try:
@@ -830,7 +894,7 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
                   SELECT q.sid, q.fid, e.vector <=> %s::vector AS distance
                   FROM embeddings e JOIN ({_replace_select(_SUMMARY_FROM)}) q ON q.sid = e.ref_id AND q.fid = e.finding_id
                   WHERE e.scope = 'session' AND e.model = %s AND e.embedding_model_id = %s)
-                SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary', {SUMMARY_READ}, distance
+                SELECT s.id, s.started_at, s.message_count, f.person_id, f.payload->>'summary', {SUMMARY_READ}, distance, f.id
                 FROM (SELECT * FROM fits ORDER BY distance, sid LIMIT %s) near
                 JOIN findings f ON f.id = near.fid JOIN sessions s ON s.id = near.sid ORDER BY distance, s.id""",
             (json.dumps(vector), pid, pid, llm.embed_alias, model, SEARCH_MATCHES)).fetchall()
@@ -845,7 +909,8 @@ def search(query: str, person: str = "all", cursor: str = "") -> dict:
                                             " The embedding model changed, so conversations are being indexed again: "
                                             "those not done yet can't be found." if c.get("analysis.embeddings", True) else
                                             " The embedding model changed and indexing is off, so conversations that "
-                                            "the earlier model indexed can't be found.")}, keep=frozenset({"notes"}))
+                                            "the earlier model indexed can't be found.")}, keep=frozenset({"notes"}),
+                    read=Read(people={r[3] for r in page}, findings={r[-1] for r in page}))
 
 
 def _replace_select(from_clause: str) -> str:
@@ -853,9 +918,7 @@ def _replace_select(from_clause: str) -> str:
 
 
 def _check_llm(c, conn):
-    """The local model for the anonymiser's sweep over conversation text, as for anything sent to the reviewing model."""
-    if not c.get("anonymiser.llm_sweep"):
-        return None
+    """The local model for the extra check of conversation text, which every task gets (gate.EVERY_CHECK)."""
     from ..llm import LLM
     return LLM(c, conn)
 
@@ -869,7 +932,7 @@ def check_list(kind: str = "") -> dict:
             batches = check_jobs.listing(conn, cfg.Config.load(conn), check_jobs.kind_for(kind))
         except check_jobs.TaskError as e:
             raise Refused(str(e)) from None
-    return _respond("check_list", {"batches": batches})
+    return _respond("check_list", {"batches": batches}, text=False)
 
 
 @server.tool(description="Up to limit (1 to 5) tasks from the reviewing model's open checks; kind or batch (from check_list) "
@@ -889,9 +952,9 @@ def check_next(kind: str = "", batch: int | None = None, limit: int = 3) -> dict
         except llm_jobs.NoOwner:
             out = {"tasks": [], "notes": ["Nothing to do yet."]}
         finally:
-            if llm is not None:
-                llm.http.close()
-    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS)
+            llm.http.close()
+    # Each task got every check on its own (check_jobs.next_tasks), and the notes are the app's words.
+    return _respond("check_next", out, keep=check_jobs.FIXED_FIELDS, text=False, read=Read(tasks=out["tasks"]))
 
 
 @server.tool(description="Save the answer to one task from check_next. task: its task value. answer: JSON that "
@@ -909,7 +972,7 @@ def check_submit(task: str, answer: dict, model: str = "") -> dict:
             refused = None
     if refused is not None:
         raise Refused(refused)
-    return _respond("check_submit", out)
+    return _respond("check_submit", out, text=False)
 
 
 # The work tools' names, retired in 0.12.0 (#162): each answers as the check tool that replaced it until 0.13.0.

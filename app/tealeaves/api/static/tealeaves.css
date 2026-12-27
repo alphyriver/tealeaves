@@ -126,7 +126,7 @@ a.button-link { display: inline-flex; align-items: center; min-height: 2.5rem; p
 a.button-link:hover { border-color: var(--sencha); color: var(--sencha); }
 a.button-link.danger { border-color: var(--ume); color: var(--ume); }  /* leads to the page that asks before it deletes */
 a.button-link.danger:hover { background: var(--ume); border-color: var(--ume); color: var(--paper); }
-input[type=checkbox], input[type=radio] { accent-color: var(--sencha); width: 18px; height: 18px; vertical-align: -0.2em; }
+input[type=checkbox], input[type=radio] { accent-color: var(--sencha); width: 18px; height: 18px; flex: none; vertical-align: -0.2em; }
 /* A box and its words are one thing to press: 24 px tall at least, and 44 px on a phone (below). */
 :where(label:has(> input:is([type=checkbox], [type=radio]))) { display: inline-block; padding-block: 0.15rem; }
 /* The browser's own file input, so the keyboard, a screen reader and the chosen file's name work as they do anywhere;
