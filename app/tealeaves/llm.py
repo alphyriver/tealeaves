@@ -19,6 +19,8 @@ from . import config as cfg
 
 log = logging.getLogger(__name__)
 TOKENIZE_RETRY_SECONDS = 60  # after a failed /tokenize, estimate this long before asking again (#186)
+ROUTES_TIMEOUT = 15        # for the gateway's list of models, which can be slow while it embeds or starts (#390)
+ROUTES_AGAIN_TIMEOUT = 3   # and once it was slower than that: the same client doesn't wait as long again
 
 
 class LLMError(RuntimeError):
@@ -81,8 +83,8 @@ _CJK = re.compile(r"[\u2e80-\u9fff\uac00-\ud7af\uf900-\ufaff\U00020000-\U0002fff
 
 
 def embed_alias(c: cfg.Config) -> str:
-    """The LiteLLM alias of the embedding model (analysis.models.embed): what the embeddings are stored under and
-    searched by, so every reader of the embeddings table asks for the same one."""
+    """The LiteLLM alias of the embedding model (analysis.models.embed). The embeddings are stored under it, with the
+    model behind it (embedding.py), and every reader of the embeddings table asks for both."""
     return c.get("analysis.models.embed") or "local-embed"
 
 
@@ -117,6 +119,7 @@ class LLM:
         self._contexts: dict[str, int] = {}   # window per model alias (#187)
         self._server_ids: dict[str, str | None] = {}
         self._litellm: list | None = None
+        self._routes_timeout = ROUTES_TIMEOUT
         self._tokenize: bool | None = None  # None: not tried yet; False: the server has no /tokenize
         self._tokenize_after = 0.0          # after a failed count, estimate until then (#186)
         self._counts_here: bool | None = None  # whether the model server is on your network, once looked up (#408)
@@ -436,11 +439,36 @@ class LLM:
                                                                "Reply with only the corrected JSON."}]
         raise LLMError(f"{job_type}: output did not match schema after retry: {last_err}")
 
+    def embed_identity(self) -> tuple[str | None, str | None]:
+        """(model, revision) behind the embedding alias now (runs.model_behind). (None, None) when the gateway answers
+        but doesn't name it: another gateway, a key that may not ask, an error, a list without the alias (as while it
+        starts), or one that takes too long. The embedding call itself then shows whether it is down. One that can't be
+        reached raises ModelServerDown."""
+        from . import runs
+        try:
+            routes = runs.read_routes(self.c, timeout=self._routes_timeout)
+        except httpx.TimeoutException:
+            self._routes_timeout = ROUTES_AGAIN_TIMEOUT
+            return None, None
+        except (httpx.HTTPStatusError, ValueError):
+            return None, None
+        except httpx.HTTPError as e:
+            raise ModelServerDown(f"the model gateway isn't answering: {type(e).__name__}", gateway=True) from e
+        try:
+            served = runs.model_server_models(self.c)
+        except ValueError:  # a kind of server it doesn't know
+            served = None
+        return runs.model_behind(routes, served, self.embed_alias, runs.server_id(self.c, self.embed_alias))
+
+    def embed_on_your_network(self) -> None:
+        """Return only while the embedding model runs on your network, asked now (gate.require_on_network, #408)."""
+        from .privacy import gate
+        gate.require_on_network(self.c, self.embed_alias)
+
     def embed(self, texts: list[str]) -> list[list[float]]:
         """A vector for each text. The texts are summaries, questions and topic names, with names in them, so they go
         only to an embedding model on your network: where it runs is asked before every call (#408)."""
-        from .privacy import gate
-        gate.require_on_network(self.c, self.embed_alias)
+        self.embed_on_your_network()
         t0 = time.monotonic()
         try:
             r = self._post("/embeddings", {"model": self.embed_alias, "input": texts, "disable_fallbacks": True},

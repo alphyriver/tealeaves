@@ -36,6 +36,12 @@ class _Vectors:
     def __init__(self):
         self.asked = []
 
+    def embed_identity(self):
+        return "ollama/bge-m3", "aaaa"
+
+    def embed_on_your_network(self):
+        pass
+
     def embed(self, texts):
         self.asked += texts
         return [[1.0] + [0.0] * 1023 for _ in texts]

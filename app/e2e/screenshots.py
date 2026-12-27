@@ -292,6 +292,24 @@ def _uploaded(on: bool) -> None:
                             FROM chats WHERE title = 'Siew Hua Ong' ON CONFLICT DO NOTHING""")
 
 
+def _indexing_again(on: bool) -> None:
+    """Another embedding model in place (#390), with a third of the conversations indexed by it so far and a question
+    answered meanwhile. Or everything indexed by the model in place, as the seed left it."""
+    from tealeaves import db
+    with db.tx() as conn:
+        seeded = conn.execute("SELECT min(id) FROM embedding_models").fetchone()[0]
+        conn.execute("UPDATE embeddings SET embedding_model_id = %s", (seeded,))
+        conn.execute("DELETE FROM embedding_models WHERE id <> %s", (seeded,))
+        conn.execute("""UPDATE findings SET input_ref = input_ref #- '{fit,not_indexed}'
+                        WHERE id = (SELECT finding_id FROM questions WHERE id = 1)""")
+        if on:
+            new = conn.execute("""INSERT INTO embedding_models (name, current_since, alias)
+                                  VALUES ('openai/another-embedder', now(), 'local-embed') RETURNING id""").fetchone()[0]
+            conn.execute("UPDATE embeddings SET embedding_model_id = %s WHERE id %% 3 = 0", (new,))
+            conn.execute("""UPDATE findings SET input_ref = jsonb_set(input_ref, '{fit,not_indexed}', '3')
+                            WHERE id = (SELECT finding_id FROM questions WHERE id = 1)""")
+
+
 def _read_in_part(seeded: dict, on: bool) -> None:
     """Mei's conversation with something left open, and the one an answer cites, as long ones the model read the ends
     of (#282): 260 messages, 200 read for the summary and 120 for what is left open. Or as the seed made them."""
@@ -465,6 +483,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("ask-answered-dark", "/ask/1", {"dark": True}),
         ("ask-answered-outdated", "/ask/3", {}),
         ("ask-kept-out", "/ask", {"keep_out": True}),
+        ("ask-indexing-again", "/ask", {"indexing_again": True}),
+        ("ask-answered-indexing-again", "/ask/1", {"indexing_again": True}),
         ("ask-embedding-outside", "/ask", {"embedding": "outside"}),
         ("ask-refused", "/ask", {"fill": {"[name=question]": "When did we last talk about moving?",
                                           "[name=date_from]": "2026-06-30", "[name=date_to]": "2026-06-01"},
@@ -611,6 +631,7 @@ def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     _reader(setup.get("reader"))
     _embedding(setup.get("embedding"))
     _read_in_part(seeded, setup.get("read_in_part", False))
+    _indexing_again(setup.get("indexing_again", False))
     _source_gone(seeded, setup.get("source_gone", False))
     _keep_out(seeded["chat"], setup.get("keep_out", False))
     _skip_group(setup.get("skip_group"))
