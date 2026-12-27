@@ -314,7 +314,7 @@ def test_a_request_to_the_outside_model_says_how_much_it_holds(conn, key, gate_o
     said = [r[0] for r in conn.execute("SELECT what FROM outbound_log ORDER BY id")]
     assert said == ["Conversation summary: 4 messages"] * 4 + [
         "Open loops: 4 conversations, 16 messages", "Topics: 4 summaries",
-        "How someone comes across: 4 summaries, 8 sample messages", "Your own profile: 4 summaries, 8 sample messages"]
+        "How someone comes across: 4 summaries, 8 messages", "Your own profile: 4 summaries, 8 messages"]
     # A history read in several calls: each says its own part, and together they hold it all.
     conn.execute("DELETE FROM outbound_log")
     llm_jobs.job_open_loops(_ctx(conn, SmallLLM(3300), c), {"person_id": pid})
@@ -344,7 +344,7 @@ def test_a_long_history_and_a_group_of_topics_say_what_each_call_holds(conn, mon
     assert [n[3] for n in notes] == [{"summaries": len(re.findall(r"(?m)^S\d+ \(with ", n[2]))} for n in notes]
     assert sum(n[3]["summaries"] for n in notes) == 60
     assert profile[3] == {"notes": profile[2].count("\n- "), "style_measures": 1,
-                          "sample_messages": len(re.findall(r"(?m)^\(S\d+\) ", profile[2]))}
+                          "messages": len(re.findall(r"(?m)^\(S\d+\) ", profile[2]))}
     calls.clear()
     llm_jobs.job_topics(_ctx(conn, GroupingLLM(), _cfg(analysis__topics_max=3)), {"person_id": pid})
     grouped = [call for call in calls if call[1] == "topic_group"]
@@ -355,11 +355,11 @@ def test_counts_leave_out_what_a_request_has_none_of():
     from tealeaves.analysis import llm_jobs
     from tealeaves.privacy import outbound
     assert llm_jobs._fit_holds({"summaries": [200, 200], "samples": [0, 150], "period_notes": 9, "notes_kept": 7}) == {
-        "notes": 7, "sample_messages": 0}
-    assert outbound.describe("outside:self_profile", {"system": "s", "user": "u"}, {"notes": 7, "sample_messages": 0}) == \
+        "notes": 7, "messages": 0}
+    assert outbound.describe("outside:self_profile", {"system": "s", "user": "u"}, {"notes": 7, "messages": 0}) == \
         "Your own profile: 7 notes"
-    assert outbound.counts({}, {"topics": 1, "sample_messages": 1, "style_measures": 1, "summaries": 1200}) == \
-        "1 topic, 1 sample message, 1 style measure, 1,200 summaries"
+    assert outbound.counts({}, {"topics": 1, "messages": 1, "style_measures": 1, "summaries": 1200}) == \
+        "1 topic, 1 message, 1 style measure, 1,200 summaries"
 
 
 def test_the_preview_of_a_request_to_the_outside_model_reads_line_by_line(conn, key, gate_open):

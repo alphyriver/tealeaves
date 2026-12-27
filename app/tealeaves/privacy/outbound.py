@@ -78,8 +78,7 @@ def purpose_label(purpose: str | None) -> str:
     return PURPOSES.get(purpose, purpose.replace("_", " ").capitalize() or "Request")
 
 
-_ONE = {"open_loops": "open loop", "people": "person", "sample_messages": "sample message",
-        "style_measures": "style measure"}  # where the first word isn't the one that changes, or not by its "s"
+_ONE = {"open_loops": "open loop", "people": "person", "style_measures": "style measure"}  # where the first word isn't the one that changes, or not by its "s"
 
 
 def _one(key: str) -> str:

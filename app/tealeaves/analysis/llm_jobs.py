@@ -900,7 +900,7 @@ def _fit_profile(ctx: Ctx, job_type: str, system: str, other: str, summaries: li
 def _fit_holds(fit: dict) -> dict[str, int]:
     """What a profile's prompt holds, from what _fit_profile kept."""
     read = {"notes": fit["notes_kept"]} if "notes_kept" in fit else {"summaries": fit["summaries"][0]}
-    return {**read, "sample_messages": fit["samples"][0]}
+    return {**read, "messages": fit["samples"][0]}
 
 
 def _fit_words(fit: dict) -> str:
