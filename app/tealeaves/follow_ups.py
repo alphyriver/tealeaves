@@ -286,12 +286,11 @@ _SMALL = frozenset("a an and are as at be by for from has have he her him his i 
 # Words for one step, put in other words by another run. Two first words that aren't in one line are two steps.
 _STEPS = [frozenset(line.split()) for line in (
     "book reserve", "send share forward email mail", "pay repay transfer settle", "call phone ring", "buy get pick order",
-    "reply answer respond", "ask check confirm", "tell inform message text write", "meet see visit", "return give bring",
+    "reply answer respond", "ask check confirm", "tell inform message text write", "meet see visit", "give bring",
     "plan arrange organise organize schedule")]
-# Words that only add when: one run may say them and another not.
-_WHEN = frozenset("today tomorrow tonight morning noon afternoon evening night week weekend month soon later next".split())
-# So may these be, as numbers are, but where both say them and they differ, it is about another time or amount.
-_WHICH = frozenset("monday tuesday wednesday thursday friday saturday sunday january february march april may june july "
+# Words that say when, or how many, as numbers do: one run may say them and another not, but where both say them and they
+# differ, it is about another time or amount. "next" isn't one: "this month" and "next month" are two times.
+_WHICH = frozenset("today tomorrow tonight morning noon afternoon evening night week weekend month soon monday tuesday wednesday thursday friday saturday sunday january february march april may june july "
                    "august september october november december one two three four five six seven eight nine ten eleven "
                    "twelve".split())
 
@@ -318,7 +317,7 @@ def _alike(a, b, names=frozenset()) -> float:
     if not x or not y or not (x[0] == y[0] or any(x[0] in step and y[0] in step for step in _STEPS)):
         return 0.0
     (which_x, what_x), (which_y, what_y) = (
-        ({w for w in rest if w in _WHICH or w[0].isdigit()}, {w for w in rest if not (w in _WHICH | _WHEN or w[0].isdigit())})
+        ({w for w in rest if w in _WHICH or w[0].isdigit()}, {w for w in rest if not (w in _WHICH or w[0].isdigit())})
         for rest in (x[1:], y[1:]))
     if what_x != what_y or not (which_x <= which_y or which_y <= which_x):
         return 0.0

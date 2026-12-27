@@ -18,13 +18,13 @@ SECOND = "I'll book a table for the party in May too"
 BOOKED = "Booked, Friday at seven"
 
 
-def _chat(conn, key, name, parts):
+def _chat(conn, key, name, parts, after=0, keep=None):
     """A one-to-one chat with a conversation for each of parts: (days ago, [what was said]), theirs and yours in turn,
-    yours first. Returns its id and the person's."""
+    yours first. Returns its id and the person's. after: how many messages it had before; keep: a job to leave."""
     from test_chat_delete import _import
     from tealeaves.analysis.sessions import build_sessions
     from tealeaves.importers.common import ParsedChat, ParsedMessage
-    msgs, n = [], 0
+    msgs, n = [], after
     for days, said in parts:
         for k, body in enumerate(said):
             n += 1
@@ -39,7 +39,7 @@ def _chat(conn, key, name, parts):
     conn.execute("UPDATE persons SET tracked = true WHERE id = %s", (pid,))
     build_sessions(conn, chat, 3)
     _summarise(conn, chat)
-    conn.execute("DELETE FROM jobs")
+    conn.execute("DELETE FROM jobs WHERE id IS DISTINCT FROM %s", (keep,))
     conn.commit()
     return chat, pid
 
@@ -651,6 +651,24 @@ def test_a_check_you_decline_leaves_the_search_for_new_ones_to_go_on(conn, tmp_p
     assert (res["not_checked"], res["check_error"], res["loops"]) == (1, "you declined the request", 1)
     assert len(model.calls) == 1 and not _checks(model)
     assert conn.execute("SELECT checked_to FROM follow_ups").fetchone() == before
+    # nor when messages that came in since make it another request
+    _chat(conn, 77, "Ana", [(1, ["one more", "yes"])], after=4, keep=job)
+    with pytest.raises(outbound.HeldForApproval):   # the search, with the new messages
+        run()
+    assert answer("approve")[1] == "pending"
+    res = run()
+    conn.commit()
+    assert (res["not_checked"], res["loops"]) == (1, 1) and not _checks(model)
+    # one that doesn't fit this month's budget leaves the search to go on as well
+    send = outbound.send_to_outside
+
+    def too_big(*a, **k):
+        if a[-1] is True or k.get("optional"):
+            raise outbound.OverBudget(60_000, 0, 30_000)
+        return send(*a, **k)
+    monkeypatch.setattr(outbound, "send_to_outside", too_big)
+    assert "budget" in run()["check_error"]
+    monkeypatch.setattr(outbound, "send_to_outside", send)
     # the search declined ends the job, and so does any refusal that isn't yours
     conn.execute("UPDATE outbound_pending SET status = 'rejected'")
     with pytest.raises(outbound.Declined):
@@ -790,6 +808,24 @@ def test_a_snooze_comes_back_on_its_day(conn, ana):
         follow_ups.save(conn, 10**9, "kept", today)
     with pytest.raises(ValueError):
         follow_ups.undo(conn, fid, "snoozed", None, None)
+
+
+@pytest.mark.parametrize("one,other", [
+    ("Call Tom in the morning", "Call Tom in the evening"), ("Pay the rent this month", "Pay the rent next month"),
+    ("Book the car for tomorrow", "Book the car for Friday"), ("Bring the ladder", "Return the ladder")])
+def test_another_time_or_the_way_back_is_another_follow_up(one, other):
+    from tealeaves import follow_ups as fu
+    assert fu._alike(one, other) == 0
+    assert fu._alike("Book a table for Friday", "Reserve the table on Friday night") > 0 < fu._alike(one, one + " soon")
+
+
+def test_a_conversation_that_is_kept_out_offers_no_follow_up(conn, ana):
+    sid = conn.execute("SELECT max(id) FROM sessions").fetchone()[0]
+    assert "/follow-ups/new?message=" in _client().get(f"/conversations/{sid}").text
+    conn.execute("UPDATE chats SET excluded = true")
+    conn.commit()
+    page = _client().get(f"/conversations/{sid}")
+    assert page.status_code == 200 and "/follow-ups/new?message=" not in page.text
 
 
 def test_small_words_and_other_scripts():

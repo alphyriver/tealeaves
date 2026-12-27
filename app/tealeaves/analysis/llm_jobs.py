@@ -677,8 +677,9 @@ def _check_saved(ctx: Ctx, pid: int) -> dict:
 
 
 def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
-    """One prompt's worth of them, over the next CHECK_MESSAGES messages. When a call fails or is declined, what the calls before
-    it read still counts, and the next run starts at the first message that wasn't read. Writes nothing."""
+    """One prompt's worth of them, over the next CHECK_MESSAGES messages. When a call fails, is declined or is over the
+    month's budget, what the calls before it read still counts, and the next run starts at the first message that wasn't
+    read. Writes nothing."""
     since = saved[0]["checked_to"]
     upto, count, behind = _read_to(ctx, pid, since)
     sessions = _sessions_since(ctx, pid, since, upto) if upto else []
@@ -700,7 +701,7 @@ def _ask_about(ctx: Ctx, pid: int, saved: list[dict]) -> dict:
         try:
             res, _route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i][1] for i in idx), [pid],
                                          schema="follow_up_check", session_ids=read, optional=True)
-        except (LLMError, tb.PromptTooLong, outbound.Declined) as e:
+        except (LLMError, tb.PromptTooLong, outbound.Declined, outbound.OverBudget) as e:
             if isinstance(e, LLMError):
                 ctx.carry_on(e)
             unread = min(r[1] for rows, _text in blocks[idx[0]:] for r in rows if r[1] > since)

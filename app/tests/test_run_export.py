@@ -57,6 +57,8 @@ def test_payload_values_keep_numbers_flags_and_fixed_labels_only():
                             ("disagreement", None, True, None), ("mood", None, None, "mixed")]
     assert dropped == 2  # the summary and the topic name
     assert run_export.payload_values(None, keys) == ([], 0)
+    assert run_export.payload_values({"owner": "me", "messages": [8123, 8124]}, keys)[0] == \
+        run_export.payload_values({"owner": "me"}, keys)[0]  # the messages behind a follow-up are evidence (#289)
     assert run_export.payload_values({"pick": "second", "conflict_handling": "unclear", "mood": "elated"}, keys) == \
         ([("pick", None, None, "second"), ("conflict_handling", None, None, "unclear")], 1)
 

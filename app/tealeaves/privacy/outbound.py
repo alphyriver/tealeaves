@@ -243,6 +243,10 @@ def send_to_outside(conn, c: cfg.Config, llm, job_id: int, job_type: str, clean:
         raise SourceGone("a conversation this was made from was deleted meanwhile; it is made again from what is left")
 
     est_tokens = len(clean.json()) // 3 + 1500
+    # Once you declined what a job can go on without, it isn't asked for again in that job, whatever is in it by then.
+    if optional and conn.execute("""SELECT 1 FROM outbound_pending WHERE job_id = %s AND status = 'rejected'
+                                    AND (payload->>'optional')::boolean""", (job_id,)).fetchone():
+        raise Declined("you rejected this kind of payload for this job")
     budget = int(c.get("analysis.outside.monthly_token_budget") or 0)
     if budget and (used := month_tokens(conn)) + est_tokens > budget:
         raise OverBudget(est_tokens, used, budget)
