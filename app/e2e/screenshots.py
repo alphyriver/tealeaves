@@ -589,6 +589,8 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("people-merge", f"/people/merge?id={tracked[0]}&id={tracked[1]}&id={tracked[2]}", {}),
         ("person", f"/people/{mei}", {}),
         ("person-dark", f"/people/{mei}", {"dark": True}),
+        ("person-how-made", f"/people/{mei}", {"open": ".closeness .howmade summary"}),  # the model's own number (#402)
+        ("you-how-made", "/you", {"open": ".howmade summary"}),
         ("person-long-names", f"/people/{mei}", {"long_names": True}),
         ("people-long-names", "/people", {"long_names": True}),
         ("you", "/you", {}),

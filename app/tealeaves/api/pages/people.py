@@ -348,7 +348,7 @@ def person(request: Request, pid: int):
         saved = conn.execute("SELECT count(*) FROM follow_ups WHERE person_id = %s", (pid,)).fetchone()[0]
         follow_ups = figures.open_with(conn, pid, row[1], _today(conn))
         label = conn.execute(
-            """SELECT payload, confidence, created_at FROM findings
+            f"""SELECT payload, confidence, created_at, {figures.SUMMARIES_READ} FROM findings
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
                ORDER BY created_at DESC LIMIT 1""", (pid,)).fetchone()
         recent = conn.execute(
@@ -415,7 +415,7 @@ def person(request: Request, pid: int):
         "topics": topics, "follow_ups": follow_ups, "saved": saved, "loops_read": loops_read,
         "left_off": left_off, "recent": recent, "lists": lists,
         "labels": label[0] if label else None, "label_confidence": label[1] if label else None,
-        "label_made": label[2] if label else None,
+        "label_made": label[2] if label else None, "label_read": label[3] if label else None,
         "traits": traits, "traits_span": _span([(t["name"], t["score"]) for t in traits]), "five_span": _span(five),
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
         "split": split, "today": today, "tomorrow": today + timedelta(days=1), "made": made, "readings": readings, "tie": tie, "wording": words,

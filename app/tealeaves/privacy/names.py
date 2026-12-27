@@ -59,8 +59,9 @@ def _merge(spans: list[tuple[int, int, float]]) -> list[tuple[int, int, float]]:
 
 
 def windows(text: str, size: int = WINDOW_CHARS, overlap: int = OVERLAP_CHARS) -> list[tuple[int, str]]:
-    """(offset, piece) covering text in pieces of at most about size characters that overlap by about overlap, cut
-    at a space where there is one, so a name at a cut is read whole in at least one piece."""
+    """(offset, piece) covering text in pieces of at most size characters that overlap by overlap, or by half of it at
+    least so that the next piece starts after a space. Chinese has no spaces, and overlaps as much (#456). So a name of up
+    to half of overlap is whole in at least one piece, wherever the cut is."""
     if len(text) <= size:
         return [(0, text)]
     out, start = [], 0
@@ -72,8 +73,9 @@ def windows(text: str, size: int = WINDOW_CHARS, overlap: int = OVERLAP_CHARS) -
         out.append((start, text[start:end]))
         if end >= len(text):
             break
-        back = text.find(" ", max(end - overlap, start + 1), end)
-        start = back + 1 if back > start else end
+        start = max(end - overlap, start + 1)
+        space = text.find(" ", start - 1, end - overlap // 2)
+        start = space + 1 if space >= 0 else start
     return out
 
 

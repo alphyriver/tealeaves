@@ -1,4 +1,4 @@
-{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import made_by %}{% from "_avatar.html" import avatar %}{% from "_follow_ups.html" import decided, follow_up, how_found %}{% block title %}You{% endblock %}
+{% extends "base.html" %}{% import "_figures.html" as fig %}{% from "_runs.html" import how_made %}{% from "_avatar.html" import avatar %}{% from "_follow_ups.html" import decided, follow_up, how_found %}{% block title %}You{% endblock %}
 {% block crumb %}{% if self_ %}{{ avatar(self_.id, self_.name, self_.picture, 'large', me=True) }}{% endif %}{% endblock %}
 {% block body %}
 {% set s = summary %}
@@ -74,8 +74,8 @@ Nothing you've sent has been read yet. Your page fills in once a chat is importe
 <h3>How you write differently to some people</h3>
 <ul class="loops">{% for x in by_contact %}<li><b>{{ x.person }}</b>: {{ x.note }}</li>{% endfor %}</ul>
 {% endif %}
-<p class="muted">{% if labels.words_in_window %}Read from {{ '{:,}'.format(labels.words_in_window) }} words you wrote{% else %}Read from your messages{% endif %}{% if made_at and not made %}, on {{ made_at.strftime('%-d %B %Y') }}{% endif %}{% if confidence is not none %}; overall confidence {{ (confidence * 100)|round|int }}%{% endif %}. These figures describe; they haven't been checked against your labels yet.</p>
-{{ made_by(made) }}
+<p class="muted">{% if labels.words_in_window %}Read from {{ '{:,}'.format(labels.words_in_window) }} words you wrote{% else %}Read from your messages{% endif %}{% if read %} and the summaries of {{ '{:,}'.format(read) }} conversation{{ 's' if read != 1 }}{% endif %}{% if made_at and not made %}, on {{ made_at.strftime('%-d %B %Y') }}{% endif %}. These figures describe; they haven't been checked against your labels yet.</p>
+{{ how_made('How you come across', made, none, confidence, true) }}
 {% else %}
 <p class="key">The local model hasn't written your profile yet. It does so after your conversations are summarised, once it has at least a couple of thousand words of yours to read.</p>
 {% endif %}

@@ -56,6 +56,10 @@ class PlaceUnknown(ModelServerDown):
     now, as while its container is being replaced (#408). The job waits, though nothing is known to be down."""
 
 
+class ModelChanged(LLMError):
+    """The embedding model was replaced while it was asked, so its vectors can't be compared. Asking again is enough."""
+
+
 class NamesUnchecked(PlaceUnknown):
     """Text for your own model was not sent, because that model is outside your network and the names service can't
     read text for names now (#467). The job waits until it can."""
