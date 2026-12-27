@@ -91,7 +91,8 @@ The roadmap lives in the [milestones](https://github.com/kissahq/tealeaves/miles
 | 0.10.0 (released) | The second round of metrics: emotions and word categories, a trained formality model, a check status for every metric with a reviewing model as a second rater, and the models' readings in place of your ratings. Then sign-in and hardening, MCP for outside clients, faster model jobs | [#125](https://github.com/kissahq/tealeaves/issues/125) |
 | 0.11.0 (released) | Security: the security review and its fixes, dependency, image and secret scans in CI | [#166](https://github.com/kissahq/tealeaves/issues/166) |
 | 0.12.0 (released) | Quality, efficiency and the 1.0 blockers: profile pictures, optional S3 storage, settings from the environment, the stability rules, the logo | [#167](https://github.com/kissahq/tealeaves/issues/167) |
-| 0.13.0 | Conversations first: follow-ups and recent conversations lead Overview, Person and You, with saved follow-ups. Then the feature freeze | [#297](https://github.com/kissahq/tealeaves/issues/297) |
+| 0.13.0 | Conversations first: follow-ups and recent conversations lead Overview, Person and You, with saved follow-ups | [#297](https://github.com/kissahq/tealeaves/issues/297) |
+| 0.14.0 | What the app centres on, decided from feedback on 0.13.0. Then the feature freeze | [#506](https://github.com/kissahq/tealeaves/issues/506) |
 | 1.0.0 | The release checks: upgrade and restore tests, a seven-day trial, the docs | [#31](https://github.com/kissahq/tealeaves/issues/31) |
 | 1.1.0 | More sources (WhatsApp, Instagram), a weekly review, one communication habit at a time | |
 | Later | Voice notes and calls, the social graph, relationship tagging, social deduction game videos | |
