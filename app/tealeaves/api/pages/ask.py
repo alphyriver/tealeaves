@@ -8,9 +8,9 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, config as cfg, db, embedding, llm as llm_client, schedules
+from ... import ask as ask_store, config as cfg, db, eligible, embedding, llm as llm_client, schedules
 from ...privacy import gate
-from .shared import render, _tz_name
+from .shared import _int_or_none, render, _tz_name
 from .status import _gpu_paused
 
 router = APIRouter()
@@ -126,10 +126,11 @@ def ask_delete_all():
 
 
 @router.get("/conversations/{sid}", response_class=HTMLResponse)
-def conversation_page(request: Request, sid: int, page: int = 1):
+def conversation_page(request: Request, sid: int, page: int = 1, message: str = ""):
     with db.tx() as conn:
         tz = ZoneInfo(_tz_name(conn))
-        conv = ask_store.conversation(conn, sid, page)
+        conv = ask_store.conversation(conn, sid, page, message=_int_or_none(message))
+        analysed = not conn.execute(f"SELECT {eligible.read_left_out('%s::bigint[]')}", ([sid],)).fetchone()[0]
     if conv is None:
         gone = render(request, "conversation_gone.html")  # from a page still open, or an old address (#285)
         gone.status_code = 404
@@ -137,4 +138,4 @@ def conversation_page(request: Request, sid: int, page: int = 1):
     conv["started"] = conv["started"].astimezone(tz)
     for line in conv["lines"]:
         line["at"] = line["at"].astimezone(tz)
-    return render(request, "conversation.html", conv=conv)
+    return render(request, "conversation.html", conv=conv, analysed=analysed)

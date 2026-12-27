@@ -54,3 +54,5 @@
 .logo-line { fill: var(--ink); }
 /* The picture at the top of the install page is for GitHub: here the name is already in the header. */
 .md-content picture { display: none; }
+/* A name in a table cell stays whole; a table that gets too wide scrolls. */
+.md-typeset td code { word-break: normal; }

@@ -531,11 +531,11 @@ def test_your_own_model_outside_waits_for_a_names_service_that_cant_read_first(c
 
     from tealeaves.api.app import app
     with TestClient(app) as client:
-        assert "Questions and summaries wait for the name-detection model." in client.get("/status").text
+        assert "Questions and summaries wait for the name check." in client.get("/status").text
         qid = ask.ask(conn, "when did they last talk about lunch?")
         conn.commit()
-        assert "Waiting for the name-detection model:" in client.get(f"/ask/{qid}").text
-        assert "Waiting for the name-detection model" in client.get("/ask").text
+        assert "Waiting for the name check:" in client.get(f"/ask/{qid}").text
+        assert "Waiting for the name check" in client.get("/ask").text
     wire.at["local-reader"] = HOME
     assert run()[0] == "done" and asked() > 0
     assert not gate.unchecked(conn)
@@ -546,6 +546,57 @@ def test_your_own_model_outside_waits_for_a_names_service_that_cant_read_first(c
     monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": True})
     status, why = run()
     assert status == "failed" and "the name model at" in why and not gate.unchecked(conn)
+    conn.execute("UPDATE jobs SET status = 'pending', attempts = 2 WHERE type = 'session_summary' AND NOT scope ? 'again'")
+
+    def broken(self, texts):
+        raise names.NameModelUnavailable("the name model at home didn't answer (HTTPStatusError)")
+    monkeypatch.setattr(names.RemoteDetector, "find", broken)   # up, but it can't read any text: that is waited for too
+    for _ in range(2):
+        status, why = run()
+        assert status == "pending" and "didn't answer" in why and gate.unchecked(conn)
+        gate.clear_unchecked(conn, cfg.Config.load(conn))
+        assert gate.unchecked(conn)
+
+
+@needs_db
+def test_a_text_that_stops_the_names_service_again_and_again_fails_its_job_only(conn, wire, monkeypatch):
+    """The service is busy with it for a while, so nothing can be read then, and it recovers in between. A service that is
+    down is waited for however long it takes (#467)."""
+    from tealeaves import jobs, worker
+    from tealeaves.privacy import names
+    real = cfg.read_secret
+    monkeypatch.setattr(cfg, "read_secret", lambda name, required=True: "sk-test" if name == "litellm_master_key" else real(name, required))
+    chat_id, _pid = _seed(conn)
+    for key, value in (("anonymiser.name_model.enabled", "true"), ("anonymiser.name_model.url", '"http://192.168.1.21:8082"')):
+        conn.execute("INSERT INTO settings (key, value, source) VALUES (%s, %s, 'ui')", (key, value))
+    conn.execute("DELETE FROM jobs")
+    job = jobs.enqueue(conn, "session_summary", {"chat_id": chat_id})
+    conn.commit()
+    wire.at["local-reader"] = AWAY
+    monkeypatch.setattr(names.RemoteDetector, "health", lambda self: {"ok": True})
+    service = {"busy": False, "error": "ReadTimeout"}
+
+    def find(self, texts):
+        if texts != ["Hello there."]:
+            service["busy"] = True
+        if service["busy"]:
+            raise names.NameModelUnavailable(f"the name model at home didn't answer ({service['error']})")
+        return [[] for _ in texts]
+    monkeypatch.setattr(names.RemoteDetector, "find", find)
+
+    def run():
+        service["busy"] = False  # it has recovered
+        gate._forget_place()
+        conn.execute("UPDATE jobs SET run_after = now()")
+        conn.commit()
+        worker.loop("gpu", threading.Event(), once=True)
+        return conn.execute("SELECT status, attempts FROM jobs WHERE id = %s", (job,)).fetchone()
+    service["error"] = "ConnectError"
+    assert [run() for _ in range(6)] == [("pending", 0)] * 6
+    service["error"] = "ReadTimeout"
+    assert [run() for _ in range(6)] == [("pending", 0)] * 3 + [("pending", 1), ("pending", 2), ("failed", 3)]
+    conn.execute("UPDATE jobs SET status = 'pending', attempts = 0 WHERE id = %s", (job,))  # Try again on Status
+    assert run() == ("pending", 0)
 
 
 @needs_db
@@ -752,7 +803,7 @@ def _topics_run(conn, pid, meanwhile=None, topics_max=1, **scope):
     ctx.c = _cfg(analysis__topics_max=topics_max, analysis__routes={"topics": "outside"})
     asked = []
 
-    def run(job_type, system, user, person_ids, schema=None, answer_schema=None, session_ids=()):
+    def run(job_type, system, user, person_ids, schema=None, answer_schema=None, session_ids=(), holds=None):
         asked.append(schema or "topics")
         if meanwhile:
             meanwhile()

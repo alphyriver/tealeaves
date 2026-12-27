@@ -1,0 +1,168 @@
+"""What the owner says about a follow-up (#289): keep it, close it, snooze it, or write one a model missed. Each form says
+which page it came from and leads back there, with what happened and an Undo."""
+from __future__ import annotations
+
+from datetime import datetime
+from urllib.parse import parse_qsl, urlencode, urlsplit
+from zoneinfo import ZoneInfo
+
+from fastapi import APIRouter, Form, Request
+from fastapi.responses import HTMLResponse, RedirectResponse
+
+from ... import db, eligible, follow_ups
+from .. import guard
+from .shared import _int_or_none, _today, _tz_name, render
+
+router = APIRouter()
+
+SAID = ("did", "id", "was", "until", "at")  # what the page an action led to is told, in its address: ids, states and times, never words
+
+
+def _back(back: str, **said) -> RedirectResponse:
+    """The page the form was on, told what happened."""
+    at = urlsplit(guard.local_path(back, "/you/follow-ups"))
+    params = [(k, v) for k, v in parse_qsl(at.query) if k not in SAID] + [(k, str(v)) for k, v in said.items() if v]
+    return RedirectResponse(guard.local_path(at.path + ("?" + urlencode(params) if params else "") + "#did", "/you/follow-ups"),
+                            status_code=303)
+
+
+def local_days(rows: list[dict], tz) -> list[dict]:
+    """The same follow-ups with their times in the owner's time zone, so every day on a page is one of theirs, as on the
+    conversation's own page; the database answers in its own zone."""
+    for o in rows:
+        for x in (o, o.get("later") or {}):
+            if x.get("at"):
+                x["at"] = x["at"].astimezone(tz)
+    return rows
+
+
+def note(conn, request: Request) -> dict | None:
+    """What an action on a follow-up did, for the line at the top of the page it led to: {"says", "undo"}. Worked out from
+    the follow-up as it is, so it can't claim something that isn't so."""
+    q = request.query_params
+    did, fid = q.get("did", ""), _int_or_none(q.get("id"))
+    if did in ("gone", "undone", "day", "since"):
+        return {"undo": None, "says": {
+            "gone": "That follow-up has changed since this page was opened, so nothing was saved. Here it is as it is now.",
+            "since": "That follow-up has changed since then, so nothing was undone. Here it is as it is now.",
+            "undone": "Undone.", "day": "A snooze needs a day after today, so nothing was saved."}[did]}
+    row = conn.execute("SELECT text, state, snoozed_until, due FROM follow_ups WHERE id = %s", (fid,)).fetchone() if fid else None
+    if row is None or did not in ("saved", "written", "due", "open"):
+        return None
+    text, state, until, due = row
+    if did == "due":
+        return {"undo": None, "says": f"“{text}” is due on {due:%-d %b %Y}." if due else f"“{text}” has no date now."}
+    if did == "open":
+        return {"undo": None, "says": f"“{text}” is still open. That message won't be brought up again."}
+    says = f"“{text}” is snoozed until {until:%-d %b %Y}." if state == "snoozed" and until else \
+        f"{follow_ups.STATES[state]}: “{text}”."
+    return {"says": says, "undo": None if did == "written" else {"id": fid, "was": q.get("was", ""), "until": q.get("until", ""),
+                                                                      "at": q.get("at", "")}}
+
+
+@router.post("/follow-ups/decide")
+def decide(finding: str = Form(""), saved: str = Form(""), state: str = Form(""), until: str = Form(""), back: str = Form("")):
+    """Keep, done, handled elsewhere, snooze or dismiss, for a suggestion or one already saved."""
+    if state not in follow_ups.STATES:
+        return HTMLResponse("No such choice.", status_code=400)
+    day = follow_ups.day(until)
+    with db.tx() as conn:
+        now = _today(conn)
+        if state == "snoozed" and (day is None or day <= now):
+            return _back(back, did="day")
+        try:
+            if (sid := _int_or_none(saved)) is not None:
+                res = follow_ups.change(conn, sid, state, now, day)
+            else:
+                res = follow_ups.save(conn, _int_or_none(finding) or 0, state, now, day)
+        except LookupError:
+            return _back(back, did="gone")
+    return _back(back, did="saved", id=res["id"], was=res["was"], until=res["until"], at=res["at"].isoformat())
+
+
+def _time(value: str) -> datetime | None:
+    try:
+        return datetime.fromisoformat(value)
+    except ValueError:
+        return None
+
+
+@router.post("/follow-ups/undo")
+def undo(id: str = Form(""), was: str = Form(""), until: str = Form(""), at: str = Form(""), back: str = Form("")):
+    """Take back the choice made at that time, unless something was changed since."""
+    with db.tx() as conn:
+        try:
+            follow_ups.undo(conn, _int_or_none(id) or 0, was, follow_ups.day(until), _time(at))
+        except follow_ups.Changed:
+            return _back(back, did="since")
+        except ValueError:
+            return HTMLResponse("No such choice.", status_code=400)
+    return _back(back, did="undone")
+
+
+@router.post("/follow-ups/due")
+def due(saved: str = Form(""), due: str = Form(""), back: str = Form("")):
+    """The owner's own date for a saved follow-up; an empty one takes it off."""
+    fid = _int_or_none(saved) or 0
+    with db.tx() as conn:
+        follow_ups.set_due(conn, fid, follow_ups.day(due))
+    return _back(back, did="due", id=fid)
+
+
+@router.post("/follow-ups/still-open")
+def still_open(saved: str = Form(""), message: str = Form(""), back: str = Form("")):
+    """The message shown as possibly settling it didn't."""
+    fid = _int_or_none(saved) or 0
+    with db.tx() as conn:
+        follow_ups.still_open(conn, fid, _int_or_none(message) or 0)
+    return _back(back, did="open", id=fid)
+
+
+def _message(conn, mid: int | None) -> dict | None:
+    """The message a follow-up is written from, in a one-to-one chat that may be analysed."""
+    row = conn.execute(
+        f"""SELECT m.id, m.body, m.media_type, m.is_me, m.sent_at, p.id, p.display_name,
+                   (SELECT s.id FROM sessions s WHERE s.chat_id = m.chat_id AND m.sent_at BETWEEN s.started_at AND s.ended_at
+                    ORDER BY s.started_at DESC LIMIT 1)
+            FROM messages m JOIN chats ch ON ch.id = m.chat_id AND ch.kind = 'direct'
+            JOIN persons p ON p.id = ch.counterpart_person_id
+            WHERE m.id = %s AND {eligible.CONVERSATION}""", (mid,)).fetchone() if mid else None
+    if row is None:
+        return None
+    return {"id": row[0], "text": row[1], "media": row[2], "me": row[3], "at": row[4].astimezone(ZoneInfo(_tz_name(conn))),
+            "pid": row[5], "name": row[6], "sid": row[7]}
+
+
+def _new(request: Request, message: str, given: dict, error: str = "", status: int = 200):
+    with db.tx() as conn:
+        m = _message(conn, _int_or_none(message))
+        now = _today(conn)
+    if m is None:
+        gone = render(request, "conversation_gone.html")
+        gone.status_code = 404
+        return gone
+    page = render(request, "follow_up_new.html", m=m, given=given, error=error, today=now, most=follow_ups.TEXT_MOST)
+    page.status_code = status
+    return page
+
+
+@router.get("/follow-ups/new", response_class=HTMLResponse)
+def new(request: Request, message: str = ""):
+    """Write a follow-up from a message the model missed."""
+    return _new(request, message, {})
+
+
+@router.post("/follow-ups/new", response_class=HTMLResponse)
+def write(request: Request, message: str = Form(""), text: str = Form(""), owner: str = Form("me"), kind: str = Form("promise"),
+          due: str = Form("")):
+    with db.tx() as conn:
+        try:
+            fid = follow_ups.write(conn, _int_or_none(message) or 0, text, owner, kind, follow_ups.day(due))
+        except LookupError:
+            fid = None
+        except ValueError as e:
+            fid, problem = 0, str(e)
+    if not fid:
+        return _new(request, message, {"text": text, "owner": owner, "kind": kind, "due": due},
+                    problem[0].upper() + problem[1:] + "." if fid == 0 else "", 400)
+    return _back("/you/follow-ups?show=kept", did="written", id=fid)

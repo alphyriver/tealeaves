@@ -180,6 +180,35 @@ def test_gliner_detector_reads_long_texts_in_windows_and_widens_finds(monkeypatc
     assert det.find([]) == [] and det.find(["   "]) == [[]] and len(det.model.calls) == 1  # nothing to ask about
 
 
+def test_gliner_says_which_weights_and_library_it_runs(monkeypatch, tmp_path):
+    """#457: weights downloaded again under the same name, or another version of the library, are another model."""
+    import hashlib
+    _fake_torch(monkeypatch, cuda=False)
+    _fake_gliner(monkeypatch, {})
+    monkeypatch.setattr(names, "version", lambda package: {"gliner": "0.2.24"}.get(package))
+    folder = tmp_path / "gliner"
+    folder.mkdir()
+    (folder / "pytorch_model.bin").write_bytes(b"one")
+    det = names.GlinerDetector(str(folder), threshold=0.5)
+    was = names.identity(det)
+    assert was["weights"] == hashlib.sha256(b"one").hexdigest()[:12] and was["library"] == "gliner 0.2.24"
+    (folder / "pytorch_model.bin").write_bytes(b"two")
+    assert names.identity(names.GlinerDetector(str(folder), threshold=0.5))["weights"] != was["weights"]
+    # the download cache keeps a large file under its own hash, which is taken as it is
+    blob = tmp_path / ("ab" * 32)
+    blob.write_bytes(b"three")
+    link = tmp_path / "model.safetensors"
+    link.symlink_to(blob)
+    hub = types.ModuleType("huggingface_hub")
+    hub.try_to_load_from_cache = lambda model, name: str(link) if name == "model.safetensors" else None
+    monkeypatch.setitem(sys.modules, "huggingface_hub", hub)
+    assert names._weights_of("some/gliner") == "ab" * 6
+    hub.try_to_load_from_cache = lambda model, name: None
+    assert names._weights_of("some/gliner") is None
+    monkeypatch.setitem(sys.modules, "huggingface_hub", None)
+    assert names._weights_of("some/gliner") is None
+
+
 def _fake_transformers(monkeypatch, tmp_path, name_words=("zorblax",), labels=None):
     """A tokenizer that splits on spaces (one token per word, windows of max_length - 2 words with special tokens at
     both ends), and a classifier that gives each word in name_words B-PER."""

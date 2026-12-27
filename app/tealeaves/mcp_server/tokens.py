@@ -171,6 +171,13 @@ def lookup(conn, value: str) -> Caller | None:
     return Caller(tid, name, tuple(current_names(scope)))
 
 
+def stopped(conn, value: str) -> bool:
+    """Whether this value was a token's and no longer works: revoked, expired, or rotated out more than ROTATE_GRACE ago.
+    Only a token's last two values are kept, so one rotated out twice isn't known any more. Ask lookup() first."""
+    h = hash_value(value)
+    return bool(conn.execute("SELECT 1 FROM mcp_tokens WHERE token_hash = %s OR prev_hash = %s LIMIT 1", (h, h)).fetchone())
+
+
 def server_token_matches(value: str, secret: str | None) -> bool:
     return bool(secret) and hmac.compare_digest(value.encode(), secret.encode())
 

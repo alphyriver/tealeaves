@@ -136,11 +136,11 @@ def test_the_last_test_and_where_the_extra_check_is_on_in_a_line():
     st = {"checks": [{"key": "recall", "ok": True, "recall": 0.97, "mentions": 100, "at": at}]}
     on = lambda a, b: cfg.Config({"anonymiser": {"llm_sweep": a, "llm_sweep_mcp": b}})  # noqa: E731
     line = _checks_now(on(True, False), st, timezone.utc)
-    assert line == ("The last test, on 20 Dec, caught 97 of 100 names. The extra check is on for the outside model and "
-                    "off for connected apps.")
+    assert line == ("The last test, on 20 Dec, caught 97 of 100 names. The extra check is on for text, and off for "
+                    "answers with figures only.")
     assert _checks_now(on(True, True), st, timezone.utc).endswith("The extra check is on.")
     assert _checks_now(on(False, False), {"checks": []}, timezone.utc) == (
-        "They haven't been tested on your own chats yet. The extra check is off.")
+        "They haven't been tested on your own chats yet. The extra check is off, so no text from your conversations leaves.")
 
 
 def test_the_send_log_shows_eight_then_pages(conn, key):
@@ -337,3 +337,98 @@ def test_a_request_to_the_outside_model_has_the_name_its_kind_has_everywhere(con
         assert "Conversation summary" in page and "Topics: 2 messages" in page and "How someone comes across" in page
         assert "Open loops" in page and "Your own profile" in page
         assert "Outside:" not in page and "Claude:" not in page
+
+
+OUTSIDE = {"analysis__outside__enabled": True, "analysis__outside__require_preview": "never",
+           "analysis__outside__monthly_token_budget": 0}
+
+
+def test_a_request_to_the_outside_model_says_how_much_it_holds(conn, key, gate_open, monkeypatch):
+    """#451: the prompt is text, which has no parts to count, so the job that wrote it says what is in it."""
+    from test_cov_llm_jobs import SmallLLM, _cfg, _ctx, _seed
+    from tealeaves.analysis import llm_jobs
+    chat_id, pid = _seed(conn, sessions=4)
+    kinds = ("session_summary", "open_loops", "topics", "person_labels", "self_profile")
+    c = _cfg(analysis__routes={k: "outside" for k in kinds}, **OUTSIDE)
+    llm_jobs.job_session_summary(_ctx(conn, c=c), {"chat_id": chat_id})
+    for kind in kinds[1:]:
+        getattr(llm_jobs, f"job_{kind}")(_ctx(conn, c=c), {"person_id": pid})
+    said = [r[0] for r in conn.execute("SELECT what FROM outbound_log ORDER BY id")]
+    assert said == ["Conversation summary: 4 messages"] * 4 + [
+        "Open loops: 4 conversations, 16 messages", "Topics: 4 summaries",
+        "How someone comes across: 4 summaries, 8 messages", "Your own profile: 4 summaries, 8 messages"]
+    # A history read in several calls: each says its own part, and together they hold it all.
+    conn.execute("DELETE FROM outbound_log")
+    llm_jobs.job_open_loops(_ctx(conn, SmallLLM(3300), c), {"person_id": pid})
+    parts = [tuple(map(int, re.findall(r"\d+", r[0]))) for r in conn.execute("SELECT what FROM outbound_log")]
+    assert len(parts) > 1 and tuple(map(sum, zip(*parts))) == (4, 16)
+
+
+def test_a_long_history_and_a_group_of_topics_say_what_each_call_holds(conn, monkeypatch):
+    """The calls that aren't a job's main one: what they say they hold is what their prompt lists."""
+    from test_cov_llm_jobs import _cfg, _ctx
+    from test_token_budget import NotesLLM, _long_history
+    from test_topic_groups import GroupingLLM
+    from tealeaves.analysis import llm_jobs
+    pid = _long_history(conn, sessions=60)
+    conn.execute("""INSERT INTO metric_rollups (scope, person_id, period, period_start, metric, value)
+                    VALUES ('self_by_person', %s, 'all', '1970-01-01', 'msg_length_diff', 2.345)""", (pid,))
+    calls, run = [], llm_jobs.Ctx.run
+
+    def spy(self, job_type, system, user, *a, holds=None, **kw):
+        calls.append((job_type, kw.get("schema"), user, holds))
+        return run(self, job_type, system, user, *a, holds=holds, **kw)
+    monkeypatch.setattr(llm_jobs.Ctx, "run", spy)
+    c = _cfg(analysis__label_window_days=1000)
+    llm_jobs.job_self_profile(_ctx(conn, NotesLLM(9_000), c), {})
+    *notes, profile = calls
+    assert len(notes) > 1 and {n[1] for n in notes} == {"period_notes"}
+    assert [n[3] for n in notes] == [{"summaries": len(re.findall(r"(?m)^S\d+ \(with ", n[2]))} for n in notes]
+    assert sum(n[3]["summaries"] for n in notes) == 60
+    assert profile[3] == {"notes": profile[2].count("\n- "), "style_measures": 1,
+                          "messages": len(re.findall(r"(?m)^\(S\d+\) ", profile[2]))}
+    calls.clear()
+    llm_jobs.job_topics(_ctx(conn, GroupingLLM(), _cfg(analysis__topics_max=3)), {"person_id": pid})
+    grouped = [call for call in calls if call[1] == "topic_group"]
+    assert grouped and all(g[3] == {"topics": len(g[2].split("\n"))} for g in grouped)
+
+
+def test_counts_leave_out_what_a_request_has_none_of():
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.privacy import outbound
+    assert llm_jobs._fit_holds({"summaries": [200, 200], "samples": [0, 150], "period_notes": 9, "notes_kept": 7}) == {
+        "notes": 7, "messages": 0}
+    assert outbound.describe("outside:self_profile", {"system": "s", "user": "u"}, {"notes": 7, "messages": 0}) == \
+        "Your own profile: 7 notes"
+    assert outbound.counts({}, {"topics": 1, "messages": 1, "style_measures": 1, "summaries": 1200}) == \
+        "1 topic, 1 message, 1 style measure, 1,200 summaries"
+
+
+def test_the_preview_of_a_request_to_the_outside_model_reads_line_by_line(conn, key, gate_open):
+    """#451: the prompt and the text, each under its own heading, as they would be sent; not JSON on one line."""
+    from test_cov_llm_jobs import _cfg, _ctx, _seed
+    from tealeaves.analysis import llm_jobs
+    from tealeaves.privacy import outbound
+    chat_id, _pid = _seed(conn, sessions=1)
+    jid = conn.execute("INSERT INTO jobs (queue, type, scope, dedupe_key, status) VALUES ('gpu', 'session_summary', '{}', "
+                       "'k1', 'awaiting_approval') RETURNING id").fetchone()[0]
+    ctx = _ctx(conn, c=_cfg(analysis__routes={"session_summary": "outside"}, **OUTSIDE | {
+        "analysis__outside__require_preview": "always"}))
+    ctx.job_id = jid
+    with pytest.raises(outbound.HeldForApproval):
+        llm_jobs.job_session_summary(ctx, {"chat_id": chat_id})
+    conn.commit()
+    pid, body, messages = conn.execute("SELECT id, payload->'body', payload->'messages' FROM outbound_pending").fetchone()
+    assert "Conversation summary, 4 messages To the outside model." in _flat(_client().get("/requests").text)
+    page = _client().get(f"/requests/waiting/{pid}").text
+    assert "It holds 4 messages, about" in _flat(page)
+    shown = [html.unescape(re.sub(r"<[^>]+>", "", t)) for t in re.findall(r"<pre[^>]*>(.*?)</pre>", page, re.S)]
+    assert shown == [body["system"], body["user"]] == [m["content"] for m in messages] and shown[1].count("\n") == 3
+    assert re.findall(r'<h2 id="(text-\d)">([^<]+)</h2>\s*<pre[^>]* aria-labelledby="(text-\d)"', page) == [
+        ("text-1", "Instructions", "text-1"), ("text-2", "What the model reads", "text-2")]
+    assert '<mark class="tok">Person_' in page and "Ana" not in page
+    # A request that waited since before the upgrade has no count, and reads line by line too.
+    conn.execute("UPDATE outbound_pending SET payload = payload - 'holds'")
+    conn.commit()
+    page = _client().get(f"/requests/waiting/{pid}").text
+    assert "It holds" not in page and page.count("<pre") == 2

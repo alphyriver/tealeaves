@@ -714,8 +714,8 @@ def test_status_says_that_times_are_in_utc_until_a_zone_is_set(conn, monkeypatch
     ("user:pw@vm:8428", "vm:8428"), ("user:p//w@vm:8428", "vm:8428"), ("htp://user:pw@vm", "vm"),
     ("vm:8428", "vm:8428"), ("http://vm:8428", "http://vm:8428")])
 def test_an_address_is_kept_and_shown_without_its_password(address, kept):
-    from tealeaves.metrics import push
-    assert push._plain(address) == kept
+    from tealeaves import logs
+    assert logs.plain_address(address) == kept
 
 
 def test_a_failed_delete_shows_no_password_of_an_address_without_http(conn, monkeypatch, caplog):

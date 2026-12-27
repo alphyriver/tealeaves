@@ -7,8 +7,11 @@ measurement on your own chats (`anonymiser-eval --archive`).
 
 - recall: the latest measurement on your own chats ran with the extra check and the name model, read at least
   anonymiser.gate.min_mentions mentions, caught at least anonymiser.gate.min_recall of them with every pass on, and
-  is at most anonymiser.gate.max_age_days old, with the other passes' settings unchanged since. A trained model must have been trained on this archive (#231). For
-  one trained with names-train --groups, the measurement is the one made while it was trained (#316).
+  is at most anonymiser.gate.max_age_days old, with the other passes' settings unchanged since, and with the models and
+  versions of the detectors that are in use now (made_with, #457). A trained model must have been
+  trained on this archive (#231). For one trained with names-train --groups, the measurement is the one made while it
+  was trained (#316).
+- presidio: the name finder works, where it is switched on.
 - name_model: the name-detection model is switched on and answering.
 - extra_check: the extra check (the local model's sweep) is on and the model server is answering.
 - reader: your own model is on this network. If the model gateway sends local-reader to an address that isn't
@@ -20,14 +23,17 @@ The embedding model reads summaries, questions and topic names with the names in
 what you ask about, so nothing is sent to one outside your network at all (#408): require_on_network.
 
 Reading the gateway's routes takes its admin key, which only the worker holds. So the worker records where your own
-model and the embedding model run (record_place, record_embedding, once a minute), and the web app and the MCP server,
-which can't ask the gateway, read those records (#102). A record older than RECORD_MAX_SECONDS counts as unknown, unless
-it says outside: only the gateway saying otherwise ends that (#467). One made for another gateway or model, or that says
-"on your network" by an earlier version's rules (PLACE_RULES), counts as unknown too.
+model and the embedding model run (record_place, record_embedding, once a minute) and which model answers for your own
+(record_reader), and the web app and the MCP server, which can't ask the gateway, read those records (#102). A record
+older than RECORD_MAX_SECONDS counts as unknown, unless it says outside: only the gateway saying otherwise ends that
+(#467). One made for another gateway or model, or that says "on your network" by an earlier version's rules
+(PLACE_RULES), counts as unknown too.
 """
 from __future__ import annotations
 
+import hashlib
 import ipaddress
+import json
 import logging
 import os
 import re
@@ -35,6 +41,7 @@ import socket
 import ssl
 import threading
 import time
+import uuid
 from datetime import datetime, timezone
 from fnmatch import fnmatchcase
 from urllib.parse import urlparse
@@ -43,6 +50,7 @@ log = logging.getLogger(__name__)
 
 PLACE_SECONDS = 60  # how long where local-reader runs is remembered, so the gateway isn't asked on every payload
 PLACE_KEY = "reader_place"  # the worker's record, in app state
+READER_KEY = "reader_model"  # and which model the gateway sends that name to (#457)
 EMBED_KEY = "embedding_place"  # the worker's record for the embedding model (#408)
 PLACE_RULES = 2  # which rules a record was made by: before #467, more addresses than a home network's counted as one
 WAS_OUTSIDE_KEY = "models_were_outside"  # when one of the two was first known to have read at an outside address (#403)
@@ -52,6 +60,7 @@ UNCHECKED_KEY = "own_model_unchecked"  # set while your own model, outside your 
 RECORD_REFRESH_SECONDS = 600  # the worker rewrites an unchanged record this often, so readers can tell it's current
 RECORD_MAX_SECONDS = 1800  # a record older than this counts as unknown: the worker has stopped or can't see it
 _PLACE: dict = {}
+_READER: dict = {}
 _PLACE_LOCK = threading.Lock()
 GROUPS_KEY = "name_model_groups"  # in app state: what names-train --groups measured (#316)
 LOCAL_PROVIDERS = ("ollama", "ollama_chat")  # LiteLLM sends these to localhost when no address is given
@@ -300,6 +309,77 @@ def reader_place(c) -> str:
     return place
 
 
+def record_reader(conn, c) -> dict | None:
+    """The worker's part (#457): record which model the gateway has behind your own model's name, for the web app and the
+    MCP server. None, and nothing written, when the gateway doesn't say: the last record then ages out."""
+    from .. import config as cfg
+
+    now, seen = _ask_reader(conn, c)
+    if now is None:
+        return None
+    base, alias = _whose(c)
+    said = {"base_url": base, "alias": alias, **now}
+    old = cfg.get_state(conn, READER_KEY) or {}
+    if {k: old.get(k) for k in said} != said or time.time() - float(old.get("at") or 0) >= RECORD_REFRESH_SECONDS:
+        cfg.set_state(conn, READER_KEY, {**said, "at": time.time(), "seen": seen})
+    return now
+
+
+def _ask_reader(conn, c) -> tuple[dict | None, float | None]:
+    """What reader_model tells, asked now, and when the model server last gave that revision. A server that doesn't give
+    it, as while it is busy, is taken to have the one it gave last, but only for RECORD_MAX_SECONDS."""
+    from .. import config as cfg
+    from .. import runs
+
+    base, alias = _whose(c)
+    routes = runs.litellm_routes(c)
+    try:
+        served = runs.model_server_models(c)
+    except ValueError:  # a kind of server it doesn't know
+        served = None
+    model, revision = runs.model_behind(routes, served, alias, runs.server_id(c, alias))
+    if model is None:
+        return None, None
+    # a hash, as an address can hold a key
+    route = hashlib.sha256(json.dumps(sorted([str(r.get(k) or "") for k in ("provider", "api_base", "base_url")]
+                                             for r in routes if r.get("alias") == alias)).encode()).hexdigest()[:12]
+    now, seen = {"model": model, "route": route, "revision": revision}, time.time()
+    if revision is None:
+        old, seen = cfg.get_state(conn, READER_KEY) or {}, None
+        if ({"base_url": base, "alias": alias, "model": model, "route": route}.items() <= old.items()
+                and 0 <= time.time() - float(old.get("seen") or 0) <= RECORD_MAX_SECONDS):
+            now["revision"], seen = old.get("revision"), old["seen"]
+    return now, seen
+
+
+def reader_model(c) -> dict | None:
+    """What is behind your own model's name (analysis.models.local): {"model", "route" (a hash of where the gateway sends
+    it), "revision" (of the weights, None when the model server doesn't say)}. None when that can't be told now. Read as
+    reader_place reads the place, and remembered as long."""
+    from .. import config as cfg
+    from .. import db
+
+    key = _whose(c)
+    with _PLACE_LOCK:
+        hit = _READER.get(key)
+        if hit and time.monotonic() - hit[1] < PLACE_SECONDS:
+            return hit[0]
+    now = None
+    try:
+        with db.tx() as conn:
+            if cfg.read_secret("litellm_master_key", required=False):
+                now, _seen = _ask_reader(conn, c)
+            rec = cfg.get_state(conn, READER_KEY) or {}
+        if now is None and (rec.get("base_url"), rec.get("alias")) == key \
+                and 0 <= time.time() - float(rec.get("at") or 0) <= RECORD_MAX_SECONDS:
+            now = {k: rec.get(k) for k in ("model", "route", "revision")}
+    except Exception:
+        now = None
+    with _PLACE_LOCK:
+        _READER[key] = (now, time.monotonic())
+    return now
+
+
 def reader_outside(c) -> bool:
     return reader_place(c) == "outside"
 
@@ -316,8 +396,16 @@ def were_outside(conn, c) -> str | None:
 
 
 def names_ready(conn, c) -> bool:
-    """Whether the names service can read a text now, or isn't used at all."""
-    return _name_model_check(conn, c)[0]["state"] not in ("outside", "down")
+    """Whether what finds names can read a text now: Presidio in this process, and the names service. One that is
+    switched off doesn't count."""
+    from . import names
+
+    if PROCESS in _presidio_check(conn, c).get("where", ()):
+        return False
+    if _name_model_check(conn, c)[0]["state"] in ("outside", "down"):
+        return False
+    detector = names.for_anonymiser(c)
+    return detector is None or detector.reads()
 
 
 def note_unchecked(conn) -> None:
@@ -426,6 +514,7 @@ def embedding_refused(conn, c) -> str | None:
 def _forget_place() -> None:
     with _PLACE_LOCK:
         _PLACE.clear()
+        _READER.clear()
 
 
 def archive_problem(conn, model: dict) -> str | None:
@@ -442,17 +531,55 @@ def archive_problem(conn, model: dict) -> str | None:
     return None if model["archive_id"] == cfg.get_state(conn, "archive_id") else "other_archive"
 
 
+# The checks beside contacts' names, the patterns, Presidio and the name model that the figure behind this gate counts:
+# the extra check, and the capitalised words that could be a name. The measurements clean text with these
+# (anonymiser-eval --archive and names-train --groups), and so does everything that the gate lets out
+# (Anonymiser.pseudonymise with every_check), so neither can have a check that the other doesn't (#453).
+EVERY_CHECK = {"sweep": True, "caps": True}
+
+
 def passes(c) -> dict:
     """The settings of the passes beside the name model that change what they catch. Every measurement is kept with
     them, and counts only while they are the same (#316, #337)."""
     from .anonymiser import locale_for
 
     return {"presidio": bool(c.get("anonymiser.presidio", True)), "regions": list(locale_for(c).regions),
-            # which model answers the extra check, at the address LLM uses; not what an alias points at
+            # which model answers the extra check, at the address LLM uses; what the name stands for is in made_with
             "extra_check": [os.environ.get("LLM_BASE_URL") or _whose(c)[0], _whose(c)[1]]}
 
 
-def _recall_check(conn, c, serving: dict | None = None) -> dict:
+UNKNOWN_READER = ("note: which model answers for your own model can't be told now, as the model gateway doesn't answer or "
+                  "doesn't say, so this figure won't open the privacy gate")
+
+
+def made_with(c, fresh: bool = False) -> dict:
+    """What finds names beside the name model, whose own identity is kept apart: the model behind your own model's name, and
+    the versions of Presidio, spaCy and its models. Kept with every measurement, which counts only while they are the
+    same (#457). fresh: ask the gateway again."""
+    from .anonymiser import detector_versions
+
+    if fresh:
+        _forget_place()
+    return {"reader": reader_model(c), "parts": detector_versions() if c.get("anonymiser.presidio", True) else {}}
+
+
+def _made_with_others(measured, now: dict, place: str) -> str | None:
+    """Why a measurement made with these doesn't count now, or None when it does. The model behind your own model's name
+    is compared only while it is on your network, as the gate says why it is shut otherwise."""
+    if not isinstance(measured, dict) or not measured.get("reader"):
+        return "unknown_models"
+    then, reader = measured["reader"], now["reader"]
+    if place == "lan" and then != reader:
+        if not reader:
+            return "unknown_reader"
+        if {**then, "revision": None} != {**reader, "revision": None}:
+            return "other_reader"
+        # the same name at the same place: whether the weights are, only both revisions can tell
+        return "unknown_models" if not then.get("revision") else "other_reader" if reader["revision"] else "unknown_reader"
+    return None if measured.get("parts") == now["parts"] else "other_versions"
+
+
+def _recall_check(conn, c, serving: dict | None = None, place: str = "lan") -> dict:
     """The last anonymiser-eval --archive measurement against the gate's bar. For a trained model only the people it
     held out of training count, as it learned the others' names; GLiNER saw none of them, so all count. serving is
     what the names service says it runs now: a measurement of another model, threshold or training doesn't count.
@@ -499,6 +626,10 @@ def _recall_check(conn, c, serving: dict | None = None) -> dict:
         return {**check, "state": "other_model"}
     if r.get("passes") != passes(c):
         return {**check, "state": "other_settings"}
+    now = made_with(c)
+    if others := _made_with_others(r.get("made_with"), now, place):
+        return {**check, "state": others}
+    check["no_revision"] = bool(now["reader"]) and not now["reader"].get("revision")
     if held_out and r.get("held_out_mentions") is None:
         return {**check, "state": "unknown_names"}
     if mentions < least:
@@ -520,6 +651,61 @@ def forgotten_since(conn, serving: dict | None) -> int:
     if trained.tzinfo is None:
         trained = trained.replace(tzinfo=timezone.utc)
     return conn.execute("SELECT count(*) FROM persons WHERE forgotten_at > %s", (trained,)).fetchone()[0]
+
+
+# ---------------------------------------------------------------- the name finder (#454)
+
+PRESIDIO_KEY = "presidio_down."  # in app state, with the process it doesn't work in: since when, and why
+PRESIDIO_AGAIN_SECONDS = 300     # that process tries it again this often
+PRESIDIO_MAX_SECONDS = 900       # after this long without a word from it, the record doesn't count: it has stopped
+PROCESSES = {"worker": "worker", "mcp": "MCP server", "other": "command that was run"}
+PROCESS = "other"                # which of them this one is, set as it starts
+RUN = uuid.uuid4().hex           # tells a record of this run from one made before a restart
+
+
+def note_presidio(conn, c, down: str | None) -> None:
+    """Keep that Presidio didn't work here for a text that would leave (why, without any of the text), or that it did.
+    Only the process that reads the text knows, and the Requests page is another; each has a record of its own. Written
+    in a transaction of its own: after a failure the caller's work is undone, and after a success it can go on for
+    minutes with the row locked."""
+    from .. import config as cfg
+    from .. import db
+
+    key = PRESIDIO_KEY + PROCESS
+    if not c.get("anonymiser.presidio", True) or not (down or cfg.get_state(conn, key)):
+        return
+    with db.tx() as own:
+        cfg.set_state(own, key, {"at": time.time(), "run": RUN, "why": down} if down else None)
+
+
+def presidio_noted(conn) -> bool:
+    """Whether there is a record that Presidio doesn't work in this process."""
+    from .. import config as cfg
+
+    return bool(cfg.get_state(conn, PRESIDIO_KEY + PROCESS))
+
+
+def try_presidio(conn, c) -> None:
+    """For the worker and the MCP server, now and then: where it didn't work, try it again, so that what waits for it goes
+    on once it does. A record from before a restart is tried at once."""
+    from .. import config as cfg
+    from .anonymiser import presidio_works
+
+    rec = cfg.get_state(conn, PRESIDIO_KEY + PROCESS)
+    if rec and c.get("anonymiser.presidio", True) \
+            and (rec.get("run") != RUN or time.time() - rec["at"] >= PRESIDIO_AGAIN_SECONDS):
+        note_presidio(conn, c, None if presidio_works() else rec["why"])
+
+
+def _presidio_check(conn, c) -> dict:
+    """Off is no failure: the measurement counts only while the setting is what it was then (passes)."""
+    from .. import config as cfg
+
+    if not c.get("anonymiser.presidio", True):
+        return {"key": "presidio", "ok": True, "state": "off"}
+    recs = {p: cfg.get_state(conn, PRESIDIO_KEY + p) for p in PROCESSES}
+    down = [p for p, rec in recs.items() if rec and time.time() - rec["at"] <= PRESIDIO_MAX_SECONDS]
+    return {"key": "presidio", "ok": not down, "state": "down" if down else "ok", "where": down}
 
 
 def _name_model_check(conn, c) -> tuple[dict, dict | None]:
@@ -556,7 +742,7 @@ def status(conn, c) -> dict:
     """{"open": every check passes, "checks": [{"key", "ok", "state", ...}]} in the order the Privacy checks page shows."""
     place = reader_place(c)
     model_check, serving = _name_model_check(conn, c)
-    checks = [_recall_check(conn, c, serving), model_check, _extra_check(conn, c, place),
+    checks = [_recall_check(conn, c, serving, place), _presidio_check(conn, c), model_check, _extra_check(conn, c, place),
               {"key": "reader", "ok": place == "lan", "state": place}]
     return {"open": all(ch["ok"] for ch in checks), "checks": checks}
 
@@ -572,11 +758,16 @@ REASONS = {
                                    "catches on your own chats can't be measured",
     ("recall", "other_settings"): "names caught on your own chats were measured with other settings than the ones "
                                   "in use now",
+    ("recall", "unknown_models"): "it isn't known which models the names caught on your own chats were measured with",
+    ("recall", "unknown_reader"): "which model answers for your own model couldn't be checked",
+    ("recall", "other_reader"): "names caught on your own chats were measured while your own model was another one",
+    ("recall", "other_versions"): "names caught on your own chats were measured with other versions of what finds names",
     ("recall", "unknown_names"): "it isn't known which names the name model never saw, so how many it catches on your "
                                  "own chats can't be measured",
     ("recall", "too_few"): "the measurement on your own chats read too few names",
     ("recall", "old"): "the measurement on your own chats is out of date",
     ("recall", "low"): "too few names were caught on your own chats",
+    ("presidio", "down"): "the name finder (Presidio) isn't working",
     ("name_model", "off"): "the name model is off",
     ("name_model", "down"): "the name model isn't answering",
     ("name_model", "outside"): "the names service is at an address outside your network, so it is sent nothing",

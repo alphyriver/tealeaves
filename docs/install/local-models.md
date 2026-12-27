@@ -9,13 +9,16 @@ Paths and commands are for an [install](install.md) with `docker-compose.yml` an
 
 ## What each model does
 
-| Model | What it is for | Where it runs |
-| --- | --- | --- |
-| The reader (`local-reader`) | Summaries, topics, open loops, ratings, answers on the Ask page, the anonymiser's extra check | The bundled Ollama or your own model server |
-| The second reader (`local-reader-alt`) | Only for [comparing two models](#compare-two-models) | The same |
-| The embedding model (`local-embed`) | Finding the summaries closest to a question or topic | The same |
-| The mood model | The mood of each message | The worker, on an NVIDIA GPU |
-| The name-detection model | Finding names before anything leaves ([guide](../guides/name-model.md)) | A service of its own, on the processor. Training it is meant for a GPU |
+Most installs need two models, one that reads and one for search. The rest are optional or come with tealeaves. "Your
+model server" below is where the first two run: the [bundled Ollama](#the-bundled-ollama), or
+[a server of your own](#your-own-model-server).
+
+| Model | What it does | Do you need it? | Where it runs |
+| --- | --- | --- | --- |
+| Reading model | Writes summaries, topics, follow-ups and ratings, and answers your questions | Yes, for anything beyond counts and mood | Your model server |
+| Search model | Finds the conversations closest to a question, and groups topics that mean the same | Yes, for Ask | Your model server |
+| Mood model | Scores the mood of each message | Optional. It needs an NVIDIA GPU; [without one](#without-an-nvidia-gpu), a word list scores mood | In tealeaves |
+| Name model | Finds names, so they can be replaced before anything leaves ([guide](../guides/name-model.md)) | Only to send text to an outside model or an AI client | In tealeaves, trained on your chats |
 
 The app never names a model itself. It asks LiteLLM, the model gateway in the stack, for one of the names in brackets,
 and the `LLM_*` lines in `.env` say which model that is. **Settings, Models** shows which model does each job, whether it
@@ -42,15 +45,14 @@ Then this should list the card:
 docker run --rm --runtime=nvidia -e NVIDIA_VISIBLE_DEVICES=all nvidia/cuda:12.8.0-base-ubuntu24.04 nvidia-smi
 ```
 
-Once the stack runs, download the models, about 20 GB together:
+Once the stack runs, download the reading model and the search model, about 10 GB together:
 
 ```bash
 docker compose exec ollama ollama pull qwen2.5:14b
-docker compose exec ollama ollama pull qwen3:14b
 docker compose exec ollama ollama pull bge-m3
 ```
 
-`docker compose exec ollama ollama list` should then show all three.
+`docker compose exec ollama ollama list` should then show both.
 
 ## Your own model server
 
@@ -65,6 +67,14 @@ LLM_EMBED=openai/bge-m3
 TEALEAVES__LLM__MODEL_SERVER__KIND=openai
 TEALEAVES__LLM__MODEL_SERVER__URL=http://192.168.1.20:8080
 ```
+
+What the three model lines set, with the name the app asks the model gateway for:
+
+- `LLM_READER`: the reading model (`local-reader`).
+- `LLM_READER_ALT`: the second reading model (`local-reader-alt`), for [comparing two](#compare-two-models).
+- `LLM_EMBED`: the search model (`local-embed`), an embedding model.
+
+About these lines:
 
 - `LLM_API_BASE` ends in `/v1`. After `openai/`, each model is an id your server lists at `/v1/models`.
 - The readers need at least 16,384 tokens of context, set on your server.
@@ -118,6 +128,15 @@ long conversation may never get a summary.
 `app/docker-compose.yml` has no such setting for the worker, which needs a GPU there.
 
 ## Compare two models
+
+A second reading model (`LLM_READER_ALT`) is only for this: you need one only to see whether another model reads your
+chats better than yours. With the bundled Ollama, download it first, about 9 GB:
+
+```bash
+docker compose exec ollama ollama pull qwen3:14b
+```
+
+Then compare them:
 
 ```bash
 docker compose exec worker python -m tealeaves model-bakeoff -n 20 --model-a local-reader --model-b local-reader-alt

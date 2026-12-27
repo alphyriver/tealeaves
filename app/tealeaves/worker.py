@@ -258,11 +258,13 @@ def _pass(queue: str, conn, once: bool, models_only: bool, state: dict) -> str:
         state["budget_checked"] = time.time()
         if (n := outbound.release_budget_waits(conn, c)):
             log.info("the outside model budget has room again: %s waiting requests queued", n)
+        gate.try_presidio(conn, c)
         if (n := outbound.release_gate_waits(conn, c)):
             log.info("the privacy checks pass: %s waiting requests to the outside model queued", n)
         if time.time() - state.get("started", 0) < SETTLE_FOR and not push.settled(conn, c):
             _settle_figures(conn, c)
         gate.record_place(conn, c)  # where your own model runs, for the web app and MCP server (#102)
+        gate.record_reader(conn, c)  # and which model it is (#457)
         models.record(conn, c)  # which model each name goes to, for the Models page (#391)
         if (place := gate.record_embedding(conn, c)) not in (None, "gateway"):
             health.gateway_answered(conn)  # it was asked, and it answered
@@ -341,7 +343,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         jobs.wait_for_model(conn, job_id, str(e), health.RETRY_SECONDS)
         gate.note_unchecked(conn)
         conn.commit()
-        log.warning("[%s] %s job %s waits for the names service", queue, job_type, job_id)
+        log.warning("[%s] %s job %s waits for what finds names", queue, job_type, job_id)
     except PlaceUnknown as e:  # the gateway answered, and other models may too: only this job waits, for a while (#408)
         conn.rollback()
         over = jobs.waited_for_address(conn, job_id)
@@ -381,8 +383,8 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
         if conn.broken:  # the database went away mid-job: loop() reconnects and puts the job back
             raise
         conn.rollback()
-        finish_run(conn, run_id, "failed", {"error": str(e)[:500]})
-        jobs.fail(conn, job_id, attempts, f"{e}\n{traceback.format_exc()[-1500:]}")
+        finish_run(conn, run_id, "failed", {"error": logs.clean_addresses(str(e))[:500]})
+        jobs.fail(conn, job_id, attempts, f"{e}\n{logs.clean_addresses(traceback.format_exc())[-1500:]}")
         if isinstance(e, ModelTooSlow) and e.server_up:  # slow, not down: Status mustn't say it isn't answering (#334)
             health.mark_ok(conn)
         conn.commit()
@@ -394,6 +396,7 @@ def _run(queue, conn, c, job_id, job_type, scope, attempts) -> None:
 
 
 def main(once: bool = False) -> None:
+    gate.PROCESS = "worker"
     db.wait_for_db()
     db.migrate()
     # The only worker takes back every job a stopped worker left running; with another worker about, only old ones.
