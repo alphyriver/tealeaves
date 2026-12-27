@@ -52,6 +52,7 @@ CALLS = {"chat": lambda m: m.chat("local-reader", []), "embed": lambda m: m.embe
 # ---------------------------------------------------------------- the model client
 
 @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+@pytest.mark.usefixtures("models_here")
 def test_no_answer_in_time_from_a_server_that_is_up_is_a_slow_model_asked_once(server, call):
     with pytest.raises(llm_mod.ModelTooSlow, match=r"longer than 42 seconds to answer \(Model timeout in Settings\)") as e:
         call(_llm(timeout_seconds=42))
@@ -59,6 +60,7 @@ def test_no_answer_in_time_from_a_server_that_is_up_is_a_slow_model_asked_once(s
 
 
 @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+@pytest.mark.usefixtures("models_here")
 def test_no_answer_in_time_from_a_server_that_is_down_is_a_down_server(server, call):
     server.up = False
     with pytest.raises(llm_mod.ModelServerDown, match="isn't answering: ReadTimeout"):
@@ -68,6 +70,7 @@ def test_no_answer_in_time_from_a_server_that_is_down_is_a_down_server(server, c
 @pytest.mark.parametrize("error", [httpx.ConnectTimeout("no route"), httpx.ConnectError("refused"),
                                    httpx.RemoteProtocolError("closed")], ids=lambda e: type(e).__name__)
 @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+@pytest.mark.usefixtures("models_here")
 def test_a_connection_that_fails_is_a_down_server_even_if_the_model_server_is_up(server, call, error):
     def refuse(request):
         raise error
@@ -79,6 +82,7 @@ def test_a_connection_that_fails_is_a_down_server_even_if_the_model_server_is_up
 @pytest.mark.parametrize("status, text", [(408, "litellm.Timeout: Connection timed out"), (504, "gateway timeout"),
                                           (500, "litellm.Timeout: APITimeoutError")])
 @pytest.mark.parametrize("call", CALLS.values(), ids=CALLS)
+@pytest.mark.usefixtures("models_here")
 def test_a_gateway_that_stops_waiting_first_means_the_same(server, call, status, text):
     server.answer, server.waited = lambda r: httpx.Response(status, text=text), 600.0
     with pytest.raises(llm_mod.ModelTooSlow, match=r"stopped waiting for the model after 600 seconds \(request_timeout"):
