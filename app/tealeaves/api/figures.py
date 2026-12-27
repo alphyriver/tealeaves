@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 
 from .. import config as cfg
 from .. import eligible
+from .. import follow_ups as saved
 from ..analysis import tiny
 from ..analysis.stats import month_start, week_start
 
@@ -758,32 +759,35 @@ def self_style(conn, limit: int = YOU_ROWS, offset: int = 0) -> tuple[list[dict]
 
 
 # Follow-ups that are still open, in the conversations that may be analysed: every page that counts or lists them
-# reads this, so a count and the list behind it agree (#279).
+# reads this, so a count and the list behind it agree (#279). One you decided about is yours, in follow_ups (#289).
 OPEN_LOOPS = f"""FROM findings f JOIN persons p ON p.id = f.person_id LEFT JOIN sessions s ON s.id = f.session_id
                  LEFT JOIN chats ch ON ch.id = s.chat_id
-                 WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL
+                 WHERE f.kind = 'open_loop' AND f.superseded_by IS NULL AND f.follow_up_id IS NULL
                    AND coalesce(f.payload->>'status', 'open') = 'open' AND {eligible.PERSON}
                    AND (ch.id IS NULL OR {eligible.CHAT})"""
 
 
-def open_with(conn, pid: int, name: str, limit: int = 20) -> list[dict]:
+def open_with(conn, pid: int, name: str, today: date, limit: int = 20) -> list[dict]:
     """What is open with a person, by who would act next: your next step, then what you're waiting on, each
-    {"name", "rows" (newest conversation first, as follow_ups), "total", "none" (what to say when it is empty)}.
+    {"name", "rows" (those you kept, then the suggestions, newest conversation first), "total", "none" (what to say
+    when it is empty)}.
     Empty when nothing is open."""
     out = []
     for mine, title, none in ((True, "Your next step", "Nothing for you to follow up was found."),
                               (False, "What you're waiting on", f"Nothing for {name} to follow up was found.")):
         rows = conn.execute(
-            f"""SELECT f.payload->>'text', s.started_at, f.input_ref->'read', s.id, count(*) OVER () {OPEN_LOOPS}
-                  AND f.person_id = %s AND coalesce(f.payload->>'owner' = 'me', false) = %s
+            f"""SELECT f.payload->>'text', s.started_at, f.input_ref->'read', s.id, count(*) OVER (), f.id,
+                       (f.payload->'messages'->>0)::bigint {OPEN_LOOPS} AND f.person_id = %s AND coalesce(f.payload->>'owner' = 'me', false) = %s
                 ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s""", (pid, mine, limit)).fetchall()
-        out.append({"name": title, "none": none, "total": rows[0][4] if rows else 0,
-                    "rows": [{"text": t, "mine": mine, "at": at, "read": read, "sid": sid}
-                             for t, at, read, sid, _n in rows]})
+        kept = saved.listed(conn, "kept", today, pid, mine, limit)
+        out.append({"name": title, "none": none,
+                    "total": saved.counts(conn, today, pid, mine)["kept"] + (rows[0][4] if rows else 0),
+                    "rows": (kept + [{"finding": fid, "text": t, "mine": mine, "at": at, "read": read, "sid": sid, "mid": mid}
+                                     for t, at, read, sid, _n, fid, mid in rows])[:limit]})
     return out if any(g["rows"] for g in out) else []
 
 
-FOLLOW_UPS = {"offered": "You offered", "waiting": "Waiting for a reply", "plans": "Possible plans"}
+FOLLOW_UPS = {"offered": "You may have offered", "waiting": "You may be waiting for", "plans": "Possible plans"}
 FOLLOW_UP_GROUP = """CASE WHEN f.payload->>'kind' = 'plan' THEN 'plans' WHEN f.payload->>'owner' = 'me' THEN 'offered'
                           ELSE 'waiting' END"""
 FOLLOW_UP_ROWS = 4  # of each kind on the You page
@@ -801,10 +805,10 @@ def follow_ups(conn, show: str = "", limit: int = YOU_PAGE, offset: int = 0) -> 
     forgotten is left out."""
     rows = conn.execute(
         f"""SELECT f.payload->>'text', p.id, p.display_name, f.payload->>'owner' = 'me', s.started_at,
-                   f.input_ref->'read', s.id {OPEN_LOOPS} AND (%s = '' OR {FOLLOW_UP_GROUP} = %s)
+                   f.input_ref->'read', s.id, f.id, (f.payload->'messages'->>0)::bigint {OPEN_LOOPS} AND (%s = '' OR {FOLLOW_UP_GROUP} = %s)
             ORDER BY s.started_at DESC NULLS LAST, f.id DESC LIMIT %s OFFSET %s""", (show, show, limit, offset)).fetchall()
-    return [{"text": t, "pid": pid, "name": name, "mine": bool(mine), "at": at, "read": read, "sid": sid}
-            for t, pid, name, mine, at, read, sid in rows]
+    return [{"finding": fid, "text": t, "pid": pid, "name": name, "mine": bool(mine), "at": at, "read": read, "sid": sid,
+             "mid": mid} for t, pid, name, mine, at, read, sid, fid, mid in rows]
 
 
 def loops_read(conn, pid: int) -> dict | None:

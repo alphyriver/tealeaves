@@ -7,6 +7,7 @@ What tealeaves protects, from whom, how, and what it leaves to you. [privacy.md]
 | Asset | Where it lives | Who needs it |
 |---|---|---|
 | Message text, and the summaries, topics, open loops and quotes made from it | Postgres | worker, api, mcp (pseudonymised) |
+| Follow-ups you saved, and the messages each links to | Postgres | worker, api |
 | Profile pictures | Postgres; or, with `storage.photos: s3`, an S3 bucket, each encrypted with a key of its own kept in Postgres | importer, api |
 | Real names and identifiers behind the stand-ins | Postgres, encrypted with `pseudonym.key` | worker, api, mcp |
 | The Telegram login (a session gives full access to the account) | Postgres, encrypted with `session.key` | importer, api |

@@ -1,5 +1,39 @@
-{# Follow-ups as suggestions (#288): a model found them, so each says who would act and leads to the conversation to check. #}
+{# Follow-ups as suggestions (#288): a model found them, so each says who would act and leads to the conversation to check.
+   What you decide about one saves it (#289): it is yours from then on, and says what you decided and its date. #}
 {% from "_conversation.html" import read_it %}{% from "_coverage.html" import loop_read %}
-{% macro how_found() %}Suggestions, newest conversation first. A model found them in excerpts of your conversations, so one may be wrong or already settled: read the conversation before you act on it.{% endmacro %}
+{% macro how_found() %}Suggestions, newest conversation first. A model found them in excerpts of your conversations, and nothing in the ones it read that settles them. One may still be wrong or already settled: read the conversation before you act on it.{% endmacro %}
 
-{% macro follow_up(o) %}<li class="{{ 'theirs' if not o.mine }}">{{ o.text }} <span class="muted" style="display:block">With <a href="/people/{{ o.pid }}">{{ o.name }}</a>{% if o.at %}, {{ o.at.strftime('%-d %b %Y') }}{% endif %}. Next step: {{ 'you' if o.mine else o.name }}.</span>{{ loop_read(o.read) }}{{ read_it(o.sid, o.at) }}</li>{% endmacro %}
+{# One button of a follow-up. The words after it, for a screen reader, say which follow-up it is about. #}
+{% macro choice(o, state, label) %}<button name="state" value="{{ state }}">{{ label }}<span class="visually-hidden">: {{ o.text }}</span></button>{% endmacro %}
+
+{% macro which(o, back) %}<input type="hidden" name="{{ 'saved' if o.id else 'finding' }}" value="{{ o.id or o.finding }}"><input type="hidden" name="back" value="{{ back }}">{% endmacro %}
+
+{# What you can say about it. A suggestion whose conversation is gone has nothing to be saved with, so it has none. #}
+{% macro choices(o, back, tomorrow) %}{% if o.id or o.sid %}
+<div class="fu-acts"><form method="post" action="/follow-ups/decide" data-once>{{ which(o, back) }}
+{% if o.id and o.state != 'kept' %}{{ choice(o, 'kept', 'Keep again') }}
+{% else %}{% if not o.id %}{{ choice(o, 'kept', 'Keep') }}{% endif %}{{ choice(o, 'done', 'Done') }}{{ choice(o, 'elsewhere', 'Handled elsewhere') }}{{ choice(o, 'dismissed', 'Dismiss') }}{% endif %}</form>
+{% if not o.id or o.state in ('kept', 'snoozed') %}<details class="folded"><summary>{{ 'Snooze or set a date' if o.id else 'Snooze' }}<span class="visually-hidden">: {{ o.text }}</span></summary>
+<form class="fu-date" method="post" action="/follow-ups/decide" data-once>{{ which(o, back) }}<input type="hidden" name="state" value="snoozed">
+<label>Snooze until <input type="date" name="until" min="{{ tomorrow }}"{% if o.until %} value="{{ o.until }}"{% endif %} required></label> <button>Snooze</button></form>
+{% if o.id %}<form class="fu-date" method="post" action="/follow-ups/due" data-once>{{ which(o, back) }}
+<label>Due on <input type="date" name="due"{% if o.due %} value="{{ o.due }}"{% endif %}></label> <button>Save the date</button></form>{% endif %}
+</details>{% endif %}</div>{% endif %}{% endmacro %}
+
+{# What a saved one says besides its words: your decision, its date, and a later message that may have settled it. #}
+{% macro about(o) %}{% if o.id %}<span class="fu-said"><span class="tag{{ ' agree' if o.state == 'kept' }}">{{ {'kept': 'Kept', 'done': 'Done', 'elsewhere': 'Handled elsewhere', 'snoozed': 'Snoozed', 'dismissed': 'Dismissed'}[o.state] }}</span>
+{%- if o.until %} <span class="basis">until {{ o.until.strftime('%-d %b %Y') }}</span>{% endif %}
+{%- if o.due %} <span class="basis">{% if o.due_by == 'model' %}Perhaps due {{ o.due.strftime('%-d %b %Y') }}, the model's guess{% else %}Due {{ o.due.strftime('%-d %b %Y') }}{% endif %}</span>{% endif %}</span>{% endif %}{% endmacro %}
+
+{% macro later(o, back) %}{% if o.id and o.later and o.state in ('kept', 'snoozed') %}<div class="fu-later"><p><b>{{ o.later.says }}.</b> {{ 'You' if o.later.mine else o.name }} wrote on {{ o.later.at.strftime('%-d %b %Y') }}: “{{ o.later.text or 'a message without text' }}” {{ read_it(o.later.sid, o.later.at, o.later.mid) }}</p>
+<form method="post" action="/follow-ups/still-open" data-once><input type="hidden" name="saved" value="{{ o.id }}"><input type="hidden" name="back" value="{{ back }}"><button>Still open<span class="visually-hidden">: {{ o.text }}</span></button></form></div>{% endif %}{% endmacro %}
+
+{# One follow-up in a list. person=False on that person's own page, where the name is already in the heading. #}
+{% macro follow_up(o, back, tomorrow, today=none, person=True) %}<li class="{{ 'theirs' if not o.mine }}">{{ o.text }} <span class="muted" style="display:block">
+{%- if person %}With <a href="/people/{{ o.pid }}">{{ o.name }}</a>{% if o.at %}, {{ o.at.strftime('%-d %b %Y') }}{% endif %}. {% if o.id %}Next step: {{ 'you' if o.mine else o.name }}.{% else %}Possible follow-up for {{ 'you' if o.mine else o.name }}.{% endif %}
+{%- elif o.at %}{{ 'From' if o.id else 'Possible follow-up, from' }} {{ o.at.strftime('%-d %b %Y') }}{% set age = (today - o.at.date()).days %}{% if age > 1 %}, {{ age }} days ago{% endif %}{% elif not o.id %}Possible follow-up{% endif %}</span>
+{{ about(o) }}{{ loop_read(o.read) }}{{ read_it(o.sid, o.at, o.mid) }}{{ later(o, back) }}{{ choices(o, back, tomorrow) }}</li>{% endmacro %}
+
+{# What the last choice did, at the top of the page it led to. The address ends in #did, so focus moves here. #}
+{% macro decided(note, back) %}{% if note %}<div class="undo" id="did" tabindex="-1"><p>{{ note.says }}</p>
+{% if note.undo %}<form class="inline" method="post" action="/follow-ups/undo" data-once><input type="hidden" name="id" value="{{ note.undo.id }}"><input type="hidden" name="was" value="{{ note.undo.was }}"><input type="hidden" name="until" value="{{ note.undo.until }}"><input type="hidden" name="back" value="{{ back }}"><button>Undo</button></form>{% endif %}</div>{% endif %}{% endmacro %}

@@ -8,7 +8,7 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
 from ... import ask as ask_store, config as cfg, db, eligible, llm as llm_client
-from .shared import render, _tz_name
+from .shared import _int_or_none, render, _tz_name
 from .status import _gpu_paused
 
 router = APIRouter()
@@ -128,10 +128,10 @@ def ask_delete_all():
 
 
 @router.get("/conversations/{sid}", response_class=HTMLResponse)
-def conversation_page(request: Request, sid: int, page: int = 1):
+def conversation_page(request: Request, sid: int, page: int = 1, message: str = ""):
     with db.tx() as conn:
         tz = ZoneInfo(_tz_name(conn))
-        conv = ask_store.conversation(conn, sid, page)
+        conv = ask_store.conversation(conn, sid, page, message=_int_or_none(message))
     if conv is None:
         gone = render(request, "conversation_gone.html")  # from a page still open, or an old address (#285)
         gone.status_code = 404

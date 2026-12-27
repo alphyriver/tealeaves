@@ -390,6 +390,12 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("you-dark", "/you", {"dark": True}),
         ("you-follow-ups", "/you/follow-ups", {}),
         ("you-follow-ups-dark", "/you/follow-ups?show=waiting", {"dark": True}),
+        ("you-follow-ups-kept", "/you/follow-ups?show=kept", {}),  # with one a later message may have settled (#289)
+        ("you-follow-ups-kept-dark", "/you/follow-ups?show=kept", {"dark": True}),
+        ("you-follow-ups-snoozed", "/you/follow-ups?show=snoozed", {}),
+        ("you-follow-ups-closed", "/you/follow-ups?show=closed", {}),
+        ("follow-up-new", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {}),
+        ("follow-up-new-dark", f"/follow-ups/new?message={seeded['follow_ups']['message']}", {"dark": True}),
         ("you-style", "/you/style", {}),
         ("person-read-in-part", f"/people/{mei}", {"read_in_part": True}),
         ("person-source-gone", f"/people/{mei}", {"source_gone": True}),

@@ -79,9 +79,9 @@ def new_chats(conn, c) -> int:
 def _open_now(mine: int, theirs: int) -> str:
     """What is open with someone, by who follows it up; empty when nothing is."""
     if mine and theirs:
-        return f"Currently open: {_plural(mine, 'thing')} for you to follow up and {theirs:,} for them."
+        return f"Possibly open: {_plural(mine, 'thing')} for you to follow up and {theirs:,} for them."
     if mine or theirs:
-        return f"Currently open: {_plural(mine or theirs, 'thing')} for {'you' if mine else 'them'} to follow up."
+        return f"Possibly open: {_plural(mine or theirs, 'thing')} for {'you' if mine else 'them'} to follow up."
     return ""
 
 

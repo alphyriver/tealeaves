@@ -2,6 +2,7 @@
 Synthetic data only. Needs DATABASE_URL (see conftest.py)."""
 import os
 import re
+from datetime import datetime, timezone
 
 import pytest
 
@@ -42,11 +43,11 @@ def test_each_follow_up_leads_to_its_conversation(conn, seeded):
     from tealeaves.api import figures
     ana, sids = seeded
     assert [o["sid"] for o in figures.follow_ups(conn)] == sids
-    assert [o["sid"] for g in figures.open_with(conn, ana, "Ana") for o in g["rows"]] == sids
+    assert [o["sid"] for g in figures.open_with(conn, ana, "Ana", datetime.now(timezone.utc).date()) for o in g["rows"]] == sids
     c = _client()
     for part in (_part(c.get(f"/people/{ana}").text, 'id="follow-ups"', "</section>"),
                  _part(c.get("/you").text, 'id="follow-ups"', "</section>"),
-                 _part(c.get("/you/follow-ups").text, "<tbody>", "</tbody>")):
+                 _part(c.get("/you/follow-ups").text, '<ul class="loops wide"', "</ul>")):
         assert _links(part) == sids and GONE not in part
         assert 'Read the conversation<span class="visually-hidden"> from ' in part  # each link says which one
     assert c.get(f"/conversations/{sids[0]}").status_code == 200
@@ -88,5 +89,5 @@ def test_forgetting_someone_does_the_same(conn, seeded):
     ana, sids = seeded
     forget.forget(conn, ana)
     conn.commit()
-    assert figures.follow_ups(conn) == [] and figures.open_with(conn, ana, "Ana") == []
+    assert figures.follow_ups(conn) == [] and figures.open_with(conn, ana, "Ana", datetime.now(timezone.utc).date()) == []
     assert _client().get(f"/conversations/{sids[0]}").status_code == 404

@@ -14,7 +14,7 @@ from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 
 from tealeaves import config as cfg
-from tealeaves import db, runs, synth
+from tealeaves import db, follow_ups, runs, synth
 from tealeaves.analysis.sessions import build_sessions
 from tealeaves.analysis.stats import STATS_VERSION, rebuild_rollups
 from tealeaves.importers import telegram_desktop
@@ -92,6 +92,27 @@ def _demo_scores(conn) -> None:
               next((e for word, e in DEMO_EMOTIONS if word in body.lower()), "neutral"),
               _demo_formality(body) if sc["language"] == "en" else None, sc["language"])
              for (mid, body), sc in zip(rows, scores)])
+
+
+def _saved_follow_ups(conn, people: dict, today: date) -> dict:
+    """What the owner decided about some follow-ups (#289): one kept that a later message may have settled, one snoozed,
+    one done, and one written from a message with a date. Returns that message and the later one."""
+    def suggested(name, owner):
+        return conn.execute("""SELECT id FROM findings WHERE kind = 'open_loop' AND person_id = %s
+                               AND payload->>'owner' = %s""", (people[name][0], owner)).fetchone()[0]
+
+    def newest(name, words):
+        return conn.execute("SELECT id FROM messages WHERE chat_id = %s AND body = %s ORDER BY sent_at DESC LIMIT 1",
+                            (people[name][1], words)).fetchone()[0]
+
+    kept = follow_ups.save(conn, suggested("Darren Koh", "them"), "kept", today)["id"]
+    later = newest("Darren Koh", "noted")
+    follow_ups.possibly(conn, kept, later, "done", "local-reader", "v1", None)
+    follow_ups.save(conn, suggested("Priya Nair", "me"), "snoozed", today, today + timedelta(days=14))
+    follow_ups.save(conn, suggested("Priya Nair", "them"), "done", today)
+    message = newest("Mei Ling Tan", "yes let's do it")
+    follow_ups.write(conn, message, "Book the table for Mei's birthday", "me", "promise", today + timedelta(days=9))
+    return {"message": message, "later": later}
 
 
 def _empty(conn) -> None:
@@ -437,6 +458,7 @@ def seed(today: date | None = None) -> dict:
         analysis_log.record_finding(conn, first, "Every figure matched run 1 within its tolerance (run 2's check).", 2)
         conn.execute("UPDATE analysis_log SET created_at = now() - interval '3 days', "
                      "found_at = now() - interval '2 days' WHERE id = %s", (first,))
+        saved = _saved_follow_ups(conn, people, today)
         analysis_log.add(conn, "Do the people the reviewing model rates as warmer also get longer replies from you?",
                          "A weak link at most, a rank correlation under 0.3: reply length follows the topic more "
                          "than the person.")
@@ -446,6 +468,7 @@ def seed(today: date | None = None) -> dict:
                 "pinned_run": conn.execute("SELECT min(id) FROM analysis_runs WHERE pinned").fetchone()[0],
                 "conversation": mei_answer[1][0],
                 "event": conn.execute("SELECT id FROM annotations WHERE text = 'Trip to Kyoto'").fetchone()[0],
+                "follow_ups": saved,
                 "checks": {"polite": polite, "events": events, "model": model, "short": short, "traits": traits,
                            "reviewer": reviewer}}
 

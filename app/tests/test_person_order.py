@@ -152,4 +152,4 @@ def test_a_follow_up_whose_conversation_is_gone_says_so_on_a_line_of_its_own(con
     conn.execute("UPDATE findings SET session_id = NULL WHERE kind = 'open_loop'")
     conn.commit()
     part = _part(_client().get(f"/people/{ana}").text, "follow-ups")
-    assert '<br><span class="muted">The conversation is no longer available.</span>' in part
+    assert re.search(r'display:block">Possible follow-up</span>\s*<span class="muted">The conversation is no longer available.</span>', part)

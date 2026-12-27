@@ -19,7 +19,7 @@ from psycopg.types.json import Jsonb
 
 from .. import config as cfg
 from .. import ask as ask_store
-from .. import db, eligible, jobs
+from .. import db, eligible, follow_ups, jobs
 from ..llm import LLMError, ModelServerDown, ModelTooSlow
 from ..privacy import outbound
 from ..privacy.anonymiser import Anonymiser
@@ -45,7 +45,14 @@ SCHEMAS = {
     "open_loops": {"type": "object", "required": ["loops"], "properties": {"loops": {"type": "array", "items": {
         "type": "object", "required": ["text", "owner"],
         "properties": {"text": {"type": "string"}, "owner": {"type": "string"}, "kind": {"type": "string"},
-                       "session_ref": {"type": "string"}, "status": {"type": "string"}}}}}},
+                       "session_ref": {"type": "string"}, "status": {"type": "string"},
+                       "messages": {"type": "array", "maxItems": 3, "items": {"type": "integer"}},
+                       "due": {"type": "string"}}}}}},
+    # Whether later messages may have settled the follow-ups the owner saved (#289).
+    "follow_up_check": {"type": "object", "required": ["found"], "properties": {"found": {"type": "array", "items": {
+        "type": "object", "required": ["ref", "says", "session_ref", "message"],
+        "properties": {"ref": {"type": "string"}, "says": {"type": "string"}, "session_ref": {"type": "string"},
+                       "message": {"type": "integer"}}}}}},
     # Topics are named once and each session lists at most 3 of them by position, so the server's grammar bounds
     # the answer (#59); topics_schema() adds the batch size as the most sessions.
     "topics": {"type": "object", "required": ["topics", "sessions"], "properties": {
@@ -221,12 +228,15 @@ def _fmt_time(ts: datetime, ctx: Ctx, relative_to: datetime | None) -> str:
     return f"{local:%Y-%m-%d %a %H:%M}"
 
 
-def transcript(ctx: Ctx, rows, relative_to: datetime | None) -> str:
+def transcript(ctx: Ctx, rows, relative_to: datetime | None, numbers: dict[int, int] | None = None) -> str:
+    """The messages as a model reads them, a line each. numbers ({message id: n}) puts "#n" before a line, so that an
+    answer can name the message (#289)."""
     lines = []
     for mid, sent_at, sender, is_me, body, name, media in rows:
         who = ctx.me_name if is_me else (name or "Unknown")
         text = body if body else f"<{media or 'media'}>"
-        lines.append(f"[{_fmt_time(sent_at, ctx, relative_to)}] {who}: {text}")
+        n = f"#{numbers[mid]} " if numbers else ""
+        lines.append(f"{n}[{_fmt_time(sent_at, ctx, relative_to)}] {who}: {text}")
     return "\n".join(lines)
 
 
@@ -443,10 +453,37 @@ def _allowed_person(ctx: Ctx, person_id: int) -> bool:
 OPEN_LOOPS_MESSAGES = 120  # most messages of a conversation read for open loops, its start and end kept
 
 
+def _numbered(ctx: Ctx, sessions, start: datetime | None, bud: tb.Budget) -> tuple[dict, list, dict, dict]:
+    """The conversations as numbered transcripts that each fit the model's context (#81): a session too long for one
+    call alone keeps its first and last messages. Returns ({S-ref: session id}, the blocks, how much of each session
+    they hold, {S-ref: {number: message id}} for the messages sent)."""
+    ref_map, lines = _refs(sessions)
+    blocks, reads, messages = [], {}, {}
+    for ref, started, _p in lines:
+        whole = session_messages(ctx.conn, ref_map[ref])
+        rows = ends(whole, OPEN_LOOPS_MESSAGES)
+        numbers = {r[0]: n for n, r in enumerate(whole, 1)}
+        head = f"=== {ref} ({_fmt_time(started, ctx, start)}) ===\n"
+        kept, block = tb.keep_ends(rows, lambda rs, head=head, numbers=numbers: head + transcript(ctx, rs, start, numbers), bud)
+        blocks.append(tb.shorten(block, bud))
+        reads[ref_map[ref]] = read_counts(len(whole), len(rows), len(kept), cut=blocks[-1] != block)
+        messages[ref] = {numbers[r[0]]: r[0] for r in kept}
+    return ref_map, blocks, reads, messages
+
+
 def job_open_loops(ctx: Ctx, scope: dict) -> dict:
+    """What is open with a person, made again from the last days' conversations; then, for the follow-ups the owner
+    saved, whether they are among those found and whether later messages may have settled them (#289)."""
     pid = scope["person_id"]
     if not _allowed_person(ctx, pid):
         return {"skipped": "not tracked or excluded"}
+    out = _find_open_loops(ctx, pid)
+    known = follow_ups.match(ctx.conn, pid)
+    looked, settled = _check_saved(ctx, pid)
+    return out | ({"known": known} if known else {}) | ({"checked": looked, "possibly_settled": settled} if looked else {})
+
+
+def _find_open_loops(ctx: Ctx, pid: int) -> dict:
     version, template = load_prompt("open_loops")
     start, end = _window(ctx, int(ctx.c.get("analysis.open_loops_window_days") or 90))
     sessions = _person_sessions(ctx, pid, start, end)
@@ -457,20 +494,9 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
                supersede_prefix=f"open_loops|person:{pid}|", rows=[])
         return {"person_id": pid, "loops": 0}
     sessions, chosen = _pick(ctx, "open_loops", sessions, None)
-    ref_map, lines = _refs(sessions)
-    other = _name(ctx, pid)
-    system = fill(template, owner=ctx.me_name, other=other)
+    system = fill(template, owner=ctx.me_name, other=_name(ctx, pid))
     bud = ctx.budget("open_loops", system)
-    # Chunk the transcripts by tokens so each call fits the model's context (#81); a session too long for one
-    # call alone keeps its first and last messages.
-    blocks, reads = [], {}
-    for ref, started, _p in lines:
-        whole = session_messages(ctx.conn, ref_map[ref])
-        rows = ends(whole, OPEN_LOOPS_MESSAGES)
-        head = f"=== {ref} ({_fmt_time(started, ctx, start)}) ===\n"
-        kept, block = tb.keep_ends(rows, lambda rs, head=head: head + transcript(ctx, rs, start), bud)
-        blocks.append(tb.shorten(block, bud))
-        reads[ref_map[ref]] = read_counts(len(whole), len(rows), len(kept), cut=blocks[-1] != block)
+    ref_map, blocks, reads, messages = _numbered(ctx, sessions, start, bud)
     shortened = sum(map(in_part, reads.values()))
     chunks = ["\n\n".join(blocks[i] for i in idx) for idx in tb.pack(blocks, bud)]
     loops, route, model = [], "local", ctx.llm.local_alias
@@ -482,21 +508,60 @@ def job_open_loops(ctx: Ctx, scope: dict) -> dict:
         fit["chosen"] = chosen
     rows = []
     for lp in loops:
-        sid = ref_map.get(str(lp.get("session_ref", "")).strip())
+        ref = str(lp.get("session_ref", "")).strip()
+        sid = ref_map.get(ref)
         if sid is None:
             continue  # no evidence, dropped
         owner = "me" if str(lp.get("owner")).lower() in ("me", "self", ctx.me_name.lower()) else "them"
+        named = [messages[ref][n] for n in lp.get("messages") or [] if isinstance(n, int) and n in messages[ref]]
+        due = follow_ups.day(lp.get("due"))
         rows.append({"person_id": pid, "session_id": sid, "window_start": start, "window_end": end,
                      "route": route, "model": model, "prompt_version": version,
                      "input_ref": {"session_ids": list(ref_map.values()), "fit": fit, "read": reads[sid]},
                      "payload": {"text": lp.get("text"), "owner": owner, "kind": lp.get("kind", "promise"),
-                                 "status": lp.get("status", "open") if lp.get("status") in ("open", "done", "dropped") else "open"}})
+                                 "status": lp.get("status", "open") if lp.get("status") in ("open", "done", "dropped") else "open",
+                                 **({"messages": named} if named else {}), **({"due": due.isoformat()} if due else {})}})
     _still_there(ctx, ref_map.values())
     _store(ctx, kind="open_loop", job_key=_job_key("open_loops", f"person:{pid}", "rolling", model, version),
            supersede_prefix=f"open_loops|person:{pid}|", rows=rows)
     return {"person_id": pid, "loops": len(rows), "read": read_totals(list(reads.values())),
             "fit": f"{len(chunks)} call{'s' if len(chunks) != 1 else ''}"
             + (f", {shortened} long conversation{'s' if shortened != 1 else ''} read in part" if shortened else "")}
+
+
+def _check_saved(ctx: Ctx, pid: int) -> tuple[int, int]:
+    """Read what was said since each saved follow-up of this person was last looked at, however long ago that is, and link
+    a message that may have settled it. The follow-up itself stays as the owner left it. Returns (how many follow-ups
+    were looked at, how many may be settled)."""
+    saved = follow_ups.to_check(ctx.conn, pid)
+    since = min((u["checked_to"] for u in saved), default=None)
+    sessions = [s for s in _person_sessions(ctx, pid, None, None)
+                if since and ctx.conn.execute("SELECT ended_at > %s FROM sessions WHERE id = %s", (since, s[0])).fetchone()[0]]
+    if not sessions:
+        return 0, 0
+    version, template = load_prompt("follow_up_check")
+    listing = "Follow-ups:\n" + "\n".join(
+        f"F{n} ({'me' if u['mine'] else 'them'}, {_fmt_time(u['from'] or u['checked_to'], ctx, sessions[0][1])}): {u['text']}"
+        for n, u in enumerate(saved, 1)) + "\n\n"
+    system = fill(template, owner=ctx.me_name, other=_name(ctx, pid)) + "\n\n" + listing.rstrip()
+    bud = ctx.budget("open_loops", system, "follow_up_check")
+    ref_map, blocks, _reads, messages = _numbered(ctx, sessions, sessions[0][1], bud)
+    found: list[tuple] = []
+    model = ctx.llm.local_alias
+    for idx in tb.pack(blocks, bud):
+        res, _route, model = ctx.run("open_loops", system, "\n\n".join(blocks[i] for i in idx), [pid],
+                                     schema="follow_up_check", session_ids=ref_map.values())
+        for f in res.get("found", []):
+            ref, n = str(f.get("ref", "")).strip(), f.get("message")
+            mid = messages.get(str(f.get("session_ref", "")).strip(), {}).get(n) if isinstance(n, int) else None
+            if mid is not None and ref[:1] == "F" and ref[1:].isdigit() and 1 <= int(ref[1:]) <= len(saved):
+                found.append((saved[int(ref[1:]) - 1]["id"], mid, str(f.get("says"))))
+    _still_there(ctx, ref_map.values())
+    settled = {uid for uid, mid, says in found
+               if follow_ups.possibly(ctx.conn, uid, mid, says, model, version, ctx.run_id)}
+    to = ctx.conn.execute("SELECT max(ended_at) FROM sessions WHERE id = ANY(%s)", (list(ref_map.values()),)).fetchone()[0]
+    follow_ups.checked(ctx.conn, [u["id"] for u in saved], to)
+    return len(saved), len(settled)
 
 
 # ---------------------------------------------------------------- topics

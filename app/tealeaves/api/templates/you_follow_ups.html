@@ -1,13 +1,17 @@
-{% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_coverage.html" import loop_read %}{% from "_conversation.html" import read_it %}{% from "_follow_ups.html" import how_found %}
+{% extends "base.html" %}{% from "_pager.html" import pager %}{% from "_follow_ups.html" import decided, follow_up, how_found %}
 {% block title %}Your follow-ups{% endblock %}
 {% block crumb %}<p class="crumb"><a href="/you">You</a> / Your follow-ups</p>{% endblock %}
-{% block body %}
-<p class="key">{{ how_found() }}</p>
-<nav class="picker wide" aria-label="Show"><a href="/you/follow-ups"{% if not show %} aria-current="page"{% endif %}>All {{ '{:,}'.format(counts.values()|sum) }}</a>{% for key, name in kinds.items() %}<a href="/you/follow-ups?show={{ key }}"{% if show == key %} aria-current="page"{% endif %}>{{ name }} {{ '{:,}'.format(counts[key]) }}</a>{% endfor %}</nav>
-<table class="phone-rows" aria-label="{{ kinds[show] if show else 'Your follow-ups' }}">
-<thead><tr><th scope="col">What</th><th scope="col">With</th><th scope="col">Next step</th><th scope="col">Conversation</th></tr></thead>
-<tbody>{% for o in rows %}<tr><td class="lead">{{ o.text }}{{ loop_read(o.read) }}<br>{{ read_it(o.sid, o.at) }}</td><td class="name" data-label="With"><a href="/people/{{ o.pid }}">{{ o.name }}</a></td><td data-label="Next step">{{ 'You' if o.mine else o.name }}</td><td class="when" data-label="Conversation">{{ o.at.strftime('%-d %b %Y') if o.at else '' }}</td></tr>
-{% else %}<tr><td colspan=4 class="muted">Nothing is left open here.</td></tr>{% endfor %}</tbody>
-</table>
+{% block body %}{% set back = '/you/follow-ups' ~ ('?' ~ {'show': show, 'page': page if page > 1 else ''}|dictsort|selectattr(1)|list|urlencode if show or page > 1) %}
+{% set KEYS = {'kept': 'What you kept, the nearest date first. It stays until you close it: a later run never changes it. Where a later message may have settled one, it says so and leaves the choice to you.',
+  'snoozed': 'These come back to Kept by you on their day.', 'closed': 'Done, handled elsewhere or dismissed, the latest first. They aren\'t suggested again.'} %}
+{% set EMPTY = {'kept': 'Nothing kept yet. Keep a suggestion, or press Follow up beside a message in a conversation.',
+  'snoozed': 'Nothing is snoozed.', 'closed': 'Nothing is closed yet.'} %}
+{{ decided(decision, back) }}
+<p class="key">{{ KEYS[show] if show in KEYS else how_found() }}</p>
+{% macro tab(key, name, n) %}<a href="/you/follow-ups{{ '?show=' ~ key if key }}"{% if show == key %} aria-current="page"{% endif %}>{{ name }} {{ '{:,}'.format(n) }}</a>{% endmacro %}
+<nav class="picker wide" aria-label="Show">{{ tab('', 'All suggestions', counts.values()|sum) }}{% for key, name in kinds.items() %}{{ tab(key, name, counts[key]) }}{% endfor %}{% for key, name in shows.items() %}{{ tab(key, name, saved[key]) }}{% endfor %}</nav>
+<ul class="loops wide" aria-label="{{ kinds[show] or shows[show] or 'All suggestions' }}">
+{% for o in rows %}{{ follow_up(o, back, tomorrow) }}
+{% else %}<li class="none muted">{{ EMPTY[show] if show in EMPTY else 'Nothing is left open here.' }}</li>{% endfor %}</ul>
 {% if total %}{{ pager('/you/follow-ups', page, pages, first, last, total, {'show': show}) }}{% endif %}
 {% endblock %}

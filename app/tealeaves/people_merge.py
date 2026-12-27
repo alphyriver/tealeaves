@@ -5,7 +5,7 @@ same contact arriving through the Telegram pull or a JSON export (a numeric id) 
 Merging moves everything from one person onto the other and deletes the emptied one.
 
 What moves: their handles (so later imports from either source land on the kept person), messages, chats,
-group memberships, conversation summaries, life events and pseudonyms (both names stay anonymised), and their
+group memberships, conversation summaries, life events, saved follow-ups and pseudonyms (both names stay anonymised), and their
 profile picture when the kept person has none (an excluded person keeps none).
 What is rebuilt: the profile made from summaries (topics, labels, open loops) and the counted figures, since
 both were worked out for each person separately. The other person's VictoriaMetrics series are the caller's
@@ -124,6 +124,7 @@ def merge(conn, keep: int, gone: int, name: str | None = None) -> dict:
                 "UPDATE findings SET person_id = %(k)s WHERE person_id = %(g)s",
                 "UPDATE reactions SET person_id = %(k)s WHERE person_id = %(g)s",
                 "UPDATE annotations SET person_id = %(k)s WHERE person_id = %(g)s",
+                "UPDATE follow_ups SET person_id = %(k)s WHERE person_id = %(g)s",
                 "UPDATE pseudonyms SET person_id = %(k)s WHERE person_id = %(g)s",
                 "DELETE FROM metric_rollups WHERE person_id IN (%(k)s, %(g)s)",
                 "DELETE FROM metric_rollups_history WHERE person_id = %(g)s",

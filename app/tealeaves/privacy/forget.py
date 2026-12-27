@@ -7,7 +7,7 @@ What goes:
   conversations' summaries and embeddings (they read those messages); the group's conversations are
   rebuilt from what is left;
 - questions asked about them, and questions whose answers read a conversation they were in;
-- their profile picture, findings, rollups, pseudonyms, annotations, graph edges, chat memberships and
+- their profile picture, findings, the follow-ups you saved with them, rollups, pseudonyms, annotations, graph edges, chat memberships and
   waiting jobs about them;
 - check items that show them or a group conversation they wrote in, and the requests on the Requests page made from
   their conversations or showing their stand-in, waiting or decided (outbound.purge_previews, #275). The outbound
@@ -88,6 +88,7 @@ def forget(conn, pid: int) -> dict:
         jobs.enqueue(conn, "post_import", {"chat_ids": sorted(groups), "reason": "forget"}, priority=10)
 
     for sql in ("DELETE FROM findings WHERE person_id = %(p)s",
+                "DELETE FROM follow_ups WHERE person_id = %(p)s",  # what you decided about theirs (#289)
                 "DELETE FROM check_items WHERE %(p)s = ANY(person_ids)",  # pairs and labels that show them (#50)
                 # and those of a group conversation with their messages in it (#275)
                 "DELETE FROM check_items WHERE session_id = ANY(%(s)s)",

@@ -7,9 +7,9 @@
 <h2>Messages</h2>
 {% if conv.lines %}
 <ol class="transcript">
-{% for m in conv.lines %}<li class="{{ 'me' if m.me }}"><span class="at">{{ m.at.strftime('%H:%M') }}</span>
+{% for m in conv.lines %}<li id="m{{ m.id }}" class="{{ 'me' if m.me }}"><span class="at">{{ m.at.strftime('%H:%M') }}</span>
 <span class="who">{{ 'You' if m.me else (m.who or 'Unknown') }}</span>
-<span class="text">{% if m.text %}{{ m.text }}{% else %}<span class="muted">{{ m.media or 'media' }}</span>{% endif %}</span></li>{% endfor %}
+<span class="text">{% if m.text %}{{ m.text }}{% else %}<span class="muted">{{ m.media or 'media' }}</span>{% endif %}</span>{% if conv.person_id and not conv.group %}<a class="fu-new" href="/follow-ups/new?message={{ m.id }}">Follow up<span class="visually-hidden"> on the message of {{ m.at.strftime('%H:%M') }}</span></a>{% endif %}</li>{% endfor %}
 </ol>
 {{ pager(request.url.path, conv.page, conv.pages, conv.first, conv.last, conv.total) }}
 {% else %}

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 import logging
 import re
-from datetime import datetime
+from datetime import datetime, timedelta
 from urllib.parse import parse_qs, quote_plus, urlencode
 from zoneinfo import ZoneInfo
 
@@ -15,7 +15,8 @@ from ...analysis.sessions import SUMMARY_READ
 from ...metrics import push
 from ...privacy import forget as forget_store
 from .. import figures, overview
-from .shared import _go, _int_or_none, _page_of, render, TRACKED_PEOPLE
+from .follow_ups import note as decision_note
+from .shared import _go, _int_or_none, _page_of, _today, render, TRACKED_PEOPLE
 
 log = logging.getLogger(__name__)
 router = APIRouter()
@@ -348,7 +349,7 @@ def person(request: Request, pid: int):
         topics = [p for (p,) in conn.execute(
             """SELECT payload FROM findings WHERE kind = 'topic' AND person_id = %s AND superseded_by IS NULL
                ORDER BY (payload->>'count')::int DESC, payload->>'name' LIMIT 12""", (pid,)).fetchall()]
-        follow_ups = figures.open_with(conn, pid, row[1])
+        follow_ups = figures.open_with(conn, pid, row[1], _today(conn))
         label = conn.execute(
             """SELECT payload, confidence, created_at FROM findings
                WHERE kind = 'label' AND person_id = %s AND superseded_by IS NULL
@@ -388,6 +389,7 @@ def person(request: Request, pid: int):
         emotions = figures.emotions(conn, pid)
         checked = check_status.person_lines(conn, tz)
         note = _people_note(conn, c, request)
+        decision = decision_note(conn, request)
     traits = _traits(label[0]) if label else []
     five = [(t["name"], round(t["local"] if t["local"] is not None else t["reviewer"], 1))
             for t in (readings or {}).get("five", [])]
@@ -403,10 +405,10 @@ def person(request: Request, pid: int):
         "label_made": label[2] if label else None,
         "traits": traits, "traits_span": _span([(t["name"], t["score"]) for t in traits]), "five_span": _span(five),
         "monthly": monthly, "together": together, "events": events, "clock": when, "give": give,
-        "split": split, "today": today, "made": made, "readings": readings, "tie": tie, "wording": words,
+        "split": split, "today": today, "tomorrow": today + timedelta(days=1), "made": made, "readings": readings, "tie": tie, "wording": words,
         "emotions": emotions, "checked": checked,
     }
-    return render(request, "person.html", p=profile, note=note)
+    return render(request, "person.html", p=profile, note=note, decision=decision)
 
 
 @router.get("/people/{pid}/photo")

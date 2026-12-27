@@ -169,6 +169,8 @@ def delete(conn, chat_id: int, keep_out: bool = True, delete_people: bool = True
         conn.execute("DELETE FROM messages WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM sessions WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM findings WHERE chat_id = %s", (chat_id,))
+        # What you decided about its follow-ups goes with it; the chat's row stays as a stub, so it doesn't cascade (#289).
+        conn.execute("DELETE FROM follow_ups WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM metric_rollups WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM metric_rollups_history WHERE chat_id = %s", (chat_id,))
         conn.execute("DELETE FROM chat_members WHERE chat_id = %s", (chat_id,))

@@ -156,6 +156,19 @@ label { cursor: pointer; }
 .loops li { font: 1.05rem/1.5 var(--serif); padding: 0.35rem 0 0.35rem 1.4rem; position: relative; }
 .loops li::before { content: ""; position: absolute; left: 0.2rem; top: 0.85em; width: 0.55rem; height: 0.55rem; border: 1.5px solid var(--hojicha); border-radius: 50%; }
 .loops li.theirs::before { background: var(--hojicha); }
+/* What you decide about a follow-up (#289): your choices under it, what you decided, and a message that may settle it. */
+.loops li.none::before { display: none; }
+.fu-acts { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 0.4rem 0.75rem; margin: 0.35rem 0 0.5rem; font: 0.9rem/1.5 var(--sans); }
+.fu-acts > form { display: flex; flex-wrap: wrap; gap: 0.4rem; margin: 0; }
+.fu-acts button, .fu-later button { font-size: 0.85rem; padding: 0.3rem 0.7rem; min-height: 34px; }
+.fu-acts > .folded { margin: 0; }
+.fu-acts > .folded[open] { flex-basis: 100%; }
+.fu-date { display: flex; flex-wrap: wrap; gap: 0.4rem 0.6rem; align-items: center; margin: 0.4rem 0; }
+.fu-said { display: flex; flex-wrap: wrap; align-items: center; gap: 0.25rem 0.6rem; margin: 0.2rem 0; }
+.fu-later { margin: 0.4rem 0; padding: 0.5rem 0.75rem; border-left: 3px solid var(--hojicha); background: var(--paper-deep); font: 0.9rem/1.5 var(--sans); }
+.fu-later p { margin: 0 0 0.4rem; } .fu-later form { margin: 0; }
+.fu-new { display: inline-block; font-size: 0.85rem; line-height: 24px; }  /* tall enough to press (WCAG 2.2, 2.5.8) */
+.transcript li:target { background: var(--paper-deep); }
 .loops li > .muted:last-child { font: 0.85rem/1.5 var(--sans); }
 /* 24 px high and clear of the links above and below it, so that it can be pressed without hitting them (WCAG 2.5.8). */
 .read-it { display: inline-block; margin: 0.25rem 0; font: 0.85rem/1.5rem var(--sans); }
@@ -808,7 +821,7 @@ table.regression tr.broken td:first-child { color: var(--ume); font-weight: 600;
 .ask-q { font-style: italic; }
 .answer { max-width: 45rem; }
 .transcript { list-style: none; margin: 0 0 1rem; padding: 0; border-top: 1px solid var(--ink); }
-.transcript li { display: grid; grid-template-columns: 3.5rem 8rem minmax(0, 1fr); gap: 0.25rem 1rem; padding: 0.45rem 0; border-bottom: 1px solid var(--vein); align-items: baseline; }
+.transcript li { display: grid; grid-template-columns: 3.5rem 8rem minmax(0, 1fr) auto; scroll-margin-top: 5rem; gap: 0.25rem 1rem; padding: 0.45rem 0; border-bottom: 1px solid var(--vein); align-items: baseline; }
 .transcript .at { font-size: 0.85rem; color: var(--ink-soft); }
 .transcript .who { font-size: 0.9rem; color: var(--hojicha); overflow-wrap: anywhere; }
 .transcript .me .who { color: var(--sencha); }
@@ -816,7 +829,10 @@ table.regression tr.broken td:first-child { color: var(--ume); font-weight: 600;
 @media (max-width: 760px) {
   .askform .span2 { grid-column: auto; }
   .asked li { grid-template-columns: minmax(0, 1fr); }
-  .transcript li { grid-template-columns: 3rem minmax(0, 1fr); }
+  .transcript li { grid-template-columns: 3rem minmax(0, 1fr) auto; }
+  .transcript .text { order: 1; }
+  .fu-new, .fu-acts button, .fu-later button { min-height: 44px; }
+  .fu-new { display: inline-flex; align-items: center; }
   .transcript .text { grid-column: 1 / -1; }
 }
 
