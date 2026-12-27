@@ -913,7 +913,7 @@ for _old, _new in tokens.RETIRED_TOOLS.items():
 
 FAILED_TOKENS = 20         # wrong or missing tokens from one address in FAILED_WINDOW, then that address waits (#211)
 FAILED_WINDOW = 15 * 60    # seconds, as for password tries
-TURNED_OFF = "turned off"
+TURNED_OFF = "turned off"  # a token that worked once and no longer does
 
 
 class TokenAuth:
@@ -940,7 +940,7 @@ class TokenAuth:
         return recent
 
     def _who(self, value: str) -> tokens.Caller | str | None:
-        """The token's caller, None for one nobody has, or TURNED_OFF for the server token when it doesn't work."""
+        """The token's caller, None for one nobody has, or TURNED_OFF for one that worked once (#462)."""
         if tokens.server_token_matches(value, self.server_token()):  # read at each call: the file can change (#374)
             with db.tx() as conn:
                 if not cfg.Config.load(conn).get("mcp.server_token", True):  # turned off on the Apps page (#372)
@@ -949,7 +949,7 @@ class TokenAuth:
         if not value.startswith(tokens.PREFIX):
             return None
         with db.tx() as conn:
-            return tokens.lookup(conn, value)
+            return tokens.lookup(conn, value) or (TURNED_OFF if tokens.stopped(conn, value) else None)
 
     async def __call__(self, scope, receive, send):
         if scope["type"] != "http" or scope.get("path") == "/healthz":
