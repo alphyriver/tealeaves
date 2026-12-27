@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 
-from ... import ask as ask_store, config as cfg, db, eligible, llm as llm_client, schedules
+from ... import ask as ask_store, config as cfg, db, embedding, llm as llm_client, schedules
 from ...privacy import gate
 from .shared import _int_or_none, render, _tz_name
 from .status import _gpu_paused
@@ -23,20 +23,6 @@ def _ask_people(conn) -> list[tuple[int, str]]:
              AND id IS DISTINCT FROM %s ORDER BY lower(display_name), id""", (db.me_person_id(conn),)).fetchall()
 
 
-def _ask_coverage(conn) -> tuple[int, int, int]:
-    """(conversations a question can reach, summarised conversations that may be searched, summarised ones left out
-    because their chat or person is kept out): a summary is reachable once embedded."""
-    embed = llm_client.embed_alias(cfg.Config.load(conn))
-    return conn.execute(
-        f"""SELECT count(e.id) FILTER (WHERE {eligible.CONVERSATION}), count(*) FILTER (WHERE {eligible.CONVERSATION}),
-                   count(*) FILTER (WHERE NOT {eligible.CONVERSATION})
-           FROM findings f JOIN sessions s ON s.id = f.session_id JOIN chats ch ON ch.id = s.chat_id
-           LEFT JOIN persons p ON p.id = ch.counterpart_person_id
-           LEFT JOIN embeddings e ON e.scope = 'session' AND e.ref_id = f.session_id AND e.model = %s
-                AND e.finding_id = f.id
-           WHERE f.kind = 'summary' AND f.superseded_by IS NULL""", (embed,)).fetchone()
-
-
 @router.get("/ask", response_class=HTMLResponse)
 def ask_page(request: Request, error: str | None = None, deleted: str | None = None):
     return _ask_form(request, error=error, deleted=deleted)
@@ -49,14 +35,18 @@ def _ask_form(request: Request, error: str | None = None, deleted: str | None = 
         tz = ZoneInfo(_tz_name(conn))
         rows, total = ask_store.recent(conn), ask_store.count(conn)
         people = _ask_people(conn)
-        reachable, summarised, kept_out = _ask_coverage(conn)
+        c = cfg.Config.load(conn)
+        alias, indexing = llm_client.embed_alias(c), c.get("analysis.embeddings", True)
+        reachable, summarised, kept_out = ask_store.coverage(conn, alias)
+        replaced = reachable < summarised and embedding.being_replaced(conn, alias)
         # questions run on the GPU queue: while a one-off job holds it, say so where a question waits
         hold = _gpu_paused(conn, tz) if any(r["state"] == "waiting" for r in rows) else None
-        refused = gate.embedding_refused(conn, cfg.Config.load(conn))  # nothing is sent to the embedding model (#408)
+        refused = gate.embedding_refused(conn, c)  # nothing is sent to the embedding model (#408)
     for r in rows:
         r["asked"] = r["asked"].astimezone(tz)
     page = render(request, "ask.html", rows=rows, total=total, people=people, reachable=reachable,
-                  summarised=summarised, kept_out=kept_out, error=error, deleted=deleted, hold=hold, refused=refused,
+                  summarised=summarised, kept_out=kept_out, replaced=replaced, indexing=indexing, refused=refused, error=error,
+                  deleted=deleted, hold=hold,
                   form=draft or {"q": "", "person": "", "date_from": "", "date_to": ""})
     page.status_code = status
     return page
@@ -104,7 +94,9 @@ def ask_question(request: Request, qid: int):
         convs = ask_store.conversations(conn, q["read"])
         ahead = ask_store.jobs_ahead(conn, q["job_id"]) if q["state"] == "waiting" else 0
         hold = _gpu_paused(conn, tz) if q["state"] == "waiting" else None
-        hours = schedules.analysis(cfg.Config.load(conn), datetime.now(tz)) if q["state"] == "waiting" else None
+        c = cfg.Config.load(conn)
+        hours = schedules.analysis(c, datetime.now(tz)) if q["state"] == "waiting" else None
+        indexing, refused = c.get("analysis.embeddings", True), gate.embedding_refused(conn, c)
     q["asked"] = q["asked"].astimezone(tz)
     if q["answered"]:
         q["answered"] = q["answered"].astimezone(tz)
@@ -113,7 +105,8 @@ def ask_question(request: Request, qid: int):
     cited = [convs[s] for s in q["cited"] if s in convs]
     others = sorted((c for s, c in convs.items() if s not in q["cited"]), key=lambda c: c["started"])
     return render(request, "ask_question.html", q=q, cited=cited, others=others,
-                  missing=len(q["read"]) - len(convs), ahead=ahead, hold=hold, hours=hours, tz=str(tz))
+                  missing=len(q["read"]) - len(convs), ahead=ahead, hold=hold, hours=hours, tz=str(tz), indexing=indexing,
+                  refused=refused)
 
 
 @router.post("/ask/{qid}/delete")

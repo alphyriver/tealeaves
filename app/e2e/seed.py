@@ -438,12 +438,15 @@ def seed(today: date | None = None) -> dict:
              json.dumps({key: demo.of("Priya Nair")[0][key] for key in ("summary", "mood", "topics")}))).fetchone()[0]
         conn.execute("UPDATE findings SET superseded_by = %s WHERE id = %s", (newer, priya_read[0][1]))
         # Every current summary is indexed for search, as the worker's embedding job leaves them (made-up vectors).
+        embedder = conn.execute("""INSERT INTO embedding_models (name, revision, current_since, alias)
+                                   VALUES ('ollama/bge-m3', '790764642607', now(), 'local-embed') RETURNING id""").fetchone()[0]
         for i, (sid, fid) in enumerate(conn.execute(
                 "SELECT session_id, id FROM findings WHERE kind = 'summary' AND superseded_by IS NULL ORDER BY id")):
             vector = [0.0] * 1024
             vector[i % 1024] = 1.0
-            conn.execute("""INSERT INTO embeddings (scope, ref_id, model, vector, finding_id)
-                            VALUES ('session', %s, 'local-embed', %s, %s)""", (sid, json.dumps(vector), fid))
+            conn.execute("""INSERT INTO embeddings (scope, ref_id, model, vector, finding_id, embedding_model_id)
+                            VALUES ('session', %s, 'local-embed', %s, %s, %s)""",
+                         (sid, json.dumps(vector), fid, embedder))
         waiting = conn.execute(
             """INSERT INTO jobs (queue, type, scope, dedupe_key, priority) VALUES ('gpu', 'ask', '{"question_id": 2}',
                'ask|{"question_id": 2}', 25) RETURNING id""").fetchone()[0]
