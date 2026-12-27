@@ -144,7 +144,7 @@ def test_no_or_short_secret_means_no_sign_in(app, secrets):
     (secrets / "admin_password").unlink()
     r = client(app).post("/sign-in", data={"username": "admin", "password": ""})
     assert r.status_code == 401
-    assert "has no password yet" in client(app).get("/sign-in").text
+    assert "has no password of at least 12 characters" in client(app).get("/sign-in").text
     (secrets / "admin_password").write_text("short")
     assert client(app).post("/sign-in", data={"username": "admin", "password": "short"}).status_code == 401
 

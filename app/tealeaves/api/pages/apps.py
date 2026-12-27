@@ -137,6 +137,7 @@ def _apps(request: Request, created: dict | None = None, error: str | None = Non
                       last_call=_since_words(last.astimezone(tz), now).lower() if last else None,
                       address=address, guessed=guessed, mcp_on=c.get("mcp.enabled", True),
                       server_token=bool(cfg.read_secret("mcp_token", required=False)),
+                      server_token_on=bool(c.get("mcp.server_token", True)), server_token_env=c.env.get("mcp.server_token"),
                       server_used=_since_words(server_used.astimezone(tz) if server_used else None, now),
                       server_scope=tokens.scope_label(tokens.SERVER_TOOLS),
                       tools=tokens.TOOLS, check_tools={**tokens.TEXT_TOOLS, **tokens.CHECK_TOOLS}, presets=tokens.PRESETS,
@@ -202,6 +203,21 @@ def apps_revoke(tid: int):
         name = tokens.revoke(conn, tid)
     msg = (f'Token "{name}" revoked. Apps using it are refused from now on.' if name
            else "That token was already revoked.")
+    return RedirectResponse("/apps?msg=" + quote_plus(msg) + "#tokens", status_code=303)
+
+
+@router.post("/apps/server-token")
+async def apps_server_token(request: Request):
+    """Turn the server token off or on (#372). The MCP server looks at each call, so it holds from the next one."""
+    on = (await request.form()).get("on") == "1"
+    with db.tx() as conn:
+        try:
+            cfg.set_ui_setting(conn, "mcp.server_token", on)
+        except ValueError as e:
+            return RedirectResponse("/apps?error=" + quote_plus(f"{str(e)[:1].upper()}{str(e)[1:]}.") + "#tokens",
+                                    status_code=303)
+    msg = ("The server token works again." if on
+           else "The server token is off. Apps using it are refused from now on.")
     return RedirectResponse("/apps?msg=" + quote_plus(msg) + "#tokens", status_code=303)
 
 

@@ -633,7 +633,7 @@ def test_only_a_token_given_the_check_tools_can_use_them(conn, keys):
     for name in tokens.CHECK_TOOLS:
         with pytest.raises(ToolError, match="may not use"):
             anyio.run(go, reader, name, {})
-    auth = server.TokenAuth(None, server_token="server-secret", per_minute=5)
+    auth = server.TokenAuth(None, server_token=lambda: "server-secret", per_minute=5)
     assert not set(tokens.CHECK_TOOLS) & set(auth._who("server-secret").scope)
     res = anyio.run(go, _caller(conn), "check_list", {})
     assert not res.is_error

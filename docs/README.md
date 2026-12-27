@@ -10,7 +10,7 @@ folder to your first imported chats. The guides cover the rest, one at a time.
 | [Requirements](install/requirements.md) | What the machine needs |
 | [Installing with Docker Compose](install/install.md) | Four steps from an empty folder to the sign-in page |
 | [First steps](install/first-steps.md) | Importing your first chats, who to track, turning on backups |
-| [Settings and secrets](install/settings.md) | Every line in `.env`, and the files in `secrets/` |
+| [Settings and keys](install/settings.md) | Every line in `.env`, and keeping the install in git |
 | [Updating](install/updating.md) | Moving to a new release, and checking where an image came from |
 | [Local models](install/local-models.md) | The bundled Ollama, your own model server, running without a GPU, comparing models, speed |
 | [An older install](install/older-installs.md) | Updating or moving one that uses `app/docker-compose.yml` |

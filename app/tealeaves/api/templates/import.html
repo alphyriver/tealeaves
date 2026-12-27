@@ -5,10 +5,19 @@
 <h2 id="telegram">Telegram</h2>
 {{ problems(paused, 'telegram') }}
 {% if not creds %}
-<div class="card"><b>Telegram API access isn't set up.</b>
-<p>Create an app at <a href="https://my.telegram.org/apps" rel="noreferrer">my.telegram.org</a> (any name; platform "Other"),
-then save its <i>api_id</i> and <i>api_hash</i> as the secrets <code>telegram_api_id</code> and <code>telegram_api_hash</code>,
-next to <code>session.key</code>, and restart the app. Until then, chats come in as uploaded exports only.</p></div>
+<p><b>Telegram API access isn't set up.</b> Telegram gives each app that reads chats two keys of its own. Until this server has them, chats come in as uploaded exports only.</p>
+<p>{% for name, state in keys.items() %}<code>{{ name }}</code> {% if state == 'found' %}<span class="tag agree">Found</span>{% elif state == 'wrong' %}<span class="tag">Not a number</span>{% else %}<span class="tag">Not found</span>{% endif %}{{ ' ' if not loop.last }}{% endfor %}</p>
+<ol class="numbered">
+<li><p>Create an app at <a href="https://my.telegram.org/apps" rel="noreferrer">my.telegram.org</a>, with any name and the platform "Other". It then shows an <i>api_id</i>, which is a number, and an <i>api_hash</i>.</p></li>
+<li><div><p>On the server, open <code>.env</code> in the folder with your <code>docker-compose.yml</code>. Fill in these two lines, and remove the <code>#</code> in front of them.</p>
+<pre>TELEGRAM_API_ID=your api_id
+TELEGRAM_API_HASH=your api_hash</pre></div></li>
+<li><div><p>In the same folder, run:</p>
+<pre>docker compose up -d</pre></div></li>
+<li><p><a href="/import#telegram">Load this page again.</a> It should ask for your phone number.</p></li>
+</ol>
+<details class="folded"><summary>If you run app/docker-compose.yml</summary>
+<p>That file reads keys from files. Put the <i>api_id</i> in <code>app/secrets/telegram_api_id</code> and the <i>api_hash</i> in <code>app/secrets/telegram_api_hash</code>, then run <code>docker compose restart api importer</code> in <code>app/</code>.</p></details>
 {% elif step == 'logged_in' %}
 <div id="pulls" data-key="pulls">
 <div class="addrow"><p><span class="tag agree">Connected</span>

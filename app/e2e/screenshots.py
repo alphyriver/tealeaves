@@ -19,7 +19,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 WIDTHS = {"desktop": (1280, 900), "phone": (390, 844)}
-TELEGRAM = {"state": "logged_in"}  # what the stood-in Telegram account says, changed between pages
+TELEGRAM = {"state": "logged_in", "keys": None}  # what the stood-in Telegram account says, changed between pages
 
 
 def _secrets(folder: Path) -> None:
@@ -32,7 +32,9 @@ def _secrets(folder: Path) -> None:
 
 def _stand_in_telegram() -> None:
     from tealeaves import telegram_account as tg
-    tg.api_credentials = lambda: (1, "demo")
+    real_keys = tg.api_keys
+    tg.api_keys = lambda: TELEGRAM["keys"] or real_keys()
+    tg.api_credentials = lambda: None if TELEGRAM["keys"] else (1, "demo")
     tg.state = lambda store: TELEGRAM["state"]
     real_load = tg.DbStore.load
 
@@ -126,6 +128,13 @@ def _backup(state: str) -> None:
             conn.execute("""INSERT INTO backups (status, started_at, finished_at, error)
                             VALUES ('failed', now() - interval '20 minutes', now() - interval '19 minutes',
                                     'pg_dump or age stopped with exit 1')""")
+
+
+def _server_token(on: bool) -> None:
+    """Whether the server token works, as its button on the Apps page sets it (#372)."""
+    from tealeaves import config as cfg, db
+    with db.tx() as conn:
+        cfg.set_ui_setting(conn, "mcp.server_token", on)
 
 
 def _gpu_hold(on: bool) -> None:
@@ -436,6 +445,10 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("import-dark", "/import", {"telegram": "logged_in", "dark": True}),
         ("import-nightly", "/import", {"telegram": "logged_in", "new_chats": True}),
         ("import-not-connected", "/import", {"telegram": "logged_out"}),
+        ("import-no-keys", "/import", {"telegram": "logged_out", "telegram_keys": {
+            "TELEGRAM_API_ID": "missing", "TELEGRAM_API_HASH": "missing"}}),
+        ("import-one-key", "/import", {"telegram": "logged_out", "telegram_keys": {
+            "TELEGRAM_API_ID": "found", "TELEGRAM_API_HASH": "missing"}}),
         ("import-wrong-file", "/import?upload_error=not_export", {"telegram": "logged_in"}),
         ("requests", "/requests", {}),
         ("requests-dark", "/requests", {"dark": True}),
@@ -480,6 +493,7 @@ def pages(seeded: dict) -> list[tuple[str, str, dict]]:
         ("apps", "/apps", {"heartbeat": 0.2}),
         ("apps-dark", "/apps", {"dark": True}),
         ("apps-revoke", "/apps", {"open": ".revoke > summary"}),
+        ("apps-server-token-off", "/apps", {"server_token": False}),
         ("apps-not-answering", "/apps", {"heartbeat": 10}),
         # the live check (#17): pointed at this web app's own /healthz, which answers like the MCP server's; and at a
         # port nothing listens on
@@ -532,9 +546,11 @@ def start() -> tuple:
 def prepare(seeded: dict, port: int, path: str, setup: dict) -> str:
     """The database and settings as this page's setup asks, and the page's path."""
     TELEGRAM["state"] = setup.get("telegram", "logged_in")
+    TELEGRAM["keys"] = setup.get("telegram_keys")
     _heartbeat(setup.get("heartbeat", 0.2))
     _mcp_url(setup.get("mcp_url"), port)
     _backup(setup.get("backup", "ok"))
+    _server_token(setup.get("server_token", True))
     _gpu_hold(setup.get("gpu_hold", False))
     _reader(setup.get("reader"))
     _read_in_part(seeded, setup.get("read_in_part", False))

@@ -52,7 +52,7 @@ def startup():
     with db.tx() as conn:
         auth.ensure_builtin(conn)
         if auth.builtin_on(conn) and auth.builtin_password() is None:
-            log.warning("the built-in admin can't sign in: secrets/admin_password is missing or too short")
+            log.warning("the built-in admin can't sign in: ADMIN_PASSWORD (the admin_password secret) is missing or too short")
 
 
 @app.get("/healthz")

@@ -4,7 +4,8 @@ config.yaml seeds the settings table, and a value changed on the Settings page w
 server's environment (TEALEAVES__ and the key's path, #271) wins over both, so a deployment kept in git stays the
 source of truth; the Settings page shows such a key and can't change it.
 
-Secrets are files in SECRETS_DIR (default /run/secrets/tealeaves), never in config.yaml or the environment.
+Secrets are files in SECRETS_DIR (default /run/secrets/tealeaves), never in config.yaml or a service's environment.
+With docker/docker-compose.yml, .env can hold them: only the one-off keys service gets them, to write those files (keys.py).
 """
 from __future__ import annotations
 
@@ -139,7 +140,8 @@ DEFAULTS: dict[str, Any] = {
     # internal_url (#17): where the API reaches the MCP server inside the stack, such as http://mcp:8081; set, the
     # The Apps page asks its /healthz each time it opens. Empty: the page goes by the MCP server's heartbeat.
     "mcp": {"enabled": True, "rate_limit_per_minute": 60, "public_url": "", "internal_url": "",
-            "calls_keep_days": 180},  # the record of each call is kept this many days; 0 keeps it all (#252)
+            "calls_keep_days": 180,  # the record of each call is kept this many days; 0 keeps it all (#252)
+            "server_token": True},  # whether the mcp_token secret, if there is one, still works (#372)
     # where `tealeaves export-run` and the Export button write a run's Parquet files (#9); ./data/runs on the server
     "exports": {"runs_dir": "/data/runs"},
     # sign-in (#6): how long a session lasts without use; the single sign-on (OIDC) setup is in Settings, Account, Sign-in
@@ -154,6 +156,7 @@ DEFAULTS: dict[str, Any] = {
 # Keys the web UI may change (stored in the settings table with source='ui'). The settings page
 # (api/settings_page.py) says what each one does.
 UI_KEYS = {
+    "mcp.server_token",
     "analysis.routes.check_labels",
     "analysis.routes.check_short",
     "analysis.routes.check_pairs",
@@ -286,8 +289,8 @@ def secret_env_name(name: str) -> str:
 
 def read_secret(name: str, required: bool = True) -> str | None:
     """The secret in SECRETS_DIR/<name>, or in the file TEALEAVES_SECRET_<NAME>_FILE names (secret_env_name), for a
-    secret kept elsewhere. A secret's value never comes from the environment itself, which docker inspect and logs can
-    show. A name with dots (pseudonym.key) is also found with underscores (pseudonym_key), for secret stores that only
+    secret kept elsewhere. A secret's value never comes from this process's environment, which docker inspect and logs
+    can show. A name with dots (pseudonym.key) is also found with underscores (pseudonym_key), for secret stores that only
     allow letters, digits and underscores in file names. The name as given wins when both exist. An empty file counts
     as not set."""
     elsewhere = (os.environ.get(secret_env_name(name)) or "").strip()

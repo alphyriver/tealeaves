@@ -9,8 +9,8 @@ from pathlib import Path
 import yaml
 from test_compose_secrets import EXPECTED, NEVER_FOR_MCP
 
+from tealeaves import auth, keys
 from tealeaves import config as cfg
-from tealeaves import keys
 
 APP = Path(__file__).resolve().parents[1]
 ROOT = APP.parent
@@ -21,6 +21,7 @@ TARGET = "/run/secrets/tealeaves/"
 POSTGRES_CAPS = {"CHOWN", "SETUID", "SETGID", "DAC_OVERRIDE"}
 READ_ONLY = {"api", "mcp", "importer"}
 # .env lines the app is meant to read, beside TEALEAVES__*: the sign-in proxy and MCP host checks
+KEYS = {keys.env_name(n) for n in (*keys.GENERATED, *keys.OUTSIDE)}  # the keys' names in .env (#369)
 PASSED_ON = {"API_TRUSTED_PROXIES", "API_AUTH_HEADER", "MCP_ALLOWED_HOSTS", "MCP_TRUSTED_PROXIES"}
 
 
@@ -126,17 +127,17 @@ def test_the_stacks_own_env_lines_never_reach_the_app_as_something_else():
     assert {"API_PORT", "POSTGRES_PORT", "SECRETS_DIR"} <= reads  # the scan finds them
     text = COMPOSE.read_text()
     knobs = set(re.findall(r"\$\{([A-Z][A-Z0-9_]*)", text))
-    assert not (knobs & reads) - PASSED_ON, (knobs & reads) - PASSED_ON
+    assert not (knobs & reads) - PASSED_ON - KEYS, (knobs & reads) - PASSED_ON - KEYS
     appenv = _services()["api"]["environment"]
     for name in ("SECRETS_DIR", "POSTGRES_HOST", "POSTGRES_PORT", "API_PORT", "MCP_PORT", "NAMES_PORT"):
         assert name in appenv, name
     for name in ("api", "mcp", "importer", "worker", "names", "names-job"):
         assert _services()[name]["env_file"] == [{"path": ".env", "required": False}], name
     env_names = set(re.findall(r"^#? ?([A-Z][A-Z0-9_]+)=", ENV.read_text(), re.M))
-    stray = {n for n in env_names - knobs - PASSED_ON
+    stray = {n for n in env_names - knobs - PASSED_ON - KEYS
              if not n.startswith(("TEALEAVES__", "TEALEAVES_OIDC_"))}
     assert not stray, f"example.env names that nothing reads: {sorted(stray)}"
-    assert not (env_names & reads) - PASSED_ON - {"TEALEAVES_OIDC_ISSUER"}
+    assert not (env_names & reads) - PASSED_ON - KEYS - set(auth.DEPLOY_KEYS.values())
 
 
 def test_ollama_and_the_worker_can_run_without_an_nvidia_gpu():
@@ -150,23 +151,68 @@ def test_ollama_and_the_worker_can_run_without_an_nvidia_gpu():
     assert "## Without an NVIDIA GPU" in guide
     assert "(local-models.md#without-an-nvidia-gpu)" in (ROOT / "docs" / "install" / "install.md").read_text()
     for name in ("WORKER_RUNTIME", "OLLAMA_RUNTIME"):
-        assert f"`{name}=runc`" in guide and re.search(rf"^# {name}=nvidia ", ENV.read_text(), re.M), name
+        assert f"`{name}=runc`" in guide and re.search(rf"^# {name}=runc\b", ENV.read_text(), re.M), name
 
 
-def test_the_example_env_sets_only_settings_tealeaves_reads_and_no_secret():
+def test_only_the_keys_service_gets_the_keys_from_env():
+    """#369: .env holds the keys, and every app service reads all of .env, so each key's name is emptied for them. Only
+    the one-off keys service gets the values, and writes each to the file that the services needing it mount (#208).
+    A new key without its empty line here would reach every service."""
+    for name, s in _services().items():
+        env = s.get("environment") or {}
+        if name == "keys":
+            assert env == {k: f"${{{k}:-}}" for k in KEYS} and "--env" in s["command"]
+        elif s.get("env_file"):
+            assert {k: env.get(k) for k in KEYS} == dict.fromkeys(KEYS, ""), name
+        else:
+            assert not KEYS & set(env), name
+        filled_in = {k for k in KEYS if re.search(rf"(?<!\$)\$\{{?{k}\b", json.dumps(s))}  # $$NAME is the container's own
+        assert filled_in == (KEYS if name == "keys" else set()), name
+
+
+def test_every_setting_can_come_from_the_environment_that_runs_compose():
+    """#369: env_file passes on .env only. A name without a value takes it from the environment as well, which a deploy
+    tool may use instead of a file. A new config key needs its name here."""
+    want = {cfg.env_name(k) for k in cfg.public_keys()} | set(auth.DEPLOY_KEYS.values())
+    for name in ("api", "mcp", "importer", "worker", "names", "names-job"):
+        env = _services()[name]["environment"]
+        assert {k for k, v in env.items() if v is None} == want, name
+
+
+def test_the_example_env_has_each_key_empty_and_marked_and_the_admin_password_near_the_top():
+    text = ENV.read_text()
+    top, rest = text.split("You don't need to change anything below.")
+    lines = dict(re.findall(r"^#? ?([A-Z][A-Z0-9_]*)=(.*)$", text, re.M))
+    for k in KEYS - {"BACKUP_AGE_RECIPIENT", "ADMIN_PASSWORD"}:   # a public key, and the one line that isn't commented out
+        value, _, note = lines[k].partition("#")
+        assert not value.strip() and note.strip().startswith("KEY"), k
+    assert re.findall(r"^[A-Z].*", text, re.M) == ["ADMIN_PASSWORD="]   # never a default password
+    assert "ADMIN_PASSWORD=" in top and "TEALEAVES_TAG" in rest
+
+
+def test_the_gateway_starts_again_with_a_changed_key_or_model():
+    """#374, #375: it reads both once, at its start."""
+    s = _services()["litellm"]
+    label = s["labels"]["tealeaves.models"]
+    assert {k for k in re.findall(r"\$\{(LLM_[A-Z_]+)", _doc()["configs"]["litellm"]["content"])} == set(re.findall(r"\{(LLM_[A-Z_]+)", label))
+    watched = re.search(r"for f in ([\w ]+); do", s["command"][0])[1].split()
+    assert set(watched) == _secrets(s) and "kill 1" in s["command"][0]
+
+
+def test_the_example_env_sets_only_settings_tealeaves_reads():
     lines = dict(re.findall(r"^# (TEALEAVES__[A-Z0-9_]+)=(\S.*?)(?:[ \t]+#.*)?$", ENV.read_text(), re.M))
     for must in ("TEALEAVES__STORAGE__PHOTOS", "TEALEAVES__STORAGE__S3__ENDPOINT", "TEALEAVES__STORAGE__S3__BUCKET",
                  "TEALEAVES__STORAGE__S3__PREFIX", "TEALEAVES__STORAGE__S3__REGION"):
         assert must in lines, must
     env = cfg.from_env(lines)
     assert not env.unknown and not env.problems and not env.retired
-    assert not re.search(r"^#? ?\w*(PASSWORD|SECRET|TOKEN|API_KEY|ACCESS_KEY)\w*=", ENV.read_text(), re.M)
 
 
 def test_every_setting_of_the_stack_is_in_the_install_guide_and_the_example_env():
     """#323: each ${NAME:-default} in the compose file has a row in the guide's table, with that default, and a line in
     example.env."""
     knobs = dict(re.findall(r"\$\{([A-Z][A-Z0-9_]*):-([^}]*)\}", COMPOSE.read_text()))
+    knobs = {k: v for k, v in knobs.items() if k not in KEYS}
     guide = (ROOT / "docs" / "install" / "settings.md").read_text().split("### The stack's own settings")[1].split("\n## ")[0]
     rows = {name: default.strip("`") for name, default in re.findall(r"^\| `([A-Z0-9_]+)` \| ([^|]+) \|", guide, re.M)}
     assert set(rows) == set(knobs)
@@ -218,7 +264,7 @@ def test_every_file_in_the_folder_says_who_it_is_for_and_where_to_get_it():
     for name, words in {"docker-compose.yml": ["for anyone who wants to run it", "from the latest release, not from main"],
                         "docker-compose.build.yml": ["For changing tealeaves", "builds its images from this checkout"],
                         "docker-compose.demo.yml": ["demo", "to look around", "No real chats"],
-                        "example.env": ["Settings for docker-compose.yml", "from the latest release, not from main"]}.items():
+                        "example.env": ["Settings and keys for docker-compose.yml", "from the latest release, not from main"]}.items():
         head = " ".join(line.lstrip("# ") for line in (DOCKER / name).read_text().splitlines()[:8])
         assert all(w in head for w in words), name
 

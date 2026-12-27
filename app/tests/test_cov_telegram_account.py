@@ -111,8 +111,21 @@ def test_api_credentials_need_both_files(secrets):
     assert tg.api_credentials() == (12345, "abc")
 
 
+def test_an_api_id_that_is_no_number_counts_as_not_set_up(secrets):
+    """The hash pasted in its place (#401): the pages say so instead of failing."""
+    (secrets / "telegram_api_id").write_text("abc")
+    (secrets / "telegram_api_hash").write_text("abc")
+    assert tg.api_credentials() is None
+    assert tg.api_keys() == {"TELEGRAM_API_ID": "wrong", "TELEGRAM_API_HASH": "found"}
+
+
+def test_keys_telegram_refuses_are_named():
+    with pytest.raises(tg.LoginError, match="TELEGRAM_API_ID and TELEGRAM_API_HASH must come from the same app"):
+        run(tg.start_login(MemoryStore(), lambda s: Client(send_code=_error("ApiIdInvalidError")), "+65 9123 4567"))
+
+
 def test_telethon_client_needs_api_credentials(secrets):
-    with pytest.raises(tg.LoginError, match="telegram_api_id and telegram_api_hash are not set"):
+    with pytest.raises(tg.LoginError, match="the Import page says which key is missing"):
         tg.telethon_client("")
     (secrets / "telegram_api_id").write_text("12345")
     (secrets / "telegram_api_hash").write_text("abc")

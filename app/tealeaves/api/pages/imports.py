@@ -90,7 +90,7 @@ def import_page(request: Request, msg: str | None = None, error: str | None = No
     if nightly:
         from croniter import croniter
         next_pull = croniter(c.get("import.schedule") or "0 3 * * *", now).get_next(datetime)
-    return render(request, "import.html", creds=tg.api_credentials() is not None, step=step, account=account,
+    return render(request, "import.html", creds=tg.api_credentials() is not None, keys=tg.api_keys(), step=step, account=account,
                   running=running, pulled=pulled, next_pull=next_pull, picked=picked, listed=listed, paused=paused,
                   new_chats=new_chats, pull_waiting=pull_waiting, tz=tz, msg=msg, error=error)
 

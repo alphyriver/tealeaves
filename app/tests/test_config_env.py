@@ -273,6 +273,65 @@ def test_keys_makes_the_secrets_it_can_once_and_sets_out_the_rest(tmp_path):
     assert (dest / "pseudonym.key").read_text() == before["pseudonym.key"]
 
 
+def test_keys_takes_secrets_from_the_environment_and_these_win(tmp_path, capsys):
+    """#369: every key can be a line in .env. The names are the files' in capitals."""
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    (src / "s3_access_key").write_text("from the folder\n")
+    (src / "telegram_api_id").write_text("111")
+    env = {"S3_ACCESS_KEY": " from-env ", "PSEUDONYM_KEY": "restored-key", "ADMIN_PASSWORD": "a long password",
+           "S3_SECRET_KEY": "", "PATH": "/bin"}
+    assert keys.main(str(dest), str(src), env=env) == 0
+    out = capsys.readouterr().out
+    assert (dest / "s3_access_key").read_text() == "from-env" and (dest / "telegram_api_id").read_text() == "111"
+    assert (dest / "pseudonym.key").read_text() == "restored-key"
+    assert (dest / "admin_password").read_text() == "a long password"
+    assert "set from the environment: pseudonym.key, admin_password, s3_access_key" in out
+    assert not any(v in out for v in ("from-env", "restored-key", "a long password", "111"))
+    assert (dest / keys.FROM_ENV).read_text() == "admin_password pseudonym.key s3_access_key"
+    again = keys.prepare(dest, src, env=env)
+    assert again == keys.Prepared()
+
+    # a changed value takes effect, also of the admin password; the other made ones are kept, and the log says so
+    env |= {"S3_ACCESS_KEY": "new", "PSEUDONYM_KEY": "another", "ADMIN_PASSWORD": "short"}
+    keys.main(str(dest), str(src), env=env)
+    out = capsys.readouterr().out
+    assert (dest / "s3_access_key").read_text() == "new" and (dest / "admin_password").read_text() == "short"
+    assert (dest / "pseudonym.key").read_text() == "restored-key"
+    assert "PSEUDONYM_KEY: another value is in use" in out and "ADMIN_PASSWORD is shorter than 12 characters" in out
+
+    # taken out of the environment: the folder's value again, or none; the admin password stays, so sign-in still works
+    keys.prepare(dest, src, env={"TELEGRAM_API_HASH": "h"})
+    assert (dest / "s3_access_key").read_text() == "from the folder" and (dest / "admin_password").read_text() == "short"
+    keys.prepare(dest, src, env={})
+    assert (dest / "telegram_api_hash").read_text() == "" and (dest / keys.FROM_ENV).read_text() == ""
+
+
+def test_keys_writes_over_a_file_a_running_service_has_mounted(tmp_path):
+    """#374: a mounted file is followed by its inode, so a rename would leave the service with the old one."""
+    dest = tmp_path / "keys"
+    keys.prepare(dest, env={"S3_ACCESS_KEY": "a much longer value"})
+    with (dest / "s3_access_key").open() as mounted:
+        keys.prepare(dest, env={"S3_ACCESS_KEY": "short"})
+        assert mounted.read() == "short"
+    assert _mode(dest / "s3_access_key") == 0o640
+
+
+def test_a_new_install_has_no_server_token_and_an_old_one_keeps_its_own(tmp_path):
+    """#372: apps use tokens from the Apps page. An emptied file stays empty: it was made again on every start before."""
+    dest, src = tmp_path / "keys", tmp_path / "supplied"
+    src.mkdir()
+    keys.prepare(dest, src)
+    assert (dest / "mcp_token").read_text() == ""
+    (dest / "mcp_token").write_text("made before 0.13.0")
+    keys.prepare(dest, src)
+    assert (dest / "mcp_token").read_text() == "made before 0.13.0"
+    (src / "mcp_token").write_text("")
+    for _ in range(2):
+        keys.prepare(dest, src)
+        assert (dest / "mcp_token").read_text() == ""
+
+
 def test_keys_restores_a_made_secret_from_the_folder_and_prints_only_names(tmp_path, capsys):
     src = tmp_path / "supplied"
     src.mkdir()

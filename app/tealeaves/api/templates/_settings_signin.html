@@ -10,7 +10,7 @@ admin, or as a user who can read every page but not change anything.</p>{% endif
 <th scope="col">Access</th><th scope="col"><span class="visually-hidden">Change</span></th></tr></thead>
 <tbody>{% for a in s.accounts %}<tr>
 <th scope="row">{{ a.username }}{% if a.id == s.me.id %} <span class="key">(you)</span>{% endif %}</th>
-<td>{{ 'The admin_password secret' if a.provider == 'builtin' else 'Single sign-on' }}</td>
+<td>{{ 'The admin password' if a.provider == 'builtin' else 'Single sign-on' }}</td>
 <td>{% if a.provider == 'builtin' %}Admin{{ ', turned off' if not o.builtin_enabled }}
 {%- elif a.access == 'admin' %}Admin{% elif a.access == 'user' %}User, reads only{% elif a.access == 'waiting' %}Waiting since {{ a.created_at.strftime('%-d %b %H:%M') }}
 {%- else %}Turned away{% endif %}{% if a.from_groups and a.provider != 'builtin' %} <span class="key">(from groups)</span>{% endif %}</td>
@@ -71,9 +71,9 @@ an account that may sign in, before anyone relies on it. Nobody is signed in to 
 
 <h3 class="less" id="builtin">Built-in admin</h3>
 <div class="set"><div class="what"><h3>Keep the built-in admin</h3><p>The admin account that ships with tealeaves, signing in
-with the <code>admin_password</code> secret. It can be turned off once an account from single sign-on is an admin. To bring it
+with <code>ADMIN_PASSWORD</code> from the server's <code>.env</code>, or the password made on the first start. It can be turned off once an account from single sign-on is an admin. To bring it
 back, run <code>tealeaves auth admin on</code> on the server.</p><p class="default">Default: on</p>
-{% if not s.builtin_ready %}<p class="warn">The <code>admin_password</code> secret is missing or shorter than 12 characters, so the built-in admin can't sign in.</p>{% endif %}</div>
+{% if not s.builtin_ready %}<p class="warn"><code>ADMIN_PASSWORD</code> is shorter than 12 characters, or there is no password, so the built-in admin can't sign in.</p>{% endif %}</div>
 <div class="how"><form method="post" action="/settings/signin/builtin">
 {% if o.builtin_enabled %}<input type="hidden" name="on" value="0"><button{{ ' disabled' if not s.oidc_admins }}>Turn the built-in admin off</button>
 {% if not s.oidc_admins %}<p class="default">First make an account from single sign-on an admin.</p>{% endif %}
