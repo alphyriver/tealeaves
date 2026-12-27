@@ -198,12 +198,12 @@ class Ctx:
         if self.stand_ins:
             # Same replacements as for the reviewing model, but nothing leaves, so there is no preview, log or extra check.
             clean = self.anon.pseudonymise({"system": system, "user": user}, purpose=f"local:{job_type}",
-                                           sweep=False)
+                                           sweep=False, numbered=True)
             system, user = clean.payload["system"], clean.payload["user"]
         res = self.llm.complete_json(job_type, [{"role": "system", "content": system},
                                                 {"role": "user", "content": user}], schema, route="local")
         if self.stand_ins:
-            res = _map_strings(res, self.anon.detokenise)
+            res = _map_strings(res, lambda s: clean.put_back(self.anon.detokenise(s)))
         return res, route, self.model_for(route)
 
 

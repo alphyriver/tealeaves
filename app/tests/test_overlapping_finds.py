@@ -28,8 +28,15 @@ def _apply(text: str, *finds) -> str:
     ("Zorbina (Quellmark) hi", "Zorbina", "Zorbina (", "Person_001 (Quellmark) hi"),
     ("Zorbina's sister", "Zorbina", "Zorbina's", "Person_001's sister"),
     ("saw Zorbina and Kit", "Zorbina", "Zorbina and Kit", "saw Person_001 and [NAME]"),
+    ("Zorbina Quellmark's sister", "Zorbina", "Zorbina Quellmark's", "Person_001 [NAME]'s sister"),
+    ("Zorbina'll come", "Zorbina", "Zorbina'll", "Person_001'll come"),
+    ("ZORBINA'S here", "ZORBINA", "ZORBINA'S", "Person_001'S here"),
+    ("zorbina an came", "zorbina", "zorbina an", "Person_001 [NAME] came"),     # a surname too, and it was found
+    ("zorbina in japan now", "zorbina", "zorbina in japan", "Person_001 in [NAME] now"),
+    ("zorbina o'quell now", "zorbina", "zorbina o'quell", "Person_001 [NAME] now"),
     ("saw Kit and Zorbina", "Zorbina", "Kit and Zorbina", "saw [NAME] and Person_001"),
-], ids=["inside", "lower case", "at the end", "both sides", "Chinese", "two lines", "no words over", "'s", "and", "and before"])
+], ids=["inside", "lower case", "at the end", "both sides", "Chinese", "two lines", "no words over", "'s", "and", "surname's",
+        "'ll", "'S", "a short surname", "in", "o'", "and before"])
 def test_a_known_part_of_a_longer_find(text, known, found, out):
     assert _apply(text, (known, "person", "Person_001", "known"), (found, "person", "Person_007", "name_model")) == out
 
@@ -138,3 +145,34 @@ def test_a_saved_place_is_still_a_place(conn):
     place = a.token_for("place", "Quellmark Street", "presidio")
     out = a.clean_text("saw Zorbina Quellmark Street", False)[0]
     assert out.endswith(place) and re.fullmatch(r"saw Person_\d{3} Place_\d{3}", out)
+
+
+@needs_db
+def test_an_everyday_word_in_a_loose_find_stays_elsewhere(conn):
+    conn.execute("INSERT INTO persons (display_name) VALUES ('Zorbina')")
+    a = _anon(conn, "zorbina omg", "zorbina monday", "zorbina grandma", "zorbina quellmark")
+    texts = ["zorbina omg", "zorbina monday", "zorbina grandma", "zorbina quellmark", "omg quellmark, see grandma on monday"]
+    out = a._clean_all(texts, False, True, set(), own={texts[-1]: frozenset({"Grandma"})})
+    assert out[texts[-1]][1] == "omg [NAME], see grandma on monday"
+
+
+@needs_db
+def test_your_own_model_reading_stand_ins_gets_the_word_back(conn, monkeypatch):
+    from tealeaves import config as cfg
+    from tealeaves.analysis import llm_jobs
+    conn.execute("INSERT INTO persons (display_name) VALUES ('Zorbina')")
+    cfg.set_state(conn, "me_person_id", conn.execute(
+        "INSERT INTO persons (display_name) VALUES ('Moe') RETURNING id").fetchone()[0])
+    said = []
+
+    class Reader:
+        local_alias, slow = "local-reader", []
+
+        def complete_json(self, job_type, messages, *a, **k):
+            said.append(messages[1]["content"])
+            return {"summary": messages[1]["content"]}
+    ctx = llm_jobs.Ctx(conn, cfg.Config.load(conn), Reader(), None)
+    monkeypatch.setattr(llm_jobs.Ctx, "stand_ins", True)
+    ctx._anon = _anon(conn, "Zorbina Quellmark")
+    res, _route, _model = ctx.run("session_summary", "Sum it up.", "met Zorbina Quellmark", [])
+    assert re.fullmatch(r"met Person_\d{3} \[NAME_1\]", said[0]) and res == {"summary": "met Zorbina Quellmark"}

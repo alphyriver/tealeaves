@@ -422,22 +422,23 @@ class PresidioUnavailable(RuntimeError):
 
 _STAND_IN = re.compile(r"(?:Person|Place|Org|Handle|Name)_\d{3}|Self(?![A-Za-z])")
 _STAND_IN_BEFORE = re.compile(r"(?:(?:Person|Place|Org|Handle|Name)_\d{3,}|(?<![A-Za-z])Self)\Z")
-_BETWEEN = frozenset("and or of the a an with from to in at on for".split())
+_BETWEEN = frozenset("of the a with from to in at on for".split())
+_LEFT_WORD = re.compile(r"(?<![\w'’])\w+(?:(?:['’](?!(?:s|ll|d|re|ve|m|t)\b)|-)\w+)*|(?<=['’])\w{3,}", re.IGNORECASE)
 
 
 def _left_over(text: str, start: int, end: int) -> list[tuple[int, int]]:
-    """The words in text[start:end], which a find has beside another one: a span for each line, without the 's of
-    "Ana's" and without an "and" at either end."""
+    """The words in text[start:end], which a find has beside another one: a span for each line, without an ending such as
+    the 's of "Ana's", without an "and" at either end, and without an "in" before other words."""
     out = []
     for line in re.finditer(r"[^\n]+", text[start:end]):
-        words = [m for m in re.finditer(r"\w+(?:['’-]\w+)*", line.group(0))
-                 if not (m.group(0) == "s" and text[max(0, start + line.start() + m.start() - 1)] in "'’")]
-        while words and words[0].group(0) in _BETWEEN:
+        at = start + line.start()
+        words = list(_LEFT_WORD.finditer(line.group(0)))
+        while words and words[0].group(0) in (_BETWEEN | {"and", "or"} if words[1:] else ("and", "or")):
             words.pop(0)
-        while words and words[-1].group(0) in _BETWEEN:
+        while words and words[-1].group(0) in ("and", "or"):
             words.pop()
         if words:
-            out.append((start + line.start() + words[0].start(), start + line.start() + words[-1].end()))
+            out.append((at + words[0].start(), at + words[-1].end()))
     return out
 
 
@@ -854,12 +855,17 @@ class Anonymiser:
                 numbered[tokens[word.lower()]] = word
             return tokens[word.lower()]
 
+        apps_own = {w.lower() for words in (own or {}).values() for w in words}
+
         def note(word: str) -> None:
             if len(word) > 2 and word not in COMMON_WORDS and word not in CAPS_NAME_WORDS \
-                    and word not in ORDINARY_ENGLISH and not refused_find(word, self.loc):
+                    and word not in ORDINARY_ENGLISH and not refused_find(word, self.loc) and word not in CAPS_ALLOW \
+                    and word not in CAPS_WORDS_KEPT and not CHAT_WORD_RE.fullmatch(word) and word not in apps_own:
                 seen.add(word)
 
-        def rest(words: str) -> str:  # what a find has beside another one, as if it were a capitalised word
+        def rest(words: str) -> str:
+            """What stands for the words that a find has beside another one. They were found, so they are replaced here
+            whatever they are; elsewhere only those that a capitalised word would be replaced for."""
             for word in re.findall(r"[^\W\d_]+", words.lower()):
                 note(word)
             return "[NAME]" if numbered is None else number(words)
